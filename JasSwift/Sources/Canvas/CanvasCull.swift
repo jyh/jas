@@ -23,6 +23,15 @@ enum CanvasCull {
         return CGRect(x: minX, y: minY, width: xs.max()! - minX, height: ys.max()! - minY)
     }
 
+    /// How far past its bounds, in document units, an element may paint: a fixed
+    /// allowance, and four of its stroke's widths as the document sees them (a
+    /// scale in the drawing scales the stroke).
+    static func margin(strokeWidth: Double, localToDoc m: CGAffineTransform) -> CGFloat {
+        let reach = max(hypot(m.a, m.b), hypot(m.c, m.d))
+        // Its collision with max_zoom's current value is a coincidence.
+        return 64.0 + CGFloat(strokeWidth) * 4.0 * reach // not-a-viewport-pref
+    }
+
     /// Whether an element with local bounds `b`, placed into document space by
     /// `localToDoc`, might paint inside `dirtyDoc` (also document space) once a
     /// conservative `margin` (doc units) is allowed for stroke bleed, arrowheads,

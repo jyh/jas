@@ -3921,15 +3921,29 @@ fn a_released_wrapper_keeps_its_childs_kind_where_it_can() {
     }
 }
 
-/// ⚠️ TODAY'S ANSWER, RECORDED, NOT A LAW (the helm, 2026-10-16 20:27, item 4;
-/// coverage gap `stored-transform-stroke-law-differs-by-renderer`). The native
-/// seam strokes UNDER a stored transform, so a 1 pt stroke under a stored
-/// scale(2, 2) is drawn 2 pt on every edge. The Swift canvas and this crate's
-/// web walk counter-scale it to 1 pt (JasSwift
-/// `aStoredScaleDrawsTheStrokeAtItsAuthoredWidthOnThisCanvasToday`). No law is
-/// ruled yet; whichever one the Captain rules turns exactly one of the two
-/// arms red. Measured at the display list: this Mac has no native rasterizer,
-/// and the Direct2D pixels are the Windows lane's.
+/// A mask that keeps what is outside its box: under a scale that keeps strokes
+/// the box is the scaled artwork's, as the artwork itself is.
+#[test]
+fn the_box_of_a_mask_is_scaled_with_it() {
+    let mut masked = rect(2.0, 2.0, 10.0, 10.0, fill(Color::BLACK), None);
+    masked.common_mut().mask = Some(Box::new(crate::geometry::element::Mask {
+        subtree: Box::new(rect(3.0, 4.0, 5.0, 6.0, fill(Color::WHITE), None)),
+        clip: false, invert: false, disabled: false, linked: true, unlink_transform: None,
+    }));
+    let t = crate::geometry::live::TransformedElem::new(std::rc::Rc::new(masked), Transform::scale(2.0, 3.0), false);
+    let mut rec = RecordingPainter::new();
+    super::emit_transformed(&mut rec, &t, 1.0, Visibility::Preview);
+    let boxes: Vec<_> = rec.commands().iter().filter_map(|c| match c {
+        Command::PushMaskLayer { mask: crate::painter::Mask::AlphaRevealOutsideBbox { bbox } } => Some((bbox.x, bbox.y, bbox.w, bbox.h)),
+        _ => None,
+    }).collect();
+    assert_eq!(boxes, vec![(6.0, 12.0, 10.0, 18.0)], "{:?}", rec.commands());
+}
+
+/// A plain scale scales the stroke (SCALE_TOOL.md, Apply behavior, clause 2):
+/// 1 pt under a stored scale(2, 2) is drawn 2 pt on every edge. The Mac's twin
+/// is `aStoredScaleScalesTheStroke`; both are cases of `paint/scaled_shapes.json`.
+/// Measured at the display list: the pixels of Direct2D are the Windows lane's.
 #[test]
 fn a_stored_scale_strokes_at_the_scaled_width_in_the_native_seam() {
     let r = Element::Rect(RectElem {
@@ -4797,24 +4811,23 @@ fn the_box_a_thing_paints_in() {
     let scaled = |strokes| Element::Live(LiveVariant::Transformed(TransformedElem::new(std::rc::Rc::new(square(st(2.0))), by(3.0), strokes)));
     let round = |r: f64| (10.0 - r, 20.0 - r, 30.0 + 2.0 * r, 40.0 + 2.0 * r);
     let three = |r: f64| (30.0 - r, 60.0 - r, 90.0 + 2.0 * r, 120.0 + 2.0 * r);
-    for (name, e, above, want) in [
-        ("a fill", square(None), 1.0, round(0.0)),
-        ("a stroke", square(st(2.0)), 1.0, round(8.0)),
-        ("a stroke in what is scaled", square(st(2.0)), 0.25, round(32.0)),
-        ("a scaled stroke, as wide as it was", turned(square(st(2.0)), by(3.0)), 1.0, three(8.0)),
-        ("a turned fill", turned(square(None), Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 100.0, f: 0.0 }), 1.0, (40.0, 10.0, 40.0, 30.0)),
-        ("a group", group(vec![square(st(2.0)), rect(-5.0, 30.0, 1.0, 100.0, fill(Color::BLACK), None)]), 1.0, (-5.0, 12.0, 53.0, 118.0)),
-        ("a scaled group", turned(group(vec![square(st(2.0))]), by(3.0)), 1.0, three(8.0)),
-        ("an empty group", group(vec![]), 1.0, (0.0, 0.0, 0.0, 0.0)),
-        ("what the Scale tool scaled", scaled(false), 1.0, three(8.0)),
-        ("its stroke too", scaled(true), 1.0, three(24.0)),
+    for (name, e, want) in [
+        ("a fill", square(None), round(0.0)),
+        ("a stroke", square(st(2.0)), round(8.0)),
+        ("a scaled stroke", turned(square(st(2.0)), by(3.0)), three(24.0)),
+        ("a turned fill", turned(square(None), Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 100.0, f: 0.0 }), (40.0, 10.0, 40.0, 30.0)),
+        ("a group", group(vec![square(st(2.0)), rect(-5.0, 30.0, 1.0, 100.0, fill(Color::BLACK), None)]), (-5.0, 12.0, 53.0, 118.0)),
+        ("a scaled group", turned(group(vec![square(st(2.0))]), by(3.0)), three(24.0)),
+        ("an empty group", group(vec![]), (0.0, 0.0, 0.0, 0.0)),
+        ("what the Scale tool scaled", scaled(false), three(8.0)),
+        ("its stroke too", scaled(true), three(24.0)),
     ] {
-        let b = painted_box(&e, above).unwrap_or_else(|| panic!("{name}: not known"));
+        let b = painted_box(&e).unwrap_or_else(|| panic!("{name}: not known"));
         assert!([b.0 - want.0, b.1 - want.1, b.2 - want.2, b.3 - want.3].iter().all(|d| d.abs() < 1e-9), "{name}: {b:?}, want {want:?}");
     }
     let mut arrow = stroke(Color::BLACK, 2.0);
     (arrow.end_arrow, arrow.end_arrow_scale, arrow.miter_limit) = (Arrowhead::SimpleArrow, 200.0, 1.0);
-    assert_eq!(painted_box(&square(Some(arrow)), 1.0), Some(round(30.0)), "a head at twice its size");
+    assert_eq!(painted_box(&square(Some(arrow))), Some(round(30.0)), "a head at twice its size");
     let doc = crate::geometry::svg::svg_to_document(r#"<svg xmlns="http://www.w3.org/2000/svg"><g><path d="M0,0 Q5,9 9,0" fill="red"/></g></svg>"#);
     for (last, known) in [
         (None, true), (Some(PathCommand::SmoothQuadTo { x: 18.0, y: 0.0 }), false),
@@ -4824,9 +4837,9 @@ fn the_box_a_thing_paints_in() {
         let mut path = doc.layers[0].children().unwrap()[0].as_ref().clone();
         let Element::Path(p) = &mut path else { panic!("a path: {path:?}") };
         p.d.extend(last);
-        assert_eq!(painted_box(&path, 1.0).is_some(), known, "{last:?}");
+        assert_eq!(painted_box(&path).is_some(), known, "{last:?}");
     }
     let mut outlined = square(None);
     outlined.common_mut().visibility = Visibility::Outline;
-    assert_eq!(painted_box(&group(vec![square(None), outlined]), 1.0), None, "a hairline is as wide as the view makes it");
+    assert_eq!(painted_box(&group(vec![square(None), outlined])), None, "a hairline is as wide as the view makes it");
 }

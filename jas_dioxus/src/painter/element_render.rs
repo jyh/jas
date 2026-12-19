@@ -2115,7 +2115,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
 ///
 /// Each carries its own paint. A live copy is not painted here: it draws what
 /// its original draws ([`crate::document::id_index::draw_original`]).
-fn live_paint(
+pub(crate) fn live_paint(
     v: &crate::geometry::live::LiveVariant,
 ) -> (crate::algorithms::boolean::PolygonSet, Option<Fill>, Option<Stroke>) {
     use crate::geometry::live::LiveVariant;
@@ -2224,8 +2224,6 @@ pub(crate) fn emit_transformed(
 /// * Dashes, caps and miters stay in authored units, as the width does.
 /// * A text run is drawn under the full mapping (glyphs have no stroke on
 ///   this seam, so there is nothing to keep).
-/// * A mask layer's artwork is forwarded unmapped; no slice puts a masked
-///   child in a wrapper yet.
 struct MappedGeometry<'a> {
     inner: &'a mut dyn Painter,
     /// The full mapping (wrapper matrix · pushes inside), top of stack last.
@@ -2343,8 +2341,15 @@ impl Painter for MappedGeometry<'_> {
     fn pop_group(&mut self) {
         self.inner.pop_group();
     }
+    /// A mask's box stands in the frame it is pushed in, so it is mapped too.
     fn push_mask_layer(&mut self, mask: Mask) {
-        self.inner.push_mask_layer(mask);
+        self.inner.push_mask_layer(match mask {
+            Mask::AlphaRevealOutsideBbox { bbox: b } => {
+                let (x, y, w, h) = crate::geometry::element::aabb_through((b.x, b.y, b.w, b.h), &self.top());
+                Mask::AlphaRevealOutsideBbox { bbox: Rect { x, y, w, h } }
+            }
+            other => other,
+        });
     }
     fn pop_mask_layer(&mut self) {
         self.inner.pop_mask_layer();

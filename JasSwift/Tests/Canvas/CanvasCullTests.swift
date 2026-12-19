@@ -74,3 +74,13 @@ private let dirty = CGRect(x: 0, y: 0, width: 800, height: 600)
     let b: BBox = (x: geomX - halfStroke, y: 100, width: 20 + 2 * halfStroke, height: 20)
     #expect(CanvasCull.mayDraw(bounds: b, localToDoc: .identity, dirtyDoc: dirty, margin: 64))
 }
+
+/// A corner may reach five widths past the path, and a scale in the drawing
+/// scales it: a shape whose box is off the page still paints on it.
+@Test func cullMarginGrowsWithTheScaleOfTheStroke() {
+    #expect(CanvasCull.margin(strokeWidth: 10, localToDoc: .identity) == 104)
+    #expect(CanvasCull.margin(strokeWidth: 10, localToDoc: CGAffineTransform(scaleX: 10, y: 10)) == 464)
+    #expect(CanvasCull.margin(strokeWidth: 10, localToDoc: CGAffineTransform(scaleX: 1, y: 10)) == 464)
+    #expect(abs(CanvasCull.margin(strokeWidth: 10, localToDoc: CGAffineTransform(rotationAngle: 1)) - 104) < 1e-9)
+    #expect(CanvasCull.margin(strokeWidth: 0, localToDoc: CGAffineTransform(scaleX: 10, y: 10)) == 64)
+}

@@ -571,6 +571,23 @@ fn emit_element(out: &mut String, el: &Element, filter: &PrintLayers) {
             crate::document::id_index::draw_original(r, |original| emit_element(out, original, filter));
             out.push_str("Q\n");
         }
+        // What the Scale tool leaves, as it is drawn: the matrix over the child,
+        // or in the child's coordinates where the stroke keeps its width.
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+            if t.common.visibility == Visibility::Invisible {
+                return;
+            }
+            out.push_str("q\n");
+            emit_common_transform(out, &t.common);
+            if t.scale_strokes {
+                let m = &t.matrix;
+                push_cm(out, m.a, m.b, m.c, m.d, m.e, m.f);
+                emit_element(out, &t.child, filter);
+            } else {
+                crate::geometry::transformed::draw_kept(t, |child| emit_element(out, child, filter));
+            }
+            out.push_str("Q\n");
+        }
         // Phase 1B deferral list: TextPath, the other live kinds (compound
         // shape, brushes etc evaluated geometry).
         Element::TextPath(_) | Element::Live(_) => {}

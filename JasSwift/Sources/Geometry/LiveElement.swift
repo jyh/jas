@@ -1775,20 +1775,14 @@ public struct TransformedElem: Equatable {
     /// the picture is unchanged (EDIT_SEMANTICS_FREEZE §3.4). ON composes the
     /// matrix into the child's transform; OFF bakes it into the child's
     /// coordinates with the width kept (`mapElementGeometry`). The wrapper's
-    /// own transform composes on top and its opacity multiplies into the
-    /// child's; its id and name end with it. Mirrors jas_dioxus
-    /// `TransformedElem::released`.
+    /// own transform composes on top and the child wears its looks (`wearing`);
+    /// its id and name end with it. OFF over a live copy, a recorded or a
+    /// generated shape is not ended: the child has no coordinates to hold it, so
+    /// the wrapper stays. Mirrors jas_dioxus `TransformedElem::released`.
     public func released() -> Element {
-        var out: Element
-        if scaleStrokes {
-            out = child.withTransformSet(child.transform.map { matrix.multiply($0) } ?? matrix)
-        } else {
-            out = mapElementGeometry(child, matrix)
-        }
-        if let w = transform {
-            out = out.withTransformSet(out.transform.map { w.multiply($0) } ?? w)
-        }
-        return out.withCommon(opacity: out.opacity * opacity)
+        if !scaleStrokes && keepsItsOperation(child) { return .live(.transformed(self)) }
+        let out = scaleStrokes ? placedUnder(matrix, child) : mapElementGeometry(child, matrix)
+        return wearing(self, out, transform: transform)
     }
 }
 

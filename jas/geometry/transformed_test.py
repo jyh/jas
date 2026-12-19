@@ -54,6 +54,7 @@ from geometry.element import (
     Polyline,
     QuadTo,
     Rect,
+    ReferenceElem,
     SmoothCurveTo,
     SmoothQuadTo,
     Stroke,
@@ -251,6 +252,16 @@ def test_j_controller_release_transform_in_place_undo_and_noop():
     Controller(plain_model).release_transform()
     assert plain_model.document.layers == plain_layers
     assert not plain_model.can_undo
+
+    # A live copy has no coordinates to hold a scale that keeps its stroke.
+    kept = TransformedElem(child=ReferenceElem(target="o"), matrix=Transform.scale(2.0, 3.0), scale_strokes=False)
+    held = Model(document=Document(
+        layers=(Layer(name="Layer 1", children=(kept,)),),
+        selection=Selection((ElementSelection.all((0, 0)),)),
+    ))
+    Controller(held).release_transform()
+    assert held.document.layers[0].children == (kept,)
+    assert not held.can_undo
 
 
 def test_k_controller_release_transform_enters_selected_group():

@@ -93,18 +93,17 @@ private func drawsAsItSays(_ file: Data, atLeast floor: Int) throws {
     func three(_ r: Double) -> BBox { (30 - r, 60 - r, 90 + 2 * r, 120 + 2 * r) }
     let turn = Transform(a: 0, b: 1, c: -1, d: 0, e: 100, f: 0)
     let bar = Element.rect(Rect(x: -5, y: 30, width: 1, height: 100, fill: Fill(color: .black)))
-    let rows: [(String, Element, Double, BBox)] = [
-        ("a fill", square(nil), 1, round(0)), ("a stroke", square(st(2)), 1, round(8)),
-        ("a stroke in what is scaled", square(st(2)), 0.25, round(32)),
-        ("a scaled stroke, as wide as it was", square(st(2), .scale(3, 3)), 1, three(8)),
-        ("a turned fill", square(nil, turn), 1, (40, 10, 40, 30)),
-        ("a group", group([square(st(2)), bar]), 1, (-5, 12, 53, 118)),
-        ("a scaled group", group([square(st(2))], .scale(3, 3)), 1, three(8)), ("an empty group", group([]), 1, (0, 0, 0, 0)),
-        ("what the Scale tool scaled", scaled(false), 1, three(8)), ("its stroke too", scaled(true), 1, three(24)),
-        ("a head at twice its size", square(Stroke(color: .black, width: 2, miterLimit: 1, endArrow: .simpleArrow, endArrowScale: 200)), 1, round(30)),
+    let rows: [(String, Element, BBox)] = [
+        ("a fill", square(nil), round(0)), ("a stroke", square(st(2)), round(8)),
+        ("a scaled stroke", square(st(2), .scale(3, 3)), three(24)),
+        ("a turned fill", square(nil, turn), (40, 10, 40, 30)),
+        ("a group", group([square(st(2)), bar]), (-5, 12, 53, 118)),
+        ("a scaled group", group([square(st(2))], .scale(3, 3)), three(24)), ("an empty group", group([]), (0, 0, 0, 0)),
+        ("what the Scale tool scaled", scaled(false), three(8)), ("its stroke too", scaled(true), three(24)),
+        ("a head at twice its size", square(Stroke(color: .black, width: 2, miterLimit: 1, endArrow: .simpleArrow, endArrowScale: 200)), round(30)),
     ]
-    for (name, e, above, want) in rows {
-        let b = try #require(paintedBox(e, above: above, NullResolver()), "\(name): not known")
+    for (name, e, want) in rows {
+        let b = try #require(paintedBox(e, NullResolver()), "\(name): not known")
         #expect([b.x - want.x, b.y - want.y, b.width - want.width, b.height - want.height].allSatisfy { abs($0) < 1e-9 }, "\(name): \(b), want \(want)")
     }
     let bend: [PathCommand] = [.moveTo(0, 0), .quadTo(x1: 5, y1: 9, x: 9, y: 0)]
@@ -113,10 +112,10 @@ private func drawsAsItSays(_ file: Data, atLeast floor: Int) throws {
         ([.arcTo(rx: 5, ry: 5, rotation: 0, largeArc: false, sweep: true, x: 18, y: 0)], false),
     ]
     for (last, known) in more {
-        let box = paintedBox(.path(Path(d: bend + last, fill: Fill(color: .black), fillRule: .nonzero)), above: 1, NullResolver())
+        let box = paintedBox(.path(Path(d: bend + last, fill: Fill(color: .black), fillRule: .nonzero)), NullResolver())
         #expect((box != nil) == known, "\(last)")
     }
-    #expect(paintedBox(group([square(nil), square(nil, nil, .outline)]), above: 1, NullResolver()) == nil, "a hairline is as wide as the view makes it")
+    #expect(paintedBox(group([square(nil), square(nil, nil, .outline)]), NullResolver()) == nil, "a hairline is as wide as the view makes it")
 }
 
 /// An outline shows the shape and not its looks: a black hairline screened onto

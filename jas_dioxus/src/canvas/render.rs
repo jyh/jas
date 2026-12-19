@@ -391,69 +391,6 @@ fn apply_fill(
     }
 }
 
-/// The geometric-mean scale of a 2x3 affine — `sqrt(|det|)` of the linear
-/// part (`a*d - b*c`). 1.0 for `None` or a degenerate (det 0) transform.
-/// The per-transform building block of the selection-outline counter-scale
-/// and the element-stroke counter-scale (see `accumulate_element_scale`).
-fn transform_scale_factor(transform: Option<&Transform>) -> f64 {
-    match transform {
-        Some(t) => {
-            let det = (t.a * t.d - t.b * t.c).abs();
-            if det > 0.0 { det.sqrt() } else { 1.0 }
-        }
-        None => 1.0,
-    }
-}
-
-/// Return `(element, accumulated_scale)` for rendering this element's body.
-///
-/// `accumulated_scale` = `element_scale` times this element's own transform
-/// scale (`transform_scale_factor`). When there is an actual scale (> 1e-6 and
-/// != 1.0) and the element carries a stroke, the returned element is a COPY
-/// whose `stroke.width` is divided by that scale; otherwise the element is
-/// returned unchanged.
-///
-/// An element's own STROKE is drawn UNDER the element transform (the matrix is
-/// already on the painter), so the matrix would scale the stroke width — on
-/// top of any `scale_strokes` bake at apply time — a double-scale. Rewriting
-/// the stroke width at the SOURCE (so the copy carries the divided width)
-/// cancels the element transform's scaling for EVERY stroke.width reader: the
-/// pen line width AND the Line arrowhead SETBACK (which shortens the line by an
-/// amount derived from `stroke.width`). The stroke renders at its nominal
-/// (still zoom-scaled) width. Uses the ELEMENT transform chain ONLY (never the
-/// view/zoom transform), so the stroke still scales with zoom — matching the
-/// selection-outline counter-scale. The accumulated scale is threaded to
-/// children so a stroked shape inside a transformed group is counter-scaled by
-/// the full ancestor chain. Mirrors the Python `_counter_scaled_element`
-/// (8ac2f4d1) and OCaml `counter_scaled_element` (60ed68fb).
-fn counter_scaled_element(elem: &Element, element_scale: f64) -> (Element, f64) {
-    let elem_scale = element_scale * transform_scale_factor(elem.transform());
-    if elem_scale > 1e-6 && (elem_scale - 1.0).abs() > 1e-9 {
-        // Counter-scale the stroke width (if any). A live copy's own stroke, and
-        // that of a shape under a scale of its own, is left as it is: what they
-        // draw wears it, and comes through here itself ...
-        let mut out = match elem.stroke() {
-            Some(s) if !matches!(elem, Element::Live(crate::geometry::live::LiveVariant::Reference(_) | crate::geometry::live::LiveVariant::Transformed(_))) => {
-                let mut scaled = s.clone();
-                scaled.width = s.width / elem_scale;
-                with_stroke(elem, Some(scaled))
-            }
-            _ => elem.clone(),
-        };
-        // ... and a rounded rect's corner radii, so the corner stays a fixed
-        // size under a scale (scale_corners defaults OFF). When it was ON the
-        // apply baked rx,ry *= factor, so the net rendered radius scales once.
-        if let Element::Rect(r) = &mut out {
-            if r.rx != 0.0 || r.ry != 0.0 {
-                r.rx /= elem_scale;
-                r.ry /= elem_scale;
-            }
-        }
-        return (out, elem_scale);
-    }
-    (elem.clone(), elem_scale)
-}
-
 /// Return value from apply_stroke: (opacity, alignment).
 fn apply_stroke(
     ctx: &CanvasRenderingContext2d,
@@ -485,13 +422,6 @@ fn apply_stroke_with_gradient(
                 ctx.set_stroke_style_str(&css_color(&s.color));
             }
             // Inside/outside use 2x width; the clip removes the unwanted half.
-            // The element-transform counter-scale is already baked into
-            // `s.width` here: `counter_scaled_element` rebinds the element to a
-            // copy whose stroke width is divided by the accumulated
-            // element-transform scale at body entry, so the element transform
-            // (already on the painter) does NOT thicken the stroke — it renders
-            // at the nominal, zoom-scaled width, cancelling the matrix's stroke
-            // scaling and the scale_strokes double-scale.
             let effective_width = match s.align {
                 StrokeAlign::Center => s.width,
                 StrokeAlign::Inside | StrokeAlign::Outside => s.width * 2.0,
@@ -642,22 +572,6 @@ impl TargetSize {
     }
 }
 
-fn draw_element(
-    ctx: &CanvasRenderingContext2d,
-    target: TargetSize,
-    elem: &Element,
-    ancestor_vis: Visibility,
-    precision: f64,
-) {
-    // Top-level / subtree entry: the accumulated element-transform scale
-    // starts at 1.0 (the identity). It accumulates down the Group/Layer
-    // recursion in draw_element_body.
-    draw_element_scaled(ctx, target, elem, ancestor_vis, precision, 1.0);
-}
-
-/// As [draw_element], but carrying the accumulated element-transform scale
-/// from the ancestor chain (see [accumulate_element_scale]). The public
-/// [draw_element] seeds this at 1.0.
 /// Fill the current path under a DECLARED fill rule -- the one lowering of
 /// `FillRule` onto the canvas API in this file.
 ///
@@ -677,13 +591,15 @@ fn fill_under_rule(ctx: &CanvasRenderingContext2d, rule: crate::geometry::elemen
     }
 }
 
-fn draw_element_scaled(
+/// Draw `elem` on a surface of `target`'s size. A scale in the drawing scales
+/// its strokes and corners, as the context does of itself (SCALE_TOOL.md, Apply
+/// behavior, clause 2).
+fn draw_element(
     ctx: &CanvasRenderingContext2d,
     target: TargetSize,
     elem: &Element,
     ancestor_vis: Visibility,
     precision: f64,
-    element_scale: f64,
 ) {
     // Opacity mask: when an element carries an active mask,
     // redirect rendering through the mask composite path. The plan
@@ -695,22 +611,22 @@ fn draw_element_scaled(
             // subtree is expressible on the seam takes the ratified A6 element
             // bracket; everything else keeps the legacy composite below,
             // unchanged. See [draw_masked_element_through_the_seam] for the
-            // four conditions and for what changes on screen when it fires.
-            if draw_masked_element_through_the_seam(ctx, elem, ancestor_vis, element_scale) {
+            // three conditions and for what changes on screen when it fires.
+            if draw_masked_element_through_the_seam(ctx, elem, ancestor_vis) {
                 return;
             }
-            draw_element_with_mask(ctx, target, elem, mask, plan, ancestor_vis, precision, element_scale);
+            draw_element_with_mask(ctx, target, elem, mask, plan, ancestor_vis, precision);
             return;
         }
     }
     let vis = std::cmp::min(ancestor_vis, elem.visibility());
     if vis != Visibility::Invisible
         && crate::geometry::element::is_drawn_apart(elem, vis)
-        && draw_apart(ctx, target, elem, ancestor_vis, precision, element_scale)
+        && draw_apart(ctx, target, elem, ancestor_vis, precision)
     {
         return;
     }
-    draw_element_body(ctx, target, elem, ancestor_vis, precision, element_scale);
+    draw_element_body(ctx, target, elem, ancestor_vis, precision);
 }
 
 /// Draw an element apart and put the picture down once, with the mode, the
@@ -726,7 +642,6 @@ fn draw_apart(
     elem: &Element,
     ancestor_vis: Visibility,
     precision: f64,
-    element_scale: f64,
 ) -> bool {
     let (scratch_idx, _lease) = ScratchLease::acquire();
     if target.w == 0 || target.h == 0 {
@@ -736,7 +651,7 @@ fn draw_apart(
         return false;
     };
     let view = read_ctx_transform(ctx);
-    let part = match (view, crate::geometry::element::painted_box(elem, element_scale)) {
+    let part = match (view, crate::geometry::element::painted_box(elem)) {
         (Some(view), Some(reached)) => match device_part(view, reached, target) {
             Some(part) => part,
             None => return true, // all of it is off the page
@@ -747,7 +662,7 @@ fn draw_apart(
     if let Some((a, b, c, d, e, f)) = view {
         off.ctx().set_transform(a, b, c, d, e, f).ok();
     }
-    draw_element_body(off.ctx(), target, &as_drawn_apart(elem), ancestor_vis, precision, element_scale);
+    draw_element_body(off.ctx(), target, &as_drawn_apart(elem), ancestor_vis, precision);
     off.composite_part_onto(ctx, part, CompositeOp::Blend(elem.mode()), ctx.global_alpha() * elem.opacity());
     true
 }
@@ -775,59 +690,6 @@ fn as_drawn_apart(elem: &Element) -> Element {
     let common = plain.common_mut();
     (common.mode, common.opacity) = (crate::painter::BlendMode::Normal, 1.0);
     plain
-}
-
-/// Would production's `counter_scaled_element` change anything the seam would
-/// not? `acc` is the accumulated element-transform scale arriving at `elem`.
-///
-/// ⛔ THIS IS A DIVERGENCE GUARD, NOT A CAPABILITY QUESTION, which is why it
-/// lives here and not in the router. Production counter-scales a stroke width
-/// (and a rounded rect's corner radii) by the accumulated ELEMENT-transform
-/// scale at every level, so a stroke renders at its nominal width under a
-/// scaling transform. The `Painter` seam carries no such notion: it paints the
-/// width it is handed. The leaf routes production already takes are safe
-/// because they convert a leaf paint AFTER `counter_scaled_element` has rebound
-/// the element; the A6 bracket enters BEFORE that and swallows a whole subtree,
-/// so it must ask.
-///
-/// The scale test matches [counter_scaled_element]'s own condition exactly,
-/// rather than approximating it — two spellings of one threshold is how the
-/// guard and the thing it guards drift apart.
-fn subtree_would_be_counter_scaled(elem: &Element, acc: f64) -> bool {
-    let s = acc * transform_scale_factor(elem.transform());
-    let scaled = s > 1e-6 && (s - 1.0).abs() > 1e-9;
-    if scaled
-        && (elem.stroke().is_some()
-            || matches!(elem, Element::Rect(r) if r.rx != 0.0 || r.ry != 0.0))
-    {
-        return true;
-    }
-    // The mask artwork restarts the accumulation at 1.0 — `draw_element_with_mask`
-    // renders the subtree through `draw_element`, whose public entry seeds the
-    // scale at the identity. Ported, not re-derived.
-    if let Some(m) = elem.common().mask.as_deref().filter(|m| !m.disabled) {
-        if subtree_would_be_counter_scaled(&m.subtree, 1.0) {
-            return true;
-        }
-    }
-    if let Some(children) = elem.children() {
-        if children.iter().any(|c| subtree_would_be_counter_scaled(c, s)) {
-            return true;
-        }
-    }
-    // A live copy has no children: it draws its original, under its own scale.
-    // Nor has a shape under a scale of its own, which draws what is under it.
-    let mut inside = false;
-    if let Element::Live(v) = elem {
-        match v {
-            crate::geometry::live::LiveVariant::Reference(r) => crate::document::id_index::draw_original(r, |original| {
-                inside = subtree_would_be_counter_scaled(original, s);
-            }),
-            crate::geometry::live::LiveVariant::Transformed(t) => inside = subtree_would_be_counter_scaled(&t.child, s),
-            _ => {}
-        }
-    }
-    inside
 }
 
 // ⚖️ HISTORY, because a deleted refusal leaves no trace at the site that
@@ -871,7 +733,7 @@ fn subtree_would_be_counter_scaled(elem: &Element, acc: f64) -> bool {
 /// agree at `ancestors × own`, which is why this went unseen; they diverge, in
 /// both directions, as soon as the masked element's body overlaps itself.
 ///
-/// # The four conditions, each a different kind of refusal
+/// # The three conditions, each a different kind of refusal
 ///
 /// 1. **`ancestor_vis` must be `Preview`.** The seam has no outline lowering and
 ///    no invisible cap; both are inherited state this function cannot see from
@@ -881,32 +743,10 @@ fn subtree_would_be_counter_scaled(elem: &Element, acc: f64) -> bool {
 ///    ([`subtree_needs_legacy`]) — body AND mask artwork. A legacy-only
 ///    descendant is DROPPED by `emit_element`, and legacy-only mask artwork
 ///    gives `M = 0`, which deletes the element.
-/// 3. **Nothing in the subtree may be counter-scaled**
-///    ([`subtree_would_be_counter_scaled`]) — a divergence between the seam
-///    and this file rather than between backends, which is why it is not a
-///    capability. (A second refusal of this kind, the reveal-bbox frame
-///    clause, stood here until the 2026-08-31 ruling answered the frame
-///    question; see the history note above `mask_plan`'s guards.)
-/// 4. **The context's world transform must be readable.** A fresh layer surface
+/// 3. **The context's world transform must be readable.** A fresh layer surface
 ///    starts at identity; without the frame it opens at the wrong origin. The
 ///    read is this file's existing `read_ctx_transform`, the same one the legacy
 ///    composite uses, and it crosses to the painter as an explicit parameter.
-///
-/// # 📌 THE COST, NAMED RATHER THAN ASSUMED AWAY
-///
-/// Conditions 2 and 3 are TWO separate walks of the masked element's subtree
-/// ([`subtree_needs_legacy`], [`subtree_would_be_counter_scaled`]; a third,
-/// the reveal-bbox frame clause, was retired by the 2026-08-31 ruling), run
-/// per masked element per frame and each short-circuiting on its first hit.
-/// They are kept separate because they answer unrelated questions, one of
-/// which lives in another module, and each is independently testable —
-/// folding them into one traversal would trade that for a constant factor.
-///
-/// ⚠️ NOT BENCHMARKED. The argument for the cost being acceptable is that each
-/// walk is `O(subtree)` and the render that follows is also `O(subtree)`, so
-/// this is a constant factor rather than a change of order, and it is paid only
-/// on masked elements. That is an argument, not a measurement, and a document
-/// with many deep masked subtrees is where it would first be wrong.
 ///
 /// ⛔ NO `cfg(feature = "web")` HERE, DELIBERATELY. The first cut carried one,
 /// plus a `cfg(not(web))` stub returning `false` — a whole second arm that
@@ -917,15 +757,11 @@ fn draw_masked_element_through_the_seam(
     ctx: &CanvasRenderingContext2d,
     elem: &Element,
     ancestor_vis: Visibility,
-    element_scale: f64,
 ) -> bool {
     use crate::painter::capability::Caps;
     use crate::painter::Painter as _;
 
     if ancestor_vis != Visibility::Preview {
-        return false;
-    }
-    if subtree_would_be_counter_scaled(elem, element_scale) {
         return false;
     }
     let Some((a, b, c, d, e, f)) = read_ctx_transform(ctx) else {
@@ -1433,7 +1269,6 @@ fn draw_element_with_mask(
     plan: MaskPlan,
     ancestor_vis: Visibility,
     precision: f64,
-    element_scale: f64,
 ) {
     // The inherited ancestor-group alpha product, read BEFORE this function
     // touches `ctx`. Same idiom as the unmasked path (`draw_element_body`
@@ -1451,7 +1286,7 @@ fn draw_element_with_mask(
         None => {
             // No scratch surface can be made (no DOM) — fall back to the
             // no-mask path rather than draw nothing.
-            draw_element_body(ctx, target, elem, ancestor_vis, precision, element_scale);
+            draw_element_body(ctx, target, elem, ancestor_vis, precision);
             return;
         }
     };
@@ -1471,15 +1306,13 @@ fn draw_element_with_mask(
     }
 
     // Pass 1: draw the element body (skipping the mask dispatch so
-    // we don't recurse into ourselves) onto the offscreen canvas. The
-    // masked element carries the inherited element-transform scale so its
-    // own stroke is counter-scaled like any other. The parents' alpha goes into
+    // we don't recurse into ourselves) onto the offscreen canvas. The parents' alpha goes into
     // each thing it paints, and its own is spent once, on the finished picture
     // (OPACITY.md, the masked element is an isolated layer), as the seam does.
     {
         let _ctx_guard = CtxSaveGuard::new(off_ctx);
         off_ctx.set_global_alpha(parent_alpha);
-        draw_element_body(off_ctx, target, &as_drawn_apart(elem), ancestor_vis, precision, element_scale);
+        draw_element_body(off_ctx, target, &as_drawn_apart(elem), ancestor_vis, precision);
     }
 
     // Pass 2: apply the mask's effective transform (per
@@ -1610,7 +1443,6 @@ fn draw_element_body(
     elem: &Element,
     ancestor_vis: Visibility,
     precision: f64,
-    element_scale: f64,
 ) {
     // Effective visibility is the minimum of the inherited (capping)
     // visibility and this element's own. Groups/Layers propagate the
@@ -1630,17 +1462,6 @@ fn draw_element_body(
     // RAII-balanced save: restores on every exit path (see CtxSaveGuard).
     let _ctx_guard = CtxSaveGuard::new(ctx);
     apply_transform(ctx, elem.transform());
-    // Counter-scale the element's own stroke at the SOURCE: rebind `elem` to a
-    // copy whose stroke width is divided by the accumulated element-transform
-    // scale, so the element transform (now on the painter) does NOT thicken it
-    // — it renders at the nominal, zoom-scaled width, cancelling the matrix's
-    // stroke scaling and the scale_strokes double-scale. Because the divided
-    // width lives on the element itself, EVERY stroke.width reader below (the
-    // pen width AND the Line arrowhead setback) sees it. `elem_scale` is
-    // threaded to children. Uses the ELEMENT chain only — stroke still scales
-    // with zoom. Matches the Python/OCaml element-copy reference.
-    let (elem_copy, elem_scale) = counter_scaled_element(elem, element_scale);
-    let elem = &elem_copy;
     let base_alpha = parent_alpha * elem.opacity();
     ctx.set_global_alpha(base_alpha);
     ctx.set_global_composite_operation(blend_mode_css(blend_mode_at(elem, effective))).ok();
@@ -2421,23 +2242,20 @@ fn draw_element_body(
         Element::Group(g) => {
             // Cap each child's effective visibility by our own
             // effective visibility (which already incorporates our
-            // ancestor's cap). Thread the accumulated element-transform
-            // scale so a stroked shape inside this (possibly scaled) group
-            // is counter-scaled by the full ancestor chain.
+            // ancestor's cap).
             for child in &g.children {
-                draw_element_scaled(ctx, target, child, effective, precision, elem_scale);
+                draw_element(ctx, target, child, effective, precision);
             }
         }
         Element::Layer(l) => {
             for child in &l.children {
-                draw_element_scaled(ctx, target, child, effective, precision, elem_scale);
+                draw_element(ctx, target, child, effective, precision);
             }
         }
         // ⭐ THE LIVE TRANSFORM OPERATION (council 2026-10-16, ruling 4), as the
         // Mac's `drawTransformed` has it. Scale Strokes ON draws the child UNDER
-        // the matrix, which is no scale to keep a stroke's width under; OFF draws
-        // a copy of it with every coordinate mapped, so the stroke keeps its own
-        // width on every edge. The context already carries the wrapper's own
+        // the matrix; OFF draws a copy of it with every coordinate mapped, so the
+        // stroke keeps its own width on every edge. The context already carries the wrapper's own
         // transform and alpha. This walk draws the child and not the seam, which
         // draws nothing for an arrowhead, a brush, a varying width or an
         // underline (`paint/scaled_shapes.json`).
@@ -2445,17 +2263,16 @@ fn draw_element_body(
             if t.scale_strokes {
                 let _ctx_guard = CtxSaveGuard::new(ctx);
                 apply_transform(ctx, Some(&t.matrix));
-                draw_element_scaled(ctx, target, &t.child, effective, precision, elem_scale);
+                draw_element(ctx, target, &t.child, effective, precision);
             } else {
-                let mapped = crate::geometry::transformed::map_element_geometry(&t.child, &t.matrix);
-                draw_element_scaled(ctx, target, &mapped, effective, precision, elem_scale);
+                crate::geometry::transformed::draw_kept(t, |child| draw_element(ctx, target, child, effective, precision));
             }
         }
         // A live copy draws what its original draws (SYMBOLS.md §3). The context
         // already carries the copy's own transform and opacity.
         Element::Live(crate::geometry::live::LiveVariant::Reference(r)) => {
             crate::document::id_index::draw_original(r, |original| {
-                draw_element_scaled(ctx, target, original, effective, precision, elem_scale);
+                draw_element(ctx, target, original, effective, precision);
             });
         }
         Element::Live(v) => {
@@ -3416,242 +3233,6 @@ mod tests {
     fn css_color_opaque_black() {
         let c = Color::Rgb { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
         assert_eq!(css_color(&c), "rgb(0,0,0)");
-    }
-
-    // An element's own STROKE is drawn UNDER the element transform, so the
-    // matrix would scale the stroke width (on top of any scale_strokes bake) —
-    // a double-scale. `transform_scale_factor` is the per-transform
-    // sqrt(|det|); `counter_scaled_element` accumulates it down the ancestor
-    // chain and returns a COPY of the element whose stroke width is divided by
-    // that scale, so EVERY stroke.width reader (the pen width AND the Line
-    // arrowhead setback) sees the divided width — matching the Python/OCaml
-    // element-copy reference (8ac2f4d1 / 60ed68fb). The element transform never
-    // thickens the stroke (it stays zoom-scaled).
-    #[test]
-    fn transform_scale_factor_cases() {
-        // None -> identity scale.
-        assert_eq!(transform_scale_factor(None), 1.0);
-        // Uniform 2x -> sqrt(2*2) = 2.
-        let t2 = Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 };
-        assert_eq!(transform_scale_factor(Some(&t2)), 2.0);
-        // det = 2 * 8 = 16 -> sqrt = 4.
-        let t16 = Transform { a: 2.0, b: 0.0, c: 0.0, d: 8.0, e: 0.0, f: 0.0 };
-        assert_eq!(transform_scale_factor(Some(&t16)), 4.0);
-        // Degenerate (det 0) -> 1.0, never a divide-by-zero.
-        let t0 = Transform { a: 0.0, b: 0.0, c: 0.0, d: 0.0, e: 0.0, f: 0.0 };
-        assert_eq!(transform_scale_factor(Some(&t0)), 1.0);
-    }
-
-    // Build a stroked rect (stroke width `w`) carrying the given own transform.
-    fn stroked_rect(w: f64, transform: Option<Transform>) -> Element {
-        use crate::geometry::element::{RectElem, CommonProps};
-        let mut common = CommonProps::default();
-        common.transform = transform;
-        Element::Rect(RectElem {
-            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
-            fill: None,
-            stroke: Some(Stroke::new(Color::new(0.0, 0.0, 0.0, 1.0), w)),
-            common,
-            fill_gradient: None, stroke_gradient: None,
-        })
-    }
-
-    // -----------------------------------------------------------------
-    // PH4 — the counter-scale divergence guard
-    // -----------------------------------------------------------------
-
-    fn scale2() -> Transform { Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 } }
-
-    fn filled_rect(transform: Option<Transform>) -> Element {
-        use crate::geometry::element::{CommonProps, Fill, RectElem};
-        let mut common = CommonProps::default();
-        common.transform = transform;
-        Element::Rect(RectElem {
-            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
-            fill: Some(Fill { color: Color::new(0.0, 0.0, 0.0, 1.0), opacity: 1.0 }),
-            stroke: None, common, fill_gradient: None, stroke_gradient: None,
-        })
-    }
-
-    fn group_of(children: Vec<Element>, transform: Option<Transform>) -> Element {
-        use crate::geometry::element::{CommonProps, GroupElem};
-        use std::rc::Rc;
-        let mut common = CommonProps::default();
-        common.transform = transform;
-        Element::Group(GroupElem {
-            children: children.into_iter().map(Rc::new).collect(),
-            common, isolated_blending: false, knockout_group: false,
-        })
-    }
-
-    fn with_mask(mut elem: Element, artwork: Element) -> Element {
-        use crate::geometry::element::Mask;
-        elem.common_mut().mask = Some(Box::new(Mask {
-            subtree: Box::new(artwork),
-            clip: true, invert: false, disabled: false,
-            linked: true, unlink_transform: None,
-        }));
-        elem
-    }
-
-    // (The reveal-bbox frame clause and its firing test stood here until the
-    // 2026-08-31 ruling retired the refusal; the agreement it protected is now
-    // pinned pixel-side by the two reveal fixtures in `ph4_conversion_tests`.)
-
-    /// The guard fires exactly where `counter_scaled_element` would DO
-    /// something — a stroke (or a rounded corner) under a non-unit accumulated
-    /// element scale — and nowhere else.
-    #[test]
-    fn counter_scale_guard_fires_on_a_scaled_stroke_only() {
-        // A stroke at unit scale: nothing to counter-scale.
-        assert!(!subtree_would_be_counter_scaled(&stroked_rect(4.0, None), 1.0));
-        // The same stroke under a 2x transform: production would halve the width.
-        assert!(subtree_would_be_counter_scaled(&stroked_rect(4.0, Some(scale2())), 1.0));
-        // …and the scale can arrive from the ANCESTOR chain instead.
-        assert!(subtree_would_be_counter_scaled(&stroked_rect(4.0, None), 2.0));
-        // A FILL under the same 2x transform is untouched by counter-scaling.
-        assert!(!subtree_would_be_counter_scaled(&filled_rect(Some(scale2())), 1.0),
-                "counter-scaling only rewrites stroke width and corner radii; \
-                 refusing a plain fill would convert nothing under any zoom");
-    }
-
-    /// A rounded rect's radii are counter-scaled too, so it is the second
-    /// carrier — and it has its own arm because a guard reading only `stroke()`
-    /// passes every assertion above.
-    #[test]
-    fn counter_scale_guard_fires_on_a_scaled_rounded_rect() {
-        let mut r = filled_rect(Some(scale2()));
-        if let Element::Rect(e) = &mut r { e.rx = 3.0; e.ry = 3.0; }
-        assert!(subtree_would_be_counter_scaled(&r, 1.0));
-        // CONTROL: the same corner at unit scale converts.
-        let mut r = filled_rect(None);
-        if let Element::Rect(e) = &mut r { e.rx = 3.0; e.ry = 3.0; }
-        assert!(!subtree_would_be_counter_scaled(&r, 1.0));
-    }
-
-    /// It reaches DESCENDANTS, accumulating the scale on the way down — which
-    /// is the arm that matters, because the A6 bracket swallows a subtree.
-    #[test]
-    fn counter_scale_guard_accumulates_down_the_children() {
-        // The scale is on the GROUP; the stroke is on the child.
-        let g = group_of(vec![stroked_rect(4.0, None)], Some(scale2()));
-        assert!(subtree_would_be_counter_scaled(&g, 1.0));
-        // CONTROL: the same tree with no transform anywhere converts.
-        let g = group_of(vec![stroked_rect(4.0, None)], None);
-        assert!(!subtree_would_be_counter_scaled(&g, 1.0));
-    }
-
-    /// ⛔ AND THE MASK ARTWORK RESTARTS AT THE IDENTITY, because
-    /// `draw_element_with_mask` renders the subtree through `draw_element`,
-    /// whose public entry seeds the element scale at 1.0. A guard that threaded
-    /// the element's scale into the artwork would refuse documents production
-    /// renders identically — the wrong direction for a divergence guard, since
-    /// it converts less while claiming to protect more.
-    #[test]
-    fn counter_scale_guard_restarts_the_accumulation_inside_the_mask() {
-        // Element scaled 2x, mask artwork stroked and UNTRANSFORMED: the artwork
-        // is drawn at scale 1.0 by legacy, so there is nothing to diverge on…
-        let e = with_mask(filled_rect(Some(scale2())), stroked_rect(4.0, None));
-        assert!(!subtree_would_be_counter_scaled(&e, 1.0),
-                "the mask artwork does not inherit the element's scale");
-        // …while artwork carrying its OWN scale does fire.
-        let e = with_mask(filled_rect(None), stroked_rect(4.0, Some(scale2())));
-        assert!(subtree_would_be_counter_scaled(&e, 1.0));
-    }
-
-    /// A live copy is drawn under the scale that reaches it, so the guard looks
-    /// at its original there.
-    #[test]
-    fn counter_scale_guard_looks_inside_a_live_copy() {
-        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
-        let with_id = |mut e: Element, id: &str| { e.common_mut().id = Some(id.into()); e };
-        let copy = |id: &str, transform: Option<Transform>| {
-            let common = crate::geometry::element::CommonProps { transform, ..Default::default() };
-            Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef(id.into()), common)))
-        };
-        let mut index = crate::document::id_index::IdIndex::new();
-        for e in [with_id(stroked_rect(4.0, None), "stroked"), with_id(filled_rect(None), "filled"),
-                  with_id(stroked_rect(4.0, Some(scale2())), "grown")] {
-            index = index.insert(e.common().id.clone().unwrap(), std::rc::Rc::new(e));
-        }
-        let _originals = install_paint_context(index, 0.5);
-        assert!(!subtree_would_be_counter_scaled(&copy("stroked", None), 1.0), "the control");
-        assert!(!subtree_would_be_counter_scaled(&copy("filled", Some(scale2())), 1.0), "nothing to keep");
-        assert!(subtree_would_be_counter_scaled(&copy("stroked", Some(scale2())), 1.0), "the copy's own scale");
-        assert!(subtree_would_be_counter_scaled(&copy("stroked", None), 2.0), "its parents' scale");
-        assert!(subtree_would_be_counter_scaled(&copy("grown", None), 1.0), "its original's scale");
-        // Nor has a shape under a scale of its own any children.
-        let scaled = |child: Element, transform| {
-            let mut t = crate::geometry::live::TransformedElem::new(std::rc::Rc::new(child), scale2(), true);
-            t.common.transform = transform;
-            Element::Live(LiveVariant::Transformed(t))
-        };
-        assert!(!subtree_would_be_counter_scaled(&scaled(stroked_rect(4.0, None), None), 1.0), "its matrix is no scale to keep a width under");
-        assert!(subtree_would_be_counter_scaled(&scaled(stroked_rect(4.0, None), Some(scale2())), 1.0), "its own transform is");
-        assert!(!subtree_would_be_counter_scaled(&scaled(filled_rect(None), Some(scale2())), 1.0));
-        // A group under a scale says no stroke of its own: the guard goes on in.
-        assert!(subtree_would_be_counter_scaled(&scaled(group_of(vec![stroked_rect(4.0, None)], None), Some(scale2())), 1.0));
-    }
-
-    /// A DISABLED mask is never drawn, so its artwork cannot diverge.
-    #[test]
-    fn counter_scale_guard_ignores_a_disabled_masks_artwork() {
-        let mut e = with_mask(filled_rect(None), stroked_rect(4.0, Some(scale2())));
-        e.common_mut().mask.as_mut().unwrap().disabled = true;
-        assert!(!subtree_would_be_counter_scaled(&e, 1.0));
-    }
-
-    #[test]
-    fn counter_scaled_element_divides_stroke() {
-        // A stroked rect (width 4) with its own 2x transform: combined scale is
-        // 2.0, so the returned COPY's stroke width is 4 / 2 = 2.0.
-        let t2 = Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 };
-        let rect = stroked_rect(4.0, Some(t2));
-        let (copy, scale) = counter_scaled_element(&rect, 1.0);
-        assert_eq!(scale, 2.0);
-        assert_eq!(copy.stroke().unwrap().width, 2.0);
-    }
-
-    #[test]
-    fn counter_scaled_element_no_transform_unchanged() {
-        // No transform -> scale 1.0 -> element returned unchanged (width 4).
-        let rect = stroked_rect(4.0, None);
-        let (copy, scale) = counter_scaled_element(&rect, 1.0);
-        assert_eq!(scale, 1.0);
-        assert_eq!(copy.stroke().unwrap().width, 4.0);
-    }
-
-    #[test]
-    fn counter_scaled_element_accumulates_with_parent() {
-        // A stroked rect (width 12) with its own 2x, inside a parent already at
-        // 3x: combined scale is 3 * 2 = 6, so the copy's width is 12 / 6 = 2.0.
-        let t2 = Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 };
-        let rect = stroked_rect(12.0, Some(t2));
-        let (copy, scale) = counter_scaled_element(&rect, 3.0);
-        assert_eq!(scale, 6.0);
-        assert_eq!(copy.stroke().unwrap().width, 2.0);
-    }
-
-    #[test]
-    fn counter_scaled_element_divides_corners() {
-        use crate::geometry::element::{RectElem, CommonProps};
-        // A rounded rect (rx/ry 10) with a 2x transform: corner radii are
-        // counter-scaled to 5, so the rendered corner stays fixed.
-        let mut common = CommonProps::default();
-        common.transform = Some(Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 });
-        let rect = Element::Rect(RectElem {
-            x: 0.0, y: 0.0, width: 100.0, height: 100.0, rx: 10.0, ry: 10.0,
-            fill: None, stroke: None, common,
-            fill_gradient: None, stroke_gradient: None,
-        });
-        let (copy, scale) = counter_scaled_element(&rect, 1.0);
-        assert_eq!(scale, 2.0);
-        if let Element::Rect(r) = &copy {
-            assert_eq!(r.rx, 5.0);
-            assert_eq!(r.ry, 5.0);
-        } else {
-            panic!("expected rect");
-        }
     }
 
     #[test]
@@ -4640,7 +4221,7 @@ mod ph4_conversion_tests {
 
     /// Render `elem` under an ancestor alpha of `parent`, either through the
     /// older composite (`older = true`) or through whatever
-    /// [`draw_element_scaled`] routes to today. Returns
+    /// [`draw_element`] routes to today. Returns
     /// `(alpha in the overlap, alpha outside it)`.
     fn render(elem: &Element, parent: f64, older: bool) -> (u8, u8) {
         let (s, ctx) = surface(8, 8);
@@ -4649,9 +4230,9 @@ mod ph4_conversion_tests {
         if older {
             let mask = elem.common().mask.as_deref().unwrap();
             let plan = mask_plan(mask).unwrap();
-            draw_element_with_mask(&ctx, target, elem, mask, plan, Visibility::Preview, 1.0, 1.0);
+            draw_element_with_mask(&ctx, target, elem, mask, plan, Visibility::Preview, 1.0);
         } else {
-            draw_element_scaled(&ctx, target, elem, Visibility::Preview, 1.0, 1.0);
+            draw_element(&ctx, target, elem, Visibility::Preview, 1.0);
         }
         // x=3 is inside BOTH body rects; x=1 is inside only the first.
         (alpha_at(&s, 3.0, 4.0), alpha_at(&s, 1.0, 4.0))
@@ -4703,7 +4284,7 @@ mod ph4_conversion_tests {
             isolated_blending: false,
             knockout_group: false,
         });
-        draw_element_scaled(&ctx, TargetSize::of(&s), &doc, Visibility::Preview, 1.0, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), &doc, Visibility::Preview, 1.0);
         assert_eq!(alpha_at(&s, 10.0, 4.0), 255,
                    "the bracket must open in the frame the context is already in");
         assert_eq!(alpha_at(&s, 2.0, 4.0), 0,
@@ -4721,9 +4302,9 @@ mod ph4_conversion_tests {
         if before {
             let m = elem.common().mask.as_deref().unwrap();
             let plan = mask_plan(m).unwrap();
-            draw_element_with_mask(&ctx, target, elem, m, plan, Visibility::Preview, 1.0, 1.0);
+            draw_element_with_mask(&ctx, target, elem, m, plan, Visibility::Preview, 1.0);
         } else {
-            draw_element_scaled(&ctx, target, elem, Visibility::Preview, 1.0, 1.0);
+            draw_element(&ctx, target, elem, Visibility::Preview, 1.0);
         }
         (0..width)
             .map(|x| if alpha_at(&s, x as f64 + 0.5, 4.0) > 127 { '#' } else { '.' })
@@ -4868,7 +4449,7 @@ mod ph4_conversion_tests {
         );
         let m = doc.common().mask.as_deref().unwrap();
         let plan = mask_plan(m).unwrap();
-        draw_element_with_mask(&ctx, TargetSize::of(&s), &doc, m, plan, Visibility::Preview, 1.0, 1.0);
+        draw_element_with_mask(&ctx, TargetSize::of(&s), &doc, m, plan, Visibility::Preview, 1.0);
         let ink: String = (0..20)
             .map(|x| if alpha_at(&s, x as f64 + 0.5, 4.0) > 127 { '#' } else { '.' })
             .collect();
@@ -4918,9 +4499,9 @@ mod ph4_conversion_tests {
             if before {
                 let m = body.common().mask.as_deref().unwrap();
                 let plan = mask_plan(m).unwrap();
-                draw_element_with_mask(&ctx, target, &body, m, plan, Visibility::Preview, 1.0, 1.0);
+                draw_element_with_mask(&ctx, target, &body, m, plan, Visibility::Preview, 1.0);
             } else {
-                draw_element_scaled(&ctx, target, &body, Visibility::Preview, 1.0, 1.0);
+                draw_element(&ctx, target, &body, Visibility::Preview, 1.0);
             }
             (0..16)
                 .map(|x| if alpha_at(&s, x as f64 + 0.5, 1.5) > 127 { '#' } else { '.' })
@@ -5116,7 +4697,7 @@ mod ctx_transform_tests {
         }));
         let mask = elem.common().mask.as_deref().unwrap().clone();
         let plan = mask_plan(&mask).unwrap();
-        draw_element_with_mask(&ctx, TargetSize::of(&s), &elem, &mask, plan, Visibility::Preview, 1.0, 1.0);
+        draw_element_with_mask(&ctx, TargetSize::of(&s), &elem, &mask, plan, Visibility::Preview, 1.0);
 
         let alpha = |x: f64| s.read_rgba(x as u32, 4, 1, 1).unwrap()[3];
         assert_eq!(alpha(10.0), 255,
@@ -5230,7 +4811,7 @@ mod fill_rule_pixel_tests {
     /// The LEGACY walk: `canvas::render`'s own `Element::Live` arm, raw `ctx`.
     fn legacy(elem: &Element) -> (u8, u8) {
         let (s, ctx) = surface(SIZE, SIZE);
-        draw_element_scaled(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0);
         (alpha_at(&s, HOLE.0, HOLE.1), alpha_at(&s, RING.0, RING.1))
     }
 
@@ -5352,7 +4933,7 @@ mod fill_rule_pixel_tests {
                 stroke_brush_overrides: None,
             });
             let (s, ctx) = surface(SIZE, SIZE);
-            draw_element_scaled(&ctx, TargetSize::of(&s), &e, Visibility::Preview, 1.0, 1.0);
+            draw_element(&ctx, TargetSize::of(&s), &e, Visibility::Preview, 1.0);
             (alpha_at(&s, HOLE.0, HOLE.1), alpha_at(&s, RING.0, RING.1))
         };
 
@@ -5438,7 +5019,7 @@ mod laid_out_runs_pixel_tests {
     fn inks(elem: &Element, y0: u32, y1: u32) -> bool {
         let s = WebSurface::offscreen(300, 100).expect("a DOM is present in the browser lane");
         let ctx = s.ctx().clone();
-        draw_element_scaled(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0);
         let px = s.read_rgba(0, y0, 300, y1 - y0).expect("in bounds");
         px.chunks(4).any(|p| p[3] > 0)
     }
@@ -5458,7 +5039,7 @@ mod laid_out_runs_pixel_tests {
     fn ink_extent(elem: &Element) -> Option<(u32, u32)> {
         let s = WebSurface::offscreen(300, 150).expect("a DOM is present in the browser lane");
         let ctx = s.ctx().clone();
-        draw_element_scaled(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0);
         let px = s.read_rgba(0, 0, 300, 150).expect("in bounds");
         let cols: Vec<u32> = (0..300u32)
             .filter(|&x| (0..150u32).any(|y| px[((y * 300 + x) * 4 + 3) as usize] > 0))
@@ -5497,7 +5078,7 @@ mod laid_out_runs_pixel_tests {
     fn inks_in(elem: &Element, x0: u32, x1: u32, y0: u32, y1: u32) -> bool {
         let s = WebSurface::offscreen(300, 100).expect("a DOM is present in the browser lane");
         let ctx = s.ctx().clone();
-        draw_element_scaled(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0);
         let px = s.read_rgba(x0, y0, x1 - x0, y1 - y0).expect("in bounds");
         px.chunks(4).any(|p| p[3] > 0)
     }
@@ -5549,7 +5130,7 @@ mod laid_out_runs_pixel_tests {
                 c["svg"].as_str().unwrap()));
             let s = WebSurface::offscreen(320, 320).expect("a DOM is present in the browser lane");
             let ctx = s.ctx().clone();
-            draw_element_scaled(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0, 1.0);
+            draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0);
             let b: Vec<u32> = c["box"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
             let px = s.read_rgba(b[0], b[1], b[2] - b[0], b[3] - b[1]).expect("in bounds");
             let (most, want) = (px.chunks(4).map(|p| p[3] as i64).max().unwrap(), c["alpha"].as_i64().unwrap());
@@ -5588,7 +5169,7 @@ mod laid_out_runs_pixel_tests {
             stroke: Some(Stroke::new(Color::WHITE, 2.0)), fill_gradient: None, stroke_gradient: None,
             common: crate::geometry::element::CommonProps { opacity: 0.5, ..Default::default() },
         });
-        draw_element_scaled(s.ctx(), TargetSize::of(&s), &e, Visibility::Preview, 1.0, 1.0);
+        draw_element(s.ctx(), TargetSize::of(&s), &e, Visibility::Preview, 1.0);
         let alpha = |x: u32, y: u32| s.read_rgba(x, y, 1, 1).unwrap()[3];
         let close = |x, y, want: u8| assert!(alpha(x, y).abs_diff(want) <= 2, "{x}, {y}: {}, want {want}", alpha(x, y));
         for (x, y, want) in [(70, 60, 128), (59, 49, 128), (81, 71, 128), (56, 60, 0), (84, 60, 0), (15, 15, 0)] { close(x, y, want); }
@@ -5596,14 +5177,20 @@ mod laid_out_runs_pixel_tests {
 
     /// `doc` with its first shape masked by `artwork`, a shape in SVG.
     fn masked_by(doc: Document, artwork: &str) -> Document {
+        let masked = masked_shape(doc.get_element(&vec![0, 0]).unwrap(), artwork);
+        doc.replace_element(&vec![0, 0], masked)
+    }
+
+    /// `elem` masked by `artwork`, a shape in SVG.
+    fn masked_shape(elem: &Element, artwork: &str) -> Element {
         let artwork = crate::geometry::svg::svg_to_document(&format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><g>{artwork}</g></svg>"));
-        let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
+        let mut elem = elem.clone();
         elem.common_mut().mask = Some(Box::new(Mask {
             subtree: Box::new(artwork.get_element(&vec![0, 0]).unwrap().clone()),
             clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
         }));
-        doc.replace_element(&vec![0, 0], elem)
+        elem
     }
 
     /// `paint/live_copies.json`, read from pixels: a live copy looks as the same
@@ -5635,7 +5222,7 @@ mod laid_out_runs_pixel_tests {
                     crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
                 let ctx = s.ctx().clone();
-                draw_element_scaled(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0, 1.0);
+                draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0);
                 s.read_rgba(0, 0, 300, 300).expect("in bounds")
             };
             let b = pixels(c["same_as"].as_str().unwrap(), None, false);
@@ -5656,15 +5243,29 @@ mod laid_out_runs_pixel_tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "paint/scaled_shapes.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 11, "the corpus shrank");
+        assert!(cases.len() >= 38, "the corpus shrank");
         let mut wrong = vec![];
         for c in cases {
             let pixels = |body: &str| {
                 let mut doc = crate::geometry::svg::svg_to_document(&format!(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>"));
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{body}</g></svg>",
+                    c["defs"].as_str().unwrap_or_default()));
                 if let Some(artwork) = c["mask"].as_str() { doc = masked_by(doc, artwork); }
+                let _copies = crate::document::id_index::install_paint_context(
+                    crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
+                if let (Some(inside), Some(same)) = (c["child_mask"].as_str(), c["same_mask"].as_str()) {
+                    let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
+                    elem = match &mut elem {
+                        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+                            t.child = std::rc::Rc::new(masked_shape(&t.child, inside));
+                            elem
+                        }
+                        _ => masked_shape(&elem, same),
+                    };
+                    doc = doc.replace_element(&vec![0, 0], elem);
+                }
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
-                draw_element_scaled(s.ctx(), TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0, 1.0);
+                draw_element(s.ctx(), TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0);
                 s.read_rgba(0, 0, 300, 300).expect("in bounds")
             };
             let (a, b) = (pixels(c["scaled"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
@@ -5698,8 +5299,8 @@ mod laid_out_runs_pixel_tests {
                 s.ctx().fill_rect(0.0, 0.0, 100.0, 100.0);
                 let elem = doc.get_element(&vec![0, 0]).unwrap();
                 match elem.common().mask.as_deref() {
-                    Some(m) if older => draw_element_with_mask(s.ctx(), TargetSize::of(&s), elem, m, mask_plan(m).unwrap(), Visibility::Outline, 1.0, 1.0),
-                    _ => draw_element_scaled(s.ctx(), TargetSize::of(&s), elem, Visibility::Outline, 1.0, 1.0),
+                    Some(m) if older => draw_element_with_mask(s.ctx(), TargetSize::of(&s), elem, m, mask_plan(m).unwrap(), Visibility::Outline, 1.0),
+                    _ => draw_element(s.ctx(), TargetSize::of(&s), elem, Visibility::Outline, 1.0),
                 }
                 let px = s.read_rgba(0, 0, 100, 100).expect("in bounds");
                 let dark = px.chunks(4).filter(|p| p[0] < 200).count();

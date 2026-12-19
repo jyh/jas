@@ -161,16 +161,118 @@ public func rectGeometryPathCommands(_ r: Rect) -> [PathCommand] {
 ///   `ellipseAxesThrough`, the rotation on its transform, which scales no
 ///   stroke);
 /// * lines, polylines, polygons and paths map their points; a group maps its
-///   children;
-/// * text, and any live kind but a wrapper, take the matrix on their transform.
+///   children, and a compound shape its operands;
+/// * text takes the matrix on its transform;
+/// * a live copy, a recorded and a generated shape have no coordinates of their
+///   own, so the matrix stays a live one round them (`kept`).
 ///
 /// The element's own transform folds into the mapping and scales the stroke by
-/// its √|det|, as the renderer does: exact when that transform is uniform.
+/// its √|det|, as the renderer does: exact when that transform is uniform. A
+/// brush is not scaled by it: its size is its library's.
 public func mapElementGeometry(_ elem: Element, _ m: Transform) -> Element {
     mapGeometry(elem, m, 1)
 }
 
+private func scaledWidths(_ points: [StrokeWidthPoint], _ k: Double) -> [StrokeWidthPoint] {
+    points.map { StrokeWidthPoint(t: $0.t, widthLeft: $0.widthLeft * k, widthRight: $0.widthRight * k) }
+}
+
+/// `child` under `m`, its stroke scaled by `k` and not by `m`: a live operation
+/// of its own, for a child whose coordinates cannot hold it. `k` goes onto the
+/// child as a plain scale, which scales a stroke, and comes out of the matrix.
+private func kept(_ child: Element, _ m: Transform, _ k: Double) -> TransformedElem {
+    if k == 1 || k == 0 { return TransformedElem(child: child, matrix: m, scaleStrokes: false) }
+    return TransformedElem(child: placedUnder(.scale(k, k), child),
+                           matrix: m.multiply(.scale(1 / k, 1 / k)), scaleStrokes: false)
+}
+
+/// Whether an operation that keeps strokes stays a live one round `child`,
+/// whatever is done to end it: nothing else can hold what it does.
+func keepsItsOperation(_ child: Element) -> Bool {
+    switch child {
+    case .live(.reference), .live(.recorded), .live(.generated): return true
+    default: return false
+    }
+}
+
+/// `elem` in a group of its own that looks as `e` does and stands under `transform`.
+private func grouped(_ elem: Element, asLookedBy e: Element, _ transform: Transform?) -> Element {
+    var g = Group(children: [elem])
+    (g.opacity, g.blendMode, g.mask, g.visibility) = (e.opacity, e.blendMode, e.mask, e.visibility)
+    g.transform = transform
+    return .group(g)
+}
+
+/// `elem` in the place of the wrapper `worn`, looking as that did. It wears
+/// that itself, or, where it cannot, a group round it does (the rule of
+/// `ReferenceElem.detached`). The wrapper's id, name and lock end with it.
+/// `transform` is the wrapper's, where nothing has folded it in yet.
+func wearing(_ worn: TransformedElem, _ elem: Element, transform: Transform?) -> Element {
+    let blends = elem.blendMode != .normal
+    if worn.mask != nil || blends && (worn.opacity < 1 || worn.blendMode != .normal) {
+        return grouped(elem, asLookedBy: .live(.transformed(worn)), transform)
+    }
+    var out = elem.withCommon(opacity: elem.opacity * worn.opacity, blendMode: blends ? nil : worn.blendMode)
+    if worn.visibility < out.visibility { out = out.withVisibility(worn.visibility) }
+    if let transform { out = placedUnder(transform, out) }
+    return out
+}
+
+/// What an operation that keeps strokes draws: its child with the matrix in the
+/// coordinates, standing where the operation did, and the resolver to draw it
+/// under. A live copy's original is mapped in the copy's place, and a shape that
+/// is its own outline is that outline. nil for a copy with no original.
+func drawnKept(_ t: TransformedElem, precision: Double, _ resolver: ElementResolver) -> (Element, ElementResolver)? {
+    func outline(_ rings: BoolPolygonSet, _ fill: Fill?, _ stroke: Stroke?) -> (Element, ElementResolver) {
+        let d: [PathCommand] = rings.filter { $0.count >= 2 }.flatMap { ring in
+            [.moveTo(ring[0].0, ring[0].1)] + ring.dropFirst().map { .lineTo($0.0, $0.1) } + [.closePath]
+        }
+        let shape = Element.path(Path(d: d, fill: fill, stroke: stroke, fillRule: FillRule(boolResultFillRule)))
+        return (mapGeometry(grouped(shape, asLookedBy: t.child, t.child.transform), t.matrix, 1), resolver)
+    }
+    var visiting = VisitSet()
+    switch t.child {
+    case .live(.reference(let copy)):
+        guard let original = copy.drawn(resolver) else { return nil }
+        let there = grouped(original, asLookedBy: t.child, copy.transform)
+        return (mapGeometry(there, t.matrix, 1), Within(outside: resolver, original: copy.target))
+    case .live(.recorded(let r)):
+        return outline(r.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting), r.fill, r.stroke)
+    case .live(.generated(let g)):
+        return outline(g.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting), g.fill, g.stroke)
+    default:
+        return (mapGeometry(t.child, t.matrix, 1), resolver)
+    }
+}
+
+/// `elem`, standing under `over` from here on, and its mask with it.
+func placedUnder(_ over: Transform, _ elem: Element) -> Element {
+    let out = elem.withTransformPremultiplied(over)
+    guard let mask = elem.mask, !mask.linked else { return out }
+    return withMask(out, mask: remade(mask, mask.subtreeElement, unlinked: mask.unlinkTransform.map { over.multiply($0) } ?? over))
+}
+
+private func remade(_ mask: Mask, _ artwork: Element, unlinked: Transform?) -> Mask {
+    Mask(subtreeElement: artwork, clip: mask.clip, invert: mask.invert, disabled: mask.disabled,
+         linked: mask.linked, unlinkTransform: unlinked)
+}
+
+/// `elem` under `mIn`, its stroke scaled by `kIn`, and its mask with it: the
+/// artwork is mapped as the shape is, whether it follows the shape's transform
+/// or stands where it was unlinked. What is left on the transform (a text's
+/// matrix, an ellipse's turn) a linked mask still follows.
 private func mapGeometry(_ elem: Element, _ mIn: Transform, _ kIn: Double) -> Element {
+    let out = mapShape(elem, mIn, kIn)
+    guard let mask = elem.mask, !keepsItsOperation(elem) else { return out }
+    let stands = mask.linked ? elem.transform : mask.unlinkTransform
+    var m = stands.map { mIn.multiply($0) } ?? mIn
+    let k = stands.map { kIn * uniformScale($0) } ?? kIn
+    if mask.linked && out.transform == m { return out }
+    if mask.linked, let back = out.transform?.inverse() { m = back.multiply(m) }
+    return withMask(out, mask: remade(mask, mapGeometry(mask.subtreeElement, m, k), unlinked: nil))
+}
+
+private func mapShape(_ elem: Element, _ mIn: Transform, _ kIn: Double) -> Element {
     var m = mIn, k = kIn
     if let t = elem.transform {
         m = mIn.multiply(t)
@@ -204,6 +306,7 @@ private func mapGeometry(_ elem: Element, _ mIn: Transform, _ kIn: Double) -> El
         let a = m.applyPoint(v.x1, v.y1), b = m.applyPoint(v.x2, v.y2)
         (v.x1, v.y1, v.x2, v.y2) = (a.0, a.1, b.0, b.1)
         v.stroke = scaledStroke(v.stroke, k)
+        v.widthPoints = scaledWidths(v.widthPoints, k)
         v.transform = nil
         return .line(v)
     case .polyline(var v):
@@ -219,6 +322,7 @@ private func mapGeometry(_ elem: Element, _ mIn: Transform, _ kIn: Double) -> El
     case .path(var v):
         v.d = mapPathCommands(v.d, m)
         v.stroke = scaledStroke(v.stroke, k)
+        v.widthPoints = scaledWidths(v.widthPoints, k)
         v.transform = nil
         return .path(v)
     case .group(var g):
@@ -233,13 +337,21 @@ private func mapGeometry(_ elem: Element, _ mIn: Transform, _ kIn: Double) -> El
         // An OFF wrapper inside composes into one OFF wrapper (exact); an ON
         // one scales what it holds by its √|det|, the renderer's rule.
         if t.scaleStrokes {
-            return mapGeometry(t.child, m.multiply(t.matrix), k * uniformScale(t.matrix))
+            return wearing(t, mapGeometry(t.child, m.multiply(t.matrix), k * uniformScale(t.matrix)), transform: nil)
         }
-        t.matrix = m.multiply(t.matrix)
-        t.transform = nil
+        let inner = kept(t.child, m.multiply(t.matrix), k)
+        (t.child, t.matrix, t.transform) = (inner.child, inner.matrix, nil)
         return .live(.transformed(t))
+    case .live(.compoundShape(var c)):
+        // The stroke goes round what the operands make, so they carry the map.
+        c.operands = c.operands.map { mapGeometry($0, m, k) }
+        c.stroke = scaledStroke(c.stroke, k)
+        c.transform = nil
+        return .live(.compoundShape(c))
+    case _ where keepsItsOperation(elem):
+        return .live(.transformed(kept(elem, mIn, kIn)))
     default:
-        // ⚠️ LIMIT: a stroke there is then scaled by the matrix.
+        // Text keeps its glyphs, which have no stroke.
         return elem.withTransformSet(m)
     }
 }

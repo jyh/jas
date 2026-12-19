@@ -1218,24 +1218,24 @@ impl TransformedElem {
     ///   ([`crate::geometry::transformed::map_element_geometry`]): a rect stays a
     ///   rect under an axis-aligned scale, and becomes a path only when the
     ///   matrix rotates or shears it.
-    /// * The wrapper's own transform composes on top (it was outside), and its
-    ///   opacity multiplies into the child's. Its id and name END with it; the
-    ///   child keeps its own.
+    /// * The wrapper's own transform composes on top (it was outside), and the
+    ///   child wears its looks ([`crate::geometry::transformed::wearing`]). Its
+    ///   id and name END with it; the child keeps its own.
+    /// * OFF over a live copy, a recorded or a generated shape is not ended:
+    ///   the child has no coordinates to hold it, so the wrapper stays.
     pub fn released(&self) -> Element {
-        let mut out = if self.scale_strokes {
+        use crate::geometry::transformed::{keeps_its_operation, map_element_geometry, place_under, wearing};
+        if !self.scale_strokes && keeps_its_operation(&self.child) {
+            return Element::Live(LiveVariant::Transformed(self.clone()));
+        }
+        let out = if self.scale_strokes {
             let mut c = (*self.child).clone();
-            let t = c.transform().map_or(self.matrix, |t| self.matrix.multiply(t));
-            c.common_mut().transform = Some(t);
+            place_under(c.common_mut(), &self.matrix);
             c
         } else {
-            crate::geometry::transformed::map_element_geometry(&self.child, &self.matrix)
+            map_element_geometry(&self.child, &self.matrix)
         };
-        if let Some(w) = self.common.transform {
-            let inner = out.transform().copied();
-            out.common_mut().transform = Some(inner.map_or(w, |t| w.multiply(&t)));
-        }
-        out.common_mut().opacity *= self.common.opacity;
-        out
+        wearing(&self.common, out)
     }
 
     /// The child's region, mapped into the wrapper's coordinates. Geometry

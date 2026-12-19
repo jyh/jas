@@ -5903,6 +5903,16 @@ mod tests {
         Controller::release_transform(&mut plain);
         assert_eq!(plain.document().layers, layers);
         assert!(!plain.can_undo(), "a no-op release leaves no undo step");
+        // A live copy has no coordinates to hold a scale that keeps its stroke.
+        let copy = Element::Live(LiveVariant::Reference(crate::geometry::live::ReferenceElem::new(crate::geometry::live::ElementRef("o".into()), Default::default())));
+        let kept = Element::Live(LiveVariant::Transformed(crate::geometry::live::TransformedElem::new(
+            Rc::new(copy), crate::geometry::element::Transform::scale(2.0, 3.0), false)));
+        let held = plain.document().replace_element(&vec![0, 0], kept.clone());
+        let mut held = Model::new(held, None);
+        Controller::set_selection(&mut held, vec![ElementSelection::all(vec![0, 0])]);
+        Controller::release_transform(&mut held);
+        assert_eq!(held.document().get_element(&vec![0, 0]), Some(&kept), "its wrapper stays");
+        assert!(!held.can_undo(), "nothing changed, so nothing to undo");
     }
 
     #[test]
