@@ -44,6 +44,7 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 
 use crate::document::document::Document;
+use crate::document::id_index::{install_paint_context, rebuild_id_index, IdIndex};
 use crate::painter::capability::Caps;
 use crate::painter::direct2d::painter::Direct2DPainter;
 use crate::painter::element_render::subtree_needs_legacy;
@@ -549,8 +550,11 @@ pub unsafe extern "C" fn jas_load_svg(engine: *mut c_void, svg: *const u8, len: 
 /// nothing was written.
 ///
 /// `subtree_needs_legacy`, not `element_needs_legacy`: a legacy-only DESCENDANT
-/// is dropped just as silently as a legacy-only root.
-fn first_unpaintable(doc: &Document, caps: Caps) -> Option<usize> {
+/// is dropped just as silently as a legacy-only root. So is the original of a
+/// live copy, which may be a symbol no layer holds: `index` is the document's
+/// ids, to look it up by.
+fn first_unpaintable(doc: &Document, index: IdIndex, caps: Caps) -> Option<usize> {
+    let _originals = install_paint_context(index, crate::geometry::live::DEFAULT_PRECISION);
     doc.layers
         .iter()
         .position(|layer| subtree_needs_legacy(layer, caps))
@@ -593,7 +597,7 @@ unsafe fn paint_document_into(
         let painter = Direct2DPainter::new(rt);
         Caps::of(&painter)
     };
-    if first_unpaintable(doc, caps).is_some() {
+    if first_unpaintable(doc, rebuild_id_index(doc), caps).is_some() {
         // ⛔ RETURN BEFORE `BeginDraw`. Nothing has touched the surface, which is
         // what makes this a refusal rather than a report about a frame the host
         // is about to present anyway.
@@ -735,7 +739,7 @@ unsafe fn paint_frame_into(surface: *mut c_void, engine: &crate::ffi::JasEngine)
     // OVERLAY is not subject to it -- it is this crate's own drawing, built
     // from primitives every backend supports, not user content of unknown
     // shape.
-    if engine.with_document(|doc| first_unpaintable(doc, caps).is_some()) {
+    if engine.with_model(|m| first_unpaintable(m.document(), m.id_index().clone(), caps).is_some()) {
         return JAS_PAINT_DOCUMENT_INCOMPLETE;
     }
 
@@ -1838,6 +1842,10 @@ mod tests {
         Document { layers, ..Document::default() }
     }
 
+    fn unpaintable(doc: &Document, caps: Caps) -> Option<usize> {
+        first_unpaintable(doc, rebuild_id_index(doc), caps)
+    }
+
     fn a_paintable_rect() -> Element {
         Element::Rect(RectElem {
             x: 5.0, y: 5.0, width: 60.0, height: 40.0, rx: 0.0, ry: 0.0,
@@ -2113,12 +2121,31 @@ mod tests {
         let caps = Caps::NONE
             .with(crate::painter::capability::Capability::IsolatedLayers)
             .with(crate::painter::capability::Capability::MaskLayers);
-        assert_eq!(first_unpaintable(&doc_with(vec![a_paintable_rect()]), caps), None);
+        assert_eq!(unpaintable(&doc_with(vec![a_paintable_rect()]), caps), None);
         assert_eq!(
-            first_unpaintable(&doc_with(vec![a_paintable_rect(), an_unpaintable_element()]), caps),
+            unpaintable(&doc_with(vec![a_paintable_rect(), an_unpaintable_element()]), caps),
             Some(1),
             "and it must name WHICH layer, not merely that one exists"
         );
+    }
+
+    /// A live copy is refused where its original is. The original may be a
+    /// symbol, which no layer holds, so the question needs the document's ids.
+    #[test]
+    fn the_completeness_check_looks_inside_a_live_copy() {
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
+        let caps = Caps::NONE
+            .with(crate::painter::capability::Capability::IsolatedLayers)
+            .with(crate::painter::capability::Capability::MaskLayers);
+        let drawn_by = |mut master: Element| {
+            master.common_mut().id = Some("m".into());
+            let mut doc = doc_with(vec![Element::Live(LiveVariant::Reference(
+                ReferenceElem::new(ElementRef("m".into()), Default::default())))]);
+            doc.symbols = vec![master];
+            doc
+        };
+        assert_eq!(unpaintable(&drawn_by(a_paintable_rect()), caps), None);
+        assert_eq!(unpaintable(&drawn_by(an_unpaintable_element()), caps), Some(0));
     }
 
     // -----------------------------------------------------------------------

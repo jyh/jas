@@ -11,7 +11,7 @@ import Testing
     let corpus = try #require(try JSONSerialization.jsonObject(
         with: Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/live_copies.json"))) as? [String: Any])
     let cases = try #require(corpus["cases"] as? [[String: Any]])
-    #expect(cases.count >= 19, "the live-copy corpus lost cases: \(cases.count)")
+    #expect(cases.count >= 24, "the live-copy corpus lost cases: \(cases.count)")
     for c in cases {
         let name = c["name"] as? String ?? ""
         func open(_ body: String) throws -> Document {
@@ -21,7 +21,12 @@ import Testing
         if let hex = c["fill"] as? String {
             copy = copy.replaceElement([0, 0], with: withFill(copy.getElement([0, 0]), fill: Fill(color: try #require(Color.fromHex(hex)))))
         }
-        let twin = try open(#require(c["same_as"] as? String))
+        var twin = try open(#require(c["same_as"] as? String))
+        if let artwork = c["mask"] as? String {
+            let mask = Mask(subtreeElement: try open(artwork).getElement([0, 0]), clip: true, invert: false)
+            copy = copy.replaceElement([0, 0], with: withMask(copy.getElement([0, 0]), mask: mask))
+            twin = twin.replaceElement([0, 0], with: withMask(twin.getElement([0, 0]), mask: mask))
+        }
         guard case .live(.reference) = try #require(copy.layers[0].children.first) else {
             Issue.record("\(name): the reader kept no live copy, so this case tests nothing"); continue
         }

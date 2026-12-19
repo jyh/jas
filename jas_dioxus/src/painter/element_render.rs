@@ -329,7 +329,14 @@ pub fn subtree_needs_legacy(elem: &Element, caps: Caps) -> bool {
             return true;
         }
     }
-    false
+    // A live copy has no children: it draws its original, and needs what that
+    // needs. Looked up in the installed paint context, as the drawing is, so
+    // the caller asks with the document's ids in place.
+    let mut inside = false;
+    if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = elem {
+        crate::document::id_index::draw_original(r, |original| inside = subtree_needs_legacy(original, caps));
+    }
+    inside
 }
 
 /// ⭐ ROW DA's PREDICATE: does this text element still need the legacy renderer?

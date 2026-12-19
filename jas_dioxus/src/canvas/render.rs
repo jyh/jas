@@ -744,7 +744,12 @@ fn subtree_would_be_counter_scaled(elem: &Element, acc: f64) -> bool {
             return true;
         }
     }
-    false
+    // A live copy has no children: it draws its original, under its own scale.
+    let mut inside = false;
+    if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = elem {
+        crate::document::id_index::draw_original(r, |original| inside = subtree_would_be_counter_scaled(original, s));
+    }
+    inside
 }
 
 // ⚖️ HISTORY, because a deleted refusal leaves no trace at the site that
@@ -3488,6 +3493,29 @@ mod tests {
         assert!(subtree_would_be_counter_scaled(&e, 1.0));
     }
 
+    /// A live copy is drawn under the scale that reaches it, so the guard looks
+    /// at its original there.
+    #[test]
+    fn counter_scale_guard_looks_inside_a_live_copy() {
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
+        let with_id = |mut e: Element, id: &str| { e.common_mut().id = Some(id.into()); e };
+        let copy = |id: &str, transform: Option<Transform>| {
+            let common = crate::geometry::element::CommonProps { transform, ..Default::default() };
+            Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef(id.into()), common)))
+        };
+        let mut index = crate::document::id_index::IdIndex::new();
+        for e in [with_id(stroked_rect(4.0, None), "stroked"), with_id(filled_rect(None), "filled"),
+                  with_id(stroked_rect(4.0, Some(scale2())), "grown")] {
+            index = index.insert(e.common().id.clone().unwrap(), std::rc::Rc::new(e));
+        }
+        let _originals = install_paint_context(index, 0.5);
+        assert!(!subtree_would_be_counter_scaled(&copy("stroked", None), 1.0), "the control");
+        assert!(!subtree_would_be_counter_scaled(&copy("filled", Some(scale2())), 1.0), "nothing to keep");
+        assert!(subtree_would_be_counter_scaled(&copy("stroked", Some(scale2())), 1.0), "the copy's own scale");
+        assert!(subtree_would_be_counter_scaled(&copy("stroked", None), 2.0), "its parents' scale");
+        assert!(subtree_would_be_counter_scaled(&copy("grown", None), 1.0), "its original's scale");
+    }
+
     /// A DISABLED mask is never drawn, so its artwork cannot diverge.
     #[test]
     fn counter_scale_guard_ignores_a_disabled_masks_artwork() {
@@ -5526,6 +5554,18 @@ mod laid_out_runs_pixel_tests {
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
+    /// `doc` with its first shape masked by `artwork`, a shape in SVG.
+    fn masked_by(doc: Document, artwork: &str) -> Document {
+        let artwork = crate::geometry::svg::svg_to_document(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><g>{artwork}</g></svg>"));
+        let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
+        elem.common_mut().mask = Some(Box::new(Mask {
+            subtree: Box::new(artwork.get_element(&vec![0, 0]).unwrap().clone()),
+            clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+        }));
+        doc.replace_element(&vec![0, 0], elem)
+    }
+
     /// `paint/live_copies.json`, read from pixels: a live copy looks as the same
     /// drawing without one does. Swift's reader is `Tests/Canvas/LiveCopyTests.swift`.
     #[wasm_bindgen_test]
@@ -5542,6 +5582,9 @@ mod laid_out_runs_pixel_tests {
                     let painted = crate::geometry::element::with_fill(doc.get_element(&vec![0, 0]).unwrap(),
                         Some(Fill::new(Color::from_hex(hex).unwrap())));
                     doc = doc.replace_element(&vec![0, 0], painted);
+                }
+                if let Some(artwork) = c["mask"].as_str() {
+                    doc = masked_by(doc, artwork);
                 }
                 let _copies = crate::document::id_index::install_paint_context(
                     crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);

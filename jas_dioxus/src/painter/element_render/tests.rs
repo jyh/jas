@@ -1792,6 +1792,45 @@ fn production_routing_accepts_a_fully_convertible_masked_element() {
             "the capability question survives the deep walk");
 }
 
+/// A live copy has no children, and draws what its original draws: what the
+/// original needs, a copy of it needs, masked by one or masking with one.
+#[test]
+fn a_live_copy_needs_the_painter_its_original_needs() {
+    let freeform = |id: &str| {
+        let mut r = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None);
+        if let Element::Rect(e) = &mut r {
+            e.fill_gradient = Some(Box::new(crate::geometry::element::Gradient {
+                gtype: crate::geometry::element::GradientType::Freeform, ..Default::default() }));
+        }
+        r.common_mut().id = Some(id.into());
+        r
+    };
+    let copy_of = |id: &str| Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef(id.into()), common())));
+    let holding = |child: Element| Element::Group(crate::geometry::element::GroupElem {
+        children: vec![Rc::new(child)], common: common(), isolated_blending: false, knockout_group: false });
+    let mut plain = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None);
+    plain.common_mut().id = Some("plain".into());
+    let mut chain = copy_of("freeform");
+    chain.common_mut().id = Some("chain".into());
+    let mut itself = holding(copy_of("itself"));
+    itself.common_mut().id = Some("itself".into());
+    let mut index = IdIndex::new();
+    for e in [freeform("freeform"), plain, chain, itself] {
+        index = index.insert(e.common().id.clone().unwrap(), Rc::new(e));
+    }
+    let _originals = install_paint_context(index, crate::geometry::live::DEFAULT_PRECISION);
+
+    assert!(!subtree_needs_legacy(&copy_of("plain"), all_caps()), "the control");
+    assert!(!subtree_needs_legacy(&copy_of("nobody"), all_caps()), "a copy of nothing draws nothing");
+    assert!(!subtree_needs_legacy(&copy_of("itself"), all_caps()), "and one that draws itself ends");
+    assert!(subtree_needs_legacy(&copy_of("freeform"), all_caps()));
+    assert!(subtree_needs_legacy(&copy_of("chain"), all_caps()), "a copy of a copy");
+    assert!(subtree_needs_legacy(&holding(copy_of("freeform")), all_caps()), "one in a group");
+    let mut masked = masked_rect(true, false);
+    masked.common_mut().mask.as_mut().unwrap().subtree = Box::new(copy_of("freeform"));
+    assert!(subtree_needs_legacy(&masked, all_caps()), "one that is the mask");
+}
+
 /// The deep walk must not change the answer for anything WITHOUT a mask — it is
 /// the masked path's guard, not a second router.
 #[test]
