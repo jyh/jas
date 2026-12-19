@@ -1970,7 +1970,8 @@ public class Controller {
                 newDoc = newDoc.replaceElement(path, with: t.released())
             }
         }
-        model.editDocument(newDoc)
+        // Some operations cannot be ended (`TransformedElem.released`).
+        if newDoc.layers != doc.layers { model.editDocument(newDoc) }
     }
 
     /// Put `partsOf(compound)` in place of every compound shape the selection

@@ -7,8 +7,8 @@
 
 use std::rc::Rc;
 
-use super::element::{Element, PathCommand, PathElem, Stroke, Transform};
-use super::live::LiveVariant;
+use super::element::{BlendMode, CommonProps, Element, GroupElem, PathCommand, PathElem, Stroke, StrokeWidthPoint, Transform};
+use super::live::{LiveElement, LiveVariant, TransformedElem};
 
 /// The axes of an ellipse's image under the linear part of `m`.
 ///
@@ -112,14 +112,89 @@ fn scaled_stroke(s: &Option<Stroke>, k: f64) -> Option<Stroke> {
 ///   [`ellipse_axes_through`], and a rotation (which scales no stroke) goes on
 ///   its transform;
 /// * lines, polylines, polygons and paths map their points;
-/// * a group maps its children;
-/// * text keeps its glyphs and takes the matrix on its transform.
+/// * a group maps its children, and a compound shape its operands;
+/// * text keeps its glyphs and takes the matrix on its transform;
+/// * a live copy, a recorded and a generated shape have no coordinates of their
+///   own, so the matrix stays a live one round them ([`kept`]).
 ///
 /// The element's OWN transform is folded into the mapping first, and it scales
 /// the stroke by its √|det| (`k`), exactly as the renderer's `MappedGeometry`
-/// does: exact when that transform is uniform, the stated limit when not.
+/// does: exact when that transform is uniform, the stated limit when not. A
+/// brush is not scaled by `k`: its size is its library's.
 pub fn map_element_geometry(elem: &Element, m: &Transform) -> Element {
     map_with(elem, m, 1.0)
+}
+
+fn scaled_widths(points: &[StrokeWidthPoint], k: f64) -> Vec<StrokeWidthPoint> {
+    points.iter().map(|p| StrokeWidthPoint { width_left: p.width_left * k, width_right: p.width_right * k, ..*p }).collect()
+}
+
+/// `child` under `m`, its stroke scaled by `k` and not by `m`: a live operation
+/// of its own, for a child whose coordinates cannot hold it. `k` goes onto the
+/// child as a plain scale, which scales a stroke, and comes out of the matrix.
+fn kept(child: &Element, m: &Transform, k: f64) -> TransformedElem {
+    if k == 1.0 || k == 0.0 {
+        return TransformedElem::new(Rc::new(child.clone()), *m, false);
+    }
+    let mut child = child.clone();
+    let grown = Transform::scale(k, k);
+    let common = child.common_mut();
+    common.transform = Some(common.transform.map_or(grown, |own| grown.multiply(&own)));
+    TransformedElem::new(Rc::new(child), m.multiply(&Transform::scale(1.0 / k, 1.0 / k)), false)
+}
+
+/// Whether an operation that keeps strokes stays a live one round `child`,
+/// whatever is done to end it: nothing else can hold what it does.
+pub fn keeps_its_operation(child: &Element) -> bool {
+    matches!(child, Element::Live(LiveVariant::Reference(_) | LiveVariant::Recorded(_) | LiveVariant::Generated(_)))
+}
+
+/// `elem` in the place of a wrapper that wore `worn`, looking as it did. It
+/// wears that itself, or, where it cannot, a group round it does (the rule of
+/// [`crate::geometry::live::ReferenceElem::detached`]). The wrapper's id, name
+/// and lock end with it.
+pub fn wearing(worn: &CommonProps, mut elem: Element) -> Element {
+    let own = elem.common_mut();
+    let blends = own.mode != BlendMode::Normal;
+    if worn.mask.is_some() || blends && (worn.opacity < 1.0 || worn.mode != BlendMode::Normal) {
+        let common = CommonProps { id: None, name: None, locked: false, ..worn.clone() };
+        return Element::Group(GroupElem { children: vec![Rc::new(elem)], common, isolated_blending: false, knockout_group: false });
+    }
+    if !blends { own.mode = worn.mode; }
+    own.opacity *= worn.opacity;
+    own.visibility = own.visibility.min(worn.visibility);
+    if let Some(over) = worn.transform {
+        own.transform = Some(own.transform.map_or(over, |own| over.multiply(&own)));
+    }
+    elem
+}
+
+/// What an operation that keeps strokes draws: `paint` is given its child with
+/// the matrix in the coordinates, standing where the operation did. A live
+/// copy's original is mapped in the copy's place, and a shape that is its own
+/// outline is that outline.
+pub fn draw_kept(t: &TransformedElem, paint: impl FnOnce(&Element)) {
+    match &*t.child {
+        Element::Live(LiveVariant::Reference(copy)) => crate::document::id_index::draw_original(copy, |original| {
+            let there = GroupElem { children: vec![Rc::new(original.clone())], common: copy.common.clone(), isolated_blending: false, knockout_group: false };
+            paint(&map_with(&Element::Group(there), &t.matrix, 1.0));
+        }),
+        Element::Live(v @ (LiveVariant::Recorded(_) | LiveVariant::Generated(_))) => {
+            let (rings, fill, stroke) = crate::painter::element_render::live_paint(v);
+            paint(&map_with(&Element::Path(PathElem {
+                d: crate::painter::element_render::live_rings_path(&rings),
+                fill, stroke,
+                width_points: Vec::new(),
+                common: v.common().clone(),
+                fill_gradient: None,
+                stroke_gradient: None,
+                fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE.into(),
+                stroke_brush: None,
+                stroke_brush_overrides: None,
+            }), &t.matrix, 1.0));
+        }
+        child => paint(&map_with(child, &t.matrix, 1.0)),
+    }
 }
 
 fn map_with(elem: &Element, m_in: &Transform, k_in: f64) -> Element {
@@ -171,6 +246,7 @@ fn map_with(elem: &Element, m_in: &Transform, k_in: f64) -> Element {
             let mut out = e.clone();
             ((out.x1, out.y1), (out.x2, out.y2)) = (m.apply_point(e.x1, e.y1), m.apply_point(e.x2, e.y2));
             out.stroke = scaled_stroke(&e.stroke, k);
+            out.width_points = scaled_widths(&e.width_points, k);
             out.common.transform = None;
             Element::Line(out)
         }
@@ -192,6 +268,7 @@ fn map_with(elem: &Element, m_in: &Transform, k_in: f64) -> Element {
             let mut out = e.clone();
             out.d = map_path_commands(&e.d, &m);
             out.stroke = scaled_stroke(&e.stroke, k);
+            out.width_points = scaled_widths(&e.width_points, k);
             out.common.transform = None;
             Element::Path(out)
         }
@@ -210,18 +287,24 @@ fn map_with(elem: &Element, m_in: &Transform, k_in: f64) -> Element {
         // A wrapper inside: an OFF one composes into one OFF wrapper (exact);
         // an ON one scales what it holds by its √|det|, the renderer's rule.
         Element::Live(LiveVariant::Transformed(t)) => {
+            let worn = CommonProps { transform: None, ..t.common.clone() };
             if t.scale_strokes {
-                map_with(&t.child, &m.multiply(&t.matrix), k * uniform_scale(&t.matrix))
+                wearing(&worn, map_with(&t.child, &m.multiply(&t.matrix), k * uniform_scale(&t.matrix)))
             } else {
-                let mut out = t.clone();
-                out.matrix = m.multiply(&t.matrix);
-                out.common.transform = None;
-                Element::Live(LiveVariant::Transformed(out))
+                Element::Live(LiveVariant::Transformed(TransformedElem { common: worn, ..kept(&t.child, &m.multiply(&t.matrix), k) }))
             }
         }
-        // Text keeps its glyphs; a compound, reference, recorded or generated
-        // element keeps its own model. All take the matrix on their transform.
-        // ⚠️ LIMIT: a stroke there is then scaled by it.
+        // The stroke goes round what the operands make, so they carry the map.
+        Element::Live(LiveVariant::CompoundShape(cs)) => {
+            let mut out = cs.clone();
+            out.operands = cs.operands.iter().map(|c| Rc::new(map_with(c, &m, k))).collect();
+            out.stroke = scaled_stroke(&cs.stroke, k);
+            out.common.transform = None;
+            Element::Live(LiveVariant::CompoundShape(out))
+        }
+        _ if keeps_its_operation(elem) => Element::Live(LiveVariant::Transformed(kept(elem, m_in, k_in))),
+        // Text keeps its glyphs, which have no stroke, and takes the matrix on
+        // its transform.
         _ => {
             let mut out = elem.clone();
             out.common_mut().transform = Some(m);

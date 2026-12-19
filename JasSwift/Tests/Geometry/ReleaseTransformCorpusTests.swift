@@ -84,8 +84,8 @@ struct ReleaseTransformCorpusTests {
             "release_transform.json must carry a 'vectors' array"
         )
         #expect(
-            vectors.count >= 22,
-            "expected at least 22 release_transform vectors, got \(vectors.count)"
+            vectors.count >= 34,
+            "expected at least 34 release_transform vectors, got \(vectors.count)"
         )
 
         var failures: [String] = []

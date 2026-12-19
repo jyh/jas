@@ -2263,10 +2263,9 @@ public func isDrawnApart(_ elem: Element, _ vis: Visibility, _ resolver: Element
 /// A box, in the frame `elem` stands in, that holds all it paints, so that its
 /// layer need be no larger: one of the whole page takes 11 ms here. Nil where
 /// that is not known: a brush, an outline's hairline, a smooth or an arc
-/// segment, letters in a frame, along a path or moved one by one, a shape worked out from others. `above` is the
-/// scale of all it is in: a stroke is as wide as the artist said under any
-/// scale. `resolver` finds a live copy's original. Rust's `painted_box`.
-public func paintedBox(_ elem: Element, above: Double, _ resolver: ElementResolver) -> BBox? {
+/// segment, letters in a frame, along a path or moved one by one, a shape worked out from others.
+/// `resolver` finds a live copy's original. Rust's `painted_box`.
+public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
     func round(_ b: BBox, _ r: Double) -> BBox { (b.x - r, b.y - r, b.width + 2 * r, b.height + 2 * r) }
     func mapped(_ b: BBox, _ t: Transform) -> BBox {
         let at = [(b.x, b.y), (b.x + b.width, b.y), (b.x, b.y + b.height), (b.x + b.width, b.y + b.height)].map { t.applyPoint($0.0, $0.1) }
@@ -2275,8 +2274,6 @@ public func paintedBox(_ elem: Element, above: Double, _ resolver: ElementResolv
     }
     if elem.visibility == .outline { return nil }
     let own = elem.transform ?? .identity
-    let det = abs(own.a * own.d - own.b * own.c).squareRoot()
-    let scale = above * (det > 0 ? det : 1)
     // In its own frame, and so before its own transform.
     let inner: BBox
     switch elem {
@@ -2289,7 +2286,7 @@ public func paintedBox(_ elem: Element, above: Double, _ resolver: ElementResolv
         }
         var all: BBox?
         for child in children where child.visibility != .invisible {
-            guard let b = paintedBox(child, above: scale, resolver) else { return nil }
+            guard let b = paintedBox(child, resolver) else { return nil }
             let a = all ?? b
             let left = min(a.x, b.x), top = min(a.y, b.y)
             all = (left, top, max(a.x + a.width, b.x + b.width) - left, max(a.y + a.height, b.y + b.height) - top)
@@ -2297,12 +2294,17 @@ public func paintedBox(_ elem: Element, above: Double, _ resolver: ElementResolv
         inner = all ?? (0, 0, 0, 0)
     case .live(.reference(let r)):
         guard let original = r.drawn(resolver) else { return (0, 0, 0, 0) }
-        guard let b = paintedBox(original, above: scale, Within(outside: resolver, original: r.target)) else { return nil }
+        guard let b = paintedBox(original, Within(outside: resolver, original: r.target)) else { return nil }
         inner = b
     case .live(.transformed(let t)):
-        guard let b = t.scaleStrokes ? paintedBox(t.child, above: scale, resolver).map({ mapped($0, t.matrix) })
-            : paintedBox(mapElementGeometry(t.child, t.matrix), above: scale, resolver) else { return nil }
-        inner = b
+        if t.scaleStrokes {
+            guard let b = paintedBox(t.child, resolver) else { return nil }
+            inner = mapped(b, t.matrix)
+        } else {
+            guard let (child, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return (0, 0, 0, 0) }
+            guard let b = paintedBox(child, within) else { return nil }
+            inner = b
+        }
     case .text(let t):
         func moved(_ shift: String, _ rest: [String]) -> Bool { !["", "super", "sub"].contains(shift) || rest.contains { !$0.isEmpty } }
         if t.width > 0 || moved(t.baselineShift, [t.rotate, t.horizontalScale, t.verticalScale])
@@ -2330,7 +2332,7 @@ public func paintedBox(_ elem: Element, above: Double, _ resolver: ElementResolv
         // head further than five widths along and across, at its scale.
         let reach = elem.stroke.map { s in
             let heads = [(s.startArrow, s.startArrowScale), (s.endArrow, s.endArrowScale)].filter { $0.0 != .none }.map { 7.5 * $0.1 / 100 }
-            return max(s.width, widest) * max(s.miterLimit, 1.5, heads.max() ?? 0) / (scale > 1e-6 ? scale : 1)
+            return max(s.width, widest) * max(s.miterLimit, 1.5, heads.max() ?? 0)
         } ?? 0
         inner = round(withStroke(elem.withTransformSet(.identity), stroke: nil).bounds, reach)
     }

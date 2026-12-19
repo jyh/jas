@@ -3460,8 +3460,8 @@ mod release_transform_corpus_tests {
             .as_array()
             .expect("release_transform.json must carry a 'vectors' array");
         assert!(
-            vectors.len() >= 22,
-            "expected at least 22 release_transform vectors, got {}",
+            vectors.len() >= 34,
+            "expected at least 34 release_transform vectors, got {}",
             vectors.len()
         );
 

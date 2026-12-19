@@ -212,6 +212,14 @@ identity per `project_element_identity_paths.md`):
      ever destroyed … every operation is live"*), pushing the
      scale down into the coordinates is an exception that must be
      stated where it is taken, never the method.
+   * **A plain scale scales the stroke.** *"a bare scale includes
+     Scale strokes"* (council 2026-12-19, item 11). A scale that
+     stands in the drawing itself, in a `transform` and not in what
+     this tool leaves, scales the strokes, dashes, arrowheads and
+     rounded corners under it, as the file format says and as every
+     browser draws it. So a file opens and is saved with the widths
+     it says, and the apps draw it alike. Only a scale made by this
+     tool with Scale Strokes OFF keeps a stroke's width.
    For elements with `jas:stroke-brush` set, the per-instance `size`
    override (or, in its absence, the brush's nominal size) follows
    the same rule.
@@ -238,6 +246,13 @@ identity per `project_element_identity_paths.md`):
      Scale Strokes option.
    * Earlier recorded `scale_transform` operations carry no `wrap`
      argument and replay as the stored-transform scale they were.
+   * Under OFF, every coordinate is mapped and the stroke is not. A
+     live copy has no coordinates of its own: what it draws is mapped
+     in its place, and its original is left alone. A compound shape's
+     operands are mapped, and a recorded or a generated shape is its
+     outline, mapped. A scale that was in the drawing before keeps
+     what it did: a 4 pt stroke under a plain scale of 2 stays at the
+     8 pt it was drawn with.
 3. **Rounded corners.** When `state.scale_corners` is true and the
    element is a `rounded_rect`: `rx ← rx · |sx|` and
    `ry ← ry · |sy|`. Other element types: no-op. When
@@ -258,12 +273,11 @@ A CompoundShape (the first conformer of the LiveElement framework
 per `project_live_element_framework.md`) is scaled like any other
 element: it becomes the child of a Transformed wrapper (route 4
 slice 5), so its operands are untouched and live-ness is
-preserved. ⚠️ Known limit: Release Transform with Scale Strokes OFF
-on a compound or a symbol reference stores the matrix as a
-transform rather than mapping the operands, so the stroke is then
-drawn scaled. (This section said the scale recursed into the
-operands. Neither port did that: the scale was a stored transform
-on the compound.)
+preserved. Release Transform with Scale Strokes OFF maps the
+operands, as it maps a group's members. A live copy, a recorded
+and a generated shape have no coordinates to map, so with Scale
+Strokes OFF their wrapper is not released: the drawing stays as it
+is, and Scale can be undone or scaled back.
 
 If the user's selection contains both a CompoundShape and one of
 its operands, the deduplication pass (above) collapses them so the

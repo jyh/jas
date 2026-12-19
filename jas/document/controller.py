@@ -2147,7 +2147,9 @@ class Controller:
             elem = new_doc.get_element_opt(path)
             if isinstance(elem, TransformedElem):
                 new_doc = new_doc.replace_element(path, elem.released())
-        self._model.edit_document(new_doc)
+        # Some operations cannot be ended (``TransformedElem.released``).
+        if new_doc.layers != doc.layers:
+            self._model.edit_document(new_doc)
 
 
 # -- Fill/Stroke summary types --

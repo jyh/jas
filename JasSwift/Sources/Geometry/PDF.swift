@@ -1032,6 +1032,18 @@ private func emitElement(_ ctx: CGContext, _ el: Element, filter: PrintLayers, _
         applyTransform(ctx, r.transform)
         emitElement(ctx, original, filter: filter, Within(outside: copies, original: r.target))
         ctx.restoreGState()
+    // What the Scale tool leaves, as it is drawn: the matrix over the child, or
+    // in the child's coordinates where the stroke keeps its width.
+    case .live(.transformed(let t)):
+        ctx.saveGState()
+        applyTransform(ctx, t.transform)
+        if t.scaleStrokes {
+            applyTransform(ctx, t.matrix)
+            emitElement(ctx, t.child, filter: filter, copies)
+        } else if let (child, within) = drawnKept(t, precision: DEFAULT_PRECISION, copies) {
+            emitElement(ctx, child, filter: filter, within)
+        }
+        ctx.restoreGState()
     case .textPath, .live:
         // Phase 1B deferral.
         break

@@ -2373,6 +2373,62 @@ pub(crate) mod tests {
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
+    /// What a printed page paints: for each painting, its operator, its points on
+    /// the page, and its stroke's width there (0 for a fill).
+    fn printed_paintings(doc: &crate::document::document::Document) -> Vec<(String, Vec<(f64, f64)>, f64)> {
+        use crate::geometry::element::Transform;
+        let pdf = String::from_utf8_lossy(&crate::geometry::pdf::document_to_pdf(doc)).into_owned();
+        let (mut nums, mut points, mut painted) = (vec![], vec![], vec![]);
+        let (mut at, mut width, mut outside) = (Transform::IDENTITY, 1.0, vec![]);
+        let page = pdf.split("stream\n").nth(1).and_then(|s| s.split("endstream").next()).expect("a page");
+        for word in page.split_whitespace() {
+            if let Ok(n) = word.parse::<f64>() { nums.push(n); continue }
+            match word {
+                "q" => outside.push((at, width)),
+                "Q" => (at, width) = outside.pop().expect("a q for every Q"),
+                "cm" => at = at.multiply(&Transform { a: nums[0], b: nums[1], c: nums[2], d: nums[3], e: nums[4], f: nums[5] }),
+                "w" => width = nums[0],
+                "m" | "l" | "c" => points.extend(nums.chunks(2).map(|p| at.apply_point(p[0], p[1]))),
+                "re" => points.extend([(0.0, 0.0), (nums[2], 0.0), (nums[2], nums[3]), (0.0, nums[3])].map(|(x, y)| at.apply_point(nums[0] + x, nums[1] + y))),
+                "B" | "S" | "f" => {
+                    let drawn = if word == "f" { 0.0 } else { width * (at.a * at.d - at.b * at.c).abs().sqrt() };
+                    painted.push((word.to_string(), std::mem::take(&mut points), drawn));
+                }
+                _ => {}
+            }
+            nums.clear();
+        }
+        painted
+    }
+
+    /// `paint/scaled_shapes.json` on the printed page: what the Scale tool leaves
+    /// was left out of it, and a plain scale printed as it was not shown.
+    #[test]
+    fn a_shape_under_a_scale_is_printed() {
+        let corpus: serde_json::Value = serde_json::from_str(&read_fixture("paint/scaled_shapes.json")).unwrap();
+        let (mut wrong, mut compared) = (vec![], 0);
+        for c in corpus["cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let print = |side: &str| printed_paintings(&crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{}</g></svg>",
+                c["defs"].as_str().unwrap_or_default(), c[side].as_str().unwrap())));
+            let (a, b) = (print("scaled"), print("same_as"));
+            match name {
+                // Letters are no painting here; no live shape is printed yet.
+                "an_underlined_text" | "an_underlined_text_made_wide" | "a_compound_shape_kept" => { assert!(b.is_empty(), "{name}: now printed, so compare it"); continue }
+                // The twin of an uneven stroke is two fills; nor is this one printed yet.
+                "an_uneven_plain_scale" | "a_live_copy_under_a_plain_scale" => { assert_eq!((a.len(), b.len()), (1, 2), "{name}"); continue }
+                _ => {}
+            }
+            compared += 1;
+            let same = !b.is_empty() && a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p.0 == q.0 && (p.2 - q.2).abs() < 1e-3
+                && p.1.len() == q.1.len() && p.1.iter().zip(&q.1).all(|(p, q)| (p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3));
+            if !same { wrong.push(format!("{name}:\n  scaled {a:?}\n  same_as {b:?}")); }
+        }
+        assert!(compared >= 27, "only {compared} compared");
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// Bootstrap: cargo test generate_copy_payload_expected -- --ignored
     #[test]
     #[ignore]

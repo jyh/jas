@@ -3462,11 +3462,16 @@ actions:
       Strokes off, the matrix is baked into the child's coordinates
       and the stroke keeps its width (a rectangle stays a rectangle
       under an axis-aligned scale and becomes a path only when the
-      matrix rotates or shears it; an ellipse stays an ellipse). The
-      wrapper's own transform composes on top and its opacity
-      multiplies into the child's; its id and name end with it, and
-      the child keeps its own. The selection stays on the released
-      elements. Does nothing when no wrapper is selected.
+      matrix rotates or shears it; an ellipse stays an ellipse; a
+      compound shape's operands take it). A live copy, a recorded or a
+      generated shape has no coordinates of its own to hold a scale
+      that keeps its stroke, so its wrapper is left in place. The
+      wrapper's own transform composes on top, and the child takes its
+      opacity, blending mode, mask and visibility, or a group round it
+      does where the child has a mode or mask of its own; the
+      wrapper's id and name end with it, and the child keeps its own.
+      The selection stays on the released elements. Does nothing when
+      no wrapper is selected.
     category: transform
     effects:
       - snapshot

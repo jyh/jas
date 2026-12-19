@@ -382,20 +382,18 @@ private func setElementBlend(_ ctx: CGContext, _ m: BlendMode) {
 /// opacity and the parents' alpha spent there (OPACITY.md, Blending and Fading).
 /// The layer is as large as the element reaches, where that is known, so a
 /// thousand faded shapes do not pay for a thousand pages. Rust's `draw_apart`.
-private func drawApart(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility,
-                              elementScale: Double, ancestorAlpha: Double) {
+private func drawApart(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility, ancestorAlpha: Double) {
     ctx.saveGState()
     ctx.setAlpha(CGFloat(ancestorAlpha * elementOpacity(elem)))
     setElementBlend(ctx, elem.blendMode)
-    if let (x, y, w, h) = paintedBox(elem, above: elementScale, _currentRefResolver) {
+    if let (x, y, w, h) = paintedBox(elem, _currentRefResolver) {
         ctx.beginTransparencyLayer(in: CGRect(x: x, y: y, width: w, height: h), auxiliaryInfo: nil)
     } else {
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
     }
     ctx.setAlpha(1)
     ctx.setBlendMode(.normal)
-    drawElementBody(ctx, elem.withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis,
-                    elementScale: elementScale, ancestorAlpha: 1)
+    drawElementBody(ctx, elem.withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis, ancestorAlpha: 1)
     ctx.endTransparencyLayer()
     ctx.restoreGState()
 }
@@ -458,64 +456,6 @@ private func isCullableLeaf(_ e: Element) -> Bool {
     case .rect, .ellipse, .polyline, .polygon, .path: return true
     default: return false
     }
-}
-
-/// The geometric-mean scale of a 2x3 affine — `sqrt(|det|)` of the linear part
-/// (`a*d - b*c`). 1.0 for `nil` or a degenerate (det 0) transform. The
-/// per-transform building block of `selectionOutlineScale` and the
-/// element-stroke counter-scale. Mirrors the Python `transform_scale_factor`
-/// (ref commit 8ac2f4d1).
-func transformScaleFactor(_ t: Transform?) -> Double {
-    guard let t = t else { return 1.0 }
-    let det = abs(t.a * t.d - t.b * t.c)
-    return det > 0.0 ? det.squareRoot() : 1.0
-}
-
-/// Fold this element's own `transform` scale into the inherited `elementScale`
-/// and counter-scale its stroke width by the result, returning a stroke-divided
-/// COPY of the element.
-///
-/// Returns `(element, accumulatedScale)` where `accumulatedScale = elementScale *
-/// transformScaleFactor(elem.transform)`. When there is an actual scale
-/// (`> 1e-6` and `!= 1.0`) and the element carries a stroke, the returned element
-/// is a copy whose `stroke.width` is divided by that scale; otherwise `elem` is
-/// returned unchanged. An element's own stroke is drawn UNDER the element
-/// transform, so the matrix would thicken it (on top of any `scale_strokes` bake
-/// at apply time) — a DOUBLE-scale. Rewriting `stroke.width` at the SOURCE (the
-/// element copy) cancels the matrix's stroke scaling so the stroke renders at its
-/// nominal, zoom-scaled width, AND makes EVERY reader of `stroke.width` — the pen
-/// line width AND the Line / Path arrowhead SETBACK — see the divided width. The
-/// accumulated scale is threaded to children so a stroked shape inside a
-/// transformed group is counter-scaled by the full ancestor chain. Counter-scale
-/// uses the ELEMENT transform chain ONLY (not the view/zoom transform), so the
-/// stroke still scales with zoom. Mirrors the Python `_counter_scaled_element`
-/// (ref commit 8ac2f4d1) and OCaml's `Element.with_stroke` copy.
-func counterScaledElement(_ elem: Element, elementScale: Double) -> (element: Element, scale: Double) {
-    let scale = elementScale * transformScaleFactor(elem.transform)
-    guard scale > 1e-6 && abs(scale - 1.0) > 1e-9 else { return (elem, scale) }
-    // A live copy's own stroke, and that of a shape under a scale of its own, is
-    // left as it is: what they draw wears it, and comes through here itself.
-    switch elem {
-    case .live(.reference), .live(.transformed): return (elem, scale)
-    default: break
-    }
-    var out = elem
-    if let stroke = elem.stroke {
-        out = withStroke(out, stroke: stroke.withWidth(stroke.width / scale))
-    }
-    // Counter-scale a rounded rect's corner radii too, so the corner stays a
-    // fixed size under a scale (scale_corners defaults OFF). When it was ON the
-    // apply baked rx,ry *= factor, so the net rendered radius scales once.
-    if case .rect(let r) = out, r.rx != 0 || r.ry != 0 {
-        out = .rect(Rect(x: r.x, y: r.y, width: r.width, height: r.height,
-                         rx: r.rx / scale, ry: r.ry / scale,
-                         fill: r.fill, stroke: r.stroke, opacity: r.opacity,
-                         transform: r.transform, locked: r.locked,
-                         visibility: r.visibility, blendMode: r.blendMode, mask: r.mask,
-                         fillGradient: r.fillGradient, strokeGradient: r.strokeGradient,
-                         name: r.name, id: r.id))
-    }
-    return (out, scale)
 }
 
 /// The CoreGraphics spelling of a declared `FillRule`. One helper so the
@@ -616,10 +556,7 @@ private func fillCurrentPathWithGradient(_ ctx: CGContext, _ g: Gradient, _ bbox
 /// Apply stroke properties to the context, its opacity in its colour. Returns
 /// the alignment.
 ///
-/// The element-stroke counter-scale already divided `stroke.width` at the source
-/// (the element copy in `drawElementBody` via `counterScaledElement`), so this
-/// helper applies the width as-is — the element transform on the context no
-/// longer thickens it. See `counterScaledElement`.
+/// The width is the artist's: a scale on the context scales it.
 private func setStroke(_ ctx: CGContext, _ stroke: Stroke?) -> StrokeAlign {
     guard let stroke = stroke else { return .center }
     ctx.setStrokeColor(cgColor(stroke))
@@ -1010,8 +947,6 @@ private func fillStrokedPathWithGradient(
     _ ctx: CGContext, stroke: Stroke, gradient: Gradient, bbox: CGRect
 ) {
     ctx.saveGState()
-    // `stroke.width` was already divided at the source (the element copy in
-    // `drawElementBody`), so use it as-is. See `counterScaledElement`.
     ctx.setLineWidth(CGFloat(stroke.width))
     switch stroke.linecap {
     case .butt: ctx.setLineCap(.butt)
@@ -1334,7 +1269,6 @@ private func drawElementWithMask(
     _ mask: Mask,
     plan: MaskPlan,
     ancestorVis: Visibility,
-    elementScale: Double = 1.0,
     ancestorAlpha: Double = 1.0
 ) {
     ctx.saveGState()
@@ -1352,7 +1286,7 @@ private func drawElementWithMask(
     ctx.setAlpha(1.0)
     ctx.setBlendMode(.normal)
     drawElementBody(ctx, elem.withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis,
-                    elementScale: elementScale, ancestorAlpha: ancestorAlpha)
+                    ancestorAlpha: ancestorAlpha)
     ctx.setAlpha(1.0)
     // Apply the mask's effective transform (per
     // ``effectiveMaskTransform``), then composite the mask subtree
@@ -1400,16 +1334,14 @@ private func drawElementWithMask(
     ctx.restoreGState()
 }
 
-/// `elementScale` is the accumulated scale of the ANCESTOR element-transform
-/// chain (1.0 at the top level); it is folded with this element's own transform
-/// scale inside the body and used to counter-scale strokes / threaded to
-/// children. See `counterScaledElement`.
+/// A scale in the drawing scales its strokes and corners, as the context does of
+/// itself (SCALE_TOOL.md, Apply behavior, clause 2).
 /// Internal (not private) so Tests/Canvas/PathFillRuleRenderTests.swift can
 /// pixel-check the interior-painting branches of the `.path` arm: those fills
 /// live inside this function and CGContext state is the only place a winding
 /// rule is observable.
 func drawElement(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility = .preview,
-                 elementScale: Double = 1.0, ancestorAlpha: Double = 1.0) {
+                 ancestorAlpha: Double = 1.0) {
     // Opacity mask: when an element carries an active mask,
     // redirect rendering through the mask composite path. The plan
     // encodes which of the three supported composite strategies to
@@ -1417,49 +1349,35 @@ func drawElement(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility = .p
     // plain path for now. OPACITY.md §Rendering.
     // A7: a mask does not reduce shape, so shape mode draws the body alone.
     if !_knockoutShapeOpaque, let mask = elem.mask, let plan = maskPlan(mask) {
-        drawElementWithMask(ctx, elem, mask, plan: plan, ancestorVis: ancestorVis,
-                            elementScale: elementScale, ancestorAlpha: ancestorAlpha)
+        drawElementWithMask(ctx, elem, mask, plan: plan, ancestorVis: ancestorVis, ancestorAlpha: ancestorAlpha)
         return
     }
     // A7: nor does a mode or an opacity, so shape mode draws no layer for one.
     let vis = min(ancestorVis, elem.visibility)
     if !_knockoutShapeOpaque, vis != .invisible, isDrawnApart(elem, vis, _currentRefResolver) {
-        drawApart(ctx, elem, ancestorVis: ancestorVis, elementScale: elementScale, ancestorAlpha: ancestorAlpha)
+        drawApart(ctx, elem, ancestorVis: ancestorVis, ancestorAlpha: ancestorAlpha)
         return
     }
-    drawElementBody(ctx, elem, ancestorVis: ancestorVis, elementScale: elementScale,
-                    ancestorAlpha: ancestorAlpha)
+    drawElementBody(ctx, elem, ancestorVis: ancestorVis, ancestorAlpha: ancestorAlpha)
 }
 
-private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: Visibility = .preview,
-                             elementScale: Double = 1.0, ancestorAlpha: Double = 1.0) {
-    let effective = min(ancestorVis, inElem.visibility)
+private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility = .preview,
+                             ancestorAlpha: Double = 1.0) {
+    let effective = min(ancestorVis, elem.visibility)
     if effective == .invisible { return }
     let outline = effective == .outline
-    // Fold this element's own transform scale into the inherited ancestor
-    // scale and rebind `elem` to a COPY whose stroke width is divided by that
-    // scale, BEFORE the per-shape draw — so EVERY reader of `stroke.width`
-    // (the pen line width AND the Line / Path arrowhead setback) sees the
-    // divided width, and the element transform on the context does not thicken
-    // it. The accumulated `elemScale` is threaded to group/layer children
-    // below. Mirrors the Python `_counter_scaled_element` element-copy.
-    let (elem, elemScale) = counterScaledElement(inElem, elementScale: elementScale)
     // SH-4 cull: skip cullable leaf elements whose POST-transform doc extent
     // cannot touch the dirty region. `ctx.ctm` here maps this element's parent
     // space → device; compose the element's own transform, then strip the
     // doc→device (backing-scale-carrying) part to land in doc space, where the
     // dirty rect lives. Conservative margin absorbs stroke / miter / AA bleed.
-    if let dirty = _cullDirtyDoc, isCullableLeaf(inElem) {
-        let own: CGAffineTransform = inElem.transform.map {
+    if let dirty = _cullDirtyDoc, isCullableLeaf(elem) {
+        let own: CGAffineTransform = elem.transform.map {
             CGAffineTransform(a: $0.a, b: $0.b, c: $0.c, d: $0.d, tx: $0.e, ty: $0.f)
         } ?? .identity
         let localToDoc = own.concatenating(ctx.ctm).concatenating(_cullDocToDeviceInv)
-        let strokeW = inElem.stroke?.width ?? 0
-        // A dirty-rect bleed margin in device px; its collision with
-        // max_zoom's current value is a coincidence.
-        let margin = CGFloat(64.0 + strokeW * 4.0) // not-a-viewport-pref
-        if !CanvasCull.mayDraw(bounds: inElem.bounds, localToDoc: localToDoc,
-                               dirtyDoc: dirty, margin: margin) {
+        if !CanvasCull.mayDraw(bounds: elem.bounds, localToDoc: localToDoc, dirtyDoc: dirty,
+                               margin: CanvasCull.margin(strokeWidth: elem.stroke?.width ?? 0, localToDoc: localToDoc)) {
             return
         }
     }
@@ -1472,8 +1390,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
     // which REPLACES, so a container's opacity was overwritten by the first
     // descendant that set its own. MEASURED before the repair: a 0.5 child of
     // a 0.5 group rendered at 0.5 where jas_dioxus renders 0.25.
-    // `ancestorVis` and `elementScale` are threaded the same way for the same
-    // reason. Pinned by NestedOpacityTests.
+    // `ancestorVis` is threaded the same way for the same reason. Pinned by NestedOpacityTests.
     let baseAlpha = ancestorAlpha * elementOpacity(elem)
     setElementAlpha(ctx, CGFloat(baseAlpha))
     setElementBlend(ctx, blendModeAt(elem, effective))
@@ -2213,21 +2130,17 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
     case .group(let v):
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
-        // Thread the accumulated element scale (including this group's own
-        // transform) so a stroked descendant is counter-scaled by the full
-        // ancestor chain — and the accumulated ALPHA for the same reason: a
-        // child must multiply into the ancestors' product, not replace it.
+        // Thread the accumulated ALPHA: a child must multiply into the
+        // ancestors' product, not replace it.
         for child in v.children {
-            drawElement(ctx, child, ancestorVis: effective, elementScale: elemScale,
-                        ancestorAlpha: baseAlpha)
+            drawElement(ctx, child, ancestorVis: effective, ancestorAlpha: baseAlpha)
         }
 
     case .layer(let v):
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
         for child in v.children {
-            drawElement(ctx, child, ancestorVis: effective, elementScale: elemScale,
-                        ancestorAlpha: baseAlpha)
+            drawElement(ctx, child, ancestorVis: effective, ancestorAlpha: baseAlpha)
         }
 
     // ⭐ THE LIVE TRANSFORM OPERATION (council 2026-10-16, ruling 4). Like a
@@ -2236,8 +2149,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
     case .live(.transformed(let t)):
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, t.transform)
-        drawTransformed(ctx, t, ancestorVis: effective, elementScale: elemScale,
-                        ancestorAlpha: baseAlpha)
+        drawTransformed(ctx, t, ancestorVis: effective, ancestorAlpha: baseAlpha)
 
     // A live copy draws what its original draws (SYMBOLS.md §3), under the
     // copy's own transform and opacity.
@@ -2248,8 +2160,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         let outside = _currentRefResolver
         _currentRefResolver = Within(outside: outside, original: r.target)
         defer { _currentRefResolver = outside }
-        drawElement(ctx, original, ancestorVis: effective, elementScale: elemScale,
-                    ancestorAlpha: baseAlpha)
+        drawElement(ctx, original, ancestorVis: effective, ancestorAlpha: baseAlpha)
 
     case .live(let v):
         // Evaluate the live element, resolving references against the
@@ -2345,22 +2256,20 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
 /// Draw a `TransformedElem`. Scale Strokes ON draws the child UNDER the
 /// matrix, so CoreGraphics strokes in the transformed space (outlined, then
 /// scaled, for any matrix). OFF draws a copy of the child whose coordinates
-/// are MAPPED through the matrix (`mapElementGeometry`, the same function
-/// Release Transform uses), so the stroke keeps its authored width on every
-/// edge. The same two drawings as jas_dioxus
+/// are MAPPED through the matrix (`drawnKept`, by the function Release
+/// Transform uses), so the stroke keeps its authored width on every edge. The same two drawings as jas_dioxus
 /// `emit_transformed`, which maps at the painter instead of the element.
-func drawTransformed(_ ctx: CGContext, _ t: TransformedElem, ancestorVis: Visibility,
-                     elementScale: Double, ancestorAlpha: Double) {
+func drawTransformed(_ ctx: CGContext, _ t: TransformedElem, ancestorVis: Visibility, ancestorAlpha: Double) {
     if t.scaleStrokes {
         ctx.saveGState()
         applyTransform(ctx, t.matrix)
-        drawElement(ctx, t.child, ancestorVis: ancestorVis, elementScale: elementScale,
-                    ancestorAlpha: ancestorAlpha)
+        drawElement(ctx, t.child, ancestorVis: ancestorVis, ancestorAlpha: ancestorAlpha)
         ctx.restoreGState()
-    } else {
-        drawElement(ctx, mapElementGeometry(t.child, t.matrix),
-                    ancestorVis: ancestorVis, elementScale: elementScale,
-                    ancestorAlpha: ancestorAlpha)
+    } else if let (child, within) = drawnKept(t, precision: _currentPaintPrecision, _currentRefResolver) {
+        let outside = _currentRefResolver
+        _currentRefResolver = within
+        defer { _currentRefResolver = outside }
+        drawElement(ctx, child, ancestorVis: ancestorVis, ancestorAlpha: ancestorAlpha)
     }
 }
 

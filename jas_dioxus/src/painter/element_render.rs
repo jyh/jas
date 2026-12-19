@@ -2115,7 +2115,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
 ///
 /// Each carries its own paint. A live copy is not painted here: it draws what
 /// its original draws ([`crate::document::id_index::draw_original`]).
-fn live_paint(
+pub(crate) fn live_paint(
     v: &crate::geometry::live::LiveVariant,
 ) -> (crate::algorithms::boolean::PolygonSet, Option<Fill>, Option<Stroke>) {
     use crate::geometry::live::LiveVariant;

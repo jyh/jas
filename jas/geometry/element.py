@@ -2073,25 +2073,19 @@ class TransformedElem(LiveElement):
         * Scale Strokes ON composes ``matrix`` outside the child's own transform.
         * OFF bakes ``matrix`` into the child's coordinates via
           ``geometry.transformed.map_element_geometry``.
-        * The wrapper's own transform composes on top and its opacity
-          multiplies into the child's.
+        * The wrapper's own transform composes on top and the child wears its
+          looks (``geometry.transformed.wearing``).
+        * OFF over a live copy, a recorded or a generated shape is not ended:
+          the child has no coordinates to hold it, so the wrapper stays.
         """
+        from geometry.transformed import keeps_its_operation, map_element_geometry, wearing
+        if not self.scale_strokes and keeps_its_operation(self.child):
+            return self
         if self.scale_strokes:
-            t = getattr(self.child, "transform", None)
-            composed = self.matrix.multiply(t) if t is not None else self.matrix
-            out = dataclasses.replace(self.child, transform=composed)
+            out = dataclasses.replace(self.child, transform=self.child_to_wrapper())
         else:
-            from geometry.transformed import map_element_geometry
             out = map_element_geometry(self.child, self.matrix)
-        if self.transform is not None:
-            inner = getattr(out, "transform", None)
-            combined = (
-                self.transform.multiply(inner)
-                if inner is not None else self.transform
-            )
-            out = dataclasses.replace(out, transform=combined)
-        out = dataclasses.replace(out, opacity=out.opacity * self.opacity)
-        return out
+        return wearing(self, out, self.transform)
 
 
 def box_in_parent(elem: Element, box):

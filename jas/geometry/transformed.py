@@ -1,7 +1,6 @@
 """Geometry for the live transform operation (council 2026-10-16, ruling 4).
 
-Pure helpers for Release Transform (``TransformedElem.released``) under Scale
-Strokes OFF, mirroring ``jas_dioxus/src/geometry/transformed.rs`` line for line.
+Pure helpers for Release Transform (``TransformedElem.released``), mirroring ``jas_dioxus/src/geometry/transformed.rs`` line for line.
 """
 
 from __future__ import annotations
@@ -11,10 +10,13 @@ import math
 
 from geometry.element import (
     ArcTo,
+    BlendMode,
     ClosePath,
+    CompoundShape,
     CurveTo,
     Element,
     Ellipse,
+    GeneratedElem,
     Group,
     Line,
     LineTo,
@@ -24,10 +26,13 @@ from geometry.element import (
     Polygon,
     Polyline,
     QuadTo,
+    RecordedElem,
     Rect,
+    ReferenceElem,
     SmoothCurveTo,
     SmoothQuadTo,
     Stroke,
+    StrokeWidthPoint,
     Transform,
     TransformedElem,
 )
@@ -163,6 +168,52 @@ def map_element_geometry(elem: Element, m: Transform) -> Element:
     return _map_with(elem, m, 1.0)
 
 
+def _scaled_widths(points: tuple[StrokeWidthPoint, ...], k: float) -> tuple[StrokeWidthPoint, ...]:
+    return tuple(dataclasses.replace(p, width_left=p.width_left * k, width_right=p.width_right * k)
+                 for p in points)
+
+
+def _kept(child: Element, m: Transform, k: float) -> TransformedElem:
+    """``child`` under ``m``, its stroke scaled by ``k`` and not by ``m``: a live
+    operation of its own, for a child whose coordinates cannot hold it. ``k``
+    goes onto the child as a plain scale, which scales a stroke, and comes out
+    of the matrix. Mirrors Rust ``kept``."""
+    if k in (0.0, 1.0):
+        return TransformedElem(child=child, matrix=m, scale_strokes=False)
+    grown = Transform.scale(k)
+    own = getattr(child, "transform", None)
+    child = dataclasses.replace(child, transform=grown if own is None else grown.multiply(own))
+    return TransformedElem(child=child, matrix=m.multiply(Transform.scale(1.0 / k)), scale_strokes=False)
+
+
+def keeps_its_operation(child: Element) -> bool:
+    """Whether an operation that keeps strokes stays a live one round ``child``,
+    whatever is done to end it: nothing else can hold what it does."""
+    return isinstance(child, (ReferenceElem, RecordedElem, GeneratedElem))
+
+
+def wearing(worn: TransformedElem, elem: Element, transform: Transform | None) -> Element:
+    """``elem`` in the place of the wrapper ``worn``, looking as that did. It wears
+    that itself, or, where it cannot, a group round it does (the rule of
+    ``ReferenceElem.detached``). The wrapper's id, name and lock end with it.
+    ``transform`` is the wrapper's, where nothing has folded it in yet. Mirrors
+    Rust ``wearing``."""
+    blends = elem.blend_mode != BlendMode.NORMAL
+    if worn.mask is not None or blends and (worn.opacity < 1.0 or worn.blend_mode != BlendMode.NORMAL):
+        return Group(children=(elem,), opacity=worn.opacity, transform=transform,
+                     visibility=worn.visibility, blend_mode=worn.blend_mode, mask=worn.mask)
+    own = getattr(elem, "transform", None)
+    if transform is not None:
+        own = transform if own is None else transform.multiply(own)
+    return dataclasses.replace(
+        elem,
+        opacity=elem.opacity * worn.opacity,
+        blend_mode=elem.blend_mode if blends else worn.blend_mode,
+        visibility=min(elem.visibility, worn.visibility),
+        transform=own,
+    )
+
+
 def _map_with(elem: Element, m_in: Transform, k_in: float) -> Element:
     own = getattr(elem, "transform", None)
     if own is not None:
@@ -230,6 +281,7 @@ def _map_with(elem: Element, m_in: Transform, k_in: float) -> Element:
             x2=x2,
             y2=y2,
             stroke=_scaled_stroke(elem.stroke, k),
+            width_points=_scaled_widths(elem.width_points, k),
             transform=None,
         )
     if isinstance(elem, Polyline):
@@ -251,6 +303,7 @@ def _map_with(elem: Element, m_in: Transform, k_in: float) -> Element:
             elem,
             d=map_path_commands(elem.d, m),
             stroke=_scaled_stroke(elem.stroke, k),
+            width_points=_scaled_widths(elem.width_points, k),
             transform=None,
         )
     if isinstance(elem, Group):  # Layer is a Group subclass
@@ -261,14 +314,27 @@ def _map_with(elem: Element, m_in: Transform, k_in: float) -> Element:
         )
     if isinstance(elem, TransformedElem):
         if elem.scale_strokes:
-            return _map_with(
+            return wearing(elem, _map_with(
                 elem.child,
                 m.multiply(elem.matrix),
                 k * uniform_scale(elem.matrix),
-            )
+            ), None)
+        inner = _kept(elem.child, m.multiply(elem.matrix), k)
         return dataclasses.replace(
             elem,
-            matrix=m.multiply(elem.matrix),
+            child=inner.child,
+            matrix=inner.matrix,
             transform=None,
         )
+    if isinstance(elem, CompoundShape):
+        # The stroke goes round what the operands make, so they carry the map.
+        return dataclasses.replace(
+            elem,
+            operands=tuple(_map_with(c, m, k) for c in elem.operands),
+            stroke=_scaled_stroke(elem.stroke, k),
+            transform=None,
+        )
+    if keeps_its_operation(elem):
+        return _kept(elem, m_in, k_in)
+    # Text keeps its glyphs, which have no stroke.
     return dataclasses.replace(elem, transform=m)

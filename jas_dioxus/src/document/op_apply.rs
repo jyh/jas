@@ -1697,8 +1697,7 @@ pub fn compose_matrix_over_paths(
 /// ROUTE 4 SLICE 5 (the helm, 2026-10-16 20:27): apply a scale by WRAPPING
 /// each element at `paths` in a Transformed wrapper (`matrix`, `scale_strokes`)
 /// instead of composing it into a stored transform. The wrapper draws the
-/// stroke by its own flag, so neither stored-transform stroke law is reached
-/// and no stroke compensation is written. Pure, so preview and confirm run the
+/// stroke by its own flag, so no stroke compensation is written. Pure, so preview and confirm run the
 /// identical compose (as `compose_matrix_over_paths` does for rotate/shear).
 ///
 /// - A leaf or group: the element, untouched, becomes the child. Scale
@@ -3815,8 +3814,7 @@ mod stroke_compensation_tests {
 }
 
 /// ROUTE 4 SLICE 5: the Scale dialog emits a Transformed WRAPPER (the helm's
-/// 20:27 ruling) instead of baking the scale into a stored transform, so the
-/// two stored-transform stroke laws never meet a scaled element. These pin
+/// 20:27 ruling) instead of baking the scale into a stored transform. These pin
 /// `wrap_scale_over_paths`, the pure compose both preview and confirm run.
 #[cfg(test)]
 mod wrap_scale_tests {

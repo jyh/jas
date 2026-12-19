@@ -3628,13 +3628,11 @@ pub fn is_drawn_apart(elem: &Element, vis: Visibility) -> bool {
 /// A box, in the frame `elem` stands in, that holds all it paints, so that its
 /// surface need be no larger. None where that is not known: a brush, an
 /// outline's hairline, a smooth or an arc segment, letters in a frame, along a path or moved one by one, a
-/// shape worked out from others. `above` is the scale of all it is in: a
-/// stroke is as wide as the artist said under any scale.
-pub fn painted_box(elem: &Element, above: f64) -> Option<Bounds> {
+/// shape worked out from others.
+pub fn painted_box(elem: &Element) -> Option<Bounds> {
     use super::live::LiveVariant;
     const NOTHING: Bounds = (0.0, 0.0, 0.0, 0.0);
     let own = elem.transform().copied().unwrap_or_default();
-    let scale = above * match (own.a * own.d - own.b * own.c).abs().sqrt() { s if s > 0.0 => s, _ => 1.0 };
     let round = |(x, y, w, h): Bounds, r: f64| (x - r, y - r, w + 2.0 * r, h + 2.0 * r);
     let mapped = |(x, y, w, h): Bounds, t: &Transform| {
         let at = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(px, py)| t.apply_point(px, py));
@@ -3650,7 +3648,7 @@ pub fn painted_box(elem: &Element, above: f64) -> Option<Bounds> {
         Element::Group(_) | Element::Layer(_) => {
             let mut all: Option<Bounds> = None;
             for child in elem.children().unwrap_or_default().iter().filter(|c| c.visibility() != Visibility::Invisible) {
-                let (x, y, w, h) = painted_box(child, scale)?;
+                let (x, y, w, h) = painted_box(child)?;
                 let (ax, ay, aw, ah) = all.unwrap_or((x, y, w, h));
                 let (left, top) = (ax.min(x), ay.min(y));
                 all = Some((left, top, (ax + aw).max(x + w) - left, (ay + ah).max(y + h) - top));
@@ -3659,11 +3657,15 @@ pub fn painted_box(elem: &Element, above: f64) -> Option<Bounds> {
         }
         Element::Live(LiveVariant::Reference(copy)) => {
             let mut drawn = Some(NOTHING);
-            crate::document::id_index::draw_original(copy, |original| drawn = painted_box(original, scale));
+            crate::document::id_index::draw_original(copy, |original| drawn = painted_box(original));
             drawn?
         }
-        Element::Live(LiveVariant::Transformed(t)) if t.scale_strokes => mapped(painted_box(&t.child, scale)?, &t.matrix),
-        Element::Live(LiveVariant::Transformed(t)) => painted_box(&super::transformed::map_element_geometry(&t.child, &t.matrix), scale)?,
+        Element::Live(LiveVariant::Transformed(t)) if t.scale_strokes => mapped(painted_box(&t.child)?, &t.matrix),
+        Element::Live(LiveVariant::Transformed(t)) => {
+            let mut drawn = Some(NOTHING);
+            super::transformed::draw_kept(t, |child| drawn = painted_box(child));
+            drawn?
+        }
         Element::Text(e) => {
             let moved = |shift: &str, rest: [&str; 3]| !matches!(shift, "" | "super" | "sub") || rest.iter().any(|s| !s.is_empty());
             let spans = &e.tspans;
@@ -3693,7 +3695,7 @@ pub fn painted_box(elem: &Element, above: f64) -> Option<Bounds> {
             let reach = elem.stroke().map_or(0.0, |s| {
                 let heads = [(s.start_arrow, s.start_arrow_scale), (s.end_arrow, s.end_arrow_scale)].into_iter()
                     .filter(|(head, _)| *head != Arrowhead::None).fold(0.0, |most: f64, (_, percent)| most.max(7.5 * percent / 100.0));
-                s.width.max(widest) * s.miter_limit.max(1.5).max(heads) / if scale > 1e-6 { scale } else { 1.0 }
+                s.width.max(widest) * s.miter_limit.max(1.5).max(heads)
             });
             let mut plain = with_stroke(elem, None);
             plain.common_mut().transform = None;
