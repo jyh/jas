@@ -2943,20 +2943,11 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
                     layers.append(Layer(children: [elem]))
                     wrappedAt = layers.count
                 } else {
-                    // Clone-then-mutate, mirroring Rust's `le.children.push`.
-                    // The remove/rebuild this replaced named 4 of Layer's 11
-                    // stored properties, dropping id, locked, visibility,
-                    // blendMode, mask, isolatedBlending and knockoutGroup.
-                    //
-                    // It was harmless in practice ONLY because this branch is
-                    // reached solely for a wrapper THIS loop just built with
-                    // defaults -- a property nobody was watching, and not one
-                    // the code states. `scripts/check_swift_copy_sites.py`
-                    // watches it now, which is how it was caught: the gate went
-                    // red at 4/11 and named every missing field.
-                    let lastIdx = layers.count - 1
-                    layers[lastIdx] = layers[lastIdx]
-                        .withChildren(layers[lastIdx].children + [elem])
+                    // Mutate `children` in place, mirroring Rust's
+                    // `le.children.push`: preserves every property on `Layer`
+                    // without rebuilding `children + [elem]` on every bare
+                    // shape (which made opening N top-level shapes O(n²)).
+                    layers[layers.count - 1].children.append(elem)
                 }
             }
         }

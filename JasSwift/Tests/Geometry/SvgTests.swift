@@ -2001,3 +2001,48 @@ private func everyFieldTspan() -> Tspan {
     #expect(tspansFromSvgFragment("<span>hi</span>") == nil)
     #expect(tspansFromSvgFragment(#"<text xmlns="http://www.w3.org/2000/svg">hi</text>"#) == nil)
 }
+
+/// Opening an SVG with N bare top-level shapes must append to the wrapper layer
+/// in O(N), not rebuild `children + [elem]` on every shape (O(N²): `root.svg`'s
+/// 12,615 bare paths took ~7 s on the Mac vs ~32 ms in Rust). Counted by
+/// `Layer.withChildren` calls and copied elements, not wall-clock seconds.
+@Test func openingBareTopLevelShapesIsLinear() {
+    func openAndCount(_ n: Int) -> (doc: Document, calls: Int, elements: Int) {
+        let paths = (0..<n).map { i in
+            #"<path d="M\#(i) 0 L\#(i + 1) 10" stroke="black" fill="none"/>"#
+        }.joined()
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">\#(paths)</svg>"#
+        let counter = Layer.ChildrenWriteCounter()
+        let doc = Layer.$childrenWriteCounter.withValue(counter) {
+            svgToDocument(svg)
+        }
+        return (doc, counter.calls, counter.elements)
+    }
+    let small = openAndCount(200)
+    let large = openAndCount(400)
+    #expect(small.doc.layers.count == 1)
+    #expect(small.doc.layers[0].children.count == 200)
+    #expect(large.doc.layers.count == 1)
+    #expect(large.doc.layers[0].children.count == 400)
+    // `normalizeDocument` + `dedupeElementIds` each walk the layer once;
+    // `svgRootToDocument` itself must not rebuild the wrapper layer per shape.
+    #expect(small.calls <= 4, "expected O(1) Layer.withChildren calls, got \(small.calls)")
+    #expect(large.calls == small.calls, "Layer.withChildren calls grew from \(small.calls) to \(large.calls)")
+    #expect(large.elements <= 4 * 400, "expected O(N) copied children, got \(large.elements) for 400 shapes")
+
+    // Interleaving a top-level `<g>` still starts a fresh wrapper layer after it.
+    let mixed = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+      <path d="M0 0 L1 1"/>
+      <path d="M1 1 L2 2"/>
+      <g><rect x="0" y="0" width="10" height="10"/></g>
+      <path d="M2 2 L3 3"/>
+      <path d="M3 3 L4 4"/>
+    </svg>
+    """
+    let mixedDoc = svgToDocument(mixed)
+    #expect(mixedDoc.layers.count == 3)
+    #expect(mixedDoc.layers[0].children.count == 2)
+    #expect(mixedDoc.layers[1].children.count == 1)
+    #expect(mixedDoc.layers[2].children.count == 2)
+}
