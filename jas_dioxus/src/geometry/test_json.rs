@@ -3491,3 +3491,131 @@ mod release_transform_corpus_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod detach_corpus_tests {
+    use super::{element_json, parse_element};
+    use crate::geometry::element::Element;
+    use crate::geometry::live::{ElementRef, ElementResolver, LiveVariant};
+    use serde_json::Value;
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    struct MapResolver(HashMap<String, Rc<Element>>);
+    impl ElementResolver for MapResolver {
+        fn resolve(&self, id: &ElementRef) -> Option<Rc<Element>> {
+            self.0.get(&id.0).cloned()
+        }
+    }
+
+    fn json_diff(got: &Value, expected: &Value, path: &str) -> Option<String> {
+        match (got, expected) {
+            (Value::Null, Value::Null) => None,
+            (Value::Bool(a), Value::Bool(b)) if a == b => None,
+            (Value::String(a), Value::String(b)) if a == b => None,
+            (Value::Number(a), Value::Number(b)) => {
+                let (Some(fa), Some(fb)) = (a.as_f64(), b.as_f64()) else {
+                    return Some(format!("{path}: non-f64 number got={a}, expected={b}"));
+                };
+                if (fa - fb).abs() <= 1e-9 {
+                    None
+                } else {
+                    Some(format!("{path}: got {fa}, expected {fb}"))
+                }
+            }
+            (Value::Array(ga), Value::Array(ea)) => {
+                if ga.len() != ea.len() {
+                    return Some(format!(
+                        "{path}: array length got {}, expected {}",
+                        ga.len(),
+                        ea.len()
+                    ));
+                }
+                for (i, (gv, ev)) in ga.iter().zip(ea.iter()).enumerate() {
+                    if let Some(d) = json_diff(gv, ev, &format!("{path}[{i}]")) {
+                        return Some(d);
+                    }
+                }
+                None
+            }
+            (Value::Object(gm), Value::Object(em)) => {
+                let mut keys: Vec<&String> = gm.keys().chain(em.keys()).collect();
+                keys.sort();
+                keys.dedup();
+                for k in keys {
+                    match (gm.get(k), em.get(k)) {
+                        (Some(gv), Some(ev)) => {
+                            if let Some(d) = json_diff(gv, ev, &format!("{path}.{k}")) {
+                                return Some(d);
+                            }
+                        }
+                        (None, Some(_)) => return Some(format!("{path}: missing key `{k}`")),
+                        (Some(_), None) => return Some(format!("{path}: unexpected key `{k}`")),
+                        (None, None) => unreachable!(),
+                    }
+                }
+                None
+            }
+            _ => Some(format!("{path}: got {got}, expected {expected}")),
+        }
+    }
+
+    /// Shared Detach parity corpus (`test_fixtures/algorithms/detach.json`).
+    /// Reference twin: `workspace_interpreter/tests/test_detach_corpus.py`.
+    /// Swift twin: `JasSwift/Tests/Geometry/DetachCorpusTests.swift`.
+    #[test]
+    fn detach_corpus_matches_in_every_vector() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../test_fixtures")
+            .join("algorithms/detach.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        let corpus: Value = serde_json::from_str(&text)
+            .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+        let vectors = corpus["vectors"]
+            .as_array()
+            .expect("detach.json must carry a 'vectors' array");
+        assert!(
+            vectors.len() >= 26,
+            "expected at least 26 detach vectors, got {}",
+            vectors.len()
+        );
+
+        let mut failures: Vec<String> = Vec::new();
+        for vec in vectors {
+            let name = vec["name"].as_str().unwrap_or("<unnamed>");
+            let mut map = HashMap::new();
+            if let Some(obj) = vec["targets"].as_object() {
+                for (k, v) in obj {
+                    map.insert(k.clone(), Rc::new(parse_element(v)));
+                }
+            }
+            let resolver = MapResolver(map);
+            let parsed = parse_element(&vec["element"]);
+            let Element::Live(LiveVariant::Reference(instance)) = parsed else {
+                failures.push(format!("{name}: element did not parse to ReferenceElem"));
+                continue;
+            };
+            let got: Value = match instance.detached(&resolver) {
+                Some(detached) => {
+                    let emitted = element_json(&detached);
+                    serde_json::from_str(&emitted)
+                        .unwrap_or_else(|e| panic!("{name}: emitted invalid test JSON: {e}\n{emitted}"))
+                }
+                None => Value::Null,
+            };
+            if let Some(diff) = json_diff(&got, &vec["expected"], "$") {
+                failures.push(format!("{name}: {diff}"));
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "{} of {} detach vectors differ:\n{}",
+            failures.len(),
+            vectors.len(),
+            failures.join("\n")
+        );
+    }
+}

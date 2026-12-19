@@ -1771,7 +1771,7 @@ class ReferenceElem(LiveElement):
         blends = plain.blend_mode != normal
         worn = dict(opacity=self.opacity, transform=self.transform, locked=self.locked,
                     visibility=self.visibility, blend_mode=self.blend_mode, mask=self.mask, name=self.name)
-        if (blends and self.blend_mode != normal
+        if (blends and (self.blend_mode != normal or self.opacity < 1.0)
                 or self.mask is not None and (blends or plain.mask is not None or plain.transform is not None)):
             return Group(children=(plain,), **worn)
         worn["opacity"] *= plain.opacity
