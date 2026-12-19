@@ -2520,7 +2520,7 @@ pub(crate) mod tests {
             }));
             compared += 1;
         }
-        assert!(compared >= 212, "only {compared} pages compared");
+        assert!(compared >= 215, "only {compared} pages compared");
         assert!(wrong.is_empty(), "{} wrong of {compared}:\n{}", wrong.len(), wrong.join("\n"));
     }
 

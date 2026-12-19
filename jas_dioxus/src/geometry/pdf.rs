@@ -237,7 +237,7 @@ fn printed_element(elem: &Element, filter: &PrintLayers) -> Element {
 
 /// A text as one plain line from where it starts.
 fn one_line(t: &TextElem) -> TextElem {
-    let content: String = t.tspans.iter().map(|s| s.content.as_str()).collect();
+    let content = t.content().replace('\n', " ");
     let face = crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(t));
     let left = if t.text_anchor.is_empty() { t.x } else { t.x + t.anchor_shift(face(&content)) };
     let mut line = TextElem::from_string(left, t.y, &content, &t.font_family, t.font_size, &t.font_weight, &t.font_style,
@@ -1348,6 +1348,23 @@ mod tests {
             assert!(s.contains(&format!("\n{font} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /{face} /Encoding /WinAnsiEncoding >>")),
                 "`{attrs}` is not shown in {face}:\n{}", &s[bt..tj]);
         }
+    }
+
+    /// A text of two lines is one line of its words, and not nothing.
+    #[test]
+    fn a_text_of_two_lines_prints_its_words() {
+        let mut doc = crate::geometry::svg::svg_to_document("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\">one</text></svg>");
+        let Element::Text(mut t) = doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("a text") };
+        t.tspans[0].content = "one\ntwo".into();
+        doc = doc.replace_element(&vec![0, 0], Element::Text(t));
+        assert!(String::from_utf8_lossy(&document_to_pdf(&doc)).contains("(one two) Tj"));
+    }
+
+    /// The least miter limit PDF has is 1, and a reader may refuse a file with less.
+    #[test]
+    fn a_miter_limit_is_at_least_one() {
+        let b = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4" stroke-miterlimit="0"/></svg>"##);
+        assert!(b.contains("\n1 M\n"), "{b}");
     }
 
     /// The letters of Western languages are printed, and what the faces have not

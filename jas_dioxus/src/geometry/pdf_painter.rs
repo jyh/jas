@@ -222,6 +222,8 @@ impl<'a> PdfPainter<'a> {
     }
 
     fn stroke(&mut self, style: &StrokeStyle, brush: &Brush, alpha: f64, path: impl FnOnce(&mut String)) {
+        // A width of 0 is the thinnest line a reader can draw, and not none.
+        if !(style.width > 0.0 && style.width.is_finite()) { return; }
         self.paint(brush, alpha, true, |out| {
             push_style(out, style);
             path(out);
@@ -473,10 +475,11 @@ fn push_style(out: &mut String, s: &StrokeStyle) {
     match s.cap { LineCap::Butt => {} LineCap::Round => out.push_str("1 J\n"), LineCap::Square => out.push_str("2 J\n") }
     match s.join { LineJoin::Miter => {} LineJoin::Round => out.push_str("1 j\n"), LineJoin::Bevel => out.push_str("2 j\n") }
     if s.miter != 10.0 {
-        push_num(out, s.miter);
+        push_num(out, s.miter.max(1.0));
         out.push_str("M\n");
     }
-    if !s.dash.is_empty() {
+    // Dashes that are all of no length are a whole line, which PDF does not let them say.
+    if s.dash.iter().any(|d| *d > 0.0) {
         let mut d = String::new();
         for n in &s.dash { push_num(&mut d, *n); }
         out.push_str(&format!("[{}] 0 d\n", d.trim_end()));
