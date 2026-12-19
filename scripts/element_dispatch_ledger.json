@@ -150,10 +150,15 @@
       "reason": "Promotes a Line or open Polyline to a geometry-identical Path so it can carry a stroke brush. A container has no stroke geometry to promote; its members are promoted individually when the brush recurses to them.",
       "handled_at": "element.rs::map_paintable reaches each member, which promotes itself"
     },
-    "rust:jas_dioxus/src/painter/element_render.rs::element_needs_legacy": {
+    "rust:jas_dioxus/src/geometry/element.rs::is_closed_shape": {
       "verdict": "leaf_only",
-      "reason": "Asks about the one element in its hand and says so: what a container holds is subtree_needs_legacy's question, which goes on into members, a mask, a live copy's original and what a scale stands over, and every router asks that one. What a container itself can need, the layer its blending mode takes, is asked of every kind above the match (may_paint_a_place_twice names the containers).",
-      "handled_at": "painter/element_render.rs::subtree_needs_legacy"
+      "reason": "Asks whether the stroke of the shape in hand can be on the inside of it. A container has no stroke; the box and the hit test ask this of each member.",
+      "handled_at": "element.rs::bounds and hit_law.rs::painted_hit go into the members"
+    },
+    "rust:jas_dioxus/src/painter/element_render.rs::emit_shape": {
+      "verdict": "leaf_only",
+      "reason": "Draws one shape in its own paint. A container has no paint of its own, and both walks have gone into it before they come here.",
+      "handled_at": "painter/element_render.rs::emit_element_body and canvas/render.rs::draw_element_body, their Group and Layer arms"
     },
     "rust:jas_dioxus/src/painter/element_render.rs::gradient_bbox": {
       "verdict": "leaf_only",
