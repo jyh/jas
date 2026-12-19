@@ -378,15 +378,20 @@ private func setElementBlend(_ ctx: CGContext, _ m: BlendMode) {
     ctx.setBlendMode(_knockoutShapeOpaque ? .normal : cgBlendMode(m))
 }
 
-/// Draw an element apart and blend the picture once, with the mode, the opacity
-/// and the parents' alpha spent there (OPACITY.md, Blending). Rust's
-/// `draw_blended_whole`.
-private func drawBlendedWhole(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility,
+/// Draw an element apart and put the picture down once, with the mode, the
+/// opacity and the parents' alpha spent there (OPACITY.md, Blending and Fading).
+/// The layer is as large as the element reaches, where that is known, so a
+/// thousand faded shapes do not pay for a thousand pages. Rust's `draw_apart`.
+private func drawApart(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility,
                               elementScale: Double, ancestorAlpha: Double) {
     ctx.saveGState()
     ctx.setAlpha(CGFloat(ancestorAlpha * elementOpacity(elem)))
     setElementBlend(ctx, elem.blendMode)
-    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    if let (x, y, w, h) = paintedBox(elem, above: elementScale, _currentRefResolver) {
+        ctx.beginTransparencyLayer(in: CGRect(x: x, y: y, width: w, height: h), auxiliaryInfo: nil)
+    } else {
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    }
     ctx.setAlpha(1)
     ctx.setBlendMode(.normal)
     drawElementBody(ctx, elem.withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis,
@@ -1416,10 +1421,10 @@ func drawElement(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility = .p
                             elementScale: elementScale, ancestorAlpha: ancestorAlpha)
         return
     }
-    // A7: nor does a mode, so shape mode draws no layer for one.
+    // A7: nor does a mode or an opacity, so shape mode draws no layer for one.
     let vis = min(ancestorVis, elem.visibility)
-    if !_knockoutShapeOpaque, vis != .invisible, blendModeAt(elem, vis) != .normal, mayPaintAPlaceTwice(elem) {
-        drawBlendedWhole(ctx, elem, ancestorVis: ancestorVis, elementScale: elementScale, ancestorAlpha: ancestorAlpha)
+    if !_knockoutShapeOpaque, vis != .invisible, isDrawnApart(elem, vis, _currentRefResolver) {
+        drawApart(ctx, elem, ancestorVis: ancestorVis, elementScale: elementScale, ancestorAlpha: ancestorAlpha)
         return
     }
     drawElementBody(ctx, elem, ancestorVis: ancestorVis, elementScale: elementScale,

@@ -793,8 +793,8 @@ fn groups_and_shapes_do_not_need_legacy() {
     // Sanity: nested groups and plain shapes route through the seam.
     for (_name, doc) in reference_docs() {
         for e in &doc {
-            assert!(!element_needs_legacy(e, Caps::NONE),
-                    "reference-doc element should convert on ANY backend");
+            assert!(!element_needs_legacy(e, Caps::NONE.with(Capability::IsolatedLayers)),
+                    "reference-doc element should convert on any backend with a layer to fade it on");
         }
     }
 }
@@ -4744,4 +4744,89 @@ fn what_may_paint_a_place_twice() {
     }
     let copy = Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef("o".into()), common())));
     assert!(twice(&copy), "a live copy may be of any of these");
+}
+
+/// What is drawn apart and put down once: what blends or fades, and may paint
+/// one place twice; a group round one thing is that thing.
+#[test]
+fn what_is_drawn_apart() {
+    use crate::geometry::element::{is_drawn_apart, Visibility::{Outline, Preview}};
+    use crate::painter::BlendMode::{Multiply, Normal};
+    let (f, s) = (fill(Color::BLACK), Some(stroke(Color::BLACK, 2.0)));
+    let square = |f, s| rect(0.0, 0.0, 10.0, 10.0, f, s);
+    let with = |mut e: Element, opacity: f64, mode| { (e.common_mut().opacity, e.common_mut().mode) = (opacity, mode); e };
+    let group = |of: Vec<Element>| Element::Group(GroupElem { children: of.into_iter().map(std::rc::Rc::new).collect(), common: common(), isolated_blending: false, knockout_group: false });
+    let (one, both) = (square(f, None), square(f, s));
+    for (name, elem, plain, faded, blended) in [
+        ("one paint", one.clone(), false, false, false),
+        ("a stroke over a fill", both.clone(), false, true, true),
+        ("an empty group", group(vec![]), false, false, true),
+        ("a group round one paint", group(vec![one.clone()]), false, false, true),
+        ("a group round one of two", group(vec![both.clone()]), false, true, true),
+        ("a group round a group of two", group(vec![group(vec![one.clone(), one.clone()])]), false, true, true),
+        ("a group round one that blends", group(vec![with(one.clone(), 1.0, Multiply)]), false, true, true),
+    ] {
+        let seen = |opacity, mode, vis| is_drawn_apart(&with(elem.clone(), opacity, mode), vis);
+        assert_eq!((seen(1.0, Normal, Preview), seen(0.5, Normal, Preview), seen(1.0, Multiply, Preview)), (plain, faded, blended), "{name}");
+        assert!(!seen(0.5, Multiply, Outline), "{name}: an outline");
+    }
+}
+
+/// A backend with no layer is not given a thing that is faded as a whole: it
+/// would show its parts through each other and nothing would say so.
+#[test]
+fn a_faded_thing_needs_a_layer() {
+    let faded = |s| { let mut e = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), s); e.common_mut().opacity = 0.5; e };
+    assert!(!element_needs_legacy(&faded(None), Caps::NONE), "one paint needs none");
+    let both = faded(Some(stroke(Color::BLACK, 2.0)));
+    assert!(element_needs_legacy(&both, Caps::NONE));
+    assert!(!element_needs_legacy(&both, Caps::NONE.with(Capability::IsolatedLayers)));
+}
+
+/// The box a thing paints in is no smaller than what it paints (the corpora
+/// see to that) and no larger than its stroke can reach.
+#[test]
+fn the_box_a_thing_paints_in() {
+    use crate::geometry::element::{painted_box, Transform};
+    use crate::geometry::live::TransformedElem;
+    let st = |width: f64| Some(Stroke { width, miter_limit: 4.0, ..stroke(Color::BLACK, 1.0) });
+    let turned = |mut e: Element, t| { e.common_mut().transform = Some(t); e };
+    let square = |s| rect(10.0, 20.0, 30.0, 40.0, fill(Color::BLACK), s);
+    let by = |k: f64| Transform { a: k, d: k, ..Default::default() };
+    let group = |of: Vec<Element>| Element::Group(GroupElem { children: of.into_iter().map(std::rc::Rc::new).collect(), common: common(), isolated_blending: false, knockout_group: false });
+    let scaled = |strokes| Element::Live(LiveVariant::Transformed(TransformedElem::new(std::rc::Rc::new(square(st(2.0))), by(3.0), strokes)));
+    let round = |r: f64| (10.0 - r, 20.0 - r, 30.0 + 2.0 * r, 40.0 + 2.0 * r);
+    let three = |r: f64| (30.0 - r, 60.0 - r, 90.0 + 2.0 * r, 120.0 + 2.0 * r);
+    for (name, e, above, want) in [
+        ("a fill", square(None), 1.0, round(0.0)),
+        ("a stroke", square(st(2.0)), 1.0, round(8.0)),
+        ("a stroke in what is scaled", square(st(2.0)), 0.25, round(32.0)),
+        ("a scaled stroke, as wide as it was", turned(square(st(2.0)), by(3.0)), 1.0, three(8.0)),
+        ("a turned fill", turned(square(None), Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 100.0, f: 0.0 }), 1.0, (40.0, 10.0, 40.0, 30.0)),
+        ("a group", group(vec![square(st(2.0)), rect(-5.0, 30.0, 1.0, 100.0, fill(Color::BLACK), None)]), 1.0, (-5.0, 12.0, 53.0, 118.0)),
+        ("a scaled group", turned(group(vec![square(st(2.0))]), by(3.0)), 1.0, three(8.0)),
+        ("an empty group", group(vec![]), 1.0, (0.0, 0.0, 0.0, 0.0)),
+        ("what the Scale tool scaled", scaled(false), 1.0, three(8.0)),
+        ("its stroke too", scaled(true), 1.0, three(24.0)),
+    ] {
+        let b = painted_box(&e, above).unwrap_or_else(|| panic!("{name}: not known"));
+        assert!([b.0 - want.0, b.1 - want.1, b.2 - want.2, b.3 - want.3].iter().all(|d| d.abs() < 1e-9), "{name}: {b:?}, want {want:?}");
+    }
+    let mut arrow = stroke(Color::BLACK, 2.0);
+    (arrow.end_arrow, arrow.end_arrow_scale, arrow.miter_limit) = (Arrowhead::SimpleArrow, 200.0, 1.0);
+    assert_eq!(painted_box(&square(Some(arrow)), 1.0), Some(round(30.0)), "a head at twice its size");
+    let doc = crate::geometry::svg::svg_to_document(r#"<svg xmlns="http://www.w3.org/2000/svg"><g><path d="M0,0 Q5,9 9,0" fill="red"/></g></svg>"#);
+    for (last, known) in [
+        (None, true), (Some(PathCommand::SmoothQuadTo { x: 18.0, y: 0.0 }), false),
+        (Some(PathCommand::SmoothCurveTo { x2: 17.0, y2: 9.0, x: 18.0, y: 0.0 }), false),
+        (Some(PathCommand::ArcTo { rx: 5.0, ry: 5.0, x_rotation: 0.0, large_arc: false, sweep: true, x: 18.0, y: 0.0 }), false),
+    ] {
+        let mut path = doc.layers[0].children().unwrap()[0].as_ref().clone();
+        let Element::Path(p) = &mut path else { panic!("a path: {path:?}") };
+        p.d.extend(last);
+        assert_eq!(painted_box(&path, 1.0).is_some(), known, "{last:?}");
+    }
+    let mut outlined = square(None);
+    outlined.common_mut().visibility = Visibility::Outline;
+    assert_eq!(painted_box(&group(vec![square(None), outlined]), 1.0), None, "a hairline is as wide as the view makes it");
 }

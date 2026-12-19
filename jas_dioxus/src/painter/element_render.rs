@@ -78,7 +78,7 @@ use crate::geometry::element::{
     Arrowhead, Color, Element, EllipseElem, Fill, FillRule, Gradient, GradientType,
     LineElem, PathCommand, PathElem, PolygonElem, PolylineElem, RectElem, Stroke, StrokeAlign,
     Visibility,
-    blend_mode_at, may_paint_a_place_twice,
+    blend_mode_at, is_drawn_apart, may_paint_a_place_twice,
 };
 
 use super::capability::{Capability, Caps};
@@ -172,6 +172,13 @@ pub fn element_needs_legacy(elem: &Element, caps: Caps) -> bool {
         if !caps.supplies(required) {
             return true;
         }
+    }
+    // And one that is faded as a whole needs the layer, or its parts would show
+    // through each other and nothing would say so.
+    if active_mask(elem).is_none() && elem.mode() == BlendMode::Normal && is_drawn_apart(elem, Visibility::Preview)
+        && !caps.supplies(Caps::NONE.with(Capability::IsolatedLayers))
+    {
+        return true;
     }
     // Freeform gradient on fill or stroke (never crosses the seam).
     if elem
@@ -1742,21 +1749,22 @@ pub fn emit_element_with_vis(
         emit_masked_element(p, elem, mask, incoming_alpha, vis);
         return;
     }
-    // A mode blends the element once, as a whole, with what is under it
-    // (OPACITY.md, Blending). One that may paint a place twice (a group, a live
-    // copy, a fill under a stroke) is drawn apart, on a layer of its own, and
-    // the layer is blended: the ancestors' alpha and its own opacity are spent
-    // there, once. One that paints each place once is blended as it lands,
-    // which is the same picture without the layer: the NON-isolated
-    // `push_group(1.0, mode)`, its opacity folded into the body's alpha.
+    // A mode blends the element once, as a whole, with what is under it, and an
+    // opacity fades it once, as a whole (OPACITY.md, Blending and Fading). One
+    // that may paint a place twice (a group, a live copy, a fill under a stroke)
+    // is drawn apart, on a layer of its own, and the layer is put down: the
+    // ancestors' alpha and its own opacity are spent there, once. One that
+    // paints each place once is blended as it lands, which is the same picture
+    // without the layer: the NON-isolated `push_group(1.0, mode)`, its opacity
+    // folded into the body's alpha.
     let alpha = incoming_alpha * elem.opacity();
     let mode = blend_mode_at(elem, vis);
-    if mode == BlendMode::Normal {
-        emit_element_body(p, elem, alpha, vis);
-    } else if may_paint_a_place_twice(elem) {
+    if is_drawn_apart(elem, vis) {
         p.push_isolated_layer(alpha, mode);
         emit_element_body(p, elem, 1.0, vis);
         p.pop_isolated_layer();
+    } else if mode == BlendMode::Normal {
+        emit_element_body(p, elem, alpha, vis);
     } else {
         p.push_group(1.0, mode);
         emit_element_body(p, elem, alpha, vis);

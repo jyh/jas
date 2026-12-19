@@ -11,6 +11,11 @@
     }
   },
 {
+    "cmd": "push_isolated_layer",
+    "alpha": 0.5000,
+    "blend": "normal"
+  },
+{
     "cmd": "push_state",
     "transform": {
       "a": 1.0000,
@@ -20,6 +25,11 @@
       "e": 200.0000,
       "f": 10.0000
     }
+  },
+{
+    "cmd": "push_isolated_layer",
+    "alpha": 0.8000,
+    "blend": "normal"
   },
 {
     "cmd": "fill_rect",
@@ -39,7 +49,7 @@
         "a": 1.0000
       }
     },
-    "alpha": 0.4000
+    "alpha": 1.0000
   },
 {
     "cmd": "fill_rect",
@@ -59,10 +69,16 @@
         "a": 1.0000
       }
     },
-    "alpha": 0.4000
+    "alpha": 1.0000
+  },
+{
+    "cmd": "pop_isolated_layer"
   },
 {
     "cmd": "pop_state"
+  },
+{
+    "cmd": "pop_isolated_layer"
   },
 {
     "cmd": "pop_state"

@@ -726,7 +726,8 @@ impl ReferenceElem {
     /// What Detach leaves in the copy's place (SYMBOLS.md §7): what the copy
     /// draws, wearing what the copy wore, so that nothing on the page moves.
     /// The original wears it itself, or, where it cannot, a group round it does:
-    /// two modes are two blendings, and the copy's mask stands where the copy
+    /// two modes are two blendings, a faded copy shuts its original's mode off
+    /// from the page, and the copy's mask stands where the copy
     /// does and not where its original is turned to. `None` when there is no
     /// original. The ids are the caller's to clear.
     pub fn detached(&self, resolver: &dyn ElementResolver) -> Option<Element> {
@@ -734,7 +735,7 @@ impl ReferenceElem {
         let mut plain = (*self.drawn(resolver)?).clone();
         let (worn, own) = (&self.common, plain.common_mut());
         let blends = own.mode != BlendMode::Normal;
-        if blends && worn.mode != BlendMode::Normal
+        if blends && (worn.mode != BlendMode::Normal || worn.opacity < 1.0)
             || worn.mask.is_some() && (blends || own.mask.is_some() || own.transform.is_some())
         {
             return Some(Element::Group(GroupElem {

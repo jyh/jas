@@ -3584,7 +3584,7 @@ pub fn blend_mode_at(elem: &Element, vis: Visibility) -> BlendMode {
 
 /// Whether `elem` may paint one place more than once. A blending mode blends a
 /// thing once, as a whole (OPACITY.md, Blending), so one that paints more than
-/// once is drawn apart first. One fill, or one stroke, is blended as it lands.
+/// once is drawn apart first ([`is_drawn_apart`]). One fill, or one stroke, is blended as it lands.
 pub fn may_paint_a_place_twice(elem: &Element) -> bool {
     let arrows = |s: &Stroke| s.start_arrow != Arrowhead::None || s.end_arrow != Arrowhead::None;
     match elem {
@@ -3595,6 +3595,112 @@ pub fn may_paint_a_place_twice(elem: &Element) -> bool {
             || (elem.fill().is_some() || elem.fill_gradient().is_some())
                 && (elem.stroke().is_some() || elem.stroke_gradient().is_some()),
     }
+}
+
+/// Whether `elem`, seen as `vis`, is drawn apart and put down once: a mode
+/// blends a thing, and an opacity fades it, as a whole (OPACITY.md, Blending
+/// and Fading). Not an outline, which shows the shape and not its looks.
+pub fn is_drawn_apart(elem: &Element, vis: Visibility) -> bool {
+    /// Whether a fade of `elem` would show one part of it through another.
+    fn shows_through(elem: &Element) -> bool {
+        // What draws one thing is that thing, unless it blends: with what is
+        // drawn with it, which is nothing.
+        let as_one = |one: &Element| one.mode() != BlendMode::Normal || shows_through(one);
+        match elem {
+            Element::Group(_) | Element::Layer(_) => match elem.children().unwrap_or_default() {
+                [] => false,
+                [one] => as_one(one),
+                _ => true,
+            },
+            Element::Live(super::live::LiveVariant::Reference(copy)) => {
+                let mut through = false;
+                crate::document::id_index::draw_original(copy, |original| through = as_one(original));
+                through
+            }
+            Element::Live(super::live::LiveVariant::Transformed(t)) => as_one(&t.child),
+            _ => may_paint_a_place_twice(elem),
+        }
+    }
+    vis != Visibility::Outline
+        && if elem.mode() != BlendMode::Normal { may_paint_a_place_twice(elem) } else { elem.opacity() < 1.0 && shows_through(elem) }
+}
+
+/// A box, in the frame `elem` stands in, that holds all it paints, so that its
+/// surface need be no larger. None where that is not known: a brush, an
+/// outline's hairline, a smooth or an arc segment, letters in a frame, along a path or moved one by one, a
+/// shape worked out from others. `above` is the scale of all it is in: a
+/// stroke is as wide as the artist said under any scale.
+pub fn painted_box(elem: &Element, above: f64) -> Option<Bounds> {
+    use super::live::LiveVariant;
+    const NOTHING: Bounds = (0.0, 0.0, 0.0, 0.0);
+    let own = elem.transform().copied().unwrap_or_default();
+    let scale = above * match (own.a * own.d - own.b * own.c).abs().sqrt() { s if s > 0.0 => s, _ => 1.0 };
+    let round = |(x, y, w, h): Bounds, r: f64| (x - r, y - r, w + 2.0 * r, h + 2.0 * r);
+    let mapped = |(x, y, w, h): Bounds, t: &Transform| {
+        let at = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(px, py)| t.apply_point(px, py));
+        let (x0, y0, x1, y1) = at.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN),
+            |(a, b, c, d), &(px, py)| (a.min(px), b.min(py), c.max(px), d.max(py)));
+        (x0, y0, x1 - x0, y1 - y0)
+    };
+    if elem.visibility() == Visibility::Outline {
+        return None;
+    }
+    // In its own frame, and so before its own transform.
+    let inner = match elem {
+        Element::Group(_) | Element::Layer(_) => {
+            let mut all: Option<Bounds> = None;
+            for child in elem.children().unwrap_or_default().iter().filter(|c| c.visibility() != Visibility::Invisible) {
+                let (x, y, w, h) = painted_box(child, scale)?;
+                let (ax, ay, aw, ah) = all.unwrap_or((x, y, w, h));
+                let (left, top) = (ax.min(x), ay.min(y));
+                all = Some((left, top, (ax + aw).max(x + w) - left, (ay + ah).max(y + h) - top));
+            }
+            all.unwrap_or(NOTHING)
+        }
+        Element::Live(LiveVariant::Reference(copy)) => {
+            let mut drawn = Some(NOTHING);
+            crate::document::id_index::draw_original(copy, |original| drawn = painted_box(original, scale));
+            drawn?
+        }
+        Element::Live(LiveVariant::Transformed(t)) if t.scale_strokes => mapped(painted_box(&t.child, scale)?, &t.matrix),
+        Element::Live(LiveVariant::Transformed(t)) => painted_box(&super::transformed::map_element_geometry(&t.child, &t.matrix), scale)?,
+        Element::Text(e) => {
+            let moved = |shift: &str, rest: [&str; 3]| !matches!(shift, "" | "super" | "sub") || rest.iter().any(|s| !s.is_empty());
+            let spans = &e.tspans;
+            if e.width > 0.0 || moved(&e.baseline_shift, [&e.rotate, &e.horizontal_scale, &e.vertical_scale])
+                || spans.iter().any(|t| t.baseline_shift.is_some() || t.rotate.is_some() || t.transform.is_some() || t.dx.is_some() || t.jas_list_style.is_some())
+            {
+                return None;
+            }
+            // A letter may lean or swing out of its line, by less than two ems.
+            let em = spans.iter().filter_map(|t| t.font_size).fold(e.font_size, f64::max);
+            round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em)
+        }
+        Element::TextPath(_) | Element::Live(_) => return None,
+        // The path's own bounds take a smooth or an arc segment for less than
+        // each app draws of it.
+        Element::Path(e) if e.stroke_brush.is_some() || e.d.iter().any(|c| matches!(c,
+            PathCommand::ArcTo { .. } | PathCommand::SmoothCurveTo { .. } | PathCommand::SmoothQuadTo { .. })) => return None,
+        _ => {
+            let widest = match elem {
+                Element::Path(PathElem { width_points, .. }) | Element::Line(LineElem { width_points, .. }) =>
+                    width_points.iter().fold(0.0, |w: f64, p| w.max(2.0 * p.width_left.max(p.width_right))),
+                _ => 0.0,
+            };
+            // A sharp corner reaches its limit's share of the width, a square end
+            // and a stroke that is all outside less than the width and a half, and
+            // no head further than five widths along and across, at its scale.
+            let reach = elem.stroke().map_or(0.0, |s| {
+                let heads = [(s.start_arrow, s.start_arrow_scale), (s.end_arrow, s.end_arrow_scale)].into_iter()
+                    .filter(|(head, _)| *head != Arrowhead::None).fold(0.0, |most: f64, (_, percent)| most.max(7.5 * percent / 100.0));
+                s.width.max(widest) * s.miter_limit.max(1.5).max(heads) / if scale > 1e-6 { scale } else { 1.0 }
+            });
+            let mut plain = with_stroke(elem, None);
+            plain.common_mut().transform = None;
+            round(plain.bounds(), reach)
+        }
+    };
+    Some(mapped(inner, &own)).filter(|b| b.0.is_finite() && b.1.is_finite() && b.2.is_finite() && b.3.is_finite())
 }
 
 /// What [`resolved_stroke_profile`] carries: the fields that make a survivor

@@ -2,14 +2,23 @@ import AppKit
 import Testing
 @testable import JasLib
 
+private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+
 /// `paint/blend.json`, read from pixels: a thing is blended once, as a whole
-/// (OPACITY.md, Blending). Rust's readers share `document/paint.rs`'s
-/// `blend_corpus`.
+/// (OPACITY.md, Blending). Rust's readers of both corpora share
+/// `document/paint.rs`'s `blend_corpus`.
 @Test func aThingIsBlendedOnceAsAWhole() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent()
-    let corpus = try #require(try JSONSerialization.jsonObject(
-        with: Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/blend.json"))) as? [String: Any])
+    try drawsAsItSays(Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/blend.json")), atLeast: 35)
+}
+
+/// `paint/faded.json`, read from pixels: and faded once, as a whole (Fading).
+@Test func aThingIsFadedOnceAsAWhole() throws {
+    try drawsAsItSays(Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/faded.json")), atLeast: 58)
+}
+
+private func drawsAsItSays(_ file: Data, atLeast floor: Int) throws {
+    let corpus = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
     func open(_ body: String) -> Document {
         svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><rect width=\"100\" height=\"100\" fill=\"rgb(255,255,255)\" stroke=\"none\"/></g>\(body)</svg>")
     }
@@ -44,7 +53,70 @@ import Testing
             read += 1
         }
     }
-    #expect(read >= 35, "the corpus shrank: \(read)")
+    #expect(read >= floor, "the corpus shrank: \(read)")
+}
+
+/// What is drawn apart and put down once: what blends or fades, and may paint
+/// one place twice; a group round one thing is that thing. Rust's
+/// `what_is_drawn_apart`, row for row.
+@Test func whatIsDrawnApart() {
+    func square(_ stroke: Stroke?, _ opacity: Double = 1, _ mode: BlendMode = .normal) -> Element {
+        .rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: .black), stroke: stroke, opacity: opacity, blendMode: mode))
+    }
+    let one = square(nil), both = square(Stroke(color: .black, width: 2))
+    let group = { (of: [Element]) in Element.group(Group(children: of)) }
+    for (name, elem, plain, faded, blended) in [
+        ("one paint", one, false, false, false), ("a stroke over a fill", both, false, true, true),
+        ("an empty group", group([]), false, false, true), ("a group round one paint", group([one]), false, false, true),
+        ("a group round one of two", group([both]), false, true, true), ("a group round a group of two", group([group([one, one])]), false, true, true),
+        ("a group round one that blends", group([square(nil, 1, .multiply)]), false, true, true),
+    ] {
+        func seen(_ opacity: Double, _ mode: BlendMode, _ vis: Visibility) -> Bool {
+            isDrawnApart(elem.withCommon(opacity: opacity, blendMode: mode), vis, NullResolver())
+        }
+        #expect([seen(1, .normal, .preview), seen(0.5, .normal, .preview), seen(1, .multiply, .preview)] == [plain, faded, blended], "\(name)")
+        #expect(!seen(0.5, .multiply, .outline), "\(name): an outline")
+    }
+}
+
+/// The box a thing paints in is no smaller than what it paints (the corpora see
+/// to that) and no larger than its stroke can reach. Rust's
+/// `the_box_a_thing_paints_in`, row for row.
+@Test func theBoxAThingPaintsIn() throws {
+    func st(_ width: Double) -> Stroke { Stroke(color: .black, width: width, miterLimit: 4) }
+    func square(_ s: Stroke?, _ t: Transform? = nil, _ v: Visibility = .preview) -> Element {
+        .rect(Rect(x: 10, y: 20, width: 30, height: 40, fill: Fill(color: .black), stroke: s, transform: t, visibility: v))
+    }
+    func group(_ of: [Element], _ t: Transform? = nil) -> Element { .group(Group(children: of, transform: t)) }
+    func scaled(_ strokes: Bool) -> Element { .live(.transformed(TransformedElem(child: square(st(2)), matrix: .scale(3, 3), scaleStrokes: strokes))) }
+    func round(_ r: Double) -> BBox { (10 - r, 20 - r, 30 + 2 * r, 40 + 2 * r) }
+    func three(_ r: Double) -> BBox { (30 - r, 60 - r, 90 + 2 * r, 120 + 2 * r) }
+    let turn = Transform(a: 0, b: 1, c: -1, d: 0, e: 100, f: 0)
+    let bar = Element.rect(Rect(x: -5, y: 30, width: 1, height: 100, fill: Fill(color: .black)))
+    let rows: [(String, Element, Double, BBox)] = [
+        ("a fill", square(nil), 1, round(0)), ("a stroke", square(st(2)), 1, round(8)),
+        ("a stroke in what is scaled", square(st(2)), 0.25, round(32)),
+        ("a scaled stroke, as wide as it was", square(st(2), .scale(3, 3)), 1, three(8)),
+        ("a turned fill", square(nil, turn), 1, (40, 10, 40, 30)),
+        ("a group", group([square(st(2)), bar]), 1, (-5, 12, 53, 118)),
+        ("a scaled group", group([square(st(2))], .scale(3, 3)), 1, three(8)), ("an empty group", group([]), 1, (0, 0, 0, 0)),
+        ("what the Scale tool scaled", scaled(false), 1, three(8)), ("its stroke too", scaled(true), 1, three(24)),
+        ("a head at twice its size", square(Stroke(color: .black, width: 2, miterLimit: 1, endArrow: .simpleArrow, endArrowScale: 200)), 1, round(30)),
+    ]
+    for (name, e, above, want) in rows {
+        let b = try #require(paintedBox(e, above: above, NullResolver()), "\(name): not known")
+        #expect([b.x - want.x, b.y - want.y, b.width - want.width, b.height - want.height].allSatisfy { abs($0) < 1e-9 }, "\(name): \(b), want \(want)")
+    }
+    let bend: [PathCommand] = [.moveTo(0, 0), .quadTo(x1: 5, y1: 9, x: 9, y: 0)]
+    let more: [([PathCommand], Bool)] = [
+        ([], true), ([.smoothQuadTo(18, 0)], false), ([.smoothCurveTo(x2: 17, y2: 9, x: 18, y: 0)], false),
+        ([.arcTo(rx: 5, ry: 5, rotation: 0, largeArc: false, sweep: true, x: 18, y: 0)], false),
+    ]
+    for (last, known) in more {
+        let box = paintedBox(.path(Path(d: bend + last, fill: Fill(color: .black), fillRule: .nonzero)), above: 1, NullResolver())
+        #expect((box != nil) == known, "\(last)")
+    }
+    #expect(paintedBox(group([square(nil), square(nil, nil, .outline)]), above: 1, NullResolver()) == nil, "a hairline is as wide as the view makes it")
 }
 
 /// An outline shows the shape and not its looks: a black hairline screened onto

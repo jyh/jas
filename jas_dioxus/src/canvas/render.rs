@@ -705,20 +705,22 @@ fn draw_element_scaled(
     }
     let vis = std::cmp::min(ancestor_vis, elem.visibility());
     if vis != Visibility::Invisible
-        && blend_mode_at(elem, vis) != crate::painter::BlendMode::Normal
-        && may_paint_a_place_twice(elem)
-        && draw_blended_whole(ctx, target, elem, ancestor_vis, precision, element_scale)
+        && crate::geometry::element::is_drawn_apart(elem, vis)
+        && draw_apart(ctx, target, elem, ancestor_vis, precision, element_scale)
     {
         return;
     }
     draw_element_body(ctx, target, elem, ancestor_vis, precision, element_scale);
 }
 
-/// Draw an element apart and blend the picture once, with the mode, the opacity
-/// and the parents' alpha spent there (OPACITY.md, Blending): the seam's
-/// `push_isolated_layer`, on this walk's own scratch surfaces. `false`, having
-/// drawn nothing, when no surface can be made.
-fn draw_blended_whole(
+/// Draw an element apart and put the picture down once, with the mode, the
+/// opacity and the parents' alpha spent there (OPACITY.md, Blending and
+/// Fading): the seam's `push_isolated_layer`, on this walk's own scratch
+/// surfaces. `false`, having drawn nothing, when no surface can be made.
+///
+/// Only the part of the surface the element can reach is cleared and put down,
+/// so a drawing of a thousand faded shapes does not pay for a thousand pages.
+fn draw_apart(
     ctx: &CanvasRenderingContext2d,
     target: TargetSize,
     elem: &Element,
@@ -733,13 +735,37 @@ fn draw_blended_whole(
     let Some(off) = get_mask_scratch(scratch_idx, target.w, target.h) else {
         return false;
     };
-    off.reset();
-    if let Some((a, b, c, d, e, f)) = read_ctx_transform(ctx) {
+    let view = read_ctx_transform(ctx);
+    let part = match (view, crate::geometry::element::painted_box(elem, element_scale)) {
+        (Some(view), Some(reached)) => match device_part(view, reached, target) {
+            Some(part) => part,
+            None => return true, // all of it is off the page
+        },
+        _ => (0, 0, target.w, target.h),
+    };
+    off.reset_part(part);
+    if let Some((a, b, c, d, e, f)) = view {
         off.ctx().set_transform(a, b, c, d, e, f).ok();
     }
     draw_element_body(off.ctx(), target, &as_drawn_apart(elem), ancestor_vis, precision, element_scale);
-    off.composite_onto(ctx, CompositeOp::Blend(elem.mode()), ctx.global_alpha() * elem.opacity());
+    off.composite_part_onto(ctx, part, CompositeOp::Blend(elem.mode()), ctx.global_alpha() * elem.opacity());
     true
+}
+
+/// The pixels (x, y, width, height) of a surface of `target`'s size that a box
+/// under `view` touches. None when it touches none.
+fn device_part(view: (f64, f64, f64, f64, f64, f64), (x, y, w, h): crate::geometry::element::Bounds, target: TargetSize) -> Option<(u32, u32, u32, u32)> {
+    let (a, b, c, d, e, f) = view;
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (px, py) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
+        let (dx, dy) = (a * px + c * py + e, b * px + d * py + f);
+        (x0, y0, x1, y1) = (x0.min(dx), y0.min(dy), x1.max(dx), y1.max(dy));
+    }
+    // One pixel more on each side, for an edge that is drawn soft.
+    let clamp = |v: f64, most: u32| v.clamp(0.0, most as f64) as u32;
+    let (x0, x1) = (clamp((x0 - 1.0).floor(), target.w), clamp((x1 + 1.0).ceil(), target.w));
+    let (y0, y1) = (clamp((y0 - 1.0).floor(), target.h), clamp((y1 + 1.0).ceil(), target.h));
+    (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
 }
 
 /// `elem` as it is drawn on a surface of its own: the composite of that surface
@@ -5532,7 +5558,8 @@ mod laid_out_runs_pixel_tests {
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
-    /// `paint/blend.json`, read from pixels: a thing is blended once, as a whole.
+    /// `paint/blend.json` and `faded.json`, read from pixels: a thing is
+    /// blended, and faded, once, as a whole.
     #[wasm_bindgen_test]
     fn a_thing_is_blended_once_as_a_whole() {
         let mut wrong = vec![];
@@ -5547,6 +5574,24 @@ mod laid_out_runs_pixel_tests {
             }));
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// The part of the surface a faded shape is drawn on is found under the view:
+    /// panned and zoomed, the shape is where the view puts it, and whole.
+    #[wasm_bindgen_test]
+    fn a_faded_shape_is_drawn_where_the_view_puts_it() {
+        let s = WebSurface::offscreen(100, 100).expect("a DOM is present in the browser lane");
+        s.ctx().translate(50.0, 40.0).ok();
+        s.ctx().scale(2.0, 2.0).ok();
+        let e = Element::Rect(crate::geometry::element::RectElem {
+            x: 5.0, y: 5.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0, fill: Some(Fill::new(Color::BLACK)),
+            stroke: Some(Stroke::new(Color::WHITE, 2.0)), fill_gradient: None, stroke_gradient: None,
+            common: crate::geometry::element::CommonProps { opacity: 0.5, ..Default::default() },
+        });
+        draw_element_scaled(s.ctx(), TargetSize::of(&s), &e, Visibility::Preview, 1.0, 1.0);
+        let alpha = |x: u32, y: u32| s.read_rgba(x, y, 1, 1).unwrap()[3];
+        let close = |x, y, want: u8| assert!(alpha(x, y).abs_diff(want) <= 2, "{x}, {y}: {}, want {want}", alpha(x, y));
+        for (x, y, want) in [(70, 60, 128), (59, 49, 128), (81, 71, 128), (56, 60, 0), (84, 60, 0), (15, 15, 0)] { close(x, y, want); }
     }
 
     /// `doc` with its first shape masked by `artwork`, a shape in SVG.

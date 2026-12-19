@@ -2174,7 +2174,7 @@ mod tests {
             }
         }
         assert_eq!((held, held + not), (15, 338), "what is read where it is held, of all that was asked");
-        let ctx = json!({"v": values, "k": "b", "bound": [1], "state": {"i": 1}});
+        let ctx = json!({"v": values, "k": "b", "bound": [1, 9], "state": {"i": 1}});
         for (src, want) in [("v[0].a", json!(1.0)), ("v[0][k].a[state.i].a", json!("#ffffff")), ("v[1][2][1]", json!(8.0)), ("v[2].depth", json!(2.0)),
                             ("v[6].a", json!(1.0)), ("v[9]", json!(true)), ("v[0].b.a.length", json!(2.0)), ("v[0].nothing", json!(null)), ("v[99]", json!(null)),
                             ("let bound = [4, 5] in bound[1]", json!(5.0)), ("map([[6, 7]], fun bound -> bound[1])", json!([7.0])), ("nothing[0].a", json!(null))] {
@@ -2187,12 +2187,17 @@ mod tests {
     #[test]
     fn a_function_written_in_the_call_is_the_one_held_by_a_name() {
         let ctx = json!({"xs": [1, 2, 3], "x": 7, "panel": {"k": 2}, "rows": [{"d": 1}, {"d": 2}]});
-        for (call, f) in [
-            ("map(xs, F)", "fun n -> n * panel.k + x"), ("filter(rows, F)", "fun r -> r.d == panel.k"),
-            ("map(xs, F)", "fun x -> x + 1"), ("let x = 5 in map(xs, F)", "fun n -> n + x"),
-            ("map(xs, F)", "fun (a, b) -> a"), ("any(xs, F)", "fun n -> any(xs, fun m -> m == n + 2)"),
-            ("map(xs, F)", "fun n -> n"), ("fold(xs, 10, F)", "fun (a, n) -> a * 2 - n"),
-            ("map(map(xs, F), F)", "fun n -> n * n"),
+        for (call, f, want) in [
+            ("map(xs, F)", "fun n -> n * panel.k + x", json!([9.0, 11.0, 13.0])),
+            ("filter(rows, F)", "fun r -> r.d == panel.k", json!([{"d": 2}])),
+            ("map(xs, F)", "fun x -> x + 1", json!([2.0, 3.0, 4.0])),
+            ("let x = 5 in map(xs, F)", "fun n -> n + x", json!([6.0, 7.0, 8.0])),
+            ("map(xs, F)", "fun (a, b) -> a", json!([null, null, null])),
+            // The inner one sees what the outer one is given.
+            ("filter(xs, F)", "fun n -> any(xs, fun m -> m == n + 2)", json!([1])),
+            ("map(xs, F)", "fun n -> n", json!([1.0, 2.0, 3.0])),
+            ("fold(xs, 10, F)", "fun (a, n) -> a * 2 - n", json!(69.0)),
+            ("map(map(xs, F), F)", "fun n -> n * n", json!([1.0, 16.0, 81.0])),
         ] {
             let written = call.replace('F', f);
             let held = match call.strip_prefix("let x = 5 in ") {
@@ -2200,7 +2205,7 @@ mod tests {
                 None => format!("let g = {f} in {}", call.replace('F', "g")),
             };
             let (a, b) = (eval(&written, &ctx), eval(&held, &ctx));
-            assert!(a == b && a != Value::Null, "{written}: {a:?}\n{held}: {b:?}");
+            assert_eq!((value_to_json(&a), value_to_json(&b)), (want.clone(), want), "{written}\n{held}");
         }
     }
 

@@ -1759,6 +1759,10 @@ mod tests {
              "do": {"type": "text", "id": "el", "content": "{{e.name}}"}},
             {"type": "col", "id": "gone", "visible": false, "foreach": {"source": "items", "as": "g"},
              "do": {"type": "text", "id": "g", "content": "{{g.name}}"}},
+            // Hidden in one row and not in the other, by the box round it.
+            {"type": "col", "id": "outer", "foreach": {"source": "items", "as": "o"}, "do": {"type": "col", "children": [
+                {"type": "col", "bind": {"visible": "o.name == 'b'"}, "children": [
+                    {"type": "col", "id": "inner", "foreach": {"source": "els", "as": "q"}, "do": {"type": "text", "content": "{{q.name}}"}}]}]}},
         ]}});
         let ctx = json!({"items": [{"name": "a"}, {"name": "b"}],
                          "els": [{"name": "p", "path": [0]}, {"name": "q", "path": [1]}, {"name": "r", "path": [1, 0]}]});
@@ -1766,6 +1770,8 @@ mod tests {
         assert_eq!(plan["repeats"], json!([
             {"path": [1], "id": "list", "rows": 2, "elements": false},
             {"path": [2], "id": "tree", "rows": 3, "elements": true},
+            {"path": [4], "id": "outer", "rows": 2, "elements": false},
+            {"path": [4, 1, 0, 0], "id": "inner", "rows": 3, "elements": true},
         ]), "{plan}");
         let names: Vec<Value> = plan["leaves"].as_array().unwrap().iter()
             .filter(|l| l["id"] == "name").map(|l| l["path"].clone()).collect();
@@ -1783,6 +1789,7 @@ mod tests {
         assert_eq!(empty["repeats"], json!([
             {"path": [1], "id": "list", "rows": 0, "elements": false},
             {"path": [2], "id": "tree", "rows": 0, "elements": false},
+            {"path": [4], "id": "outer", "rows": 0, "elements": false},
         ]), "an expanded repeat with no rows is still named, with rows 0: {empty}");
     }
 

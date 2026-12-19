@@ -122,10 +122,16 @@ impl WebSurface {
     /// the state a fresh scratch surface starts in.
     pub fn reset(&self) {
         let (w, h) = self.size();
+        self.reset_part((0, 0, w, h));
+    }
+
+    /// [`Self::reset`] for the pixels of `part` (x, y, width, height) alone; the
+    /// others keep what they hold.
+    pub fn reset_part(&self, (x, y, w, h): (u32, u32, u32, u32)) {
         self.ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0).ok();
         self.ctx.set_global_composite_operation("source-over").ok();
         self.ctx.set_global_alpha(1.0);
-        self.ctx.clear_rect(0.0, 0.0, w as f64, h as f64);
+        self.ctx.clear_rect(x as f64, y as f64, w as f64, h as f64);
     }
 
     /// Composite this surface's pixels onto `dst` in DEVICE space (identity
@@ -134,6 +140,14 @@ impl WebSurface {
     /// device space when it is set. `dst`'s transform, alpha and composite
     /// operation are exactly as they were when this returns.
     pub fn composite_onto(&self, dst: &CanvasRenderingContext2d, op: CompositeOp, alpha: f64) {
+        let (w, h) = self.size();
+        self.composite_part_onto(dst, (0, 0, w, h), op, alpha);
+    }
+
+    /// [`Self::composite_onto`] for the pixels of `part` (x, y, width, height)
+    /// alone. For an `op` that leaves what its source does not cover, as each
+    /// blending mode does: `copy` and `destination-in` would clear the rest.
+    pub fn composite_part_onto(&self, dst: &CanvasRenderingContext2d, part: (u32, u32, u32, u32), op: CompositeOp, alpha: f64) {
         // save/restore carries the transform, globalAlpha and
         // globalCompositeOperation — the three things set below — and leaves
         // any clip the caller set in force for the draw.
@@ -141,7 +155,8 @@ impl WebSurface {
         dst.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0).ok();
         dst.set_global_alpha(alpha);
         dst.set_global_composite_operation(op.css()).ok();
-        let _ = dst.draw_image_with_html_canvas_element(&self.canvas, 0.0, 0.0);
+        let (x, y, w, h) = (part.0 as f64, part.1 as f64, part.2 as f64, part.3 as f64);
+        let _ = dst.draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(&self.canvas, x, y, w, h, x, y, w, h);
         dst.restore();
     }
 }

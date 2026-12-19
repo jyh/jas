@@ -8176,6 +8176,26 @@ mod tests {
         }
     }
 
+    /// A faded copy is a picture of its own, so its original's mode blends with
+    /// nothing; folded onto the original, the mode would reach the page.
+    #[test]
+    fn a_detached_copy_that_is_faded_keeps_its_group() {
+        use crate::geometry::element::BlendMode::{Multiply, Normal};
+        for (opacity, mode, in_a_group) in [(0.5, Multiply, true), (1.0, Multiply, false), (0.5, Normal, false)] {
+            let mut original = make_rect(0.0, 0.0, 10.0, 10.0);
+            original.common_mut().mode = mode;
+            let mut model = Model::default();
+            Controller::add_element(&mut model, original);
+            Controller::make_symbol(&mut model, &vec![0, 0], "m1", "i1");
+            let mut worn = model.document().get_element(&vec![0, 0]).unwrap().clone();
+            worn.common_mut().opacity = opacity;
+            model.set_document_for_test(model.document().replace_element(&vec![0, 0], worn));
+            Controller::detach(&mut model, &vec![0, 0]);
+            let left = model.document().get_element(&vec![0, 0]).unwrap();
+            assert_eq!((matches!(left, Element::Group(_)), left.common().opacity), (in_a_group, opacity), "{opacity} {mode:?}");
+        }
+    }
+
     #[test]
     fn detach_non_reference_is_noop() {
         // A plain element (not a reference) → detach is a no-op.

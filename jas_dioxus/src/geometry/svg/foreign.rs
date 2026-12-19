@@ -411,9 +411,11 @@ fn takes(v: &str) -> bool { matches!(v.trim(), "inherit" | "unset" | "revert") }
 fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     if strip_ns(&node.tag) != "g" || node.children.len() != 1 { return false; }
     let only = &node.children[0];
-    // Two opacities multiply, two blend modes are two steps, and a live
-    // shape's attributes are its own.
+    // Two opacities multiply, two blend modes are two steps, a faded group shuts
+    // what blends in it off from the page, and a live shape's attributes are its
+    // own.
     if !is_read(only) || only.attrs.contains_key("data-jas-live")
+        || node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode")
         || ["opacity", "mix-blend-mode", "display"].iter().any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p)) { return false; }
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
