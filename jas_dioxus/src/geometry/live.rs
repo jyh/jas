@@ -688,19 +688,10 @@ impl ReferenceElem {
     /// original. Read it through [`Within`], or one that draws itself never
     /// ends.
     pub fn drawn(&self, resolver: &dyn ElementResolver) -> Option<Rc<Element>> {
-        use crate::geometry::element::{map_paintable, with_fill, with_fill_gradient, with_stroke, with_stroke_gradient, Visibility};
+        use crate::geometry::element::Visibility;
         let mut original = resolver.resolve(&self.target)?;
         if self.fill.is_some() || self.stroke.is_some() {
-            original = Rc::new(map_paintable(&original, &|leaf| {
-                let mut leaf = leaf.clone();
-                if self.fill.is_some() {
-                    leaf = with_fill(&with_fill_gradient(&leaf, None), self.fill);
-                }
-                if self.stroke.is_some() {
-                    leaf = with_stroke(&with_stroke_gradient(&leaf, None), self.stroke);
-                }
-                leaf
-            }));
+            original = Rc::new(self.painted(&original));
         }
         if self.transform.is_some() || original.locked() || original.visibility() != Visibility::Preview {
             let own = Rc::make_mut(&mut original).common_mut();
@@ -711,6 +702,57 @@ impl ReferenceElem {
             };
         }
         Some(original)
+    }
+
+    /// `elem` in the copy's own paint, down to every shape in it: a group's
+    /// members, and what a scale of its own stands over.
+    fn painted(&self, elem: &Element) -> Element {
+        use crate::geometry::element::{map_paintable, with_fill, with_fill_gradient, with_stroke, with_stroke_gradient};
+        map_paintable(elem, &|leaf| {
+            if let Element::Live(LiveVariant::Transformed(t)) = leaf {
+                return Element::Live(LiveVariant::Transformed(TransformedElem { child: Rc::new(self.painted(&t.child)), ..t.clone() }));
+            }
+            let mut leaf = leaf.clone();
+            if self.fill.is_some() {
+                leaf = with_fill(&with_fill_gradient(&leaf, None), self.fill);
+            }
+            if self.stroke.is_some() {
+                leaf = with_stroke(&with_stroke_gradient(&leaf, None), self.stroke);
+            }
+            leaf
+        })
+    }
+
+    /// What Detach leaves in the copy's place (SYMBOLS.md §7): what the copy
+    /// draws, wearing what the copy wore, so that nothing on the page moves.
+    /// The original wears it itself, or, where it cannot, a group round it does:
+    /// two modes are two blendings, and the copy's mask stands where the copy
+    /// does and not where its original is turned to. `None` when there is no
+    /// original. The ids are the caller's to clear.
+    pub fn detached(&self, resolver: &dyn ElementResolver) -> Option<Element> {
+        use crate::geometry::element::{BlendMode, GroupElem};
+        let mut plain = (*self.drawn(resolver)?).clone();
+        let (worn, own) = (&self.common, plain.common_mut());
+        let blends = own.mode != BlendMode::Normal;
+        if blends && worn.mode != BlendMode::Normal
+            || worn.mask.is_some() && (blends || own.mask.is_some() || own.transform.is_some())
+        {
+            return Some(Element::Group(GroupElem {
+                children: vec![Rc::new(plain)],
+                common: worn.clone(),
+                isolated_blending: false,
+                knockout_group: false,
+            }));
+        }
+        own.opacity *= worn.opacity;
+        (own.locked, own.visibility) = (worn.locked, worn.visibility);
+        if worn.mode != BlendMode::Normal { own.mode = worn.mode; }
+        if worn.mask.is_some() { own.mask = worn.mask.clone(); }
+        if worn.name.is_some() { own.name = worn.name.clone(); }
+        if let Some(placed) = worn.transform {
+            own.transform = Some(own.transform.map_or(placed, |own| placed.multiply(&own)));
+        }
+        Some(plain)
     }
 
     /// Resolver-aware evaluation: resolve the target and return its geometry.

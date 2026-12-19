@@ -36,6 +36,18 @@
         "expected_json": "detach.json"
     },
     {
+        "name": "detach_leaves_each_copy_as_it_looked",
+        "_doc": "SYMBOLS.md section 7, Detach: the copy's opacity goes over its original's, a mode goes on an original that has none and round one that has, and a name and a lock stay.",
+        "setup_svg": "copies_in_their_own_looks.svg",
+        "ops": [
+            {"op": "detach", "path": [0, 1]},
+            {"op": "detach", "path": [0, 2]},
+            {"op": "detach", "path": [0, 3]},
+            {"op": "detach", "path": [0, 4]}
+        ],
+        "expected_json": "detach_worn.json"
+    },
+    {
         "name": "redefine_master_from_selection",
         "setup_svg": "symbols_redefine_setup.svg",
         "ops": [

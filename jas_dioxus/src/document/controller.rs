@@ -712,8 +712,9 @@ impl Controller {
     /// pure lookup over ALL id-bearing elements (`doc.symbols` AND `layers`;
     /// deterministic, no entropy). The copy is born id-less ([`clear_ids`], per
     /// the duplication rule) and wears what the instance did: its transforms,
-    /// its opacity and its paint (`ReferenceElem::drawn`). The master and
-    /// every other instance are untouched, and nothing is minted. No-op when the
+    /// its paint, its opacity, mode and mask, its name
+    /// (`ReferenceElem::detached`). The master and every other instance are
+    /// untouched, and nothing is minted. No-op when the
     /// path is invalid, not a reference, or the target is unresolvable.
     pub fn detach(model: &mut Model, path: &ElementPath) {
         let doc = model.document().clone();
@@ -722,17 +723,10 @@ impl Controller {
         let crate::geometry::element::Element::Live(
             crate::geometry::live::LiveVariant::Reference(instance),
         ) = elem else { return };
-        // An independent copy of what the instance draws, born id-less, where
-        // the instance draws it and as faint as it draws it.
+        // An independent copy of what the instance draws, born id-less.
         let resolver = crate::document::id_index::DocResolver::new(&doc);
-        let Some(original) = instance.drawn(&resolver) else { return };
-        let mut copy = (*original).clone();
+        let Some(mut copy) = instance.detached(&resolver) else { return };
         crate::geometry::element::clear_ids(&mut copy);
-        let common = copy.common_mut();
-        common.opacity *= instance.common.opacity;
-        if let Some(placed) = instance.common.transform {
-            common.transform = Some(common.transform.map_or(placed, |own| placed.multiply(&own)));
-        }
 
         model.edit_document(doc.replace_element(path, copy));
     }

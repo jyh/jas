@@ -1009,10 +1009,8 @@ class Controller:
         (SYMBOLS.md §7, Fork S6 — the inverse of Make Symbol). The target id is
         resolved by a pure lookup over ALL id-bearing elements
         (``doc.symbols`` AND ``layers``; deterministic, no entropy). The copy
-        is born id-less (``clear_ids``, per the duplication rule) and the
-        instance's own overrides are applied onto it: its ``transform`` (set,
-        or compose if the copy already has one) and its paint (``fill`` /
-        ``stroke`` applied only when not None). The master and every other
+        is born id-less (``clear_ids``, per the duplication rule) and wears
+        what the instance did (``ReferenceElem.detached``). The master and every other
         instance are untouched, and nothing is minted. No-op when the path is
         invalid, not a reference, or the target is unresolvable. Mirrors the
         Rust ``Controller::detach``.
@@ -1026,18 +1024,12 @@ class Controller:
         # Must be a reference instance.
         if not isinstance(elem, ReferenceElem):
             return
-        # An independent copy of what the instance draws, born id-less, where
-        # the instance draws it and as faint as it draws it.
+        # An independent copy of what the instance draws, born id-less.
         from geometry.live import DocResolver
-        original = elem.drawn(DocResolver(doc))
-        if original is None:
+        copy = elem.detached(DocResolver(doc))
+        if copy is None:
             return
-        own = original.transform
-        if elem.transform is not None:
-            own = elem.transform.multiply(own) if own is not None else elem.transform
-        copy = replace(clear_ids(original), transform=own, opacity=original.opacity * elem.opacity)
-
-        self._model.edit_document(doc.replace_element(path, copy))
+        self._model.edit_document(doc.replace_element(path, clear_ids(copy)))
 
     def set_instance_transform(self, path: ElementPath,
                                transform: Transform) -> None:
