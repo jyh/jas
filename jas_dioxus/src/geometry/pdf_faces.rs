@@ -39,8 +39,29 @@ impl Face {
     /// How wide `text` is at `size`, as [`string`] writes it.
     pub fn width(&self, text: &str, size: f64) -> f64 {
         let of = |c: char| self.widths.map_or(600, |row| WIDTHS[row][code(c) as usize - 0x20]);
-        text.chars().map(|c| of(c) as f64).sum::<f64>() * size / 1000.0
+        spelled(text).chars().map(|c| of(c) as f64).sum::<f64>() * size / 1000.0
     }
+}
+
+/// `text` in letters the faces have, where others say the same: the ligatures,
+/// minus, hyphens and spaces that programs which set type write.
+fn spelled(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{fb00}' => out.push_str("ff"),
+            '\u{fb01}' => out.push_str("fi"),
+            '\u{fb02}' => out.push_str("fl"),
+            '\u{fb03}' => out.push_str("ffi"),
+            '\u{fb04}' => out.push_str("ffl"),
+            '\u{2212}' => out.push('–'),
+            '\u{2010}' | '\u{2011}' => out.push('-'),
+            '\u{2000}'..='\u{200a}' | '\u{202f}' => out.push(' '),
+            '\u{200b}' | '\u{feff}' => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The code of a letter in the encoding the faces are given, Windows Latin 1. A
@@ -59,7 +80,7 @@ fn code(c: char) -> u8 {
 /// `text` between the parentheses of a string.
 pub(crate) fn string(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars().map(code) {
+    for c in spelled(text).chars().map(code) {
         match c {
             b'(' | b')' | b'\\' => { out.push('\\'); out.push(c as char); }
             b' '..=b'~' => out.push(c as char),
@@ -187,6 +208,8 @@ mod tests {
     fn a_string_is_written_in_the_faces_encoding() {
         assert_eq!(string("Été 5€ (a\\b)"), "\\311t\\351 5\\200 \\(a\\\\b\\)");
         assert_eq!(string("日本"), "??");
+        // What other programs write for letters the faces do have.
+        assert_eq!(string("\u{fb01}x\u{fb03} \u{2212}0.5\u{2009}a\u{2011}b\u{200b}"), "fixffi \\2260.5 a-b");
     }
 
     /// Widths a reader of the faces' metrics files can check by hand, one in each
@@ -198,6 +221,7 @@ mod tests {
             ("normal normal Georgia", "Wi", 944.0 + 278.0), ("normal 700 Georgia", "Wi", 1000.0 + 278.0),
             ("oblique normal Georgia", "Wi", 833.0 + 278.0), ("italic bold Georgia", "Wi", 889.0 + 278.0),
             ("normal normal Courier New", "Wi", 1200.0), ("normal normal Arial", "é—", 556.0 + 1000.0), ("normal normal Arial", "日", 556.0),
+            ("normal normal Arial", "\u{fb01}", 278.0 + 222.0),
         ] {
             assert_eq!(nearest(font).width(text, 1000.0), wide, "{font}: {text}");
         }

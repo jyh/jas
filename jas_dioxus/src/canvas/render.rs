@@ -4268,7 +4268,7 @@ mod laid_out_runs_pixel_tests {
     /// on a line, in a frame and on a path.
     #[wasm_bindgen_test]
     fn a_text_looks_as_the_panel_says() {
-        looks_like_its_twin("text", include_str!(concat!("../../../test_fixtures/", "paint/text.json")), 29);
+        looks_like_its_twin("text", include_str!(concat!("../../../test_fixtures/", "paint/text.json")), 37);
     }
 
     fn looks_like_its_twin(file: &str, corpus: &str, floor: usize) {

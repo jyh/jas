@@ -12,7 +12,7 @@ import Testing
     let corpus = try #require(try JSONSerialization.jsonObject(
         with: Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/text.json"))) as? [String: Any])
     let cases = try #require(corpus["cases"] as? [[String: Any]])
-    #expect(cases.count >= 29, "the corpus shrank")
+    #expect(cases.count >= 37, "the corpus shrank")
     let wrong = try cases.compactMap { c -> String? in
         func pixels(_ side: String) throws -> [UInt8] {
             let body = try #require(c[side] as? String)
