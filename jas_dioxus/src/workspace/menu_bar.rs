@@ -291,6 +291,7 @@ pub(crate) fn MenuBarView(
                 }
                 "export_to_pdf" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
+                        let _brushes = crate::algorithms::brush_json::register_brush_libraries(st.brush_libraries.clone());
                         if let Some(tab) = st.tab_mut() {
                             let bytes = crate::geometry::pdf::document_to_pdf(tab.model.document());
                             let stem = filename_stem(&tab.model.filename);

@@ -2846,6 +2846,7 @@ fn run_yaml_effect(
     // pdf_filename_for_tab.
     if let Some(spec) = eff.get("geometry.export_pdf").and_then(|v| v.as_object()) {
         let Some(tab) = st.tabs.get(st.active_tab) else { return deferred; };
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(st.brush_libraries.clone());
         let bytes = crate::geometry::pdf::document_to_pdf(tab.model.document());
         let hint = spec
             .get("filename_hint")

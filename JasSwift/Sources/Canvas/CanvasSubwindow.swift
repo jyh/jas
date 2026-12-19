@@ -387,9 +387,9 @@ private func drawApart(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibilit
     ctx.setAlpha(CGFloat(ancestorAlpha * elementOpacity(elem)))
     setElementBlend(ctx, elem.blendMode)
     if let (x, y, w, h) = paintedBox(elem, _currentRefResolver) {
-        ctx.beginTransparencyLayer(in: CGRect(x: x, y: y, width: w, height: h), auxiliaryInfo: nil)
+        beginLayer(ctx, in: CGRect(x: x, y: y, width: w, height: h))
     } else {
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        beginLayer(ctx)
     }
     ctx.setAlpha(1)
     ctx.setBlendMode(.normal)
@@ -500,12 +500,12 @@ private func polyBBox(_ pts: [(Double, Double)]) -> CGRect {
 
 /// Build a CGGradient from a Gradient value, or nil if not renderable
 /// (freeform, or fewer than 2 stops).
-private func makeCGGradient(_ g: Gradient, opacity: Double = 1) -> CGGradient? {
+private func makeCGGradient(_ g: Gradient, opacity: Double = 1, opaque: Bool = false) -> CGGradient? {
     if g.type == .freeform || g.stops.count < 2 { return nil }
     var colors: [CGColor] = []
     var locs: [CGFloat] = []
     for stop in g.stops {
-        colors.append(cgColorFromHex(stop.color, alpha: _knockoutShapeOpaque ? 1 : stop.opacity / 100.0 * opacity))
+        colors.append(cgColorFromHex(stop.color, alpha: opaque || _knockoutShapeOpaque ? 1 : stop.opacity / 100.0 * opacity))
         locs.append(CGFloat(stop.location / 100.0))
     }
     let cs = CGColorSpaceCreateDeviceRGB()
@@ -524,7 +524,21 @@ private func fillCurrentPathWithGradient(_ ctx: CGContext, _ g: Gradient, _ bbox
                                          _ fillRule: FillRule, opacity: Double) {
     guard let cgGradient = makeCGGradient(g, opacity: opacity) else { return }
     ctx.saveGState()
+    defer { ctx.restoreGState() }
     ctx.clip(using: cgFillRule(fillRule))
+    // A PDF draws a gradient's colours and not how it fades, so there it is drawn
+    // whole, through a picture of that.
+    if _printedPage != nil, opacity < 1 || g.stops.contains(where: { $0.opacity < 100 }),
+       let whole = makeCGGradient(g, opacity: 1, opaque: true) {
+        clip(ctx, toAlphaOf: { drawGradient($0, g, cgGradient, bbox) })
+        drawGradient(ctx, g, whole, bbox)
+    } else {
+        drawGradient(ctx, g, cgGradient, bbox)
+    }
+}
+
+/// Draw a gradient laid out on `bbox` wherever the context lets it.
+private func drawGradient(_ ctx: CGContext, _ g: Gradient, _ cgGradient: CGGradient, _ bbox: CGRect) {
     switch g.type {
     case .linear:
         let rad = g.angle * (Double.pi / 180)
@@ -550,7 +564,6 @@ private func fillCurrentPathWithGradient(_ ctx: CGContext, _ g: Gradient, _ bbox
     case .freeform:
         break
     }
-    ctx.restoreGState()
 }
 
 /// Set the context up for the lines of `stroke`, its opacity in its colour.
@@ -1228,7 +1241,7 @@ private func compositeMaskArtwork(
     op: CGBlendMode
 ) {
     ctx.setBlendMode(op)
-    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    beginLayer(ctx)
     ctx.setBlendMode(.normal)
     ctx.setAlpha(1.0)
     drawElement(ctx, mask.subtreeElement)
@@ -1241,6 +1254,79 @@ private func compositeMaskArtwork(
 /// The layer is finally merged back into the parent context with
 /// the element's own alpha and blend mode applied once at the
 /// composite-back step. OPACITY.md §Rendering.
+/// The page being printed, in its own space, or nil on the screen. Each thread has
+/// its own, as it has its own resolver.
+private var _printedPage: CGRect? {
+    get { Thread.current.threadDictionary["jas.canvas.printedPage"] as? CGRect }
+    set { Thread.current.threadDictionary["jas.canvas.printedPage"] = newValue }
+}
+
+/// Begin a transparency layer. On a page it is told its colours, or it takes an
+/// older space of Apple's that has not the red of the screen.
+private func beginLayer(_ ctx: CGContext, in box: CGRect? = nil) {
+    let colours = _printedPage == nil ? nil : ["kCGContextColorSpace": CGColorSpace(name: CGColorSpace.sRGB)!] as CFDictionary
+    if let box { ctx.beginTransparencyLayer(in: box, auxiliaryInfo: colours) } else { ctx.beginTransparencyLayer(auxiliaryInfo: colours) }
+}
+
+/// How many pixels a point the pictures in a PDF have: 288 to the inch.
+private let printedPixels = 4.0
+
+/// Draw the drawing on a page of a PDF, whose space the context is in: the walk
+/// that draws the canvas, with the layers the page is for (PRINT.md, What is
+/// printed).
+func drawPrinted(_ ctx: CGContext, _ doc: Document, page: CGRect) {
+    _printedPage = page
+    defer { _printedPage = nil }
+    withCanvasRefResolver(DocResolver(doc)) {
+        guard doc.documentSetup.pageKnockoutGroup else {
+            if doc.documentSetup.pageIsolatedBlending { beginLayer(ctx) }
+            for layer in doc.layers { drawElement(ctx, .layer(layer)) }
+            if doc.documentSetup.pageIsolatedBlending { ctx.endTransparencyLayer() }
+            return
+        }
+        // Knocking out is compositing a PDF context does not do, so the page is a
+        // picture of it.
+        _printedPage = nil
+        guard let (pixels, area) = pictureOf(ctx, page: page, draw: { drawKnockoutLayers($0, doc.layers, backdrop: nil) }),
+              let image = pixels.makeImage() else { return }
+        ctx.draw(image, in: area)
+    }
+}
+
+/// What `draw` draws on the part of the page that shows, in the space in hand,
+/// and that part. Its rows run as an image's do where it is put back.
+private func pictureOf(_ ctx: CGContext, page: CGRect, draw: (CGContext) -> Void) -> (CGContext, CGRect)? {
+    let toPage = ctx.ctm
+    guard abs(toPage.a * toPage.d - toPage.b * toPage.c) > 1e-12 else { return nil }
+    let whole = page.applying(toPage.inverted()), shown = whole.intersection(ctx.boundingBoxOfClipPath)
+    let area = shown.isEmpty || shown.isInfinite ? whole : shown
+    // As many pixels as the page has there, and no more than a screen can hold.
+    let side = { (length: CGFloat, along: CGFloat) in min(max(length * along * printedPixels, 1), 8192).rounded(.up) }
+    let w = side(area.width, hypot(toPage.a, toPage.b)), h = side(area.height, hypot(toPage.c, toPage.d))
+    guard let cg = CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: Int(w) * 4,
+                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    cg.scaleBy(x: w / area.width, y: h / area.height)
+    cg.translateBy(x: -area.minX, y: -area.minY)
+    draw(cg)
+    return (cg, area)
+}
+
+/// Clip to what `draw` draws: where that is half there, so is what is drawn next.
+private func clip(_ ctx: CGContext, toAlphaOf draw: (CGContext) -> Void) {
+    guard let page = _printedPage else { return }
+    _printedPage = nil
+    defer { _printedPage = page }
+    guard let (picture, area) = pictureOf(ctx, page: page, draw: draw), let rgba = picture.data?.assumingMemoryBound(to: UInt8.self) else { return }
+    let (w, h) = (picture.width, picture.height)
+    var alpha = [UInt8](repeating: 0, count: w * h)
+    for i in 0..<(w * h) { alpha[i] = rgba[i * 4 + 3] }
+    guard let data = CGDataProvider(data: Data(alpha) as CFData),
+          let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: data, decode: nil,
+                              shouldInterpolate: true, intent: .defaultIntent) else { return }
+    ctx.clip(to: area, mask: image)
+}
+
 private func drawElementWithMask(
     _ ctx: CGContext,
     _ elem: Element,
@@ -1257,7 +1343,14 @@ private func drawElementWithMask(
     // (NestedOpacityTests).
     ctx.setAlpha(CGFloat(elementOpacity(elem)))
     setElementBlend(ctx, blendModeAt(elem, min(ancestorVis, elem.visibility)))
-    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    beginLayer(ctx)
+    // A PDF has no such compositing: there the mask is a picture of what it
+    // leaves, and the layer is drawn through it.
+    clip(ctx, toAlphaOf: { cg in
+        cg.setFillColor(CGColor(gray: 1, alpha: 1))
+        cg.fill(cg.boundingBoxOfClipPath)
+        applyMask(cg, elem, mask, plan: plan)
+    })
     // Inside the layer start from an identity compositing state so
     // the element body / mask subtree don't double-apply the
     // outer alpha / blend.
@@ -1266,6 +1359,13 @@ private func drawElementWithMask(
     drawElementBody(ctx, elem.withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis,
                     ancestorAlpha: ancestorAlpha)
     ctx.setAlpha(1.0)
+    if _printedPage == nil { applyMask(ctx, elem, mask, plan: plan) }
+    ctx.endTransparencyLayer()
+    ctx.restoreGState()
+}
+
+/// Cut what the layer in hand holds down to what `mask` leaves of it.
+private func applyMask(_ ctx: CGContext, _ elem: Element, _ mask: Mask, plan: MaskPlan) {
     // Apply the mask's effective transform (per
     // ``effectiveMaskTransform``), then composite the mask subtree
     // against the element body. Track C phase 3.
@@ -1307,8 +1407,6 @@ private func drawElementWithMask(
         // Empty-bbox mask: no clip; element body passes through
         // unmodified (mask has nothing to composite against).
     }
-    ctx.restoreGState()
-    ctx.endTransparencyLayer()
     ctx.restoreGState()
 }
 
@@ -2416,7 +2514,7 @@ internal func knockoutBackdropRefusal(_ ctx: CGContext, _ backdrop: ((CGContext)
 internal func drawKnockoutLayers(_ ctx: CGContext, _ layers: [Layer],
                                  backdrop: ((CGContext) -> Void)?) {
     func shape(_ layer: Layer) {
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        beginLayer(ctx)
         ctx.setBlendMode(.normal)
         ctx.setAlpha(1.0)
         withKnockoutShapeOpaque { drawElement(ctx, .layer(layer)) }
@@ -2434,7 +2532,7 @@ internal func drawKnockoutLayers(_ ctx: CGContext, _ layers: [Layer],
         // 2. S ← S + [T − (1 − f)·B0]
         ctx.saveGState()
         ctx.setBlendMode(.plusLighter)
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        beginLayer(ctx)
         ctx.setBlendMode(.normal)
         ctx.setAlpha(1.0)
         backdrop?(ctx)
@@ -2464,7 +2562,7 @@ internal func drawKnockoutLayers(_ ctx: CGContext, _ layers: [Layer],
     func layered(_ mode: CGBlendMode, _ body: () -> Void) {
         ctx.saveGState()
         ctx.setBlendMode(mode)
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        beginLayer(ctx)
         ctx.setBlendMode(.normal)
         ctx.setAlpha(1.0)
         body()
@@ -3369,7 +3467,7 @@ class CanvasNSView: NSView {
             // layer as one child of a knockout group (`drawKnockoutLayers`),
             // inside the isolated layer when both are set.
             let isolatedPage = document.documentSetup.pageIsolatedBlending
-            if isolatedPage { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+            if isolatedPage { beginLayer(ctx) }
             if document.documentSetup.pageKnockoutGroup {
                 // B0 is what the target holds when the group opens: the
                 // pasteboard and the artboard fills, re-emitted (CoreGraphics

@@ -1,0 +1,76 @@
+import AppKit
+import Testing
+@testable import JasLib
+
+/// THE PRINTED PAGE IS THE DRAWING (PRINT.md, What is printed): every case of the
+/// painting corpora, drawn on the canvas over white and read from the page as
+/// Quartz draws it. Rust's reader is `the_printed_page_is_the_drawing`
+/// (cross_language_test.rs), which has no canvas and compares with the twins.
+@MainActor @Test func thePrintedPageIsTheDrawing() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures/paint")
+    var wrong: [String] = [], compared = 0
+    for (file, keys) in [("strokes", ["drawn"]), ("scaled_shapes", ["scaled"]), ("live_copies", ["copy"]), ("blend", ["svg"]), ("faded", ["svg"]), ("opacity", ["svg"])] {
+        let corpus = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent(file + ".json"))) as? [String: Any])
+        for c in try #require(corpus["cases"] as? [[String: Any]]) {
+            for key in keys {
+                let name = "\(file): \(c["name"] ?? "")", body = try #require(c[key] as? String)
+                var doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>\(c["defs"] as? String ?? "")</defs>\(body.hasPrefix("<g") && file == "blend" || file == "faded" ? body : "<g>\(body)</g>")</svg>")
+                if let artwork = c["mask"] as? String, let first = doc.layers[0].children.first {
+                    let art = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g>\(artwork)</g></svg>").getElement([0, 0])
+                    doc = doc.replaceElement([0, 0], with: withMask(first, mask: Mask(subtreeElement: art)))
+                }
+                let (page, canvas) = try withCanvasBrushRegistry {
+                    let before = canvasBrushLibrariesSnapshot()
+                    setCanvasBrushLibraries(corpus["brushes"] as? [String: Any] ?? [:])
+                    defer { setCanvasBrushLibraries(before) }
+                    return (try overWhite { cg in
+                        let file = try #require(CGDataProvider(data: documentToPdf(doc) as CFData))
+                        let pdf = try #require(CGPDFDocument(file)?.page(at: 1))
+                        cg.translateBy(x: 0, y: 300 - pdf.getBoxRect(.mediaBox).height)
+                        cg.drawPDFPage(pdf)
+                    }, try overWhite { cg in
+                        cg.translateBy(x: 0, y: 300); cg.scaleBy(x: 1, y: -1)
+                        withCanvasRefResolver(DocResolver(doc)) { for l in doc.layers { drawElement(cg, .layer(l)) } }
+                    })
+                }
+                let off = strays(page, canvas) + strays(canvas, page)
+                // A thing with no fill draws nothing, and is for that.
+                let empty = c["alpha"] as? Int == 0
+                if off > 1 || empty == canvas.contains(where: { $0 < 250 }) { wrong.append("\(name): \(off) pixels differ") }
+                compared += 1
+            }
+        }
+    }
+    #expect(compared >= 170, "only \(compared) pages compared")
+    #expect(wrong.isEmpty, "\(wrong.count) wrong of \(compared):\n\(wrong.joined(separator: "\n"))")
+}
+
+private func overWhite(_ draw: (CGContext) throws -> Void) throws -> [UInt8] {
+    let n = 300, srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                    space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    cg.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    cg.fill(CGRect(x: 0, y: 0, width: n, height: n))
+    try draw(cg)
+    let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
+    return Array(UnsafeBufferPointer(start: px, count: n * n * 4))
+}
+
+/// How many pixels of `a` are neither the colour `b` has there nor one between the
+/// colours around it: an edge may be half a pixel off.
+private func strays(_ a: [UInt8], _ b: [UInt8]) -> Int {
+    let n = 300
+    return (0..<(n * n)).filter { i in
+        (0..<3).contains { c in
+            let v = Int(a[i * 4 + c])
+            if abs(v - Int(b[i * 4 + c])) <= 8 { return false }
+            let (x, y) = (i % n, i / n)
+            var low = 255, high = 0
+            for q in max(y - 1, 0)...min(y + 1, n - 1) { for p in max(x - 1, 0)...min(x + 1, n - 1) {
+                let w = Int(b[(q * n + p) * 4 + c]); low = min(low, w); high = max(high, w)
+            } }
+            return v < low - 8 || v > high + 8
+        }
+    }.count
+}

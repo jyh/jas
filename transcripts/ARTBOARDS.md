@@ -17,16 +17,15 @@ changes the first artboard once and all further New Artboard actions pick up
 the chosen size. A workspace-level override may be added later if a concrete
 need arises.
 
-**Printing (deferred).** When printing is implemented, each artboard produces
+**Printing.** Each artboard produces
 one page, in the order they appear in `document.artboards` (i.e., by
 `ARTBOARD_NUMBER`). The artboard's `fill` determines the page background:
 `"transparent"` prints as paper white; a color prints as a solid colored page.
 Per-artboard display toggles (`show_center_mark`, `show_cross_hairs`,
 `show_video_safe_areas`, and the associated `video_ruler_pixel_aspect_ratio`)
 are screen-only and are not rendered on printed pages. Layer-level print
-exclusion (LAYERS.md `LAYER_PRINT`) applies as specified there. Printing itself
-is not yet implemented; this paragraph is the forward-reference for what the
-already-specified artboard fields will mean once it lands.
+exclusion (LAYERS.md `LAYER_PRINT`) applies as specified there, and is not built.
+PRINT.md, What is printed, says the rest.
 
 ## Canvas appearance
 
