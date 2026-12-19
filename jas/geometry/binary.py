@@ -927,7 +927,11 @@ def _unpack_document(arr: list) -> Document:
     # A document with no page in it, and one written before 2026-12-18, which had
     # no place for them, comes back with none.
     from geometry.test_json import read_pages_json
-    pages = read_pages_json(arr[4]) if len(arr) > 4 else {}
+    # Pages that do not read are as if there were none.
+    try:
+        pages = read_pages_json(arr[4]) if len(arr) > 4 else {}
+    except (AttributeError, TypeError, ValueError):
+        pages = {}
     return Document(layers=layers, symbols=symbols,
                     selected_layer=selected_layer,
                     selection=selection, **pages)

@@ -2010,7 +2010,7 @@ func parseMatrixAttr(_ node: XMLElement, _ attr: String) -> Transform? {
 }
 
 private func parseOpacity(_ node: XMLElement) -> Double {
-    Double(node.attribute(forName: "opacity")?.stringValue ?? "1") ?? 1.0
+    attrF(node, "opacity", 1)
 }
 
 private func parsePoints(_ s: String) -> [(Double, Double)] {
@@ -2146,8 +2146,11 @@ private func parsePathD(_ d: String) -> [PathCommand] {
     return commands
 }
 
+/// The number `name` says. `inf` and `nan` parse, and a size without an end is no
+/// size, so they are as if the file did not say it.
 private func attrF(_ node: XMLElement, _ name: String, _ def: Double = 0) -> Double {
-    Double(node.attribute(forName: name)?.stringValue ?? "") ?? def
+    guard let v = Double(node.attribute(forName: name)?.stringValue ?? ""), v.isFinite else { return def }
+    return v
 }
 
 /// User-visible name from inkscape:label (preferred) or <title> child.
@@ -3191,9 +3194,7 @@ private func parseArtboards(_ root: XMLElement) -> [Artboard] {
                 ?? page.attribute(forName: "label")?.stringValue) ?? ""
             let id = page.attribute(forName: "id")?.stringValue ?? ""
             let name = label.isEmpty ? id : label
-            func f(_ n: String) -> Double {
-                Double(page.attribute(forName: n)?.stringValue ?? "0") ?? 0.0
-            }
+            func f(_ n: String) -> Double { attrF(page, n) }
             out.append(Artboard(
                 id: id, name: name,
                 x: toPt(f("x")), y: toPt(f("y")),

@@ -946,13 +946,15 @@ def _pt(v: float) -> float:
 
 
 def _safe_float(s: str | None, default: float = 0.0) -> float:
-    """Parse a string as float, returning default on failure."""
+    """Parse a string as float, returning default on failure. ``inf`` and
+    ``nan`` parse, and a size without an end is no size."""
     if s is None:
         return default
     try:
-        return float(s)
+        n = float(s)
     except (ValueError, TypeError):
         return default
+    return n if math.isfinite(n) else default
 
 
 _NAMED_COLORS: dict[str, tuple[int, int, int]] = {
@@ -1435,6 +1437,18 @@ def _take_places_away(node) -> None:
         else:
             _take_places_away(child)
             before = child
+            runs = [c for c in child if _strip_ns(c.tag) == "tspan"]
+            if runs:
+                # This reader reads no tspan inside a tspan: each run stands by
+                # itself, wearing what stood round it.
+                at = list(node).index(child)
+                node.remove(child)
+                for k, run in enumerate(runs):
+                    for name, said in child.attrib.items():
+                        run.attrib.setdefault(name, said)
+                    node.insert(at + k, run)
+                before = runs[-1]
+                before.tail = child.tail
     if any(_strip_ns(c.tag) == "tspan" for c in node):
         # This reader reads no words beside a tspan: they get one of their own.
         loose = [(0, node.text)] + [(k + 1, c.tail) for k, c in enumerate(node)]
@@ -1848,13 +1862,7 @@ def _parse_bool_attr(node: ET.Element, name: str, default: bool) -> bool:
 
 
 def _parse_float_attr(node: ET.Element, name: str, default: float) -> float:
-    v = _attr_get(node, name)
-    if v is None:
-        return default
-    try:
-        return float(v)
-    except (ValueError, TypeError):
-        return default
+    return _safe_float(_attr_get(node, name), default)
 
 
 def _parse_int_attr(node: ET.Element, name: str, default: int) -> int:

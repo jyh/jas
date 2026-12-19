@@ -160,6 +160,19 @@ mod tests {
         text[text.find('>').unwrap() + 1..text.rfind("</text>").unwrap()].to_string()
     }
 
+    /// Another program moved what both lines say to the group round them and
+    /// laid the file out again: the spaces between the tags are no words.
+    #[test]
+    fn a_text_that_says_only_its_place_is_no_line() {
+        let d = doc("<g font-family=\"Arial\" font-size=\"20\" fill=\"#000\" stroke=\"none\">\n  <text x=\"10\" y=\"50\" jas:lines=\"placed\">\n    <tspan x=\"10\" y=\"50\">one</tspan>\n    <tspan display=\"none\">&#10;</tspan>\n    <tspan x=\"10\" y=\"74\">two</tspan>\n  </text>\n</g>");
+        let t = match &**d.layers[0].children().unwrap().first().unwrap() {
+            Element::Text(t) => t.content(),
+            Element::Group(g) => match &*g.children[0] { Element::Text(t) => t.content(), e => panic!("{e:?}") },
+            e => panic!("{e:?}"),
+        };
+        assert_eq!(t, "one\ntwo");
+    }
+
     /// One word of four fills a line of the box in any font, two never do.
     fn area(words: &str) -> Document {
         doc(&format!(r#"<text x="10" y="50" style="inline-size: 80px; white-space: pre-wrap;" {FOUR}>{words}</text>"#))

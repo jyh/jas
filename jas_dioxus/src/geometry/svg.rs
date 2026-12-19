@@ -2161,9 +2161,12 @@ fn strip_ns(tag: &str) -> &str {
     }
 }
 
+/// The number `name` says. `inf` and `nan` parse, and a size without an end is
+/// no size, so they are as if the file did not say it.
 fn get_f(node: &XmlNode, name: &str, default: f64) -> f64 {
     node.attrs.get(name)
         .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite())
         .unwrap_or(default)
 }
 

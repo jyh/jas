@@ -87,7 +87,7 @@ struct SvgPlacedLines {
 /// Whether a tspan is only a place, or a line end nobody draws.
 private func isPlace(_ e: XMLElement) -> Bool {
     let says = (e.attributes ?? []).compactMap(\.name)
-    return !says.isEmpty && says.allSatisfy { ["x", "y", "display"].contains($0) }
+    return e.tag == "tspan" && !says.isEmpty && says.allSatisfy { ["x", "y", "display"].contains($0) }
 }
 
 /// The tspans and links in `e`.

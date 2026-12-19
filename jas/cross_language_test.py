@@ -1076,6 +1076,16 @@ class CrossLanguageTest(absltest.TestCase):
         self.assertEqual("".join(t.content for t in text.tspans), "one two")
         self.assertEqual([t.content for t in text.tspans if t.font_weight == "bold"], ["w"])
 
+    def test_a_word_styled_inside_a_styled_run_keeps_both(self):
+        # A run in italics, over a line of its own, in which another program
+        # made one word bold. This reader reads no tspan inside a tspan.
+        doc = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="500" height="500">'
+            '<text x="10" y="50" font-family="Arial" font-size="20" fill="rgb(0,0,0)" stroke="none" jas:lines="placed">'
+            '<tspan font-style="italic"><tspan x="10" y="50">t<tspan font-weight="bold">w</tspan>o</tspan></tspan> plain</text></svg>')
+        self.assertEqual([(t.content, t.font_style, t.font_weight) for t in doc.layers[0].children[0].tspans],
+                         [("t", "italic", None), ("w", "italic", "bold"), ("o", "italic", None), (" plain", None, None)])
+
     def test_a_placed_line_styled_whole_leaves_the_others(self):
         # Another program made one whole line of a text this app placed bold.
         end = '<tspan display="none">&#10;</tspan>'
