@@ -102,9 +102,11 @@ distortion) is phase-1 deferred.
   Artboard Options Dialogue's Global toggle edits it through
   `doc.set_artboard_options_field`, so it takes part in the op log and in
   undo/redo, and it round-trips through the cross-language document
-  serialization. It does NOT survive an SVG round-trip — SVG has no artboards
-  concept, so a parsed SVG resets `artboard_options` to defaults (see
-  §At-least-one-artboard invariant).
+  serialization and through the SVG file, as
+  `jas:fade-region-outside-artboard="false"` on the `<sodipodi:namedview>`
+  (`jas:update-while-dragging="false"` beside it); a file that does not say is
+  on. An artboard's own `fill`, marks and pixel ratio are `jas:` attributes of
+  its `<inkscape:page>`, each written only when it is not the default.
 
   Why the render was withdrawn: the first implementation filled the whole
   canvas with 50%-opacity theme gray and then punched the artboards back out

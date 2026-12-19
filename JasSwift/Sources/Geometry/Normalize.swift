@@ -81,100 +81,38 @@ private func normalizeStroke(_ stroke: Stroke) -> Stroke {
            opacity: stroke.opacity * stroke.color.alpha)
 }
 
+/// `elem` with its paint normalized and everything else as it was. Every arm
+/// CHANGES A COPY, as Rust's `RectElem { fill, stroke, ..e.clone() }` does. The
+/// rebuilds these replaced named their fields one by one, and each field that
+/// was not named was lost to every file that was opened, one call after it had
+/// been read: in turn the tool origin, the brushes, the gradients and, until
+/// 2026-12-18, the blend mode and the mask.
 private func normalizeElement(_ elem: Element) -> Element {
     switch elem {
-    case .line(let e):
-        return .line(Line(x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2,
-                          stroke: e.stroke.map(normalizeStroke), widthPoints: e.widthPoints,
-                          opacity: e.opacity, transform: e.transform,
-                          locked: e.locked, visibility: e.visibility,
-                          strokeGradient: e.strokeGradient, name: e.name, id: e.id))
-    case .rect(let e):
-        return .rect(Rect(x: e.x, y: e.y, width: e.width, height: e.height,
-                           rx: e.rx, ry: e.ry,
-                           fill: e.fill.map(normalizeFill), stroke: e.stroke.map(normalizeStroke),
-                           opacity: e.opacity, transform: e.transform,
-                           locked: e.locked, visibility: e.visibility,
-                           fillGradient: e.fillGradient, strokeGradient: e.strokeGradient,
-                           name: e.name, id: e.id))
-    case .ellipse(let e):
-        return .ellipse(Ellipse(cx: e.cx, cy: e.cy, rx: e.rx, ry: e.ry,
-                                fill: e.fill.map(normalizeFill), stroke: e.stroke.map(normalizeStroke),
-                                opacity: e.opacity, transform: e.transform,
-                                locked: e.locked, visibility: e.visibility,
-                           fillGradient: e.fillGradient, strokeGradient: e.strokeGradient,
-                           name: e.name, id: e.id))
-    case .polyline(let e):
-        return .polyline(Polyline(points: e.points,
-                                  fill: e.fill.map(normalizeFill), stroke: e.stroke.map(normalizeStroke),
-                                  opacity: e.opacity, transform: e.transform,
-                                  locked: e.locked, visibility: e.visibility,
-                           fillGradient: e.fillGradient, strokeGradient: e.strokeGradient,
-                           name: e.name, id: e.id))
-    case .polygon(let e):
-        return .polygon(Polygon(points: e.points,
-                                fill: e.fill.map(normalizeFill), stroke: e.stroke.map(normalizeStroke),
-                                opacity: e.opacity, transform: e.transform,
-                                locked: e.locked, visibility: e.visibility,
-                           fillGradient: e.fillGradient, strokeGradient: e.strokeGradient,
-                           name: e.name, id: e.id))
-    case .path(let e):
-        // `toolOrigin` is forwarded because this rebuild dropped it, and the
-        // drop was invisible: it is not a key of the canonical test JSON, so
-        // the only thing that reads it is the Blob Brush merge. Every path
-        // opened from a file therefore reached the tool untagged, and a sweep
-        // over an imported blob started a NEW element where Rust unioned into
-        // the existing one. Pinned by test_fixtures/gestures/blob_import_merge.
-        //
-        // Deliberately narrow: this arm still omits blendMode, mask,
-        // strokeBrush / strokeBrushOverrides ARE forwarded as of BRUSHSAVE
-        // (2026-08-05): this arm's own note said forwarding them "would be an
-        // unpinned change ... reported for a ruling rather than smuggled in",
-        // and the condition it named is now met — the SVG codec carries them
-        // and `roundtripPathKeepsItsStrokeBrushAndWidthProfile` pins the round
-        // trip in both ports. Without the forward, a brushed path imported
-        // correctly and then lost its brush HERE, one call later.
-        //
-        // fillGradient / strokeGradient ARE forwarded as of I1b-1 (2026-10-09),
-        // in this arm and the five shape arms above: this note's condition
-        // ("the SVG writer does not carry them") is met, the SVG codec writes
-        // `jas:fill-gradient` / `jas:stroke-gradient`, and codec_field_survival
-        // pins both as PRESERVED for svg. Without the forward a gradient read
-        // from a file was dropped HERE, one call after the reader kept it.
-        return .path(Path(d: e.d,
-                          fill: e.fill.map(normalizeFill), stroke: e.stroke.map(normalizeStroke),
-                          widthPoints: e.widthPoints,
-                          opacity: e.opacity, transform: e.transform,
-                          locked: e.locked, visibility: e.visibility,
-                          fillGradient: e.fillGradient, strokeGradient: e.strokeGradient,
-                          strokeBrush: e.strokeBrush,
-                          strokeBrushOverrides: e.strokeBrushOverrides,
-                          toolOrigin: e.toolOrigin,
-                          name: e.name, id: e.id,
-                          fillRule: e.fillRule))
-    case .text(let e):
-        // Clone-then-mutate, as Rust's `TextElem { fill, stroke, ..e.clone() }`:
-        // only the paint is normalised. The memberwise rebuild this replaced
-        // named 29 of 32 fields and dropped `textAnchor`, `blendMode` and
-        // `mask` (scripts/check_swift_copy_sites.py named all three).
-        var v = e
-        v.fill = e.fill.map(normalizeFill)
-        v.stroke = e.stroke.map(normalizeStroke)
+    case .line(var v):
+        v.stroke = v.stroke.map(normalizeStroke)
+        return .line(v)
+    case .rect(var v):
+        (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
+        return .rect(v)
+    case .ellipse(var v):
+        (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
+        return .ellipse(v)
+    case .polyline(var v):
+        (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
+        return .polyline(v)
+    case .polygon(var v):
+        (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
+        return .polygon(v)
+    case .path(var v):
+        (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
+        return .path(v)
+    case .text(var v):
+        (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
         return .text(v)
-    case .textPath(let e):
-        return .textPath(TextPath(d: e.d, tspans: e.tspans, startOffset: e.startOffset,
-                                  fontFamily: e.fontFamily, fontSize: e.fontSize,
-                                  fontWeight: e.fontWeight, fontStyle: e.fontStyle,
-                                  textDecoration: e.textDecoration,
-                                  textTransform: e.textTransform, fontVariant: e.fontVariant,
-                                  baselineShift: e.baselineShift, lineHeight: e.lineHeight,
-                                  letterSpacing: e.letterSpacing, xmlLang: e.xmlLang,
-                                  aaMode: e.aaMode, rotate: e.rotate,
-                                  horizontalScale: e.horizontalScale, verticalScale: e.verticalScale,
-                                  kerning: e.kerning,
-                                  fill: e.fill.map(normalizeFill), stroke: e.stroke.map(normalizeStroke),
-                                  opacity: e.opacity, transform: e.transform,
-                                  locked: e.locked, visibility: e.visibility, name: e.name, id: e.id))
+    case .textPath(var v):
+        (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
+        return .textPath(v)
     // Group and Layer carry no color of their own, so normalize touches
     // ONLY their children. Clone-then-mutate, not a rebuild: the memberwise
     // rebuild this replaced named 7 of 11 fields and therefore dropped

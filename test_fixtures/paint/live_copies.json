@@ -142,6 +142,7 @@
    "copy": "<use href=\"#o\" transform=\"translate(120,90)\"/>",
    "same_as": "<g transform=\"translate(120,90)\"><g data-jas-live=\"compound_shape\" data-jas-operation=\"union\" fill=\"rgb(255,0,0)\" stroke=\"none\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"30\" fill=\"rgb(255,0,0)\" stroke=\"none\" transform=\"rotate(20)\"/><rect x=\"20\" y=\"60\" width=\"30\" height=\"30\" fill=\"rgb(255,0,0)\" stroke=\"none\"/></g></g>",
    "drawn_only": "A compound shape's own box and click do not look a live copy up yet."
-  }
+  },
+  {"name": "its_own_stroke_under_a_scale", "_doc": "A stroke keeps its width under a scale: once for the copy, not again for what it draws.", "defs": "<rect id=\"o\" x=\"20\" y=\"20\" width=\"40\" height=\"25\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>", "copy": "<g data-jas-live=\"reference\" data-jas-target=\"o\" data-jas-own-stroke=\"{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;linecap&quot;:&quot;butt&quot;,&quot;linejoin&quot;:&quot;miter&quot;,&quot;opacity&quot;:1.0,&quot;width&quot;:6.0}\" transform=\"matrix(2,0,0,2,100,80)\"/>", "same_as": "<g transform=\"matrix(2,0,0,2,100,80)\"><rect x=\"20\" y=\"20\" width=\"40\" height=\"25\" fill=\"rgb(255,0,0)\" stroke=\"rgb(0,0,0)\" stroke-width=\"8\"/></g>"}
  ]
 }

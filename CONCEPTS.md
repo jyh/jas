@@ -155,7 +155,11 @@ LiveVariant::Generated { concept_id: String, params: <json map>, common }
   inputs, so the `resolver` is unused — simpler than `Recorded`.)
 - **Serialization** mirrors `Recorded`: `type: "live"`, `kind: "generated"`,
   with `concept_id` + a canonical-JSON `params` map on the wire (binary slots
-  8/9; test_json keys; SVG emits the evaluated geometry like `CompoundShape`).
+  8/9; test_json keys). SVG: `<g data-jas-live="generated" data-jas-concept="…"
+  data-jas-params="…">`, its paint on the group as a compound shape's is, round
+  the evaluated outline for other programs; the reader makes the instance again
+  from the attributes. (Until 2026-12-18 the group was empty and nothing read
+  it, so a placed concept was gone from a saved file.)
 - **Touch points** per app: the `LiveVariant` enum + the `LiveElement` trait
   methods + the eval dispatch + the three codecs, propagated Rust → Swift →
   OCaml → Python.
@@ -220,7 +224,7 @@ its generator to geometry. The `Generated` element arm (3b) builds on this.
    Each app carries a focused checkpoint_equivalence test (place a hexagon + tune sides 6→8 →
    the journal replays byte-identically to the live snapshot, twice). Document state is unchanged
    (same controller calls); only the journal gains the replayable entry. (SVG `data-jas-params`
-   is not byte-compared by any fixture; its serialization stays per-app-native.)
+   is the canonical JSON, byte-compared by `test_fixtures/svg/kept_live.svg`.)
 4. **Operations — ✅ done (all 4 native apps).** A concept's named edit verbs
    (`add_tooth`/`remove_tooth` on gear, `add_side`/`remove_side` on polygon),
    declared in the pack as `set:` expression transforms of the instance's

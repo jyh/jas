@@ -2134,7 +2134,7 @@ fn live_paint(
 ///
 /// A ring of fewer than two points is skipped (it has no edge to trace);
 /// `render.rs` skips the same ones with the same test.
-fn live_rings_path(rings: &crate::algorithms::boolean::PolygonSet) -> Vec<PathCommand> {
+pub(crate) fn live_rings_path(rings: &crate::algorithms::boolean::PolygonSet) -> Vec<PathCommand> {
     let mut path = Vec::new();
     for ring in rings {
         if ring.len() < 2 {

@@ -98,6 +98,10 @@ pub(crate) mod tests {
             "live_reference_roundtrip", "live_compound_roundtrip",
             // A compound shape carrying its own stable id.
             "live_compound_id",
+            // Row 564: how an element blends, what is hidden, which side a
+            // stroke is on, a live copy's own paint, concepts and recipes, and
+            // what an artboard says of itself.
+            "kept_looks", "kept_live",
             // Row 512: files written before and after the compound schema mark.
             "compound_old_files", "compound_own_transform",
             // Symbols P1: the `symbols` array (a master) + the instance in
@@ -116,8 +120,8 @@ pub(crate) mod tests {
             // ANY ELEMENT CARRIES A NAME, live kinds included (the name maps
             // to SVG inkscape:label). live_named names the compound AND the
             // reference AND both operands; live_named_recipe names the
-            // recorded and the generated kinds, which have no SVG read path
-            // and so can only be reached through the JSON/binary lanes.
+            // recorded and the generated kinds, which had no SVG read path
+            // until 2026-12-18 (kept_live.svg holds both now).
             "live_named", "live_named_recipe",
             // LOCKSVG: the two lock goldens pin the canonical-JSON lane too,
             // so a `locked` regression in test_json cannot hide behind the SVG
@@ -177,6 +181,9 @@ pub(crate) mod tests {
             // TAG_LIVE slot 5 like every other element's. Both fixtures name
             // their live elements, so a codec that packed nil there reds.
             "live_named", "live_named_recipe",
+            // Row 564. `kept_looks` has artboards, which this codec does not
+            // hold (row 565).
+            "kept_live",
             // LOCKSVG: `common.locked` rides pack_common slot 1 and always
             // did; these two goldens make that a MEASUREMENT rather than an
             // assumption, on a document where the flag is actually true.
@@ -353,6 +360,9 @@ pub(crate) mod tests {
             "text_lines",
             // Row 556: a text box's height, said and not said.
             "text_area_height",
+            // Row 564: what a file keeps beyond shape and paint, and the twin of
+            // foreign_hidden.svg, as the pairs above.
+            "kept_looks", "kept_live", "foreign_hidden_plain",
             // Symbols P1 (SYMBOLS.md §10): a <defs> master (m1) + an instance
             // (<use> -> i1) parses to the canonical `symbols` array + the
             // layer's reference. Rust is the canonical generator.
@@ -428,6 +438,7 @@ pub(crate) mod tests {
             "inherited_paint", "inherited_paint_inlined",
             "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
             "text_lines", "text_lines_placed", "text_area_height",
+            "kept_looks", "kept_live", "foreign_hidden", "foreign_hidden_plain",
         ];
         for name in &names {
             assert_svg_roundtrip(name);
@@ -482,6 +493,20 @@ pub(crate) mod tests {
         assert_svg_parse("foreign_shapes_plain");
         assert_svg_parse("foreign_shapes");
         assert_eq!(read_fixture("expected/foreign_shapes.json"), read_fixture("expected/foreign_shapes_plain.json"));
+    }
+
+    /// Row 564: the file keeps everything, written byte for byte as the three
+    /// programs write it and read back to the same document.
+    #[test]
+    fn a_saved_file_keeps_what_svg_has_no_shape_for() {
+        for name in ["kept_looks", "kept_live"] {
+            assert_svg_parse(name);
+            let file = read_fixture(&format!("svg/{name}.svg"));
+            assert_eq!(document_to_svg(&svg_to_document(&file)), file, "{name}.svg is written as it was read");
+        }
+        assert_svg_parse("foreign_hidden");
+        assert_svg_parse("foreign_hidden_plain");
+        assert_eq!(read_fixture("expected/foreign_hidden.json"), read_fixture("expected/foreign_hidden_plain.json"));
     }
 
     #[test]
@@ -3330,7 +3355,7 @@ pub(crate) mod tests {
         "toggle_all_layers_outline.json",
         // S4 second-branch coverage: each toggle_all_layers_* verb branches on
         // the CURRENT uniform state (any-visible->invisible vs all-invisible->
-        // preview, etc.). SVG does not serialize visibility/lock, so the
+        // preview, etc.). No setup SVG here says either, so the
         // second branch is reached by dispatching the SAME verb twice — the
         // first call establishes the uniform state on the production path, the
         // second exercises the branch the single-toggle fixtures above cannot.
@@ -9581,6 +9606,7 @@ pub(crate) mod tests {
             ("common.mask", s(a.common.mask == before.common.mask)),
             ("common.mode", s(a.common.mode == before.common.mode)),
             ("common.tool_origin", s(a.common.tool_origin == before.common.tool_origin)),
+            ("common.visibility", s(a.common.visibility == before.common.visibility)),
             ("fill_gradient", s(a.fill_gradient == before.fill_gradient)),
             ("fill_rule", s(a.fill_rule == before.fill_rule)),
             ("group.isolated_blending", s(ag.isolated_blending == bg.isolated_blending)),

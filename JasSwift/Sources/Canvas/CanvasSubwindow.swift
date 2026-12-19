@@ -467,6 +467,9 @@ func transformScaleFactor(_ t: Transform?) -> Double {
 func counterScaledElement(_ elem: Element, elementScale: Double) -> (element: Element, scale: Double) {
     let scale = elementScale * transformScaleFactor(elem.transform)
     guard scale > 1e-6 && abs(scale - 1.0) > 1e-9 else { return (elem, scale) }
+    // A live copy's own stroke is left as it is: what the copy draws wears it,
+    // and comes through here itself.
+    if case .live(.reference) = elem { return (elem, scale) }
     var out = elem
     if let stroke = elem.stroke {
         out = withStroke(out, stroke: stroke.withWidth(stroke.width / scale))

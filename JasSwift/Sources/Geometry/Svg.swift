@@ -258,14 +258,14 @@ func escapeXml(_ s: String) -> String {
      .replacingOccurrences(of: "\"", with: "&quot;")
 }
 
-private func fillAttrs(_ fill: Fill?) -> String {
+func fillAttrs(_ fill: Fill?) -> String {
     guard let fill = fill else { return " fill=\"none\"" }
     var s = " fill=\"\(colorStr(fill.color))\""
     if fill.opacity < 1.0 { s += " fill-opacity=\"\(fmt(fill.opacity))\"" }
     return s
 }
 
-private func strokeAttrs(_ stroke: Stroke?) -> String {
+func strokeAttrs(_ stroke: Stroke?) -> String {
     guard let stroke = stroke else { return " stroke=\"none\"" }
     var s = " stroke=\"\(colorStr(stroke.color))\""
     s += " stroke-width=\"\(fmt(px(stroke.width)))\""
@@ -303,6 +303,9 @@ private func strokeAttrs(_ stroke: Stroke?) -> String {
     if stroke.startArrowScale != 100.0 { s += " jas:start-arrow-scale=\"\(fmt(stroke.startArrowScale))\"" }
     if stroke.endArrowScale != 100.0 { s += " jas:end-arrow-scale=\"\(fmt(stroke.endArrowScale))\"" }
     if stroke.arrowAlign == .centerAtEnd { s += " jas:arrow-align=\"center_at_end\"" }
+    // SVG draws every stroke on the middle of its path and has no word for a
+    // stroke inside or outside it.
+    if stroke.align != .center { s += " jas:stroke-align=\"\(stroke.align == .inside ? "inside" : "outside")\"" }
     return s
 }
 
@@ -328,7 +331,7 @@ private func transformAttr(_ t: Transform?) -> String {
 /// `transformAttr`, and ONLY when set. Distinct from the render CTM, which
 /// rides the `transform` attr — but it is the SAME matrix value, hence the
 /// shared `matrixValue`.
-private func instanceTransformAttr(_ t: Transform?) -> String {
+func instanceTransformAttr(_ t: Transform?) -> String {
     guard let t = t else { return "" }
     return " data-jas-instance-transform=\"\(matrixValue(t))\""
 }
@@ -919,15 +922,20 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
 }
 
 public func elementSvg(_ elem: Element, indent: String) -> String {
-    let attrs = gradientAttrs(elem)
-    if attrs.isEmpty { return elementSvgBody(elem, indent: indent) }
-    let out = addStandardGradients(elem, elementSvgBody(elem, indent: indent))
+    let gradients = gradientAttrs(elem)
+    var out = elementSvgBody(elem, indent: indent)
+    let attrs = keptAttrs(elem) + gradients
+    if attrs.isEmpty, elem.blendMode == .normal { return out }
+    if !gradients.isEmpty { out = addStandardGradients(elem, out) }
     // Inserted right after the tag name, in both ports, so the two writers
     // agree on where the attribute sits.
-    let chars = Array(out)
-    var i = indent.count + 1
-    while i < chars.count, chars[i].isASCII, chars[i].isLetter || chars[i].isNumber { i += 1 }
-    return String(chars[..<i]) + attrs + String(chars[i...])
+    func nameEnd(_ s: String) -> String.Index {
+        s[s.index(s.startIndex, offsetBy: indent.count + 1)...]
+            .firstIndex { !($0.isASCII && ($0.isLetter || $0.isNumber)) } ?? s.endIndex
+    }
+    out = sayBlend(elem, out, nameEnd: nameEnd(out))
+    let end = nameEnd(out)
+    return out[..<end] + attrs + out[end...]
 }
 
 private func elementSvgBody(_ elem: Element, indent: String) -> String {
@@ -1134,30 +1142,13 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             // data-jas-instance-transform in the same matrix format as
             // transformAttr, and ONLY when set so existing <use> fixtures stay
             // byte-identical.
-            return "\(indent)<use href=\"#\(escapeXml(r.target.id))\"" +
-                "\(opacityAttr(r.opacity))\(transformAttr(r.transform))\(idLockAttrs(r.id, locked: r.locked))\(nameAttr(r.name))" +
-                "\(instanceTransformAttr(r.instanceTransform))/>"
+            let common = "\(opacityAttr(r.opacity))\(transformAttr(r.transform))\(idLockAttrs(r.id, locked: r.locked))\(nameAttr(r.name))"
+            return paintedCopySvg(r, common: common, indent: indent)
+                ?? "\(indent)<use href=\"#\(escapeXml(r.target.id))\"\(common)\(instanceTransformAttr(r.instanceTransform))/>"
         case .recorded(let rec):
-            // RECORDED_ELEMENTS.md §8: a recorded element exports as a
-            // data-jas-live group carrying the recipe's input ids. Full SVG
-            // round-trip (the ops) is deferred; no current fixture exercises
-            // it, and NEITHER port has an SVG read path for this group at
-            // all — a `<g data-jas-live="recorded">` imports back as a plain
-            // Group. The name is written anyway, so the write side is not the
-            // thing standing between this kind and a round trip.
-            let inputs = rec.inputs.map { $0.id }.joined(separator: ",")
-            return "\(indent)<g data-jas-live=\"recorded\"" +
-                " data-jas-inputs=\"\(escapeXml(inputs))\"" +
-                "\(opacityAttr(rec.opacity))\(transformAttr(rec.transform))\(idLockAttrs(rec.id, locked: rec.locked))\(nameAttr(rec.name))></g>"
+            return recordedSvg(rec, common: "\(opacityAttr(rec.opacity))\(transformAttr(rec.transform))\(idLockAttrs(rec.id, locked: rec.locked))\(nameAttr(rec.name))", indent: indent)
         case .generated(let gen):
-            // CONCEPTS.md §6: a generated element exports as a data-jas-live
-            // group carrying the concept id + params JSON. Full SVG round-trip
-            // is deferred. Mirrors Rust's element_svg generated arm.
-            let params = canonicalRecordedValue(gen.params)
-            return "\(indent)<g data-jas-live=\"generated\"" +
-                " data-jas-concept=\"\(escapeXml(gen.conceptId))\"" +
-                " data-jas-params=\"\(escapeXml(params))\"" +
-                "\(opacityAttr(gen.opacity))\(transformAttr(gen.transform))\(idLockAttrs(gen.id, locked: gen.locked))\(nameAttr(gen.name))></g>"
+            return generatedSvg(gen, common: "\(opacityAttr(gen.opacity))\(transformAttr(gen.transform))\(idLockAttrs(gen.id, locked: gen.locked))\(nameAttr(gen.name))", indent: indent)
         case .transformed(let t):
             // A data-jas-live group around the child, with ONE `transform`
             // attribute: the wrapper's own transform (outside) composed with
@@ -1177,6 +1168,10 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
 }
 
 public func documentToSvg(_ doc: Document) -> String {
+    SvgOriginals.$current.withValue(SvgOriginals(doc)) { documentSvg(doc) }
+}
+
+private func documentSvg(_ doc: Document) -> String {
     let b = doc.bounds
     let vb = "\(fmt(px(b.x))) \(fmt(px(b.y))) \(fmt(px(b.width))) \(fmt(px(b.height)))"
     let setupDefault = doc.documentSetup == DocumentSetup.default
@@ -1186,7 +1181,8 @@ public func documentToSvg(_ doc: Document) -> String {
     // Swift save silently dropped every artboard while a Rust save round-tripped
     // them — a one-directional loss, which is why it survived: a file from the
     // other port always looked fine coming in.
-    let needsNamedview = !setupDefault || !prefsDefault || !doc.artboards.isEmpty
+    let optionsAttrs = artboardOptionsAttrs(doc.artboardOptions)
+    let needsNamedview = !setupDefault || !prefsDefault || !doc.artboards.isEmpty || !optionsAttrs.isEmpty
 
     // Build the body (symbols + layers) first so we can decide whether the root
     // <svg> must declare xmlns:jas: an arrowed stroke emits jas:*-namespaced
@@ -1255,14 +1251,14 @@ public func documentToSvg(_ doc: Document) -> String {
     // both are default. Artboards aren't yet persisted in this
     // port's SVG (separate cross-port follow-up).
     if needsNamedview {
-        lines.append("  <sodipodi:namedview id=\"namedview1\">")
+        lines.append("  <sodipodi:namedview id=\"namedview1\"\(optionsAttrs)>")
         // Byte-identical to Rust's `document_to_svg`: same attribute order,
         // same pt->px scale, same escaping. The two ports write one format.
         for ab in doc.artboards {
             lines.append(
                 "    <inkscape:page x=\"\(fmt(px(ab.x)))\" y=\"\(fmt(px(ab.y)))\""
                 + " width=\"\(fmt(px(ab.width)))\" height=\"\(fmt(px(ab.height)))\""
-                + " id=\"\(escapeXml(ab.id))\" inkscape:label=\"\(escapeXml(ab.name))\"/>")
+                + " id=\"\(escapeXml(ab.id))\" inkscape:label=\"\(escapeXml(ab.name))\"\(artboardAttrs(ab))/>")
         }
         if !setupDefault {
             lines.append(documentSetupToSvg(doc.documentSetup, indent: "    "))
@@ -1919,8 +1915,14 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     let endArrowScale = Double(node.attribute(forName: "jas:end-arrow-scale")?.stringValue ?? "100") ?? 100.0
     let arrowAlign: ArrowAlign =
         (node.attribute(forName: "jas:arrow-align")?.stringValue == "center_at_end") ? .centerAtEnd : .tipAtEnd
+    let align: StrokeAlign
+    switch node.attribute(forName: "jas:stroke-align")?.stringValue {
+    case "inside": align = .inside
+    case "outside": align = .outside
+    default: align = .center
+    }
     return Stroke(color: c, width: width, linecap: lc, linejoin: lj,
-                  miterLimit: miterLimit,
+                  miterLimit: miterLimit, align: align,
                   dashPattern: dashPattern, dashAlignAnchors: dashAlignAnchors,
                   startArrow: startArrow, endArrow: endArrow,
                   startArrowScale: startArrowScale, endArrowScale: endArrowScale,
@@ -1996,7 +1998,7 @@ private func saysCurrentCompoundSchema(_ node: XMLElement) -> Bool {
 /// nil when the attribute is absent or malformed. Used for the Symbols P4
 /// instance transform (data-jas-instance-transform); e/f are converted from px
 /// to pt to match the render CTM (`transform`) attr (SYMBOLS.md §4 / Fork F2).
-private func parseMatrixAttr(_ node: XMLElement, _ attr: String) -> Transform? {
+func parseMatrixAttr(_ node: XMLElement, _ attr: String) -> Transform? {
     guard let val = node.attribute(forName: attr)?.stringValue else { return nil }
     guard val.hasPrefix("matrix(") else { return nil }
     let inner = val.dropFirst(7).dropLast(1)
@@ -2194,7 +2196,7 @@ private func parseElement(_ node: XMLNode) -> Element? {
     guard let parsed = parseElementBody(node) else { return nil }
     guard let elem = node as? XMLElement else { return parsed }
     let locked = elem.attribute(forName: "jas:locked")?.stringValue == "true"
-    return applyGradientAttrs(elem, parsed.withLocked(locked))
+    return applyGradientAttrs(elem, wearKept(elem, parsed.withLocked(locked)))
 }
 
 private func parseElementBody(_ node: XMLNode) -> Element? {
@@ -2421,6 +2423,8 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
             name: name, id: id))
 
     case "g":
+        if let live = keptLive(elem, name: name, id: id, transform: transform, opacity: opacity,
+                               fill: parseFill(elem), stroke: parseStroke(elem)) { return live }
         var children: [Element] = []
         // What each child wears AS SAVED: a compound shape of the old schema
         // has had its own transform rewritten by the time it is a child.
@@ -2608,6 +2612,8 @@ private let presentationProperties: Set<String> = [
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
     "text-transform",
+    // CSS alone has it, so only a `style` or a sheet can say it.
+    "mix-blend-mode",
 ]
 
 private struct CssDecl {
@@ -2892,11 +2898,9 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
                 // loses nothing. `locked` is threaded here because LOCKSVG
                 // makes it reachable from a file; the fields still missing
                 // (`visibility`, `blendMode`, `mask`, `isolatedBlending`,
-                // `knockoutGroup`) are a REAL divergence from Rust that the SVG
-                // codec cannot yet see, because none of them survives an SVG
-                // round trip in either port either. Closing them is a codec
-                // stone of its own, not this one — stated rather than smoothed
-                // over, and the `locked_all_kinds` fixture drives this branch.
+                // `knockoutGroup`) were a REAL divergence from Rust that the SVG
+                // codec could not see while no file said them. The
+                // `locked_all_kinds` fixture drives this branch.
                 // ALL ELEVEN stored properties cross here. Layer and Group carry
                 // the same eleven, and Rust's twin (`svg.rs`'s `Element::Group`
                 // arm) clones `g.common` wholesale plus both opacity flags -- so
@@ -2951,6 +2955,7 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
     if layers.isEmpty { layers = [Layer(children: [])] }
     return dedupeElementIds(normalizeDocument(Document(
         layers: layers, symbols: symbols, artboards: parsedArtboards,
+        artboardOptions: parseArtboardOptions(root),
         documentSetup: parsedSetup,
         printPreferences: parsedPrefs)))
 }
@@ -3139,6 +3144,29 @@ private func parsePrintPreferencesNode(_ node: XMLElement) -> PrintPreferences {
     )
 }
 
+/// What an artboard says that a page of Inkscape's does not, only where it is
+/// not the default. Mirrors Rust `artboard_attrs`.
+private func artboardAttrs(_ ab: Artboard) -> String {
+    var s = ab.fill == .transparent ? "" : " jas:fill=\"\(escapeXml(ab.fill.asCanonical))\""
+    if ab.showCenterMark { s += " jas:center-mark=\"true\"" }
+    if ab.showCrossHairs { s += " jas:cross-hairs=\"true\"" }
+    if ab.showVideoSafeAreas { s += " jas:video-safe-areas=\"true\"" }
+    if ab.videoRulerPixelAspectRatio != 1 { s += " jas:video-ruler-pixel-aspect-ratio=\"\(fmt(ab.videoRulerPixelAspectRatio))\"" }
+    return s
+}
+
+/// The two switches all the artboards share, both on until turned off.
+private func artboardOptionsAttrs(_ o: ArtboardOptions) -> String {
+    (o.fadeRegionOutsideArtboard ? "" : " jas:fade-region-outside-artboard=\"false\"")
+        + (o.updateWhileDragging ? "" : " jas:update-while-dragging=\"false\"")
+}
+
+private func parseArtboardOptions(_ root: XMLElement) -> ArtboardOptions {
+    let view = (root.children ?? []).lazy.compactMap { $0 as? XMLElement }.first { $0.localName == "namedview" }
+    return ArtboardOptions(fadeRegionOutsideArtboard: view?.said("jas:fade-region-outside-artboard") != "false",
+                           updateWhileDragging: view?.said("jas:update-while-dragging") != "false")
+}
+
 /// Parse <inkscape:page> children of any top-level <sodipodi:namedview> block
 /// into Artboard structs. The writer stores x/y/width/height in px; convert
 /// back to internal pt units here (×0.75). Returns [] when no namedview / pages
@@ -3164,11 +3192,11 @@ private func parseArtboards(_ root: XMLElement) -> [Artboard] {
                 id: id, name: name,
                 x: toPt(f("x")), y: toPt(f("y")),
                 width: toPt(f("width")), height: toPt(f("height")),
-                // Phase-1 jas-specific fields are not round-tripped through SVG;
-                // default them (matching Rust parse_artboards).
-                fill: .transparent,
-                showCenterMark: false, showCrossHairs: false,
-                showVideoSafeAreas: false, videoRulerPixelAspectRatio: 1.0))
+                fill: page.said("jas:fill").map(ArtboardFill.fromCanonical) ?? .transparent,
+                showCenterMark: page.said("jas:center-mark") == "true",
+                showCrossHairs: page.said("jas:cross-hairs") == "true",
+                showVideoSafeAreas: page.said("jas:video-safe-areas") == "true",
+                videoRulerPixelAspectRatio: page.said("jas:video-ruler-pixel-aspect-ratio").flatMap(Double.init) ?? 1.0))
         }
     }
     return out

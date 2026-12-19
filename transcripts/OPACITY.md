@@ -167,6 +167,10 @@ document carries these; defaults apply when the field is unset.
 | `element.mode`    | mode id (see Mode values) | `normal`  |
 | `element.mask`    | optional mask subtree     | *unset*   |
 
+In the SVG file the mode is `style="mix-blend-mode: …"`: the 16 modes are the
+ones CSS names, with a hyphen for each underscore. The mask is not in the file
+yet.
+
 When `element.mask` is present it carries its own fields:
 
 | Field                   | Type             | Default                                             |

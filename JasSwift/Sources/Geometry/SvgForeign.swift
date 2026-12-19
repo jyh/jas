@@ -410,6 +410,8 @@ private final class Opening {
 
     func settleUse(_ node: XMLElement) {
         guard let (target, held) = target(node) else { return }
+        // A use of a hidden element draws nothing; a live copy of one is drawn.
+        if target.said("display").map(trimmed) == "none" { node.say("display", "none") }
         if held, paintsItself(target) { moveToPlace(node); return }
         let id = target.said("id") ?? ""
         guard !inside.contains(id), takeRoom(target) else { become(node, nil); return }
@@ -487,8 +489,10 @@ private func moveToPlace(_ node: XMLElement) {
 private func foldIntoOnlyChild(_ node: XMLElement) -> Bool {
     let inside = elements(node)
     guard node.tag == "g", inside.count == 1, let only = inside.first, isRead(only), only.tag != "svg",
-          // Two opacities multiply, and a live shape's attributes are its own.
-          only.said("data-jas-live") == nil, node.said("opacity") == nil || only.said("opacity") == nil else { return false }
+          // Two opacities multiply, two blend modes are two steps, and a live
+          // shape's attributes are its own.
+          only.said("data-jas-live") == nil,
+          ["opacity", "mix-blend-mode", "display"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }) else { return false }
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
     only.say("transform", moved.isEmpty ? nil : moved.joined(separator: " "))
     node.say("transform", nil)
@@ -509,6 +513,8 @@ private struct Above {
     var font = 16.0
     /// `xml:space="preserve"`, or a style that says the same.
     var keepSpaces = false
+    /// `visibility: hidden`, which something inside may take back.
+    var hidden = false
     /// Points in a user unit.
     var unit: Double
 
@@ -538,6 +544,9 @@ private func settleNode(_ node: XMLElement, _ above: Above, root: Bool) {
     openFont(node)
     takeNamed(node, &here)
     let tag = node.tag
+    // A group's `visibility` is for what is in it: here, each shape is hidden
+    // or it is not.
+    if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
     switch tag {
     case "a": node.name = "g"
     case "switch":
@@ -573,6 +582,11 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     switch node.said("xml:space") {
     case "preserve": here.keepSpaces = true
     case "default": here.keepSpaces = false
+    default: break
+    }
+    switch node.said("visibility").map(trimmed) {
+    case "hidden", "collapse": here.hidden = true
+    case "visible", "initial": here.hidden = false
     default: break
     }
     if let style = node.said("style"), let at = style.range(of: "white-space") {
@@ -703,7 +717,7 @@ private struct PlacedRuns {
 private func isOurs(_ node: XMLElement) -> Bool {
     ["font-family", "font-size", "fill", "stroke"].allSatisfy { node.said($0) != nil }
         && node.said("class") == nil
-        && node.said("style")?.hasPrefix("inline-size") ?? true
+        && node.said("style").map(isOurTextStyle) ?? true
 }
 
 private func settleText(_ node: XMLElement, _ above: Above) {
@@ -765,7 +779,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
 }
 
 /// What a text says as an element, and not of its letters.
-private let groupsOwn: Set<String> = ["id", "transform", "opacity", "inkscape:label", "jas:locked"]
+private let groupsOwn: Set<String> = ["id", "transform", "opacity", "mix-blend-mode", "display", "inkscape:label", "jas:locked"]
 
 /// A length as this app writes a line height.
 private func points(_ v: Double, _ here: Above) -> String { svgFmt(v * here.unit) + "pt" }

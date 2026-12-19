@@ -151,6 +151,20 @@ def _color_json(c: Color) -> str:
     return o.build()
 
 
+def ops_json(ops) -> str:
+    """A recorded element's recipe, in the one spelling every port writes."""
+    return _json_array([
+        f'{{"op":{_json_string(op.op)},"params":{_canonical_value(op.params)},'
+        f'"targets":{_json_array([_json_string(t) for t in op.targets])}}}' for op in ops])
+
+
+def parse_ops(v) -> tuple:
+    """The inverse of :func:`ops_json`."""
+    from document.op_log import PrimitiveOp
+    return tuple(PrimitiveOp(op=o.get("op", ""), params=dict(o.get("params") or {}), targets=list(o.get("targets") or []))
+                 for o in v or ())
+
+
 def _fill_json(fill: Fill | None) -> str:
     if fill is None:
         return "null"
@@ -752,14 +766,7 @@ def _element_json(elem: Element) -> str:
         _common_fields(o, elem)
         inputs = [_canonical_value(i) for i in elem.inputs]
         o.raw("inputs", _json_array(inputs))
-        ops = []
-        for op in elem.ops:
-            targets = _json_array([_canonical_value(t) for t in op.targets])
-            ops.append(
-                f'{{"op":{_canonical_value(op.op)},'
-                f'"params":{_canonical_value(op.params)},'
-                f'"targets":{targets}}}')
-        o.raw("ops", _json_array(ops))
+        o.raw("ops", ops_json(elem.ops))
     elif isinstance(elem, GeneratedElem):
         # CONCEPTS.md §6: type=live + kind=generated, plus the concept id and
         # the canonicalized params, so the generated element serializes
@@ -1438,14 +1445,8 @@ def _parse_element_base(d: dict) -> Element:
         elif kind == "recorded":
             # RecordedElem is a first-class element with its own id / name,
             # so it accepts the full common kwargs (RECORDED_ELEMENTS.md §8).
-            from document.op_log import PrimitiveOp
-            ops = tuple(
-                PrimitiveOp(op=o["op"],
-                            params=dict(o.get("params", {})),
-                            targets=list(o.get("targets", [])))
-                for o in d.get("ops", []))
             inputs = tuple(d.get("inputs", []))
-            return RecordedElem(ops=ops, inputs=inputs, **paint, **common)
+            return RecordedElem(ops=parse_ops(d.get("ops")), inputs=inputs, **paint, **common)
         elif kind == "generated":
             # GeneratedElem is a first-class element with its own id / name,
             # so it accepts the full common kwargs (CONCEPTS.md §6).

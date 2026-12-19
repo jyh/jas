@@ -57,6 +57,10 @@ ALLOWED = {
         1, "NOT the journal: a live element's recorded ops (its own struct)"),
     "jas_dioxus/src/geometry/live.rs": (
         1, "NOT the journal: a live element's recorded ops"),
+    "jas_dioxus/src/geometry/svg/kept.rs": (
+        1, "NOT the journal: a live element's recorded ops, written to the SVG file"),
+    "JasSwift/Sources/Geometry/SvgKept.swift": (
+        1, "NOT the journal: a live element's recorded ops, written to the SVG file"),
     "jas_dioxus/src/geometry/test_json.rs": (
         1, "NOT the journal: a live element's recorded ops, serialised"),
     "JasSwift/Sources/Geometry/Binary.swift": (

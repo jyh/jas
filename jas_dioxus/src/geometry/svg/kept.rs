@@ -1,0 +1,397 @@
+//! What a file keeps of an element beyond its shape and its paint: how it
+//! blends, whether it is hidden, and the live elements SVG has no word for.
+//!
+//! Where SVG can say a thing it is said in SVG's own words, so every other
+//! program shows it and the same thing is read from their files: a blend mode
+//! is `mix-blend-mode`, a hidden element is `display="none"`. The rest is in
+//! the app's own attributes.
+//!
+//! A live element another program cannot draw (a concept, a recipe, a live
+//! copy with a colour of its own) is a group that says what it is and HOLDS
+//! THE SHAPES IT DRAWS. Another program shows the shapes; this one makes the
+//! element again from what the group says and does not read them.
+//!
+//! Mirrored in JasSwift's `SvgKept.swift` and the reference's `svg.py`; the
+//! shared vectors are `test_fixtures/svg/kept_*.svg`.
+
+use super::{element_svg, escape_xml, fill_attrs, matrix_value, parse_fill, parse_matrix_attr, parse_stroke, strip_ns, stroke_attrs, XmlNode};
+use crate::document::id_index::{rebuild_id_index, IdIndex};
+use crate::geometry::element::*;
+use crate::geometry::live::{ConceptDef, ElementRef, ElementResolver, GeneratedElem, LiveVariant, RecordedElem, ReferenceElem, VisitSet, DEFAULT_PRECISION};
+use crate::geometry::test_json;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+// ---------------------------------------------------------------------------
+// Blending and hiding
+// ---------------------------------------------------------------------------
+
+/// The attributes every kind of element says these in, put right after the
+/// tag's name: nothing for an element that is shown and blends normally.
+pub(super) fn attrs(elem: &Element) -> String {
+    match elem.visibility() {
+        Visibility::Invisible => " display=\"none\"".into(),
+        Visibility::Outline => " jas:visibility=\"outline\"".into(),
+        Visibility::Preview => String::new(),
+    }
+}
+
+/// `out`, its first tag blending as `elem` does. A blend mode has no
+/// attribute in SVG, only a place in `style`, after what is there.
+pub(super) fn say_blend(elem: &Element, out: String, name_end: usize) -> String {
+    let mode = elem.mode();
+    if mode == BlendMode::Normal { return out; }
+    let said = format!("mix-blend-mode: {}", test_json::blend_mode_str(mode).replace('_', "-"));
+    let tag = &out[..out.find('>').unwrap_or(out.len())];
+    const STYLE: &str = " style=\"";
+    let at = tag.find(STYLE).map(|i| i + STYLE.len()).and_then(|i| tag[i..].find('"').map(|n| i + n));
+    match at {
+        Some(end) => format!("{} {}{}", &out[..end], said, &out[end..]),
+        None => format!("{}{STYLE}{}\"{}", &out[..name_end], said, &out[name_end..]),
+    }
+}
+
+/// Whether a `style` is one this app writes on a text.
+pub(super) fn is_our_text_style(style: &str) -> bool {
+    style.starts_with("inline-size") || style.starts_with("mix-blend-mode: ")
+}
+
+pub(super) fn blend_mode(node: &XmlNode) -> BlendMode {
+    node.attrs.get("mix-blend-mode")
+        .map(|v| test_json::parse_blend_mode(&v.trim().replace('-', "_").into())).unwrap_or_default()
+}
+
+pub(super) fn visibility(node: &XmlNode) -> Visibility {
+    let says = |p: &str, v: &str| node.attrs.get(p).is_some_and(|s| s.trim() == v);
+    if says("display", "none") { Visibility::Invisible }
+    else if says("jas:visibility", "outline") { Visibility::Outline }
+    else { Visibility::Preview }
+}
+
+// ---------------------------------------------------------------------------
+// Live elements, written
+// ---------------------------------------------------------------------------
+
+/// What the document being written can look up by name. Nothing outside an
+/// export, so an element written alone says what it is and holds no shape it
+/// would have to look up.
+struct Originals {
+    index: IdIndex,
+    /// The originals being written, so one that holds its own copy ends.
+    inside: Vec<ElementRef>,
+}
+
+thread_local! {
+    static ORIGINALS: RefCell<Option<Originals>> = const { RefCell::new(None) };
+}
+
+/// Looks names up in `doc` until it is dropped.
+pub(super) struct OriginalsScope(Option<Originals>);
+
+impl OriginalsScope {
+    pub(super) fn enter(doc: &crate::document::document::Document) -> Self {
+        let now = Originals { index: rebuild_id_index(doc), inside: Vec::new() };
+        OriginalsScope(ORIGINALS.with(|o| o.replace(Some(now))))
+    }
+}
+
+impl Drop for OriginalsScope {
+    fn drop(&mut self) { ORIGINALS.with(|o| *o.borrow_mut() = self.0.take()); }
+}
+
+struct Lookup;
+
+impl ElementResolver for Lookup {
+    fn resolve(&self, id: &ElementRef) -> Option<Rc<Element>> {
+        ORIGINALS.with(|o| o.borrow().as_ref().filter(|o| !o.inside.contains(id)).and_then(|o| o.index.get(&id.0).cloned()))
+    }
+    fn resolve_concept(&self, concept_id: &str) -> Option<ConceptDef> { crate::geometry::live::workspace_concept(concept_id) }
+}
+
+/// Whether a `<use>` draws the copy right in every program: it has no paint of
+/// its own, and its original is not hidden (a `<use>` of a hidden element
+/// draws nothing, and a live copy of one is drawn).
+fn use_says_it(r: &ReferenceElem) -> bool {
+    r.fill.is_none() && r.stroke.is_none() && Lookup.resolve(&r.target).is_none_or(|o| o.visibility() != Visibility::Invisible)
+}
+
+/// A live copy no `<use>` can say. `None` for any other.
+pub(super) fn painted_copy(r: &ReferenceElem, common: &str, indent: &str) -> Option<String> {
+    if use_says_it(r) { return None; }
+    let mut said = format!("reference\" data-jas-target=\"{}\"", escape_xml(&r.target.0));
+    if r.fill.is_some() { said += &format!(" data-jas-own-fill=\"{}\"", escape_xml(&test_json::fill_json(&r.fill))); }
+    if r.stroke.is_some() { said += &format!(" data-jas-own-stroke=\"{}\"", escape_xml(&test_json::stroke_json(&r.stroke))); }
+    if let Some(t) = &r.transform { said += &format!(" data-jas-instance-transform=\"{}\"", matrix_value(t)); }
+    let drawn = r.drawn(&Lookup).map(|o| {
+        let mut o = (*o).clone();
+        // The names are the original's.
+        clear_ids(&mut o);
+        ORIGINALS.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.inside.push(r.target.clone()) });
+        let drawn = element_svg(&o, &format!("{indent}  "));
+        ORIGINALS.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.inside.pop(); });
+        drawn
+    });
+    Some(group(&said, common, drawn, indent))
+}
+
+pub(super) fn recorded(rec: &RecordedElem, common: &str, indent: &str) -> String {
+    let inputs = rec.inputs.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(",");
+    let said = format!("recorded\" data-jas-inputs=\"{}\" data-jas-ops=\"{}\"{}", escape_xml(&inputs),
+        escape_xml(&test_json::ops_json(&rec.ops)), own_paint(&rec.fill, &rec.stroke));
+    let rings = rec.evaluate_with(DEFAULT_PRECISION, &Lookup, &mut VisitSet::new());
+    group(&said, common, rings_svg(&rings, &rec.fill, &rec.stroke, indent), indent)
+}
+
+pub(super) fn generated(ge: &GeneratedElem, common: &str, indent: &str) -> String {
+    let said = format!("generated\" data-jas-concept=\"{}\" data-jas-params=\"{}\"{}", escape_xml(&ge.concept_id),
+        escape_xml(&test_json::canonical_json_value(&ge.params)), own_paint(&ge.fill, &ge.stroke));
+    let rings = ge.evaluate_with(DEFAULT_PRECISION, &Lookup, &mut VisitSet::new());
+    group(&said, common, rings_svg(&rings, &ge.fill, &ge.stroke, indent), indent)
+}
+
+fn group(said: &str, common: &str, drawn: Option<String>, indent: &str) -> String {
+    match drawn {
+        Some(d) => format!("{indent}<g data-jas-live=\"{said}{common}>\n{d}\n{indent}</g>"),
+        None => format!("{indent}<g data-jas-live=\"{said}{common}></g>"),
+    }
+}
+
+/// The paint a live element says on its own group, only what it has.
+fn own_paint(fill: &Option<Fill>, stroke: &Option<Stroke>) -> String {
+    let mut s = String::new();
+    if fill.is_some() { s += &fill_attrs(fill); }
+    if stroke.is_some() { s += &stroke_attrs(stroke); }
+    s
+}
+
+/// The evaluated rings as the one path the painter draws. Nothing when there
+/// is nothing to see.
+fn rings_svg(rings: &crate::algorithms::boolean::PolygonSet, fill: &Option<Fill>, stroke: &Option<Stroke>, indent: &str) -> Option<String> {
+    let d = crate::painter::element_render::live_rings_path(rings);
+    if d.is_empty() || (fill.is_none() && stroke.is_none()) { return None; }
+    Some(element_svg(&Element::Path(PathElem {
+        d, fill: *fill, stroke: *stroke, width_points: Vec::new(), common: CommonProps::default(),
+        fill_gradient: None, stroke_gradient: None, stroke_brush: None, stroke_brush_overrides: None,
+        fill_rule: FillRule::from(crate::algorithms::boolean::RESULT_FILL_RULE),
+    }), &format!("{indent}  ")))
+}
+
+// ---------------------------------------------------------------------------
+// Live elements, read
+// ---------------------------------------------------------------------------
+
+/// The kinds whose group holds shapes for other programs only.
+fn holds_what_it_draws(node: &XmlNode) -> bool {
+    strip_ns(&node.tag) == "g" && match node.attrs.get("data-jas-live").map(String::as_str) {
+        Some("reference") => node.attrs.contains_key("data-jas-target"),
+        Some("generated") => node.attrs.contains_key("data-jas-concept"),
+        // A file saved before 2026-12-18 holds no recipe, and no shape.
+        Some("recorded") => node.attrs.contains_key("data-jas-ops"),
+        _ => false,
+    }
+}
+
+/// The live element a group says it is, or `None` for any other group. Its
+/// shapes are not read.
+pub(super) fn live(node: &XmlNode, common: &CommonProps) -> Option<Element> {
+    if !holds_what_it_draws(node) { return None; }
+    let json = |p: &str| node.attrs.get(p).and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok()).unwrap_or_default();
+    let name = |p: &str| node.attrs.get(p).cloned().unwrap_or_default();
+    let common = common.clone();
+    Some(Element::Live(match node.attrs.get("data-jas-live").map(String::as_str) {
+        Some("reference") => {
+            let mut r = ReferenceElem::new(ElementRef(name("data-jas-target")), common);
+            r.transform = parse_matrix_attr(node, "data-jas-instance-transform");
+            r.fill = test_json::parse_fill(&json("data-jas-own-fill"));
+            r.stroke = test_json::parse_stroke(&json("data-jas-own-stroke"));
+            LiveVariant::Reference(r)
+        }
+        Some("generated") => {
+            let mut ge = GeneratedElem::new(name("data-jas-concept"), json("data-jas-params"), common);
+            (ge.fill, ge.stroke) = (parse_fill(node), parse_stroke(node));
+            LiveVariant::Generated(ge)
+        }
+        _ => {
+            let inputs = name("data-jas-inputs").split(',').filter(|i| !i.is_empty()).map(|i| ElementRef(i.to_string())).collect();
+            let mut rec = RecordedElem::new(test_json::parse_ops(&json("data-jas-ops")), inputs, common);
+            (rec.fill, rec.stroke) = (parse_fill(node), parse_stroke(node));
+            LiveVariant::Recorded(rec)
+        }
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{document_to_svg, svg_to_document};
+    use super::*;
+    use crate::document::document::Document;
+    use serde_json::{json, Value};
+
+    /// EVERY FIELD OF EVERY KIND OF ELEMENT IS IN THE FILE. The fields are not
+    /// listed here: each leaf of the model is found in the element itself,
+    /// given another value, saved and opened. A field added to the model is
+    /// asked about the day it is added, and one nothing here can give another
+    /// value is a failure too.
+    ///
+    /// Until 2026-12-18 a blend mode, a mask, a stroke's side and a hidden
+    /// element were lost by every kind, a live copy lost its own paint, and a
+    /// concept and a recorded element came back as empty groups. The three
+    /// programs agreed on all of it, so no comparison between them could tell.
+    #[test]
+    fn every_field_of_every_kind_is_in_the_file() {
+        let mut wrong = Vec::new();
+        let mut asked = 0;
+        for (name, base) in kinds() {
+            let base = said(&elem(&base).unwrap_or_else(|e| panic!("{name}: {e}")));
+            for at in leaves(&base) {
+                let Some(changed) = another_value(&base, &at) else {
+                    if !NO_OTHER_VALUE.iter().any(|w| at.ends_with(w)) { wrong.push(format!("{name}{at}: no other value found")); }
+                    continue;
+                };
+                asked += 1;
+                let back = reopened(&changed);
+                let (want, got) = (said(&changed), back.iter().map(said).collect::<Vec<_>>());
+                let kept = matches!(&got[..], [one] if same(want.pointer(&at), one.pointer(&at)));
+                // Only the Blob Brush marks what it makes, always a path, and
+                // Swift's model has the mark on a path alone.
+                let by_rule = NOT_AS_SAID.iter().any(|(end, _)| at.contains(end)) || (at.ends_with("/tool_origin") && name != "path");
+                if kept == by_rule { wrong.push(format!("{name}{at}: {:?} -> {:?}", want.pointer(&at), got.first().map(|g| g.pointer(&at)))); }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+        // A field left out of the form while it is empty is found only in an
+        // element that has it, so each such field must be in one of [`kinds`].
+        let keys: Vec<String> = kinds().iter().flat_map(|(_, v)| leaves(v)).collect();
+        for source in [include_str!("../element.rs"), include_str!("../live.rs"), include_str!("../tspan.rs")] {
+            for after in source.split("skip_serializing_if").skip(1) {
+                let Some(field) = after.lines().nth(1).and_then(|l| l.trim().strip_prefix("pub ")).and_then(|l| l.split(':').next()) else { continue };
+                assert!(keys.iter().any(|k| k.contains(&format!("/{field}"))), "no kind here has a `{field}`");
+            }
+        }
+        assert!(asked > 600, "only {asked} fields were asked about");
+    }
+
+    /// What comes back otherwise by a rule of its own.
+    const NOT_AS_SAID: &[(&str, &str)] = &[
+        ("/fill/color/Rgb/a", "a colour's alpha is folded into the paint's opacity (normalize.rs)"),
+        ("/stroke/color/Rgb/a", "the same"),
+        ("tspans/0/id", "a tspan's id is its place in the text"),
+        ("tspans/1/id", "a tspan's id is its place in the text"),
+        ("/common/mask", "row 564, the second half"),
+    ];
+    /// A live element says its kind twice in this form; one value reads.
+    const NO_OTHER_VALUE: &[&str] = &["/Live/kind"];
+
+    fn elem(v: &Value) -> Result<Element, String> { serde_json::from_value(v.clone()).map_err(|e| e.to_string()) }
+    fn said(e: &Element) -> Value { serde_json::to_value(e).unwrap() }
+
+    fn reopened(e: &Element) -> Vec<Element> {
+        let layer = LayerElem { children: vec![Rc::new(e.clone())], common: CommonProps::default(), isolated_blending: false, knockout_group: false, color: None };
+        let doc = Document { layers: vec![Element::Layer(layer)], ..Document::default() };
+        svg_to_document(&document_to_svg(&doc)).layers.iter().flat_map(|l| l.children().into_iter().flatten()).map(|c| (**c).clone()).collect()
+    }
+
+    /// Every value in `v` that holds no other, the elements inside it aside.
+    fn leaves(v: &Value) -> Vec<String> {
+        fn walk(v: &Value, at: String, out: &mut Vec<String>) {
+            match v {
+                Value::Object(o) if !o.is_empty() => for (k, x) in o {
+                    if !matches!(k.as_str(), "children" | "operands" | "child" | "subtree") { walk(x, format!("{at}/{k}"), out); }
+                },
+                Value::Array(a) if !a.is_empty() => for (i, x) in a.iter().enumerate() { walk(x, format!("{at}/{i}"), out); },
+                _ => out.push(at),
+            }
+        }
+        let mut out = Vec::new();
+        walk(v, String::new(), &mut out);
+        out
+    }
+
+    /// `base` with another value at `at`, one the model itself takes.
+    fn another_value(base: &Value, at: &str) -> Option<Element> {
+        let was = base.pointer(at)?;
+        let put = |v: Value| { let mut t = base.clone(); *t.pointer_mut(at).unwrap() = v; elem(&t) };
+        let mut tries: Vec<Value> = match was {
+            Value::Bool(b) => vec![json!(!b)],
+            // On the grid a colour is written on, and over 1 for a length.
+            Value::Number(n) if at.contains("/color/Rgb/") => vec![json!(if n.as_f64() == Some(1.0) { 51.0 / 255.0 } else { 1.0 })],
+            Value::Number(n) => { let f = n.as_f64().unwrap(); vec![json!(if f > 0.0 && f <= 1.0 { f / 2.0 } else { f + 3.0 }), json!(f as i64 - 1), json!(f as i64 + 1)] }
+            _ if at.ends_with("/text_anchor") => vec![json!("middle")],
+            _ if at.ends_with("/Layer/color") => vec![json!("#112233")],
+            _ => vec![json!(true), json!(3.0), json!("12"), paint(), json!({"a": 2.0, "b": 0.0, "c": 0.0, "d": 3.0, "e": 5.25, "f": 7.5}),
+                json!(["12"]), json!([3.0]), json!([{"t": 0.0, "width_left": 1.0, "width_right": 2.0}]),
+                json!({"gtype": "linear", "angle": 30.0, "aspect_ratio": 100.0, "method": "classic", "dither": false, "stroke_sub_mode": "within",
+                       "stops": [], "nodes": []}),
+                json!([{"x": 0.25, "y": 0.5, "color": {"Rgb": {"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0}}, "opacity": 50.0, "spread": 25.0}]),
+                json!([{"op": "copy", "params": {"id": "a"}, "targets": ["b"]}]),
+                json!({"subtree": said(&rect()), "clip": true, "invert": false})],
+        };
+        // A word of a list is answered with the list.
+        if let Err(e) = put(json!("zzz")) && e.contains("unknown variant") {
+            tries.splice(0..0, e.split('`').skip(3).step_by(2).map(|w| json!(w)));
+        }
+        tries.into_iter().filter_map(|v| put(v).ok()).find(|e| said(e).pointer(at) != Some(was))
+    }
+
+    fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
+        match (a, b) {
+            (Some(Value::Number(a)), Some(Value::Number(b))) => (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-3,
+            (Some(Value::Object(a)), Some(Value::Object(b))) => a.len() == b.len() && a.iter().all(|(k, v)| same(Some(v), b.get(k))),
+            (Some(Value::Array(a)), Some(Value::Array(b))) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(Some(a), Some(b))),
+            _ => a == b,
+        }
+    }
+
+    fn paint() -> Value { json!({"color": {"Rgb": {"r": 0.0, "g": 1.0, "b": 0.0, "a": 1.0}}, "opacity": 0.75}) }
+    fn stroke() -> Stroke {
+        Stroke { dash_pattern: [1.5, 3.0, 4.5, 6.0, 7.5, 9.0], dash_len: 6, ..Stroke::new(Color::Rgb { r: 0.0, g: 0.0, b: 1.0, a: 1.0 }, 2.25) }
+    }
+    fn rect() -> Element {
+        Element::Rect(RectElem { x: 1.5, y: 3.0, width: 30.0, height: 15.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None })
+    }
+
+    /// One of every kind, painted and named.
+    fn kinds() -> Vec<(&'static str, Value)> {
+        use crate::geometry::live::*;
+        let common = CommonProps { id: Some("e1".into()), name: Some("n".into()), tool_origin: Some("blob_brush".into()), ..CommonProps::default() };
+        let (fill, st) = (test_paint(), Some(stroke()));
+        let d = vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 75.0, y: 15.0 }];
+        let points = vec![(0.0, 0.0), (15.0, 1.5), (3.0, 30.0)];
+        let tspan = crate::geometry::tspan::Tspan { id: 1, content: "there".into(), font_weight: Some("bold".into()), ..crate::geometry::tspan::Tspan::default_tspan() };
+        let mut text = TextElem::from_string(15.0, 30.0, "hello", "Arial", 12.0, "normal", "normal", "none", 150.0, 60.0, fill, st, common.clone());
+        let one_run = Element::Text(text.clone());
+        text.tspans.push(tspan);
+        let mut copy = ReferenceElem::new(ElementRef("m1".into()), common.clone());
+        (copy.fill, copy.stroke) = (fill, st);
+        copy.transform = Some(Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 3.0, f: 6.0 });
+        let mut concept = GeneratedElem::new("regular_polygon".into(), json!({"sides": 3, "radius": 10}), common.clone());
+        (concept.fill, concept.stroke) = (fill, st);
+        let mut recorded = RecordedElem::new(vec![], vec![ElementRef("m1".into())], common.clone());
+        (recorded.fill, recorded.stroke) = (fill, st);
+        let mut turned = TransformedElem::new(Rc::new(rect()), Transform { a: 2.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }, false);
+        turned.common = common.clone();
+        let (c, kids) = (common.clone(), vec![Rc::new(rect())]);
+        let stop = |r, location| GradientStop { color: Color::Rgb { r, g: 0.0, b: 0.0, a: 1.0 }, opacity: 100.0, location, midpoint_to_next: 50.0 };
+        let ramp = Some(Box::new(Gradient { angle: 30.0, stops: vec![stop(1.0, 0.0), stop(0.0, 100.0)], ..Gradient::default() }));
+        [
+            ("rect", Element::Rect(RectElem { x: 1.5, y: 3.0, width: 30.0, height: 15.0, rx: 0.0, ry: 0.0, fill, stroke: st, common: c.clone(), fill_gradient: ramp.clone(), stroke_gradient: ramp.clone() })),
+            ("line", Element::Line(LineElem { x1: 0.0, y1: 0.0, x2: 30.0, y2: 15.0, stroke: st, width_points: vec![], common: c.clone(), stroke_gradient: ramp.clone() })),
+            ("ellipse", Element::Ellipse(EllipseElem { cx: 15.0, cy: 15.0, rx: 6.0, ry: 9.0, fill, stroke: st, common: c.clone(), fill_gradient: ramp.clone(), stroke_gradient: ramp.clone() })),
+            ("polygon", Element::Polygon(PolygonElem { points: points.clone(), fill, stroke: st, common: c.clone(), fill_gradient: ramp.clone(), stroke_gradient: ramp.clone() })),
+            ("polyline", Element::Polyline(PolylineElem { points, fill, stroke: st, common: c.clone(), fill_gradient: ramp.clone(), stroke_gradient: ramp.clone() })),
+            ("path", Element::Path(PathElem { d: d.clone(), fill, stroke: st, width_points: vec![], common: c.clone(), fill_gradient: ramp.clone(), stroke_gradient: ramp,
+                fill_rule: FillRule::EvenOdd, stroke_brush: Some("basic/round".into()), stroke_brush_overrides: Some("{}".into()) })),
+            ("text", one_run), ("text of two runs", Element::Text(text)),
+            ("text on a path", Element::TextPath(TextPathElem::from_string(d, "hello", 0.0, "Arial", 12.0, "normal", "normal", "none", fill, st, c.clone()))),
+            ("group", Element::Group(GroupElem { children: kids.clone(), common: c.clone(), isolated_blending: false, knockout_group: false })),
+            ("layer", Element::Layer(LayerElem { children: kids.clone(), common: c.clone(), isolated_blending: false, knockout_group: false, color: Some("#4a90d9".into()) })),
+            ("live copy", Element::Live(LiveVariant::Reference(copy))),
+            ("compound", Element::Live(LiveVariant::CompoundShape(CompoundShape { operation: CompoundOperation::Union, operands: vec![kids[0].clone(), kids[0].clone()], fill, stroke: st, common: c }))),
+            ("transformed", Element::Live(LiveVariant::Transformed(turned))),
+            ("recorded", Element::Live(LiveVariant::Recorded(recorded))),
+            ("concept", Element::Live(LiveVariant::Generated(concept))),
+        ].map(|(n, e)| (n, said(&e))).into()
+    }
+    fn test_paint() -> Option<Fill> { serde_json::from_value(paint()).unwrap() }
+}

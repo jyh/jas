@@ -303,7 +303,34 @@ fn color_json(c: &Color) -> String {
     o.build()
 }
 
-fn fill_json(fill: &Option<Fill>) -> String {
+/// A recorded element's recipe, in the one spelling every port writes.
+pub(crate) fn ops_json(ops: &[crate::document::op_log::PrimitiveOp]) -> String {
+    let ops: Vec<String> = ops.iter().map(|op| {
+        let targets: Vec<String> = op.targets.iter().map(|t| json_escape_string(t)).collect();
+        format!(
+            "{{\"op\":{},\"params\":{},\"targets\":{}}}",
+            json_escape_string(&op.op),
+            canonical_value(&op.params),
+            json_array(&targets)
+        )
+    }).collect();
+    json_array(&ops)
+}
+
+/// The inverse of [`ops_json`].
+pub(crate) fn parse_ops(v: &serde_json::Value) -> Vec<crate::document::op_log::PrimitiveOp> {
+    v.as_array().unwrap_or(&vec![]).iter()
+        .map(|o| crate::document::op_log::PrimitiveOp {
+            op: o["op"].as_str().unwrap_or("").to_string(),
+            params: o["params"].clone(),
+            targets: o["targets"].as_array().unwrap_or(&vec![]).iter()
+                .filter_map(|t| t.as_str().map(|s| s.to_string()))
+                .collect(),
+        })
+        .collect()
+}
+
+pub(crate) fn fill_json(fill: &Option<Fill>) -> String {
     match fill {
         None => "null".to_string(),
         Some(f) => {
@@ -315,7 +342,7 @@ fn fill_json(fill: &Option<Fill>) -> String {
     }
 }
 
-fn stroke_json(stroke: &Option<Stroke>) -> String {
+pub(crate) fn stroke_json(stroke: &Option<Stroke>) -> String {
     match stroke {
         None => "null".to_string(),
         Some(s) => {
@@ -377,7 +404,7 @@ fn stroke_align_str(a: StrokeAlign) -> &'static str {
 
 /// Snake-case name for a blend mode. Mirrors `BlendMode`'s Swift `rawValue`
 /// exactly, so the two ports emit the same token for the same mode.
-fn blend_mode_str(m: BlendMode) -> &'static str {
+pub(crate) fn blend_mode_str(m: BlendMode) -> &'static str {
     match m {
         BlendMode::Normal => "normal",
         BlendMode::Darken => "darken",
@@ -993,17 +1020,7 @@ fn element_json(elem: &Element) -> String {
                 let inputs: Vec<String> =
                     rec.inputs.iter().map(|i| json_escape_string(&i.0)).collect();
                 o.raw("inputs", json_array(&inputs));
-                let ops: Vec<String> = rec.ops.iter().map(|op| {
-                    let targets: Vec<String> =
-                        op.targets.iter().map(|t| json_escape_string(t)).collect();
-                    format!(
-                        "{{\"op\":{},\"params\":{},\"targets\":{}}}",
-                        json_escape_string(&op.op),
-                        canonical_value(&op.params),
-                        json_array(&targets)
-                    )
-                }).collect();
-                o.raw("ops", json_array(&ops));
+                o.raw("ops", ops_json(&rec.ops));
             }
             crate::geometry::live::LiveVariant::Generated(ge) => {
                 o.str_val("type", "live");
@@ -1457,7 +1474,7 @@ fn parse_color(v: &serde_json::Value) -> Color {
     }
 }
 
-fn parse_fill(v: &serde_json::Value) -> Option<Fill> {
+pub(crate) fn parse_fill(v: &serde_json::Value) -> Option<Fill> {
     if v.is_null() { return None; }
     Some(Fill {
         color: parse_color(&v["color"]),
@@ -1465,7 +1482,7 @@ fn parse_fill(v: &serde_json::Value) -> Option<Fill> {
     })
 }
 
-fn parse_stroke(v: &serde_json::Value) -> Option<Stroke> {
+pub(crate) fn parse_stroke(v: &serde_json::Value) -> Option<Stroke> {
     if v.is_null() { return None; }
     let lc = match v["linecap"].as_str().unwrap_or("butt") {
         "round" => LineCap::Round,
@@ -1521,7 +1538,7 @@ fn parse_stroke(v: &serde_json::Value) -> Option<Stroke> {
     })
 }
 
-fn parse_blend_mode(v: &serde_json::Value) -> BlendMode {
+pub(crate) fn parse_blend_mode(v: &serde_json::Value) -> BlendMode {
     match v.as_str().unwrap_or("normal") {
         "darken" => BlendMode::Darken,
         "multiply" => BlendMode::Multiply,
@@ -1916,16 +1933,7 @@ fn parse_element_base(v: &serde_json::Value) -> Element {
                         .filter_map(|i| i.as_str())
                         .map(|s| crate::geometry::live::ElementRef(s.to_string()))
                         .collect();
-                    let ops = v["ops"].as_array().unwrap_or(&vec![]).iter()
-                        .map(|o| crate::document::op_log::PrimitiveOp {
-                            op: o["op"].as_str().unwrap_or("").to_string(),
-                            params: o["params"].clone(),
-                            targets: o["targets"].as_array().unwrap_or(&vec![]).iter()
-                                .filter_map(|t| t.as_str().map(|s| s.to_string()))
-                                .collect(),
-                        })
-                        .collect();
-                    let mut rec = crate::geometry::live::RecordedElem::new(ops, inputs, common);
+                    let mut rec = crate::geometry::live::RecordedElem::new(parse_ops(&v["ops"]), inputs, common);
                     (rec.fill, rec.stroke) = (fill, stroke);
                     Element::Live(crate::geometry::live::LiveVariant::Recorded(rec))
                 }
