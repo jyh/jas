@@ -58,7 +58,10 @@ import Testing
         let (h, k) = (hits(copy), hits(twin))
         #expect(k.count > 3 && h == k, "\(name): hit at \(h.count) points, the twin at \(k.count)")
 
-        #expect(try printed(copy) == printed(twin), "\(name): printed")
+        let (u, v) = (try printed(copy), try printed(twin))
+        // Neither a gradient nor a live shape is printed yet.
+        let shown = !["a_gradient", "a_compound_shape"].contains(name)
+        #expect(u == v && v.contains { $0 != 0 } == shown, "\(name): printed")
     }
 }
 
@@ -105,12 +108,14 @@ private func pixels(_ doc: Document) throws -> [UInt8] {
 }
 
 /// The printed page, as pixels: a PDF's own bytes hold its date.
-private func printed(_ doc: Document) throws -> [UInt8] {
+func printed(_ doc: Document) throws -> [UInt8] {
     let provider = try #require(CGDataProvider(data: documentToPdf(doc) as CFData))
     let page = try #require(CGPDFDocument(provider)?.page(at: 1))
     let n = 300
     let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    // The top of the page, where the drawings are; a page's zero is its foot.
+    cg.translateBy(x: 0, y: CGFloat(n) - page.getBoxRect(.mediaBox).height)
     cg.drawPDFPage(page)
     let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
     return Array(UnsafeBufferPointer(start: px, count: n * n * 4))
