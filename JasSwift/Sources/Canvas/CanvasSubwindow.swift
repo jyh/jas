@@ -1298,9 +1298,8 @@ func drawPrinted(_ ctx: CGContext, _ doc: Document, page: CGRect) {
 private func pictureOf(_ ctx: CGContext, page: CGRect, draw: (CGContext) -> Void) -> (CGContext, CGRect)? {
     let toPage = ctx.ctm
     guard abs(toPage.a * toPage.d - toPage.b * toPage.c) > 1e-12 else { return nil }
-    // Whole points of the page, so that an edge on one is an edge of the picture.
     let shown = page.intersection(ctx.boundingBoxOfClipPath.applying(toPage))
-    let area = (shown.isEmpty || shown.isInfinite ? page : shown).integral.applying(toPage.inverted())
+    let area = (shown.isEmpty || shown.isInfinite ? page : shown).applying(toPage.inverted())
     // As many pixels as the page has there, and no more than a screen can hold.
     let side = { (length: CGFloat, along: CGFloat) in min(max((length * along * printedPixels).rounded(), 1), 8192) }
     let w = side(area.width, hypot(toPage.a, toPage.b)), h = side(area.height, hypot(toPage.c, toPage.d))
