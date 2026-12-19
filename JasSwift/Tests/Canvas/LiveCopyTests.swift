@@ -79,6 +79,15 @@ import Testing
     #expect(docHitTest(5, 5) == .path([0, 0]))
     #expect(!documentToPdf(doc).isEmpty)
     #expect(elementIntersectsRectWith(doc.layers[0].children[0], 1, 1, 2, 2, DocResolver(doc)))
+
+    // The same through a scale that keeps strokes, which maps what the copy draws.
+    let kept = { (e: Element) in Element.live(.transformed(TransformedElem(child: e, matrix: .scale(2, 2), scaleStrokes: false))) }
+    let again = Element.group(Group(children: [.rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: .black))),
+                                               kept(.live(.reference(ReferenceElem(target: me, name: nil))))], id: "o"))
+    let nested = Document(layers: [Layer(children: [kept(.live(.reference(ReferenceElem(target: me, name: nil))))])], symbols: [again])
+    #expect(try pixels(nested).contains { $0 > 0 })
+    #expect(!documentToPdf(nested).isEmpty)
+    #expect(paintedBox(nested.layers[0].children[0], DocResolver(nested)) != nil)
 }
 
 /// Two paints at once, on two threads, each look their own copies up.

@@ -1376,8 +1376,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             CGAffineTransform(a: $0.a, b: $0.b, c: $0.c, d: $0.d, tx: $0.e, ty: $0.f)
         } ?? .identity
         let localToDoc = own.concatenating(ctx.ctm).concatenating(_cullDocToDeviceInv)
-        if !CanvasCull.mayDraw(bounds: elem.bounds, localToDoc: localToDoc, dirtyDoc: dirty,
-                               margin: CanvasCull.margin(strokeWidth: elem.stroke?.width ?? 0, localToDoc: localToDoc)) {
+        if !CanvasCull.mayDraw(bounds: elem.bounds, strokeWidth: elem.stroke?.width ?? 0,
+                               localToDoc: localToDoc, dirtyDoc: dirty) {
             return
         }
     }
