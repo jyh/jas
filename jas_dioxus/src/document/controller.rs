@@ -8150,6 +8150,32 @@ mod tests {
         }
     }
 
+    /// A mask, which a file does not hold yet, goes where the mode goes: on the
+    /// original when it has none and stands plainly, or on a group round it.
+    #[test]
+    fn detach_keeps_the_copys_mask() {
+        use crate::geometry::element::{Mask, Transform};
+        let mask = |x: f64| Some(Box::new(Mask { subtree: Box::new(make_rect(x, 0.0, 5.0, 5.0)), clip: true, invert: false,
+                                                 disabled: false, linked: true, unlink_transform: None }));
+        for (own_mask, own_turn, in_a_group) in [(None, None, false), (mask(1.0), None, true), (None, Some(Transform::rotate(20.0)), true)] {
+            let mut original = make_rect(0.0, 0.0, 10.0, 10.0);
+            (original.common_mut().mask, original.common_mut().transform) = (own_mask.clone(), own_turn);
+            let mut model = Model::default();
+            Controller::add_element(&mut model, original);
+            Controller::make_symbol(&mut model, &vec![0, 0], "m1", "i1");
+            let mut worn = model.document().get_element(&vec![0, 0]).unwrap().clone();
+            worn.common_mut().mask = mask(2.0);
+            model.set_document_for_test(model.document().replace_element(&vec![0, 0], worn));
+            Controller::detach(&mut model, &vec![0, 0]);
+            let left = model.document().get_element(&vec![0, 0]).unwrap();
+            assert_eq!(left.common().mask, mask(2.0));
+            assert_eq!(matches!(left, Element::Group(_)), in_a_group);
+            if let Element::Group(g) = left {
+                assert_eq!((&g.children[0].common().mask, g.children[0].common().transform), (&own_mask, own_turn));
+            }
+        }
+    }
+
     #[test]
     fn detach_non_reference_is_noop() {
         // A plain element (not a reference) → detach is a no-op.

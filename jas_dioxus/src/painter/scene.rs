@@ -223,8 +223,8 @@ pub fn build_synthetic_scene(p: &mut impl Painter, n: usize) {
 /// measurement rather than evidence they work."* The mask half was fixed and the
 /// group-blend half was left standing in the same breath.
 ///
-/// ⚠️ THIS DOES NOT ACTIVATE GROUP-LEVEL BLEND, and must not be read as doing
-/// so. The contract is explicit that a group's blend is inert by construction —
+/// ⚠️ THIS IS NOT HOW A GROUP IS BLENDED: `emit_element` draws a group with a mode
+/// on an isolated layer (transcripts/OPACITY.md, Blending). Under `push_group`
 /// leaf primitives inherit the innermost group's mode and a nested `push_group`
 /// resets it. This scene pins the OP STREAM: that a non-Normal mode survives
 /// recording on a group, so every backend must say what it does about one.

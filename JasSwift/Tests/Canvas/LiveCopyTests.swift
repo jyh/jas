@@ -1,4 +1,5 @@
 import AppKit
+import os
 import Testing
 @testable import JasLib
 
@@ -11,7 +12,7 @@ import Testing
     let corpus = try #require(try JSONSerialization.jsonObject(
         with: Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/live_copies.json"))) as? [String: Any])
     let cases = try #require(corpus["cases"] as? [[String: Any]])
-    #expect(cases.count >= 24, "the live-copy corpus lost cases: \(cases.count)")
+    #expect(cases.count >= 27, "the live-copy corpus lost cases: \(cases.count)")
     for c in cases {
         let name = c["name"] as? String ?? ""
         func open(_ body: String) throws -> Document {
@@ -36,6 +37,12 @@ import Testing
         let inked = stride(from: 3, to: b.count, by: 4).filter { b[$0] > 0 }.count
         let off = zip(a, b).filter { abs(Int($0) - Int($1)) > 2 }.count
         #expect(inked >= 50 && off == 0, "\(name): \(off) bytes differ, \(inked) pixels inked")
+        // What Detach leaves looks as the copy did.
+        let model = Model(document: copy)
+        Controller(model: model).detach([0, 0])
+        #expect(model.document.layers != copy.layers, "\(name): not detached")
+        let d = zip(try pixels(model.document), b).filter { abs(Int($0) - Int($1)) > 2 }.count
+        #expect(d == 0, "\(name), detached: \(d) bytes differ")
 
         if c["drawn_only"] != nil { continue }
         let box = { (d: Document) in resolvedBoundsWith(.layer(d.layers[0]), DocResolver(d)) { $0.bounds } }
@@ -69,6 +76,22 @@ import Testing
     #expect(docHitTest(5, 5) == .path([0, 0]))
     #expect(!documentToPdf(doc).isEmpty)
     #expect(elementIntersectsRectWith(doc.layers[0].children[0], 1, 1, 2, 2, DocResolver(doc)))
+}
+
+/// Two paints at once, on two threads, each look their own copies up.
+@Test func twoPaintsAtOnceKeepTheirOwnOriginals() throws {
+    let drawings = [Color(r: 1, g: 0, b: 0), Color(r: 0, g: 0, b: 1)].map { colour in
+        Document(layers: [Layer(children: [.live(.reference(ReferenceElem(target: ElementRef("o"), name: nil)))])],
+                 symbols: [.rect(Rect(x: 0, y: 0, width: 300, height: 300, fill: Fill(color: colour), id: "o"))])
+    }
+    let wrong = OSAllocatedUnfairLock(initialState: 0)
+    DispatchQueue.concurrentPerform(iterations: 64) { i in
+        let px = (try? pixels(drawings[i % 2])) ?? []
+        let right = px.count == 360_000 && px[0] == (i % 2 == 0 ? 255 : 0) && px[2] == (i % 2 == 0 ? 0 : 255)
+        if !right { wrong.withLock { $0 += 1 } }
+    }
+    let count = wrong.withLock { $0 }
+    #expect(count == 0, "\(count) of 64 paints took another's original, or none")
 }
 
 private func pixels(_ doc: Document) throws -> [UInt8] {

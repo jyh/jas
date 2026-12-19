@@ -197,6 +197,30 @@ Relinking clears `mask.unlink_transform` and restores inheritance.
 `mask.disabled` and `mask.linked` are orthogonal; neither implies the other,
 and disabling does not restore linkage.
 
+### Blending
+
+**A blending mode blends a thing once, as a whole, with what is under it.** The
+thing is whatever was given the mode: a shape, a text, a group, a layer, a live
+copy. It is drawn apart first, its members and its stroke over its fill as they
+are without a mode, and that one picture is blended. So where two members of a
+multiplied group overlap, the upper one hides the lower and is multiplied with
+the page; and the stroke of a multiplied shape hides the shape's own fill.
+
+- A member with a mode of its own blends with the members under it, inside the
+  group, and not with the page. A live copy's mode is its own; its original's
+  mode belongs to what the copy draws.
+- The thing's opacity, and its parents', are spent once, on the picture.
+- A thing that paints each place once (one fill, or one stroke) is blended as it
+  lands, which is the same picture without a layer.
+- An outline (outline mode) is never blended: it shows the shape, not its looks.
+
+This is what `mix-blend-mode` says in the file and what a browser draws. Pinned
+in pixels by `test_fixtures/paint/blend.json` for the browser, the Mac and
+Windows. Until 2026-12-18 a mode on a group, a layer or a live copy changed
+nothing unless it had a mask, and a shape's stroke was blended with its own fill.
+
+Not built: the printed page, which draws every mode as Normal.
+
 ### Rendering
 
 An opacity mask composites the element body against the mask subtree's
@@ -246,6 +270,8 @@ group product multiplies into **each body primitive**:
 
 The mask artwork is itself isolated: it renders on a fresh transparent
 surface at alpha context 1.0, so nothing outside the element modulates it.
+Nor is it outlined with the element: a mask is how much of a thing is seen and
+not a part of the picture, and an outline of it would hide the rest.
 
 **What this replaced.** The browser renderer previously had the two factors
 the other way round — the element's own opacity multiplied into every body
@@ -278,7 +304,14 @@ ancestors' product composites the layer back, the element's own opacity is spent
 once inside it, and a container's opacity now multiplies into its children's
 rather than replacing it — `baseAlpha = ancestorAlpha × own`, threaded exactly as
 `ancestorVis` and `elementScale` already were, because CoreGraphics exposes no
-getter for the current alpha. The two ACTIVE ports now agree on both halves.
+getter for the current alpha.
+
+**Both halves agree since 2026-12-18.** The Mac, and the web's older painter
+(which draws what the newer cannot), still had the two factors the other way
+round where a masked body overlaps itself: the own opacity in each thing painted,
+the ancestors' on the finished picture. They follow the law above now, each
+pinned by the overlap (`aMaskedBodysOwnOpacityIsSpentOnce`,
+`a_masked_bodys_own_opacity_is_spent_once_in_both_painters`).
 
 🔑 **The row that hid both defects was the tidy one.** `own²` and a discarded
 ancestor cancel exactly when the two opacities are equal, so a half-opaque masked

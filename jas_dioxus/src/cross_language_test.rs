@@ -2288,7 +2288,7 @@ pub(crate) mod tests {
     fn live_copy_twins() -> Vec<(String, bool, crate::document::document::Document, crate::document::document::Document)> {
         let corpus: serde_json::Value = serde_json::from_str(&read_fixture("paint/live_copies.json")).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 24, "the live-copy corpus lost cases: {}", cases.len());
+        assert!(cases.len() >= 27, "the live-copy corpus lost cases: {}", cases.len());
         cases.iter().map(|c| {
             let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{body}</g></svg>",

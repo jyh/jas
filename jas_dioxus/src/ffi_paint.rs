@@ -1901,6 +1901,23 @@ mod tests {
                    "and it must be THE DOCUMENT'S colour, not merely different");
     }
 
+    /// `paint/blend.json`, read from the surface: a thing is blended once, as a
+    /// whole (OPACITY.md, Blending).
+    #[test]
+    fn a_thing_is_blended_once_as_a_whole() {
+        let mut wrong = vec![];
+        for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
+            let (dev, ctx) = warp();
+            let t = tex_wh(&dev, false, 100, 100);
+            let surface: IDXGISurface = t.cast().expect("surface");
+            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, 100.0, 100.0) };
+            assert_eq!(rc, JAS_PAINT_OK, "{name}");
+            let px = read_wh(&dev, &ctx, &t, 100, 100);
+            wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| rgb_at_w(&px, x, y, 100).into()));
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// ⛔ THE ARM THIS NODE EXISTS FOR. A document holding an element the seam
     /// cannot draw is REFUSED **and the surface is left untouched**.
     ///
@@ -2431,7 +2448,9 @@ mod tests {
         // rect; solid paints). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
         // ⛔ 144 → 145 (jas, 2026-12-18, row 572): `originals_and_copies` (solid rects and live copies of them). PREDICTED
         // to present; the Windows lane measures it. Both pins bumped in the same edit.
-        assert_eq!(total, 145, "the fixture corpus changed size");
+        // ⛔ 145 → 146 (jas, 2026-12-18, row 573): `copies_in_their_own_looks` (solid rects and live copies of them, three
+        // of them blended). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        assert_eq!(total, 146, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2643,6 +2662,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 145, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 146, "the whole corpus presents");
     }
 }

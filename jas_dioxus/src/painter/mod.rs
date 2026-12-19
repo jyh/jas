@@ -73,12 +73,15 @@
 //!   per-primitive rather than use a `push_layer` (a push_layer would isolate
 //!   and stop overlaps compounding — the wrong semantics).
 //!
-//! - **Group blend is inert by construction.** `push_group` carries a
+//! - **`push_group`'s blend is per primitive.** It carries a
 //!   [`BlendMode`] so the mechanical rewrite of today's per-element
 //!   `set_global_composite_operation` has somewhere to land, but a nested
 //!   `push_group` resets it and leaf primitives inherit the innermost group's
-//!   blend — matching today, where a Group's own mode is overridden by its
-//!   children. We do NOT activate dead group-level blend behavior.
+//!   blend. So an element that may paint a place twice (a group, a live copy, a
+//!   fill under a stroke) does not take it: `emit_element` draws it on
+//!   `push_isolated_layer(alpha, mode)`, and the mode blends it once, as a whole
+//!   (transcripts/OPACITY.md, Blending; 2026-12-18, until when a group's mode
+//!   drew nothing).
 //!
 //! ## AMENDMENT A6 — THE ELEMENT BRACKET (ratified 2026-08-27, Captain)
 //!

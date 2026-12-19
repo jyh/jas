@@ -3575,6 +3575,28 @@ pub fn resolved_stroke_profile(elem: &Element) -> Option<StrokeProfile> {
     })
 }
 
+/// The mode `elem` is blended by where it is seen as `vis`. An outline is a
+/// drawing of the shape and not of its looks, so it is blended by none: a black
+/// hairline screened onto a page would be no line at all.
+pub fn blend_mode_at(elem: &Element, vis: Visibility) -> BlendMode {
+    if vis == Visibility::Outline { BlendMode::Normal } else { elem.mode() }
+}
+
+/// Whether `elem` may paint one place more than once. A blending mode blends a
+/// thing once, as a whole (OPACITY.md, Blending), so one that paints more than
+/// once is drawn apart first. One fill, or one stroke, is blended as it lands.
+pub fn may_paint_a_place_twice(elem: &Element) -> bool {
+    let arrows = |s: &Stroke| s.start_arrow != Arrowhead::None || s.end_arrow != Arrowhead::None;
+    match elem {
+        Element::Group(_) | Element::Layer(_) | Element::Text(_) | Element::TextPath(_)
+        | Element::Live(super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Transformed(_)) => true,
+        Element::Path(e) if e.stroke_brush.is_some() => true,
+        _ => elem.stroke().is_some_and(arrows)
+            || (elem.fill().is_some() || elem.fill_gradient().is_some())
+                && (elem.stroke().is_some() || elem.stroke_gradient().is_some()),
+    }
+}
+
 /// What [`resolved_stroke_profile`] carries: the fields that make a survivor
 /// un-demotable.
 #[derive(Debug, Clone, PartialEq)]
