@@ -288,128 +288,27 @@ pub fn subtree_needs_legacy(elem: &Element, caps: Caps) -> bool {
     inside
 }
 
-/// ⭐ ROW DA's PREDICATE: does this text element still need the legacy renderer?
+/// Whether this walk cannot draw a text: it holds a value that does not read, or it
+/// is placed by a width and there is nothing to measure with. A whole page is refused
+/// for one (the Windows window is then blank), so it is asked of as little as can be.
 ///
-/// The 2026-09-01 ruling opened the router to text that is **flat AND feature
-/// free**, and to nothing else. Each excluded feature is named here with the
-/// trigger that opens it, so the next narrowing step is a diff against a list
-/// rather than a rediscovery.
-///
-/// | excluded | why it is out today | what opens it |
-/// |---|---|---|
-/// | not `render_is_flat()` (tspans) | the seam emits ONE run; segmented text needs per-tspan font, decoration and a shared baseline | a segmented lowering + its own pixel arm |
-/// | `letter_spacing` / `kerning` on SEGMENTED, AREA or ANCHORED text, or a value `render.rs` cannot read | flat, unanchored point text with readable values lowers (node 15, jas section 397, [`flat_spacing`]); segmented text spaces per run, area text wraps by measured widths the spacing changes, and an anchor shifts by a measured width that would have to include the spacing | a per-run spacing, a wrap arm, an anchored-width arm |
-/// | `baseline_shift` | super/sub re-scale the size AND offset the baseline (`0.7×`, `∓`) | a baseline arm proving the offset and the scale |
-/// | `text_decoration` | underline/strike are extra primitives, not glyph state | a decoration lowering + a pixel arm |
-///
-/// ⛔ "ABSENT" IS NOT THE SAME TEST FOR ALL FOUR, AND ASSUMING IT WAS OPENED THE
-/// ROUTER FOR EXACTLY NOTHING.
-///
-/// Three of these are `#[serde(default)]` `String`s where `""` means "not set".
-/// **`text_decoration` is not**: the SVG parser writes the CSS keyword
-/// `"none"`, which is the explicit statement that there IS no decoration. A
-/// first cut here tested `!is_empty()` on all four, so every plain `<text>` in
-/// the corpus carried `"none"`, read as "has a decoration", and stayed legacy —
-/// **all four documents this row exists to flip kept refusing, and the count
-/// would have been the only thing to notice.**
-///
-/// So decoration is tested the way `render.rs` tests it — for the TOKENS it
-/// acts on (`underline`, `line-through`, split on whitespace), not for
-/// emptiness. That is the authority, not a convention guessed at from the type.
-///
-/// ⚠️ THIS IS DELIBERATELY CONSERVATIVE. A text element carrying any of the
-/// four stays legacy EVEN IF the value would turn out to be a no-op (a
-/// `letter-spacing: 0em`, say). Parsing them to decide would mean implementing
-/// the feature in order to refuse it, and a refusal that has to be right about
-/// the thing it refuses is the wrong shape for a gate.
+/// There is a measurer in Direct2D and while a page is printed
+/// ([`crate::text_measure::on_a_page`]). Elsewhere a page is drawn by the web's canvas,
+/// which lays these out by the same rules.
 pub fn text_needs_legacy(t: &crate::geometry::element::TextElem) -> bool {
-    // ⭐ NODE 33 (jas section 454): NON-flat text that the legacy renderer
-    // would lay out (`needs_layout`: area text, a set leading, a paragraph
-    // field) takes the shared plan's runs path (`emit_laid_out_runs`) instead
-    // of the single-baseline segmented lowering, which drew it on one
-    // unwrapped line. What that first cut does not draw stays legacy, by name.
     if takes_the_runs(t) {
         return runs_need_legacy(t);
     }
-    // ⭐ NODE 25 (flask section 431): text the legacy renderer LAYS OUT
-    // (`needs_layout`) lowers through the same `layout_with_paragraphs`, drawn
-    // line by line in the flat arm. Before this, `render_is_flat` counted an
-    // empty paragraph wrapper as flat whatever it carried, and the flat arm drew
-    // ONE line: ten area-text scripts with ten paragraph settings drew one frame
-    // on the box, and nothing wrapped. FLAT text only: legacy draws segmented
-    // text with no layout (`draw_segmented_text`), and the segmented lowering
-    // below mirrors that. Stays legacy, by name: no real measurer (the layout
-    // breaks lines by measured widths); and what the per-line
-    // draw does not carry -- spacing, decoration, a glyph rotation -- and a
-    // baseline shift that does not read (node 27 lowers the readable ones).
-    if t.render_is_flat() && needs_layout(t) {
+    if !t.render_is_flat() {
+        // Drawn range by range, each after the one before.
+        return unmeasured(t);
+    }
+    if needs_layout(t) {
         return flat_layout_route(t, flat_has_measurer(t)) == FlatLayoutRoute::Legacy;
     }
-    // ⭐ ROW DR NARROWS THIS AGAIN: SEGMENTED text lowers now, where a real
-    // measurer exists for the font. Its tspans are feature-free: one with a
-    // feature took the runs above.
-    if !t.render_is_flat() {
-        // ⛔ FAIL CLOSED ON AN UNRESOLVABLE FACE, AND DO IT HERE — AT THE
-        // ROUTING DECISION, BEFORE ANYTHING IS LAID OUT. A segmented walk
-        // POSITIONS by measured widths, so a missing measurer does not mean
-        // "slightly wrong", it means every run after the first is somewhere
-        // else. `try_make_measurer` refuses rather than falling back to the
-        // 0.55-per-character stub (row DQ: `"iiii"` and `"MMMM"` both 35.200).
-        //
-        // ⭐ AND THIS IS WHAT KEEPS THE WEB BUILD ON LEGACY FOR FREE: off
-        // Direct2D `try_make_measurer` is `None` by construction, so the web
-        // walk keeps the path it has always taken with no cfg here at all.
-        if crate::text_measure::try_make_measurer(
-            &format!("{} {} {}", t.font_style, t.font_weight, t.font_family),
-            t.font_size,
-        ).is_none() {
-            return true;
-        }
-    }
-    // ⛔ AN ANCHOR POSITIONS BY A MEASURED WIDTH, so it takes the same
-    // fail-closed rule as segmented text above: lower only where a real
-    // measurer exists (Direct2D), never on the 0.55-per-character stub. The
-    // legacy renderer applies the anchor everywhere else.
-    if t.anchor_shift(1.0) != 0.0
-        && crate::text_measure::try_make_measurer(
-            &format!("{} {} {}", t.font_style, t.font_weight, t.font_family),
-            t.font_size,
-        ).is_none()
-    {
-        return true;
-    }
-    // ⭐ NODE 15 (jas section 397): tracking and numeric kerning lower on FLAT,
-    // UNANCHORED text whose values `render.rs` can read, carried as the run's
-    // uniform spacing (`flat_spacing`). Everything else that carries them stays
-    // legacy, by name.
-    let spaced = !t.letter_spacing.is_empty() || !t.kerning.is_empty();
-    if spaced
-        && (!t.render_is_flat() || t.is_area_text() || t.anchor_shift(1.0) != 0.0 || flat_spacing(t).is_none())
-    {
-        return true;
-    }
-    // ⭐ NODE 19 (jas section 414): a readable scale and glyph rotation lower on
-    // FLAT text (`text_transform`, drawn in `emit_element_body`'s flat arm as
-    // the legacy renderer draws them). What stays legacy, by name: a value that
-    // does not read; segmented text, whose legacy arm does not read the
-    // element's scale or rotation at all, so lowering it would invent
-    // behaviour the reference lacks; and a rotation with no real measurer,
-    // because each glyph's pen advance is a measured width.
-    if draws_text_transform(&t.horizontal_scale, &t.vertical_scale, &t.rotate) {
-        let Some((_, _, rotate)) = text_transform(t) else { return true };
-        if !t.render_is_flat() {
-            return true;
-        }
-        if rotate != 0.0
-            && crate::text_measure::try_make_measurer(
-                &format!("{} {} {}", t.font_style, t.font_weight, t.font_family),
-                t.font_size,
-            ).is_none()
-        {
-            return true;
-        }
-    }
-    !t.baseline_shift.is_empty() || decoration_needs_legacy(t)
+    let Some((_, _, turn)) = text_transform(t) else { return true };
+    flat_spacing(t).is_none()
+        || ((t.anchor_shift(1.0) != 0.0 || turn != 0.0 || draws_decoration(t)) && !flat_has_measurer(t))
 }
 
 /// How flat text that the legacy renderer lays out (`needs_layout`) is drawn.
@@ -456,27 +355,6 @@ fn flat_has_measurer(t: &crate::geometry::element::TextElem) -> bool {
         &format!("{} {} {}", t.font_style, t.font_weight, t.font_family),
         t.font_size,
     ).is_some()
-}
-
-/// ⭐ NODE 20 (jas section 414): an underline or line-through lowers on flat,
-/// POINT text where a real measurer gives the line its length (the legacy line
-/// spans the measured width). Stays legacy, by name: segmented or AREA text
-/// (legacy draws one line per run or per wrapped line), decoration with letter
-/// spacing or a glyph rotation (whether legacy's measured width includes them
-/// is not measured), and no real measurer.
-fn decoration_needs_legacy(t: &crate::geometry::element::TextElem) -> bool {
-    if !draws_decoration(t) {
-        return false;
-    }
-    !t.render_is_flat()
-        || t.is_area_text()
-        || !t.letter_spacing.is_empty()
-        || !t.kerning.is_empty()
-        || text_transform(t).map_or(true, |(_, _, r)| r != 0.0)
-        || crate::text_measure::try_make_measurer(
-            &format!("{} {} {}", t.font_style, t.font_weight, t.font_family),
-            t.font_size,
-        ).is_none()
 }
 
 /// ⭐ NODE 19: a flat text's `(h_scale, v_scale, rotate_degrees)` as the legacy
@@ -565,59 +443,23 @@ fn walk_font(f: &crate::algorithms::text_runs::RunFace) -> (String, f64) {
     (format!("{} {} {}", f.style, f.weight, f.family), f.size)
 }
 
-/// NODE 33: what the runs path does not draw, so it stays legacy, by name:
-/// [`runs_plan_excludes`] (a tspan's transform or dx; a shifted or rotated
-/// tspan's decoration; element spacing, a baseline shift, a scale or a
-/// rotation that does not read; an element rotation beside a decoration), and any tspan whose font has no real measurer (each
-/// character is measured in its own font). Drawn, so NOT excluded: a tspan's
-/// own size (each run at its size on the element's leading, as Swift draws
-/// it), readable tracking and kerning (in the layout's widths), a decoration
-/// (the element's or a tspan's), a case transform or small caps, a readable
-/// element baseline shift, a tspan's own baseline shift and rotation, a point text's anchor (each line moved by its own
-/// width), and a justified or hyphenated paragraph (the plan
-/// cuts a stretched line into words and draws the synthetic hyphen).
+/// Whether the shared plan cannot be drawn here: a value that does not read, or a
+/// range's face with nothing to measure it, as each letter is placed by its width.
 fn runs_need_legacy(t: &crate::geometry::element::TextElem) -> bool {
-    runs_plan_excludes(t) || t.tspans.iter().any(|s| {
-        let (font, size) = tspan_font(t, s);
-        crate::text_measure::try_make_measurer(&font, size).is_none()
-    })
+    runs_plan_excludes(t) || unmeasured(t)
 }
 
-/// What the shared plan (`text_runs::plan`) does not draw, whatever measures
-/// it: [`runs_need_legacy`] less its measurer clause. The legacy canvas routes
-/// by this too (it always has a measurer), so the two renderers draw the plan
-/// for the same elements.
+fn unmeasured(t: &crate::geometry::element::TextElem) -> bool {
+    t.tspans.iter().any(|s| walk_measurer(&crate::algorithms::text_runs::tspan_face(t, s)).is_none())
+}
+
+/// Whether a text holds a value that does not read, of its spacing, its scale, its
+/// turn or its raise: the shared plan (`text_runs::plan`) has no answer for one, on
+/// the web's canvas or in this walk. All else of a text is drawn.
 pub fn runs_plan_excludes(t: &crate::geometry::element::TextElem) -> bool {
-    let body = || t.tspans.iter().filter(|s| s.jas_role.as_deref() != Some("paragraph"));
-    // A tspan's decoration, its own size, baseline shift and rotation are
-    // drawn (the plan's decoration lines, each in its glyph's frame; each run
-    // at its tspan's size on the element's leading, Swift's law; a run's
-    // `dy`; a rotated run per glyph); its dx and transform are not.
-    if body().any(|s| tspan_needs_legacy(s) && !plan_draws_tspan(s)) {
-        return true;
-    }
-    if crate::algorithms::text_runs::letter_spacing(t, t.font_size).is_none()
+    crate::algorithms::text_runs::letter_spacing(t, t.font_size).is_none()
         || text_transform(t).is_none()
         || crate::algorithms::text_runs::baseline_shift(t).is_none()
-    {
-        return true;
-    }
-    // A readable scale is the renderer's frame around the plan, and the
-    // element's rotation is every glyph's (the plan cuts them, and turns each
-    // glyph's decoration piece with it).
-    // A case transform or small caps is drawn (the plan measures and draws
-    // each tspan's transformed text, Swift's per-run law), and so is a
-    // readable element baseline shift (the plan scales and moves it). A justified or hyphenated paragraph is drawn: the plan cuts a
-    // stretched line into words and adds the synthetic hyphen. An element
-    // decoration is drawn too (the plan's decoration lines).
-    false
-}
-
-/// A tspan whose per-tspan features the plan draws: a decoration override,
-/// its own baseline shift and its own rotation, a decoration beside either
-/// (drawn in its glyph's frame); not its dx or transform.
-fn plan_draws_tspan(s: &crate::geometry::tspan::Tspan) -> bool {
-    s.transform.is_none() && s.dx.is_none()
 }
 
 /// ⭐ NODE 33 (jas section 454): the walk's half of the shared plan. Each
@@ -884,13 +726,30 @@ fn emit_measured_lines(
     }
 }
 
-/// Whether this walk draws styled text as the shared plan's runs: text that is
-/// laid out, and (row 548) a point text with a raised, turned or underlined
-/// tspan, which the plan draws and the segmented lowering does not. That one
-/// refused the WHOLE page, so a formula or a footnote mark from another
-/// program blanked a Windows window.
-fn takes_the_runs(t: &crate::geometry::element::TextElem) -> bool {
-    !t.render_is_flat() && (needs_layout(t) || t.tspans.iter().any(tspan_needs_legacy))
+/// Whether a text is drawn as the shared plan's runs, on the web's canvas and in this
+/// walk: styled text that is laid out, or that is raised, turned, underlined, spaced
+/// or scaled, in a range or as a whole. The rest of it is drawn range by range on one
+/// line ([`emit_segmented_text`]), which knows none of these of the whole, and so is a
+/// text with a range the plan does not draw ([`nudged`]).
+///
+/// Of plain point text, what one run does not carry: spacing beside an anchor or a
+/// line, whose lengths the spacing is part of, and a line beside a turn, which is
+/// cut and turned with the letters.
+pub fn takes_the_runs(t: &crate::geometry::element::TextElem) -> bool {
+    let spaced = !t.letter_spacing.is_empty() || !t.kerning.is_empty();
+    let lined = draws_decoration(t);
+    if t.render_is_flat() {
+        let turned = text_transform(t).is_some_and(|(_, _, turn)| turn != 0.0);
+        return !needs_layout(t) && (spaced && (lined || t.anchor_shift(1.0) != 0.0) || turned && lined);
+    }
+    !nudged(t) && (needs_layout(t) || t.tspans.iter().any(tspan_needs_legacy) || spaced || lined
+        || draws_text_transform(&t.horizontal_scale, &t.vertical_scale, &t.rotate))
+}
+
+/// Whether a range of a text on one line is moved along it or has a transform of its
+/// own. A text of several lines keeps its lines, and neither is drawn there.
+fn nudged(t: &crate::geometry::element::TextElem) -> bool {
+    !t.is_area_text() && !t.content().contains('\n') && t.tspans.iter().any(|s| s.dx.is_some() || s.transform.is_some())
 }
 
 fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {
@@ -919,225 +778,91 @@ fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {
 /// measurer built once from the parent font would advance the bold run by
 /// regular metrics. That is the exact weight-blindness row DQ flagged in the
 /// stub, and hoisting for speed would reintroduce it.
+///
+/// What a range says of itself is drawn with it, as the web's canvas does: a step
+/// along the line (`dx`, in its size), its raise, and its turn and transform about
+/// where it starts, each line it wears in its frame. What the element says of its
+/// spacing or its scale is not, beside such a range ([`takes_the_runs`]).
 fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextElem, eff: f64) {
     let Some(f) = e.fill.as_ref() else { return };
-    let baseline = e.y + e.font_size * 0.8;
-    // Each tspan's (font shorthand, size), resolved by the one rule node 33's
-    // runs path shares (`tspan_font`).
-    let run_font = |t: &crate::geometry::tspan::Tspan| tspan_font(e, t);
-    // An anchor moves the whole line by its measured width, so measure it
-    // first with the same per-tspan measurers the pen advances by. A tspan
-    // that will not measure stops the draw (the rule directly below).
-    let mut cx = e.x;
+    let (brush, alpha) = (Brush::Solid(f.color), eff * f.opacity);
+    // ⛔ A RANGE THAT CANNOT BE MEASURED ENDS THE LINE. The router refused any
+    // element whose own font does not resolve, so this is a range's: after it every
+    // place would be a guess, and nothing more is drawn.
+    let parts: Vec<_> = e.tspans.iter().filter(|t| !t.content.is_empty()).map(|t| {
+        let (font, size) = tspan_font(e, t);
+        let width = crate::text_measure::try_make_measurer(&font, size).map(|measure| measure(&t.content));
+        (t, font, size, width)
+    }).collect();
+    let mut x = e.x;
     if !e.text_anchor.is_empty() {
-        let mut total = 0.0;
-        for t in e.tspans.iter().filter(|t| !t.content.is_empty()) {
-            let (font, size) = run_font(t);
-            let Some(measure) = crate::text_measure::try_make_measurer(&font, size) else {
-                return;
-            };
-            total += measure(&t.content);
-        }
-        cx += e.anchor_shift(total);
+        let Some(total) = parts.iter().map(|(t, _, size, width)| width.map(|w| w + t.dx.unwrap_or(0.0) * size)).sum::<Option<f64>>() else { return };
+        x += e.anchor_shift(total);
     }
-
-    for t in &e.tspans {
-        if t.content.is_empty() {
-            continue;
+    for (t, font, size, width) in parts {
+        x += t.dx.unwrap_or(0.0) * size;
+        let y = e.y + e.font_size * 0.8 - t.baseline_shift.unwrap_or(0.0);
+        let turn = t.rotate.unwrap_or(0.0).to_radians();
+        let framed = t.transform.is_some() || turn != 0.0;
+        let (sx, sy) = if framed { (0.0, 0.0) } else { (x, y) };
+        if framed {
+            let (sin, cos) = turn.sin_cos();
+            p.push_state(super::Transform { e: x, f: y, ..super::Transform::IDENTITY }
+                .multiply(&t.transform.unwrap_or(super::Transform::IDENTITY))
+                .multiply(&super::Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 }));
         }
-        let (font, size) = run_font(t);
-        p.draw_text_run(
-            &TextRun::FastRun {
-                font: font.clone(),
-                size,
-                text: t.content.clone(),
-                letter_spacing: 0.0,
-                x: cx,
-                y: baseline,
-            },
-            &Brush::Solid(f.color),
-            eff * f.opacity,
-        );
-        // ⛔ IF THE MEASURER IS GONE, STOP RATHER THAN GUESS. The router
-        // (`text_needs_legacy`) already refused any element whose font will not
-        // resolve, so reaching this is a font that resolved for the parent and
-        // not for a tspan override. Advancing by anything at all would place
-        // every later run wrong; drawing nothing further is the honest failure.
-        let Some(measure) = crate::text_measure::try_make_measurer(&font, size) else {
-            return;
-        };
-        cx += measure(&t.content);
+        p.draw_text_run(&TextRun::FastRun { font, size, text: t.content.clone(), letter_spacing: 0.0, x: sx, y: sy }, &brush, alpha);
+        if let Some(width) = width {
+            for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, size) {
+                emit_text_line(p, sx, sx + width, sy + below, thick, &brush, alpha);
+            }
+        }
+        if framed { p.pop_state(); }
+        let Some(width) = width else { return };
+        x += width;
     }
 }
 
-/// Does this type-on-path element use something the lowering does not carry?
-///
-/// ⭐ ROW DR, capability 2. The lowering carries the per-glyph
-/// frame, and the measured advance along the path — which is everything
-/// `text_path_basic.svg`, `text_path_with_tspans.svg` and
-/// `locked_all_kinds.svg` use. Everything else is refused BY NAME:
-///
-/// | excluded | why it is out today | what opens it |
-/// |---|---|---|
-/// | per-tspan font overrides | the walk uses ONE font for the whole run; a mixed run needs a measurer per tspan AND a per-tspan advance | the segmented walk's own loop, reused here |
-/// | `letter_spacing` / `kerning` | tracking folds into the advance, which is the very quantity the placement uses | thread it into the measurer + a drift arm |
-/// | `baseline_shift` | offsets the glyph normal to the path, not along it | a normal-offset arm |
-/// | `text_decoration` | an underline must follow the CURVE, not a straight run | a curved-decoration lowering |
-///
-/// ⛔ AND A MISSING MEASURER IS REFUSED HERE TOO, for a sharper reason than in
-/// the segmented case: text-on-path advances the pen PER GLYPH and reads the
-/// path's point AND TANGENT at the accumulated offset. Row DQ measured the stub
-/// drifting 20.590 units by glyph ten of `"Hello Path"` — 11 % of the path —
-/// which does not merely space the glyphs wrongly, it ROTATES them wrongly and
-/// slides the tail off the end of the curve.
+/// A line under or through letters.
+fn emit_text_line(p: &mut dyn Painter, x0: f64, x1: f64, y: f64, width: f64, brush: &Brush, alpha: f64) {
+    p.stroke_path(
+        &[PathCommand::MoveTo { x: x0, y }, PathCommand::LineTo { x: x1, y }],
+        brush,
+        &StrokeStyle { width, cap: crate::geometry::element::LineCap::Butt, join: crate::geometry::element::LineJoin::Miter, miter: 10.0, dash: vec![] },
+        alpha,
+    );
+}
+
+/// Whether this walk cannot draw a type on a path: there is no path, or a range's
+/// face cannot be measured, and then neither its letters' places nor their turns are
+/// known. Content that is empty, as Type on a Path makes it on its first click,
+/// draws nothing and is no reason.
 fn text_path_needs_legacy(e: &crate::geometry::element::TextPathElem) -> bool {
-    if e.d.is_empty() {
-        // No path. Refusing keeps the reference goldens from modelling an
-        // empty route.
-        return true;
-    }
-    if e.content().is_empty() {
-        // ⭐ EMPTY CONTENT ON A REAL PATH LOWERS (STATUS-flask 886): Type on a
-        // Path makes exactly this on its first click, and a refusal here made
-        // the Windows walk refuse the WHOLE frame until the first key. Neither
-        // walk draws anything for it; nothing is measured, so no feature or
-        // font question applies.
-        return false;
-    }
-    // Per-tspan FONT overrides are carried (row DR capability 2 reuses
-    // capability 1's per-run measurer); the five FEATURES are not, and are
-    // refused by the same predicate the segmented walk uses.
-    if e.tspans.iter().any(tspan_needs_legacy) {
-        return true;
-    }
-    if !e.letter_spacing.is_empty()
-        || !e.kerning.is_empty()
-        || !e.baseline_shift.is_empty()
-        || draws_decoration_str(&e.text_decoration)
-        || draws_text_transform(&e.horizontal_scale, &e.vertical_scale, &e.rotate)
-    {
-        return true;
-    }
-    // ⛔ EVERY EFFECTIVE FONT MUST RESOLVE, not just the parent's.
-    // `text_path_with_tspans.svg` puts `font-style="italic"` on its second run,
-    // so a check that only asked about the parent would pass an element whose
-    // second tspan then had no measurer -- and the walk would truncate mid-run.
-    // Asking here refuses the whole element instead, before anything is placed.
-    text_path_fonts(e).any(|(font, size)| {
-        crate::text_measure::try_make_measurer(&font, size).is_none()
-    })
+    e.d.is_empty() || (!e.content().is_empty() && crate::algorithms::text_runs::along_path(e, &walk_measurer).is_none())
 }
 
-/// The (font, size) each run of a type-on-path element is drawn with: the
-/// tspan's own overrides falling back to the element's. Shared by the router and
-/// the lowering so the two cannot disagree about what will be asked for.
-fn text_path_fonts(
-    e: &crate::geometry::element::TextPathElem,
-) -> impl Iterator<Item = (String, f64)> + '_ {
-    let parent_bold = e.font_weight == "bold";
-    let parent_italic = e.font_style == "italic" || e.font_style == "oblique";
-    e.tspans.iter().filter(|t| !t.content.is_empty()).map(move |t| {
-        let family = t.font_family.as_deref().unwrap_or(&e.font_family);
-        let size = t.font_size.unwrap_or(e.font_size);
-        let weight = match t.font_weight.as_deref() {
-            Some(w) => w,
-            None => if parent_bold { "bold" } else { "normal" },
-        };
-        let style = match t.font_style.as_deref() {
-            Some(st) => st,
-            None => if parent_italic { "italic" } else { "normal" },
-        };
-        (format!("{style} {weight} {family}"), size)
-    })
+/// The measurer of a face, as the walk spells it.
+fn walk_measurer(face: &crate::algorithms::text_runs::RunFace) -> Option<Box<dyn Fn(&str) -> f64>> {
+    let (font, size) = walk_font(face);
+    crate::text_measure::try_make_measurer(&font, size)
 }
 
-/// [`draws_decoration`] over a bare string — `TextPathElem` carries the same
-/// CSS field as `TextElem` and the same `"none"` convention.
-fn draws_decoration_str(decoration: &str) -> bool {
-    decoration
-        .split_whitespace()
-        .any(|tok| tok == "underline" || tok == "line-through")
-}
-
-/// Type on a path — row DR, capability 2.
-///
-/// Mirrors `canvas::render`'s `Element::TextPath` arm: one glyph at a time,
-/// each translated to its point on the curve and rotated to the tangent there.
-/// The curve itself is no part of the artwork (TYPE_TOOL.md).
-///
-/// ⛔ THE PEN IS ARC LENGTH, NOT X. Each glyph is placed at the offset reached
-/// by summing the advances before it, converted to a normalised `t` along the
-/// flattened path. That makes the measurer's accuracy compound: an error does
-/// not shift one glyph, it shifts every glyph after it AND changes the tangent
-/// each is rotated by. Row DQ measured the old stub drifting 20.590 units by
-/// glyph ten.
+/// Type on a path, each letter where [`crate::algorithms::text_runs::along_path`]
+/// puts it, as the web's canvas draws it too.
 fn emit_text_on_path(p: &mut dyn Painter, e: &crate::geometry::element::TextPathElem, eff: f64) {
     let Some(f) = e.fill.as_ref() else { return };
-
-    // Arc length of the flattened path — the denominator every offset is
-    // normalised by.
-    let pts = crate::geometry::element::flatten_path_commands(&e.d);
-    let mut total = 0.0_f64;
-    for i in 1..pts.len() {
-        let (dx, dy) = (pts[i].0 - pts[i - 1].0, pts[i].1 - pts[i - 1].1);
-        total += (dx * dx + dy * dy).sqrt();
-    }
-    if total <= 0.0 {
-        return;
-    }
-
-    // ⭐ ONE RUN PER TSPAN, GLYPHS WITHIN IT — the union row DQ predicted:
-    // `text_path_with_tspans.svg` needs the measurer at RUN granularity (to pick
-    // each tspan's font) and at GLYPH granularity (to place along the curve).
-    // The pen is arc length and carries ACROSS tspans, so a run's font affects
-    // where every later run's glyphs land.
-    let mut offset = e.start_offset * total;
-    let fonts: Vec<(String, f64)> = text_path_fonts(e).collect();
-    for (t, (font, size)) in e.tspans.iter().filter(|t| !t.content.is_empty()).zip(fonts) {
-        let Some(measure) = crate::text_measure::try_make_measurer(&font, size) else {
-            // Unreachable: the router refused any element with an unresolvable
-            // effective font. Stopping rather than guessing keeps that true even
-            // if the two ever disagree.
-            return;
-        };
-        for ch in t.content.chars() {
-        let s = ch.to_string();
-        let w = measure(&s);
-        // The glyph sits at its own MIDPOINT along the path, which is what puts
-        // it visually centred on the curve rather than hanging off its leading
-        // edge.
-        let t = (offset + w / 2.0) / total;
-        if t > 1.0 {
-            break;
+    let Some(letters) = crate::algorithms::text_runs::along_path(e, &walk_measurer) else { return };
+    let (brush, alpha) = (Brush::Solid(f.color), eff * f.opacity);
+    for l in letters {
+        let (sin, cos) = l.angle.sin_cos();
+        let (font, size) = walk_font(&l.face);
+        let x = -l.width / 2.0;
+        p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: l.x, f: l.y });
+        p.draw_text_run(&TextRun::FastRun { font, size, text: l.text, letter_spacing: 0.0, x, y: 0.0 }, &brush, alpha);
+        for (below, thick) in l.lines {
+            emit_text_line(p, x, x + l.width + l.spacing, below, thick, &brush, alpha);
         }
-        if t >= 0.0 {
-            let (px, py) = crate::geometry::measure::path_point_at_offset(&e.d, t);
-            let t2 = ((offset + w) / total).min(1.0);
-            let (px2, py2) = crate::geometry::measure::path_point_at_offset(&e.d, t2);
-            let angle = (py2 - py).atan2(px2 - px);
-            let (sin, cos) = angle.sin_cos();
-            // translate(px,py) · rotate(angle), as one matrix — the seam has no
-            // separate translate/rotate ops and does not need them.
-            p.push_state(super::Transform {
-                a: cos, b: sin, c: -sin, d: cos, e: px, f: py,
-            });
-            p.draw_text_run(
-                &TextRun::FastRun {
-                    font: font.clone(),
-                    size,
-                    text: s,
-                    letter_spacing: 0.0,
-                    // Centred on its point, its baseline on the curve.
-                    x: -w / 2.0,
-                    y: 0.0,
-                },
-                &Brush::Solid(f.color),
-                eff * f.opacity,
-            );
-            p.pop_state();
-        }
-        offset += w;
-        }
+        p.pop_state();
     }
 }
 

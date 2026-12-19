@@ -2405,27 +2405,13 @@ pub(crate) mod tests {
         Some((width, out.stdout[at..].to_vec()))
     }
 
-    /// How many pixels of `a` are neither the colour `b` has there nor one between
-    /// the colours around it: a reader moves the edge of a line to the pixels, and
-    /// not that of an area, so an edge may be half a pixel off.
-    fn strays(width: usize, a: &[u8], b: &[u8]) -> usize {
-        let height = a.len() / 3 / width;
-        (0..width * height).filter(|&i| {
-            let (x, y) = (i % width, i / width);
-            (0..3).any(|c| a[i * 3 + c].abs_diff(b[i * 3 + c]) > 8 && {
-                let around = (y.saturating_sub(1)..(y + 2).min(height)).flat_map(|v| (x.saturating_sub(1)..(x + 2).min(width)).map(move |u| b[(v * width + u) * 3 + c]));
-                let (low, high) = around.fold((255, 0), |(l, h), v: u8| (l.min(v), h.max(v)));
-                a[i * 3 + c] < low.saturating_sub(8) || a[i * 3 + c] > high.saturating_add(8)
-            })
-        }).count()
-    }
-
     /// THE PRINTED PAGE IS THE DRAWING (PRINT.md, What is printed): the corpora
     /// the canvases are held to, read from the page as a PDF reader draws it. Each
     /// case beside its twin, and the colours a blend or a fade gives. The Mac's
     /// reader is `Tests/Canvas/PrintedPageTests.swift`.
     #[test]
     fn the_printed_page_is_the_drawing() {
+        use crate::painter::corpus::apart;
         let open = |defs: &str, body: &str| crate::geometry::svg::svg_to_document(&format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{defs}</defs><g>{body}</g></svg>"));
         let masked = |doc: crate::document::document::Document, artwork: Option<&str>| {
@@ -2441,6 +2427,7 @@ pub(crate) mod tests {
         for (file, corpus, drawn) in [
             ("strokes", read_fixture("paint/strokes.json"), "drawn"), ("scaled_shapes", read_fixture("paint/scaled_shapes.json"), "scaled"),
             ("live_copies", read_fixture("paint/live_copies.json"), "copy"), ("printed", read_fixture("paint/printed.json"), "drawn"),
+            ("text", read_fixture("paint/text.json"), "drawn"),
         ] {
             let corpus: serde_json::Value = serde_json::from_str(&corpus).unwrap();
             let _brushes = crate::algorithms::brush_json::register_brush_libraries(corpus["brushes"].clone());
@@ -2455,7 +2442,7 @@ pub(crate) mod tests {
                 };
                 let (Some((width, a)), Some((_, b))) = (page(drawn), page("same_as")) else { return };
                 let inked = b.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
-                let off = strays(width, &a, &b) + strays(width, &b, &a);
+                let off = apart(width, 3, &a, &b);
                 if inked < 50 || off > 0 { wrong.push(format!("{name}: {off} pixels differ of {inked} inked")); }
                 compared += 1;
             }
@@ -2475,7 +2462,7 @@ pub(crate) mod tests {
                 printed_page(&doc.replace_element(&vec![0, 0, 0], elem))
             };
             let (Some((width, a)), Some((_, b))) = (page("drawn", true), page("same_as", false)) else { return };
-            let off = strays(width, &a, &b) + strays(width, &b, &a);
+            let off = apart(width, 3, &a, &b);
             if off > 0 { wrong.push(format!("masks: {}: {off} pixels differ", c["name"])); }
             compared += 1;
         }
@@ -2520,7 +2507,7 @@ pub(crate) mod tests {
             }));
             compared += 1;
         }
-        assert!(compared >= 215, "only {compared} pages compared");
+        assert!(compared >= 244, "only {compared} pages compared");
         assert!(wrong.is_empty(), "{} wrong of {compared}:\n{}", wrong.len(), wrong.join("\n"));
     }
 
