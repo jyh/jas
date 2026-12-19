@@ -301,6 +301,9 @@ pub(crate) mod tests {
             "live_compound_id",
             // Row 512: files written before and after the compound schema mark.
             "compound_old_files",
+            // Row 587: work saved with S, T and A commands in it, in a path and
+            // in a text on a path, opens with the curves they stand for.
+            "foreign_curves",
             // Symbols: a master in doc.symbols + an instance referencing it.
             "symbols_basic",
             // A reference carrying a non-identity instance transform (scale 2x).
@@ -364,6 +367,8 @@ pub(crate) mod tests {
             "kept_looks", "kept_live", "foreign_hidden_plain",
             // Row 570: the twin of foreign_corners.svg, as the pairs above.
             "foreign_corners_plain",
+            // Row 587: the twin of foreign_curves.svg, as the pairs above.
+            "foreign_curves_plain",
             // Symbols P1 (SYMBOLS.md §10): a <defs> master (m1) + an instance
             // (<use> -> i1) parses to the canonical `symbols` array + the
             // layer's reference. Rust is the canonical generator.
@@ -504,6 +509,17 @@ pub(crate) mod tests {
         assert_svg_parse("foreign_corners_plain");
         assert_svg_parse("foreign_corners");
         assert_eq!(read_fixture("expected/foreign_corners.json"), read_fixture("expected/foreign_corners_plain.json"));
+    }
+
+    /// Row 587: a curve that carries on from the last, and an arc, are opened as
+    /// the curves they are, against a twin as above (Chrome draws the two alike).
+    /// The pair is in no round trip: a file is written to four decimals, and the
+    /// curves of an arc have more. `path_all_commands` makes the trip.
+    #[test]
+    fn svg_parse_foreign_curves() {
+        assert_svg_parse("foreign_curves_plain");
+        assert_svg_parse("foreign_curves");
+        assert_eq!(read_fixture("expected/foreign_curves.json"), read_fixture("expected/foreign_curves_plain.json"));
     }
 
     /// Row 564: the file keeps everything, written byte for byte as the three
@@ -1966,6 +1982,8 @@ pub(crate) mod tests {
         "partial_selection_marquee_corner.json",
         "partial_selection_press.json",
         "one_drag_one_step.json",
+        // Row 587: the curves S, T and A stand for, where they are drawn.
+        "click_on_a_bend.json",
         "partial_selection_marquee_in_scaled_group.json",
         "partial_selection_drag_corner_anchor.json",
         // The control-point probe hits a corner WHERE IT IS DRAWN, through its

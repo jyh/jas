@@ -1096,6 +1096,13 @@ fn unpack_transform(v: &Value) -> Result<Option<Transform>, String> {
     }))
 }
 
+/// A path, opened as a file's is: work saved before 2026-12-18 may hold a curve
+/// that carries on from the last, or an arc.
+fn unpack_path(v: &Value) -> Result<Vec<PathCommand>, String> {
+    let saved = as_array(v)?.iter().map(unpack_path_command).collect::<Result<Vec<_>, String>>()?;
+    Ok(crate::geometry::path_ops::plain_segments(&saved))
+}
+
 fn unpack_path_command(v: &Value) -> Result<PathCommand, String> {
     let arr = as_array(v)?;
     let tag = as_i64(at(arr, 0)?)?;
@@ -1269,8 +1276,7 @@ fn unpack_element(v: &Value) -> Result<Element, String> {
             })
         }
         TAG_PATH => {
-            let cmds: Vec<PathCommand> = as_array(at(arr, 7)?)?.iter()
-                .map(unpack_path_command).collect::<Result<Vec<_>, String>>()?;
+            let cmds = unpack_path(at(arr, 7)?)?;
             Element::Path(PathElem {
                 d: cmds,
                 fill: unpack_fill(at(arr, 8)?)?, stroke: unpack_stroke(at(arr, 9)?)?,
@@ -1313,8 +1319,7 @@ fn unpack_element(v: &Value) -> Result<Element, String> {
             Element::Text(t)
         }
         TAG_TEXT_PATH => {
-            let cmds: Vec<PathCommand> = as_array(at(arr, 7)?)?.iter()
-                .map(unpack_path_command).collect::<Result<Vec<_>, String>>()?;
+            let cmds = unpack_path(at(arr, 7)?)?;
             let mut tp = TextPathElem::from_string(
                 cmds,
                 as_str(at(arr, 8)?)?,

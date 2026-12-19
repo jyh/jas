@@ -34,6 +34,7 @@ from geometry.element import (
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.normalize import dedupe_element_ids
+from geometry.path_ops import plain_segments
 from geometry.test_json import gradient_json, parse_gradient
 
 # -- Constants ---------------------------------------------------------------
@@ -653,6 +654,12 @@ def _unpack_transform(v) -> Transform | None:
     return Transform(a=v[0], b=v[1], c=v[2], d=v[3], e=v[4], f=v[5])
 
 
+def _unpack_path(arr: list):
+    """A path, opened as a file's is: work saved before 2026-12-18 may hold a
+    curve that carries on from the last, or an arc."""
+    return plain_segments(_unpack_path_command(c) for c in arr)
+
+
 def _unpack_path_command(arr: list):
     tag = arr[0]
     if tag == _CMD_MOVE_TO:
@@ -809,7 +816,7 @@ def _unpack_element_body(arr: list) -> Element:
                        fill=_unpack_fill(arr[8]),
                        stroke=_unpack_stroke(arr[9]), **common)
     elif tag == _TAG_PATH:
-        cmds = tuple(_unpack_path_command(c) for c in arr[7])
+        cmds = _unpack_path(arr[7])
         wp = _unpack_width_points(arr[10]) if len(arr) > 10 else ()
         fr = _slot(arr, 11)
         return Path(d=cmds,
@@ -841,7 +848,7 @@ def _unpack_element_body(arr: list) -> Element:
                     stroke=_unpack_stroke(arr[18]),
                     **tspans_kw, **common)
     elif tag == _TAG_TEXT_PATH:
-        cmds = tuple(_unpack_path_command(c) for c in arr[7])
+        cmds = _unpack_path(arr[7])
         tspans_raw = arr[17] if len(arr) > 17 else None
         tspans_kw = {}
         if isinstance(tspans_raw, list) and tspans_raw:

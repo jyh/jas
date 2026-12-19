@@ -34,8 +34,9 @@
     <polygon points="10,80-40,80-40-92"/>
     <!-- a path with no spaces it can do without -->
     <path d="M.5.5 10-5l.5.5-1e1-.5zM10 100H40V112z"/>
-    <!-- an arc whose flags run into the next number -->
-    <path d="M10 120a15 6 0 0130 0 15 6 0 1130 0"/>
+    <!-- an arc whose flags run into the next number (its sizes are ones whose
+         curves print whole in a saved file's four decimals) -->
+    <path d="M10 120a15.1 6.04 0 0130.2 0 15.1 6.04 0 1130.2 0"/>
     <!-- a command said once for several segments -->
     <path d="M10 140 40 140 40 152C40 150 30 150 25 152 20 154 15 154 10 152Q12 148 14 150 16 152 18 150"/>
     <path d="m10 160 30 0 0 12c0 -2 -10 -2 -15 0 -5 2 -10 2 -15 0z"/>

@@ -294,6 +294,13 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
     assertSvgParse("foreign_corners_plain")
     assertSvgParse("foreign_corners")
 }
+/// Row 587: a curve that carries on from the last, and an arc, are opened as the
+/// curves they are. The pair is in no round trip: a file is written to four
+/// decimals, and the curves of an arc have more. Mirrors the Rust arm.
+@Test func svgParseForeignCurves() {
+    assertSvgParse("foreign_curves_plain")
+    assertSvgParse("foreign_curves")
+}
 /// Row 564: the file keeps everything, written byte for byte as the three
 /// programs write it and read back to the same document. Mirrors the Rust arm.
 @Test func aSavedFileKeepsWhatSvgHasNoShapeFor() {
@@ -648,6 +655,9 @@ private func readFixtureData(_ path: String) -> Data {
         "live_compound_id",
         // Row 512: files written before and after the compound schema mark.
         "compound_old_files",
+        // Row 587: work saved with S, T and A commands in it, in a path and in
+        // a text on a path, opens with the curves they stand for.
+        "foreign_curves",
         // Symbols P1: decode the Python-generated symbols_basic.bin (master
         // store + instance) to the exact expected JSON (SYMBOLS.md §5).
         "symbols_basic",
@@ -4834,6 +4844,8 @@ private let gestureFixtures = [
     "partial_selection_marquee_corner.json",
     "partial_selection_press.json",
     "one_drag_one_step.json",
+    // Row 587: the curves S, T and A stand for, where they are drawn.
+    "click_on_a_bend.json",
     "partial_selection_marquee_in_scaled_group.json",
     "partial_selection_drag_corner_anchor.json",
     // A corner hit WHERE IT IS DRAWN, through a scaled group (2026-10-16);

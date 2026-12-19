@@ -961,7 +961,7 @@
       "id": "flatten-no-arcs",
       "title": "flatten.json has no arc command, so the A-degrades-to-a-line branch of the flattener is ungated",
       "evidence": "Re-counted mechanically over the parsed fixture on this commit: 18 vectors, with 8 of them carrying a C and 4 a Q (8 C commands and 4 Q commands in total), and ZERO A commands. The census row this replaces said 3 vectors and no curve command at all -- true when it was written, and closed since by the cubic/quadratic vectors; the arc leg is what survives of it.",
-      "blocks": "Both flatteners send SmoothCurveTo / SmoothQuadTo / ArcTo to their endpoint as a straight line, in a catch-all arm no vector enters. The same arm also carries the current-point write for those commands, which is the defect class cubic_then_quad_current_point_chain was added to catch for cubics.",
+      "blocks": "Both flatteners send SmoothCurveTo / SmoothQuadTo / ArcTo to their endpoint as a straight line, in a catch-all arm no vector enters. No opened document enters it either since 2026-12-18 (row 587): the readers write those commands out as curves (path_ops plain_segments), so only a path the program itself built with one would. The same arm also carries the current-point write for those commands, which is the defect class cubic_then_quad_current_point_chain was added to catch for cubics.",
       "unblock": "Fixture-only: add an arc vector, and one where an arc is followed by a command that reads the current point.",
       "census": "5.2"
     },

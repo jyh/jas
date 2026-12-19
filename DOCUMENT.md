@@ -475,6 +475,23 @@ SVG path commands. Each command corresponds to an SVG path data letter:
 | `ArcTo` | A | `rx, ry, x_rotation, large_arc, sweep, x, y` | Elliptical arc |
 | `ClosePath` | Z | (none) | Close the current subpath (line back to last MoveTo) |
 
+### What a file opens as
+
+A document opened from a file holds no `S`, `T` or `A`. The reader writes each
+out as what it draws: an `S` as a `C`, a `T` as a `Q`, both with the first
+handle said, and an `A` as one `C` for each quarter turn or part of one
+(`plain_segments` in `path_ops`, the same in every port). So a curve from
+another program is drawn, selected, dashed, cut and printed as any other, and a
+saved file says `C` and `Q` where that program said `S`, `T` and `A`. Work saved
+inside the app opens the same way.
+
+- A curve carries on only from its own kind: an `S` from a `C` or `S`, a `T`
+  from a `Q` or `T`. After anything else it starts straight, from where the path
+  stands.
+- An arc whose sizes are too small to reach its end is grown until it does. An
+  arc with no size, one that ends where it starts, and one of a circle so large
+  that nobody could see it bend are lines.
+
 ### Cubic Bezier (CurveTo)
 
 A cubic Bezier curve from the current point to `(x, y)` with control points

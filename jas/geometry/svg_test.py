@@ -423,12 +423,11 @@ class SvgImportTest(absltest.TestCase):
         doc2 = self._roundtrip(Document(layers=(layer,)))
         elem = doc2.layers[0].children[0]
         self.assertIsInstance(elem, Path)
-        self.assertEqual(len(elem.d), 6)
-        self.assertIsInstance(elem.d[1], CurveTo)
-        self.assertIsInstance(elem.d[4], SmoothQuadTo)
-        self.assertIsInstance(elem.d[5], ArcTo)
-        self.assertTrue(elem.d[5].large_arc)
-        self.assertFalse(elem.d[5].sweep)
+        # The curves that carry on, and the arc, come back as plain curves.
+        kinds = [type(c) for c in elem.d]
+        self.assertEqual(kinds[:5], [MoveTo, CurveTo, CurveTo, QuadTo, QuadTo])
+        self.assertEqual(set(kinds[5:]), {CurveTo})
+        self.assertEqual((elem.d[-1].x, elem.d[-1].y), (72, 72))
 
     def test_roundtrip_text(self):
         layer = Layer(children=(
@@ -758,11 +757,11 @@ class SvgImportTest(absltest.TestCase):
         ))
         doc2 = self._roundtrip(Document(layers=(layer,)))
         elem = doc2.layers[0].children[0]
-        self.assertIsInstance(elem.d[1], ArcTo)
-        self.assertTrue(elem.d[1].large_arc)
-        self.assertTrue(elem.d[1].sweep)
-        self.assertAlmostEqual(elem.d[1].rx, 36, places=1)
-        self.assertAlmostEqual(elem.d[1].x, 72, places=1)
+        # A half circle over the line between its ends, in two curves.
+        self.assertEqual([type(c) for c in elem.d], [MoveTo, CurveTo, CurveTo])
+        self.assertAlmostEqual(elem.d[1].x, 36, places=3)
+        self.assertAlmostEqual(elem.d[1].y, -36, places=3)
+        self.assertAlmostEqual(elem.d[2].x, 72, places=3)
 
     def test_roundtrip_arc_small_nosweep(self):
         """Arc with large_arc=False, sweep=False."""
@@ -774,11 +773,11 @@ class SvgImportTest(absltest.TestCase):
         ))
         doc2 = self._roundtrip(Document(layers=(layer,)))
         elem = doc2.layers[0].children[0]
-        self.assertIsInstance(elem.d[1], ArcTo)
-        self.assertFalse(elem.d[1].large_arc)
-        self.assertFalse(elem.d[1].sweep)
-        self.assertAlmostEqual(elem.d[1].ry, 18, places=1)
-        self.assertAlmostEqual(elem.d[1].x_rotation, 30, places=1)
+        # Its ends are too far apart for its size, so it is half a turn, under
+        # the line between them.
+        self.assertEqual([type(c) for c in elem.d], [MoveTo, CurveTo, CurveTo])
+        self.assertGreater(elem.d[1].y, 18)
+        self.assertEqual((elem.d[2].x, elem.d[2].y), (72, 36))
 
     def test_import_named_color(self):
         """Named SVG colors like 'red', 'steelblue'."""

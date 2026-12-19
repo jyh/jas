@@ -749,10 +749,9 @@ fn emit_path_geom(out: &mut String, commands: &[PathCommand]) {
                 prev_quad_cp = Some(q_ctrl);
             }
             PathCommand::ArcTo { x, y, .. } => {
-                // Phase 1B deferral: emit a straight line to the
-                // endpoint as a degenerate fallback. Real arc
-                // flattening lives with the arc-extrema gap backlog
-                // item.
+                // A straight line to the end. No opened document holds
+                // an arc: the readers write each out as curves
+                // (`path_ops::plain_segments`).
                 push_num(out, *x);
                 push_num(out, *y);
                 out.push_str("l\n");
@@ -1416,42 +1415,13 @@ mod tests {
         assert!((cp2.1 - expected_cp2.1).abs() < 1e-9);
     }
 
-    /// PINS A DEFERRAL, and records the divergence sitting next to it.
-    ///
-    /// An SVG arc exports as a straight `l` to the endpoint — the Phase 1B
-    /// arc-as-line fallback. **JasSwift's PDF export does the same** (`Pdf.swift`,
-    /// same deferral, same comment), so the two ports AGREE here and this test
-    /// is a pin, not a bug report.
-    ///
-    /// What it is really here to record is where they stop agreeing. On SCREEN:
-    ///
-    /// ```text
-    ///                       arc on canvas          arc in exported PDF
-    ///   jas_dioxus          straight line          straight line
-    ///   JasSwift            a real arc             straight line
-    /// ```
-    ///
-    /// Rust flattens arcs everywhere — `canvas/render.rs:723`,
-    /// `painter/canvas2d.rs:130`, and here — and has no arc→bezier conversion
-    /// anywhere in the crate. JasSwift's canvas has one:
-    /// `CanvasSubwindow.swift::arcToBeziers`, W3C SVG F.6, on the real drawing
-    /// path. So the same document draws a chord in one port and a curve in the
-    /// other, and JasSwift additionally shows a curve it will not export.
-    ///
-    /// Nothing catches either half. `test_fixtures/svg/path_all_commands.svg`
-    /// HAS an arc and is consumed only by the SVG-parse and binary round-trip
-    /// checks, both structural. And `RecordingPainter` stores path commands
-    /// verbatim, so both ports emit an IDENTICAL display list and diverge only
-    /// when each painter consumes it — below the level the house defined
-    /// painter equivalence at.
-    ///
-    /// Arcs are reachable by the commonest route there is: `svg.rs:1828`/`:1842`
-    /// emit `ArcTo` for `A` and `a`, so every rounded shape from any mainstream
-    /// tool arrives as one.
-    ///
-    /// This asserts today's behaviour rather than the correct one, because
-    /// making Rust draw real arcs moves goldens across the shipping port and is
-    /// a ruling. When that lands, this test is what reds.
+    /// PINS WHAT NO OPENED DOCUMENT REACHES. The exporter writes an arc as the
+    /// straight line to its end, as JasSwift's does (`PDF.swift`). Until
+    /// 2026-12-18 every rounded shape from another program came this way; since
+    /// then a file's arcs, and those of work saved in the app, are opened as
+    /// curves (`path_ops::plain_segments`), which the exporter writes as curves.
+    /// An arc that still comes here was put in the document by the program, and
+    /// whoever writes one first turns it into curves and replaces this test.
     #[test]
     fn an_arc_exports_as_a_straight_line_and_the_ports_only_agree_here() {
         let mut out = String::new();
@@ -1463,14 +1433,12 @@ mod tests {
             },
         ]);
 
-        // A line operator to the endpoint, and NOT a curve operator: an arc
-        // that emitted `c` would mean the deferral had been paid.
+        // A line operator to the endpoint, and NOT a curve operator.
         assert!(out.contains(" l\n") || out.ends_with("l\n"),
                 "expected a straight-line operator for the arc, got: {out:?}");
         assert!(!out.contains("c\n"),
-                "a curve operator means arcs are no longer flattened -- the \
-                 deferral has been paid and this pin should be replaced by a \
-                 real arc assertion: {out:?}");
+                "a curve operator means the exporter draws arcs now, so this \
+                 pin should be replaced by a real arc assertion: {out:?}");
 
         // The endpoint is the only part of the arc that survives. Every other
         // parameter -- both radii, rotation, large-arc and sweep -- is dropped,

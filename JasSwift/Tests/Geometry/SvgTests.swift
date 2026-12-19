@@ -775,7 +775,7 @@ private func pt(_ px: Double) -> Double { px * 72.0 / 96.0 }
     }
 }
 
-// MARK: - Arc round-trip tests
+// MARK: - An arc of the model comes back as the curves it is
 
 @Test func svgRoundtripArcLargeSweep() {
     let layer = Layer(children: [
@@ -786,12 +786,13 @@ private func pt(_ px: Double) -> Double { px * 72.0 / 96.0 }
     let svg = documentToSvg(doc)
     let doc2 = svgToDocument(svg)
     if case .path(let v) = doc2.layers[0].children[0] {
-        if case .arcTo(let rx, _, _, let la, let sw, let x, _) = v.d[1] {
-            #expect(abs(rx - 36) < 0.1)
-            #expect(la == true)
-            #expect(sw == true)
-            #expect(abs(x - 72) < 0.1)
-        } else { Issue.record("Expected arcTo") }
+        // A half circle over the line between its ends, in two curves.
+        guard v.d.count == 3 else { Issue.record("\(v.d)"); return }
+        if case .curveTo(_, _, _, _, let x, let y) = v.d[1] {
+            #expect(abs(x - 36) < 0.001)
+            #expect(abs(y + 36) < 0.001)
+        } else { Issue.record("Expected curveTo") }
+        #expect(abs(v.d[2].endpoint!.0 - 72) < 0.001)
     } else { Issue.record("Expected path") }
 }
 
@@ -804,12 +805,11 @@ private func pt(_ px: Double) -> Double { px * 72.0 / 96.0 }
     let svg = documentToSvg(doc)
     let doc2 = svgToDocument(svg)
     if case .path(let v) = doc2.layers[0].children[0] {
-        if case .arcTo(_, let ry, let rot, let la, let sw, _, _) = v.d[1] {
-            #expect(abs(ry - 18) < 0.1)
-            #expect(abs(rot - 30) < 0.1)
-            #expect(la == false)
-            #expect(sw == false)
-        } else { Issue.record("Expected arcTo") }
+        // Its ends are too far apart for its size, so it is half a turn, under
+        // the line between them.
+        guard v.d.count == 3 else { Issue.record("\(v.d)"); return }
+        if case .curveTo(_, _, _, _, _, let y) = v.d[1] { #expect(y > 18) } else { Issue.record("Expected curveTo") }
+        #expect(v.d[2].endpoint! == (72, 36))
     } else { Issue.record("Expected path") }
 }
 

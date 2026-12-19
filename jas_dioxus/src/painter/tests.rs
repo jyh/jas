@@ -130,27 +130,15 @@ fn the_proof_scene_exercises_every_contract_method() {
     );
 }
 
-/// ARCBLIND: the scene must carry an ARC, and the recorded list must keep it
-/// as an arc.
+/// The scene carries an ARC, and the recorded list keeps it as one.
 ///
-/// Found by the windows seat, 2026-08-05, while implementing `clip`: **Rust
-/// flattens every `ArcTo` to a straight line** (`painter/canvas2d.rs:130`,
-/// `line_to(x, y)`; no arc-to-bezier conversion exists anywhere in the crate)
-/// while **Swift draws a real arc** (`arcToBeziers`, W3C SVG F.6). The same
-/// document is a chord in one port and a curve in the other, and every rounded
-/// shape exported by another tool arrives as an arc.
-///
-/// **This test cannot catch that divergence, and saying so is the point.**
-/// `RecordingPainter` stores the command verbatim, so BOTH ports emit an
-/// identical display list; they differ strictly below it, when each painter
-/// consumes the command. The house ruled painter equivalence to be
-/// display-list equivalence, and that ruling is blind here by construction —
-/// DIFFBLIND one layer down, an instrument defined above the level the error
-/// lives at.
-///
-/// What this DOES pin: the lowering keeps the arc intact all the way to the
-/// painter boundary, so the flattening is located strictly in the consumer and
-/// a future consumption-level check has a scene ready to drive.
+/// The painters do not draw an arc alike (`painter/canvas2d.rs` draws the line
+/// to its end, Swift's canvas the curve, Direct2D refuses), and **this test
+/// cannot catch that**: `RecordingPainter` stores the command verbatim, so the
+/// ports emit one display list and differ below it. What keeps the difference
+/// from an artist is that no opened document holds an arc: a file's are opened
+/// as curves (`path_ops::plain_segments`, 2026-12-18). What this pins is that
+/// the lowering hands an arc to the painter as it is.
 #[test]
 fn the_proof_scene_carries_an_arc_and_the_display_list_keeps_it() {
     let mut rec = RecordingPainter::new();
@@ -163,8 +151,7 @@ fn the_proof_scene_carries_an_arc_and_the_display_list_keeps_it() {
         json.contains("\"op\": \"A\"") && json.contains("\"large\"")
             && json.contains("\"sweep\""),
         "the proof scene must exercise an ArcTo, or a golden pinned from it \
-         certifies a vocabulary the artist's files actually use and this \
-         corpus never sees"
+         leaves one command of the vocabulary unrecorded"
     );
 }
 

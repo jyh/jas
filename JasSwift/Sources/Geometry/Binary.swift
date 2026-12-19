@@ -1336,6 +1336,12 @@ private func unpackTransform(_ v: MsgValue) throws -> Transform? {
                      d: try asF64(at(arr, 3)), e: try asF64(at(arr, 4)), f: try asF64(at(arr, 5)))
 }
 
+/// A path, opened as a file's is: work saved before 2026-12-18 may hold a curve
+/// that carries on from the last, or an arc.
+private func unpackPath(_ v: MsgValue) throws -> [PathCommand] {
+    plainSegments(try asArray(v).map { try unpackPathCommand($0) })
+}
+
 private func unpackPathCommand(_ v: MsgValue) throws -> PathCommand {
     let arr = try asArray(v)
     let tag = try asInt(at(arr, 0))
@@ -1556,7 +1562,7 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
                                 blendMode: mode, mask: mask,
                                 name: name, id: id)), arr, tag)
     case tagPath:
-        let cmds = try asArray(at(arr, 7)).map { try unpackPathCommand($0) }
+        let cmds = try unpackPath(at(arr, 7))
         let wp = arr.count > 10 ? try unpackWidthPoints(arr[10]) : []
         // Trailing slot 11; absent in pre-fillRule blobs.
         let rule = unpackFillRule(arr.count > 11 ? arr[11] : nil)
@@ -1603,7 +1609,7 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
                           blendMode: mode, mask: mask,
                           name: name, id: id))
     case tagTextPath:
-        let cmds = try asArray(at(arr, 7)).map { try unpackPathCommand($0) }
+        let cmds = try unpackPath(at(arr, 7))
         if arr.count > 17, case .array(let ts) = arr[17], !ts.isEmpty {
             return .textPath(TextPath(d: cmds, tspans: try ts.map { try unpackTspan($0) },
                                       startOffset: try asF64(at(arr, 9)),

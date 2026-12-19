@@ -3678,7 +3678,7 @@ pub fn painted_box(elem: &Element, above: f64) -> Option<Bounds> {
         }
         Element::TextPath(_) | Element::Live(_) => return None,
         // The path's own bounds take a smooth or an arc segment for less than
-        // each app draws of it.
+        // each app draws of it. No opened document holds one.
         Element::Path(e) if e.stroke_brush.is_some() || e.d.iter().any(|c| matches!(c,
             PathCommand::ArcTo { .. } | PathCommand::SmoothCurveTo { .. } | PathCommand::SmoothQuadTo { .. })) => return None,
         _ => {
