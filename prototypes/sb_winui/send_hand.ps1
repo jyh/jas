@@ -581,6 +581,12 @@ if ($panelSteps.Count -gt 0) {
     # whose AutomationId is the VALUE (the shell sets it), select it, and close
     # the list if it is still open. The items appear on the open, so they are
     # re-read for PanelWaitMs. Returns null, or the refusal.
+    # EVERY SEARCH OF THIS DRIVER, in one place, so that each counts ELEMENTS and
+    # never sightings (row 585): while a pane is replaced, UI Automation lists one
+    # element twice for some 20 ms, and a panel chosen then read as two panels.
+    function Find-SbAll($Under, $Condition) {
+        Select-SbDistinctElement @($Under.FindAll($tree::Descendants, $Condition))
+    }
     function Invoke-SbChoose($List, [string]$Value, [string]$Widget, [string]$Tag, [string]$By = 'id') {
         $ec = $List.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
         $ec.Expand()
@@ -597,7 +603,7 @@ if ($panelSteps.Count -gt 0) {
         }
         $isw = [System.Diagnostics.Stopwatch]::StartNew()
         do {
-            $items = $List.FindAll($tree::Descendants, $byValue)
+            $items = @(Find-SbAll $List $byValue)
             if ($items.Count -eq 0) { Start-Sleep -Milliseconds 100 }
         } while ($items.Count -eq 0 -and $isw.ElapsedMilliseconds -lt $PanelWaitMs)
         $itemPats = if ($items.Count -eq 1) { @($items[0].GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) } else { @() }
@@ -618,7 +624,7 @@ if ($panelSteps.Count -gt 0) {
             # measured reaching the shell as a commit with the typed value.
             try { $ec.Collapse() } catch { }
             Start-Sleep -Milliseconds $SettleMs
-            $boxes = @($List.FindAll($tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, 'EditableText'))))
+            $boxes = @(Find-SbAll $List (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, 'EditableText')))
             if ($boxes.Count -ne 1) { return "value '$Value' names no item, and the combo has $($boxes.Count) EditableText boxes, not one, so this driver will not guess where to type" }
             # Focus the BOX itself: after the hand has opened and closed the
             # list looking for an item, SetFocus on the combo did not reach it
@@ -668,7 +674,7 @@ if ($panelSteps.Count -gt 0) {
         }
     }
     function Find-SbById($Under, [string]$Id) {
-        $Under.FindAll($tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $Id)))
+        Find-SbAll $Under (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $Id))
     }
     if ($null -eq $window) { Stop-SbPanelHand "no top-level UI Automation element for pid $ProcessId" }
 
@@ -685,7 +691,7 @@ if ($panelSteps.Count -gt 0) {
         # ROW 284: in the DOCK there is no PanePicker; the panel opens by its tab
         # (DockWire's `<group>_tab_<panel>`), chosen as a person chooses it.
         if ($shown.Count -eq 0 -and $pickers.Count -eq 0) {
-            $tabEls = @($window.FindAll($tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.AutomationId -cmatch '_tab_' })
+            $tabEls = @(Find-SbAll $window ([System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.AutomationId -cmatch '_tab_' })
             $tp = Select-SbDockTab -TabIds @($tabEls | ForEach-Object { $_.Current.AutomationId }) -Panel $want
             if ($null -eq $tp.Refusal) {
                 $tabEl = @($tabEls | Where-Object { $_.Current.AutomationId -ceq "$($tp.Group)_tab_$want" })[0]
@@ -714,7 +720,7 @@ if ($panelSteps.Count -gt 0) {
                 if ($shown.Count -eq 0) { Start-Sleep -Milliseconds 100 }
             } while ($shown.Count -eq 0 -and $osw.ElapsedMilliseconds -lt $PanelWaitMs)
             $log.Add("$openTag panel-appeared=$($shown.Count -eq 1) waited-ms=$($osw.ElapsedMilliseconds)")
-            if ($shown.Count -ne 1) { Stop-SbPanelHand "$openTag -- panel '$want' was chosen in PanePicker and $($shown.Count) such panels were shown after $($PanelWaitMs) ms" }
+            if ($shown.Count -ne 1) { Stop-SbPanelHand "$openTag -- panel '$want' was chosen in PanePicker and $($shown.Count) such panels were shown after $($osw.ElapsedMilliseconds) ms" }
             $lastActUtc = [DateTime]::UtcNow
         }
     }
@@ -770,7 +776,7 @@ if ($panelSteps.Count -gt 0) {
         # Select-SbMenuItemByAction), and nothing after it is sent.
         if ($ps.panel_menu) {
             $tag = "step $n panel_menu:$($ps.panel_menu)/$($ps.action)"
-            $allEls = $window.FindAll($tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $allEls = @(Find-SbAll $window ([System.Windows.Automation.Condition]::TrueCondition))
             $tabEls = @($allEls | Where-Object { $_.Current.AutomationId -cmatch '_tab_' })
             $tp = Select-SbDockTab -TabIds @($tabEls | ForEach-Object { $_.Current.AutomationId }) -Panel "$($ps.panel_menu)"
             if ($null -ne $tp.Refusal) { Stop-SbPanelHand "$tag -- $($tp.Refusal)" }
@@ -795,7 +801,7 @@ if ($panelSteps.Count -gt 0) {
                 (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)))
             $isw = [System.Diagnostics.Stopwatch]::StartNew()
             do {
-                $items = @($AE::RootElement.FindAll($tree::Descendants, $itemCond) | Where-Object { $_.Current.ClassName -cne 'Microsoft.UI.Xaml.Controls.MenuBarItem' })
+                $items = @(Find-SbAll $AE::RootElement $itemCond | Where-Object { $_.Current.ClassName -cne 'Microsoft.UI.Xaml.Controls.MenuBarItem' })
                 if ($items.Count -eq 0) { Start-Sleep -Milliseconds 100 }
             } while ($items.Count -eq 0 -and $isw.ElapsedMilliseconds -lt $PanelWaitMs)
             $ip = Select-SbMenuItemByAction -ItemIds @($items | ForEach-Object { $_.Current.AutomationId }) -Action "$($ps.action)" -Panel "$($ps.panel_menu)"
@@ -822,7 +828,7 @@ if ($panelSteps.Count -gt 0) {
             $quiet = [int]([DateTime]::UtcNow - $lastActUtc).TotalMilliseconds
             if ($quiet -lt 500) { Start-Sleep -Milliseconds (500 - $quiet) }
             $byClass = New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, 'Microsoft.UI.Xaml.Controls.MenuBarItem')
-            $tops = $window.FindAll($tree::Descendants, $byClass)
+            $tops = @(Find-SbAll $window $byClass)
             $hits = $null; $openTop = $null; $looked = @()
             foreach ($top in $tops) {
                 $tec = $top.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
@@ -929,17 +935,15 @@ if ($panelSteps.Count -gt 0) {
         # wait is written down, and a control still disabled then is refused.
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         do {
-            $panelHits = $window.FindAll($tree::Descendants,
-                (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, "$($ps.panel)")))
+            $panelHits = @(Find-SbById $window "$($ps.panel)")
             $widgetHits = $null; $el = $null; $enabled = $false; $ctype = ''; $pats = @()
             if ($panelHits.Count -eq 1) {
-                $widgetHits = $panelHits[0].FindAll($tree::Descendants,
-                    (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, "$($ps.widget)")))
+                $widgetHits = @(Find-SbById $panelHits[0] "$($ps.widget)")
                 if ($null -ne $planRow -and $widgetHits.Count -ge 1) {
                     $rowWhy = $null
                     # Row 309b: a row surface's plan path is its HelpText (`surface [p,k]`);
                     # its Name is the plan summary a screen reader speaks, or empty.
-                    $named = @($panelHits[0].FindAll($tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                    $named = @(Find-SbAll $panelHits[0] ([System.Windows.Automation.Condition]::TrueCondition) |
                         Where-Object { $_.Current.HelpText -cmatch '^surface \[' })
                     $surfs = @($named | ForEach-Object { $r = $_.Current.BoundingRectangle
                         [pscustomobject]@{ Name = $_.Current.HelpText; X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height; Offscreen = $_.Current.IsOffscreen } })
@@ -958,8 +962,7 @@ if ($panelSteps.Count -gt 0) {
                             # catches a stale plan, never a twin (two rows of one label).
                             $tsurf = @($surfs | Where-Object { $_.Name -ceq $planRow.Surface })[0]
                             if ($null -ne $planRow.Label) {
-                                $texts = @($panelHits[0].FindAll($tree::Descendants,
-                                        (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))) |
+                                $texts = @(Find-SbAll $panelHits[0] (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)) |
                                     Where-Object { $r = $_.Current.BoundingRectangle
                                         Test-SbRectInside ([pscustomobject]@{ X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height }) $tsurf } |
                                     ForEach-Object { $_.Current.Name })

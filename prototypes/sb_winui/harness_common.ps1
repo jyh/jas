@@ -4453,6 +4453,20 @@ function Select-SbPanelAction {
     & $no "widget '$Widget' ($ControlType) has no Invoke, Toggle or SelectionItem pattern for a click: it has $has"
 }
 
+# THE ELEMENTS a UI Automation search found, each once, in the order found (row
+# 585). While a pane is being replaced, a search lists the same element twice, by
+# the same runtime id (measured on the Windows box 2026-12-18: one Stroke panel
+# read as two for 9 to 71 ms in half the runs). An element that has gone by the
+# time it is asked is not there. Two elements of one AutomationId are still two.
+function Select-SbDistinctElement($Elements) {
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($e in $Elements) {
+        $id = $null
+        try { $id = $e.GetRuntimeId() -join '.' } catch { continue }
+        if ($seen.Add($id)) { $e }
+    }
+}
+
 # Before a script's panel steps the hand OPENS their panel as a person does
 # (jas section 383): nothing when the panel (AutomationId = its content id)
 # is already shown, else a Choose in the pane's selector, `PanePicker`, whose
