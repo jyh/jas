@@ -3404,6 +3404,26 @@ Test-Case 'po: a selector a person cannot open and choose from is refused' {
 Test-Case 'po: a panel shown twice is refused, never guessed between' {
     Show-SbPanelOpen (Select-SbPanelOpen -Panel 'align_panel_content' -PanelCount 2 -PickerCount 1 -PickerPatterns $uiaComboBox)
 } "REFUSED: panel 'align_panel_content' is found 2 times: this driver will not guess which one a person meant"
+# ROW 585: one element listed twice is one element, and two are two.
+function New-SbFakeElement([string]$Name, [int[]]$Id) {
+    $e = [pscustomobject]@{ Name = $Name; Id = $Id }
+    $e | Add-Member -MemberType ScriptMethod -Name GetRuntimeId -Value { if ($null -eq $this.Id) { throw 'the element is gone' }; $this.Id }
+    $e
+}
+Test-Case 'row 585: one element a search lists twice is counted once, and two of one name are two' {
+    $one = New-SbFakeElement 'stroke' @(42, 7, 4, 227); $again = New-SbFakeElement 'stroke' @(42, 7, 4, 227)
+    $other = New-SbFakeElement 'stroke' @(42, 7, 4, 228); $gone = New-SbFakeElement 'gone' $null
+    $n = { param($list) $r = @(Select-SbDistinctElement $list); "$($r.Count)[$(@($r | ForEach-Object { $_.GetRuntimeId() -join '.' }) -join ' ')]" }
+    "twice=$(& $n @($one, $again)) two=$(& $n @($other, $one, $again)) one=$(& $n @($one)) none=$(& $n @()) gone=$(& $n @($gone, $one))"
+} 'twice=1[42.7.4.227] two=2[42.7.4.228 42.7.4.227] one=1[42.7.4.227] none=0[] gone=1[42.7.4.227]'
+Test-Case 'row 585: every search of send_hand goes through the one that counts elements' {
+    $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'send_hand.ps1'), [ref]$null, [ref]$errs)
+    $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Member)" -eq 'FindAll' }, $true))
+    $in = @($calls | ForEach-Object { $p = $_.Parent; while ($null -ne $p -and $p -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }; if ($null -eq $p) { '(none)' } else { $p.Name } }) -join ','
+    $uses = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Find-SbAll', 'Find-SbById' }, $true)).Count
+    "parse-errors=$(@($errs).Count) FindAll-in=$in searches-at-least-15=$($uses -ge 15)"
+} 'parse-errors=0 FindAll-in=Find-SbAll searches-at-least-15=True'
 Test-Case 'po: a panel the selector does not list is refused by name' {
     Show-SbChoice (Select-SbChoiceItem -Widget 'PanePicker' -Value 'strok_panel_content' -ItemCount 0 -Patterns @())
 } "REFUSED: value 'strok_panel_content' is not an option of widget 'PanePicker': no item in its list has that AutomationId"

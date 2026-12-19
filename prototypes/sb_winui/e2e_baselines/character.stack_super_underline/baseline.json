@@ -1,7 +1,7 @@
 {
     "item":  "character.stack_super_underline",
     "surface":  "2379x1333",
-    "frame_hash":  "c85f4d5c2656b850287604c05c72a60fd56c315733d7b61502187d601638ed2e",
+    "frame_hash":  "e7ea3e181070a5b8c5b7a8dd2e7a7c4e523f7497b0c7de9df75a95f8989a92c2",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "3a08f564ae7fbef7",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",

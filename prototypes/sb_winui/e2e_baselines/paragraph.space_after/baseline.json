@@ -1,7 +1,7 @@
 {
     "item":  "paragraph.space_after",
     "surface":  "2379x1333",
-    "frame_hash":  "9feb10aaa48e6af274ed12b625b8d4db33b9c8ca39042cb60b60409dfd091e85",
+    "frame_hash":  "ed3ecfe33f6d7828032843b4482e35ccd403a1febe38014f5293cb3038f25e96",
     "plan_panel":  "paragraph_panel_content",
     "plan_sha":  "188f6ea7dc387b50",
     "tab":  "[0,0]=on:\"text_area_two_para.svg *\"",

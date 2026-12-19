@@ -1,7 +1,7 @@
 {
     "item":  "character.all_caps_styled_wrap",
     "surface":  "2379x1333",
-    "frame_hash":  "1b063958112b5c7ff48aea1415d6dbaf1f68dacd05d0dc1220cbce2823b8cdaf",
+    "frame_hash":  "3ed2b306b22933fb4f37faeaa337b74ae94f4c20346753b6d5f7d39c1b0d975a",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "5f8cef5d87e2c5c6",
     "tab":  "[0,0]=on:\"text_area_styled_wrap.svg *\"",

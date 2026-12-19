@@ -1,7 +1,7 @@
 {
     "item":  "character.leading",
     "surface":  "2379x1333",
-    "frame_hash":  "941dbac3bb03a636e5a0f180a8c6157ccb16591d6b96b002d41d808f5c023b55",
+    "frame_hash":  "f99832beb6fc210f89b205e506cfc25e9e953902da7058c5ab5a8f2b91a7c67d",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "376c5f6e4aa50f3a",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",

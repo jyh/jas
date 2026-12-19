@@ -1,7 +1,7 @@
 {
     "item":  "character.anti_aliasing",
     "surface":  "2379x1333",
-    "frame_hash":  "aea43f4fac429e41d113fa9c3831e3dd9c1e78d385ef35009eefb5d27a60a2a1",
+    "frame_hash":  "f99832beb6fc210f89b205e506cfc25e9e953902da7058c5ab5a8f2b91a7c67d",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "b4456bae90c7d9de",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",

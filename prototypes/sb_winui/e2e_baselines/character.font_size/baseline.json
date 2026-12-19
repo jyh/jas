@@ -1,7 +1,7 @@
 {
     "item":  "character.font_size",
     "surface":  "2379x1333",
-    "frame_hash":  "2b35e20511cf74321363495ba6186312614e055eed89503e12859cf79ecdedd0",
+    "frame_hash":  "86b07ebb2fa7e9ef1c160bd3b1beb703d6bc213d134a8d562c020eb62121814f",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "6cadf52016d524d7",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",
