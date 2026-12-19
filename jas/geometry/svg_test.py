@@ -1261,10 +1261,12 @@ class SvgCodecFieldsTest(absltest.TestCase):
     def test_plain_stroke_writes_none_of_the_new_attributes(self):
         svg, _ = self._round_trip(
             Path(d=(MoveTo(0, 0), LineTo(10, 10)), stroke=self._stroke()))
-        for attr in ("stroke-dasharray", "stroke-miterlimit", "jas:locked",
+        for attr in ("stroke-dasharray", "jas:locked",
                      "jas:isolated-blending", "jas:knockout-group",
                      "jas:width-points", "jas:stroke-brush"):
             self.assertNotIn(attr, svg)
+        # stroke-miterlimit is always emitted (row 589: SVG default is 4, ours is 10).
+        self.assertIn('stroke-miterlimit="10"', svg)
         self.assertNotIn("xmlns:jas", svg)
 
     def test_dash_pattern_and_miter_limit_round_trip(self):
@@ -1285,7 +1287,7 @@ class SvgCodecFieldsTest(absltest.TestCase):
                          (3.0, 1.5, 6.0))
         self.assertEqual(self._read_stroke(' stroke-dasharray="none"').dash_pattern, ())
         self.assertEqual(self._read_stroke("").dash_pattern, ())
-        self.assertEqual(self._read_stroke("").miter_limit, 10.0)
+        self.assertEqual(self._read_stroke("").miter_limit, 4.0)
 
     def test_dasharray_reader_truncates_at_six_and_refuses_a_bad_token(self):
         # The ports hold at most six and cut a longer foreign list; a token

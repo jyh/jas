@@ -1567,7 +1567,7 @@ mod tests {
     /// this arm is byte-identical.
     #[test]
     fn a_default_stroke_writes_no_style_operators() {
-        let b = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4"/></svg>"##);
+        let b = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4" stroke-miterlimit="10"/></svg>"##);
         for op in [" d\n", " J\n", " j\n", " M\n"] {
             assert!(!b.contains(op), "default stroke wrote `{}`:\n{b}", op.trim());
         }

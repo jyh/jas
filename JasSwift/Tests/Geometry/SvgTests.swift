@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JasLib
 
@@ -2045,4 +2046,39 @@ private func everyFieldTspan() -> Tspan {
     #expect(mixedDoc.layers[0].children.count == 2)
     #expect(mixedDoc.layers[1].children.count == 1)
     #expect(mixedDoc.layers[2].children.count == 2)
+}
+
+@Test func svgMiterLimitCorpus() throws {
+    let fixtureUrl = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_miter/miter_limit.json")
+    let data = try Data(contentsOf: fixtureUrl)
+    let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(root["cases"] as? [[String: Any]])
+    #expect(cases.count >= 10)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let expected = try #require(c["expected_miter_limit"] as? Double)
+        let expectedAttr = try #require(c["expected_written_attr"] as? String)
+
+        let doc = svgToDocument(svg)
+        let elem = try #require(doc.layers.first?.children.first, "\(name): missing element")
+        let stroke = try #require(elem.stroke, "\(name): missing stroke")
+        #expect(stroke.miterLimit == expected,
+                "\(name): imported miterLimit=\(stroke.miterLimit), expected \(expected)")
+
+        let out = documentToSvg(doc)
+        #expect(out.contains(expectedAttr),
+                "\(name): writer did not emit \(expectedAttr):\n\(out)")
+
+        let reopened = try #require(svgToDocument(out).layers.first?.children.first?.stroke,
+                                    "\(name): missing stroke after round-trip")
+        #expect(reopened.miterLimit == expected,
+                "\(name): round-trip miterLimit=\(reopened.miterLimit), expected \(expected)")
+    }
 }

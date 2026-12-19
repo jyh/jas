@@ -72,16 +72,17 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
         parts.append(f' stroke-linejoin="{stroke.linejoin.value}"')
     if stroke.opacity < 1.0:
         parts.append(f' stroke-opacity="{_fmt(stroke.opacity)}"')
-    # Standard SVG presentation attributes, both identity-omitted so a plain
-    # stroke stays byte-clean. Dash lengths ride the same pt -> px conversion
-    # as stroke-width; the miter limit is a ratio and is unitless. Neither was
-    # written or read here, so a dashed stroke came back SOLID. Mirrors the
-    # Rust `stroke_attrs`.
+    # Standard SVG presentation attributes. Dash lengths ride the same pt -> px
+    # conversion as stroke-width; the miter limit is a ratio and is unitless.
+    # SVG defaults an omitted stroke-miterlimit to 4 while this app defaults
+    # strokes to 10, so stroke-miterlimit is always emitted explicitly (row 589):
+    # Chrome and other viewers then keep our sharp corners (10), and a 4
+    # imported from another program round-trips as 4 rather than hitting the
+    # old-jas default (10). Mirrors the Rust `stroke_attrs`.
     if stroke.dash_pattern:
         parts.append(' stroke-dasharray="'
                      + ",".join(_fmt(_px(v)) for v in stroke.dash_pattern) + '"')
-    if stroke.miter_limit != 10.0:
-        parts.append(f' stroke-miterlimit="{_fmt(stroke.miter_limit)}"')
+    parts.append(f' stroke-miterlimit="{_fmt(stroke.miter_limit)}"')
     # Workspace-private attribute — see DASH_ALIGN.md §Persistence.
     # Identity-omitted when False; round-trips through jas-authored
     # files; ignored on import from non-jas SVG.
@@ -1070,7 +1071,7 @@ def _parse_stroke(node: ET.Element) -> Stroke | None:
             except ValueError:
                 dashes = []
                 break
-    miter_limit = _safe_float(node.get("stroke-miterlimit"), 10.0)
+    miter_limit = _safe_float(node.get("stroke-miterlimit"), _DEFAULT_MITER_LIMIT)
     dash_align_raw = (node.get("data-jas-dash-align-anchors") or "").strip()
     dash_align_anchors = dash_align_raw in ("true", "1")
     align = {"inside": StrokeAlign.INSIDE, "outside": StrokeAlign.OUTSIDE}.get(
@@ -1300,6 +1301,58 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
 
 _SVG_NS = "http://www.w3.org/2000/svg"
 _INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
+_SODIPODI_NS = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+_DEFAULT_MITER_LIMIT = 4.0
+
+
+def _is_old_jas_svg(svg: str) -> bool:
+    """Whether `svg` was written by an older version of this app, where an
+    omitted `stroke-miterlimit` meant 10 rather than SVG's 4 (row 589).
+
+    Uses ElementTree's XML parser (`start-ns` + `start` events), never raw
+    substring search, so comments and text nodes cannot trigger a false match.
+    Positive signals:
+      1. Declares or uses `urn:jas:1` (`xmlns:jas`, `jas:*`, `urn:jas:1:*`)
+         or any `data-jas-*` attribute; OR
+      2. Uses Inkscape layer markup (`xmlns:inkscape` + `<g inkscape:groupmode="layer">`)
+         with NONE of Inkscape's own generator attributes (`inkscape:version`,
+         `sodipodi:docname`).
+    """
+    import io
+    has_jas = False
+    has_ink_ns = False
+    has_ink_layer = False
+    has_ink_meta = False
+    jas_clark = f"{{{_JAS_NS}}}"
+    ink_clark = f"{{{_INKSCAPE_NS}}}"
+    sod_clark = f"{{{_SODIPODI_NS}}}"
+    try:
+        for event, item in ET.iterparse(io.StringIO(svg), events=("start-ns", "start")):
+            if event == "start-ns":
+                _, uri = item
+                if uri == _JAS_NS:
+                    has_jas = True
+                elif uri == _INKSCAPE_NS:
+                    has_ink_ns = True
+            else:
+                elem = item
+                tag = elem.tag
+                if tag.startswith(jas_clark) or tag.startswith("jas:"):
+                    has_jas = True
+                for k, v in elem.attrib.items():
+                    if (k.startswith(jas_clark) or k.startswith("jas:")
+                            or k.startswith("urn:jas:1:") or k.startswith("data-jas-")):
+                        has_jas = True
+                    if k in (f"{ink_clark}version", "inkscape:version",
+                             f"{sod_clark}docname", "sodipodi:docname"):
+                        has_ink_meta = True
+                    if (_strip_ns(tag) == "g"
+                            and k in (f"{ink_clark}groupmode", "inkscape:groupmode")
+                            and v == "layer"):
+                        has_ink_layer = True
+    except ET.ParseError:
+        return False
+    return has_jas or (has_ink_ns and has_ink_layer and not has_ink_meta)
 _XLINK_NS = "http://www.w3.org/1999/xlink"
 
 
@@ -2179,53 +2232,59 @@ def svg_to_document(svg: str) -> Document:
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(children=()),))
-    parsed_setup, parsed_prefs = _parse_jas_print_blocks(root)
-    parsed_artboards = _parse_artboards(root)
-    layers: list[Layer] = []
-    # Symbols (master store, SYMBOLS.md §5 / Fork S3): <defs> children parse
-    # into doc.symbols (NOT into layers), so masters are never painted in
-    # document order. Each <defs> child is its normal element (carrying its
-    # id); instances ride the existing <use href="#id"> path in the layers.
-    symbols: list[Element] = []
-    for child in root:
-        # Skip namedview — its children are pulled out above.
-        if _strip_ns(child.tag) == "namedview":
-            continue
-        # A <defs> block holds the master store: its element children become
-        # doc.symbols, never layers.
-        if _strip_ns(child.tag) == "defs":
-            for def_child in child:
-                master = _parse_element(def_child)
-                if master is not None:
-                    symbols.append(master)
-            continue
-        elem = _parse_element(child)
-        if elem is None:
-            continue
-        if isinstance(elem, Layer):
-            layers.append(elem)
-        elif isinstance(elem, Group):
-            # Promote top-level groups to layers (id carried over so a
-            # pinned group identity survives the structural promotion).
-            layers.append(Layer(children=elem.children, name="",
-                                opacity=elem.opacity, transform=elem.transform,
-                                blend_mode=elem.blend_mode, visibility=elem.visibility,
-                                id=elem.id))
-        else:
-            # Wrap standalone elements in a default layer
-            if not layers or layers[-1].name:
-                layers.append(Layer(children=(elem,), name=""))
+    global _DEFAULT_MITER_LIMIT
+    prev_miter = _DEFAULT_MITER_LIMIT
+    _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
+    try:
+        parsed_setup, parsed_prefs = _parse_jas_print_blocks(root)
+        parsed_artboards = _parse_artboards(root)
+        layers: list[Layer] = []
+        # Symbols (master store, SYMBOLS.md §5 / Fork S3): <defs> children parse
+        # into doc.symbols (NOT into layers), so masters are never painted in
+        # document order. Each <defs> child is its normal element (carrying its
+        # id); instances ride the existing <use href="#id"> path in the layers.
+        symbols: list[Element] = []
+        for child in root:
+            # Skip namedview — its children are pulled out above.
+            if _strip_ns(child.tag) == "namedview":
+                continue
+            # A <defs> block holds the master store: its element children become
+            # doc.symbols, never layers.
+            if _strip_ns(child.tag) == "defs":
+                for def_child in child:
+                    master = _parse_element(def_child)
+                    if master is not None:
+                        symbols.append(master)
+                continue
+            elem = _parse_element(child)
+            if elem is None:
+                continue
+            if isinstance(elem, Layer):
+                layers.append(elem)
+            elif isinstance(elem, Group):
+                # Promote top-level groups to layers (id carried over so a
+                # pinned group identity survives the structural promotion).
+                layers.append(Layer(children=elem.children, name="",
+                                    opacity=elem.opacity, transform=elem.transform,
+                                    blend_mode=elem.blend_mode, visibility=elem.visibility,
+                                    id=elem.id))
             else:
-                layers[-1] = Layer(
-                    children=layers[-1].children + (elem,),
-                    name="", opacity=layers[-1].opacity,
-                    transform=layers[-1].transform)
-    if not layers:
-        layers = [Layer(children=())]
-    return dedupe_element_ids(normalize_document(Document(
-        layers=tuple(layers),
-        symbols=tuple(symbols),
-        artboards=parsed_artboards,
-        artboard_options=_parse_artboard_options(root),
-        document_setup=parsed_setup,
-        print_preferences=parsed_prefs)))
+                # Wrap standalone elements in a default layer
+                if not layers or layers[-1].name:
+                    layers.append(Layer(children=(elem,), name=""))
+                else:
+                    layers[-1] = Layer(
+                        children=layers[-1].children + (elem,),
+                        name="", opacity=layers[-1].opacity,
+                        transform=layers[-1].transform)
+        if not layers:
+            layers = [Layer(children=())]
+        return dedupe_element_ids(normalize_document(Document(
+            layers=tuple(layers),
+            symbols=tuple(symbols),
+            artboards=parsed_artboards,
+            artboard_options=_parse_artboard_options(root),
+            document_setup=parsed_setup,
+            print_preferences=parsed_prefs)))
+    finally:
+        _DEFAULT_MITER_LIMIT = prev_miter
