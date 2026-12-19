@@ -1774,10 +1774,10 @@ fn unescape_xml(s: &str) -> String {
 // SVG element parsing
 // ---------------------------------------------------------------------------
 
-/// Whether a reader that keeps no spaces would draw `s` with fewer: it folds a
-/// run of them to one and drops those at either end.
+/// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
+/// run of them to one, drops those at either end, and has no tab.
 fn folds(s: &str) -> bool {
-    s.starts_with(' ') || s.ends_with(' ') || s.contains("  ")
+    s.starts_with(' ') || s.ends_with(' ') || s.contains("  ") || s.contains('\t')
 }
 
 /// Emit a single Tspan as an SVG `<tspan ...>content</tspan>` element.
@@ -3243,7 +3243,8 @@ fn parse_selector(sel: &str) -> Option<(Vec<CssStep>, usize)> {
                 rest = after;
             } else if let Some(after) = rest.strip_prefix('#') {
                 let (id, after) = name(after)?;
-                step.id = Some(id);
+                // No element has two ids.
+                if step.id.replace(id).is_some_and(|other| Some(other) != step.id) { return None; }
                 weight += 1_000_000;
                 rest = after;
             } else {
@@ -4931,7 +4932,7 @@ mod tests {
     fn import_empty_svg() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#;
         let doc = svg_to_document(svg);
-        assert!(!doc.layers.is_empty());
+        assert_eq!(doc.layers.iter().map(|l| l.common().name.as_deref()).collect::<Vec<_>>(), [Some("Layer")]);
     }
 
     // -----------------------------------------------------------------------

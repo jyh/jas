@@ -64,8 +64,9 @@ public func stubMeasurer(_ size: Double) -> (String) -> Double {
 /// Rust's shared plan takes them. The Type tool, which lays out with no
 /// shift, passes none. `spacing` is the uniform `.kern` advance the canvas
 /// draws every character with (tracking plus numeric kerning, in px), so a
-/// tracked line wraps and aligns at the width it is drawn at.
-public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Double = 1.0, spacing: Double = 0.0) -> [Double] {
+/// tracked line wraps and aligns at the width it is drawn at. `cased: false`
+/// takes the words as they are in the document.
+public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Double = 1.0, cased: Bool = true, spacing: Double = 0.0) -> [Double] {
     var out: [Double] = []
     for t in tspans {
         let effFamily = t.fontFamily ?? element.fontFamily
@@ -80,7 +81,7 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Doubl
         let style = effItalic ? "italic" : "normal"
         let measure = makeMeasurer(family: effFamily, weight: weight,
                                     style: style, size: effSize)
-        let display = applyTextTransform(effTT, effFV, t.content)
+        let display = cased ? applyTextTransform(effTT, effFV, t.content) : t.content
         for ch in display {
             out.append(measure(String(ch)) + spacing)
         }

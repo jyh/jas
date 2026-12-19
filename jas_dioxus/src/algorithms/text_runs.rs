@@ -156,10 +156,13 @@ pub fn element_rotation(e: &crate::geometry::element::TextElem) -> Option<f64> {
 /// and does not read (a kerning MODE word such as `auto`): the router keeps
 /// that away from the plan rather than guess.
 pub fn letter_spacing(e: &crate::geometry::element::TextElem, size: f64) -> Option<f64> {
-    let read = |v: &str| -> Option<f64> {
-        if v.is_empty() { Some(0.0) } else { crate::geometry::tspan::parse_em_as_thousandths(v) }
-    };
-    Some((read(&e.letter_spacing)? + read(&e.kerning)?) * size / 1000.0)
+    let [tracking, kerning] = spacings(e);
+    Some((tracking? + kerning?) * size / 1000.0)
+}
+
+/// The tracking and the kerning, each in thousandths of an em.
+fn spacings(e: &crate::geometry::element::TextElem) -> [Option<f64>; 2] {
+    [&e.letter_spacing, &e.kerning].map(|v| if v.is_empty() { Some(0.0) } else { crate::geometry::tspan::parse_em_as_thousandths(v) })
 }
 
 /// The face a tspan's run is measured and drawn in under a baseline shift's
@@ -344,7 +347,7 @@ pub fn layout_as_drawn(
 ) -> TextLayout {
     let (scale, dy) = baseline_shift(e).unwrap_or((1.0, 0.0));
     let base = RunFace { size: e.font_size * scale, ..element_face(e) };
-    let spacing = letter_spacing(e, base.size).unwrap_or(0.0);
+    let spacing = spacings(e).into_iter().flatten().sum::<f64>() * base.size / 1000.0;
     let measure = measurer(&base);
     let shown: Vec<String> = e.tspans.iter().map(|t| cased(e, t)).collect();
     let content = shown.concat();

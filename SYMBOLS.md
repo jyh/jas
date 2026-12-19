@@ -125,8 +125,12 @@ store is non-empty (mirroring `print_preferences`):
   (this app's masters always do). A target that takes its paint from each use, a
   `<symbol>`, or one in a `<defs>` below the root is opened at import as the
   shapes it draws, each wearing what its use wears; a definition only such uses
-  name is not a master. `x` and `y` on a `<use>` are the innermost step of its
-  transform.
+  name is not a master, and nothing in it is held by the document, so a use of
+  that is opened too. So is a use of a group at the top of the page, which
+  becomes a layer: no copy resolves a layer's own id. `x` and `y` on a `<use>` are the innermost step of its
+  transform, a percentage being one of the drawing it stands in. Copies stay live
+  32 deep; deeper ones are opened, as far as 100 deep and 100,000 elements a
+  file, and past that nothing is drawn.
 - **binary:** `doc.symbols` is added to the positional document array (after the
   existing fields), emitted as a (possibly empty) element array.
 

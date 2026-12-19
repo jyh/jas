@@ -209,7 +209,10 @@ so round-trips are byte-stable:
   `xml:space` unless a reader would fold its spaces, and no file
   before 2026-12-18 said so, so one that carries the four attributes
   jas always writes there (`font-family`, `font-size`, `fill`,
-  `stroke`) is read as if it said `"preserve"`.
+  `stroke`), and says these and its places and spacing as jas spells
+  them (a paint `none` or `rgb(0,0,0)`, a place a plain number,
+  tracking in em, leading in pt), is read as if it said `"preserve"`.
+  Any other text is another program's.
 - **An area text's box** is `style="inline-size: …px"` (its width, as
   SVG 2 has it) and `jas:box-height` (its height, in user units),
   which SVG has no word for. A file that does not say the height gets
@@ -233,12 +236,16 @@ so round-trips are byte-stable:
 
   On import those tspans are taken away and their words are those of
   the text or the tspan around them, so the same text comes back,
-  whatever font measured the wraps. A text of one line at its own `x`
-  is written as before. Without the mark (another program wrote the
-  file, or edited it and dropped the mark) placed tspans are read as
-  any program's: lines evenly under one another become one text with
-  line ends. NOT written: a justified line's stretched spaces, the
-  hyphen of a word broken by hyphenation, and list markers, which
+  whatever font measured the wraps. Under the mark the words are the
+  model's, spaces and all, whatever an editor changed in the rest of
+  the text: a line it styled keeps the style and gives up its place.
+  A text of one line at its own `x` is written as before. Without the
+  mark (another program wrote the file, or edited it and dropped the
+  mark) placed tspans are read as any program's: lines evenly under
+  one another become one text with line ends, unless they are closer
+  than a quarter of the letters' size or one is more than ten lines
+  under the last. NOT written: a justified line's stretched spaces,
+  the hyphen of a word broken by hyphenation, and list markers, which
   other programs still do not draw. The vector is
   `test_fixtures/svg/text_lines_placed.svg`, the bytes both active
   ports write.

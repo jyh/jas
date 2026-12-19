@@ -112,6 +112,7 @@ private func assertSvgRoundtrip(_ name: String) {
         "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
         "text_lines", "text_lines_placed", "text_area_height",
         "kept_looks", "kept_live", "foreign_hidden", "foreign_hidden_plain",
+        "foreign_corners", "foreign_corners_plain",
     ]
     for name in names { assertSvgRoundtrip(name) }
 }
@@ -286,6 +287,12 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 @Test func svgParseForeignText() {
     assertSvgParse("foreign_text_plain")
     assertSvgParse("foreign_text")
+}
+/// Row 570: a shape drawn by name from a place the document does not keep, and a
+/// text that only looks like this app's. Mirrors the Rust arm.
+@Test func svgParseForeignCorners() {
+    assertSvgParse("foreign_corners_plain")
+    assertSvgParse("foreign_corners")
 }
 /// Row 564: the file keeps everything, written byte for byte as the three
 /// programs write it and read back to the same document. Mirrors the Rust arm.

@@ -363,6 +363,8 @@ pub(crate) mod tests {
             // Row 564: what a file keeps beyond shape and paint, and the twin of
             // foreign_hidden.svg, as the pairs above.
             "kept_looks", "kept_live", "foreign_hidden_plain",
+            // Row 570: the twin of foreign_corners.svg, as the pairs above.
+            "foreign_corners_plain",
             // Symbols P1 (SYMBOLS.md §10): a <defs> master (m1) + an instance
             // (<use> -> i1) parses to the canonical `symbols` array + the
             // layer's reference. Rust is the canonical generator.
@@ -439,6 +441,7 @@ pub(crate) mod tests {
             "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
             "text_lines", "text_lines_placed", "text_area_height",
             "kept_looks", "kept_live", "foreign_hidden", "foreign_hidden_plain",
+            "foreign_corners", "foreign_corners_plain",
         ];
         for name in &names {
             assert_svg_roundtrip(name);
@@ -493,6 +496,15 @@ pub(crate) mod tests {
         assert_svg_parse("foreign_shapes_plain");
         assert_svg_parse("foreign_shapes");
         assert_eq!(read_fixture("expected/foreign_shapes.json"), read_fixture("expected/foreign_shapes_plain.json"));
+    }
+
+    /// Row 570: a shape drawn by name from a place the document does not keep,
+    /// and a text that only looks like this app's, against a twin as above.
+    #[test]
+    fn svg_parse_foreign_corners() {
+        assert_svg_parse("foreign_corners_plain");
+        assert_svg_parse("foreign_corners");
+        assert_eq!(read_fixture("expected/foreign_corners.json"), read_fixture("expected/foreign_corners_plain.json"));
     }
 
     /// Row 564: the file keeps everything, written byte for byte as the three

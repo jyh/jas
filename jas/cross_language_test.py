@@ -1070,6 +1070,20 @@ class CrossLanguageTest(absltest.TestCase):
         self.assertEqual("".join(t.content for t in text.tspans), "one two")
         self.assertEqual([t.content for t in text.tspans if t.font_weight == "bold"], ["w"])
 
+    def test_a_placed_line_styled_whole_leaves_the_others(self):
+        # Another program made one whole line of a text this app placed bold.
+        end = '<tspan display="none">&#10;</tspan>'
+        for bold in range(3):
+            lines = [f'<tspan x="10" y="{50 + 24 * i}"{" font-weight=" + chr(34) + "bold" + chr(34) if i == bold else ""}>{w}</tspan>'
+                     for i, w in enumerate(("one", "two", "six"))]
+            doc = svg_to_document(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="500" height="500">'
+                '<text x="10" y="50" font-family="Arial" font-size="20" fill="rgb(0,0,0)" stroke="none" jas:lines="placed">'
+                f'{end.join(lines)}</text></svg>')
+            text = doc.layers[0].children[0]
+            self.assertEqual("".join(t.content for t in text.tspans), "one\ntwo\nsix")
+            self.assertEqual([t.content for t in text.tspans if t.font_weight == "bold"], [("one", "two", "six")[bold]])
+
     def test_operation_paste_live_copies(self):
         # A live copy is pasted with its original, and no paste gives two
         # things one id (SYMBOLS.md section 7, Copy and paste).

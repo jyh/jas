@@ -1410,10 +1410,10 @@ def _take_places_away(node) -> None:
     """Take the places out of a ``<text jas:lines="placed">``: a tspan that
     says only ``x`` and ``y``, or only ``display``, is where a line is or a line
     end nobody draws (TSPAN.md "SVG serialization"), and its words are those of
-    the text or the tspan it is in. A word another program styled inside a
-    place keeps the tspan that says so. Mirrors Rust ``svg/lines.rs`` ``take_away``;
+    the text or the tspan it is in. A word, or a whole line, that another
+    program styled keeps the tspan that says so. Mirrors Rust ``svg/lines.rs`` ``take_away``;
     this writer, which no person saves with, places no lines."""
-    before, styled = None, False
+    before = None
     for child in list(node):
         if _strip_ns(child.tag) != "tspan":
             before = child
@@ -1430,12 +1430,12 @@ def _take_places_away(node) -> None:
             put(child.text or "")
             for k, inside in enumerate(list(child)):
                 node.insert(at + k, inside)
-                before, styled = inside, True
+                before = inside
             put(child.tail or "")
         else:
             _take_places_away(child)
             before = child
-    if styled:
+    if any(_strip_ns(c.tag) == "tspan" for c in node):
         # This reader reads no words beside a tspan: they get one of their own.
         loose = [(0, node.text)] + [(k + 1, c.tail) for k, c in enumerate(node)]
         node.text = None
