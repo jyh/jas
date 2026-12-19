@@ -3356,6 +3356,10 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
     for (prop, (_, value)) in winners {
         node.attrs.insert(prop, value);
     }
+    // A word of CSS is the same word in capitals.
+    for p in ["display", "visibility", "mix-blend-mode"] {
+        if let Some(v) = node.attrs.get_mut(p) { v.make_ascii_lowercase(); }
+    }
     above.push(me);
     for child in &mut node.children {
         apply_css(child, rules, above);

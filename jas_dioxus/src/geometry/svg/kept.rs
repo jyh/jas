@@ -51,9 +51,13 @@ pub(super) fn say_blend(elem: &Element, out: String, name_end: usize) -> String 
     }
 }
 
-/// Whether a `style` is one this app writes on a text.
+/// Whether a `style` is one this app writes on a text: an area text's width and
+/// its wrapping, and a blend mode, and no more.
 pub(super) fn is_our_text_style(style: &str) -> bool {
-    style.starts_with("inline-size") || style.starts_with("mix-blend-mode: ")
+    style.split(';').all(|said| {
+        let (p, v) = said.split_once(':').unwrap_or((said, ""));
+        matches!((p.trim(), v.trim()), ("", _) | ("inline-size" | "mix-blend-mode", _) | ("white-space", "pre-wrap"))
+    })
 }
 
 pub(super) fn blend_mode(node: &XmlNode) -> BlendMode {

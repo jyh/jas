@@ -30,5 +30,16 @@
       <text x="40" y="60" font-family="Arial" font-size="10" fill="rgb(0,0,0)" stroke="none">here</text>
       <text x="90" y="55" font-family="Arial" font-size="10" fill="rgb(0,0,0)" stroke="none">and there</text>
     </g>
+    <rect display="none" x="0" y="80" width="10" height="10" fill="rgb(255,0,0)" stroke="none"/>
+    <rect display="none" x="20" y="80" width="10" height="10" fill="rgb(255,0,0)" stroke="none"/>
+    <rect style="mix-blend-mode: multiply" x="40" y="80" width="10" height="10" fill="rgb(255,0,0)" stroke="none"/>
+    <rect display="none" x="60" y="80" width="10" height="10" fill="rgb(255,0,0)" stroke="none" id="unseen"/>
+    <rect display="none" x="60" y="80" width="10" height="10" fill="rgb(255,0,0)" stroke="none" transform="matrix(1.0,0.0,0.0,1.0,20,0)"/>
+    <rect display="none" x="0" y="0" width="10" height="10" fill="rgb(255,0,0)" stroke="none" transform="matrix(1.0,0.0,0.0,1.0,100,80)"/>
+    <rect x="0" y="0" width="10" height="10" fill="rgb(255,0,0)" stroke="none" transform="matrix(1.0,0.0,0.0,1.0,120,80)"/>
+    <text style="mix-blend-mode: multiply" x="140" y="80" font-family="Arial" font-size="10" fill="rgb(0,0,0)" stroke="none">hello</text>
+    <text style="mix-blend-mode: multiply" x="180" y="80" font-family="Arial" font-size="10" fill="rgb(0,0,0)" stroke="none">a b</text>
+    <rect x="160" y="50" width="10" height="10" fill="rgb(255,0,0)" stroke="none" id="meek"/>
+    <use href="#meek" transform="matrix(1.0,0.0,0.0,1.0,15,0)"/>
   </g>
 </svg>

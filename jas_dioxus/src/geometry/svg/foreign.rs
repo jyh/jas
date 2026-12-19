@@ -328,6 +328,9 @@ impl<'a> Opening<'a> {
 
     fn all_painted(&mut self, node: &XmlNode, above: u8, depth: u8) -> Option<u8> {
         let says = |p: &str| node.attrs.get(p).is_some_and(|v| !takes(v) && !v.trim().eq_ignore_ascii_case("currentcolor"));
+        // One that says itself whether it is seen is opened: a live copy of a
+        // hidden thing is drawn.
+        if node.attrs.get("visibility").is_some_and(|v| !takes(v)) { return None; }
         let said = FOUR.iter().enumerate().filter(|(_, p)| says(p)).fold(above, |said, (i, _)| said | 1 << i);
         let tag = strip_ns(&node.tag);
         match tag {

@@ -2834,6 +2834,10 @@ private func applyCss(_ node: XMLElement, _ rules: [CssRule], _ above: [CssEleme
         node.removeAttribute(forName: prop)
         node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
     }
+    // A word of CSS is the same word in capitals.
+    for p in ["display", "visibility", "mix-blend-mode"] {
+        if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
+    }
     for child in node.children ?? [] {
         if let e = child as? XMLElement { applyCss(e, rules, above + [me]) }
     }

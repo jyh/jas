@@ -442,6 +442,9 @@ private final class Opening {
 
     private func allPainted(_ node: XMLElement, _ above: Set<String>, _ depth: Int) -> Int? {
         func says(_ p: String) -> Bool { node.said(p).map { !takes($0) && trimmed($0).lowercased() != "currentcolor" } ?? false }
+        // One that says itself whether it is seen is opened: a live copy of a
+        // hidden thing is drawn.
+        if let v = node.said("visibility"), !takes(v) { return nil }
         let said = above.union(paintAndFont.filter(says))
         switch node.tag {
         case "line": return said.contains("stroke") ? 0 : nil

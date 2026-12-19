@@ -3,10 +3,16 @@
      away by a style, a class in a sheet, a group whose `visibility` one shape
      inside takes back, a use of a hidden shape, and blend modes in a style and
      in a sheet, one inside another (a group and its shape, a use and what it
-     draws, a text in two places). Its twin, foreign_hidden_plain.svg, is the
+     draws, a text in two places); the words in capitals; a shape that says
+     itself whether it is seen, whatever its use says; and a text whose style
+     only begins as this app's do. Its twin, foreign_hidden_plain.svg, is the
      same document as this app would write it. -->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 100" width="200" height="100">
   <style>.away{display:none} .on{display:inline} .darker{mix-blend-mode:multiply} .unknown{mix-blend-mode:plus-lighter}</style>
+  <defs>
+    <g id="shy"><rect width="10" height="10" fill="red" stroke="none" visibility="hidden"/></g>
+    <rect id="bold" width="10" height="10" fill="red" stroke="none" visibility="visible"/>
+  </defs>
   <g inkscape:groupmode="layer" inkscape:label="Guides" style="display:none">
     <rect width="10" height="10" fill="red"/>
   </g>
@@ -29,5 +35,15 @@
     <defs><rect id="bare" width="10" height="10" style="mix-blend-mode:darken"/></defs>
     <use xlink:href="#bare" x="20" y="50" fill="red" style="mix-blend-mode:lighten"/>
     <text font-size="10" font-family="Arial" class="darker"><tspan x="40" y="60">here</tspan><tspan x="90" y="55">and there</tspan></text>
+    <rect x="0" y="80" width="10" height="10" fill="red" style="display:NONE"/>
+    <rect x="20" y="80" width="10" height="10" fill="red" visibility="Hidden"/>
+    <rect x="40" y="80" width="10" height="10" fill="red" style="mix-blend-mode: MULTIPLY"/>
+    <rect id="unseen" x="60" y="80" width="10" height="10" fill="red" stroke="none" visibility="hidden"/>
+    <use xlink:href="#unseen" x="20"/><use xlink:href="#shy" x="100" y="80"/><use xlink:href="#bold" x="120" y="80" visibility="hidden"/>
+    <text x="140" y="80" font-family="Arial" font-size="10" fill="rgb(0,0,0)" stroke="none" style="mix-blend-mode: multiply; kerning: auto">
+      hello
+    </text>
+    <text x="180" y="80" font-family="Arial" font-size="10" fill="rgb(0,0,0)" stroke="none" style="mix-blend-mode: multiply; white-space: normal">a  b</text>
+    <rect id="meek" x="160" y="50" width="10" height="10" fill="red" stroke="none" visibility="inherit"/><use xlink:href="#meek" x="15"/>
   </g>
 </svg>
