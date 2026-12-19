@@ -52,14 +52,14 @@ def _widget(template, widget_id):
     raise AssertionError(f"{widget_id} not in the row template")
 
 
-def _visible(ctx, widget_id):
-    """`bind.visible` of `widget_id` in each expanded row, by the row's path:
+def _visible(ctx, widget_id, key="visible"):
+    """`bind.visible` of `widget_id` (or `bind.<key>`) in each expanded row, by the row's path:
     the tree's own foreach source, each row bound as its `as` name.
     (Through `evaluate`, not `bind_values`: the latter cannot render the
     tree's own list-of-objects `bind.source`; see the step-3 PR.)"""
     tree = _tree()
     rows = evaluate(tree["foreach"]["source"], ctx).value or []
-    expr = _widget(tree["do"], widget_id)["bind"]["visible"]
+    expr = _widget(tree["do"], widget_id)["bind"][key]
     name = tree["foreach"].get("as", "item")
     return {tuple(r["path"]): evaluate(expr, {**ctx, name: r}).value for r in rows}
 
@@ -96,14 +96,20 @@ def test_a_collapsed_path_hides_its_children_and_closes_its_twirl():
     assert len(names) == len(rows) - len(hidden)
 
 
-def test_the_twirl_icon_reads_the_collapsed_paths():
-    tree = _tree()
-    twirl = _widget(tree["do"], "lp_twirl")["bind"]["icon"]
-    group = [r for r in _rows() if r["type"] == "group"][0]
-    icon = lambda collapsed: evaluate(twirl, {**_ctx(collapsed=collapsed), "node": group}).value
-    assert icon([]) == "twirl_open"
-    assert icon([group["path"]]) == "twirl_closed"
-    assert icon([[9, 9]]) == "twirl_open", "another path does not close it"
+def test_the_twirl_icon_is_closed_on_a_collapsed_row_alone():
+    rows = _rows()
+    group = [r["path"] for r in rows if r["type"] == "group"][0]
+    leaf = [r["path"] for r in rows if not r["is_container"]][0]
+
+    def closed(*collapsed):
+        icons = _visible(_ctx(collapsed=list(collapsed)), "lp_twirl", "icon")
+        assert set(icons.values()) <= {"twirl_open", "twirl_closed"} and icons, icons
+        return {path for path, icon in icons.items() if icon == "twirl_closed"}
+
+    assert closed() == set()
+    assert closed(group) == {tuple(group)}
+    assert closed([9, 9]) == set(), "another path does not close it"
+    assert closed(leaf) == set(), "a row that holds nothing does not close"
 
 
 def test_the_expanded_tree_is_not_also_drawn_as_a_leaf():

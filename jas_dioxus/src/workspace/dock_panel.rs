@@ -864,7 +864,7 @@ pub(crate) struct DragState {
 /// element of the document, which only a panel whose spec names them gets. An
 /// action builds its own scope (`build_appstate_ctx`) and has them always.
 fn document_view_for(content_id: &str, ws: &Workspace, view: &serde_json::Value) -> serde_json::Value {
-    const OF_EVERY_ELEMENT: &[&str] = &["element_tree", "top_level_layers"];
+    const OF_EVERY_ELEMENT: &[&str] = &["element_tree", "top_level_layers", "element_selection"];
     thread_local! {
         static UNNAMED: RefCell<std::collections::HashMap<String, Vec<&'static str>>> = RefCell::new(std::collections::HashMap::new());
     }
@@ -2583,17 +2583,18 @@ mod scope_size_tests {
 
     fn with_shapes(n: usize) -> AppState {
         let shapes: String = (0..n).map(|i| format!(r#"<rect x="{i}" width="9" height="9" fill="red"/>"#)).collect();
-        let doc = crate::geometry::svg::open_svg_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><g>{shapes}</g></svg>"#));
+        let mut doc = crate::geometry::svg::open_svg_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><g>{shapes}</g></svg>"#));
+        doc.selection = (0..n).map(|i| crate::document::document::ElementSelection::all(vec![0, i])).collect();
         let mut st = AppState::new();
         st.tabs.clear();
         st.add_tab(crate::workspace::app_state::TabState::with_model(crate::document::model::Model::new(doc, None)));
         st
     }
 
-    /// WHAT A PANEL READS DOES NOT GROW WITH THE DRAWING, but for the panel
-    /// whose spec names the keys that hold every element. Every panel had them
-    /// until 2026-12-18, and the scope was copied for each widget and handler
-    /// (row 566).
+    /// WHAT A PANEL READS DOES NOT GROW WITH THE DRAWING, nor with what is
+    /// selected in it (each shape here is), but for the panel whose spec names
+    /// the keys that hold every element. Every panel had them until
+    /// 2026-12-18, and the scope was copied for each widget and handler (row 566).
     #[test]
     fn only_a_panel_that_names_the_elements_is_given_them() {
         let ws = Workspace::load().expect("workspace");
@@ -2603,7 +2604,7 @@ mod scope_size_tests {
         for kind in crate::workspace::workspace::PanelKind::ALL {
             let id = panel_kind_to_content_id(*kind);
             if size(&many, id) > size(&few, id) + 400 { grown.push(id); }
-            for key in ["element_tree", "top_level_layers"] {
+            for key in ["element_tree", "top_level_layers", "element_selection"] {
                 let named = ws.panel(id).is_some_and(|p| p.to_string().contains(key));
                 assert_eq!(panel_body_eval_ctx_for(&many, id).unwrap()["active_document"].get(key).is_some(), named, "{id} {key}");
             }

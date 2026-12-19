@@ -18,33 +18,110 @@ use super::expr_types::Value as EVal;
 /// `{"_value": item}`, and either one with `_index: i`. `None` when the node is
 /// not a foreach (no `foreach` object, or no `do` template). A source that does
 /// not evaluate to a list has no rows.
+///
+/// A row holds a copy of all of `ctx`, so that an event on it can run any
+/// action. In a scope made by [`for_a_plan`] it holds what its template names.
 pub fn row_scopes(node: &Value, ctx: &Value) -> Option<Vec<Value>> {
+    let (items, var) = source_items(node, ctx)?;
+    let whole = ctx.as_object().cloned().unwrap_or_default();
+    let base = if whole.contains_key(FOR_A_PLAN) { named_by(&node["do"], whole) } else {
+        #[cfg(test)]
+        WHOLE_ROWS.with(|n| n.set(n.get() + items.len()));
+        whole
+    };
+    Some(items.into_iter().enumerate().map(|(i, item)| bind_row(base.clone(), var, i, item)).collect())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many rows this thread has given a copy of the whole scope, in lists.
+    pub(crate) static WHOLE_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The scope of the first row whose item answers `is` (its index, its item),
+/// without making the others: the row that [`row_scopes`] has at that index.
+/// `None` when the node is not a foreach, `Some(None)` when no row answers.
+pub fn row_scope_where(node: &Value, ctx: &Value, is: impl Fn(usize, &Value) -> bool) -> Option<Option<Value>> {
+    let (items, var) = source_items(node, ctx)?;
+    let found = items.into_iter().enumerate().find(|(i, item)| is(*i, item));
+    Some(found.map(|(i, item)| bind_row(ctx.as_object().cloned().unwrap_or_default(), var, i, item)))
+}
+
+/// What a `foreach` node repeats over, and the name each item is bound to.
+fn source_items<'a>(node: &'a Value, ctx: &Value) -> Option<(Vec<Value>, &'a str)> {
     let spec = node.get("foreach").filter(|v| v.is_object())?;
     node.get("do").filter(|v| !v.is_null())?;
     let src = spec.get("source").and_then(|v| v.as_str()).unwrap_or("");
     let var = spec.get("as").and_then(|v| v.as_str()).unwrap_or("item");
-    let items: Vec<Value> = match eval(src, ctx) {
-        EVal::List(v) => v,
-        _ => vec![],
+    Some((match eval(src, ctx) { EVal::List(v) => v, _ => vec![] }, var))
+}
+
+/// `base` with `item`, the `i`-th, bound to `var`.
+fn bind_row(mut base: Map<String, Value>, var: &str, i: usize, item: Value) -> Value {
+    let mut data = match item {
+        Value::Object(m) => m,
+        other => {
+            let mut m = Map::new();
+            m.insert("_value".to_string(), other);
+            m
+        }
     };
-    let base = ctx.as_object().cloned().unwrap_or_default();
-    Some(items.into_iter().enumerate().map(|(i, item)| {
-        let mut data = match item {
-            Value::Object(m) => m,
-            other => {
-                let mut m = Map::new();
-                m.insert("_value".to_string(), other);
-                m
+    data.insert("_index".to_string(), json!(i));
+    base.insert(var.to_string(), Value::Object(data));
+    // Ruling 1054: the row's OWN loop variable, innermost wins, so a
+    // foreach widget's id template may resolve from it and nothing else.
+    base.insert(ROW_AS.to_string(), json!(var));
+    Value::Object(base)
+}
+
+/// The scope key that says what is read in this scope is drawn and not acted
+/// on ([`for_a_plan`]).
+const FOR_A_PLAN: &str = "_for_a_plan";
+
+/// `ctx` for what is only drawn, a panel's plan and its bound values: each row
+/// of a list holds what its template names, and not a copy of the whole scope.
+/// The scope of the Layers panel holds a row for every element of the drawing,
+/// so the plan of 400 shapes took 1 GB and 2.8 s and one of 2,000 took 20 GB,
+/// and as much again at every click (row 580). A press is sent by its path, and
+/// its actions run in the whole scope ([`row_scope_where`]).
+pub fn for_a_plan(ctx: &Value) -> Value {
+    let mut out = ctx.clone();
+    if let Some(m) = out.as_object_mut() {
+        m.insert(FOR_A_PLAN.to_string(), Value::Bool(true));
+    }
+    out
+}
+
+/// The scope's namespaces whose keys a template reaches by name. `dialog` is
+/// not one: the plan reads `dialog.radio_channel` for a colour field that does
+/// not say so.
+const NAMED_NAMESPACES: &[&str] = &["active_document", "data", "panel", "state", "theme", "workspace"];
+
+/// `scope` without the keys of [`NAMED_NAMESPACES`] that `template` does not
+/// name. A `description` is prose, which nothing evaluates. Whole for a
+/// template with `items`: the check on a menu's item reads what its ACTION
+/// names (`widget_commit::action_in_force`).
+fn named_by(template: &Value, mut scope: Map<String, Value>) -> Map<String, Value> {
+    /// The strings under `v`; false when it has `items`.
+    fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) -> bool {
+        match v {
+            Value::String(s) => out.push(s),
+            Value::Array(a) => return a.iter().all(|x| strings(x, out)),
+            Value::Object(m) => return m.iter().all(|(k, x)| k == "description" || (k != "items" && strings(x, out))),
+            _ => {}
+        }
+        true
+    }
+    let mut texts = vec![];
+    if strings(template, &mut texts) {
+        let names = super::named_scope::Names::of(texts);
+        for ns in NAMED_NAMESPACES {
+            if let Some(Value::Object(m)) = scope.get_mut(*ns) {
+                m.retain(|k, _| names.key(ns, k));
             }
-        };
-        data.insert("_index".to_string(), json!(i));
-        let mut child = base.clone();
-        child.insert(var.to_string(), Value::Object(data));
-        // Ruling 1054: the row's OWN loop variable, innermost wins, so a
-        // foreach widget's id template may resolve from it and nothing else.
-        child.insert(ROW_AS.to_string(), json!(var));
-        Value::Object(child)
-    }).collect())
+        }
+    }
+    scope
 }
 
 /// The scope key naming a row's OWN loop variable, innermost wins (ruling 1054).
@@ -205,6 +282,62 @@ mod tests {
         assert_eq!(rows[0]["t"], json!({"n": "a", "_index": 0}));
         assert_eq!(rows[1]["t"], json!({"_value": 7, "_index": 1}), "a non-object item");
         assert_eq!(rows[1]["keep"], 1, "the outer scope is kept");
+    }
+
+    /// Row 580: a row of a plan holds what its template names; any other row
+    /// holds all of the scope.
+    #[test]
+    fn a_row_of_a_plan_holds_what_its_template_names() {
+        let scope = json!({
+            "active_document": {"tree": [1, 2], "count": 2}, "panel": {"open": [7], "mode": "a"},
+            "data": {"libs": {"x": {"k": 1}}}, "state": {"tool": "pen"}, "brush": {"name": "outer"}, "flag": true,
+        });
+        let row = |template: Value| {
+            let node = json!({"foreach": {"source": "active_document.tree", "as": "n"}, "do": template});
+            let whole = row_scopes(&node, &scope).unwrap().remove(1);
+            let mut want = scope.clone();
+            want["n"] = json!({"_value": 2, "_index": 1});
+            want[ROW_AS] = json!("n");
+            assert_eq!(whole, want, "a row that is not for a plan holds all of it");
+            let mut r = row_scopes(&node, &for_a_plan(&scope)).unwrap().remove(1);
+            assert_eq!((&r["n"], &r[ROW_AS], &r["brush"], &r["flag"]), (&want["n"], &want[ROW_AS], &want["brush"], &want["flag"]));
+            for k in ["n", ROW_AS, "brush", "flag", FOR_A_PLAN] {
+                r.as_object_mut().unwrap().remove(k);
+            }
+            r
+        };
+        let none = json!({"active_document": {}, "panel": {}, "data": {}, "state": {}});
+        let with = |ns: &str, v: Value| { let mut w = none.clone(); w[ns] = v; w };
+        assert_eq!(row(json!({"type": "text", "content": "{{n._value}}"})), none, "only its own item");
+        assert_eq!(row(json!({"bind": {"visible": "panel.mode == 'a'"}})), with("panel", json!({"mode": "a"})));
+        assert_eq!(row(json!({"bind": {"visible": "panel == null"}})), with("panel", scope["panel"].clone()), "the namespace itself");
+        assert_eq!(row(json!({"bind": {"visible": "panel['mode']"}})), with("panel", scope["panel"].clone()), "by an index");
+        assert_eq!(row(json!({"children": [{"foreach": {"source": "data.libs[n].k", "as": "m"}, "do": {}}]})),
+                   with("data", scope["data"].clone()), "what a list inside the row repeats over");
+        // `selected_in`'s scope clause reads `panel.<scope>` from the bare word.
+        assert_eq!(row(json!({"behavior": [{"effects": [{"select": {"scope": "mode"}}]}]})), with("panel", json!({"mode": "a"})));
+        assert_eq!(row(json!({"description": "the panel, its tree and its open libs"})), none, "prose names nothing");
+        assert_eq!(row(json!({"content": "{{element_at(path(0)).name}}"})),
+                   with("active_document", scope["active_document"].clone()), "element_at reads the layers unnamed");
+        let mut all = scope.clone();
+        for k in ["brush", "flag"] {
+            all.as_object_mut().unwrap().remove(k);
+        }
+        assert_eq!(row(json!({"items": [{"action": "set_mode"}]})), all, "an item's check reads what its action names");
+    }
+
+    /// One row's scope is the row the whole list has there.
+    #[test]
+    fn one_rows_scope_is_the_one_the_list_has() {
+        let node = json!({"foreach": {"source": "things", "as": "t"}, "do": {"type": "text"}});
+        let ctx = json!({"things": [{"n": "a"}, 7, {"n": "a"}], "keep": 1});
+        let rows = row_scopes(&node, &ctx).unwrap();
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row_scope_where(&node, &ctx, |k, _| k == i).unwrap().as_ref(), Some(row));
+        }
+        assert_eq!(row_scope_where(&node, &ctx, |_, t| t["n"] == "a").unwrap().as_ref(), Some(&rows[0]), "the first that answers");
+        assert_eq!(row_scope_where(&node, &ctx, |k, _| k == 3), Some(None), "past the end");
+        assert_eq!(row_scope_where(&json!({"do": {}}), &ctx, |_, _| true), None, "not a foreach");
     }
 
     #[test]

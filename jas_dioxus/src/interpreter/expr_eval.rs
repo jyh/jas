@@ -1,5 +1,6 @@
 //! Tree-walking evaluator for the expression language AST.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json;
@@ -122,7 +123,7 @@ fn eval_inner(
             Value::Closure {
                 params: params.clone(),
                 body: Box::new(*body.clone()),
-                captured_ctx: ctx.clone(),
+                captured_ctx: copy_of(ctx),
                 captured_scope: Some(Box::new(scope.bindings.clone())),
             }
         }
@@ -131,15 +132,13 @@ fn eval_inner(
             // Extend the scope with the new binding
             let child_scope = scope.with_binding(name, val.clone());
             // Also put non-closure values into JSON context for path resolution
-            let child_ctx = if !matches!(val, Value::Closure { .. }) {
-                let mut c = ctx.clone();
-                if let serde_json::Value::Object(ref mut map) = c {
-                    map.insert(name.clone(), value_to_json(&val));
-                }
-                c
-            } else {
-                ctx.clone()
-            };
+            if matches!(val, Value::Closure { .. }) {
+                return eval_inner(body, ctx, &child_scope, store_cb);
+            }
+            let mut child_ctx = copy_of(ctx);
+            if let serde_json::Value::Object(ref mut map) = child_ctx {
+                map.insert(name.clone(), value_to_json(&val));
+            }
             eval_inner(body, &child_ctx, &child_scope, store_cb)
         }
         Expr::Assign { target, value } => {
@@ -375,8 +374,14 @@ fn eval_dot_access(
     scope: &Scope,
     store_cb: Option<&StoreCb>,
 ) -> Value {
-    let obj_val = eval_inner(obj_expr, ctx, scope, store_cb);
+    if let Some(v) = held(obj_expr, ctx, scope, store_cb).and_then(|obj| member_held(obj, member)) {
+        return Value::from_json(v);
+    }
+    member_of(eval_inner(obj_expr, ctx, scope, store_cb), member)
+}
 
+/// `.member` of a value.
+fn member_of(obj_val: Value, member: &str) -> Value {
     // Path computed properties (Phase 3 §6.2)
     if let Value::Path(ref indices) = obj_val {
         match member {
@@ -447,14 +452,22 @@ fn eval_index_access(
     scope: &Scope,
     store_cb: Option<&StoreCb>,
 ) -> Value {
-    let obj_val = eval_inner(obj_expr, ctx, scope, store_cb);
-    let idx_val = eval_inner(index_expr, ctx, scope, store_cb);
-    let key = idx_val.to_string_coerce();
+    let key = |v: Value| v.to_string_coerce();
+    if let Some(obj) = held(obj_expr, ctx, scope, store_cb)
+        && let Some(v) = item_held(obj, &key(eval_inner(index_expr, ctx, scope, store_cb)))
+    {
+        return Value::from_json(v);
+    }
+    let obj = eval_inner(obj_expr, ctx, scope, store_cb);
+    item_of(obj, &key(eval_inner(index_expr, ctx, scope, store_cb)))
+}
 
+/// `[key]` of a value.
+fn item_of(obj_val: Value, key: &str) -> Value {
     // Dict-like access via serialised JSON object
     if let Value::Str(ref s) = obj_val {
         if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(s) {
-            if let Some(v) = map.get(&key) {
+            if let Some(v) = map.get(key) {
                 return Value::from_json(v);
             }
         }
@@ -470,6 +483,49 @@ fn eval_index_access(
     }
 
     Value::Null
+}
+
+/// What `expr` names, where the context holds it: a path, and members and items
+/// of one. None when it must be worked out, and for a name that is bound in
+/// `scope`.
+///
+/// A value is a copy of what it is the value of, and a map's is its JSON text,
+/// parsed again by whoever asks it for a member. So `rows[1]` copied every row,
+/// and `data.brush_libraries[id].brushes` wrote out each library and read one
+/// back, for the sake of one (row 580).
+fn held<'c>(expr: &Expr, ctx: &'c serde_json::Value, scope: &Scope, store_cb: Option<&StoreCb>) -> Option<&'c serde_json::Value> {
+    match expr {
+        Expr::Path(segments) => {
+            let (root, rest) = segments.split_first()?;
+            if rest.is_empty() && scope.get(root).is_some() {
+                return None;
+            }
+            rest.iter().try_fold(ctx.get(root)?, |at, seg| member_held(at, seg))
+        }
+        Expr::DotAccess { obj, member } => member_held(held(obj, ctx, scope, store_cb)?, member),
+        Expr::IndexAccess { obj, index } => {
+            let obj = held(obj, ctx, scope, store_cb)?;
+            item_held(obj, &eval_inner(index, ctx, scope, store_cb).to_string_coerce())
+        }
+        _ => None,
+    }
+}
+
+/// [`member_of`] a value held as `at`, where that is something held too.
+fn member_held<'c>(at: &'c serde_json::Value, member: &str) -> Option<&'c serde_json::Value> {
+    // A map's `length` is that of its text, whatever it holds by that name.
+    if member == "length" { None } else { item_held(at, member) }
+}
+
+/// [`item_of`] a value held as `at`, where there is one.
+fn item_held<'c>(at: &'c serde_json::Value, key: &str) -> Option<&'c serde_json::Value> {
+    match at {
+        // A path marker is a path, which has no items.
+        serde_json::Value::Object(m) if m.contains_key("__path__") => None,
+        serde_json::Value::Object(m) => m.get(key),
+        serde_json::Value::Array(a) => a.get(key.parse::<usize>().ok()?),
+        _ => None,
+    }
 }
 
 // -- Function calls ----------------------------------------------------------
@@ -646,21 +702,12 @@ fn eval_func(
                 return Value::Null;
             }
             let lst = eval_inner(&args[0], ctx, scope, store_cb);
-            let callable = eval_inner(&args[1], ctx, scope, store_cb);
-            let items = match lst {
-                Value::List(a) => a,
-                _ => return Value::Null,
-            };
-            if !matches!(callable, Value::Closure { .. }) {
+            let callable = Applied::written(&args[1], ctx, scope, store_cb);
+            let (Value::List(items), Some(mut callable)) = (lst, callable) else {
                 return Value::Null;
-            }
-            let mut results: Vec<Value> = Vec::with_capacity(items.len());
-            for item in &items {
-                // Bind the item as an Expr::Literal wrapper. Since apply_closure
-                // takes Expr args, we use a pre-eval path: call apply_closure_values.
-                let arg_val = Value::from_json(item);
-                results.push(apply_closure_values(&callable, vec![arg_val], ctx, scope, store_cb));
-            }
+            };
+            let results: Vec<Value> = items.iter()
+                .map(|item| callable.call(vec![Value::from_json(item)], store_cb)).collect();
             match name {
                 "any" => Value::Bool(results.iter().any(|r| r.to_bool())),
                 "all" => Value::Bool(results.iter().all(|r| r.to_bool())),
@@ -1158,23 +1205,12 @@ fn eval_func(
             }
             let lst = eval_inner(&args[0], ctx, scope, store_cb);
             let mut acc = eval_inner(&args[1], ctx, scope, store_cb);
-            let callable = eval_inner(&args[2], ctx, scope, store_cb);
-            let items = match lst {
-                Value::List(a) => a,
-                _ => return Value::Null,
-            };
-            if !matches!(callable, Value::Closure { .. }) {
+            let callable = Applied::written(&args[2], ctx, scope, store_cb);
+            let (Value::List(items), Some(mut callable)) = (lst, callable) else {
                 return Value::Null;
-            }
+            };
             for item in &items {
-                let item_val = Value::from_json(item);
-                acc = apply_closure_values(
-                    &callable,
-                    vec![acc, item_val],
-                    ctx,
-                    scope,
-                    store_cb,
-                );
+                acc = callable.call(vec![acc, Value::from_json(item)], store_cb);
             }
             acc
         }
@@ -1416,50 +1452,73 @@ fn apply_closure(
         .iter()
         .map(|a| eval_inner(a, ctx, scope, store_cb))
         .collect();
-    apply_closure_values(callee, call_args, ctx, scope, store_cb)
+    Applied::value(callee, ctx).map_or(Value::Null, |mut f| f.call(call_args, store_cb))
 }
 
-/// Apply a closure to already-evaluated Value arguments (used by HOFs).
-/// Lexical scoping: the captured scope wins over the caller's scope for
-/// user bindings. The caller's namespace ctx (state/panel/etc.) overrides
-/// the captured one so runtime-context reads are current.
-fn apply_closure_values(
-    callee: &Value,
-    call_args: Vec<Value>,
-    ctx: &serde_json::Value,
-    _caller_scope: &Scope,
-    store_cb: Option<&StoreCb>,
-) -> Value {
-    if let Value::Closure {
-        params,
-        body,
-        captured_ctx,
-        captured_scope,
-    } = callee
-    {
-        if call_args.len() != params.len() {
+/// A function ready to be applied to values already evaluated, as often as a
+/// list has items. Lexical scoping: the body sees the bindings that were in
+/// scope where the function was WRITTEN, never the caller's; only the runtime
+/// namespaces (state, panel, …) are read live from the call site.
+///
+/// A function written in the call itself, `filter(rows, fun r -> …)`, was
+/// written where it is called, so it reads the call's own context and nothing
+/// is copied. Until 2026-12-18 each call for each item copied the whole
+/// context twice: a key press in the Layers panel of a large drawing, and each
+/// row of one with folded groups, copied every element of the drawing once for
+/// every element (row 580).
+struct Applied<'a> {
+    params: Cow<'a, [String]>,
+    body: Cow<'a, Expr>,
+    ctx: Cow<'a, serde_json::Value>,
+    scope: Scope,
+}
+
+impl<'a> Applied<'a> {
+    /// The function that `written`, an argument of a call in `ctx`, stands for.
+    fn written(written: &'a Expr, ctx: &'a serde_json::Value, scope: &Scope, store_cb: Option<&StoreCb>) -> Option<Self> {
+        if let Expr::Lambda { params, body } = written {
+            return Some(Applied { params: Cow::Borrowed(params), body: Cow::Borrowed(body), ctx: Cow::Borrowed(ctx), scope: scope.clone() });
+        }
+        let held = eval_inner(written, ctx, scope, store_cb);
+        let Applied { params, body, ctx, scope } = Applied::value(&held, ctx)?;
+        Some(Applied { params: Cow::Owned(params.into_owned()), body: Cow::Owned(body.into_owned()), ctx: Cow::Owned(ctx.into_owned()), scope })
+    }
+
+    /// The function a closure is, called in `ctx`. None for any other value.
+    fn value(callee: &'a Value, ctx: &serde_json::Value) -> Option<Self> {
+        let Value::Closure { params, body, captured_ctx, captured_scope } = callee else { return None };
+        // The captured bindings and the caller's namespaces: the bindings that
+        // `let` puts in the caller's context must not leak in, which would be
+        // dynamic scoping and diverge from the other apps.
+        let bindings = captured_scope.as_deref().cloned().unwrap_or_default();
+        Some(Applied { params: Cow::Borrowed(params), body: Cow::Borrowed(body),
+                       ctx: Cow::Owned(merge_namespaces(captured_ctx, ctx)), scope: Scope { bindings } })
+    }
+
+    /// Its value for `args`; null when there are more or fewer than it takes.
+    fn call(&mut self, args: Vec<Value>, store_cb: Option<&StoreCb>) -> Value {
+        if args.len() != self.params.len() {
             return Value::Null;
         }
-
-        // Namespace ctx: refresh ONLY the runtime-context namespaces
-        // (state/panel/…) from the caller. Caller-side user bindings (which
-        // `let` injects into the JSON ctx for path resolution) must NOT leak
-        // in — that would be dynamic scoping and diverge from the other apps.
-        let call_ctx = merge_namespaces(captured_ctx, ctx);
-
-        // User scope: captured only. Do NOT overlay caller's scope —
-        // that would be dynamic scoping (Phase 3 §4 closure-capture contract).
-        let mut call_scope = Scope::new();
-        if let Some(cs) = captured_scope {
-            call_scope.bindings = *cs.clone();
+        // Each call binds every parameter again, so no call sees another's.
+        for (p, a) in self.params.iter().zip(args) {
+            self.scope.bindings.insert(p.clone(), a);
         }
-        for (p, a) in params.iter().zip(call_args.into_iter()) {
-            call_scope.bindings.insert(p.clone(), a);
-        }
-
-        return eval_inner(body, &call_ctx, &call_scope, store_cb);
+        eval_inner(&self.body, &self.ctx, &self.scope, store_cb)
     }
-    Value::Null
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread's expressions have copied the whole context.
+    static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A copy of the whole context: 300 KB for a drawing of 1,000 shapes.
+fn copy_of(ctx: &serde_json::Value) -> serde_json::Value {
+    #[cfg(test)]
+    COPIES.with(|n| n.set(n.get() + 1));
+    ctx.clone()
 }
 
 fn val_to_u8(v: &Value) -> u8 {
@@ -1493,7 +1552,7 @@ fn merge_namespaces(
     base: &serde_json::Value,
     overlay: &serde_json::Value,
 ) -> serde_json::Value {
-    let mut result = base.clone();
+    let mut result = copy_of(base);
     if let (serde_json::Value::Object(rmap), serde_json::Value::Object(omap)) =
         (&mut result, overlay)
     {
@@ -2072,6 +2131,78 @@ mod tests {
     }
 
     // ── Phase 3: HOFs ─────────────────────────────────────────
+
+    /// Row 580: a function written in the call is applied without a copy of the
+    /// context, at any depth and for any number of items; one held by a name
+    /// takes one copy to be made and one to be applied, whatever the list's length.
+    #[test]
+    fn a_function_over_a_list_does_not_copy_the_context() {
+        let copies = |src: &str, n: usize| {
+            let rows: Vec<serde_json::Value> = (0..n).map(|i| json!({"path": [i], "depth": i % 3})).collect();
+            let before = COPIES.with(|c| c.get());
+            let v = eval(src, &json!({"active_document": {"rows": rows}, "panel": {"depth": 1}}));
+            assert!(!matches!(v, Value::Null), "{src}");
+            COPIES.with(|c| c.get()) - before
+        };
+        for src in ["filter(active_document.rows, fun r -> r.depth == panel.depth)", "map(active_document.rows, fun r -> r.depth)",
+                    "any(active_document.rows, fun r -> all(active_document.rows, fun q -> q.depth == r.depth))",
+                    "fold(active_document.rows, 0, fun (a, r) -> a + r.depth)"] {
+            assert_eq!((copies(src, 3), copies(src, 12)), (0, 0), "{src}");
+        }
+        let held = "let f = fun r -> r.depth in map(active_document.rows, f)";
+        assert_eq!((copies(held, 3), copies(held, 12)), (2, 2), "{held}");
+    }
+
+    /// A member or an item is the same read where it is held as of its value.
+    #[test]
+    fn what_is_held_is_what_its_value_has() {
+        let values = [
+            json!({"a": 1, "length": 9, "0": "zero", "b": {"a": [1, {"a": "#fff"}]}}), json!([5, {"a": 2}, [7, 8]]),
+            json!({"__path__": [1, 2]}), json!({"__path__": [1, 2], "a": 3}), json!({"__path__": "x", "a": 4}),
+            json!("text"), json!("{\"a\": 1}"), json!("#123456"), json!(3.5), json!(true), json!(null), json!([]), json!({}),
+        ];
+        let (mut held, mut not) = (0, 0);
+        for v in &values {
+            for k in ["a", "b", "0", "1", "2", "00", "-1", "length", "depth", "parent", "__path__", "", "x"] {
+                for (by, at, of) in [("member", member_held(v, k), member_of(Value::from_json(v), k)),
+                                     ("item", item_held(v, k), item_of(Value::from_json(v), k))] {
+                    match at {
+                        Some(at) => { held += 1; assert_eq!(Value::from_json(at), of, "{by} {k:?} of {v}"); }
+                        None => not += 1,
+                    }
+                }
+            }
+        }
+        assert_eq!((held, held + not), (15, 338), "what is read where it is held, of all that was asked");
+        let ctx = json!({"v": values, "k": "b", "bound": [1], "state": {"i": 1}});
+        for (src, want) in [("v[0].a", json!(1.0)), ("v[0][k].a[state.i].a", json!("#ffffff")), ("v[1][2][1]", json!(8.0)), ("v[2].depth", json!(2.0)),
+                            ("v[6].a", json!(1.0)), ("v[9]", json!(true)), ("v[0].b.a.length", json!(2.0)), ("v[0].nothing", json!(null)), ("v[99]", json!(null)),
+                            ("let bound = [4, 5] in bound[1]", json!(5.0)), ("map([[6, 7]], fun bound -> bound[1])", json!([7.0])), ("nothing[0].a", json!(null))] {
+            assert_eq!(value_to_json(&eval(src, &ctx)), want, "{src}");
+        }
+    }
+
+    /// A function says the same written in the call as held by a name, with
+    /// what is bound round it, what it shadows and what it is not given.
+    #[test]
+    fn a_function_written_in_the_call_is_the_one_held_by_a_name() {
+        let ctx = json!({"xs": [1, 2, 3], "x": 7, "panel": {"k": 2}, "rows": [{"d": 1}, {"d": 2}]});
+        for (call, f) in [
+            ("map(xs, F)", "fun n -> n * panel.k + x"), ("filter(rows, F)", "fun r -> r.d == panel.k"),
+            ("map(xs, F)", "fun x -> x + 1"), ("let x = 5 in map(xs, F)", "fun n -> n + x"),
+            ("map(xs, F)", "fun (a, b) -> a"), ("any(xs, F)", "fun n -> any(xs, fun m -> m == n + 2)"),
+            ("map(xs, F)", "fun n -> n"), ("fold(xs, 10, F)", "fun (a, n) -> a * 2 - n"),
+            ("map(map(xs, F), F)", "fun n -> n * n"),
+        ] {
+            let written = call.replace('F', f);
+            let held = match call.strip_prefix("let x = 5 in ") {
+                Some(rest) => format!("let x = 5 in let g = {f} in {}", rest.replace('F', "g")),
+                None => format!("let g = {f} in {}", call.replace('F', "g")),
+            };
+            let (a, b) = (eval(&written, &ctx), eval(&held, &ctx));
+            assert!(a == b && a != Value::Null, "{written}: {a:?}\n{held}: {b:?}");
+        }
+    }
 
     #[test]
     fn hof_any_true() {

@@ -2481,7 +2481,8 @@ fn run_yaml_effects_named_in_dialog(
     action_name: Option<&str>,
     mut active_dialog: Option<&mut Option<super::dialog_state::DialogState>>,
 ) -> Vec<serde_json::Value> {
-    let mut scope = ctx_in.clone();
+    // The batch's own copy, made by the first effect that binds a name in it.
+    let mut scope = std::borrow::Cow::Borrowed(ctx_in);
     let mut deferred = Vec::new();
     // OP_LOG.md Increment 1, sub-step 6: a YAML action opens its undo
     // transaction via the `snapshot` effect; this loop owns it only if none was
@@ -2565,7 +2566,7 @@ fn report_unknown_effect(key: &str) {
 
 fn run_yaml_effect(
     eff: &serde_json::Value,
-    eval_ctx: &mut serde_json::Value,
+    eval_ctx: &mut std::borrow::Cow<'_, serde_json::Value>,
     st: &mut crate::workspace::app_state::AppState,
     // The enclosing action's verb, handed to a nested `foreach` or `if` body
     // so a transaction that opens INSIDE it is named with the action when the
@@ -2659,7 +2660,7 @@ fn run_yaml_effect(
             } else {
                 expr_v.clone()
             };
-            if let Some(map) = eval_ctx.as_object_mut() {
+            if let Some(map) = eval_ctx.to_mut().as_object_mut() {
                 map.insert(name.clone(), val_json);
             }
         }
@@ -2817,11 +2818,12 @@ fn run_yaml_effect(
             super::expr_types::Value::List(arr) => arr,
             _ => return deferred,
         };
-        for (i, item) in items.iter().enumerate() {
-            // Fresh iteration scope inheriting from outer
-            let mut iter_ctx = eval_ctx.clone();
+        // One iteration scope, inheriting from the outer: the body binds its own
+        // names in a copy, so an item's are gone for the next.
+        let mut iter_ctx = serde_json::Value::clone(eval_ctx);
+        for (i, item) in items.into_iter().enumerate() {
             if let Some(m) = iter_ctx.as_object_mut() {
-                m.insert(var_name.to_string(), item.clone());
+                m.insert(var_name.to_string(), item);
                 m.insert("_index".to_string(), serde_json::json!(i));
             }
             deferred.extend(run_yaml_effects_named_in_dialog(
@@ -2892,14 +2894,14 @@ fn run_yaml_effect(
         .find(|(k, _)| super::layer_doc_effects::VERBS.contains(&k.as_str())))
     {
         let (name, spec) = (name.clone(), spec.clone());
-        let snapshot = eval_ctx.clone();
-        let eval = |e: &str| super::expr::eval(e, &snapshot);
+        let scope: &serde_json::Value = eval_ctx;
+        let eval = |e: &str| super::expr::eval(e, scope);
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
             let bound = as_name.as_ref()
                 .and_then(|_| super::layer_doc_effects::binding(&name, &spec, &eval, &tab.model));
-            super::layer_doc_effects::run(&name, &spec, &snapshot, &eval, &mut tab.model);
+            super::layer_doc_effects::run(&name, &spec, scope, &eval, &mut tab.model);
             if let (Some(as_n), Some(v)) = (as_name, bound) {
-                if let Some(map) = eval_ctx.as_object_mut() {
+                if let Some(map) = eval_ctx.to_mut().as_object_mut() {
                     map.insert(as_n, v);
                 }
             }
@@ -2913,7 +2915,7 @@ fn run_yaml_effect(
     if eff.get("doc.new_symbol").is_some() {
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
             let master = super::symbols_host::run_new_symbol(&mut tab.model);
-            if let (Some(as_n), Some(map)) = (as_name, eval_ctx.as_object_mut()) {
+            if let Some(as_n) = as_name && let Some(map) = eval_ctx.to_mut().as_object_mut() {
                 map.insert(as_n, master.map_or(serde_json::Value::Null, serde_json::Value::String));
             }
         }
@@ -2971,7 +2973,7 @@ fn run_yaml_effect(
                 branch_effs, eval_ctx, st, action_name, active_dialog.as_deref_mut(),
             ));
             if let Some(dlg_slot) = active_dialog.as_deref() {
-                sync_dialog_into_ctx(eval_ctx, dlg_slot.as_ref(), st);
+                sync_dialog_into_ctx(eval_ctx.to_mut(), dlg_slot.as_ref(), st);
             }
         }
         return deferred;
@@ -2999,7 +3001,7 @@ fn run_yaml_effect(
                 &action_name, &params, None, active_dialog.as_deref_mut(), st,
             ));
             if let Some(dlg_slot) = active_dialog.as_deref() {
-                sync_dialog_into_ctx(eval_ctx, dlg_slot.as_ref(), st);
+                sync_dialog_into_ctx(eval_ctx.to_mut(), dlg_slot.as_ref(), st);
             }
         }
         return deferred;
@@ -3213,7 +3215,7 @@ fn run_yaml_effect(
         }
         if let Some(dlg_slot) = active_dialog.as_deref_mut() {
             apply_deferred_dialog_effects_to(std::slice::from_ref(&resolved), st, dlg_slot);
-            sync_dialog_into_ctx(eval_ctx, dlg_slot.as_ref(), st);
+            sync_dialog_into_ctx(eval_ctx.to_mut(), dlg_slot.as_ref(), st);
         } else {
             deferred.push(resolved);
         }

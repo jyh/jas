@@ -31,13 +31,12 @@ impl RowMenuEntry {
 /// skipped, and no later index moves.
 pub fn row_menu(holder: &Value, ctx: &Value, path: &[usize]) -> Option<(Vec<RowMenuEntry>, Value)> {
     let items = holder.get("context_menu")?.as_array()?;
-    let var = holder.get("foreach").and_then(|f| f.get("as")).and_then(|v| v.as_str()).unwrap_or("item");
     let want: Vec<Value> = path.iter().map(|&i| serde_json::json!(i)).collect();
-    let scope = crate::interpreter::foreach::row_scopes(holder, ctx)?.into_iter().find(|r| {
-        let p = &r[var]["path"];
+    let scope = crate::interpreter::foreach::row_scope_where(holder, ctx, |_, row| {
+        let p = &row["path"];
         let p = p.get("__path__").unwrap_or(p);
         p.as_array().is_some_and(|a| a.as_slice() == want.as_slice())
-    })?;
+    })??;
     Some((entries(items, &scope), scope))
 }
 

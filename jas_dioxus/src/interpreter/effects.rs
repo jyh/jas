@@ -431,17 +431,20 @@ fn report_writes<'h>(
     }
 }
 
+/// `expr` in the store's context with `ctx` (param, event, the document, what
+/// the batch has bound) over it: of both, what the expression names.
 pub(crate) fn eval_expr(expr: &str, store: &StateStore, ctx: &serde_json::Value) -> Value {
-    let mut eval_ctx = store.eval_context();
-    // Merge extra context (param, event, etc.)
-    if let (serde_json::Value::Object(base), serde_json::Value::Object(extra)) =
-        (&mut eval_ctx, ctx)
-    {
-        for (k, v) in extra {
-            base.insert(k.clone(), v.clone());
-        }
+    eval(expr, &expr_scope(expr, store, ctx))
+}
+
+/// The scope [`eval_expr`] evaluates `expr` in.
+fn expr_scope(expr: &str, store: &StateStore, ctx: &serde_json::Value) -> serde_json::Value {
+    let names = super::named_scope::Names::of([expr]);
+    let mut eval_ctx = store.eval_context_named(Some(&names));
+    for (k, v) in ctx.as_object().into_iter().flatten().filter(|(k, _)| names.root(k)) {
+        eval_ctx.insert(k.clone(), names.part(k, v));
     }
-    eval(&expr, &eval_ctx)
+    serde_json::Value::Object(eval_ctx)
 }
 
 /// The `select` effect's body (see its arm in [`run_one`]'s chain). Row for row
@@ -878,11 +881,12 @@ fn run_one<'h>(
             _ => return,
         };
         if let Some(serde_json::Value::Array(body)) = effect.get("do") {
-            for (i, item) in items.iter().enumerate() {
-                // Fresh iteration scope inheriting from the outer ctx.
-                let mut iter_ctx = ctx.clone();
+            // One iteration scope, inheriting from the outer ctx: the body binds
+            // its own names in a copy, so an item's are gone for the next.
+            let mut iter_ctx = ctx.clone();
+            for (i, item) in items.into_iter().enumerate() {
                 if let Some(m) = iter_ctx.as_object_mut() {
-                    m.insert(var_name.to_string(), item.clone());
+                    m.insert(var_name.to_string(), item);
                     m.insert("_index".to_string(), serde_json::json!(i));
                 }
                 run_effects_into(
@@ -7673,6 +7677,42 @@ fn op_apply_selection_paths(model: &Model) -> Vec<Vec<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An effect's expression reads the store with the call's context over it,
+    /// and its scope is what it names of both: not the libraries, nor a row for
+    /// every element of the drawing (row 580).
+    #[test]
+    fn an_effects_expression_is_given_what_it_names() {
+        use serde_json::json;
+        use std::collections::HashMap;
+        let mut store = StateStore::new();
+        store.set("color", json!("#010203"));
+        store.set("tool", json!("pen"));
+        store.init_panel("p", HashMap::from([("mode".to_string(), json!("a")), ("open".to_string(), json!([1, 2]))]));
+        store.set_active_panel(Some("p"));
+        store.set_tool("sel", "drag", json!(true));
+        store.set_data(json!({"brush_libraries": {"x": {"k": 1}}, "concepts": [1]}));
+        let props = HashMap::from([("twice".to_string(), json!({"get": "n * 2"})), ("thrice".to_string(), json!({"get": "n * 3"}))]);
+        store.init_dialog_with_props("d", HashMap::from([("n".to_string(), json!(4))]),
+                                     Some(HashMap::from([("at".to_string(), json!(7))])), props);
+        let call = json!({"active_document": {"element_tree": [1, 2, 3], "count": 3}, "param": {"path": 1, "rest": 2}, "bound": [9]});
+        for (expr, scope) in [
+            ("1 + 2", json!({})), ("state.color", json!({"state": {"color": "#010203"}})),
+            ("panel.mode == 'a' and tool.sel.drag", json!({"panel": {"mode": "a"}, "tool": {"sel": {"drag": true}}})),
+            ("data.concepts[0] + bound[0]", json!({"data": {"concepts": [1]}, "bound": [9]})),
+            ("dialog.twice + dialog.n", json!({"dialog": {"twice": 8, "n": 4}})),
+            ("param.path + param.at", json!({"param": {"path": 1}})),
+            ("active_document.count", json!({"active_document": {"count": 3}})),
+        ] {
+            assert_eq!(expr_scope(expr, &store, &call), scope, "{expr}");
+        }
+        let mut whole = store.eval_context();
+        whole.as_object_mut().unwrap().extend(call.as_object().unwrap().clone());
+        for expr in ["state.color", "panel.open[1]", "dialog.thrice", "keys(data.brush_libraries)", "param.at", "param.rest", "bound",
+                     "map(active_document.element_tree, fun e -> e + bound[0] + dialog.n)", "if state == null then 1 else tool.sel.drag"] {
+            assert_eq!(eval_expr(expr, &store, &call), eval(expr, &whole), "{expr}");
+        }
+    }
 
     #[test]
     fn test_set_effect() {

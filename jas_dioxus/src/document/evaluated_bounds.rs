@@ -356,9 +356,6 @@ mod tests {
         );
     }
 
-    /// FITPHANTOM: what `Fit in Window` actually sees. The document holds ONE
-    /// symbol instance whose master is a rect at (5,7,10,20) — so the artwork
-    /// occupies exactly that box and nothing is anywhere near the origin.
     /// A reader of every element looks names up in ONE index. One for each
     /// element took the square of the drawing's size on every repaint: 19 s for
     /// 4,000 shapes in the browser (row 566). Counted, not timed.
@@ -368,13 +365,27 @@ mod tests {
         let mut doc = crate::geometry::svg::open_svg_document(&format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90" width="90" height="90"><defs><rect id="m" width="9" height="9" fill="red" stroke="none"/></defs><g>{shapes}</g></svg>"#));
         doc.selection = (0..40).map(|i| crate::document::document::ElementSelection::all(vec![0, i])).collect();
-        for (name, read) in [("empty artboards", (|d| { deletable_empty_artboard_ids(d); }) as fn(&Document)), ("the selection's box", |d| { selection_evaluated_bounds(d); })] {
+        let readers: [(&str, fn(&Document)); 3] = [
+            ("empty artboards", |d| { deletable_empty_artboard_ids(d); }),
+            ("the selection's box", |d| { selection_evaluated_bounds(d); }),
+            ("the selection's handles", |d| {
+                let mut recorded = crate::painter::recording::RecordingPainter::new();
+                let mut ctx = crate::painter::overlay_ctx::OverlayCtx::new(&mut recorded);
+                crate::painter::selection_overlay::draw_selection_overlays(&mut ctx, d, 1.0);
+                ctx.finish();
+                assert!(recorded.commands().len() > 40, "the handles of 40 copies");
+            }),
+        ];
+        for (name, read) in readers {
             let before = crate::document::id_index::REBUILDS.with(|n| n.get());
             read(&doc);
             assert_eq!(crate::document::id_index::REBUILDS.with(|n| n.get()) - before, 1, "{name}");
         }
     }
 
+    /// FITPHANTOM: what `Fit in Window` actually sees. The document holds ONE
+    /// symbol instance whose master is a rect at (5,7,10,20) — so the artwork
+    /// occupies exactly that box and nothing is anywhere near the origin.
     #[test]
     fn document_bounds_must_not_invent_a_point_at_the_origin() {
         let doc = doc_with_instance();

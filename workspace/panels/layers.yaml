@@ -647,7 +647,10 @@ content:
         element_tree and the widget's binds (tree_visible_rows; a row under
         a collapsed container is hidden; panel.collapsed_paths and
         panel.renaming_element are paths, as the row actions' params are).
-        Supports
+        A row carries what those binds say of it as node.collapsed,
+        node.panel_selected and node.renaming, and a template asks the row:
+        looking the row up in panel.collapsed_paths costs every row a walk
+        of every collapsed path. Supports
         drag-and-drop reordering, inline rename, keyboard navigation,
         and context menus. See the panel-level description for full
         behavioral specification.
@@ -765,7 +768,7 @@ content:
             summary: "Expand/Collapse"
             style: { size: 16 }
             bind:
-              icon: "if any(panel.collapsed_paths, fun p -> p == node.path) then 'twirl_closed' else 'twirl_open'"
+              icon: "if node.collapsed then 'twirl_closed' else 'twirl_open'"
               visible: "node.is_container"
             behavior:
               - event: click

@@ -677,90 +677,74 @@ impl StateStore {
     /// Build a serde_json::Value context for the expression evaluator.
     /// When a dialog is open, includes "dialog" and "param" keys.
     pub fn eval_context(&self) -> serde_json::Value {
-        let mut ctx = serde_json::Map::new();
+        serde_json::Value::Object(self.eval_context_named(None))
+    }
+
+    /// [`Self::eval_context`] for the expressions `names` was read from: what
+    /// they name of it. All of it for None.
+    pub(crate) fn eval_context_named(&self, names: Option<&super::named_scope::Names>) -> serde_json::Map<String, serde_json::Value> {
+        use serde_json::{Map, Value};
+        let root = |r: &str| names.is_none_or(|n| n.root(r));
+        let key = |r: &str, k: &str| names.is_none_or(|n| n.key(r, k));
+        let part = |r: &str, of: &HashMap<String, Value>| Value::Object(
+            of.iter().filter(|(k, _)| key(r, k)).map(|(k, v)| (k.clone(), v.clone())).collect());
+        let mut ctx = Map::new();
 
         // Global state
-        let state_obj: serde_json::Value = serde_json::Value::Object(
-            self.state.iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect()
-        );
-        ctx.insert("state".to_string(), state_obj);
+        if root("state") {
+            ctx.insert("state".to_string(), part("state", &self.state));
+        }
 
         // Active panel state
-        let panel_state = if let Some(pid) = &self.active_panel {
-            if let Some(scope) = self.panels.get(pid) {
-                serde_json::Value::Object(
-                    scope.iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect()
-                )
-            } else {
-                serde_json::Value::Object(serde_json::Map::new())
-            }
-        } else {
-            serde_json::Value::Object(serde_json::Map::new())
-        };
-        ctx.insert("panel".to_string(), panel_state);
+        if root("panel") {
+            let panel = self.active_panel.as_ref().and_then(|pid| self.panels.get(pid));
+            ctx.insert("panel".to_string(), panel.map_or_else(|| Value::Object(Map::new()), |p| part("panel", p)));
+        }
 
         // Tool state — one nested object per registered tool. Expressions
         // read this as `tool.<id>.<key>`.
-        let tool_obj: serde_json::Map<String, serde_json::Value> = self
-            .tools
-            .iter()
-            .map(|(tid, scope)| {
-                let inner: serde_json::Map<String, serde_json::Value> = scope
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                (tid.clone(), serde_json::Value::Object(inner))
-            })
-            .collect();
-        ctx.insert("tool".to_string(), serde_json::Value::Object(tool_obj));
+        if root("tool") {
+            let tools = self.tools.iter().filter(|(tid, _)| key("tool", tid))
+                .map(|(tid, scope)| (tid.clone(), Value::Object(scope.iter().map(|(k, v)| (k.clone(), v.clone())).collect())));
+            ctx.insert("tool".to_string(), Value::Object(tools.collect()));
+        }
 
         // The data namespace (brush_libraries, swatch_libraries), so a dialog
         // init or an action reads `data.*` from the store the library effects
         // write, as `state_store.py` does. Until 2026-10-15 no port's context
         // carried it, so Brush Options' edit-mode inits were null everywhere.
         // An unseeded store reads as `{}`, the reference's default.
-        ctx.insert("data".to_string(), if self.data.is_null() {
-            serde_json::Value::Object(serde_json::Map::new())
-        } else {
-            self.data.clone()
-        });
+        if root("data") {
+            ctx.insert("data".to_string(), match &self.data {
+                Value::Null => Value::Object(Map::new()),
+                Value::Object(m) => Value::Object(m.iter().filter(|(k, _)| key("data", k)).map(|(k, v)| (k.clone(), v.clone())).collect()),
+                other => other.clone(),
+            });
+        }
 
         // Dialog state, with every `get` evaluated so a derived key (the
         // Color Picker's and Swatch Options' r/g/b/h/s/b/c/m/y/k/hex) reads
         // its computed value beside the stored ones, as the reference's
         // `eval_context` does. Until 2026-10-25 the store kept no props, so
         // on the engine route every derived dialog field read null.
-        if let Some(ref dialog) = self.dialog {
-            let mut dialog_obj: serde_json::Map<String, serde_json::Value> = dialog.iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            if !self.dialog_props.is_empty() {
-                let local = serde_json::Value::Object(self.dialog_local_scope());
-                for (key, prop) in &self.dialog_props {
-                    if let Some(get_expr) = prop.get("get").and_then(|v| v.as_str()) {
-                        let value = super::expr::eval(get_expr, &local);
-                        dialog_obj.insert(key.clone(), super::effects::value_to_json(&value));
-                    }
-                }
+        if let Some(dialog) = self.dialog.as_ref().filter(|_| root("dialog")) {
+            let mut fields = part("dialog", dialog);
+            let getters = self.dialog_props.iter().filter(|(k, _)| key("dialog", k))
+                .filter_map(|(k, prop)| Some((k, prop.get("get")?.as_str()?)));
+            let mut local = None;
+            for (k, get) in getters {
+                let local = local.get_or_insert_with(|| Value::Object(self.dialog_local_scope()));
+                fields[k.as_str()] = super::effects::value_to_json(&super::expr::eval(get, local));
             }
-            ctx.insert("dialog".to_string(), serde_json::Value::Object(dialog_obj));
+            ctx.insert("dialog".to_string(), fields);
         }
 
         // Dialog params
-        if let Some(ref params) = self.dialog_params {
-            let params_obj: serde_json::Value = serde_json::Value::Object(
-                params.iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            );
-            ctx.insert("param".to_string(), params_obj);
+        if let Some(params) = self.dialog_params.as_ref().filter(|_| root("param")) {
+            ctx.insert("param".to_string(), part("param", params));
         }
 
-        serde_json::Value::Object(ctx)
+        ctx
     }
 }
 
