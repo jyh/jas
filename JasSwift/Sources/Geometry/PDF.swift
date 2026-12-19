@@ -625,13 +625,14 @@ public func documentToPdf(_ doc: Document) -> Data {
     guard let ctx = CGContext(consumer: consumer, mediaBox: &defaultMediaBox, nil) else {
         return Data()
     }
+    let printed = asPrinted(doc)
     for page in pages {
         var box = page.mediaBox
         let pageInfo: CFDictionary = [
             kCGPDFContextMediaBox as String: NSData(bytes: &box, length: MemoryLayout<CGRect>.size)
         ] as CFDictionary
         ctx.beginPDFPage(pageInfo)
-        drawPage(ctx, doc, page)
+        drawPage(ctx, printed, page)
         ctx.endPDFPage()
     }
     ctx.closePDF()
@@ -654,6 +655,8 @@ private struct Page {
     /// stamps the label as a small page-info string; per-ink
     /// channel extraction is a deferred follow-up.
     let separationLabel: String?
+    /// The colour of its artboard; nil for a page of them all.
+    let board: ArtboardFill?
 }
 
 // MARK: - Marks-and-Bleed PDF geometry (PRINT.md §Phase 2)
@@ -707,14 +710,14 @@ private func collectPages(_ doc: Document) -> [Page] {
             mediaBox: CGRect(x: 0, y: 0, width: w + extraW, height: h + extraH),
             srcX: x, srcY: y, srcW: w, srcH: h,
             trimXOff: trimXOff, trimYOff: trimYOff,
-            separationLabel: nil)]
+            separationLabel: nil, board: nil)]
     } else {
         base = doc.artboards.map { ab in
             Page(
                 mediaBox: CGRect(x: 0, y: 0, width: ab.width + extraW, height: ab.height + extraH),
                 srcX: ab.x, srcY: ab.y, srcW: ab.width, srcH: ab.height,
                 trimXOff: trimXOff, trimYOff: trimYOff,
-                separationLabel: nil)
+                separationLabel: nil, board: ab.fill)
         }
     }
     return expandForSeparations(doc, base)
@@ -739,7 +742,7 @@ private func expandForSeparations(_ doc: Document, _ base: [Page]) -> [Page] {
                 srcX: page.srcX, srcY: page.srcY,
                 srcW: page.srcW, srcH: page.srcH,
                 trimXOff: page.trimXOff, trimYOff: page.trimYOff,
-                separationLabel: ink.name))
+                separationLabel: ink.name, board: page.board))
         }
     }
     return expanded
@@ -788,30 +791,36 @@ private func drawPage(_ ctx: CGContext, _ doc: Document, _ page: Page) {
         }()
         ctx.setRenderingIntent(cgIntent)
     }
-    // Position the trim rect inside the (possibly bleed-extended)
-    // MediaBox. PDF is y-up, internal model is y-down. Flip the page
-    // CTM and translate so document-space (page.srcX, page.srcY)
-    // lands at the trim origin. User placement and scaling apply in
-    // page space (post-flip).
-    if page.trimXOff != 0 || page.trimYOff != 0 {
-        ctx.translateBy(x: CGFloat(page.trimXOff), y: CGFloat(page.trimYOff))
+    // The artwork, on its ground, as far as the bleed: the marks are beyond it.
+    let (top, right, bottom, left) = activeBleed(doc)
+    let paper = CGRect(x: page.trimXOff - left, y: page.trimYOff - bottom, width: page.srcW + left + right, height: page.srcH + top + bottom)
+    ctx.clip(to: paper)
+    // An artboard's colour is printed. Its white is the paper, which is drawn only
+    // where something is blended with it: a page starts empty.
+    if doc.layers.contains(where: { blends(.layer($0)) }) {
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(paper)
     }
-    ctx.translateBy(x: 0, y: page.srcH)
-    ctx.scaleBy(x: 1, y: -1)
+    func ground(_ rect: CGRect, _ fill: ArtboardFill) {
+        guard case .color(let hex) = fill, let (r, g, b, _) = Color.fromHex(hex)?.toRgba() else { return }
+        ctx.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
+        ctx.fill(rect)
+    }
+    if let board = page.board {
+        ground(paper, board)
+    } else {
+        for ab in doc.artboards {
+            ground(CGRect(x: page.trimXOff + ab.x - page.srcX, y: page.trimYOff + page.srcH - (ab.y - page.srcY) - ab.height,
+                          width: ab.width, height: ab.height), ab.fill)
+        }
+    }
+    // From the drawing, y down, to the page, y up; the artboard's corner, the
+    // job's own scale and offset.
     let (sx, sy) = scalingPair(doc)
     let (px, py) = (doc.printPreferences.placementX, doc.printPreferences.placementY)
-    if px != 0 || py != 0 {
-        ctx.translateBy(x: CGFloat(px), y: CGFloat(py))
-    }
-    if sx != 1 || sy != 1 {
-        ctx.scaleBy(x: CGFloat(sx), y: CGFloat(sy))
-    }
-    if page.srcX != 0 || page.srcY != 0 {
-        ctx.translateBy(x: CGFloat(-page.srcX), y: CGFloat(-page.srcY))
-    }
-    for layer in doc.layers {
-        emitElement(ctx, .layer(layer), filter: doc.printPreferences.printLayers, DocResolver(doc))
-    }
+    ctx.concatenate(CGAffineTransform(a: sx, b: 0, c: 0, d: -sy, tx: page.trimXOff + px - sx * page.srcX,
+                                      ty: page.trimYOff + page.srcH - py + sy * page.srcY))
+    drawPrinted(ctx, doc, page: page.mediaBox)
     ctx.restoreGState()
 
     // Marks render in PDF native coordinates (y-up, bottom-left
@@ -972,255 +981,46 @@ private func scalingPair(_ doc: Document) -> (Double, Double) {
 
 // MARK: - Element walk
 
-private func layerPassesFilter(_ layer: Layer, _ filter: PrintLayers) -> Bool {
-    switch filter {
-    case .all: return true
-    case .visible, .visiblePrintable:
-        return layer.visibility != .invisible
+/// Whether anything of `elem` is blended with what is under it.
+private func blends(_ elem: Element) -> Bool {
+    if elem.blendMode != .normal { return true }
+    switch elem {
+    case .live(.transformed(let t)): return blends(t.child)
+    case .live(.reference): return true // Its original may; white under a page is no harm.
+    default: return elemKids(elem).contains(where: blends)
     }
 }
 
-private func emitElement(_ ctx: CGContext, _ el: Element, filter: PrintLayers, _ copies: ElementResolver) {
-    if el.visibility == .invisible { return }
-    switch el {
-    case .layer(let l):
-        if !layerPassesFilter(l, filter) { return }
-        ctx.saveGState()
-        applyTransform(ctx, l.transform)
-        for child in l.children {
-            emitElement(ctx, child, filter: filter, copies)
-        }
-        ctx.restoreGState()
-    case .group(let g):
-        ctx.saveGState()
-        applyTransform(ctx, g.transform)
-        for child in g.children {
-            emitElement(ctx, child, filter: filter, copies)
-        }
-        ctx.restoreGState()
-    case .rect(let r):
-        emitPaint(ctx, fill: r.fill, stroke: r.stroke, transform: r.transform) {
-            ctx.addRect(CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
-        }
-    case .line(let l):
-        emitStrokeOnly(ctx, stroke: l.stroke, transform: l.transform) {
-            ctx.move(to: CGPoint(x: l.x1, y: l.y1))
-            ctx.addLine(to: CGPoint(x: l.x2, y: l.y2))
-        }
-    case .ellipse(let e):
-        emitPaint(ctx, fill: e.fill, stroke: e.stroke, transform: e.transform) {
-            ctx.addEllipse(in: CGRect(x: e.cx - e.rx, y: e.cy - e.ry, width: 2 * e.rx, height: 2 * e.ry))
-        }
-    case .polyline(let p):
-        emitPaint(ctx, fill: p.fill, stroke: p.stroke, transform: p.transform) {
-            addPolyline(ctx, p.points, close: false)
-        }
-    case .polygon(let p):
-        emitPaint(ctx, fill: p.fill, stroke: p.stroke, transform: p.transform) {
-            addPolyline(ctx, p.points, close: true)
-        }
-    case .path(let p):
-        emitPaint(ctx, fill: p.fill, stroke: p.stroke, transform: p.transform) {
-            addPathCommands(ctx, p.d)
-        }
-    case .text(let t):
-        emitText(ctx, t)
-    // A live copy prints what its original prints.
-    case .live(.reference(let r)):
-        guard let original = r.drawn(copies) else { return }
-        ctx.saveGState()
-        applyTransform(ctx, r.transform)
-        emitElement(ctx, original, filter: filter, Within(outside: copies, original: r.target))
-        ctx.restoreGState()
-    // What the Scale tool leaves, as it is drawn: the matrix over the child, or
-    // in the child's coordinates where the stroke keeps its width.
-    case .live(.transformed(let t)):
-        ctx.saveGState()
-        applyTransform(ctx, t.transform)
-        if t.scaleStrokes {
-            applyTransform(ctx, t.matrix)
-            emitElement(ctx, t.child, filter: filter, copies)
-        } else if let (child, within) = drawnKept(t, precision: DEFAULT_PRECISION, copies) {
-            emitElement(ctx, child, filter: filter, within)
-        }
-        ctx.restoreGState()
-    case .textPath, .live:
-        // Phase 1B deferral.
-        break
+private func elemKids(_ elem: Element) -> [Element] {
+    switch elem {
+    case .layer(let l): return l.children
+    case .group(let g): return g.children
+    default: return []
     }
 }
 
-private func applyTransform(_ ctx: CGContext, _ t: Transform?) {
-    guard let t = t else { return }
-    ctx.concatenate(CGAffineTransform(a: CGFloat(t.a), b: CGFloat(t.b),
-                                       c: CGFloat(t.c), d: CGFloat(t.d),
-                                       tx: CGFloat(t.e), ty: CGFloat(t.f)))
-}
-
-private func emitPaint(
-    _ ctx: CGContext,
-    fill: Fill?, stroke: Stroke?, transform: Transform?,
-    addGeom: () -> Void
-) {
-    if fill == nil && stroke == nil { return }
-    ctx.saveGState()
-    applyTransform(ctx, transform)
-    addGeom()
-    if let f = fill {
-        let (r, g, b, a) = f.color.toRgba()
-        ctx.setFillColor(CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * f.opacity)))
-    }
-    if let s = stroke {
-        let (r, g, b, a) = s.color.toRgba()
-        ctx.setStrokeColor(CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * s.opacity)))
-        ctx.setLineWidth(CGFloat(s.width))
-        applyStrokeStyle(ctx, s)
-    }
-    let mode: CGPathDrawingMode
-    switch (fill != nil, stroke != nil) {
-    case (true, true):  mode = .fillStroke
-    case (true, false): mode = .fill
-    case (false, true): mode = .stroke
-    default:            mode = .fill
-    }
-    ctx.drawPath(using: mode)
-    ctx.restoreGState()
-}
-
-private func emitStrokeOnly(
-    _ ctx: CGContext,
-    stroke: Stroke?, transform: Transform?,
-    addGeom: () -> Void
-) {
-    guard let s = stroke else { return }
-    ctx.saveGState()
-    applyTransform(ctx, transform)
-    addGeom()
-    let (r, g, b, a) = s.color.toRgba()
-    ctx.setStrokeColor(CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * s.opacity)))
-    ctx.setLineWidth(CGFloat(s.width))
-    applyStrokeStyle(ctx, s)
-    ctx.strokePath()
-    ctx.restoreGState()
-}
-
-/// The stroke's cap, join, miter limit and dash (PDF 1.7 §8.4.3), each set
-/// ONLY when it differs from PDF's own default (butt, miter, 10, solid), so
-/// a default stroke's operators are unchanged. The dash lengths are already
-/// in pt, like the width. Mirrors Rust's `emit_stroke_style`: before this,
-/// a dashed line printed solid and every cap and join printed as butt/miter.
-private func applyStrokeStyle(_ ctx: CGContext, _ s: Stroke) {
-    switch s.linecap {
-    case .butt: break
-    case .round: ctx.setLineCap(.round)
-    case .square: ctx.setLineCap(.square)
-    }
-    switch s.linejoin {
-    case .miter: break
-    case .round: ctx.setLineJoin(.round)
-    case .bevel: ctx.setLineJoin(.bevel)
-    }
-    if s.miterLimit != 10 { ctx.setMiterLimit(CGFloat(s.miterLimit)) }
-    if !s.dashPattern.isEmpty {
-        ctx.setLineDash(phase: 0, lengths: s.dashPattern.map { CGFloat($0) })
-    }
-}
-
-private func addPolyline(_ ctx: CGContext, _ points: [(Double, Double)], close: Bool) {
-    guard !points.isEmpty else { return }
-    ctx.move(to: CGPoint(x: points[0].0, y: points[0].1))
-    for p in points.dropFirst() {
-        ctx.addLine(to: CGPoint(x: p.0, y: p.1))
-    }
-    if close { ctx.closePath() }
-}
-
-private func addPathCommands(_ ctx: CGContext, _ commands: [PathCommand]) {
-    var cur: (Double, Double) = (0, 0)
-    var prevCubicCp: (Double, Double)? = nil
-    var prevQuadCp: (Double, Double)? = nil
-    for cmd in commands {
-        switch cmd {
-        case .moveTo(let x, let y):
-            ctx.move(to: CGPoint(x: x, y: y))
-            cur = (x, y); prevCubicCp = nil; prevQuadCp = nil
-        case .lineTo(let x, let y):
-            ctx.addLine(to: CGPoint(x: x, y: y))
-            cur = (x, y); prevCubicCp = nil; prevQuadCp = nil
-        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
-            ctx.addCurve(to: CGPoint(x: x, y: y),
-                         control1: CGPoint(x: x1, y: y1),
-                         control2: CGPoint(x: x2, y: y2))
-            cur = (x, y); prevCubicCp = (x2, y2); prevQuadCp = nil
-        case .smoothCurveTo(let x2, let y2, let x, let y):
-            let (x1, y1): (Double, Double) = {
-                if let p = prevCubicCp { return (2 * cur.0 - p.0, 2 * cur.1 - p.1) }
-                return cur
-            }()
-            ctx.addCurve(to: CGPoint(x: x, y: y),
-                         control1: CGPoint(x: x1, y: y1),
-                         control2: CGPoint(x: x2, y: y2))
-            cur = (x, y); prevCubicCp = (x2, y2); prevQuadCp = nil
-        case .quadTo(let x1, let y1, let x, let y):
-            ctx.addQuadCurve(to: CGPoint(x: x, y: y),
-                             control: CGPoint(x: x1, y: y1))
-            cur = (x, y); prevCubicCp = nil; prevQuadCp = (x1, y1)
-        case .smoothQuadTo(let x, let y):
-            let qCtrl: (Double, Double) = {
-                if let p = prevQuadCp { return (2 * cur.0 - p.0, 2 * cur.1 - p.1) }
-                return cur
-            }()
-            ctx.addQuadCurve(to: CGPoint(x: x, y: y),
-                             control: CGPoint(x: qCtrl.0, y: qCtrl.1))
-            cur = (x, y); prevCubicCp = nil; prevQuadCp = qCtrl
-        case .arcTo(_, _, _, _, _, let x, let y):
-            // A straight line to the end. No opened document holds an arc: the
-            // readers write each out as curves (`plainSegments`).
-            ctx.addLine(to: CGPoint(x: x, y: y))
-            cur = (x, y); prevCubicCp = nil; prevQuadCp = nil
-        case .closePath:
-            ctx.closePath()
-            prevCubicCp = nil; prevQuadCp = nil
+/// The document as it is printed: the layers the job asks for, and each thing with
+/// its looks, as an outline is a way of seeing the screen (PRINT.md, What is
+/// printed).
+private func asPrinted(_ doc: Document) -> Document {
+    let all = doc.printPreferences.printLayers == .all
+    func printed(_ elem: Element) -> Element {
+        var shown = elem.visibility == .outline ? Visibility.preview : elem.visibility
+        if case .layer = elem, all, shown == .invisible { shown = .preview }
+        var out = shown == elem.visibility ? elem : elem.withVisibility(shown)
+        switch out {
+        case .layer(let l): out = .layer(l.withChildren(l.children.map(printed)))
+        case .group(let g): out = .group(g.withChildren(g.children.map(printed)))
+        case .live(.transformed(var t)):
+            t.child = printed(t.child)
+            out = .live(.transformed(t))
+        default: break
         }
+        return out
     }
-}
-
-private func emitText(_ ctx: CGContext, _ t: Text) {
-    let s = t.tspans.map(\.content).joined()
-    if s.isEmpty { return }
-    let (r, g, b, a) = (t.fill?.color ?? Color.black).toRgba()
-    let fillAlpha = (t.fill?.opacity ?? 1.0) * a
-    // The face the canvas draws and the measurer measures (`resolveFont`,
-    // the same bold/italic rule as the canvas): a bold or italic label was
-    // shown regular, so it also no longer matched its own measured width.
-    // Mirrors Rust's bold/italic faces (#266).
-    let font = resolveFont(family: t.fontFamily, bold: t.fontWeight == "bold",
-                           italic: t.fontStyle == "italic" || t.fontStyle == "oblique",
-                           size: t.fontSize)
-    let attrs: [NSAttributedString.Key: Any] = [
-        .font: font,
-        .foregroundColor: NSColor(red: CGFloat(r), green: CGFloat(g),
-                                  blue: CGFloat(b), alpha: CGFloat(fillAlpha)),
-    ]
-    let attr = NSAttributedString(string: s, attributes: attrs)
-    ctx.saveGState()
-    applyTransform(ctx, t.transform)
-    // The page CTM has Y flipped; re-flip locally so the text reads
-    // right-side up. The origin is the BASELINE: the model's `y` is the top
-    // of the line box and the baseline is `y + 0.8 * fontSize`, the law the
-    // SVG writer uses (`svgY`) and Rust's `emit_text` states. The line is
-    // drawn with CoreText at that baseline; `NSAttributedString.draw(at:)`
-    // anchored the line box instead, which put every label ~one line high.
-    // The anchor moves the line's start left of `x` by `anchorShift` of its
-    // width, measured exactly as the bounds measure it, so the shown text and
-    // the selection box agree. (This exporter shows the content as one line.)
-    // Mirrors Rust `emit_text`.
-    let dx = t.textAnchor.isEmpty ? 0 : t.anchorShift(
-        renderedTextWidth(s, family: t.fontFamily, weight: t.fontWeight,
-                          style: t.fontStyle, size: t.fontSize))
-    ctx.translateBy(x: CGFloat(t.x + dx), y: CGFloat(t.y + t.fontSize * 0.8))
-    ctx.scaleBy(x: 1, y: -1)
-    ctx.textPosition = .zero
-    CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
-    ctx.restoreGState()
+    let layers = doc.layers.map { l -> Layer in
+        guard case .layer(let out) = printed(.layer(l)) else { return l }
+        return out
+    }
+    return doc.replacing(layers: layers, symbols: doc.symbols.map(printed))
 }

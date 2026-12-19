@@ -960,78 +960,213 @@ def _safe_float(s: str | None, default: float = 0.0) -> float:
 
 
 _NAMED_COLORS: dict[str, tuple[int, int, int]] = {
-    "black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0),
-    "green": (0, 128, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0),
-    "cyan": (0, 255, 255), "magenta": (255, 0, 255), "gray": (128, 128, 128),
-    "grey": (128, 128, 128), "silver": (192, 192, 192), "maroon": (128, 0, 0),
-    "olive": (128, 128, 0), "lime": (0, 255, 0), "aqua": (0, 255, 255),
-    "teal": (0, 128, 128), "navy": (0, 0, 128), "fuchsia": (255, 0, 255),
-    "purple": (128, 0, 128), "orange": (255, 165, 0), "pink": (255, 192, 203),
-    "brown": (165, 42, 42), "coral": (255, 127, 80), "crimson": (220, 20, 60),
-    "gold": (255, 215, 0), "indigo": (75, 0, 130), "ivory": (255, 255, 240),
-    "khaki": (240, 230, 140), "lavender": (230, 230, 250), "plum": (221, 160, 221),
-    "salmon": (250, 128, 114), "sienna": (160, 82, 45), "tan": (210, 180, 140),
-    "tomato": (255, 99, 71), "turquoise": (64, 224, 208), "violet": (238, 130, 238),
-    "wheat": (245, 222, 179), "steelblue": (70, 130, 180), "skyblue": (135, 206, 235),
-    "slategray": (112, 128, 144), "slategrey": (112, 128, 144),
-    "darkgray": (169, 169, 169), "darkgrey": (169, 169, 169),
-    "lightgray": (211, 211, 211), "lightgrey": (211, 211, 211),
-    "darkblue": (0, 0, 139), "darkgreen": (0, 100, 0), "darkred": (139, 0, 0),
+    "aliceblue": (240, 248, 255), "antiquewhite": (250, 235, 215), "aqua": (0, 255, 255),
+    "aquamarine": (127, 255, 212), "azure": (240, 255, 255), "beige": (245, 245, 220),
+    "bisque": (255, 228, 196), "black": (0, 0, 0), "blanchedalmond": (255, 235, 205),
+    "blue": (0, 0, 255), "blueviolet": (138, 43, 226), "brown": (165, 42, 42),
+    "burlywood": (222, 184, 135), "cadetblue": (95, 158, 160), "chartreuse": (127, 255, 0),
+    "chocolate": (210, 105, 30), "coral": (255, 127, 80), "cornflowerblue": (100, 149, 237),
+    "cornsilk": (255, 248, 220), "crimson": (220, 20, 60), "cyan": (0, 255, 255),
+    "darkblue": (0, 0, 139), "darkcyan": (0, 139, 139), "darkgoldenrod": (184, 134, 11),
+    "darkgray": (169, 169, 169), "darkgreen": (0, 100, 0), "darkgrey": (169, 169, 169),
+    "darkkhaki": (189, 183, 107), "darkmagenta": (139, 0, 139), "darkolivegreen": (85, 107, 47),
+    "darkorange": (255, 140, 0), "darkorchid": (153, 50, 204), "darkred": (139, 0, 0),
+    "darksalmon": (233, 150, 122), "darkseagreen": (143, 188, 143), "darkslateblue": (72, 61, 139),
+    "darkslategray": (47, 79, 79), "darkslategrey": (47, 79, 79), "darkturquoise": (0, 206, 209),
+    "darkviolet": (148, 0, 211), "deeppink": (255, 20, 147), "deepskyblue": (0, 191, 255),
+    "dimgray": (105, 105, 105), "dimgrey": (105, 105, 105), "dodgerblue": (30, 144, 255),
+    "firebrick": (178, 34, 34), "floralwhite": (255, 250, 240), "forestgreen": (34, 139, 34),
+    "fuchsia": (255, 0, 255), "gainsboro": (220, 220, 220), "ghostwhite": (248, 248, 255),
+    "gold": (255, 215, 0), "goldenrod": (218, 165, 32), "gray": (128, 128, 128),
+    "green": (0, 128, 0), "greenyellow": (173, 255, 47), "grey": (128, 128, 128),
+    "honeydew": (240, 255, 240), "hotpink": (255, 105, 180), "indianred": (205, 92, 92),
+    "indigo": (75, 0, 130), "ivory": (255, 255, 240), "khaki": (240, 230, 140),
+    "lavender": (230, 230, 250), "lavenderblush": (255, 240, 245), "lawngreen": (124, 252, 0),
+    "lemonchiffon": (255, 250, 205), "lightblue": (173, 216, 230), "lightcoral": (240, 128, 128),
+    "lightcyan": (224, 255, 255), "lightgoldenrodyellow": (250, 250, 210),
+    "lightgray": (211, 211, 211), "lightgreen": (144, 238, 144), "lightgrey": (211, 211, 211),
+    "lightpink": (255, 182, 193), "lightsalmon": (255, 160, 122), "lightseagreen": (32, 178, 170),
+    "lightskyblue": (135, 206, 250), "lightslategray": (119, 136, 153),
+    "lightslategrey": (119, 136, 153), "lightsteelblue": (176, 196, 222),
+    "lightyellow": (255, 255, 224), "lime": (0, 255, 0), "limegreen": (50, 205, 50),
+    "linen": (250, 240, 230), "magenta": (255, 0, 255), "maroon": (128, 0, 0),
+    "mediumaquamarine": (102, 205, 170), "mediumblue": (0, 0, 205), "mediumorchid": (186, 85, 211),
+    "mediumpurple": (147, 112, 219), "mediumseagreen": (60, 179, 113),
+    "mediumslateblue": (123, 104, 238), "mediumspringgreen": (0, 250, 154),
+    "mediumturquoise": (72, 209, 204), "mediumvioletred": (199, 21, 133),
+    "midnightblue": (25, 25, 112), "mintcream": (245, 255, 250), "mistyrose": (255, 228, 225),
+    "moccasin": (255, 228, 181), "navajowhite": (255, 222, 173), "navy": (0, 0, 128),
+    "oldlace": (253, 245, 230), "olive": (128, 128, 0), "olivedrab": (107, 142, 35),
+    "orange": (255, 165, 0), "orangered": (255, 69, 0), "orchid": (218, 112, 214),
+    "palegoldenrod": (238, 232, 170), "palegreen": (152, 251, 152),
+    "paleturquoise": (175, 238, 238), "palevioletred": (219, 112, 147),
+    "papayawhip": (255, 239, 213), "peachpuff": (255, 218, 185), "peru": (205, 133, 63),
+    "pink": (255, 192, 203), "plum": (221, 160, 221), "powderblue": (176, 224, 230),
+    "purple": (128, 0, 128), "rebeccapurple": (102, 51, 153), "red": (255, 0, 0),
+    "rosybrown": (188, 143, 143), "royalblue": (65, 105, 225), "saddlebrown": (139, 69, 19),
+    "salmon": (250, 128, 114), "sandybrown": (244, 164, 96), "seagreen": (46, 139, 87),
+    "seashell": (255, 245, 238), "sienna": (160, 82, 45), "silver": (192, 192, 192),
+    "skyblue": (135, 206, 235), "slateblue": (106, 90, 205), "slategray": (112, 128, 144),
+    "slategrey": (112, 128, 144), "snow": (255, 250, 250), "springgreen": (0, 255, 127),
+    "steelblue": (70, 130, 180), "tan": (210, 180, 140), "teal": (0, 128, 128),
+    "thistle": (216, 191, 216), "tomato": (255, 99, 71), "turquoise": (64, 224, 208),
+    "violet": (238, 130, 238), "wheat": (245, 222, 179), "white": (255, 255, 255),
+    "whitesmoke": (245, 245, 245), "yellow": (255, 255, 0), "yellowgreen": (154, 205, 50),
 }
+
+
+def _parse_color_opt(s: str) -> Color | None:
+    """Parse color string without logging: rgb()/rgba(), #hex, or CSS Color 4 named color."""
+    s = s.strip()
+    low = s.lower()
+    if low == "none":
+        return None
+    named = _NAMED_COLORS.get(low)
+    if named is not None:
+        return RgbColor(named[0] / 255.0, named[1] / 255.0, named[2] / 255.0)
+    if s.startswith("#"):
+        h = s[1:]
+        try:
+            if len(h) == 3:
+                return RgbColor(
+                    int(h[0] + h[0], 16) / 255.0,
+                    int(h[1] + h[1], 16) / 255.0,
+                    int(h[2] + h[2], 16) / 255.0,
+                )
+            if len(h) == 4:
+                return RgbColor(
+                    int(h[0] + h[0], 16) / 255.0,
+                    int(h[1] + h[1], 16) / 255.0,
+                    int(h[2] + h[2], 16) / 255.0,
+                    int(h[3] + h[3], 16) / 255.0,
+                )
+            if len(h) == 6:
+                return RgbColor(
+                    int(h[0:2], 16) / 255.0,
+                    int(h[2:4], 16) / 255.0,
+                    int(h[4:6], 16) / 255.0,
+                )
+            if len(h) == 8:
+                return RgbColor(
+                    int(h[0:2], 16) / 255.0,
+                    int(h[2:4], 16) / 255.0,
+                    int(h[4:6], 16) / 255.0,
+                    int(h[6:8], 16) / 255.0,
+                )
+        except ValueError:
+            return None
+        return None
+    m = re.fullmatch(r"rgba?\(([^)]+)\)", s, re.IGNORECASE)
+    if m:
+        parts = [p.strip() for p in m.group(1).split(",")]
+        if len(parts) < 3:
+            return None
+        try:
+            r = int(parts[0]) / 255.0
+            g = int(parts[1]) / 255.0
+            b = int(parts[2]) / 255.0
+            a = float(parts[3]) if len(parts) > 3 else 1.0
+            return RgbColor(r, g, b, a)
+        except ValueError:
+            return None
+    return None
 
 
 def _parse_color(s: str) -> Color | None:
     """Parse color string: rgb()/rgba(), #RRGGBB, #RGB, named colors, or 'none'."""
     s = s.strip()
-    if s == "none":
+    if s.lower() == "none":
         return None
-    # Named SVG colors
-    named = _NAMED_COLORS.get(s.lower())
-    if named is not None:
-        return RgbColor(named[0] / 255.0, named[1] / 255.0, named[2] / 255.0)
-    # Hex colors: #RGB, #RGBA, #RRGGBB, #RRGGBBAA
-    if s.startswith("#"):
-        h = s[1:]
-        if len(h) == 3:
-            r = int(h[0] + h[0], 16) / 255.0
-            g = int(h[1] + h[1], 16) / 255.0
-            b = int(h[2] + h[2], 16) / 255.0
-            return RgbColor(r, g, b)
-        if len(h) == 4:
-            r = int(h[0] + h[0], 16) / 255.0
-            g = int(h[1] + h[1], 16) / 255.0
-            b = int(h[2] + h[2], 16) / 255.0
-            a = int(h[3] + h[3], 16) / 255.0
-            return RgbColor(r, g, b, a)
-        if len(h) == 6:
-            r = int(h[0:2], 16) / 255.0
-            g = int(h[2:4], 16) / 255.0
-            b = int(h[4:6], 16) / 255.0
-            return RgbColor(r, g, b)
-        if len(h) == 8:
-            r = int(h[0:2], 16) / 255.0
-            g = int(h[2:4], 16) / 255.0
-            b = int(h[4:6], 16) / 255.0
-            a = int(h[6:8], 16) / 255.0
-            return RgbColor(r, g, b, a)
-        return None
-    # rgb()/rgba() functional notation
-    m = re.match(r"rgba?\(([^)]+)\)", s)
-    if m:
-        parts = m.group(1).split(",")
-        r = int(parts[0].strip()) / 255.0
-        g = int(parts[1].strip()) / 255.0
-        b = int(parts[2].strip()) / 255.0
-        a = float(parts[3].strip()) if len(parts) > 3 else 1.0
-        return RgbColor(r, g, b, a)
+    c = _parse_color_opt(s)
+    if c is not None:
+        return c
     import logging
     logging.warning("Unrecognized SVG color value: %s", s)
     return None
 
 
-def _parse_fill(node: ET.Element) -> Fill | None:
-    val = node.get("fill")
-    if val is None or val == "none":
+def _is_valid_color_value(s: str) -> bool:
+    """Whether ``s`` is a valid CSS ``color`` value (not an unknown name)."""
+    low = s.strip().lower()
+    if low in ("transparent", "currentcolor"):
+        return True
+    return _parse_color_opt(s) is not None
+
+
+def _is_valid_paint_value(s: str) -> bool:
+    """Whether ``s`` is a valid SVG ``fill``/``stroke`` paint value."""
+    t = s.strip()
+    low = t.lower()
+    if low in ("none", "transparent", "currentcolor"):
+        return True
+    if low.startswith("url("):
+        close = t.find(")")
+        if close < 0:
+            return False
+        rest = t[close + 1:].strip()
+        if not rest:
+            return True
+        rlow = rest.lower()
+        return rlow in ("none", "transparent", "currentcolor") or _parse_color_opt(rest) is not None
+    return _parse_color_opt(t) is not None
+
+
+_PAINT_UNSET = object()
+
+
+def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, str]:
+    """Resolve inherited ``fill``, ``stroke``, and ``color`` on ``node``.
+
+    An unrecognized color name counts as not said, leaving the inherited paint
+    in force (as in Chrome).
+    """
+    here = dict(above)
+
+    def apply_prop(prop: str, raw: str) -> None:
+        v = raw.strip()
+        low = v.lower()
+        if low in ("inherit", "unset", "revert"):
+            return
+        if low == "initial":
+            here.pop(prop, None)
+            return
+        if prop == "color":
+            if low == "currentcolor":
+                return
+            if _is_valid_color_value(v):
+                here["color"] = v
+        elif _is_valid_paint_value(v):
+            here[prop] = v
+
+    for prop in ("fill", "stroke", "color"):
+        val = node.get(prop)
+        if val is not None:
+            apply_prop(prop, val)
+    style = node.get("style", "")
+    if style:
+        for decl in style.split(";"):
+            if ":" not in decl:
+                continue
+            k, v = decl.split(":", 1)
+            prop = k.strip().lower()
+            if prop not in ("fill", "stroke", "color"):
+                continue
+            v = re.sub(r"\s*!important\s*$", "", v.strip(), flags=re.IGNORECASE)
+            apply_prop(prop, v)
+    return here
+
+
+def _effective_paint(here: dict[str, str], prop: str, default: str | None) -> str | None:
+    val = here.get(prop, default)
+    if val is not None and val.strip().lower() == "currentcolor":
+        return here.get("color", "rgb(0,0,0)")
+    return val
+
+
+def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
+    if val is _PAINT_UNSET:
+        val = node.get("fill")
+    if val is None or val.strip().lower() == "none":
         return None
     c = _parse_color(val)
     if c is None:
@@ -1040,9 +1175,10 @@ def _parse_fill(node: ET.Element) -> Fill | None:
     return Fill(c, opacity)
 
 
-def _parse_stroke(node: ET.Element) -> Stroke | None:
-    val = node.get("stroke")
-    if val is None or val == "none":
+def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
+    if val is _PAINT_UNSET:
+        val = node.get("stroke")
+    if val is None or val.strip().lower() == "none":
         return None
     c = _parse_color(val)
     if c is None:
@@ -1145,156 +1281,265 @@ def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
     return tuple(result)
 
 
-# Path d-attribute tokenizer
-_PATH_CMD_RE = re.compile(r"([MmLlHhVvCcSsQqTtAaZz])|([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
+# SVG 2 section 9.3.9 path d-attribute parser
+_PATH_WSP = frozenset(" \t\n\x0c\r")
+_PATH_CMDS = frozenset("MmLlHhVvCcSsQqTtAaZz")
+_PATH_F32_MAX = 3.4028234663852886e38
 
 
 def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
-    """Parse an SVG path d attribute into PathCommands.
+    """Parse an SVG path d attribute into PathCommands (SVG 2 section 9.3.9).
 
     Supports both absolute (uppercase) and relative (lowercase) commands,
     including H/h (horizontal lineto) and V/v (vertical lineto).
     All commands are converted to absolute coordinates.
-    """
-    tokens = _PATH_CMD_RE.findall(d)
-    commands: list[PathCommand] = []
-    i = 0
-    cur_x = cur_y = 0.0  # current point (in px, before pt conversion)
-    start_x = start_y = 0.0  # subpath start (for Z)
 
-    def _next_num() -> float:
+    Matches browser error handling: a path must start with M/m, and on the
+    first syntax error parsing stops immediately, keeping every complete
+    segment parsed before the fault.
+    """
+    n = len(d)
+    i = 0
+
+    def _skip_wsp() -> None:
         nonlocal i
-        while i < len(tokens) and tokens[i][0]:
+        while i < n and d[i] in _PATH_WSP:
             i += 1
-        if i >= len(tokens):
-            raise ValueError("unexpected end of path data")
-        v = float(tokens[i][1])
-        i += 1
+
+    def _skip_comma_wsp() -> None:
+        nonlocal i
+        _skip_wsp()
+        if i < n and d[i] == ",":
+            i += 1
+            _skip_wsp()
+
+    def _next_num() -> float | None:
+        nonlocal i
+        start = i
+        if i < n and d[i] in "+-":
+            i += 1
+        int_start = i
+        while i < n and "0" <= d[i] <= "9":
+            i += 1
+        has_int = i > int_start
+        if i < n and d[i] == ".":
+            i += 1
+            frac_start = i
+            while i < n and "0" <= d[i] <= "9":
+                i += 1
+            if i == frac_start:
+                return None
+        elif not has_int:
+            return None
+        # Chrome's SVG number parser only enters the exponent branch when a
+        # character follows `e`/`E` (so `L79 76e` at EOF keeps `76` and stops
+        # at `e`, whereas `L79 76e V7` stops before the `L`).
+        if i + 1 < n and d[i] in "eE":
+            i += 1
+            if i < n and d[i] in "+-":
+                i += 1
+            exp_start = i
+            while i < n and "0" <= d[i] <= "9":
+                i += 1
+            if i == exp_start:
+                return None
+        try:
+            v = float(d[start:i])
+        except ValueError:
+            return None
+        if not math.isfinite(v) or abs(v) > _PATH_F32_MAX:
+            return None
+        _skip_comma_wsp()
         return v
 
-    def _next_flag() -> bool:
-        """An arc's mark is one digit, whatever follows it (``a2 2 0 012 2``)."""
-        num = tokens[i][1] if i < len(tokens) else ""
-        if len(num) > 1 and num[0] in "01":
-            tokens[i:i + 1] = [("", num[0]), ("", num[1:])]
-        return _next_num() != 0
+    def _next_nums(count: int) -> list[float] | None:
+        vals: list[float] = []
+        for _ in range(count):
+            v = _next_num()
+            if v is None:
+                return None
+            vals.append(v)
+        return vals
 
-    def _update(x: float, y: float) -> None:
-        nonlocal cur_x, cur_y
-        cur_x, cur_y = x, y
-
-    cmd = ""
-    while i < len(tokens):
-        cmd_str, num_str = tokens[i]
-        if cmd_str:
-            cmd = cmd_str
+    def _next_flag() -> bool | None:
+        """An arc flag is a single '0' or '1' digit (``a2 2 0 012 2``)."""
+        nonlocal i
+        if i < n and d[i] in "01":
+            flag = d[i] == "1"
             i += 1
-        elif not num_str or cmd in ("", "Z", "z"):
-            i += 1  # a number before any command, or after a close, is nobody's
-            continue
-        # A number elsewhere repeats the command before it.
+            _skip_comma_wsp()
+            return flag
+        return None
+
+    _skip_wsp()
+    if i >= n or d[i] not in "Mm":
+        return ()
+
+    commands: list[PathCommand] = []
+    cur_x = cur_y = 0.0  # current point (in px, before pt conversion)
+    start_x = start_y = 0.0  # subpath start (for Z)
+    cmd = ""
+
+    while i < n:
+        c = d[i]
+        if c in _PATH_CMDS:
+            cmd = c
+            i += 1
+            _skip_wsp()
+        elif cmd in ("", "Z", "z"):
+            break
 
         if cmd in ("Z", "z"):
             commands.append(ClosePath())
             cur_x, cur_y = start_x, start_y
         elif cmd == "M":
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = vals
             commands.append(MoveTo(_pt(x), _pt(y)))
-            _update(x, y)
-            start_x, start_y = x, y
+            cur_x = start_x = x
+            cur_y = start_y = y
             cmd = "L"  # the numbers after a move draw lines
         elif cmd == "m":
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = cur_x + vals[0], cur_y + vals[1]
             commands.append(MoveTo(_pt(x), _pt(y)))
-            _update(x, y)
-            start_x, start_y = x, y
+            cur_x = start_x = x
+            cur_y = start_y = y
             cmd = "l"
         elif cmd == "L":
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = vals
             commands.append(LineTo(_pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "l":
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = cur_x + vals[0], cur_y + vals[1]
             commands.append(LineTo(_pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "H":
             x = _next_num()
+            if x is None:
+                break
             commands.append(LineTo(_pt(x), _pt(cur_y)))
             cur_x = x
         elif cmd == "h":
-            x = cur_x + _next_num()
+            dx = _next_num()
+            if dx is None:
+                break
+            x = cur_x + dx
             commands.append(LineTo(_pt(x), _pt(cur_y)))
             cur_x = x
         elif cmd == "V":
             y = _next_num()
+            if y is None:
+                break
             commands.append(LineTo(_pt(cur_x), _pt(y)))
             cur_y = y
         elif cmd == "v":
-            y = cur_y + _next_num()
+            dy = _next_num()
+            if dy is None:
+                break
+            y = cur_y + dy
             commands.append(LineTo(_pt(cur_x), _pt(y)))
             cur_y = y
         elif cmd == "C":
-            x1, y1 = _next_num(), _next_num()
-            x2, y2 = _next_num(), _next_num()
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(6)
+            if vals is None:
+                break
+            x1, y1, x2, y2, x, y = vals
             commands.append(CurveTo(_pt(x1), _pt(y1), _pt(x2), _pt(y2),
                                     _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "c":
-            x1, y1 = cur_x + _next_num(), cur_y + _next_num()
-            x2, y2 = cur_x + _next_num(), cur_y + _next_num()
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(6)
+            if vals is None:
+                break
+            x1, y1 = cur_x + vals[0], cur_y + vals[1]
+            x2, y2 = cur_x + vals[2], cur_y + vals[3]
+            x, y = cur_x + vals[4], cur_y + vals[5]
             commands.append(CurveTo(_pt(x1), _pt(y1), _pt(x2), _pt(y2),
                                     _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "S":
-            x2, y2 = _next_num(), _next_num()
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(4)
+            if vals is None:
+                break
+            x2, y2, x, y = vals
             commands.append(SmoothCurveTo(_pt(x2), _pt(y2), _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "s":
-            x2, y2 = cur_x + _next_num(), cur_y + _next_num()
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(4)
+            if vals is None:
+                break
+            x2, y2 = cur_x + vals[0], cur_y + vals[1]
+            x, y = cur_x + vals[2], cur_y + vals[3]
             commands.append(SmoothCurveTo(_pt(x2), _pt(y2), _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "Q":
-            x1, y1 = _next_num(), _next_num()
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(4)
+            if vals is None:
+                break
+            x1, y1, x, y = vals
             commands.append(QuadTo(_pt(x1), _pt(y1), _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "q":
-            x1, y1 = cur_x + _next_num(), cur_y + _next_num()
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(4)
+            if vals is None:
+                break
+            x1, y1 = cur_x + vals[0], cur_y + vals[1]
+            x, y = cur_x + vals[2], cur_y + vals[3]
             commands.append(QuadTo(_pt(x1), _pt(y1), _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "T":
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = vals
             commands.append(SmoothQuadTo(_pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "t":
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = cur_x + vals[0], cur_y + vals[1]
             commands.append(SmoothQuadTo(_pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "A":
-            rx, ry = _next_num(), _next_num()
-            rotation = _next_num()
+            head = _next_nums(3)
+            if head is None:
+                break
             large_arc = _next_flag()
-            sweep = _next_flag()
-            x, y = _next_num(), _next_num()
+            sweep = _next_flag() if large_arc is not None else None
+            tail = _next_nums(2) if sweep is not None else None
+            if tail is None:
+                break
+            rx, ry, rotation = head
+            x, y = tail
             commands.append(ArcTo(_pt(rx), _pt(ry), rotation, large_arc, sweep,
                                   _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "a":
-            rx, ry = _next_num(), _next_num()
-            rotation = _next_num()
+            head = _next_nums(3)
+            if head is None:
+                break
             large_arc = _next_flag()
-            sweep = _next_flag()
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            sweep = _next_flag() if large_arc is not None else None
+            tail = _next_nums(2) if sweep is not None else None
+            if tail is None:
+                break
+            rx, ry, rotation = head
+            x, y = cur_x + tail[0], cur_y + tail[1]
             commands.append(ArcTo(_pt(rx), _pt(ry), rotation, large_arc, sweep,
                                   _pt(x), _pt(y)))
-            _update(x, y)
-        else:
-            i += 1  # skip unsupported commands
+            cur_x, cur_y = x, y
 
     return plain_segments(commands)
 
@@ -1564,10 +1809,10 @@ def _text_anchor_from_attr(v: str | None) -> str:
     return ""
 
 
-def _parse_element(node: ET.Element) -> Element | None:
+def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
     """Parse an SVG XML element into a document Element, blending and hidden as
     the node says (`_kept_attrs`)."""
-    elem = _parse_element_body(node)
+    elem = _parse_element_body(node, inherited or {})
     if elem is None:
         return None
     mode, visibility = _blend_mode(node), _visibility(node)
@@ -1576,10 +1821,18 @@ def _parse_element(node: ET.Element) -> Element | None:
     return elem
 
 
-def _parse_element_body(node: ET.Element) -> Element | None:
+def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
     tag = _strip_ns(node.tag)
-    fill = _parse_fill(node)
-    stroke = _parse_stroke(node)
+    here = _resolve_node_paint(node, inherited)
+    if tag in ("rect", "circle", "ellipse", "polyline", "polygon", "path", "text"):
+        fill = _parse_fill(node, _effective_paint(here, "fill", "rgb(0,0,0)"))
+        stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
+    elif tag == "line":
+        fill = None
+        stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
+    else:
+        fill = _parse_fill(node)
+        stroke = _parse_stroke(node)
     opacity = _parse_opacity(node)
     transform = _parse_transform(node)
     # User-visible name from inkscape:label (preferred) or <title> child.
@@ -1778,10 +2031,11 @@ def _parse_element_body(node: ET.Element) -> Element | None:
         # What each child wears AS SAVED: a compound shape of the old schema
         # has had its own transform rewritten by the time it is a child.
         worn_as_saved = []
+        child_inherited = {} if node.get("data-jas-live") is not None else here
         for child in node:
             if _strip_ns(child.tag) == "title":
                 continue  # title used for name; skip as element
-            elem = _parse_element(child)
+            elem = _parse_element(child, child_inherited)
             if elem is not None:
                 children.append(elem)
                 worn_as_saved.append(
@@ -2244,6 +2498,7 @@ def svg_to_document(svg: str) -> Document:
         # document order. Each <defs> child is its normal element (carrying its
         # id); instances ride the existing <use href="#id"> path in the layers.
         symbols: list[Element] = []
+        root_paint = _resolve_node_paint(root, {})
         for child in root:
             # Skip namedview — its children are pulled out above.
             if _strip_ns(child.tag) == "namedview":
@@ -2252,11 +2507,11 @@ def svg_to_document(svg: str) -> Document:
             # doc.symbols, never layers.
             if _strip_ns(child.tag) == "defs":
                 for def_child in child:
-                    master = _parse_element(def_child)
+                    master = _parse_element(def_child, root_paint)
                     if master is not None:
                         symbols.append(master)
                 continue
-            elem = _parse_element(child)
+            elem = _parse_element(child, root_paint)
             if elem is None:
                 continue
             if isinstance(elem, Layer):

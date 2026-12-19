@@ -671,7 +671,38 @@ private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
 }
 
-private func collectStdGradients(_ node: XMLElement, into out: inout [String: StdGradientDef]) {
+private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?) -> (Color, Double)? {
+    guard let raw = node.attribute(forName: "color")?.stringValue else { return inherited }
+    let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    if low == "initial" { return nil }
+    if low == "inherit" || low == "unset" || low == "revert" || low == "currentcolor" { return inherited }
+    if low == "transparent" { return (.black, 0) }
+    if let c = parseColorOpt(t) {
+        let (r, g, b, a) = c.toRgba()
+        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+    }
+    return inherited
+}
+
+private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (Color, Double) {
+    let t = (raw ?? "black").trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    if low == "transparent" { return (.black, 0) }
+    if low == "currentcolor" { return current ?? (.black, 1) }
+    if let c = parseColorOpt(t) {
+        let (r, g, b, a) = c.toRgba()
+        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+    }
+    return (.black, 1)
+}
+
+private func collectStdGradients(
+    _ node: XMLElement,
+    inheritedColor: (Color, Double)? = nil,
+    into out: inout [String: StdGradientDef]
+) {
+    let hereColor = nodeCurrentColor(node, inheritedColor)
     let tag = node.localName ?? ""
     if tag == "linearGradient" || tag == "radialGradient",
        let id = node.attribute(forName: "id")?.stringValue {
@@ -679,9 +710,10 @@ private func collectStdGradients(_ node: XMLElement, into out: inout [String: St
         for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
             let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
             let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
-            guard let off = parsed,
-                  let color = parseColor(c.attribute(forName: "stop-color")?.stringValue ?? "black") else { continue }
-            let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1)
+            guard let off = parsed else { continue }
+            let stopCur = nodeCurrentColor(c, hereColor)
+            let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
+            let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
             stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
                                       location: min(max(off, 0), 1) * 100, midpointToNext: 50))
         }
@@ -691,7 +723,9 @@ private func collectStdGradients(_ node: XMLElement, into out: inout [String: St
                                  userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
                                  attrs: attrs, stops: stops)
     }
-    for case let c as XMLElement in node.children ?? [] { collectStdGradients(c, into: &out) }
+    for case let c as XMLElement in node.children ?? [] {
+        collectStdGradients(c, inheritedColor: hereColor, into: &out)
+    }
 }
 
 /// The gradient attributes an `href` passes down (SVG 1.1 §13.2.2–3).
@@ -1545,23 +1579,58 @@ private func rootUserUnitPt(_ root: XMLElement) -> Double {
 }
 
 private let namedColors: [String: (Int, Int, Int)] = [
-    "black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0),
-    "green": (0, 128, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0),
-    "cyan": (0, 255, 255), "magenta": (255, 0, 255), "gray": (128, 128, 128),
-    "grey": (128, 128, 128), "silver": (192, 192, 192), "maroon": (128, 0, 0),
-    "olive": (128, 128, 0), "lime": (0, 255, 0), "aqua": (0, 255, 255),
-    "teal": (0, 128, 128), "navy": (0, 0, 128), "fuchsia": (255, 0, 255),
-    "purple": (128, 0, 128), "orange": (255, 165, 0), "pink": (255, 192, 203),
-    "brown": (165, 42, 42), "coral": (255, 127, 80), "crimson": (220, 20, 60),
-    "gold": (255, 215, 0), "indigo": (75, 0, 130), "ivory": (255, 255, 240),
-    "khaki": (240, 230, 140), "lavender": (230, 230, 250), "plum": (221, 160, 221),
-    "salmon": (250, 128, 114), "sienna": (160, 82, 45), "tan": (210, 180, 140),
-    "tomato": (255, 99, 71), "turquoise": (64, 224, 208), "violet": (238, 130, 238),
-    "wheat": (245, 222, 179), "steelblue": (70, 130, 180), "skyblue": (135, 206, 235),
-    "slategray": (112, 128, 144), "slategrey": (112, 128, 144),
-    "darkgray": (169, 169, 169), "darkgrey": (169, 169, 169),
-    "lightgray": (211, 211, 211), "lightgrey": (211, 211, 211),
-    "darkblue": (0, 0, 139), "darkgreen": (0, 100, 0), "darkred": (139, 0, 0),
+    "aliceblue": (240, 248, 255), "antiquewhite": (250, 235, 215), "aqua": (0, 255, 255),
+    "aquamarine": (127, 255, 212), "azure": (240, 255, 255), "beige": (245, 245, 220),
+    "bisque": (255, 228, 196), "black": (0, 0, 0), "blanchedalmond": (255, 235, 205),
+    "blue": (0, 0, 255), "blueviolet": (138, 43, 226), "brown": (165, 42, 42),
+    "burlywood": (222, 184, 135), "cadetblue": (95, 158, 160), "chartreuse": (127, 255, 0),
+    "chocolate": (210, 105, 30), "coral": (255, 127, 80), "cornflowerblue": (100, 149, 237),
+    "cornsilk": (255, 248, 220), "crimson": (220, 20, 60), "cyan": (0, 255, 255),
+    "darkblue": (0, 0, 139), "darkcyan": (0, 139, 139), "darkgoldenrod": (184, 134, 11),
+    "darkgray": (169, 169, 169), "darkgreen": (0, 100, 0), "darkgrey": (169, 169, 169),
+    "darkkhaki": (189, 183, 107), "darkmagenta": (139, 0, 139), "darkolivegreen": (85, 107, 47),
+    "darkorange": (255, 140, 0), "darkorchid": (153, 50, 204), "darkred": (139, 0, 0),
+    "darksalmon": (233, 150, 122), "darkseagreen": (143, 188, 143), "darkslateblue": (72, 61, 139),
+    "darkslategray": (47, 79, 79), "darkslategrey": (47, 79, 79), "darkturquoise": (0, 206, 209),
+    "darkviolet": (148, 0, 211), "deeppink": (255, 20, 147), "deepskyblue": (0, 191, 255),
+    "dimgray": (105, 105, 105), "dimgrey": (105, 105, 105), "dodgerblue": (30, 144, 255),
+    "firebrick": (178, 34, 34), "floralwhite": (255, 250, 240), "forestgreen": (34, 139, 34),
+    "fuchsia": (255, 0, 255), "gainsboro": (220, 220, 220), "ghostwhite": (248, 248, 255),
+    "gold": (255, 215, 0), "goldenrod": (218, 165, 32), "gray": (128, 128, 128),
+    "green": (0, 128, 0), "greenyellow": (173, 255, 47), "grey": (128, 128, 128),
+    "honeydew": (240, 255, 240), "hotpink": (255, 105, 180), "indianred": (205, 92, 92),
+    "indigo": (75, 0, 130), "ivory": (255, 255, 240), "khaki": (240, 230, 140),
+    "lavender": (230, 230, 250), "lavenderblush": (255, 240, 245), "lawngreen": (124, 252, 0),
+    "lemonchiffon": (255, 250, 205), "lightblue": (173, 216, 230), "lightcoral": (240, 128, 128),
+    "lightcyan": (224, 255, 255), "lightgoldenrodyellow": (250, 250, 210),
+    "lightgray": (211, 211, 211), "lightgreen": (144, 238, 144), "lightgrey": (211, 211, 211),
+    "lightpink": (255, 182, 193), "lightsalmon": (255, 160, 122), "lightseagreen": (32, 178, 170),
+    "lightskyblue": (135, 206, 250), "lightslategray": (119, 136, 153),
+    "lightslategrey": (119, 136, 153), "lightsteelblue": (176, 196, 222),
+    "lightyellow": (255, 255, 224), "lime": (0, 255, 0), "limegreen": (50, 205, 50),
+    "linen": (250, 240, 230), "magenta": (255, 0, 255), "maroon": (128, 0, 0),
+    "mediumaquamarine": (102, 205, 170), "mediumblue": (0, 0, 205), "mediumorchid": (186, 85, 211),
+    "mediumpurple": (147, 112, 219), "mediumseagreen": (60, 179, 113),
+    "mediumslateblue": (123, 104, 238), "mediumspringgreen": (0, 250, 154),
+    "mediumturquoise": (72, 209, 204), "mediumvioletred": (199, 21, 133),
+    "midnightblue": (25, 25, 112), "mintcream": (245, 255, 250), "mistyrose": (255, 228, 225),
+    "moccasin": (255, 228, 181), "navajowhite": (255, 222, 173), "navy": (0, 0, 128),
+    "oldlace": (253, 245, 230), "olive": (128, 128, 0), "olivedrab": (107, 142, 35),
+    "orange": (255, 165, 0), "orangered": (255, 69, 0), "orchid": (218, 112, 214),
+    "palegoldenrod": (238, 232, 170), "palegreen": (152, 251, 152),
+    "paleturquoise": (175, 238, 238), "palevioletred": (219, 112, 147),
+    "papayawhip": (255, 239, 213), "peachpuff": (255, 218, 185), "peru": (205, 133, 63),
+    "pink": (255, 192, 203), "plum": (221, 160, 221), "powderblue": (176, 224, 230),
+    "purple": (128, 0, 128), "rebeccapurple": (102, 51, 153), "red": (255, 0, 0),
+    "rosybrown": (188, 143, 143), "royalblue": (65, 105, 225), "saddlebrown": (139, 69, 19),
+    "salmon": (250, 128, 114), "sandybrown": (244, 164, 96), "seagreen": (46, 139, 87),
+    "seashell": (255, 245, 238), "sienna": (160, 82, 45), "silver": (192, 192, 192),
+    "skyblue": (135, 206, 235), "slateblue": (106, 90, 205), "slategray": (112, 128, 144),
+    "slategrey": (112, 128, 144), "snow": (255, 250, 250), "springgreen": (0, 255, 127),
+    "steelblue": (70, 130, 180), "tan": (210, 180, 140), "teal": (0, 128, 128),
+    "thistle": (216, 191, 216), "tomato": (255, 99, 71), "turquoise": (64, 224, 208),
+    "violet": (238, 130, 238), "wheat": (245, 222, 179), "white": (255, 255, 255),
+    "whitesmoke": (245, 245, 245), "yellow": (255, 255, 0), "yellowgreen": (154, 205, 50),
 ]
 
 /// SVG/CSS named-color lookup, shared with the overlay-style color parser
@@ -1605,11 +1674,12 @@ private func colorFunction(_ s: String) -> Color? {
     }
 }
 
-private func parseColor(_ s: String) -> Color? {
+private func parseColorOpt(_ s: String) -> Color? {
     let s = s.trimmingCharacters(in: .whitespaces)
-    if s == "none" { return nil }
-    // Named SVG colors
-    if let (r, g, b) = namedColors[s.lowercased()] {
+    let low = s.lowercased()
+    if low == "none" { return nil }
+    // Named SVG/CSS Color 4 colors
+    if let (r, g, b) = namedColors[low] {
         return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
     }
     // Hex colors: #RGB, #RGBA, #RRGGBB, #RRGGBBAA
@@ -1645,9 +1715,42 @@ private func parseColor(_ s: String) -> Color? {
         }
         return nil
     }
-    if let c = colorFunction(s) { return c }
-    print("Warning: unrecognized SVG color value: \(s)")
+    return colorFunction(s)
+}
+
+private func parseColor(_ s: String) -> Color? {
+    let trimmed = s.trimmingCharacters(in: .whitespaces)
+    if trimmed.lowercased() == "none" { return nil }
+    if let c = parseColorOpt(trimmed) { return c }
+    print("Warning: unrecognized SVG color value: \(trimmed)")
     return nil
+}
+
+private func isCssWideKeyword(_ s: String) -> Bool {
+    let low = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return low == "inherit" || low == "initial" || low == "unset" || low == "revert"
+}
+
+/// Whether `s` is a valid CSS `color` value (not an unknown name).
+func isValidSvgColorValue(_ s: String) -> Bool {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    return low == "transparent" || low == "currentcolor" || parseColorOpt(t) != nil
+}
+
+/// Whether `s` is a valid SVG `fill`/`stroke` paint value.
+func isValidSvgPaintValue(_ s: String) -> Bool {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    if low == "none" || low == "transparent" || low == "currentcolor" { return true }
+    if low.hasPrefix("url(") {
+        guard let close = t.firstIndex(of: ")") else { return false }
+        let rest = t[t.index(after: close)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        if rest.isEmpty { return true }
+        let rlow = rest.lowercased()
+        return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(rest) != nil
+    }
+    return parseColorOpt(t) != nil
 }
 
 /// Parse an SVG `<tspan>` child node into one or more Tspans. Only
@@ -1939,7 +2042,8 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
 }
 
 private func parseFill(_ node: XMLElement) -> Fill? {
-    guard let val = node.attribute(forName: "fill")?.stringValue, val != "none" else { return nil }
+    guard let val = node.attribute(forName: "fill")?.stringValue,
+          val.trimmingCharacters(in: .whitespaces).lowercased() != "none" else { return nil }
     // `url(#g) <colour>`: the colour is the element's own fill; a bare
     // `url(#g)` has none (I1b-2, as Rust's `parse_fill`).
     guard let c = parseColor(paintUrlId(val) != nil ? paintFallback(val) : val) else { return nil }
@@ -2088,129 +2192,212 @@ private func parsePoints(_ s: String) -> [(Double, Double)] {
     return stride(from: 0, to: v.count - 1, by: 2).map { (toPt(v[$0]), toPt(v[$0 + 1])) }
 }
 
-private func startsNumber(_ n: SvgNumbers) -> Bool {
-    var n = n
-    return n.next() != nil
+/// Byte cursor for SVG 2 section 9.3.9 path data. Matches browser error
+/// handling: a path must start with `M`/`m`, and parsing stops at the first
+/// syntax fault while keeping every complete segment parsed before it.
+private struct PathCursor {
+    let b: [UInt8]
+    var i = 0
+
+    init(_ s: String) { b = Array(s.utf8) }
+
+    var peek: UInt8? { i < b.count ? b[i] : nil }
+
+    private static func isWsp(_ c: UInt8) -> Bool {
+        c == 32 || c == 9 || c == 10 || c == 12 || c == 13
+    }
+
+    mutating func skipWsp() {
+        while i < b.count && Self.isWsp(b[i]) { i += 1 }
+    }
+
+    mutating func skipCommaWsp() {
+        skipWsp()
+        if peek == 44 {
+            i += 1
+            skipWsp()
+        }
+    }
+
+    mutating func nextNum() -> Double? {
+        let start = i
+        if let c = peek, c == 43 || c == 45 { i += 1 }
+        let intStart = i
+        while i < b.count && (48...57).contains(b[i]) { i += 1 }
+        let hasInt = i > intStart
+        if peek == 46 {
+            i += 1
+            let fracStart = i
+            while i < b.count && (48...57).contains(b[i]) { i += 1 }
+            if i == fracStart { return nil }
+        } else if !hasInt {
+            return nil
+        }
+        // Chrome's SVG number parser only enters the exponent branch when a
+        // character follows `e`/`E` (so `L79 76e` at EOF keeps `76` and stops
+        // at `e`, whereas `L79 76e V7` stops before the `L`).
+        if i + 1 < b.count, let c = peek, c == 101 || c == 69 {
+            i += 1
+            if let s = peek, s == 43 || s == 45 { i += 1 }
+            let expStart = i
+            while i < b.count && (48...57).contains(b[i]) { i += 1 }
+            if i == expStart { return nil }
+        }
+        guard let v = Double(String(decoding: b[start..<i], as: UTF8.self)),
+              v.isFinite, Float(v).isFinite else { return nil }
+        skipCommaWsp()
+        return v
+    }
+
+    /// An arc flag is a single `'0'` or `'1'` digit (`a2 2 0 012 2`).
+    mutating func nextFlag() -> Bool? {
+        guard let c = peek, c == 48 || c == 49 else { return nil }
+        i += 1
+        skipCommaWsp()
+        return c == 49
+    }
+}
+
+private func isPathCmd(_ c: UInt8) -> Bool {
+    switch c {
+    case 77, 109, 76, 108, 72, 104, 86, 118,
+         67, 99, 83, 115, 81, 113, 84, 116,
+         65, 97, 90, 122:
+        return true
+    default:
+        return false
+    }
 }
 
 private func parsePathD(_ d: String) -> [PathCommand] {
+    var cur = PathCursor(d)
+    cur.skipWsp()
+    guard let first = cur.peek, first == 77 || first == 109 else { return [] }
+
     var commands: [PathCommand] = []
-    var numbers = SvgNumbers(d)
     var curX = 0.0, curY = 0.0
     var startX = 0.0, startY = 0.0
-
-    func readNum() -> Double { numbers.next() ?? 0 }
-    /// An arc's flag is one digit (`a2 2 0 012 2`).
-    func readFlag() -> Bool { numbers.flag() == 1 }
+    var command: UInt8 = 0
 
     func update(_ x: Double, _ y: Double) { curX = x; curY = y }
 
     // A command is said once for all the segments that follow it, and the
     // numbers after a move draw lines.
-    var command: Character = " "
-    while let c = numbers.peek {
-        if "MmLlHhVvCcSsQqTtAaZz".utf8.contains(c) {
-            command = Character(UnicodeScalar(c))
-            numbers.skip()
-        } else if command == " " || command == "Z" || command == "z" || !startsNumber(numbers) {
-            numbers.skip() // a number after a close, or nothing known
-            continue
+    while let c = cur.peek {
+        if isPathCmd(c) {
+            command = c
+            cur.i += 1
+            cur.skipWsp()
+        } else if command == 0 || command == 90 || command == 122 {
+            break
         }
         switch command {
-        case "M":
-            let x = readNum(), y = readNum()
+        case 77: // M
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.moveTo(toPt(x), toPt(y)))
             update(x, y); startX = x; startY = y
-            command = "L"
-        case "m":
-            let x = curX + readNum(), y = curY + readNum()
+            command = 76 // L
+        case 109: // m
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx, y = curY + dy
             commands.append(.moveTo(toPt(x), toPt(y)))
             update(x, y); startX = x; startY = y
-            command = "l"
-        case "L":
-            let x = readNum(), y = readNum()
+            command = 108 // l
+        case 76: // L
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.lineTo(toPt(x), toPt(y)))
             update(x, y)
-        case "l":
-            let x = curX + readNum(), y = curY + readNum()
+        case 108: // l
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx, y = curY + dy
             commands.append(.lineTo(toPt(x), toPt(y)))
             update(x, y)
-        case "H":
-            let x = readNum()
+        case 72: // H
+            guard let x = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.lineTo(toPt(x), toPt(curY)))
             curX = x
-        case "h":
-            let x = curX + readNum()
+        case 104: // h
+            guard let dx = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx
             commands.append(.lineTo(toPt(x), toPt(curY)))
             curX = x
-        case "V":
-            let y = readNum()
+        case 86: // V
+            guard let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.lineTo(toPt(curX), toPt(y)))
             curY = y
-        case "v":
-            let y = curY + readNum()
+        case 118: // v
+            guard let dy = cur.nextNum() else { return plainSegments(commands) }
+            let y = curY + dy
             commands.append(.lineTo(toPt(curX), toPt(y)))
             curY = y
-        case "C":
-            let x1 = readNum(), y1 = readNum()
-            let x2 = readNum(), y2 = readNum()
-            let x = readNum(), y = readNum()
+        case 67: // C
+            guard let x1 = cur.nextNum(), let y1 = cur.nextNum(),
+                  let x2 = cur.nextNum(), let y2 = cur.nextNum(),
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.curveTo(x1: toPt(x1), y1: toPt(y1), x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "c":
-            let x1 = curX + readNum(), y1 = curY + readNum()
-            let x2 = curX + readNum(), y2 = curY + readNum()
-            let x = curX + readNum(), y = curY + readNum()
+        case 99: // c
+            guard let dx1 = cur.nextNum(), let dy1 = cur.nextNum(),
+                  let dx2 = cur.nextNum(), let dy2 = cur.nextNum(),
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x1 = curX + dx1, y1 = curY + dy1
+            let x2 = curX + dx2, y2 = curY + dy2
+            let x = curX + dx, y = curY + dy
             commands.append(.curveTo(x1: toPt(x1), y1: toPt(y1), x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "S":
-            let x2 = readNum(), y2 = readNum()
-            let x = readNum(), y = readNum()
+        case 83: // S
+            guard let x2 = cur.nextNum(), let y2 = cur.nextNum(),
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.smoothCurveTo(x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "s":
-            let x2 = curX + readNum(), y2 = curY + readNum()
-            let x = curX + readNum(), y = curY + readNum()
+        case 115: // s
+            guard let dx2 = cur.nextNum(), let dy2 = cur.nextNum(),
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x2 = curX + dx2, y2 = curY + dy2
+            let x = curX + dx, y = curY + dy
             commands.append(.smoothCurveTo(x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "Q":
-            let x1 = readNum(), y1 = readNum()
-            let x = readNum(), y = readNum()
+        case 81: // Q
+            guard let x1 = cur.nextNum(), let y1 = cur.nextNum(),
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.quadTo(x1: toPt(x1), y1: toPt(y1), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "q":
-            let x1 = curX + readNum(), y1 = curY + readNum()
-            let x = curX + readNum(), y = curY + readNum()
+        case 113: // q
+            guard let dx1 = cur.nextNum(), let dy1 = cur.nextNum(),
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x1 = curX + dx1, y1 = curY + dy1
+            let x = curX + dx, y = curY + dy
             commands.append(.quadTo(x1: toPt(x1), y1: toPt(y1), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "T":
-            let x = readNum(), y = readNum()
+        case 84: // T
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.smoothQuadTo(toPt(x), toPt(y)))
             update(x, y)
-        case "t":
-            let x = curX + readNum(), y = curY + readNum()
+        case 116: // t
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx, y = curY + dy
             commands.append(.smoothQuadTo(toPt(x), toPt(y)))
             update(x, y)
-        case "A":
-            let rx = readNum(), ry = readNum()
-            let rot = readNum()
-            let large = readFlag()
-            let sweep = readFlag()
-            let x = readNum(), y = readNum()
+        case 65: // A
+            guard let rx = cur.nextNum(), let ry = cur.nextNum(),
+                  let rot = cur.nextNum(),
+                  let large = cur.nextFlag(), let sweep = cur.nextFlag(),
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.arcTo(rx: toPt(rx), ry: toPt(ry), rotation: rot, largeArc: large, sweep: sweep, x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "a":
-            let rx = readNum(), ry = readNum()
-            let rot = readNum()
-            let large = readFlag()
-            let sweep = readFlag()
-            let x = curX + readNum(), y = curY + readNum()
+        case 97: // a
+            guard let rx = cur.nextNum(), let ry = cur.nextNum(),
+                  let rot = cur.nextNum(),
+                  let large = cur.nextFlag(), let sweep = cur.nextFlag(),
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx, y = curY + dy
             commands.append(.arcTo(rx: toPt(rx), ry: toPt(ry), rotation: rot, largeArc: large, sweep: sweep, x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "Z", "z":
+        case 90, 122: // Z, z
             commands.append(.closePath)
             curX = startX; curY = startY
-        default: break
+        default:
+            return plainSegments(commands)
         }
     }
     return plainSegments(commands)
@@ -2890,6 +3077,8 @@ private func cssKeyGreater(_ a: CssKey, _ b: CssKey) -> Bool {
 private func applyCss(_ node: XMLElement, _ rules: [CssRule], _ above: [CssElement]) {
     var winners: [String: (CssKey, String)] = [:]
     func offer(_ prop: String, _ key: CssKey, _ value: String) {
+        if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
+        if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
         if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
         winners[prop] = (key, value)
     }

@@ -19,7 +19,7 @@ specified features that are deferred until it exists:
 
 ## Architecture
 
-PDF-first. Each app uses a platform PDF library to render the document; the OS
+PDF-first. Each app renders the document to PDF; the OS
 print panel (or browser print) is a thin shell over the PDF output. This
 unifies "Print" and "Export to PDF" into one render pipeline and unblocks the
 deferred items above.
@@ -210,36 +210,44 @@ border and artboard outlines; full preview deferred).
 - **Export to PDF...** — opens an OS file-save sheet, then writes the same
   PDF that Print would produce, bypassing the print panel.
 
-### PDF rendering
+### What is printed
 
-A new module `geometry::pdf` (per-app) walks the Document and emits PDF using
-the per-language library. Phase 1B scope:
+**The page is the drawing.** The code that draws the canvas draws the page, so a
+thing that the canvas learns to draw is printed with no more work. The web and
+Windows share one painter interface, and the page has a painter that writes PDF
+(`geometry/pdf_painter.rs`); the Mac draws its canvas into a PDF (`drawPrinted`,
+`CanvasSubwindow.swift`). Until 2026-12-19 each had a second, smaller painter for
+the page, and what that one did not know was left out with no word said.
 
-- Artboards-as-pages (one page per artboard, in `document.artboards` order),
-  unless `ignore_artboards = true` (then a single page covering document
-  bounds).
-- Per-page render rect = artboard rect, clipped.
-- Element types: paths (fill + stroke), rect, line, circle, ellipse,
-  polyline, polygon, text (basic single-tspan), groups, layers (transforms
-  only).
-- Layer.print toggle honored according to `print_layers`.
-- Solid fills (no gradients), solid strokes (no dash arrays beyond the basic
-  pattern).
-- Composite RGB color only (CMYK conversion deferred to Phase 3).
-- `placement_x` / `placement_y` apply as the page origin.
-- `scaling_mode` applies a uniform scale on the page.
-- `auto_rotate`, `transverse`, `tile_*` deferred to later phases — fields
-  are stored but unobserved.
+- **Pages.** One for each artboard, in `document.artboards` order; with
+  `ignore_artboards`, one that covers them all.
+- **The ground.** An artboard's colour is printed. Its white is the paper, and is
+  drawn only on a page where something is blended, which the paper then counts in
+  as it does on the screen.
+- **The edge.** The drawing stops at the bleed. The marks are beyond it.
+- **Layers.** `print_layers` chooses: those that are seen, or all of them.
+- **The looks of things.** A layer or a shape that is shown as an outline is
+  printed in its own paint: the outline is a way of seeing the screen. What is
+  hidden is not printed.
+- **Compositing.** Every blending mode, opacity, opacity mask, gradient and page
+  setting of the canvas, live: the PDF holds groups, soft masks and shadings, not a
+  picture. A page set to knock out is its layers, each less what those above it
+  cover. On the Mac a mask, and a gradient that fades, go through a picture at 288
+  to the inch, and a page set to knock out is a picture whole, as the system's PDF
+  has no such compositing to give.
+- **Colour.** Composite RGB (inks are phase 3).
+- **`placement_x`, `placement_y`, `scaling_mode`** move and scale the drawing on the
+  page. `auto_rotate`, `transverse` and `tile_*` are stored and not used yet.
 
-**Deferred from Phase 1B PDF scope:**
+**Letters.** On the Mac they are the drawing's, with its fonts in the file. On the
+web and Windows the file holds no font yet: a plain line of text is printed in the
+nearest of the faces every reader has (Helvetica, Times, Courier), with the letters
+of Western languages; any other text, of several styles, in a frame, spaced or
+underlined, is one plain line; type on a path is left out.
 
-- Gradients
-- Dash arrays beyond a basic on/off
-- Masks
-- Blend modes other than Normal
-- Multi-tspan text (full character / paragraph attribute mapping)
-- Image elements (no Image element type yet)
-- Live elements (rendered as their evaluated geometry)
+`the_printed_page_is_the_drawing` (Rust) draws 191 pages with a PDF reader and holds
+them to the painting corpora of `test_fixtures/paint`; `thePrintedPageIsTheDrawing`
+(Swift) holds each to the Mac's own canvas.
 
 ### Persistence
 

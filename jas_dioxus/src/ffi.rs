@@ -2458,6 +2458,8 @@ pub unsafe extern "C" fn jas_document_pdf(e: *mut JasEngine) -> JasBytes {
     let Some(engine) = (unsafe { e.as_ref() }) else {
         return JasBytes::empty();
     };
+    // The brushes a path may name, as for a paint.
+    let _brushes = crate::algorithms::brush_json::register_brush_libraries(engine.with_store_mut(|s| s.get_data_path("brush_libraries")));
     JasBytes::from_vec(crate::geometry::pdf::document_to_pdf(engine.model.borrow().document()))
 }
 

@@ -2082,3 +2082,149 @@ private func everyFieldTspan() -> Tspan {
                 "\(name): round-trip miterLimit=\(reopened.miterLimit), expected \(expected)")
     }
 }
+
+/// Row 588: `paint/named_colors.json` — all 148 CSS Color 4 named colors and
+/// unknown-name/keyword paint inheritance, pinned against Chrome.
+@Test func cssNamedColorsAndUnknownPaintFixture() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("paint/named_colors.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let colors = try #require(fixture["colors"] as? [[String: Any]])
+    #expect(colors.count == 148)
+
+    func rgbBytes(_ c: Color) -> [Int] {
+        let (r, g, b, _) = c.toRgba()
+        return [Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())]
+    }
+
+    var rects = ""
+    for (idx, entry) in colors.enumerated() {
+        let name = try #require(entry["name"] as? String)
+        let x = (idx % 16) * 16
+        let y = (idx / 16) * 16
+        rects += "<rect id=\"\(name)\" x=\"\(x)\" y=\"\(y)\" width=\"16\" height=\"16\" fill=\"\(name)\" stroke=\"\(name)\"/>"
+    }
+    let gridDoc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 160\">\(rects)</svg>")
+    let gridElems = gridDoc.layers[0].children
+    #expect(gridElems.count == 148)
+    for (elem, entry) in zip(gridElems, colors) {
+        let name = try #require(entry["name"] as? String)
+        let want = try #require(entry["rgb"] as? [Int])
+        guard case .rect(let r) = elem else { Issue.record("expected rect for \(name)"); continue }
+        if let fill = r.fill {
+            #expect(rgbBytes(fill.color) == want, "fill rgb mismatch for '\(name)'")
+        } else {
+            Issue.record("fill vanished for named color '\(name)'")
+        }
+        if let stroke = r.stroke {
+            #expect(rgbBytes(stroke.color) == want, "stroke rgb mismatch for '\(name)'")
+        } else {
+            Issue.record("stroke vanished for named color '\(name)'")
+        }
+        if let named = svgNamedColor(name) {
+            #expect(rgbBytes(named) == want, "svgNamedColor mismatch for '\(name)'")
+        } else {
+            Issue.record("svgNamedColor returned nil for '\(name)'")
+        }
+    }
+
+    // Gradient stop-color uses the same table.
+    let gradDoc = svgToDocument(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"cornflowerblue\"/><stop offset=\"1\" stop-color=\"rebeccapurple\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"url(#g)\"/></svg>"
+    )
+    if case .rect(let gr) = gradDoc.layers[0].children[0], let g = gr.fillGradient {
+        #expect(g.stops.count >= 2)
+        #expect(g.stops.first?.color == "#6495ed")
+        #expect(g.stops.last?.color == "#663399")
+    } else {
+        Issue.record("expected rect with gradient")
+    }
+
+    func findById(_ elems: [Element], _ target: String) -> Element? {
+        for e in elems {
+            if e.id == target { return e }
+            switch e {
+            case .layer(let l):
+                if let found = findById(l.children, target) { return found }
+            case .group(let g):
+                if let found = findById(g.children, target) { return found }
+            default: break
+            }
+        }
+        return nil
+    }
+
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(!cases.isEmpty)
+    for c in cases {
+        let cname = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let doc = svgToDocument(svg)
+        guard let elem = findById(doc.layers.map { .layer($0) }, "t"),
+              case .rect(let r) = elem else {
+            Issue.record("missing target rect in '\(cname)'"); continue
+        }
+        if let want = c["fill"] as? [Int] {
+            if let fill = r.fill {
+                #expect(rgbBytes(fill.color) == want, "\(cname): fill rgb")
+            } else {
+                Issue.record("\(cname): fill vanished, expected \(want)")
+            }
+        } else {
+            #expect(r.fill == nil, "\(cname): expected no fill, got \(String(describing: r.fill))")
+        }
+        if let want = c["stroke"] as? [Int] {
+            if let stroke = r.stroke {
+                #expect(rgbBytes(stroke.color) == want, "\(cname): stroke rgb")
+            } else {
+                Issue.record("\(cname): stroke vanished, expected \(want)")
+            }
+        } else {
+            #expect(r.stroke == nil, "\(cname): expected no stroke, got \(String(describing: r.stroke))")
+        }
+    }
+
+    let stopCases = try #require(fixture["gradient_stops"] as? [[String: Any]])
+    #expect(!stopCases.isEmpty)
+    for sc in stopCases {
+        let sname = try #require(sc["name"] as? String)
+        let svg = try #require(sc["svg"] as? String)
+        let doc = svgToDocument(svg)
+        guard let elem = findById(doc.layers.map { .layer($0) }, "t"),
+              case .rect(let gr) = elem,
+              let g = gr.fillGradient else {
+            Issue.record("\(sname): missing target rect or gradient"); continue
+        }
+        let wantStops = try #require(sc["stops"] as? [[String: Any]])
+        #expect(wantStops.count == 2, "\(sname): fixture expects 2 endpoint stops")
+        #expect(g.stops.count >= 2, "\(sname): expected at least 2 stops, got \(g.stops.count)")
+        guard let firstStop = g.stops.first, let lastStop = g.stops.last else { continue }
+        for (idx, (got, want)) in zip([firstStop, lastStop], wantStops).enumerated() {
+            let wantRgb = try #require(want["rgb"] as? [Int])
+            let wantOp = try #require(want["opacity"] as? Double)
+            let gotColor = Color.fromHex(got.color) ?? .black
+            #expect(rgbBytes(gotColor) == wantRgb, "\(sname)[\(idx)]: stop rgb")
+            #expect(abs(got.opacity - wantOp) < 1e-6, "\(sname)[\(idx)]: stop opacity \(got.opacity), expected \(wantOp)")
+        }
+    }
+
+    // CSS stylesheet rule with an unknown color name is ignored, and an invalid
+    // url() fallback leaves the inherited paint in force.
+    for (label, body) in [
+        ("stylesheet unknown", #"<style>.bad { fill: notacolor; }</style><g fill="red"><rect id="t" x="0" y="0" width="16" height="16" class="bad"/></g>"#),
+        ("url with invalid fallback", #"<defs><linearGradient id="g"><stop offset="0" stop-color="blue"/></linearGradient></defs><g fill="red"><rect id="t" x="0" y="0" width="16" height="16" fill="url(#g) notacolor"/></g>"#),
+    ] {
+        let doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\">\(body)</svg>")
+        guard let elem = findById(doc.layers.map { .layer($0) }, "t"),
+              case .rect(let r) = elem else {
+            Issue.record("missing rect in \(label)"); continue
+        }
+        if let fill = r.fill {
+            #expect(rgbBytes(fill.color) == [255, 0, 0], "\(label)")
+        } else {
+            Issue.record("\(label): fill vanished")
+        }
+    }
+}

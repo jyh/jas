@@ -37,7 +37,9 @@ func pdfInflatedStreams(_ pdf: Data) -> [String] {
 /// The page-space origin (x, y-up) of the first text object: the last `cm`
 /// translation before `BT`, plus the `Tm` translation inside it.
 private func firstTextOrigin(_ pdf: Data) -> (Double, Double)? {
-    for s in pdfInflatedStreams(pdf) {
+    for stream in pdfInflatedStreams(pdf) {
+        // Where a line of it is broken says nothing.
+        let s = stream.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard let bt = s.range(of: " BT ") ?? s.range(of: "BT ") else { continue }
         let before = String(s[..<bt.lowerBound]), after = String(s[bt.upperBound...])
         func nums(_ t: String, _ op: String) -> [Double]? {
@@ -45,8 +47,9 @@ private func firstTextOrigin(_ pdf: Data) -> (Double, Double)? {
             let head = t[..<r.lowerBound].split(separator: " ").suffix(6).compactMap { Double($0) }
             return head.count == 6 ? head : nil
         }
-        guard let cm = nums(before, "cm"),
-              let tmEnd = after.range(of: " Tm"),
+        // Quartz may put the place wholly into the text's own matrix.
+        let cm = nums(before, "cm") ?? [1, 0, 0, 1, 0, 0]
+        guard let tmEnd = after.range(of: " Tm"),
               let tm = nums(String(after[..<tmEnd.upperBound]), "Tm") else { continue }
         return (cm[4] + tm[4], cm[5] + tm[5])
     }

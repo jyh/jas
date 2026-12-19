@@ -536,6 +536,24 @@
       },
       "notes": "How see-through a fill and a stroke are drawn (row 542). Both readers draw the same element and read the highest alpha in a box. Not seen: a brushed stroke, which needs a brush library, and the Windows painter, which draws through the same lowering as the web for shapes."
     },
+    "test_fixtures/path_data": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift",
+        "reference"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pins the Chrome-verified plain path drawn up to the first syntax fault, its segment count and command kinds; every reader asserts against the corpus directly",
+      "claim_style": {
+        "rust": "path literal (include_str! in src/geometry/svg.rs damaged_path_data_matches_chrome_fixture)",
+        "swift": "path literal (Tests/Geometry/SvgForeignTests.swift damagedPathDataMatchesChromeFixture)",
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_damaged_path_data.py)"
+      },
+      "notes": "SVG 2 section 9.3.9 damaged path data (row 592c): curated syntax-fault shapes plus seeded random damaged paths, each verified against headless Chrome (getTotalLength, getBBox, getPointAtLength). A reader must start with M/m, stop at the first syntax fault without dropping earlier complete segments or fabricating coordinates, and finish in linear time on pathological input."
+    },
     "test_fixtures/text_session": {
       "kind": "fixtures",
       "required_consumers": [

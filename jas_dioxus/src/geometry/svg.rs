@@ -693,7 +693,7 @@ struct StdGradientScope(HashMap<String, StdGradientDef>);
 impl StdGradientScope {
     fn enter(root: &XmlNode) -> Self {
         let mut found = HashMap::new();
-        collect_std_gradients(root, &mut found);
+        collect_std_gradients(root, None, &mut found);
         resolve_std_gradient_hrefs(&mut found);
         StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)))
     }
@@ -755,7 +755,48 @@ fn resolve_std_gradient_hrefs(found: &mut HashMap<String, StdGradientDef>) {
     found.extend(resolved);
 }
 
-fn collect_std_gradients(node: &XmlNode, out: &mut HashMap<String, StdGradientDef>) {
+fn color_rgb_alpha(c: Color) -> (Color, f64) {
+    let (r, g, b, a) = c.to_rgba();
+    (Color::rgb(r, g, b), a.clamp(0.0, 1.0))
+}
+
+fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option<(Color, f64)> {
+    let Some(raw) = node.attrs.get("color").map(|s| s.trim()) else {
+        return inherited;
+    };
+    if raw.eq_ignore_ascii_case("initial") {
+        return None;
+    }
+    if raw.eq_ignore_ascii_case("inherit")
+        || raw.eq_ignore_ascii_case("unset")
+        || raw.eq_ignore_ascii_case("revert")
+        || raw.eq_ignore_ascii_case("currentcolor")
+    {
+        return inherited;
+    }
+    if raw.eq_ignore_ascii_case("transparent") {
+        return Some((Color::BLACK, 0.0));
+    }
+    parse_color(raw).map(color_rgb_alpha).or(inherited)
+}
+
+fn resolve_stop_color(raw: Option<&str>, current: Option<(Color, f64)>) -> (Color, f64) {
+    let s = raw.map(str::trim).unwrap_or("black");
+    if s.eq_ignore_ascii_case("transparent") {
+        return (Color::BLACK, 0.0);
+    }
+    if s.eq_ignore_ascii_case("currentcolor") {
+        return current.unwrap_or((Color::BLACK, 1.0));
+    }
+    parse_color(s).map(color_rgb_alpha).unwrap_or((Color::BLACK, 1.0))
+}
+
+fn collect_std_gradients(
+    node: &XmlNode,
+    inherited_color: Option<(Color, f64)>,
+    out: &mut HashMap<String, StdGradientDef>,
+) {
+    let here_color = node_current_color(node, inherited_color);
     let tag = strip_ns(&node.tag);
     if tag == "linearGradient" || tag == "radialGradient" {
         if let Some(id) = node.attrs.get("id") {
@@ -767,8 +808,12 @@ fn collect_std_gradients(node: &XmlNode, out: &mut HashMap<String, StdGradientDe
                         Some(pct) => pct.trim().parse::<f64>().ok()? / 100.0,
                         None => raw.trim().parse::<f64>().ok()?,
                     }.clamp(0.0, 1.0);
-                    let color = parse_color(c.attrs.get("stop-color").map(String::as_str).unwrap_or("black"))?;
-                    let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0);
+                    let stop_cur = node_current_color(c, here_color);
+                    let (color, color_alpha) = resolve_stop_color(
+                        c.attrs.get("stop-color").map(String::as_str),
+                        stop_cur,
+                    );
+                    let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0) * color_alpha;
                     Some(GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
                                         midpoint_to_next: 50.0 })
                 })
@@ -782,7 +827,7 @@ fn collect_std_gradients(node: &XmlNode, out: &mut HashMap<String, StdGradientDe
         }
     }
     for c in &node.children {
-        collect_std_gradients(c, out);
+        collect_std_gradients(c, here_color, out);
     }
 }
 
@@ -2252,15 +2297,18 @@ fn get_s<'a>(node: &'a XmlNode, name: &str, default: &'a str) -> &'a str {
 
 fn parse_color(s: &str) -> Option<Color> {
     let s = s.trim();
-    if s == "none" {
+    if s.eq_ignore_ascii_case("none") {
         return None;
     }
-    // Named colors
-    if let Some(&(r, g, b)) = get_named_colors().get(s.to_lowercase().as_str()) {
+    // Named colors (CSS Color 4)
+    if let Some((r, g, b)) = lookup_named_color(&s.to_ascii_lowercase()) {
         return Some(Color::Rgb { r: r as f64 / 255.0, g: g as f64 / 255.0, b: b as f64 / 255.0, a: 1.0 });
     }
     // Hex
     if let Some(h) = s.strip_prefix('#') {
+        if !h.is_ascii() {
+            return None;
+        }
         if h.len() == 3 {
             let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()? as f64 / 255.0;
             let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()? as f64 / 255.0;
@@ -2317,9 +2365,42 @@ fn parse_color(s: &str) -> Option<Color> {
     }
 }
 
+fn is_css_wide_keyword(s: &str) -> bool {
+    matches!(s.trim().to_ascii_lowercase().as_str(), "inherit" | "initial" | "unset" | "revert")
+}
+
+/// Whether `s` is a valid CSS `color` value (not an unknown name).
+pub(super) fn is_valid_color_value(s: &str) -> bool {
+    let t = s.trim();
+    t.eq_ignore_ascii_case("transparent")
+        || t.eq_ignore_ascii_case("currentcolor")
+        || parse_color(t).is_some()
+}
+
+/// Whether `s` is a valid SVG `fill`/`stroke` paint value.
+pub(super) fn is_valid_paint_value(s: &str) -> bool {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("none")
+        || t.eq_ignore_ascii_case("transparent")
+        || t.eq_ignore_ascii_case("currentcolor")
+    {
+        return true;
+    }
+    if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
+        let Some(close) = t.find(')') else { return false };
+        let rest = t[close + 1..].trim();
+        return rest.is_empty()
+            || rest.eq_ignore_ascii_case("none")
+            || rest.eq_ignore_ascii_case("transparent")
+            || rest.eq_ignore_ascii_case("currentcolor")
+            || parse_color(rest).is_some();
+    }
+    parse_color(t).is_some()
+}
+
 fn parse_fill(node: &XmlNode) -> Option<Fill> {
     let val = node.attrs.get("fill")?;
-    if val == "none" {
+    if val.trim().eq_ignore_ascii_case("none") {
         return None;
     }
     let opacity = get_f(node, "fill-opacity", 1.0);
@@ -2513,230 +2594,305 @@ fn parse_points(s: &str) -> Vec<(f64, f64)> {
 }
 
 // ---------------------------------------------------------------------------
-// Path d-attribute tokenizer
+// Path d-attribute parser (SVG 2 section 9.3.9)
 // ---------------------------------------------------------------------------
 
+/// Byte cursor for SVG 2 path data. Matches browser error handling: a path must
+/// begin with `M`/`m`, and parsing stops at the first syntax fault while
+/// keeping every complete segment parsed before it.
+struct PathCursor<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> PathCursor<'a> {
+    fn new(s: &'a str) -> Self {
+        Self { b: s.as_bytes(), i: 0 }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.i).copied()
+    }
+
+    fn is_wsp(c: u8) -> bool {
+        matches!(c, b' ' | b'\t' | b'\n' | 0x0C | b'\r')
+    }
+
+    fn skip_wsp(&mut self) {
+        while self.i < self.b.len() && Self::is_wsp(self.b[self.i]) {
+            self.i += 1;
+        }
+    }
+
+    fn skip_comma_wsp(&mut self) {
+        self.skip_wsp();
+        if self.peek() == Some(b',') {
+            self.i += 1;
+            self.skip_wsp();
+        }
+    }
+
+    fn next_num(&mut self) -> Option<f64> {
+        let start = self.i;
+        if matches!(self.peek(), Some(b'+' | b'-')) {
+            self.i += 1;
+        }
+        let int_start = self.i;
+        while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+            self.i += 1;
+        }
+        let has_int = self.i > int_start;
+        if self.peek() == Some(b'.') {
+            self.i += 1;
+            let frac_start = self.i;
+            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+            if self.i == frac_start {
+                return None;
+            }
+        } else if !has_int {
+            return None;
+        }
+        // Chrome's SVG number parser only enters the exponent branch when a
+        // character follows `e`/`E` (so `L79 76e` at EOF keeps `76` and stops
+        // at `e`, whereas `L79 76e V7` stops before the `L`).
+        if self.i + 1 < self.b.len() && matches!(self.peek(), Some(b'e' | b'E')) {
+            self.i += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.i += 1;
+            }
+            let exp_start = self.i;
+            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+            if self.i == exp_start {
+                return None;
+            }
+        }
+        let s = std::str::from_utf8(&self.b[start..self.i]).ok()?;
+        let v: f64 = s.parse().ok()?;
+        if !v.is_finite() || !(v as f32).is_finite() {
+            return None;
+        }
+        self.skip_comma_wsp();
+        Some(v)
+    }
+
+    /// An arc flag is a single `'0'` or `'1'` digit (`a2 2 0 012 2`).
+    fn next_flag(&mut self) -> Option<bool> {
+        let flag = match self.peek() {
+            Some(b'0') => false,
+            Some(b'1') => true,
+            _ => return None,
+        };
+        self.i += 1;
+        self.skip_comma_wsp();
+        Some(flag)
+    }
+}
+
+fn is_path_cmd(c: u8) -> bool {
+    matches!(
+        c,
+        b'M' | b'm' | b'L' | b'l' | b'H' | b'h' | b'V' | b'v'
+            | b'C' | b'c' | b'S' | b's' | b'Q' | b'q' | b'T' | b't'
+            | b'A' | b'a' | b'Z' | b'z'
+    )
+}
+
 fn parse_path_d(d: &str) -> Vec<PathCommand> {
+    let mut cur = PathCursor::new(d);
+    cur.skip_wsp();
+    if !matches!(cur.peek(), Some(b'M' | b'm')) {
+        return Vec::new();
+    }
+
     let mut commands = Vec::new();
-    let tokens = tokenize_path(d);
-    let mut i = 0;
     let mut cur_x = 0.0_f64;
     let mut cur_y = 0.0_f64;
     let mut start_x = 0.0_f64;
     let mut start_y = 0.0_f64;
-    let mut cmd = ' ';
+    let mut cmd: u8 = 0;
 
-    let next_num = |i: &mut usize, tokens: &[PathToken]| -> f64 {
-        match tokens.get(*i) {
-            Some(PathToken::Num(v)) => { *i += 1; *v }
-            _ => 0.0,
-        }
-    };
-
-    while i < tokens.len() {
-        match &tokens[i] {
-            PathToken::Cmd(c) => {
-                cmd = *c;
-                i += 1;
-            }
-            // A number after a close belongs to nothing.
-            PathToken::Num(_) if matches!(cmd, 'Z' | 'z') => { i += 1; continue; }
-            PathToken::Num(_) => {
-                // implicit repeat of previous command
-            }
+    while let Some(c) = cur.peek() {
+        if is_path_cmd(c) {
+            cmd = c;
+            cur.i += 1;
+            cur.skip_wsp();
+        } else if matches!(cmd, 0 | b'Z' | b'z') {
+            break;
         }
 
         match cmd {
-            'Z' | 'z' => {
+            b'Z' | b'z' => {
                 commands.push(PathCommand::ClosePath);
                 cur_x = start_x;
                 cur_y = start_y;
             }
-            'M' => {
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'M' => {
+                let (Some(x), Some(y)) = (cur.next_num(), cur.next_num()) else { break };
                 commands.push(PathCommand::MoveTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
                 start_x = x; start_y = y;
-                cmd = 'L'; // implicit lineto after moveto
+                cmd = b'L'; // implicit lineto after moveto
             }
-            'm' => {
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'm' => {
+                let (Some(dx), Some(dy)) = (cur.next_num(), cur.next_num()) else { break };
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::MoveTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
                 start_x = x; start_y = y;
-                cmd = 'l';
+                cmd = b'l';
             }
-            'L' => {
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'L' => {
+                let (Some(x), Some(y)) = (cur.next_num(), cur.next_num()) else { break };
                 commands.push(PathCommand::LineTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
             }
-            'l' => {
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'l' => {
+                let (Some(dx), Some(dy)) = (cur.next_num(), cur.next_num()) else { break };
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::LineTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
             }
-            'H' => {
-                let x = next_num(&mut i, &tokens);
+            b'H' => {
+                let Some(x) = cur.next_num() else { break };
                 commands.push(PathCommand::LineTo { x: pt(x), y: pt(cur_y) });
                 cur_x = x;
             }
-            'h' => {
-                let x = cur_x + next_num(&mut i, &tokens);
+            b'h' => {
+                let Some(dx) = cur.next_num() else { break };
+                let x = cur_x + dx;
                 commands.push(PathCommand::LineTo { x: pt(x), y: pt(cur_y) });
                 cur_x = x;
             }
-            'V' => {
-                let y = next_num(&mut i, &tokens);
+            b'V' => {
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::LineTo { x: pt(cur_x), y: pt(y) });
                 cur_y = y;
             }
-            'v' => {
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'v' => {
+                let Some(dy) = cur.next_num() else { break };
+                let y = cur_y + dy;
                 commands.push(PathCommand::LineTo { x: pt(cur_x), y: pt(y) });
                 cur_y = y;
             }
-            'C' => {
-                let x1 = next_num(&mut i, &tokens);
-                let y1 = next_num(&mut i, &tokens);
-                let x2 = next_num(&mut i, &tokens);
-                let y2 = next_num(&mut i, &tokens);
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'C' => {
+                let Some(x1) = cur.next_num() else { break };
+                let Some(y1) = cur.next_num() else { break };
+                let Some(x2) = cur.next_num() else { break };
+                let Some(y2) = cur.next_num() else { break };
+                let Some(x) = cur.next_num() else { break };
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::CurveTo {
                     x1: pt(x1), y1: pt(y1), x2: pt(x2), y2: pt(y2), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'c' => {
-                let x1 = cur_x + next_num(&mut i, &tokens);
-                let y1 = cur_y + next_num(&mut i, &tokens);
-                let x2 = cur_x + next_num(&mut i, &tokens);
-                let y2 = cur_y + next_num(&mut i, &tokens);
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'c' => {
+                let Some(dx1) = cur.next_num() else { break };
+                let Some(dy1) = cur.next_num() else { break };
+                let Some(dx2) = cur.next_num() else { break };
+                let Some(dy2) = cur.next_num() else { break };
+                let Some(dx) = cur.next_num() else { break };
+                let Some(dy) = cur.next_num() else { break };
+                let (x1, y1) = (cur_x + dx1, cur_y + dy1);
+                let (x2, y2) = (cur_x + dx2, cur_y + dy2);
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::CurveTo {
                     x1: pt(x1), y1: pt(y1), x2: pt(x2), y2: pt(y2), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'S' => {
-                let x2 = next_num(&mut i, &tokens);
-                let y2 = next_num(&mut i, &tokens);
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'S' => {
+                let Some(x2) = cur.next_num() else { break };
+                let Some(y2) = cur.next_num() else { break };
+                let Some(x) = cur.next_num() else { break };
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::SmoothCurveTo {
                     x2: pt(x2), y2: pt(y2), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            's' => {
-                let x2 = cur_x + next_num(&mut i, &tokens);
-                let y2 = cur_y + next_num(&mut i, &tokens);
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b's' => {
+                let Some(dx2) = cur.next_num() else { break };
+                let Some(dy2) = cur.next_num() else { break };
+                let Some(dx) = cur.next_num() else { break };
+                let Some(dy) = cur.next_num() else { break };
+                let (x2, y2) = (cur_x + dx2, cur_y + dy2);
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::SmoothCurveTo {
                     x2: pt(x2), y2: pt(y2), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'Q' => {
-                let x1 = next_num(&mut i, &tokens);
-                let y1 = next_num(&mut i, &tokens);
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'Q' => {
+                let Some(x1) = cur.next_num() else { break };
+                let Some(y1) = cur.next_num() else { break };
+                let Some(x) = cur.next_num() else { break };
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::QuadTo {
                     x1: pt(x1), y1: pt(y1), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'q' => {
-                let x1 = cur_x + next_num(&mut i, &tokens);
-                let y1 = cur_y + next_num(&mut i, &tokens);
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'q' => {
+                let Some(dx1) = cur.next_num() else { break };
+                let Some(dy1) = cur.next_num() else { break };
+                let Some(dx) = cur.next_num() else { break };
+                let Some(dy) = cur.next_num() else { break };
+                let (x1, y1) = (cur_x + dx1, cur_y + dy1);
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::QuadTo {
                     x1: pt(x1), y1: pt(y1), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'T' => {
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'T' => {
+                let (Some(x), Some(y)) = (cur.next_num(), cur.next_num()) else { break };
                 commands.push(PathCommand::SmoothQuadTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
             }
-            't' => {
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b't' => {
+                let (Some(dx), Some(dy)) = (cur.next_num(), cur.next_num()) else { break };
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::SmoothQuadTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
             }
-            'A' => {
-                let rx = next_num(&mut i, &tokens);
-                let ry = next_num(&mut i, &tokens);
-                let rotation = next_num(&mut i, &tokens);
-                let large_arc = next_num(&mut i, &tokens) != 0.0;
-                let sweep = next_num(&mut i, &tokens) != 0.0;
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'A' => {
+                let Some(rx) = cur.next_num() else { break };
+                let Some(ry) = cur.next_num() else { break };
+                let Some(rotation) = cur.next_num() else { break };
+                let Some(large_arc) = cur.next_flag() else { break };
+                let Some(sweep) = cur.next_flag() else { break };
+                let Some(x) = cur.next_num() else { break };
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::ArcTo {
                     rx: pt(rx), ry: pt(ry), x_rotation: rotation,
                     large_arc, sweep, x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'a' => {
-                let rx = next_num(&mut i, &tokens);
-                let ry = next_num(&mut i, &tokens);
-                let rotation = next_num(&mut i, &tokens);
-                let large_arc = next_num(&mut i, &tokens) != 0.0;
-                let sweep = next_num(&mut i, &tokens) != 0.0;
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'a' => {
+                let Some(rx) = cur.next_num() else { break };
+                let Some(ry) = cur.next_num() else { break };
+                let Some(rotation) = cur.next_num() else { break };
+                let Some(large_arc) = cur.next_flag() else { break };
+                let Some(sweep) = cur.next_flag() else { break };
+                let Some(dx) = cur.next_num() else { break };
+                let Some(dy) = cur.next_num() else { break };
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::ArcTo {
                     rx: pt(rx), ry: pt(ry), x_rotation: rotation,
                     large_arc, sweep, x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            _ => { i += 1; }
+            _ => break,
         }
     }
     crate::geometry::path_ops::plain_segments(&commands)
-}
-
-#[derive(Debug)]
-enum PathToken {
-    Cmd(char),
-    Num(f64),
-}
-
-/// The letters and numbers of a path. Seven numbers make an arc, and the
-/// fourth and fifth are flags of one digit each (`a2 2 0 012 2`).
-fn tokenize_path(d: &str) -> Vec<PathToken> {
-    let mut tokens = Vec::new();
-    let mut n = foreign::Numbers::new(d);
-    let (mut arc, mut since) = (false, 0usize);
-    while let Some(c) = n.rest().chars().next() {
-        if "MmLlHhVvCcSsQqTtAaZz".contains(c) {
-            tokens.push(PathToken::Cmd(c));
-            (arc, since) = (matches!(c, 'A' | 'a'), 0);
-            n.skip(c);
-            continue;
-        }
-        let v = if arc && matches!(since % 7, 3 | 4) { n.flag() } else { n.next() };
-        since += 1;
-        match v {
-            Some(v) => tokens.push(PathToken::Num(v)),
-            None => n.skip(c), // skip unrecognized
-        }
-    }
-    tokens
 }
 
 // ---------------------------------------------------------------------------
@@ -3410,6 +3566,12 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
+        if (prop == "fill" || prop == "stroke") && !is_css_wide_keyword(value) && !is_valid_paint_value(value) {
+            return;
+        }
+        if (prop == "color" || prop == "stop-color") && !is_css_wide_keyword(value) && !is_valid_color_value(value) {
+            return;
+        }
         let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
         if better {
             winners.insert(prop.to_string(), (key, value.to_string()));
@@ -4224,68 +4386,70 @@ fn parse_jas_print_blocks(
 }
 
 // ---------------------------------------------------------------------------
-// Named colors
+// Named colors (CSS Color 4, all 148 entries, sorted for binary search)
 // ---------------------------------------------------------------------------
 
-fn named_colors_map() -> HashMap<&'static str, (u8, u8, u8)> {
-    let mut m = HashMap::new();
-    m.insert("black", (0, 0, 0));
-    m.insert("white", (255, 255, 255));
-    m.insert("red", (255, 0, 0));
-    m.insert("green", (0, 128, 0));
-    m.insert("blue", (0, 0, 255));
-    m.insert("yellow", (255, 255, 0));
-    m.insert("cyan", (0, 255, 255));
-    m.insert("magenta", (255, 0, 255));
-    m.insert("gray", (128, 128, 128));
-    m.insert("grey", (128, 128, 128));
-    m.insert("silver", (192, 192, 192));
-    m.insert("maroon", (128, 0, 0));
-    m.insert("olive", (128, 128, 0));
-    m.insert("lime", (0, 255, 0));
-    m.insert("aqua", (0, 255, 255));
-    m.insert("teal", (0, 128, 128));
-    m.insert("navy", (0, 0, 128));
-    m.insert("fuchsia", (255, 0, 255));
-    m.insert("purple", (128, 0, 128));
-    m.insert("orange", (255, 165, 0));
-    m.insert("pink", (255, 192, 203));
-    m.insert("brown", (165, 42, 42));
-    m.insert("coral", (255, 127, 80));
-    m.insert("crimson", (220, 20, 60));
-    m.insert("gold", (255, 215, 0));
-    m.insert("indigo", (75, 0, 130));
-    m.insert("ivory", (255, 255, 240));
-    m.insert("khaki", (240, 230, 140));
-    m.insert("lavender", (230, 230, 250));
-    m.insert("plum", (221, 160, 221));
-    m.insert("salmon", (250, 128, 114));
-    m.insert("sienna", (160, 82, 45));
-    m.insert("tan", (210, 180, 140));
-    m.insert("tomato", (255, 99, 71));
-    m.insert("turquoise", (64, 224, 208));
-    m.insert("violet", (238, 130, 238));
-    m.insert("wheat", (245, 222, 179));
-    m.insert("steelblue", (70, 130, 180));
-    m.insert("skyblue", (135, 206, 235));
-    m.insert("slategray", (112, 128, 144));
-    m.insert("slategrey", (112, 128, 144));
-    m.insert("darkgray", (169, 169, 169));
-    m.insert("darkgrey", (169, 169, 169));
-    m.insert("lightgray", (211, 211, 211));
-    m.insert("lightgrey", (211, 211, 211));
-    m.insert("darkblue", (0, 0, 139));
-    m.insert("darkgreen", (0, 100, 0));
-    m.insert("darkred", (139, 0, 0));
-    m
-}
+const NAMED_COLORS: &[(&str, (u8, u8, u8))] = &[
+    ("aliceblue", (240, 248, 255)), ("antiquewhite", (250, 235, 215)), ("aqua", (0, 255, 255)),
+    ("aquamarine", (127, 255, 212)), ("azure", (240, 255, 255)), ("beige", (245, 245, 220)),
+    ("bisque", (255, 228, 196)), ("black", (0, 0, 0)), ("blanchedalmond", (255, 235, 205)),
+    ("blue", (0, 0, 255)), ("blueviolet", (138, 43, 226)), ("brown", (165, 42, 42)),
+    ("burlywood", (222, 184, 135)), ("cadetblue", (95, 158, 160)), ("chartreuse", (127, 255, 0)),
+    ("chocolate", (210, 105, 30)), ("coral", (255, 127, 80)), ("cornflowerblue", (100, 149, 237)),
+    ("cornsilk", (255, 248, 220)), ("crimson", (220, 20, 60)), ("cyan", (0, 255, 255)),
+    ("darkblue", (0, 0, 139)), ("darkcyan", (0, 139, 139)), ("darkgoldenrod", (184, 134, 11)),
+    ("darkgray", (169, 169, 169)), ("darkgreen", (0, 100, 0)), ("darkgrey", (169, 169, 169)),
+    ("darkkhaki", (189, 183, 107)), ("darkmagenta", (139, 0, 139)),
+    ("darkolivegreen", (85, 107, 47)), ("darkorange", (255, 140, 0)),
+    ("darkorchid", (153, 50, 204)), ("darkred", (139, 0, 0)), ("darksalmon", (233, 150, 122)),
+    ("darkseagreen", (143, 188, 143)), ("darkslateblue", (72, 61, 139)),
+    ("darkslategray", (47, 79, 79)), ("darkslategrey", (47, 79, 79)),
+    ("darkturquoise", (0, 206, 209)), ("darkviolet", (148, 0, 211)), ("deeppink", (255, 20, 147)),
+    ("deepskyblue", (0, 191, 255)), ("dimgray", (105, 105, 105)), ("dimgrey", (105, 105, 105)),
+    ("dodgerblue", (30, 144, 255)), ("firebrick", (178, 34, 34)), ("floralwhite", (255, 250, 240)),
+    ("forestgreen", (34, 139, 34)), ("fuchsia", (255, 0, 255)), ("gainsboro", (220, 220, 220)),
+    ("ghostwhite", (248, 248, 255)), ("gold", (255, 215, 0)), ("goldenrod", (218, 165, 32)),
+    ("gray", (128, 128, 128)), ("green", (0, 128, 0)), ("greenyellow", (173, 255, 47)),
+    ("grey", (128, 128, 128)), ("honeydew", (240, 255, 240)), ("hotpink", (255, 105, 180)),
+    ("indianred", (205, 92, 92)), ("indigo", (75, 0, 130)), ("ivory", (255, 255, 240)),
+    ("khaki", (240, 230, 140)), ("lavender", (230, 230, 250)), ("lavenderblush", (255, 240, 245)),
+    ("lawngreen", (124, 252, 0)), ("lemonchiffon", (255, 250, 205)),
+    ("lightblue", (173, 216, 230)), ("lightcoral", (240, 128, 128)),
+    ("lightcyan", (224, 255, 255)), ("lightgoldenrodyellow", (250, 250, 210)),
+    ("lightgray", (211, 211, 211)), ("lightgreen", (144, 238, 144)),
+    ("lightgrey", (211, 211, 211)), ("lightpink", (255, 182, 193)),
+    ("lightsalmon", (255, 160, 122)), ("lightseagreen", (32, 178, 170)),
+    ("lightskyblue", (135, 206, 250)), ("lightslategray", (119, 136, 153)),
+    ("lightslategrey", (119, 136, 153)), ("lightsteelblue", (176, 196, 222)),
+    ("lightyellow", (255, 255, 224)), ("lime", (0, 255, 0)), ("limegreen", (50, 205, 50)),
+    ("linen", (250, 240, 230)), ("magenta", (255, 0, 255)), ("maroon", (128, 0, 0)),
+    ("mediumaquamarine", (102, 205, 170)), ("mediumblue", (0, 0, 205)),
+    ("mediumorchid", (186, 85, 211)), ("mediumpurple", (147, 112, 219)),
+    ("mediumseagreen", (60, 179, 113)), ("mediumslateblue", (123, 104, 238)),
+    ("mediumspringgreen", (0, 250, 154)), ("mediumturquoise", (72, 209, 204)),
+    ("mediumvioletred", (199, 21, 133)), ("midnightblue", (25, 25, 112)),
+    ("mintcream", (245, 255, 250)), ("mistyrose", (255, 228, 225)), ("moccasin", (255, 228, 181)),
+    ("navajowhite", (255, 222, 173)), ("navy", (0, 0, 128)), ("oldlace", (253, 245, 230)),
+    ("olive", (128, 128, 0)), ("olivedrab", (107, 142, 35)), ("orange", (255, 165, 0)),
+    ("orangered", (255, 69, 0)), ("orchid", (218, 112, 214)), ("palegoldenrod", (238, 232, 170)),
+    ("palegreen", (152, 251, 152)), ("paleturquoise", (175, 238, 238)),
+    ("palevioletred", (219, 112, 147)), ("papayawhip", (255, 239, 213)),
+    ("peachpuff", (255, 218, 185)), ("peru", (205, 133, 63)), ("pink", (255, 192, 203)),
+    ("plum", (221, 160, 221)), ("powderblue", (176, 224, 230)), ("purple", (128, 0, 128)),
+    ("rebeccapurple", (102, 51, 153)), ("red", (255, 0, 0)), ("rosybrown", (188, 143, 143)),
+    ("royalblue", (65, 105, 225)), ("saddlebrown", (139, 69, 19)), ("salmon", (250, 128, 114)),
+    ("sandybrown", (244, 164, 96)), ("seagreen", (46, 139, 87)), ("seashell", (255, 245, 238)),
+    ("sienna", (160, 82, 45)), ("silver", (192, 192, 192)), ("skyblue", (135, 206, 235)),
+    ("slateblue", (106, 90, 205)), ("slategray", (112, 128, 144)), ("slategrey", (112, 128, 144)),
+    ("snow", (255, 250, 250)), ("springgreen", (0, 255, 127)), ("steelblue", (70, 130, 180)),
+    ("tan", (210, 180, 140)), ("teal", (0, 128, 128)), ("thistle", (216, 191, 216)),
+    ("tomato", (255, 99, 71)), ("turquoise", (64, 224, 208)), ("violet", (238, 130, 238)),
+    ("wheat", (245, 222, 179)), ("white", (255, 255, 255)), ("whitesmoke", (245, 245, 245)),
+    ("yellow", (255, 255, 0)), ("yellowgreen", (154, 205, 50)),
+];
 
-use std::sync::OnceLock;
-
-static NAMED_COLORS: OnceLock<HashMap<&'static str, (u8, u8, u8)>> = OnceLock::new();
-
-fn get_named_colors() -> &'static HashMap<&'static str, (u8, u8, u8)> {
-    NAMED_COLORS.get_or_init(named_colors_map)
+fn lookup_named_color(name: &str) -> Option<(u8, u8, u8)> {
+    NAMED_COLORS.binary_search_by_key(&name, |&(k, _)| k).ok().map(|i| NAMED_COLORS[i].1)
 }
 
 #[cfg(test)]
@@ -5139,6 +5303,152 @@ mod tests {
         assert!((b - 0.0).abs() < 0.01, "b={b}");
         // 0x80 / 255 ≈ 0.502
         assert!((a - 0.502).abs() < 0.01, "a={a}");
+    }
+
+    /// Row 588: all 148 CSS Color 4 named colors and unknown-name/keyword paint
+    /// inheritance, pinned against the shared Chrome-derived fixture.
+    #[test]
+    fn css_named_colors_and_unknown_paint_fixture() {
+        let fixture: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "paint/named_colors.json")),
+        ).unwrap();
+        let colors = fixture["colors"].as_array().unwrap();
+        assert_eq!(colors.len(), 148);
+
+        let rgb_bytes = |c: Color| -> [u8; 3] {
+            let (r, g, b, _) = c.to_rgba();
+            [(r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8]
+        };
+
+        // One file with one square per name (16x10 grid).
+        let mut rects = String::new();
+        for (idx, entry) in colors.iter().enumerate() {
+            let name = entry["name"].as_str().unwrap();
+            let x = (idx % 16) * 16;
+            let y = (idx / 16) * 16;
+            rects.push_str(&format!(
+                r#"<rect id="{name}" x="{x}" y="{y}" width="16" height="16" fill="{name}" stroke="{name}"/>"#
+            ));
+        }
+        let grid_svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 160">{rects}</svg>"#
+        );
+        let grid_doc = svg_to_document(&grid_svg);
+        let grid_elems = grid_doc.layers[0].children().unwrap();
+        assert_eq!(grid_elems.len(), 148);
+        for (elem, entry) in grid_elems.iter().zip(colors.iter()) {
+            let name = entry["name"].as_str().unwrap();
+            let want: [u8; 3] = [
+                entry["rgb"][0].as_u64().unwrap() as u8,
+                entry["rgb"][1].as_u64().unwrap() as u8,
+                entry["rgb"][2].as_u64().unwrap() as u8,
+            ];
+            let Element::Rect(r) = &**elem else { panic!("expected rect for {name}") };
+            let fill = r.fill.unwrap_or_else(|| panic!("fill vanished for named color '{name}'"));
+            assert_eq!(rgb_bytes(fill.color), want, "fill rgb mismatch for '{name}'");
+            let stroke = r.stroke.as_ref().unwrap_or_else(|| panic!("stroke vanished for named color '{name}'"));
+            assert_eq!(rgb_bytes(stroke.color), want, "stroke rgb mismatch for '{name}'");
+        }
+
+        // Gradient stop-color uses the same table.
+        let grad_doc = svg_to_document(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"><stop offset="0" stop-color="cornflowerblue"/><stop offset="1" stop-color="rebeccapurple"/></linearGradient></defs><rect x="0" y="0" width="16" height="16" fill="url(#g)"/></svg>"#,
+        );
+        let Element::Rect(gr) = &*grad_doc.layers[0].children().unwrap()[0] else { panic!("expected rect") };
+        let g = gr.fill_gradient.as_ref().expect("gradient parsed");
+        assert!(g.stops.len() >= 2);
+        assert_eq!(rgb_bytes(g.stops.first().unwrap().color), [100, 149, 237]);
+        assert_eq!(rgb_bytes(g.stops.last().unwrap().color), [102, 51, 153]);
+
+        fn find_in_elem<'a>(e: &'a Element, target: &str) -> Option<&'a Element> {
+            if e.common().id.as_deref() == Some(target) {
+                return Some(e);
+            }
+            if let Some(kids) = e.children() {
+                for kid in kids {
+                    if let Some(found) = find_in_elem(kid, target) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+        fn find_in_doc<'a>(doc: &'a Document, target: &str) -> Option<&'a Element> {
+            doc.layers.iter().find_map(|l| find_in_elem(l, target))
+        }
+
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let cname = case["name"].as_str().unwrap();
+            let doc = svg_to_document(case["svg"].as_str().unwrap());
+            let elem = find_in_doc(&doc, "t")
+                .unwrap_or_else(|| panic!("missing target rect in '{cname}'"));
+            let Element::Rect(r) = elem else { panic!("expected rect in '{cname}'") };
+            match case["fill"].as_array() {
+                None => assert!(r.fill.is_none(), "{cname}: expected no fill, got {:?}", r.fill),
+                Some(want) => {
+                    let want = [want[0].as_u64().unwrap() as u8, want[1].as_u64().unwrap() as u8, want[2].as_u64().unwrap() as u8];
+                    let fill = r.fill.unwrap_or_else(|| panic!("{cname}: fill vanished, expected {want:?}"));
+                    assert_eq!(rgb_bytes(fill.color), want, "{cname}: fill rgb");
+                }
+            }
+            match case["stroke"].as_array() {
+                None => assert!(r.stroke.is_none(), "{cname}: expected no stroke, got {:?}", r.stroke),
+                Some(want) => {
+                    let want = [want[0].as_u64().unwrap() as u8, want[1].as_u64().unwrap() as u8, want[2].as_u64().unwrap() as u8];
+                    let stroke = r.stroke.as_ref().unwrap_or_else(|| panic!("{cname}: stroke vanished, expected {want:?}"));
+                    assert_eq!(rgb_bytes(stroke.color), want, "{cname}: stroke rgb");
+                }
+            }
+        }
+
+        // Gradient stop-color cases (transparent, currentColor, unknown, CSS4 names).
+        let stop_cases = fixture["gradient_stops"].as_array().unwrap();
+        assert!(!stop_cases.is_empty());
+        for sc in stop_cases {
+            let sname = sc["name"].as_str().unwrap();
+            let doc = svg_to_document(sc["svg"].as_str().unwrap());
+            let Element::Rect(gr) = find_in_doc(&doc, "t")
+                .unwrap_or_else(|| panic!("missing target rect in '{sname}'"))
+            else {
+                panic!("expected rect in '{sname}'")
+            };
+            let g = gr.fill_gradient.as_ref().unwrap_or_else(|| panic!("{sname}: gradient missing"));
+            let want_stops = sc["stops"].as_array().unwrap();
+            assert_eq!(want_stops.len(), 2, "{sname}: fixture expects 2 endpoint stops");
+            assert!(g.stops.len() >= 2, "{sname}: expected at least 2 stops, got {}", g.stops.len());
+            for (idx, (got, want)) in [g.stops.first().unwrap(), g.stops.last().unwrap()]
+                .into_iter()
+                .zip(want_stops.iter())
+                .enumerate()
+            {
+                let want_rgb = [
+                    want["rgb"][0].as_u64().unwrap() as u8,
+                    want["rgb"][1].as_u64().unwrap() as u8,
+                    want["rgb"][2].as_u64().unwrap() as u8,
+                ];
+                let want_op = want["opacity"].as_f64().unwrap();
+                assert_eq!(rgb_bytes(got.color), want_rgb, "{sname}[{idx}]: stop rgb");
+                assert!(
+                    (got.opacity - want_op).abs() < 1e-6,
+                    "{sname}[{idx}]: stop opacity {}, expected {want_op}",
+                    got.opacity,
+                );
+            }
+        }
+
+        // CSS stylesheet rule with an unknown color name is ignored, and an
+        // invalid url() fallback leaves the inherited paint in force.
+        for (label, body) in [
+            ("stylesheet unknown", r#"<style>.bad { fill: notacolor; }</style><g fill="red"><rect id="t" x="0" y="0" width="16" height="16" class="bad"/></g>"#),
+            ("url with invalid fallback", r#"<defs><linearGradient id="g"><stop offset="0" stop-color="blue"/></linearGradient></defs><g fill="red"><rect id="t" x="0" y="0" width="16" height="16" fill="url(#g) notacolor"/></g>"#),
+        ] {
+            let doc = svg_to_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{body}</svg>"#));
+            let Element::Rect(r) = find_in_doc(&doc, "t").unwrap() else { panic!("{label}") };
+            let fill = r.fill.unwrap_or_else(|| panic!("{label}: fill vanished"));
+            assert_eq!(rgb_bytes(fill.color), [255, 0, 0], "{label}");
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -7406,5 +7716,117 @@ mod text_anchor_codec_tests {
                 rt_stroke.miter_limit
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod damaged_path_data_tests {
+    use super::*;
+
+    fn xml_escape_attr(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for c in s.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '"' => out.push_str("&quot;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '\t' => out.push_str("&#9;"),
+                '\n' => out.push_str("&#10;"),
+                '\r' => out.push_str("&#13;"),
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    fn parse_path_via_svg(d: &str) -> Vec<PathCommand> {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><path d="{}"/></svg>"#,
+            xml_escape_attr(d)
+        );
+        let doc = svg_to_document(&svg);
+        match &*doc.layers[0].children().unwrap()[0] {
+            Element::Path(p) => p.d.clone(),
+            other => panic!("expected Path, got {other:?}"),
+        }
+    }
+
+    fn path_kinds(cmds: &[PathCommand]) -> String {
+        cmds.iter().map(|c| match c {
+            PathCommand::MoveTo { .. } => 'M',
+            PathCommand::LineTo { .. } => 'L',
+            PathCommand::CurveTo { .. } => 'C',
+            PathCommand::QuadTo { .. } => 'Q',
+            PathCommand::ClosePath => 'Z',
+            _ => '?',
+        }).collect()
+    }
+
+    fn path_coords(cmd: &PathCommand) -> Vec<f64> {
+        match *cmd {
+            PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => vec![x, y],
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => vec![x1, y1, x2, y2, x, y],
+            PathCommand::QuadTo { x1, y1, x, y } => vec![x1, y1, x, y],
+            _ => vec![],
+        }
+    }
+
+    #[test]
+    fn damaged_path_data_matches_chrome_fixture() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "path_data/damaged_paths.json"));
+        let fx: serde_json::Value = serde_json::from_str(raw).expect("valid fixture json");
+        let min_vectors = fx["min_vectors"].as_u64().unwrap() as usize;
+        let cases = fx["cases"].as_array().unwrap();
+        assert!(cases.len() >= min_vectors);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let d = case["d"].as_str().unwrap();
+            let expected_d = case["expected_d"].as_str().unwrap();
+            let expected_count = case["expected_count"].as_u64().unwrap() as usize;
+            let expected_kinds = case["expected_kinds"].as_str().unwrap();
+            let got = parse_path_via_svg(d);
+            let want = parse_path_via_svg(expected_d);
+            assert_eq!(
+                got.len(),
+                expected_count,
+                "{name}: got {} segments ({:?}), expected {expected_count} ({expected_kinds:?}) for d={d:?}",
+                got.len(),
+                path_kinds(&got),
+            );
+            assert_eq!(
+                path_kinds(&got),
+                expected_kinds,
+                "{name}: kinds mismatch for d={d:?}",
+            );
+            assert_eq!(got.len(), want.len(), "{name}: parsed vs expected_d length mismatch");
+            for (idx, (a, b)) in got.iter().zip(want.iter()).enumerate() {
+                let ca = path_coords(a);
+                let cb = path_coords(b);
+                assert_eq!(ca.len(), cb.len(), "{name}[{idx}]: kind mismatch {a:?} vs {b:?}");
+                for (va, vb) in ca.iter().zip(cb.iter()) {
+                    assert!(
+                        (va - vb).abs() < 1e-3,
+                        "{name}[{idx}]: coordinate mismatch {a:?} vs {b:?} for d={d:?}",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_path_data_is_linear_on_pathological_inputs() {
+        assert_eq!(path_kinds(&parse_path_d("M10 10\x0cL50 10")), "ML");
+        assert_eq!(path_kinds(&parse_path_d("M10 10\x0bL50 10")), "M");
+
+        let start = std::time::Instant::now();
+        let after_z = format!("M0 0L9 9Z {}", "30 ".repeat(5000));
+        assert_eq!(path_kinds(&parse_path_d(&after_z)), "MLZ");
+        assert!(parse_path_d(&"M".repeat(20000)).is_empty());
+        assert!(parse_path_d(&"1 ".repeat(20000)).is_empty());
+        assert!(parse_path_d(&",,".repeat(20000)).is_empty());
+        let long_cut = format!("M10 10 {}X {}", "L20 20 ".repeat(2000), "L30 30 ".repeat(2000));
+        assert_eq!(parse_path_d(&long_cut).len(), 2001);
+        assert!(start.elapsed().as_secs_f64() < 2.0, "path parser exceeded 2s budget");
     }
 }

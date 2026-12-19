@@ -1,0 +1,578 @@
+//! The painter that writes PDF (PRINT.md, What is printed): the walk that draws
+//! the canvas draws the page, so the page is the drawing.
+//!
+//! What the canvas does with surfaces PDF does with transparency groups. A group
+//! is a *form*, a stream of its own: an isolated layer is an isolated group, a
+//! mask is a soft mask. A gradient is a shading, and one that fades is a shading
+//! under a soft mask, as a shading has no transparency of its own. A page that
+//! knocks out is its layers, each less what the ones above it cover: PDF has a
+//! group for that, and not every reader draws it.
+
+use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
+use crate::geometry::pdf::{push_cm, push_num, push_path, PdfBuilder};
+use crate::painter::capability::Capability;
+use crate::painter::{Brush, ColorStop, EllipseArc, Mask, Painter, Rect, StrokeStyle, TextRun};
+
+/// A stream being written: a page, or a group in one.
+struct Stream {
+    out: String,
+    /// From the space in hand to the stream's own, innermost last. A pattern is
+    /// placed in the stream's space, whatever the space in hand.
+    space: Vec<Transform>,
+    /// From the stream's own space to the page's.
+    to_page: Transform,
+    /// The open groups: their alphas multiplied, and the innermost's mode.
+    groups: Vec<(f64, BlendMode)>,
+    /// What it names, as `(kind, name, object)`.
+    uses: Vec<(&'static str, String, usize)>,
+    /// The soft mask its layer is put down through.
+    mask: Option<usize>,
+}
+
+impl Stream {
+    fn new(to_page: Transform) -> Self {
+        Self { out: String::new(), space: vec![Transform::IDENTITY], to_page, groups: vec![(1.0, BlendMode::Normal)], uses: vec![], mask: None }
+    }
+
+    fn here(&self) -> Transform {
+        *self.space.last().expect("a pop for each push")
+    }
+
+    /// The name for `object` in this stream.
+    fn name(&mut self, kind: &'static str, object: usize) -> String {
+        let name = format!("{}{object}", &kind[..1]);
+        if !self.uses.iter().any(|(_, n, _)| *n == name) {
+            self.uses.push((kind, name.clone(), object));
+        }
+        name
+    }
+
+    fn resources(&self) -> String {
+        let mut out = String::from("<<");
+        for kind in ["ExtGState", "Font", "Pattern", "Shading", "XObject"] {
+            let of_kind: Vec<_> = self.uses.iter().filter(|(k, _, _)| *k == kind).collect();
+            if !of_kind.is_empty() {
+                out += &format!(" /{kind} <<{}>>", of_kind.iter().map(|(_, n, o)| format!(" /{n} {o} 0 R")).collect::<String>() + " ");
+            }
+        }
+        out + " >>"
+    }
+}
+
+/// What is being bracketed, innermost last.
+enum Open {
+    Layer { alpha: f64, mode: BlendMode },
+    Mask(Mask),
+    /// A knockout group's children so far, each its shape and, once it is closed,
+    /// what it paints.
+    Knockout(Vec<(Stream, Option<Stream>)>),
+    /// A child's shape.
+    Shape,
+}
+
+/// Writes one page. Finished by [`PdfPainter::finish`].
+pub(crate) struct PdfPainter<'a> {
+    file: &'a mut PdfBuilder,
+    /// The page's box, which nothing shows outside of.
+    page: Rect,
+    streams: Vec<Stream>,
+    open: Vec<Open>,
+    /// Whether anything was blended, so that the paper under it matters.
+    pub blended: bool,
+}
+
+impl<'a> PdfPainter<'a> {
+    /// A page whose own space, up the page, is `page`.
+    pub fn new(file: &'a mut PdfBuilder, page: Rect) -> Self {
+        Self { file, page, streams: vec![Stream::new(Transform::IDENTITY)], open: vec![], blended: false }
+    }
+
+    /// Write operators as they are, in the page's own space.
+    pub fn write(&mut self, operators: &str) {
+        self.top().out.push_str(operators);
+    }
+
+    /// How much is written: a place for [`PdfPainter::write_at`].
+    pub fn written(&self) -> usize {
+        self.streams[0].out.len()
+    }
+
+    /// Write operators on the page at a place kept earlier.
+    pub fn write_at(&mut self, place: usize, operators: &str) {
+        self.streams[0].out.insert_str(place, operators);
+    }
+
+    /// The name of a font, to write with.
+    pub fn font_name(&mut self, font: usize) -> String {
+        self.top().name("Font", font)
+    }
+
+    /// The page's content and its resources.
+    pub fn finish(mut self) -> (String, String) {
+        assert!(self.open.is_empty() && self.streams.len() == 1, "a bracket was left open");
+        let page = self.streams.pop().expect("the page");
+        let resources = page.resources();
+        (page.out, resources)
+    }
+
+    fn top(&mut self) -> &mut Stream {
+        self.streams.last_mut().expect("the page")
+    }
+
+    /// The page's box seen from the space in hand: as much as a group or a mask
+    /// there need hold.
+    fn visible(&self) -> Rect {
+        let s = self.streams.last().expect("the page");
+        let Some(back) = s.to_page.multiply(&s.here()).inverse() else { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } };
+        let Rect { x, y, w, h } = self.page;
+        let at = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(x, y)| back.apply_point(x, y));
+        let (x0, x1) = (at.iter().map(|p| p.0).fold(f64::MAX, f64::min), at.iter().map(|p| p.0).fold(f64::MIN, f64::max));
+        let (y0, y1) = (at.iter().map(|p| p.1).fold(f64::MAX, f64::min), at.iter().map(|p| p.1).fold(f64::MIN, f64::max));
+        Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    }
+
+    /// Start a group whose space is the space in hand.
+    fn begin(&mut self) {
+        let s = self.streams.last().expect("the page");
+        let to_page = s.to_page.multiply(&s.here());
+        self.streams.push(Stream::new(to_page));
+    }
+
+    /// End the group begun last and write it, as an object. `how` is what it says
+    /// of itself beyond being transparent.
+    fn end(&mut self, how: &str) -> (usize, Option<usize>) {
+        let s = self.streams.pop().expect("a group");
+        (self.form(&s.out, &s.resources(), how), s.mask)
+    }
+
+    /// A group with `content`, in the space in hand.
+    fn form(&mut self, content: &str, resources: &str, how: &str) -> usize {
+        let Rect { x, y, w, h } = self.visible();
+        let mut bbox = String::new();
+        for n in [x, y, x + w, y + h] { push_num(&mut bbox, n); }
+        self.file.write_stream(&format!(
+            "/Type /XObject /Subtype /Form /BBox [{}] /Group << /S /Transparency {how} >> /Resources {resources}", bbox.trim_end()), content)
+    }
+
+    /// The graphics state for an alpha, a mode and a mask. None for the plain one.
+    fn state(&mut self, alpha: f64, mode: BlendMode, mask: Option<usize>) -> Option<String> {
+        if alpha >= 1.0 && mode == BlendMode::Normal && mask.is_none() { return None; }
+        self.blended |= mode != BlendMode::Normal;
+        let mut d = String::from("<< /Type /ExtGState ");
+        if alpha < 1.0 {
+            for key in ["/ca ", "/CA "] { d += key; push_num(&mut d, alpha.max(0.0)); }
+        }
+        if mode != BlendMode::Normal { d += &format!("/BM /{} ", blend_name(mode)); }
+        if let Some(m) = mask { d += &format!("/SMask {m} 0 R "); }
+        let id = self.file.write_dict(&(d + ">>"));
+        Some(self.top().name("ExtGState", id))
+    }
+
+    /// A soft mask: what `group` is worth, by its light or by its alpha.
+    fn soft_mask(&mut self, by: &str, group: usize) -> usize {
+        self.file.write_dict(&format!("<< /Type /Mask /S /{by} /G {group} 0 R >>"))
+    }
+
+    /// Paint in the space in hand, between a save and a restore: `paint` writes
+    /// the path and how it is painted, once the colour and the state are set.
+    fn paint(&mut self, brush: &Brush, alpha: f64, stroke: bool, paint: impl FnOnce(&mut String)) {
+        let (group, mode) = *self.top().groups.last().expect("the page's own");
+        let mut alpha = alpha * group;
+        let (mut colour, mut mask) = (String::new(), None);
+        match brush {
+            Brush::Solid(c) => {
+                alpha *= push_rgb(&mut colour, c);
+                colour += if stroke { "RG\n" } else { "rg\n" };
+            }
+            Brush::Linear(_) | Brush::Radial(_) => {
+                let Some((stops, shading, whole)) = shading_of(brush) else { return };
+                match whole {
+                    Some(a) => alpha *= a,
+                    // It fades along the way: a shading of its light, as a mask.
+                    None => {
+                        let light = self.file.write_dict(&format!("{shading} /ColorSpace /DeviceGray /Function {} >>", ramp(&stops, |c| vec![c.to_rgba().3])));
+                        let group = self.form(&format!("/S{light} sh\n"), &format!("<< /Shading << /S{light} {light} 0 R >> >>"), "/CS /DeviceGray");
+                        mask = Some(self.soft_mask("Luminosity", group));
+                    }
+                }
+                let here = self.top().here();
+                let mut d = String::from("<< /Type /Pattern /PatternType 2 /Matrix [");
+                for n in [here.a, here.b, here.c, here.d, here.e, here.f] { push_num(&mut d, n); }
+                d = format!("{}] /Shading {shading} /ColorSpace /DeviceRGB /Function {} >> >>", d.trim_end(),
+                            ramp(&stops, |c| { let (r, g, b, _) = c.to_rgba(); vec![r, g, b] }));
+                let id = self.file.write_dict(&d);
+                let name = self.top().name("Pattern", id);
+                colour = if stroke { format!("/Pattern CS /{name} SCN\n") } else { format!("/Pattern cs /{name} scn\n") };
+            }
+        }
+        let state = self.state(alpha, mode, mask);
+        let out = &mut self.top().out;
+        out.push_str("q\n");
+        if let Some(g) = state { out.push_str(&format!("/{g} gs\n")); }
+        out.push_str(&colour);
+        paint(out);
+        out.push_str("Q\n");
+    }
+
+    fn fill(&mut self, winding: FillRule, brush: &Brush, alpha: f64, path: impl FnOnce(&mut String)) {
+        self.paint(brush, alpha, false, |out| {
+            path(out);
+            out.push_str(if winding == FillRule::EvenOdd { "f*\n" } else { "f\n" });
+        });
+    }
+
+    fn stroke(&mut self, style: &StrokeStyle, brush: &Brush, alpha: f64, path: impl FnOnce(&mut String)) {
+        // A width of 0 is the thinnest line a reader can draw, and not none.
+        if !(style.width > 0.0 && style.width.is_finite()) { return; }
+        self.paint(brush, alpha, true, |out| {
+            push_style(out, style);
+            path(out);
+            out.push_str("S\n");
+        });
+    }
+
+    /// Put the group `form` down.
+    fn put(&mut self, form: usize, alpha: f64, mode: BlendMode, mask: Option<usize>) {
+        let state = self.state(alpha, mode, mask);
+        let name = self.top().name("XObject", form);
+        let out = &mut self.top().out;
+        out.push_str("q\n");
+        if let Some(g) = state { out.push_str(&format!("/{g} gs\n")); }
+        out.push_str(&format!("/{name} Do\nQ\n"));
+    }
+
+    /// Close the child of the knockout group in hand, if one is open.
+    fn close_child(&mut self) {
+        if let Some(Open::Knockout(children)) = self.open.last_mut() {
+            if let Some((_, body @ None)) = children.last_mut() {
+                *body = self.streams.pop();
+            }
+        }
+    }
+
+    /// Go on with what `s` holds, as if it had been written here.
+    fn append(&mut self, s: Stream) {
+        let top = self.top();
+        top.out.push_str(&s.out);
+        for (kind, _, object) in s.uses { top.name(kind, object); }
+    }
+}
+
+const ISOLATED: &str = "/I true /CS /DeviceRGB";
+
+impl Painter for PdfPainter<'_> {
+    fn supports(&self, _cap: Capability) -> bool { true }
+
+    fn fill_path(&mut self, path: &[PathCommand], winding: FillRule, brush: &Brush, paint_alpha: f64) {
+        self.fill(winding, brush, paint_alpha, |out| push_path(out, path));
+    }
+
+    fn stroke_path(&mut self, path: &[PathCommand], brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
+        self.stroke(stroke, brush, paint_alpha, |out| push_path(out, path));
+    }
+
+    fn fill_rect(&mut self, rect: Rect, brush: &Brush, paint_alpha: f64) {
+        self.fill(FillRule::NonZero, brush, paint_alpha, |out| push_rect(out, &rect));
+    }
+
+    fn stroke_rect(&mut self, rect: Rect, brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
+        self.stroke(stroke, brush, paint_alpha, |out| push_rect(out, &rect));
+    }
+
+    fn fill_ellipse_arc(&mut self, arc: &EllipseArc, winding: FillRule, brush: &Brush, paint_alpha: f64) {
+        self.fill(winding, brush, paint_alpha, |out| push_path(out, &arc_path(arc)));
+    }
+
+    fn stroke_ellipse_arc(&mut self, arc: &EllipseArc, brush: &Brush, stroke: &StrokeStyle, align: StrokeAlign, paint_alpha: f64) {
+        let path = arc_path(arc);
+        if align == StrokeAlign::Center {
+            return self.stroke_path(&path, brush, stroke, paint_alpha);
+        }
+        self.push_state(Transform::IDENTITY);
+        if align == StrokeAlign::Inside {
+            self.clip(&path, FillRule::NonZero);
+        } else {
+            self.clip(&[&path[..], &crate::painter::element_render::huge_rect_path()].concat(), FillRule::EvenOdd);
+        }
+        self.stroke_path(&path, brush, &StrokeStyle { width: stroke.width * 2.0, ..stroke.clone() }, paint_alpha);
+        self.pop_state();
+    }
+
+    fn clip(&mut self, path: &[PathCommand], winding: FillRule) {
+        let out = &mut self.top().out;
+        push_path(out, path);
+        out.push_str(if winding == FillRule::EvenOdd { "W* n\n" } else { "W n\n" });
+    }
+
+    fn push_state(&mut self, t: Transform) {
+        let s = self.top();
+        s.out.push_str("q\n");
+        if t != Transform::IDENTITY { push_cm(&mut s.out, t.a, t.b, t.c, t.d, t.e, t.f); }
+        s.space.push(s.here().multiply(&t));
+    }
+
+    fn pop_state(&mut self) {
+        let s = self.top();
+        s.out.push_str("Q\n");
+        s.space.pop();
+    }
+
+    fn push_group(&mut self, alpha: f64, blend: BlendMode) {
+        let s = self.top();
+        let (over, _) = *s.groups.last().expect("the page's own");
+        s.groups.push((over * alpha, blend));
+    }
+
+    fn pop_group(&mut self) {
+        self.top().groups.pop();
+    }
+
+    fn push_isolated_layer(&mut self, alpha: f64, mode: BlendMode) {
+        self.open.push(Open::Layer { alpha, mode });
+        self.begin();
+    }
+
+    fn pop_isolated_layer(&mut self) {
+        let Some(Open::Layer { alpha, mode }) = self.open.pop() else { panic!("pop_isolated_layer with no layer open") };
+        let (form, mask) = self.end(ISOLATED);
+        let (over, _) = *self.top().groups.last().expect("the page's own");
+        self.put(form, over * alpha, mode, mask);
+    }
+
+    fn push_mask_layer(&mut self, mask: Mask) {
+        self.open.push(Open::Mask(mask));
+        self.begin();
+    }
+
+    fn pop_mask_layer(&mut self) {
+        let Some(Open::Mask(mask)) = self.open.pop() else { panic!("pop_mask_layer with no mask open") };
+        let (artwork, _) = self.end(ISOLATED);
+        let worth = match mask {
+            // By its light, on black: what is bright there is kept.
+            Mask::LuminanceClipIn => self.soft_mask("Luminosity", artwork),
+            // Everything, less what the artwork covers; or the artwork in its
+            // box, and everything outside it. Said by light, as a mask by alpha
+            // cannot be turned round in every reader: a page of white, and what
+            // the artwork covers painted on it through a mask of its own.
+            Mask::AlphaClipOut => self.white_less(artwork, None),
+            Mask::AlphaRevealOutsideBbox { bbox } => self.white_less(artwork, Some(bbox)),
+        };
+        self.top().mask = Some(worth);
+    }
+
+    fn push_knockout_layer(&mut self) {
+        self.open.push(Open::Knockout(vec![]));
+    }
+
+    fn push_knockout_shape(&mut self) {
+        self.close_child();
+        self.open.push(Open::Shape);
+        self.begin();
+    }
+
+    fn pop_knockout_shape(&mut self) {
+        let Some(Open::Shape) = self.open.pop() else { panic!("pop_knockout_shape with no shape open") };
+        let shape = self.streams.pop().expect("the shape");
+        let Some(Open::Knockout(children)) = self.open.last_mut() else { panic!("a knockout shape outside its group") };
+        children.push((shape, None));
+        self.begin();
+    }
+
+    fn pop_knockout_layer(&mut self) {
+        self.close_child();
+        let Some(Open::Knockout(children)) = self.open.pop() else { panic!("pop_knockout_layer with no group open") };
+        // From the top down: what is above each, and so what is cut out of it.
+        let (mut above, mut cut): (Option<usize>, Vec<(Stream, Option<usize>)>) = (None, vec![]);
+        for (shape, body) in children.into_iter().rev() {
+            cut.push((body.expect("a child is closed"), above.map(|covered| self.white_less(covered, None))));
+            self.begin();
+            if let Some(covered) = above { self.put(covered, 1.0, BlendMode::Normal, None); }
+            self.append(shape);
+            above = Some(self.end(ISOLATED).0);
+        }
+        for (body, mask) in cut.into_iter().rev() {
+            match mask {
+                None => self.append(body),
+                Some(mask) => {
+                    let form = self.form(&body.out, &body.resources(), "/CS /DeviceRGB");
+                    self.put(form, 1.0, BlendMode::Normal, Some(mask));
+                }
+            }
+        }
+    }
+
+    fn draw_text_run(&mut self, run: &TextRun, brush: &Brush, paint_alpha: f64) {
+        let TextRun::FastRun { font, size, text, letter_spacing, x, y } = run else { return };
+        let face = crate::geometry::pdf::face_of(font);
+        let id = self.file.font(face);
+        let name = self.top().name("Font", id);
+        self.paint(brush, paint_alpha, false, |out| {
+            out.push_str(&format!("BT\n/{name} "));
+            push_num(out, *size);
+            out.push_str("Tf\n");
+            if *letter_spacing != 0.0 {
+                push_num(out, *letter_spacing);
+                out.push_str("Tc\n");
+            }
+            // The space is down the page; a letter stands up it.
+            out.push_str("1 0 0 -1 ");
+            push_num(out, *x);
+            push_num(out, *y);
+            out.push_str(&format!("Tm\n({}) Tj\nET\n", crate::geometry::pdf::pdf_string(text)));
+        });
+    }
+}
+
+impl PdfPainter<'_> {
+    /// A mask that is white, less what `artwork` covers; or, with a box, white
+    /// outside it and what the artwork covers inside.
+    fn white_less(&mut self, artwork: usize, inside: Option<Rect>) -> usize {
+        let all = self.visible();
+        self.begin();
+        let covered = self.soft_mask("Alpha", artwork);
+        let white = Brush::Solid(Color::WHITE);
+        match inside {
+            None => self.fill_rect(all, &white, 1.0),
+            Some(b) => self.fill(FillRule::EvenOdd, &white, 1.0, |out| { push_rect(out, &all); push_rect(out, &b); }),
+        }
+        let state = self.state(1.0, BlendMode::Normal, Some(covered)).expect("a mask is a state");
+        let out = &mut self.top().out;
+        out.push_str(&format!("q\n/{state} gs\n{} g\n", if inside.is_some() { 1 } else { 0 }));
+        push_rect(out, &inside.unwrap_or(all));
+        out.push_str("f\nQ\n");
+        let (group, _) = self.end(ISOLATED);
+        self.soft_mask("Luminosity", group)
+    }
+}
+
+fn blend_name(m: BlendMode) -> &'static str {
+    match m {
+        BlendMode::Normal => "Normal", BlendMode::Darken => "Darken", BlendMode::Multiply => "Multiply",
+        BlendMode::ColorBurn => "ColorBurn", BlendMode::Lighten => "Lighten", BlendMode::Screen => "Screen",
+        BlendMode::ColorDodge => "ColorDodge", BlendMode::Overlay => "Overlay", BlendMode::SoftLight => "SoftLight",
+        BlendMode::HardLight => "HardLight", BlendMode::Difference => "Difference", BlendMode::Exclusion => "Exclusion",
+        BlendMode::Hue => "Hue", BlendMode::Saturation => "Saturation", BlendMode::Color => "Color", BlendMode::Luminosity => "Luminosity",
+    }
+}
+
+/// The colour's light, and its alpha back.
+fn push_rgb(out: &mut String, c: &Color) -> f64 {
+    let (r, g, b, a) = c.to_rgba();
+    for n in [r, g, b] { push_num(out, n); }
+    a
+}
+
+fn push_rect(out: &mut String, r: &Rect) {
+    for n in [r.x, r.y, r.w, r.h] { push_num(out, n); }
+    out.push_str("re\n");
+}
+
+/// The line's width, ends, corners and dashes, each where it is not what PDF
+/// starts with (butt, miter, 10, solid; PDF 1.7 §8.4.3).
+fn push_style(out: &mut String, s: &StrokeStyle) {
+    push_num(out, s.width);
+    out.push_str("w\n");
+    match s.cap { LineCap::Butt => {} LineCap::Round => out.push_str("1 J\n"), LineCap::Square => out.push_str("2 J\n") }
+    match s.join { LineJoin::Miter => {} LineJoin::Round => out.push_str("1 j\n"), LineJoin::Bevel => out.push_str("2 j\n") }
+    if s.miter != 10.0 {
+        push_num(out, s.miter.max(1.0));
+        out.push_str("M\n");
+    }
+    // Dashes that are all of no length are a whole line, which PDF does not let them say.
+    if s.dash.iter().any(|d| *d > 0.0) {
+        let mut d = String::new();
+        for n in &s.dash { push_num(&mut d, *n); }
+        out.push_str(&format!("[{}] 0 d\n", d.trim_end()));
+    }
+}
+
+/// An arc as curves, none longer than a quarter turn.
+fn arc_path(a: &EllipseArc) -> Vec<PathCommand> {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let mut sweep = a.end - a.start;
+    if sweep.abs() < TAU {
+        sweep = if a.ccw { -(a.start - a.end).rem_euclid(TAU) } else { sweep.rem_euclid(TAU) };
+    } else {
+        sweep = if a.ccw { -TAU } else { TAU };
+    }
+    let (sin, cos) = a.rotation.sin_cos();
+    let at = |x: f64, y: f64| (a.cx + a.rx * x * cos - a.ry * y * sin, a.cy + a.rx * x * sin + a.ry * y * cos);
+    let n = (sweep.abs() / FRAC_PI_2).ceil().max(1.0);
+    let (step, mut t) = (sweep / n, a.start);
+    let k = 4.0 / 3.0 * (step / 4.0).tan();
+    let (x, y) = at(t.cos(), t.sin());
+    let mut out = vec![PathCommand::MoveTo { x, y }];
+    for _ in 0..n as usize {
+        let ((s0, c0), (s1, c1)) = (t.sin_cos(), (t + step).sin_cos());
+        let ((x1, y1), (x2, y2), (x, y)) = (at(c0 - k * s0, s0 + k * c0), at(c1 + k * s1, s1 - k * c1), at(c1, s1));
+        out.push(PathCommand::CurveTo { x1, y1, x2, y2, x, y });
+        t += step;
+    }
+    if sweep.abs() >= TAU { out.push(PathCommand::ClosePath); }
+    out
+}
+
+/// A gradient as the open start of a shading, its stops in order, and their alpha
+/// where it is one alpha. None for one that paints nothing.
+fn shading_of(brush: &Brush) -> Option<(Vec<ColorStop>, String, Option<f64>)> {
+    let (kind, coords, stops) = match brush {
+        Brush::Linear(g) if (g.x0, g.y0) != (g.x1, g.y1) => (2, vec![g.x0, g.y0, g.x1, g.y1], &g.stops),
+        Brush::Radial(g) if (g.x0, g.y0, g.r0) != (g.x1, g.y1, g.r1) => (3, vec![g.x0, g.y0, g.r0, g.x1, g.y1, g.r1], &g.stops),
+        _ => return None,
+    };
+    let mut stops = stops.clone();
+    stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    let first = stops.first()?.color.to_rgba().3;
+    let whole = stops.iter().all(|s| s.color.to_rgba().3 == first).then_some(first);
+    let mut at = String::new();
+    for n in coords { push_num(&mut at, n); }
+    Some((stops, format!("<< /ShadingType {kind} /Coords [{}] /Extend [true true]", at.trim_end()), whole))
+}
+
+/// The function from 0 to 1 that goes through `stops`, by the numbers `of` gives
+/// of a colour: a straight line from each to the next.
+fn ramp(stops: &[ColorStop], of: impl Fn(&Color) -> Vec<f64>) -> String {
+    let nums = |v: &[f64]| { let mut s = String::new(); for n in v { push_num(&mut s, *n); } s.trim_end().to_string() };
+    let line = |a: &Color, b: &Color| format!("<< /FunctionType 2 /Domain [0 1] /C0 [{}] /C1 [{}] /N 1 >>", nums(&of(a)), nums(&of(b)));
+    let (first, last) = (&stops[0], &stops[stops.len() - 1]);
+    // The colour before the first stop and after the last is theirs.
+    let mut at: Vec<(f64, &Color)> = vec![(0.0, &first.color)];
+    at.extend(stops.iter().map(|s| (s.offset.clamp(0.0, 1.0), &s.color)));
+    at.push((1.0, &last.color));
+    // Two stops in one place are a step, and no part of the line.
+    let parts: Vec<_> = at.windows(2).filter(|w| w[1].0 > w[0].0).collect();
+    match &parts[..] {
+        [] => line(&last.color, &last.color),
+        [one] => line(one[0].1, one[1].1),
+        _ => format!("<< /FunctionType 3 /Domain [0 1] /Functions [{}] /Bounds [{}] /Encode [{}] >>",
+            parts.iter().map(|w| line(w[0].1, w[1].1)).collect::<Vec<_>>().join(" "),
+            nums(&parts[1..].iter().map(|w| w[0].0).collect::<Vec<_>>()),
+            vec!["0 1"; parts.len()].join(" ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The contract of a layer (`Painter::pop_isolated_layer`): it is put down at
+    /// its own alpha times that of the groups it is in. The document's walk gives a
+    /// layer the whole product itself, so only this says it.
+    #[test]
+    fn a_layer_in_a_faded_group_is_faded_by_both() {
+        let mut file = PdfBuilder::new();
+        let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 });
+        p.push_group(0.5, BlendMode::Normal);
+        p.push_isolated_layer(0.5, BlendMode::Normal);
+        p.fill_rect(Rect { x: 1.0, y: 1.0, w: 2.0, h: 2.0 }, &Brush::Solid(Color::BLACK), 1.0);
+        p.pop_isolated_layer();
+        p.pop_group();
+        let (page, uses) = p.finish();
+        let state = page.split("/E").nth(1).and_then(|s| s.split(' ').next()).expect("a graphics state");
+        assert!(uses.contains(&format!("/E{state} {state} 0 R")), "{uses}");
+        let written = String::from_utf8_lossy(&file.into_bytes()).into_owned();
+        assert!(written.contains(&format!("{state} 0 obj\n<< /Type /ExtGState /ca 0.25 /CA 0.25 >>")), "{written}");
+        // And what is in it is not faded once more.
+        assert_eq!(written.matches("/ca ").count(), 1, "{written}");
+    }
+}

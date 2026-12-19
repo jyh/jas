@@ -3,13 +3,14 @@
 /// Usage:
 ///   SvgRoundtrip parse <file.svg>      -- parse SVG, output canonical JSON
 ///   SvgRoundtrip roundtrip <file.svg>  -- parse SVG, re-serialize, output SVG
+///   SvgRoundtrip pdf <file.svg>        -- parse SVG, output the printed pages (PDF bytes)
 
 import Foundation
 import JasLib
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
-    fputs("Usage: \(args[0]) parse|roundtrip <file.svg>\n", stderr)
+    fputs("Usage: \(args[0]) parse|roundtrip|pdf <file.svg>\n", stderr)
     exit(1)
 }
 
@@ -29,7 +30,9 @@ case "parse":
     print(documentToTestJson(doc), terminator: "")
 case "roundtrip":
     print(documentToSvg(doc), terminator: "")
+case "pdf":
+    FileHandle.standardOutput.write(documentToPdf(doc))
 default:
-    fputs("Unknown mode: \(mode) (use 'parse' or 'roundtrip')\n", stderr)
+    fputs("Unknown mode: \(mode) (use 'parse', 'roundtrip' or 'pdf')\n", stderr)
     exit(1)
 }

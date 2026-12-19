@@ -37,16 +37,5 @@ import Testing
         let inked = stride(from: 3, to: b.count, by: 4).filter { b[$0] > 0 }.count
         let off = zip(a, b).filter { abs(Int($0) - Int($1)) > 2 }.count
         #expect(inked >= 50 && off == 0, "\(c["name"] ?? ""): \(off) bytes differ, \(inked) pixels inked")
-
-        // On the printed page too. A twin that is a live shape is not printed yet.
-        let name = c["name"] as? String ?? ""
-        let p = try printed(open(#require(c["scaled"] as? String))), q = try printed(open(#require(c["same_as"] as? String)))
-        let shown = q.contains { $0 != 0 }
-        if ["a_compound_shape_kept", "a_shape_that_crosses_itself_kept"].contains(name) {
-            #expect(!shown, "\(name): its twin is printed now, so compare them")
-            continue
-        }
-        let far = zip(p, q).filter { abs(Int($0) - Int($1)) > 2 }.count
-        #expect(shown && far == 0, "\(name), printed: \(far) bytes differ")
     }
 }

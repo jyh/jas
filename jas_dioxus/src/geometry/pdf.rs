@@ -1,36 +1,21 @@
-//! Minimal PDF emitter (PRINT.md §Phase 1B).
+//! The exported PDF (transcripts/PRINT.md, What is printed): the pages, their
+//! marks, and the file they are in. The artwork on a page is drawn by the walk
+//! that draws the canvas, with a painter that writes PDF (`pdf_painter`).
 //!
-//! Writes a self-contained PDF 1.4 byte stream. Hand-rolled rather
-//! than depending on a heavy library so the wasm32 target stays
-//! light. Phase 1B coverage:
-//!
-//! - Artboards as pages (one page per artboard, in document order),
-//!   unless `print_preferences.ignore_artboards = true` (then one
-//!   page covering union of artboards).
-//! - Per-page MediaBox = artboard rect.
-//! - Element types: paths (fill + stroke), rect, line, circle,
-//!   ellipse, polyline, polygon, groups, layers (transforms only).
-//!   Text is basic single-tspan with the standard 14 PDF fonts
-//!   (Helvetica only in Phase 1).
-//! - Solid fills and strokes (no gradients), composite RGB only.
-//! - `print_layers` enum filters layer subtrees on emit. Layer.print
-//!   is not yet a field on LayerElem (LAYER_PRINT pending), so
-//!   VisiblePrintable currently collapses to Visible until that
-//!   data-model wire-up.
-//! - `placement_x` / `placement_y` translate the page CTM.
-//! - `scaling_mode` applies a uniform scale on the page CTM.
-//!
-//! Deferred to later phases: gradients, dash arrays beyond a basic
-//! pattern, masks, blend modes ≠ Normal, multi-tspan text, images,
-//! live elements, CMYK, transparency, marks/bleed area, separations,
-//! `auto_rotate`, `transverse`, tiling.
+//! Written by hand, to keep the web build light: PDF 1.4, which has everything
+//! the canvas does.
 
-use crate::document::artboard::Artboard;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::document::artboard::{Artboard, ArtboardFill};
 use crate::document::document::Document;
 use crate::document::print_preferences::{
     MarksAndBleed, OutputMode, PrintLayers, ScalingMode,
 };
 use crate::geometry::element::*;
+use crate::geometry::pdf_painter::PdfPainter;
+use crate::painter::{Brush, Painter, Rect};
 
 /// Length of a single trim mark in points. Standard print convention.
 const TRIM_MARK_LENGTH: f64 = 12.0;
@@ -59,11 +44,9 @@ pub fn pdf_filename_for(filename: &str) -> String {
 /// PDF 1.4 file: catalog → pages → page objects → content streams,
 /// xref, trailer.
 pub fn document_to_pdf(doc: &Document) -> Vec<u8> {
-    // What the live copies are looked up in.
-    let _copies = crate::document::id_index::install_paint_context(
-        crate::document::id_index::rebuild_id_index(doc), crate::geometry::live::DEFAULT_PRECISION);
     let mut b = PdfBuilder::new();
     let pages = collect_pages(doc);
+    let printed = as_printed(doc);
     let page_obj_ids = b.reserve_page_objs(pages.len());
     let pages_obj_id = b.next_id();
     let catalog_obj_id = b.next_id();
@@ -73,9 +56,9 @@ pub fn document_to_pdf(doc: &Document) -> Vec<u8> {
     let mut page_refs: Vec<usize> = Vec::with_capacity(pages.len());
     for (i, page) in pages.iter().enumerate() {
         let page_id = page_obj_ids[i];
-        let content = build_page_content(doc, page);
-        let content_id = b.write_content_stream(&content);
-        b.write_page_obj(page_id, pages_obj_id, &page.media_box, content_id);
+        let (content, resources) = build_page(&mut b, &printed, page);
+        let content_id = b.write_stream("", &content);
+        b.write_page_obj(page_id, pages_obj_id, &page.media_box, content_id, &resources);
         page_refs.push(page_id);
     }
 
@@ -113,6 +96,8 @@ struct Page {
     /// does and stamps the label as a small page-info string;
     /// per-ink channel extraction is a deferred follow-up.
     separation_label: Option<String>,
+    /// The colour of its artboard; none for a page of them all.
+    board: Option<ArtboardFill>,
 }
 
 /// Resolve the active bleed values per PRINT.md §Phase 2:
@@ -147,7 +132,8 @@ fn mark_gutter(m: &MarksAndBleed) -> f64 {
 fn collect_pages(doc: &Document) -> Vec<Page> {
     let (bt, br, bb, bl) = active_bleed(doc);
     let g = mark_gutter(&doc.print_preferences.marks_and_bleed);
-    let make_page = |src_x: f64, src_y: f64, src_w: f64, src_h: f64| Page {
+    let make_page = |src_x: f64, src_y: f64, src_w: f64, src_h: f64, board: Option<ArtboardFill>| Page {
+        board,
         media_box: [0.0, 0.0, src_w + bl + br + 2.0 * g, src_h + bt + bb + 2.0 * g],
         trim_x_off: bl + g,
         trim_y_off: bb + g,
@@ -163,11 +149,11 @@ fn collect_pages(doc: &Document) -> Vec<Page> {
         } else {
             artboard_bounds_union(&doc.artboards)
         };
-        vec![make_page(x, y, w, h)]
+        vec![make_page(x, y, w, h, None)]
     } else {
         doc.artboards
             .iter()
-            .map(|ab| make_page(ab.x, ab.y, ab.width, ab.height))
+            .map(|ab| make_page(ab.x, ab.y, ab.width, ab.height, Some(ab.fill.clone())))
             .collect()
     };
     expand_for_separations(doc, base)
@@ -194,25 +180,12 @@ fn expand_for_separations(doc: &Document, base: Vec<Page>) -> Vec<Page> {
     let mut expanded = Vec::with_capacity(base.len() * enabled.len());
     for page in base.into_iter() {
         for name in &enabled {
-            let mut p = clone_page(&page);
+            let mut p = page.clone();
             p.separation_label = Some((*name).to_string());
             expanded.push(p);
         }
     }
     expanded
-}
-
-fn clone_page(p: &Page) -> Page {
-    Page {
-        media_box: p.media_box,
-        trim_x_off: p.trim_x_off,
-        trim_y_off: p.trim_y_off,
-        src_x: p.src_x,
-        src_y: p.src_y,
-        src_w: p.src_w,
-        src_h: p.src_h,
-        separation_label: p.separation_label.clone(),
-    }
 }
 
 fn artboard_bounds_union(abs: &[Artboard]) -> (f64, f64, f64, f64) {
@@ -229,9 +202,55 @@ fn artboard_bounds_union(abs: &[Artboard]) -> (f64, f64, f64, f64) {
     (min_x, min_y, max_x - min_x, max_y - min_y)
 }
 
-// ── Content-stream builder for one page ───────────────────────
+// ── What is printed ───────────────────────────────────────────
 
-fn build_page_content(doc: &Document, page: &Page) -> String {
+/// The document as it is printed: the layers the job asks for, and each thing
+/// with its looks, as an outline is a way of seeing the screen (PRINT.md, What is
+/// printed). A text that this page cannot set yet is one line of its letters.
+fn as_printed(doc: &Document) -> Document {
+    let filter = &doc.print_preferences.print_layers;
+    let all = |of: &[Element]| of.iter().map(|e| printed_element(e, filter)).collect();
+    Document { layers: all(&doc.layers), symbols: all(&doc.symbols), ..doc.clone() }
+}
+
+fn printed_element(elem: &Element, filter: &PrintLayers) -> Element {
+    let mut out = match elem {
+        Element::Text(t) if crate::painter::element_render::text_needs_legacy(t) => Element::Text(one_line(t)),
+        _ => elem.clone(),
+    };
+    let common = out.common_mut();
+    if common.visibility == Visibility::Outline
+        || matches!((elem, filter), (Element::Layer(_), PrintLayers::All)) && common.visibility == Visibility::Invisible
+    {
+        common.visibility = Visibility::Preview;
+    }
+    if let Some(children) = out.children_mut() {
+        for child in children.iter_mut() {
+            *child = Rc::new(printed_element(child, filter));
+        }
+    }
+    if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = &mut out {
+        t.child = Rc::new(printed_element(&t.child, filter));
+    }
+    out
+}
+
+/// A text as one plain line from where it starts.
+fn one_line(t: &TextElem) -> TextElem {
+    let content = t.content().replace('\n', " ");
+    let face = crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(t));
+    let left = if t.text_anchor.is_empty() { t.x } else { t.x + t.anchor_shift(face(&content)) };
+    let mut line = TextElem::from_string(left, t.y, &content, &t.font_family, t.font_size, &t.font_weight, &t.font_style,
+                                         "none", 0.0, 0.0, t.fill, None, t.common.clone());
+    line.fill = line.fill.or(Some(Fill::new(Color::BLACK)));
+    line
+}
+
+/// One page: what it draws, and the resources it names.
+fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page) -> (String, String) {
+    let [_, _, w, h] = page.media_box;
+    let label = b.font("Helvetica");
+    let mut p = PdfPainter::new(b, Rect { x: 0.0, y: 0.0, w, h });
     let mut s = String::new();
     let (sx, sy) = scaling_pair(doc);
     let (px, py) = placement_pair(doc);
@@ -266,52 +285,76 @@ fn build_page_content(doc: &Document, page: &Page) -> String {
         s.push_str(" ri\n");
     }
 
-    // Artwork pass — pushed inside one save/restore so the y-flip
-    // and source-rect translates don't leak into the marks pass.
-    s.push_str("q\n");
-    // Position artboard inside the bleed-extended page (Phase 2).
-    if page.trim_x_off != 0.0 || page.trim_y_off != 0.0 {
-        push_cm(&mut s, 1.0, 0.0, 0.0, 1.0, page.trim_x_off, page.trim_y_off);
+    p.write(&s);
+    // The artwork, on its ground, as far as the bleed: the marks are beyond it.
+    let (bt, br, bb, bl) = active_bleed(doc);
+    let paper = Rect { x: page.trim_x_off - bl, y: page.trim_y_off - bb, w: page.src_w + bl + br, h: page.src_h + bt + bb };
+    p.push_state(Transform::IDENTITY);
+    if paper.w < w || paper.h < h {
+        p.clip(&rect_path(&paper), FillRule::NonZero);
     }
-    // Y-flip plus a translate to put origin at (0, src_h).
-    push_cm(&mut s, 1.0, 0.0, 0.0, -1.0, 0.0, page.src_h);
-    if px != 0.0 || py != 0.0 {
-        push_cm(&mut s, 1.0, 0.0, 0.0, 1.0, px, py);
+    let ground = p.written();
+    // From the drawing, y down, to the page, y up; the artboard's corner, the
+    // job's own scale and offset.
+    p.push_state(Transform { a: sx, b: 0.0, c: 0.0, d: -sy,
+        e: page.trim_x_off + px - sx * page.src_x, f: page.trim_y_off + page.src_h - py + sy * page.src_y });
+    crate::document::paint::emit_document(&mut p, doc, crate::geometry::live::DEFAULT_PRECISION);
+    p.pop_state();
+    p.pop_state();
+    let blended = p.blended;
+    let mut under = String::new();
+    // An artboard's colour is printed. Its white is the paper, which is drawn only
+    // where something is blended with it: a page starts empty.
+    let boards: Vec<(Rect, &ArtboardFill)> = match &page.board {
+        Some(fill) => vec![(paper, fill)],
+        None => doc.artboards.iter().map(|ab| (Rect {
+            x: page.trim_x_off + ab.x - page.src_x, y: page.trim_y_off + page.src_h - (ab.y - page.src_y) - ab.height, w: ab.width, h: ab.height,
+        }, &ab.fill)).collect(),
+    };
+    if blended {
+        push_ground(&mut under, &paper, &Color::WHITE);
     }
-    if sx != 1.0 || sy != 1.0 {
-        push_cm(&mut s, sx, 0.0, 0.0, sy, 0.0, 0.0);
+    for (rect, fill) in boards {
+        if let Some(c) = match fill { ArtboardFill::Color(hex) => Color::from_hex(hex), ArtboardFill::Transparent => None } {
+            push_ground(&mut under, &rect, &c);
+        }
     }
-    if page.src_x != 0.0 || page.src_y != 0.0 {
-        push_cm(&mut s, 1.0, 0.0, 0.0, 1.0, -page.src_x, -page.src_y);
-    }
+    p.write_at(ground, &under);
 
-    for layer in &doc.layers {
-        emit_element(&mut s, layer, &doc.print_preferences.print_layers);
-    }
-    s.push_str("Q\n");
-
-    // Mark pass — runs in unmodified page space so positions are
-    // straightforward and the y-flip from the artwork pass doesn't
-    // confuse mark geometry. PRINT.md §Phase 2.
-    emit_marks(&mut s, doc, page);
-    // Separations label (PRINT.md §Phase 3): stamp the ink name on
-    // the page so the printer / user can tell the channels apart.
-    // Also runs in page space; placed just above the bottom-right
-    // trim corner so it doesn't collide with the page-info string
-    // at the bottom-left.
+    // The marks, in the page's own space.
+    let mut s = String::new();
+    let f = p.font_name(label);
+    emit_marks(&mut s, doc, page, &f);
+    // Separations label (PRINT.md §Phase 3): the ink's name, so that the channels
+    // can be told apart, above the bottom right corner, clear of the page's info
+    // at the bottom left.
     if let Some(name) = &page.separation_label {
-        emit_separation_label(&mut s, page, name);
+        emit_separation_label(&mut s, page, name, &f);
     }
-    s
+    p.write(&s);
+    p.finish()
+}
+
+fn push_ground(out: &mut String, r: &Rect, c: &Color) {
+    let (red, green, blue, _) = c.to_rgba();
+    for n in [red, green, blue] { push_num(out, n); }
+    out.push_str("rg\n");
+    for n in [r.x, r.y, r.w, r.h] { push_num(out, n); }
+    out.push_str("re\nf\n");
+}
+
+fn rect_path(r: &Rect) -> [PathCommand; 5] {
+    let line = |x, y| PathCommand::LineTo { x, y };
+    [PathCommand::MoveTo { x: r.x, y: r.y }, line(r.x + r.w, r.y), line(r.x + r.w, r.y + r.h), line(r.x, r.y + r.h), PathCommand::ClosePath]
 }
 
 /// Stamp the ink name in 6pt Helvetica at the bottom-right of the
 /// trim rect. PDF strings are escaped so non-ASCII / special chars
 /// don't corrupt the content stream.
-fn emit_separation_label(s: &mut String, page: &Page, name: &str) {
+fn emit_separation_label(s: &mut String, page: &Page, name: &str, face: &str) {
     let label_x = page.trim_x_off + page.src_w - 80.0;
     let label_y = page.trim_y_off - 14.0;
-    s.push_str("q\nBT\n/F1 6 Tf\n0 0 0 rg\n");
+    s.push_str(&format!("q\nBT\n/{face} 6 Tf\n0 0 0 rg\n"));
     push_num(s, label_x);
     push_num(s, label_y);
     s.push_str("Td\n(");
@@ -339,7 +382,7 @@ fn pdf_escape_string(s: &str) -> String {
 /// Draw the printer's marks around the page's trim rect (PRINT.md
 /// §Phase 2). Operates in page (PDF y-up) space. Order: trim marks,
 /// registration marks, color bars, page information.
-fn emit_marks(s: &mut String, doc: &Document, page: &Page) {
+fn emit_marks(s: &mut String, doc: &Document, page: &Page, face: &str) {
     let m = &doc.print_preferences.marks_and_bleed;
     let any = m.all_printer_marks
         || m.trim_marks
@@ -363,7 +406,7 @@ fn emit_marks(s: &mut String, doc: &Document, page: &Page) {
         emit_color_bars(s, trim_x, trim_y, trim_w, trim_h, m.mark_offset);
     }
     if m.all_printer_marks || m.page_information {
-        emit_page_info(s, trim_x, trim_y, trim_w, m.mark_offset);
+        emit_page_info(s, trim_x, trim_y, trim_w, m.mark_offset, face);
     }
 }
 
@@ -460,10 +503,10 @@ fn emit_color_bars(s: &mut String, tx: f64, ty: f64, tw: f64, th: f64,
 /// Single-line page info text along the bottom mark gutter. Phase 2
 /// emits "Jas — page" placeholder text using Helvetica 6pt; later
 /// phases will substitute filename / artboard name / date.
-fn emit_page_info(s: &mut String, tx: f64, ty: f64, tw: f64, mark_offset: f64) {
+fn emit_page_info(s: &mut String, tx: f64, ty: f64, tw: f64, mark_offset: f64, face: &str) {
     let _ = tw;
     let info_y = ty - mark_offset - 8.0;
-    s.push_str("q\nBT\n/F1 6 Tf\n0 0 0 rg\n");
+    s.push_str(&format!("q\nBT\n/{face} 6 Tf\n0 0 0 rg\n"));
     push_num(s, tx);
     push_num(s, info_y);
     s.push_str("Td\n(Jas \\261 page) Tj\nET\nQ\n");
@@ -495,190 +538,9 @@ fn placement_pair(doc: &Document) -> (f64, f64) {
     )
 }
 
-// ── Element walk and emit ─────────────────────────────────────
+// ── Operators ─────────────────────────────────────────────────
 
-fn layer_passes_filter(layer: &LayerElem, filter: &PrintLayers) -> bool {
-    match filter {
-        PrintLayers::All => true,
-        // VisiblePrintable would also gate on `Layer.print`; that
-        // field is pending the LAYER_PRINT data wire-up, so for now
-        // it's identical to Visible.
-        PrintLayers::Visible | PrintLayers::VisiblePrintable => {
-            layer.common.visibility != Visibility::Invisible
-        }
-    }
-}
-
-fn emit_element(out: &mut String, el: &Element, filter: &PrintLayers) {
-    match el {
-        Element::Layer(le) => {
-            if !layer_passes_filter(le, filter) {
-                return;
-            }
-            out.push_str("q\n");
-            emit_common_transform(out, &le.common);
-            for child in &le.children {
-                emit_element(out, child, filter);
-            }
-            out.push_str("Q\n");
-        }
-        Element::Group(g) => {
-            if g.common.visibility == Visibility::Invisible {
-                return;
-            }
-            out.push_str("q\n");
-            emit_common_transform(out, &g.common);
-            for child in &g.children {
-                emit_element(out, child, filter);
-            }
-            out.push_str("Q\n");
-        }
-        Element::Path(p) => emit_paint(out, &p.common, p.fill.as_ref(), p.stroke.as_ref(), |s| {
-            emit_path_geom(s, &p.d);
-        }),
-        Element::Rect(r) => emit_paint(out, &r.common, r.fill.as_ref(), r.stroke.as_ref(), |s| {
-            push_num(s, r.x);
-            push_num(s, r.y);
-            push_num(s, r.width);
-            push_num(s, r.height);
-            s.push_str("re\n");
-        }),
-        Element::Line(l) => emit_paint(out, &l.common, None, l.stroke.as_ref(), |s| {
-            push_num(s, l.x1);
-            push_num(s, l.y1);
-            s.push_str("m\n");
-            push_num(s, l.x2);
-            push_num(s, l.y2);
-            s.push_str("l\n");
-        }),
-        Element::Ellipse(e) => emit_paint(out, &e.common, e.fill.as_ref(), e.stroke.as_ref(), |s| {
-            emit_circle(s, e.cx, e.cy, e.rx, e.ry);
-        }),
-        Element::Polyline(pl) => emit_paint(out, &pl.common, pl.fill.as_ref(), pl.stroke.as_ref(), |s| {
-            emit_polyline(s, &pl.points, false);
-        }),
-        Element::Polygon(pg) => emit_paint(out, &pg.common, pg.fill.as_ref(), pg.stroke.as_ref(), |s| {
-            emit_polyline(s, &pg.points, true);
-        }),
-        Element::Text(t) => emit_text(out, t),
-        // A live copy prints what its original prints.
-        Element::Live(crate::geometry::live::LiveVariant::Reference(r)) => {
-            if r.common.visibility == Visibility::Invisible {
-                return;
-            }
-            out.push_str("q\n");
-            emit_common_transform(out, &r.common);
-            crate::document::id_index::draw_original(r, |original| emit_element(out, original, filter));
-            out.push_str("Q\n");
-        }
-        // What the Scale tool leaves, as it is drawn: the matrix over the child,
-        // or in the child's coordinates where the stroke keeps its width.
-        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
-            if t.common.visibility == Visibility::Invisible {
-                return;
-            }
-            out.push_str("q\n");
-            emit_common_transform(out, &t.common);
-            if t.scale_strokes {
-                let m = &t.matrix;
-                push_cm(out, m.a, m.b, m.c, m.d, m.e, m.f);
-                emit_element(out, &t.child, filter);
-            } else {
-                crate::geometry::transformed::draw_kept(t, |child| emit_element(out, child, filter));
-            }
-            out.push_str("Q\n");
-        }
-        // Phase 1B deferral list: TextPath, the other live kinds (compound
-        // shape, brushes etc evaluated geometry).
-        Element::TextPath(_) | Element::Live(_) => {}
-    }
-}
-
-fn emit_common_transform(out: &mut String, c: &CommonProps) {
-    if let Some(t) = &c.transform {
-        push_cm(out, t.a, t.b, t.c, t.d, t.e, t.f);
-    }
-}
-
-/// Emit a paint sequence: set fill/stroke colors, push the geometry
-/// generator, then emit the appropriate paint operator.
-fn emit_paint<F: FnOnce(&mut String)>(
-    out: &mut String,
-    c: &CommonProps,
-    fill: Option<&Fill>,
-    stroke: Option<&Stroke>,
-    geom: F,
-) {
-    if c.visibility == Visibility::Invisible {
-        return;
-    }
-    if fill.is_none() && stroke.is_none() {
-        return;
-    }
-    out.push_str("q\n");
-    emit_common_transform(out, c);
-    if let Some(f) = fill {
-        let (r, g, b) = color_rgb(&f.color);
-        push_num(out, r);
-        push_num(out, g);
-        push_num(out, b);
-        out.push_str("rg\n");
-    }
-    if let Some(s) = stroke {
-        let (r, g, b) = color_rgb(&s.color);
-        push_num(out, r);
-        push_num(out, g);
-        push_num(out, b);
-        out.push_str("RG\n");
-        push_num(out, s.width);
-        out.push_str("w\n");
-        emit_stroke_style(out, s);
-    }
-    geom(out);
-    let op = match (fill.is_some(), stroke.is_some()) {
-        (true, true) => "B\n",
-        (true, false) => "f\n",
-        (false, true) => "S\n",
-        _ => "n\n",
-    };
-    out.push_str(op);
-    out.push_str("Q\n");
-}
-
-/// The stroke's cap, join, miter limit and dash (PDF 1.7 §8.4.3), each
-/// written ONLY when it differs from PDF's own default (butt, miter, 10,
-/// solid), so a default stroke's bytes are unchanged. The dash lengths are
-/// already in pt, like the width.
-fn emit_stroke_style(out: &mut String, s: &Stroke) {
-    use crate::geometry::element::{LineCap, LineJoin};
-    match s.linecap {
-        LineCap::Butt => {}
-        LineCap::Round => out.push_str("1 J\n"),
-        LineCap::Square => out.push_str("2 J\n"),
-    }
-    match s.linejoin {
-        LineJoin::Miter => {}
-        LineJoin::Round => out.push_str("1 j\n"),
-        LineJoin::Bevel => out.push_str("2 j\n"),
-    }
-    if s.miter_limit != 10.0 {
-        push_num(out, s.miter_limit);
-        out.push_str("M\n");
-    }
-    let n = s.dash_len as usize;
-    if n > 0 {
-        out.push('[');
-        let parts: Vec<String> = s.dash_pattern[..n].iter().map(|v| {
-            let mut t = String::new();
-            push_num(&mut t, *v);
-            t.trim_end().to_string()
-        }).collect();
-        out.push_str(&parts.join(" "));
-        out.push_str("] 0 d\n");
-    }
-}
-
-fn emit_path_geom(out: &mut String, commands: &[PathCommand]) {
+pub(super) fn push_path(out: &mut String, commands: &[PathCommand]) {
     // Track current point so SmoothCurveTo / SmoothQuadTo can compute
     // the reflected control point; track previous control point for
     // the smooth variants per SVG 1.1 §8.3.6.
@@ -843,121 +705,49 @@ fn emit_circle(out: &mut String, cx: f64, cy: f64, rx: f64, ry: f64) {
     out.push_str("h\n");
 }
 
-fn emit_polyline(out: &mut String, points: &[(f64, f64)], close: bool) {
-    if points.is_empty() {
-        return;
-    }
-    push_num(out, points[0].0);
-    push_num(out, points[0].1);
-    out.push_str("m\n");
-    for p in &points[1..] {
-        push_num(out, p.0);
-        push_num(out, p.1);
-        out.push_str("l\n");
-    }
-    if close {
-        out.push_str("h\n");
-    }
-}
-
-fn emit_text(out: &mut String, t: &TextElem) {
-    if t.common.visibility == Visibility::Invisible {
-        return;
-    }
-    let s: String = t.tspans.iter().map(|sp| sp.content.as_str()).collect();
-    if s.is_empty() {
-        return;
-    }
-    let (r, g, b) = t
-        .fill
-        .as_ref()
-        .map(|f| color_rgb(&f.color))
-        .unwrap_or((0.0, 0.0, 0.0));
-    out.push_str("q\n");
-    emit_common_transform(out, &t.common);
-    push_num(out, r);
-    push_num(out, g);
-    push_num(out, b);
-    out.push_str("rg\n");
-    out.push_str("BT\n");
-    let size = t.font_size.max(1.0);
-    out.push_str(pdf_face_key(&t.font_weight, &t.font_style));
-    out.push(' ');
-    push_num(out, size);
-    out.push_str("Tf\n");
-    // ONE `Tm` carries both the position and the local Y re-flip (so glyphs
-    // read upright under the page-CTM flip). `Tm` REPLACES the text matrix
-    // (PDF 1.7 §9.4.2), so the earlier `x y Td` followed by
-    // `1 0 0 -1 0 0 Tm` discarded the position and every label landed at
-    // the origin. The origin is the BASELINE: the model's `y` is the top of
-    // the line box, and the baseline is `y + 0.8 * font_size`, the same law
-    // the SVG writer uses (`svg_y` in `svg.rs`).
-    // The anchor moves the line's start left of `x` by `anchor_shift` of its
-    // width, measured exactly as the bounds measure it, so the shown text and
-    // the selection box agree. (This exporter shows the content as one line.)
-    let dx = if t.text_anchor.is_empty() {
-        0.0
+/// The standard face nearest to a font of the drawing, `<style> <weight> <family>`:
+/// a file holds no font of its own yet. Bold is `bold`, `bolder` or 600 and more,
+/// as in CSS; italic is `italic` or `oblique`.
+pub(super) fn face_of(font: &str) -> &'static str {
+    let mut words = font.split_whitespace();
+    let (style, weight) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let family = words.collect::<Vec<_>>().join(" ").to_lowercase();
+    let bold = matches!(weight, "bold" | "bolder") || weight.parse::<f64>().is_ok_and(|n| n >= 600.0);
+    let italic = matches!(style, "italic" | "oblique");
+    let has = |names: &[&str]| names.iter().any(|n| family.contains(n));
+    let faces = if has(&["courier", "mono", "consolas", "menlo"]) {
+        ["Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"]
+    } else if !family.contains("sans") && has(&["times", "serif", "georgia", "garamond", "palatino", "baskerville", "cambria", "didot"]) {
+        ["Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"]
     } else {
-        t.anchor_shift(crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(t))(&s))
+        ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"]
     };
-    out.push_str("1 0 0 -1 ");
-    push_num(out, t.x + dx);
-    push_num(out, t.y + t.font_size * 0.8);
-    out.push_str("Tm\n");
-
-    out.push('(');
-    out.push_str(&pdf_escape(&s));
-    out.push_str(") Tj\n");
-    out.push_str("ET\n");
-    out.push_str("Q\n");
+    faces[bold as usize + 2 * italic as usize]
 }
 
-/// The page-resource key of the standard face for a weight and style:
-/// `/F1` Helvetica, `/F2` Bold, `/F3` Oblique, `/F4` BoldOblique (declared on
-/// every page). Bold is `bold`, `bolder` or a numeric weight of 600 or more,
-/// the CSS threshold; italic is `italic` or `oblique`.
-fn pdf_face_key(weight: &str, style: &str) -> &'static str {
-    let w = weight.trim();
-    let bold = w == "bold" || w == "bolder" || w.parse::<f64>().is_ok_and(|n| n >= 600.0);
-    let italic = matches!(style.trim(), "italic" | "oblique");
-    match (bold, italic) {
-        (false, false) => "/F1",
-        (true, false) => "/F2",
-        (false, true) => "/F3",
-        (true, true) => "/F4",
-    }
-}
-
-fn pdf_escape(s: &str) -> String {
+/// `s` between the parentheses of a string, in the encoding the faces are given
+/// (Windows Latin 1). A letter it has not is a question mark.
+pub(super) fn pdf_string(s: &str) -> String {
+    // 0x80 to 0x9f, the part that is not Unicode's own.
+    const HIGH: [char; 32] = ['€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0',
+                              '\0', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ'];
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
-            '(' => out.push_str("\\("),
-            ')' => out.push_str("\\)"),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 32 || (c as u32) > 126 => {
-                // Phase 1B: replace non-ASCII with '?' rather than
-                // emit a CJK-capable font; full Unicode support waits
-                // on font embedding (Phase 4: Graphics tab).
-                out.push('?');
-            }
-            c => out.push(c),
+            '(' | ')' | '\\' => { out.push('\\'); out.push(c); }
+            '\n' | '\r' | '\t' => out.push(' '),
+            ' '..='~' => out.push(c),
+            '\u{a0}'..='\u{ff}' => out.push_str(&format!("\\{:03o}", c as u32)),
+            _ => match HIGH.iter().position(|h| *h == c && c != '\0') {
+                Some(i) => out.push_str(&format!("\\{:03o}", 0x80 + i)),
+                None => out.push('?'),
+            },
         }
     }
     out
 }
 
-fn color_rgb(c: &Color) -> (f64, f64, f64) {
-    match c {
-        Color::Rgb { r, g, b, .. } => (*r, *g, *b),
-        Color::Hsb { .. } | Color::Cmyk { .. } => (0.0, 0.0, 0.0),
-    }
-}
-
-fn push_num(s: &mut String, n: f64) {
+pub(super) fn push_num(s: &mut String, n: f64) {
     let v = if n.is_finite() { n } else { 0.0 };
     let rounded = (v * 10000.0).round() / 10000.0;
     if rounded == rounded.trunc() {
@@ -970,7 +760,7 @@ fn push_num(s: &mut String, n: f64) {
     }
 }
 
-fn push_cm(s: &mut String, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
+pub(super) fn push_cm(s: &mut String, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
     push_num(s, a);
     push_num(s, b);
     push_num(s, c);
@@ -982,20 +772,23 @@ fn push_cm(s: &mut String, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
 
 // ── PDF object table builder ──────────────────────────────────
 
-struct PdfBuilder {
+pub(super) struct PdfBuilder {
     bytes: Vec<u8>,
     /// `offsets[id - 1]` = byte offset of obj `id`. Reserved IDs
     /// have `None` until written.
     offsets: Vec<Option<usize>>,
     next: usize, // next free obj id
+    /// The dictionaries written, by what they say: one is enough of each.
+    written: HashMap<String, usize>,
 }
 
 impl PdfBuilder {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             bytes: Vec::new(),
             offsets: Vec::new(),
             next: 1,
+            written: HashMap::new(),
         }
     }
 
@@ -1021,14 +814,29 @@ impl PdfBuilder {
         self.offsets[id - 1] = Some(pos);
     }
 
-    fn write_content_stream(&mut self, content: &str) -> usize {
+    /// Write a stream whose dictionary begins with `dict`, as an object.
+    pub(super) fn write_stream(&mut self, dict: &str, content: &str) -> usize {
         let id = self.next_id();
         self.record_offset(id);
-        let header = format!("{} 0 obj\n<< /Length {} >>\nstream\n", id, content.len());
-        self.bytes.extend_from_slice(header.as_bytes());
+        self.bytes.extend_from_slice(format!("{id} 0 obj\n<< {dict} /Length {} >>\nstream\n", content.len()).as_bytes());
         self.bytes.extend_from_slice(content.as_bytes());
         self.bytes.extend_from_slice(b"\nendstream\nendobj\n");
         id
+    }
+
+    /// Write a dictionary as an object, or find the one that says the same.
+    pub(super) fn write_dict(&mut self, dict: &str) -> usize {
+        if let Some(id) = self.written.get(dict) { return *id; }
+        let id = self.next_id();
+        self.record_offset(id);
+        self.bytes.extend_from_slice(format!("{id} 0 obj\n{dict}\nendobj\n").as_bytes());
+        self.written.insert(dict.to_string(), id);
+        id
+    }
+
+    /// One of the faces every reader has.
+    pub(super) fn font(&mut self, face: &str) -> usize {
+        self.write_dict(&format!("<< /Type /Font /Subtype /Type1 /BaseFont /{face} /Encoding /WinAnsiEncoding >>"))
     }
 
     fn write_page_obj(
@@ -1037,10 +845,11 @@ impl PdfBuilder {
         parent: usize,
         media_box: &[f64; 4],
         contents: usize,
+        resources: &str,
     ) {
         self.record_offset(id);
         let body = format!(
-            "{} 0 obj\n<< /Type /Page /Parent {} 0 R /MediaBox [{} {} {} {}] /Contents {} 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> /F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> /F3 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >> /F4 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique >> >> >> >>\nendobj\n",
+            "{} 0 obj\n<< /Type /Page /Parent {} 0 R /MediaBox [{} {} {} {}] /Contents {} 0 R /Resources {resources} >>\nendobj\n",
             id, parent,
             fmt_pdf_num(media_box[0]), fmt_pdf_num(media_box[1]),
             fmt_pdf_num(media_box[2]), fmt_pdf_num(media_box[3]),
@@ -1088,7 +897,7 @@ impl PdfBuilder {
         self.bytes.extend_from_slice(trailer.as_bytes());
     }
 
-    fn into_bytes(self) -> Vec<u8> {
+    pub(super) fn into_bytes(self) -> Vec<u8> {
         self.bytes
     }
 }
@@ -1442,7 +1251,7 @@ mod tests {
     #[test]
     fn an_arc_exports_as_a_straight_line_and_the_ports_only_agree_here() {
         let mut out = String::new();
-        emit_path_geom(&mut out, &[
+        push_path(&mut out, &[
             PathCommand::MoveTo { x: 0.0, y: 0.0 },
             PathCommand::ArcTo {
                 rx: 10.0, ry: 10.0, x_rotation: 0.0,
@@ -1522,22 +1331,50 @@ mod tests {
     /// arm every text used `/F1` (Helvetica), so a bold title printed regular.
     #[test]
     fn a_text_prints_in_its_weight_and_style() {
-        let cases = [
-            ("", "/F1", "Helvetica"),
-            (r#"font-weight="bold""#, "/F2", "Helvetica-Bold"),
-            (r#"font-weight="700""#, "/F2", "Helvetica-Bold"),
-            (r#"font-style="italic""#, "/F3", "Helvetica-Oblique"),
-            (r#"font-weight="bold" font-style="oblique""#, "/F4", "Helvetica-BoldOblique"),
-        ];
-        for (attrs, key, face) in cases {
+        for (attrs, face) in [
+            ("", "Helvetica"),
+            (r#"font-weight="bold""#, "Helvetica-Bold"),
+            (r#"font-weight="700""#, "Helvetica-Bold"),
+            (r#"font-style="italic""#, "Helvetica-Oblique"),
+            (r#"font-weight="bold" font-style="oblique""#, "Helvetica-BoldOblique"),
+            (r#"font-family="Georgia""#, "Times-Roman"),
+            (r#"font-family="Courier New, monospace" font-weight="bold""#, "Courier-Bold"),
+        ] {
             let svg = format!(r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><text x="10" y="20" font-size="12" {attrs}>FACE</text></svg>"#);
             let s = String::from_utf8_lossy(&document_to_pdf(&crate::geometry::svg::svg_to_document(&svg))).to_string();
             let tj = s.find("(FACE) Tj").expect("shown");
-            let bt = s[..tj].rfind("BT\n").expect("its BT");
-            assert!(s[bt..tj].contains(&format!("{key} ")), "`{attrs}` shown with the wrong face:\n{}", &s[bt..tj]);
-            assert!(s.contains(&format!("{key} << /Type /Font /Subtype /Type1 /BaseFont /{face} >>")),
-                "`{key}` is not declared as {face}");
+            let bt = s[..tj].rfind("BT\n/F").expect("its BT");
+            let font = s[bt + 5..].split_whitespace().next().unwrap();
+            assert!(s.contains(&format!("\n{font} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /{face} /Encoding /WinAnsiEncoding >>")),
+                "`{attrs}` is not shown in {face}:\n{}", &s[bt..tj]);
         }
+    }
+
+    /// A text of two lines is printed: as its lines where there is something to measure
+    /// with, which is Windows, and as one line of its words elsewhere.
+    #[test]
+    fn a_text_of_two_lines_prints_its_words() {
+        let mut doc = crate::geometry::svg::svg_to_document("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\">one</text></svg>");
+        let Element::Text(mut t) = doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("a text") };
+        t.tspans[0].content = "one\ntwo".into();
+        doc = doc.replace_element(&vec![0, 0], Element::Text(t));
+        let s = String::from_utf8_lossy(&document_to_pdf(&doc)).into_owned();
+        assert!(s.contains("(one two) Tj") || s.contains("(one) Tj") && s.contains("(two) Tj"), "{s}");
+    }
+
+    /// The least miter limit PDF has is 1, and a reader may refuse a file with less.
+    #[test]
+    fn a_miter_limit_is_at_least_one() {
+        let b = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4" stroke-miterlimit="0"/></svg>"##);
+        assert!(b.contains("\n1 M\n"), "{b}");
+    }
+
+    /// The letters of Western languages are printed, and what the faces have not
+    /// is a question mark, one for each letter.
+    #[test]
+    fn a_string_is_written_in_the_faces_encoding() {
+        assert_eq!(pdf_string("Été 5€ (a\\b)"), "\\311t\\351 5\\200 \\(a\\\\b\\)");
+        assert_eq!(pdf_string("日本"), "??");
     }
 
     /// The one stroked block of a single-element document: from its `q` to

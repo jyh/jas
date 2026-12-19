@@ -3,11 +3,12 @@
 /// Usage:
 ///   svg_roundtrip parse <file.svg>      -- parse SVG, output canonical JSON
 ///   svg_roundtrip roundtrip <file.svg>  -- parse SVG, re-serialize, output SVG
+///   svg_roundtrip pdf <file.svg> [<brush libraries.json>]  -- parse SVG, output the printed pages (PDF bytes)
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        eprintln!("Usage: {} parse|roundtrip <file.svg>", args[0]);
+        eprintln!("Usage: {} parse|roundtrip|pdf <file.svg>", args[0]);
         std::process::exit(1);
     }
 
@@ -26,8 +27,14 @@ fn main() {
         "roundtrip" => {
             print!("{}", jas_dioxus::geometry::svg::document_to_svg(&doc));
         }
+        "pdf" => {
+            use std::io::Write;
+            let libs = args.get(3).map(|f| serde_json::from_str(&std::fs::read_to_string(f).expect("read the brushes")).expect("JSON"));
+            let _brushes = jas_dioxus::algorithms::brush_json::register_brush_libraries(libs.unwrap_or_default());
+            std::io::stdout().write_all(&jas_dioxus::geometry::pdf::document_to_pdf(&doc)).unwrap();
+        }
         _ => {
-            eprintln!("Unknown mode: {} (use 'parse' or 'roundtrip')", mode);
+            eprintln!("Unknown mode: {} (use 'parse', 'roundtrip' or 'pdf')", mode);
             std::process::exit(1);
         }
     }

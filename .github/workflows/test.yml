@@ -1742,9 +1742,15 @@ jobs:
       # `shell:` key runs under `bash -e {0}` on Linux, which does NOT set
       # pipefail, so `cargo test | tee` would report tee's exit status and a
       # failing suite would read as green.
+      # The printed page is read with a PDF reader here, and may not be skipped.
+      - name: A PDF reader for the printed page
+        run: sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
+
       - name: The FFI surface compiles and its tests execute
         id: ffitests
         if: ${{ !cancelled() }}
+        env:
+          JAS_PRINTED_PAGES: required
         run: |
           set -o pipefail
           cargo test --no-default-features --features ffi \

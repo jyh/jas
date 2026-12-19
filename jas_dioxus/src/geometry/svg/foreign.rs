@@ -22,7 +22,7 @@
 //! `foreign_text.svg`, `foreign_corners.svg` and `inherited_paint.svg`, each
 //! against a twin written as this app writes.
 
-use super::{fmt, kept, lines, strip_ns, XmlNode};
+use super::{fmt, is_valid_color_value, is_valid_paint_value, kept, lines, strip_ns, XmlNode};
 use std::collections::{HashMap, HashSet};
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
@@ -84,22 +84,6 @@ impl<'a> Numbers<'a> {
         let v = self.s[..end].parse().ok()?;
         self.s = &self.s[end..];
         Some(v)
-    }
-
-    /// An arc's flag: ONE digit, 0 or 1, which may run into the next number.
-    pub(super) fn flag(&mut self) -> Option<f64> {
-        let v = match self.rest().as_bytes().first() {
-            Some(b'0') => 0.0,
-            Some(b'1') => 1.0,
-            _ => return None,
-        };
-        self.s = &self.s[1..];
-        Some(v)
-    }
-
-    /// Pass over one character.
-    pub(super) fn skip(&mut self, c: char) {
-        self.s = &self.s[c.len_utf8()..];
     }
 
     /// Every number up to the first thing that is not one.
@@ -327,7 +311,11 @@ impl<'a> Opening<'a> {
     }
 
     fn all_painted(&mut self, node: &XmlNode, above: u8, depth: u8) -> Option<u8> {
-        let says = |p: &str| node.attrs.get(p).is_some_and(|v| !takes(v) && !v.trim().eq_ignore_ascii_case("currentcolor"));
+        let says = |p: &str| node.attrs.get(p).is_some_and(|v| {
+            !takes(v)
+                && !v.trim().eq_ignore_ascii_case("currentcolor")
+                && (!matches!(p, "fill" | "stroke") || is_valid_paint_value(v))
+        });
         // One that says itself whether it is seen is opened: a live copy of a
         // hidden thing is drawn.
         if node.attrs.get("visibility").is_some_and(|v| !takes(v)) { return None; }
@@ -543,9 +531,21 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
     }
     for p in PAINT.iter().chain(FONT).copied().chain(["color"]) {
         let Some(v) = node.attrs.get(p).map(|v| v.trim()) else { continue };
-        match v {
+        let low = v.to_ascii_lowercase();
+        match low.as_str() {
             "inherit" | "unset" | "revert" => {}
             "initial" => { here.named.remove(p); }
+            _ if p == "color" => {
+                if low != "currentcolor" && is_valid_color_value(v) {
+                    here.named.insert(p, v.to_string());
+                }
+            }
+            _ if matches!(p, "fill" | "stroke") => {
+                if !is_valid_paint_value(v) { continue; }
+                // `url("#g")` is `url(#g)`.
+                if low.starts_with("url(") { here.named.insert(p, v.replace(['"', '\''], "")); }
+                else { here.named.insert(p, v.to_string()); }
+            }
             // `url("#g")` is `url(#g)`.
             _ if v.starts_with("url(") => { here.named.insert(p, v.replace(['"', '\''], "")); }
             _ => { here.named.insert(p, v.to_string()); }
@@ -1078,11 +1078,11 @@ mod tests {
     }
 
     /// Numbers after a close belong to no command: the file is malformed, and
-    /// the reader passes them over (it once closed the path for ever).
+    /// the reader stops at the fault (matching Chrome; it once looped for ever).
     #[test]
-    fn numbers_after_a_close_are_passed_over() {
+    fn numbers_after_a_close_stop_the_path() {
         let Element::Path(p) = one(r#"<path d="M0 0L9 9z5 6L3 3"/>"#) else { panic!("expected a path") };
-        assert_eq!(p.d.len(), 4);
+        assert_eq!(p.d.len(), 3);
         assert_eq!(p.d[2], PathCommand::ClosePath);
     }
 
