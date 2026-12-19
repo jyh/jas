@@ -67,10 +67,10 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     #expect(SvgNumbers("1 2 x 3").list() == [1, 2])
 }
 
-/// Numbers after a close belong to no command: the reader passes them over.
-@Test func numbersAfterACloseArePassedOver() {
+/// Numbers after a close belong to no command: the reader stops at the fault (matching Chrome).
+@Test func numbersAfterACloseStopThePath() {
     guard case .path(let p) = one(#"<path d="M0 0L9 9z5 6L3 3"/>"#) else { Issue.record("expected a path"); return }
-    #expect(p.d.count == 4)
+    #expect(p.d.count == 3)
     #expect(p.d[2] == .closePath)
 }
 
@@ -275,4 +275,104 @@ private func drawn(_ doc: Document) -> [String] {
                        artboards: [Artboard(id: "a", x: 0, y: 0, width: .infinity, height: 10)])
     let back = try binaryToDocument(documentToBinary(doc))
     #expect(back.layers == doc.layers && back.artboards.isEmpty)
+}
+
+private func xmlEscapeAttr(_ s: String) -> String {
+    var out = ""
+    out.reserveCapacity(s.count)
+    for c in s {
+        switch c {
+        case "&": out += "&amp;"
+        case "\"": out += "&quot;"
+        case "<": out += "&lt;"
+        case ">": out += "&gt;"
+        case "\t": out += "&#9;"
+        case "\n": out += "&#10;"
+        case "\r": out += "&#13;"
+        default: out.append(c)
+        }
+    }
+    return out
+}
+
+private func parsePathViaSvg(_ d: String) -> [PathCommand] {
+    let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><path d=""# + xmlEscapeAttr(d) + #""/></svg>"#
+    let doc = svgToDocument(svg)
+    guard case .path(let p) = doc.layers.first?.children.first else {
+        Issue.record("expected a path")
+        return []
+    }
+    return p.d
+}
+
+private func pathKinds(_ cmds: [PathCommand]) -> String {
+    String(cmds.map { cmd -> Character in
+        switch cmd {
+        case .moveTo: return "M"
+        case .lineTo: return "L"
+        case .curveTo: return "C"
+        case .quadTo: return "Q"
+        case .closePath: return "Z"
+        default: return "?"
+        }
+    })
+}
+
+private func pathCoords(_ cmd: PathCommand) -> [Double] {
+    switch cmd {
+    case .moveTo(let x, let y), .lineTo(let x, let y): return [x, y]
+    case .curveTo(let x1, let y1, let x2, let y2, let x, let y): return [x1, y1, x2, y2, x, y]
+    case .quadTo(let x1, let y1, let x, let y): return [x1, y1, x, y]
+    default: return []
+    }
+}
+
+private struct DamagedPathCase: Decodable {
+    let name: String
+    let d: String
+    let expected_d: String
+    let expected_count: Int
+    let expected_kinds: String
+}
+
+private struct DamagedPathFixture: Decodable {
+    let min_vectors: Int
+    let cases: [DamagedPathCase]
+}
+
+@Test func damagedPathDataMatchesChromeFixture() throws {
+    let fixtureURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("path_data/damaged_paths.json")
+    let fx = try JSONDecoder().decode(DamagedPathFixture.self, from: Data(contentsOf: fixtureURL))
+    #expect(fx.cases.count >= fx.min_vectors)
+    for c in fx.cases {
+        let got = parsePathViaSvg(c.d)
+        let want = parsePathViaSvg(c.expected_d)
+        #expect(got.count == c.expected_count, "\(c.name): got \(got.count) segments (\(pathKinds(got))), expected \(c.expected_count) (\(c.expected_kinds)) for d=\(c.d.debugDescription)")
+        #expect(pathKinds(got) == c.expected_kinds, "\(c.name): kinds mismatch for d=\(c.d.debugDescription)")
+        if got.count == want.count {
+            for (idx, (a, b)) in zip(got, want).enumerated() {
+                let ca = pathCoords(a), cb = pathCoords(b)
+                #expect(ca.count == cb.count, "\(c.name)[\(idx)]: kind mismatch \(a) vs \(b)")
+                for (va, vb) in zip(ca, cb) {
+                    #expect(abs(va - vb) < 1e-3, "\(c.name)[\(idx)]: coord mismatch \(a) vs \(b) for d=\(c.d.debugDescription)")
+                }
+            }
+        }
+    }
+}
+
+@Test func damagedPathDataIsLinearOnPathologicalInputs() {
+    let start = Date()
+    let afterZ = "M0 0L9 9Z " + String(repeating: "30 ", count: 5000)
+    #expect(pathKinds(parsePathViaSvg(afterZ)) == "MLZ")
+    #expect(parsePathViaSvg(String(repeating: "M", count: 20000)).isEmpty)
+    #expect(parsePathViaSvg(String(repeating: "1 ", count: 20000)).isEmpty)
+    #expect(parsePathViaSvg(String(repeating: ",,", count: 20000)).isEmpty)
+    let longCut = "M10 10 " + String(repeating: "L20 20 ", count: 2000) + "X " + String(repeating: "L30 30 ", count: 2000)
+    #expect(parsePathViaSvg(longCut).count == 2001)
+    #expect(Date().timeIntervalSince(start) < 2.0)
 }

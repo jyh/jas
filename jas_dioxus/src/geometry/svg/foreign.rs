@@ -86,22 +86,6 @@ impl<'a> Numbers<'a> {
         Some(v)
     }
 
-    /// An arc's flag: ONE digit, 0 or 1, which may run into the next number.
-    pub(super) fn flag(&mut self) -> Option<f64> {
-        let v = match self.rest().as_bytes().first() {
-            Some(b'0') => 0.0,
-            Some(b'1') => 1.0,
-            _ => return None,
-        };
-        self.s = &self.s[1..];
-        Some(v)
-    }
-
-    /// Pass over one character.
-    pub(super) fn skip(&mut self, c: char) {
-        self.s = &self.s[c.len_utf8()..];
-    }
-
     /// Every number up to the first thing that is not one.
     pub(super) fn list(mut self) -> Vec<f64> {
         std::iter::from_fn(|| self.next()).collect()
@@ -1078,11 +1062,11 @@ mod tests {
     }
 
     /// Numbers after a close belong to no command: the file is malformed, and
-    /// the reader passes them over (it once closed the path for ever).
+    /// the reader stops at the fault (matching Chrome; it once looped for ever).
     #[test]
-    fn numbers_after_a_close_are_passed_over() {
+    fn numbers_after_a_close_stop_the_path() {
         let Element::Path(p) = one(r#"<path d="M0 0L9 9z5 6L3 3"/>"#) else { panic!("expected a path") };
-        assert_eq!(p.d.len(), 4);
+        assert_eq!(p.d.len(), 3);
         assert_eq!(p.d[2], PathCommand::ClosePath);
     }
 

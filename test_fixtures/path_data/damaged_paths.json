@@ -1,0 +1,1028 @@
+{
+  "_doc": "SVG 2 section 9.3.9 damaged path data corpus (row 592c). Every case pairs a raw damaged SVG path `d` attribute with `expected_d` (the plain M/L/C/Q/Z path drawn up to the first syntax fault), `expected_count` and `expected_kinds`. All 146 cases (82 curated syntax faults + 64 seeded random damaged paths) were verified against headless Chrome (getTotalLength, getBBox, getPointAtLength) with 0 mismatches.",
+  "min_vectors": 146,
+  "cases": [
+    {
+      "name": "empty",
+      "d": "",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "whitespace_only",
+      "d": "   \t\n\r  ",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "no_leading_M_L",
+      "d": "L10 10 50 50",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "no_leading_M_Z",
+      "d": "Z",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "leading_number",
+      "d": "5 M10 10 L50 50",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "leading_comma",
+      "d": ",M10 10 L50 10",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "leading_unknown_cmd",
+      "d": "X M10 10 L50 10",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "leading_lower_m_and_implicit_l",
+      "d": "m10 10 40 0 0 40",
+      "expected_d": "M10 10 L50 10 L50 50",
+      "expected_count": 3,
+      "expected_kinds": "MLL"
+    },
+    {
+      "name": "valid_ws_tab_lf_cr",
+      "d": "M10\t10\nL50\r10 L50 50",
+      "expected_d": "M10 10 L50 10 L50 50",
+      "expected_count": 3,
+      "expected_kinds": "MLL"
+    },
+    {
+      "name": "invalid_ws_nbsp",
+      "d": "M10 10 L50 10 L50 50",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "invalid_ws_emspace",
+      "d": "M10 10 L50 10 L50 50",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_M_one_coord",
+      "d": "M10",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "trunc_m_one_coord",
+      "d": "m10",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "trunc_L_after_M",
+      "d": "M10 10 L50",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "trunc_l_after_valid",
+      "d": "M10 10 L50 10 l30",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_H_no_arg",
+      "d": "M10 10 L50 10 H",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_V_no_arg",
+      "d": "M10 10 L50 10 V",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_C_three_args",
+      "d": "M10 10 L50 10 C10 20 30",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_c_five_args",
+      "d": "M10 10 L50 10 c10 20 30 40 50",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_S_two_args",
+      "d": "M10 10 L50 10 S10 20",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_Q_three_args",
+      "d": "M10 10 L50 10 Q10 20 30",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_T_one_arg",
+      "d": "M10 10 L50 10 T10",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_A_six_args",
+      "d": "M10 10 L50 10 A10 10 0 0 1 80",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_second_M",
+      "d": "M10 10 L50 10 Z M80",
+      "expected_d": "M10 10 L50 10 Z",
+      "expected_count": 3,
+      "expected_kinds": "MLZ"
+    },
+    {
+      "name": "trailing_M_no_args",
+      "d": "M10 10 L50 10 M",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_M_implicit_repeat",
+      "d": "M10 10 50 10 80",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_L_implicit_repeat",
+      "d": "M10 10 L50 10 80",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "trunc_C_implicit_repeat",
+      "d": "M10 10 C20 10 30 20 40 20 50 20 60 30",
+      "expected_d": "M10 10 C20 10 30 20 40 20",
+      "expected_count": 2,
+      "expected_kinds": "MC"
+    },
+    {
+      "name": "short_L_then_L",
+      "d": "M10 10 L50 L80 80",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "short_C_then_L",
+      "d": "M10 10 L50 10 C10 20 L80 80",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "empty_H_then_L",
+      "d": "M10 10 L50 10 H L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "empty_M_then_L",
+      "d": "M10 10 L50 10 M L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "num_after_Z_then_L",
+      "d": "M10 10 L50 10 Z 30 L90 90",
+      "expected_d": "M10 10 L50 10 Z",
+      "expected_count": 3,
+      "expected_kinds": "MLZ"
+    },
+    {
+      "name": "num_after_Z_pair",
+      "d": "M10 10 L50 10 Z 30 40",
+      "expected_d": "M10 10 L50 10 Z",
+      "expected_count": 3,
+      "expected_kinds": "MLZ"
+    },
+    {
+      "name": "num_after_z_pair_then_L",
+      "d": "M0 0L9 9z5 6L3 3",
+      "expected_d": "M0 0 L9 9 Z",
+      "expected_count": 3,
+      "expected_kinds": "MLZ"
+    },
+    {
+      "name": "comma_after_Z_then_M",
+      "d": "M10 10 L50 10 Z, M80 80 L90 90",
+      "expected_d": "M10 10 L50 10 Z",
+      "expected_count": 3,
+      "expected_kinds": "MLZ"
+    },
+    {
+      "name": "valid_Z_then_M",
+      "d": "M10 10 L50 10 Z M80 80 L90 90",
+      "expected_d": "M10 10 L50 10 Z M80 80 L90 90",
+      "expected_count": 5,
+      "expected_kinds": "MLZML"
+    },
+    {
+      "name": "valid_Z_then_lower_m",
+      "d": "M10 10 L50 10 L50 50 Z m10 10 l40 0",
+      "expected_d": "M10 10 L50 10 L50 50 Z M20 20 L60 20",
+      "expected_count": 6,
+      "expected_kinds": "MLLZML"
+    },
+    {
+      "name": "valid_Z_then_L",
+      "d": "M10 10 L50 10 L50 50 Z L10 50",
+      "expected_d": "M10 10 L50 10 L50 50 Z L10 50",
+      "expected_count": 5,
+      "expected_kinds": "MLLZL"
+    },
+    {
+      "name": "valid_Z_then_S",
+      "d": "M10 10 C10 30 30 30 50 10 Z S70 30 80 10",
+      "expected_d": "M10 10 C10 30 30 30 50 10 Z C10 10 70 30 80 10",
+      "expected_count": 4,
+      "expected_kinds": "MCZC"
+    },
+    {
+      "name": "unknown_cmd_X",
+      "d": "M10 10 L50 10 X 80 80 L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "unknown_cmd_W",
+      "d": "M10 10 L50 10 W L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "semicolon_mid",
+      "d": "M10 10 L50 10; L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "at_sign_mid",
+      "d": "M10 10 L50 10 @ L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "nan_mid",
+      "d": "M10 10 L50 10 NaN 60 L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "infinity_mid",
+      "d": "M10 10 L50 10 Infinity 60 L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "unicode_mid",
+      "d": "M10 10 L50 10 ☃ L80 80",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "endash_mid",
+      "d": "M10 10 L50 10 L–20 30",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "comma_after_M_cmd",
+      "d": "M,10 10 L50 10",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "comma_after_L_cmd",
+      "d": "M10 10 L,50 10",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "double_comma_in_M",
+      "d": "M10,,10 L50 10",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "double_comma_after_M",
+      "d": "M10 10,,L50 10",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "double_comma_H_repeats",
+      "d": "M10 10 H30,, 50",
+      "expected_d": "M10 10 L30 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "comma_before_L",
+      "d": "M10 10, L50 10",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "comma_before_Z",
+      "d": "M10 10 L50 10, Z",
+      "expected_d": "M10 10 L50 10 Z",
+      "expected_count": 3,
+      "expected_kinds": "MLZ"
+    },
+    {
+      "name": "trailing_comma_after_L",
+      "d": "M10 10 L50 10,",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "double_trailing_comma",
+      "d": "M10 10 L50 10,,",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "dangling_exp_space",
+      "d": "M10 10 L50 10 1e L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "dangling_exp_eof",
+      "d": "M10 10 H50e",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "dangling_exp_plus",
+      "d": "M10 10 H50e+",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "dangling_exp_then_L",
+      "d": "M10 10 H50e L50 50",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "unit_on_last_number",
+      "d": "M10 10 L50 10px L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "unicode_minus",
+      "d": "M10 10 L50 −10 L90 90",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "double_exp",
+      "d": "M10 10 L5e1e2 10 L80 80",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "trailing_dot_mid",
+      "d": "M10 10 H50. L50 50",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "trailing_dot_exp",
+      "d": "M10 10 H5.e1 L50 50",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "double_minus",
+      "d": "M10 10 L50 10 --10 20 L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "double_dot",
+      "d": "M10 10 L50 10 ..5 20 L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "dot_alone",
+      "d": "M10 10 L50 10 . 20",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "plus_alone",
+      "d": "M10 10 L50 10 + 20",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "sign_space_num",
+      "d": "M10 10 L50 10 L- 20 30",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "f32_overflow",
+      "d": "M10 10 L50 10 L1e50 20",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "compact_numbers",
+      "d": "M10 10 L50-10 10.5.5 5e1.5",
+      "expected_d": "M10 10 L50 -10 L10.5 0.5 L50 0.5",
+      "expected_count": 4,
+      "expected_kinds": "MLLL"
+    },
+    {
+      "name": "arc_compact_flags",
+      "d": "M10 10 A20 20 0 0150 50",
+      "expected_d": "M10 10 C21.0457 -1.04569 38.9543 -1.04569 50 10 C61.0457 21.0457 61.0457 38.9543 50 50",
+      "expected_count": 3,
+      "expected_kinds": "MCC"
+    },
+    {
+      "name": "arc_compact_flags_dot",
+      "d": "M10 10 A20 20 0 01.5.5",
+      "expected_d": "M10 10 C5.83264 8.02349 2.47651 4.66736 0.5 0.5",
+      "expected_count": 2,
+      "expected_kinds": "MC"
+    },
+    {
+      "name": "arc_flag_followed_by_dot",
+      "d": "M10 10 A20 20 0 0 1.5 50",
+      "expected_d": "M10 10 C21.0457 12.6234 27.8734 23.7043 25.25 34.75 C22.6266 45.7957 11.5457 52.6234 0.5 50",
+      "expected_count": 3,
+      "expected_kinds": "MCC"
+    },
+    {
+      "name": "arc_bad_flag_2",
+      "d": "M10 10 L50 10 A20 20 0 2 1 80 80 L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "arc_bad_flag_neg",
+      "d": "M10 10 L50 10 A20 20 0 -1 1 80 80 L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "arc_bad_flag_second_2",
+      "d": "M10 10 L50 10 A20 20 0 0 2 80 80 L90 90",
+      "expected_d": "M10 10 L50 10",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "arc_bad_flag_plus_zero",
+      "d": "M10 10 A20 20 0 +0 1 50 50",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "arc_bad_flag_float_zero",
+      "d": "M10 10 A20 20 0 0.0 1 50 50",
+      "expected_d": "M10 10",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "arc_repeat_bad_flag",
+      "d": "M10 10 A20 20 0 0 1 50 50 20 20 0 2 1 80 80",
+      "expected_d": "M10 10 C21.0457 -1.04569 38.9543 -1.04569 50 10 C61.0457 21.0457 61.0457 38.9543 50 50",
+      "expected_count": 3,
+      "expected_kinds": "MCC"
+    },
+    {
+      "name": "rand_00_trailing_dot",
+      "d": "m9e+2,3e1h2e+2 ,  L 10. 20 L 80 809C.96,142.09,76.15,22,20,5M49 , .41\t2e+0, 9e+2a43 48 47 106\n2e1V42.81",
+      "expected_d": "M900 30 L1100 30",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "rand_01_bad_arc_flag",
+      "d": "m-27.48 , 4e+0L23.79 A 20 20 0 -1 0 50 50 L 90 90\t.27Zs-9\t8e+2\t-5.62\t36zs125\t7e1\t.69\t146.83V6e2,72V131 , 68",
+      "expected_d": "M-27.48 4",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_02_insert_double_comma",
+      "d": "M4e,,+2 8e2V8e2q55 4e2 9e+1 19l7e0, 28 , 132.79 , 5e1m.87 29.62q8\n51\n-8\n-4.14T5e+2 , .67,.27 5e0",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_03_insert_nan",
+      "d": "M5e1\n20.40 m-16.14, .73, 27 , 23 h132.05, 5.87 s147.79 NaN 10 L 80 80\n14\n-25.46\n.11 h131, 9e1",
+      "expected_d": "M50 20.4 M33.86 21.13 L60.86 44.13 L192.91 44.13 L198.78 44.13",
+      "expected_count": 5,
+      "expected_kinds": "MMLLL"
+    },
+    {
+      "name": "rand_04_drop_one_coord",
+      "d": "m4e+1 19C.28,.19,-36,56.01,.98,.2A53, 53 78, 1 -29 , 7Q3e1 , .44 , 4e+0 , 31S.33,20,7e0,-36Zq2e+2 6e2 -8.56 138",
+      "expected_d": "M40 19 C0.28 0.19 -36 56.01 0.98 0.2",
+      "expected_count": 2,
+      "expected_kinds": "MC"
+    },
+    {
+      "name": "rand_05_insert_num_after_Z",
+      "d": "m.92\n.68V9e2t1e0 40L.89 82\n65,-29.31q9e1\t147\t59\t-18q98\n6e1\n.58\n8e2 Z 12 34 L 90 90",
+      "expected_d": "M0.92 0.68 L0.92 900 Q0.92 900 1.92 940 L0.89 82 L65 -29.31 Q155 117.69 124 -47.31 Q222 12.69 124.58 752.69 Z",
+      "expected_count": 8,
+      "expected_kinds": "MLQLLQQZ"
+    },
+    {
+      "name": "rand_06_drop_one_coord",
+      "d": "M70 -6 M6e0 3e+2, 11,1e0 t87.83 V3e+1 .84 v33 , .78 T82.48,-3 A60 60 6 11.11 68 s129.77 , 43 , 102.22 , 68.13",
+      "expected_d": "M70 -6 M6 300 L11 1",
+      "expected_count": 3,
+      "expected_kinds": "MML"
+    },
+    {
+      "name": "rand_07_dangling_exp",
+      "d": "M5 6e+0M108 .79C-13 89.28 2e+2 L 1e 20 L 80 80 .41 6e+0 6e+2L.43, 1e0\n.79 120c.50\t9e2\t78.20\t5e0\t.86\t.16A49,53\n-18,1\t1,-33 , 102m.87, 129",
+      "expected_d": "M5 6 M108 0.79",
+      "expected_count": 2,
+      "expected_kinds": "MM"
+    },
+    {
+      "name": "rand_08_dangling_exp",
+      "d": "M67 L 1e 20 L 80 80 , -4  z  T.19\n.49\n.59 130.74  a28 59 -31,1 , 1, 1e+2 , 23",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_09_insert_unknown_cmd",
+      "d": "M12 , 94.08 c7e2 67 148.74 5 K 5 6 0.54 .42 .19 S-39\n4.78\n87\n42.35",
+      "expected_d": "M12 94.08",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_10_trailing_dot",
+      "d": "M-20, 2e+2A41 , 27\t17 118 L 10. 20 L 80 80e+0 2e0Q-34 , 19.04 , 26 , 6e+0s26\t2\t-22\t30c1e1 , -19 , .44 , .65 , 24 , 4",
+      "expected_d": "M-20 200",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_11_strip_leading_M",
+      "d": "8e+1\t12.77  Z  a46, 32\n72 0039,-12  S82, 72, 73.82, 1e+1",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_12_insert_unknown_cmd",
+      "d": "M23, 5e+2  L14\t.95  Z  S76.63\t117 K 5 6 \t101.71\t136  Z  h19  l.36, 55.80 11 145",
+      "expected_d": "M23 500 L14 0.95 Z",
+      "expected_count": 3,
+      "expected_kinds": "MLZ"
+    },
+    {
+      "name": "rand_13_insert_unicode",
+      "d": " ☃ L 80 80m101, .92  c.56\n.41\n.29\n-27\n17\n67  M73\n-24  m119 34.02\n.97 141  v9e+1, -31  S31 , 8e+0 , 6e+1 , .82  q104\t6e+2\t60\t53  s.67 , .40 , 1 , 116",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_14_insert_num_after_Z",
+      "d": "M9e+1 1e+0a5 , 19, -9 00.95\t2e+2S21 97.83 -12 .8 Z 12 34 L 90 90",
+      "expected_d": "M90 1 C70.8294 -28.2067 55.5012 -7.1118 55.7635 48.1167 C56.0259 103.345 71.7794 171.793 90.95 201 C90.95 201 21 97.83 -12 0.8 Z",
+      "expected_count": 5,
+      "expected_kinds": "MCCCZ"
+    },
+    {
+      "name": "rand_15_insert_num_after_Z",
+      "d": "M2e+0, 34.98  l20 3e+0 .78\t5e1  t.84,.46 Z 12 34 L 90 90",
+      "expected_d": "M2 34.98 L22 37.98 L22.78 87.98 Q22.78 87.98 23.62 88.44 Z",
+      "expected_count": 5,
+      "expected_kinds": "MLLQZ"
+    },
+    {
+      "name": "rand_16_truncate",
+      "d": "M.23 5.73 t1e2\t48 c-27\t109\t9e+2\t110\t110\t.50 s43.94\t-31\t-11\t21 z C-13",
+      "expected_d": "M0.23 5.73 Q0.23 5.73 100.23 53.73 C73.23 162.73 1000.23 163.73 210.23 54.23 C-579.77 -55.27 254.17 23.23 199.23 75.23 Z",
+      "expected_count": 5,
+      "expected_kinds": "MQCCZ"
+    },
+    {
+      "name": "rand_17_dangling_exp",
+      "d": "M.17\t7e+1  v105  Z   L 1e 20 L 80 80Z  M39,52.88 , 1e+1, 134",
+      "expected_d": "M0.17 70 L0.17 175 Z",
+      "expected_count": 3,
+      "expected_kinds": "MLZ"
+    },
+    {
+      "name": "rand_18_insert_num_after_Z",
+      "d": "M59.29, -25.74C64, .67, .83, 7e0, 134.41, 2q143.50, 70, 2e0, -17q.28\n.16\n85.64\n.22S6e+2\n134\n2e1\n.17H5e+2\t5e+0Q98.26, 2, 149.37, 45.69 Z 12 34 L 90 90",
+      "expected_d": "M59.29 -25.74 C64 0.67 0.83 7 134.41 2 Q277.91 72 136.41 -15 Q136.69 -14.84 222.05 -14.78 C222.05 -14.78 600 134 20 0.17 L500 0.17 L5 0.17 Q98.26 2 149.37 45.69 Z",
+      "expected_count": 9,
+      "expected_kinds": "MCQQCLLQZ"
+    },
+    {
+      "name": "rand_19_insert_junk",
+      "d": "m8e+1, 129S-23\t147.48\t6 + 7\t148ZA9\t31,50\n1\t1,42, 9v1e2C.48\n18\n8e1\n.66\n3\n41V.66\n37v59 , 9e+1",
+      "expected_d": "M80 129",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_20_dangling_exp",
+      "d": "m12 L 1e 20 L 80 808.50,81 V42.94 q1e+1 .15 43.02 40 c.30\t.34\t.46\t4.12\t9e1\t.23 v42 Z",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_21_insert_nan",
+      "d": "M1e1\n8e+2  A45 , 53, 66 002e+1 , -19  S20 24.61 14 -7.83  Q1,.82,4e+0,43.45  s.50 .10 .72 31 NaN 10 L 80 80  S6 , 39 , .2 , -35  S9e1\t25\t43\t.53",
+      "expected_d": "M10 800 C263.731 774.871 471.658 571.16 474.42 344.999 C477.181 118.839 273.731 -44.1293 20 -19 C20 -19 20 24.61 14 -7.83 Q1 0.82 4 43.45 C4 43.45 4.5 43.55 4.72 74.45",
+      "expected_count": 6,
+      "expected_kinds": "MCCCQC"
+    },
+    {
+      "name": "rand_22_insert_unknown_cmd",
+      "d": "m. B10 20 67\t1  H134.39\n8e1  s15 , 96.02 , .45 , .87  H.31",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_23_trailing_dot",
+      "d": "M98.09, .34  z  h1 L 10. 20 L 80 8034",
+      "expected_d": "M98.09 0.34 Z L99.09 0.34",
+      "expected_count": 3,
+      "expected_kinds": "MZL"
+    },
+    {
+      "name": "rand_24_insert_unknown_cmd",
+      "d": "m6e2,.43t26.44 4e1ZZh-8,23 K 5 6 .05",
+      "expected_d": "M600 0.43 Q600 0.43 626.44 40.43 Z Z L592 0.43 L615 0.43",
+      "expected_count": 6,
+      "expected_kinds": "MQZZLL"
+    },
+    {
+      "name": "rand_25_truncate",
+      "d": "M38, .80q43.",
+      "expected_d": "M38 0.8",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_26_dangling_exp",
+      "d": "M.62, 7e+1 v108.66 , 92.37 L 1e 20 L 80 80 s-17.04,1e0,-24,4e+2 S.80\t22\t2.00\t8e+1",
+      "expected_d": "M0.62 70 L0.62 178.66 L0.62 271.03",
+      "expected_count": 3,
+      "expected_kinds": "MLL"
+    },
+    {
+      "name": "rand_27_drop_one_coord",
+      "d": "m9e+1 9 T3,-22 19 , 85.72 q88.88 66.21 112 C6e+1, -2, 9, 1e0, -7.07, 2e+0 m8e1 4e+1 , 2e+2 67.99",
+      "expected_d": "M90 9 Q90 9 3 -22 Q-84 -53 19 85.72",
+      "expected_count": 3,
+      "expected_kinds": "MQQ"
+    },
+    {
+      "name": "rand_28_truncate",
+      "d": "M27 .58 t3e+1\t145.05 T2e+1\n",
+      "expected_d": "M27 0.58 Q27 0.58 57 145.63",
+      "expected_count": 2,
+      "expected_kinds": "MQ"
+    },
+    {
+      "name": "rand_29_insert_unicode",
+      "d": "M-19.20\n59 v-27 V30\n17 T33\n3, -11 7e+0 H39 q122\n.75\n.76\n3 ☃ L 80 80",
+      "expected_d": "M-19.2 59 L-19.2 32 L-19.2 30 L-19.2 17 Q-19.2 17 33 3 Q85.2 -11 -11 7 L39 7 Q161 7.75 39.76 10",
+      "expected_count": 8,
+      "expected_kinds": "MLLLQQLQ"
+    },
+    {
+      "name": "rand_30_bad_arc_flag",
+      "d": "m39, 28  C66.56\t2e2\t-1.70\t147\t5e0\t110  L2e0 103  T17 A 20 20 0 +0 1 50 50 L 90 90,-1.34, 122 -38  V33.65, 146  v.33,.6  T87.50\t8",
+      "expected_d": "M39 28 C66.56 200 -1.7 147 5 110 L2 103",
+      "expected_count": 3,
+      "expected_kinds": "MCL"
+    },
+    {
+      "name": "rand_31_insert_comma_after_cmd",
+      "d": "m.35\n-7 C,30\n.27\n-1\n70\n.58\n-24 z A57 42,-36 , 1,0 57.84 .65 z",
+      "expected_d": "M0.35 -7",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_32_truncate",
+      "d": "M.3 3e+1 s9e2 , .11 , .29 , 113 V14.55 q40, 1, .95, 4e",
+      "expected_d": "M0.3 30 C0.3 30 900.3 30.11 0.59 143 L0.59 14.55 Q40.59 15.55 1.54 18.55",
+      "expected_count": 4,
+      "expected_kinds": "MCLQ"
+    },
+    {
+      "name": "rand_33_dangling_exp",
+      "d": " L 1e 20 L 80 80m1e+2 .60  V76,19  V30",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_34_insert_unknown_cmd",
+      "d": "m.87\n-16 q9e+2\n-31\n126.79\n4e1 t4e1 , -28.05 t2e+0\t7e+0 V K 5 6 .15 z",
+      "expected_d": "M0.87 -16 Q900.87 -47 127.66 24 Q-645.55 95 167.66 -4.05 Q980.87 -103.1 169.66 2.95",
+      "expected_count": 4,
+      "expected_kinds": "MQQQ"
+    },
+    {
+      "name": "rand_35_insert_comma_after_cmd",
+      "d": "m,147, 97.79  l48.39\n18  v13.84  H134\t105",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_36_bad_arc_flag",
+      "d": "m3e1 , .64t86, -24\n.73 , 24s49, 86, 12.65, .19Q104, A 20 20 0 +0 1 50 50 L 90 90 121, 9e+0, 8e+1",
+      "expected_d": "M30 0.64 Q30 0.64 116 -23.36 Q202 -47.36 116.73 0.64 C116.73 0.64 165.73 86.64 129.38 0.83",
+      "expected_count": 4,
+      "expected_kinds": "MQQC"
+    },
+    {
+      "name": "rand_37_insert_unknown_cmd",
+      "d": "m52.88, 41  t4e+0 K 5 6 ,147.42  t88\n.29\n-14, 13.70  L-28\n19,.46\n115",
+      "expected_d": "M52.88 41",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_38_bad_arc_flag",
+      "d": "M27,47.57  c56.86,7,.98,6e0,.56,82.69  h127.03  c.89,6e0,.5 A 20 20 0 0 3 50 50 L 90 902,-32,.17,121.82  l125.46 , 1\t4e+1 , 23.57  A54 32,74 112e2 1e1",
+      "expected_d": "M27 47.57 C83.86 54.57 27.98 53.57 27.56 130.26 L154.59 130.26",
+      "expected_count": 3,
+      "expected_kinds": "MCL"
+    },
+    {
+      "name": "rand_39_insert_unicode",
+      "d": "m20.26 14 Q128.69\n-17.53\n107.17\n106  ☃ L 80 80m-40\t20 110.29\n6e0 a46, 33 , 31, 0 , 0 , 2\t.10 c133\t9e+2\t.82\t.63\t.98\t4e+2 T.83 4e1",
+      "expected_d": "M20.26 14 Q128.69 -17.53 107.17 106",
+      "expected_count": 2,
+      "expected_kinds": "MQ"
+    },
+    {
+      "name": "rand_40_insert_unicode",
+      "d": "M79 , 2e+1  s.8 9 ☃ L 80 80e2 13 -7  a38\n7\t63,1\t0, 9e0, 54  M106.77\n5e+0 -28\n38  M64\n-20  t2e0\n-6.60, 23\t104",
+      "expected_d": "M79 20",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_41_insert_double_comma",
+      "d": "M-27\t.14  S47 55.61 23 .83  z  S.38\t7e+1\t3e+2\t3e1  H5e2,,, 20.85",
+      "expected_d": "M-27 0.14 C-27 0.14 47 55.61 23 0.83 Z C-27 0.14 0.38 70 300 30 L500 30",
+      "expected_count": 5,
+      "expected_kinds": "MCZCL"
+    },
+    {
+      "name": "rand_42_insert_comma_after_cmd",
+      "d": "m-22,-12s138\t107\t117.01\t56.80M40 2e1T.60 , 77.94H0.64, -3.13M43.99,125V,26.24",
+      "expected_d": "M-22 -12 C-22 -12 116 95 95.01 44.8 M40 20 Q40 20 0.6 77.94 L0.64 77.94 L-3.13 77.94 M43.99 125",
+      "expected_count": 7,
+      "expected_kinds": "MCMQLLM"
+    },
+    {
+      "name": "rand_43_insert_junk",
+      "d": "m38.47 ; ,29.34  S-37, 7e0, -2, -20  c.25\t13\t32.13\t37\t.16\t33  S.37 20 .89 .17",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_44_drop_one_coord",
+      "d": "m38, 132T.78 8e+0 -2,-33l24,4e+1 147 115.62H-19.23T56.52, , 78.91,-26.52t1e+1 2e+1Q.97 , 65 , 100 , 11",
+      "expected_d": "M38 132 Q38 132 0.78 8 Q-36.44 -116 -2 -33 L22 7 L169 122.62 L-19.23 122.62",
+      "expected_count": 6,
+      "expected_kinds": "MQQLLL"
+    },
+    {
+      "name": "rand_45_insert_unknown_cmd",
+      "d": "M5e0 , 29.23 L4e2  K 5 6 , 42 -13.78 , -8 s101.99 , 1e2 , .83 , 9e2",
+      "expected_d": "M5 29.23",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_46_insert_comma_after_cmd",
+      "d": "m4e1,74  A,58\n39, 81,1 1 17.71\t.8  s-29.64 73.88 -14 13  A55\n58,-35 107 , .28  H4  q13.91\t73\t70\t108.22  s.61 , .54 , 26 , 142  v1e+1\t-38",
+      "expected_d": "M40 74",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_47_prepend_junk",
+      "d": "X M.41\t102.11 S.93 101 5e+1 125 S60.07\t1e1\t7e2\t87 s76.39,129.63,4e+2,35 c110.97\t17\t.78\t7\t45\t1 S7e+0\t-19.09\t34\t28 M.22,64.51",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_48_dangling_exp",
+      "d": "M.37 , .50 z A37,57\n-14, 0\t0 9e+2 -16.75 H-40 h98 10 L 1e 20 L 80 804 V144.67 M8,.76 1e1,3e1 m85.48\n25\t108.26 , 13.21",
+      "expected_d": "M0.37 0.5 Z C55.6931 371.246 301.93 667.934 550.356 663.171 C798.782 658.407 955.323 353.996 900 -16.75 L-40 -16.75 L58 -16.75 L68 -16.75",
+      "expected_count": 7,
+      "expected_kinds": "MZCCLLL"
+    },
+    {
+      "name": "rand_49_bad_arc_flag",
+      "d": "M80,20.26c-29 6.01 130 86.24 9e0 .8s-38 .68 A 20 20 0 0 3 50 50 L 90 90 70 -29S5e1 , 13 , -6 , 62.34s.3, 11, 71, .33l6 79.16\n35.65 64",
+      "expected_d": "M80 20.26 C51 26.27 210 106.5 89 21.06",
+      "expected_count": 2,
+      "expected_kinds": "MC"
+    },
+    {
+      "name": "rand_50_strip_leading_M",
+      "d": "93.84\t108V7e0m.56\n5e+1",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_51_drop_one_coord",
+      "d": "M.14 8e2 , 90 84.82A46 32 90 11.56,88v-15",
+      "expected_d": "M0.14 800 L90 84.82 C90.6109 120.324 71.0843 149.817 46.3861 150.695 C21.6879 151.573 1.17087 123.504 0.56 88 L0.56 73",
+      "expected_count": 5,
+      "expected_kinds": "MLCCL"
+    },
+    {
+      "name": "rand_52_truncate",
+      "d": "m145 8e1S70.21,40.36,.57,-5c126 , -28.05 , .10 , -32 , .36 , 3e+1M0.40\n2e+2,5e1 , 8e+2C-22.15, 22, 6e+1, 45, .92, -17.02a11\n36\t88,",
+      "expected_d": "M145 80 C145 80 70.21 40.36 0.57 -5 C126.57 -33.05 0.67 -37 0.93 25 M0.4 200 L50 800 C-22.15 22 60 45 0.92 -17.02",
+      "expected_count": 6,
+      "expected_kinds": "MCCMLC"
+    },
+    {
+      "name": "rand_53_insert_junk",
+      "d": "m.7 2e+1 T135 -16 125 , .47 m7.86\n139.43 s1e1 5e+1 84.70 -9.36 M.65, .27 , 2e+2 -10 s95, 118.69, 50, -1 --4 a17 , 44 , 18 , 1 1\n76 1e+1 L9e0\t120.96",
+      "expected_d": "M0.7 20 Q0.7 20 135 -16 Q269.3 -52 125 0.47 M132.86 139.9 C132.86 139.9 142.86 189.9 217.56 130.54 M0.65 0.27 L200 -10 C200 -10 295 108.69 250 -11",
+      "expected_count": 8,
+      "expected_kinds": "MQQMCMLC"
+    },
+    {
+      "name": "rand_54_truncate",
+      "d": "m24,27c.60\t.12\t.33\t.85\t-38\t9e+1zT.19, .1\n.31,.33A48\t55,3 01104",
+      "expected_d": "M24 27 C24.6 27.12 24.33 27.85 -14 117 Z Q24 27 0.19 0.1 Q-23.62 -26.8 0.31 0.33",
+      "expected_count": 5,
+      "expected_kinds": "MCZQQ"
+    },
+    {
+      "name": "rand_55_trailing_dot",
+      "d": "m-26, .19 l4e0\t18.89 L 10. 20 L 80 80,.35 20 l5e+1\t.62 v6e2 M117 -36",
+      "expected_d": "M-26 0.19 L-22 19.08",
+      "expected_count": 2,
+      "expected_kinds": "ML"
+    },
+    {
+      "name": "rand_56_bad_arc_flag",
+      "d": "m115\t26.30 a25\t53, 43 001e0\t4 c135 , -40 , 44.3 A 20 20 0 +0 1 50 50 L 90 909 , .95 , .40 , 148 Z M0, 6e+0 122\t.38",
+      "expected_d": "M115 26.3 C115.193 27.7437 115.528 29.0805 116 30.3",
+      "expected_count": 2,
+      "expected_kinds": "MC"
+    },
+    {
+      "name": "rand_57_insert_comma_after_cmd",
+      "d": "M136 , -24  M,-17,9e+2  H131.34  A25 22, 84 114e+2, 85  V47 , .89  q.83, 10.66, .72, 5e+2  q141, 136, .23, 46",
+      "expected_d": "M136 -24",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_58_prepend_junk",
+      "d": "X m64, 9e2 v32 c6e2\t.85\t.20\t85\t94\t7e1 H27 m36\t8e+2",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_59_prepend_junk",
+      "d": ", m104\n.90A15 , 20\n-27 0\t0\n120\n31T.80\t.41q121 , 12 , .95 , 71zQ23\n34\n2e+1\n-28.17L.84 , 1\n2e1, 141",
+      "expected_d": "",
+      "expected_count": 0,
+      "expected_kinds": ""
+    },
+    {
+      "name": "rand_60_bad_arc_flag",
+      "d": "M69.20, -12.46  c-3.88\n.8 A 20 20 0 -1 0 50 50 L 90 909\n6e+0\n70\n.24\n.99  Z  l23,150  Q.36\t87\t.70\t69.90",
+      "expected_d": "M69.2 -12.46",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_61_insert_double_comma",
+      "d": "m9e1, 2e+2C1e0\n.41\n-15\n30\n47\n2e+2zv81.18, 28c.35 -22 .73 0.95 10 95.96q28, 44.84, 2e+1, 2e+2v.56\t19.,,81",
+      "expected_d": "M90 200 C1 0.41 -15 30 47 200 Z L90 281.18 L90 309.18 C90.35 287.18 90.73 310.13 100 405.14 Q128 449.98 120 605.14 L120 605.7",
+      "expected_count": 8,
+      "expected_kinds": "MCZLLCQL"
+    },
+    {
+      "name": "rand_62_insert_unicode",
+      "d": "M15,50q-37 , .12 ,  ☃ L 80 80-22 , -7t.75\n4e+0 8e+2,-20m12, 34m.34,44.04\n3e1\t32.91v67",
+      "expected_d": "M15 50",
+      "expected_count": 1,
+      "expected_kinds": "M"
+    },
+    {
+      "name": "rand_63_truncate",
+      "d": "M23\n1e+0 t130.94 1e0\n6e2\t.75 v-16,15 V6 M.7",
+      "expected_d": "M23 1 Q23 1 153.94 2 Q284.88 3 753.94 2.75 L753.94 -13.25 L753.94 1.75 L753.94 6",
+      "expected_count": 6,
+      "expected_kinds": "MQQLLL"
+    }
+  ]
+}
