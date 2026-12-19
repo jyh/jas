@@ -746,23 +746,28 @@ pub fn tree_visible_rows(
     panel_selection: &[Vec<usize>],
     renaming: Option<&[usize]>,
 ) -> Value {
-    let mut hidden_under: Vec<Vec<usize>> = Vec::new();
+    use std::collections::HashSet;
+    // Sets, and the path's own ancestors looked up in them: Select All in a
+    // drawing of 4,000 shapes is 4,000 rows and as many selected paths.
+    let collapsed: HashSet<&[usize]> = collapsed.iter().map(Vec::as_slice).collect();
+    let panel_selection: HashSet<&[usize]> = panel_selection.iter().map(Vec::as_slice).collect();
+    let mut hidden_under: HashSet<Vec<usize>> = HashSet::new();
     let mut out = Vec::new();
     for row in rows.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
         let path: Vec<usize> = row["path"].as_array().map(|p| {
             p.iter().filter_map(|i| i.as_u64().map(|i| i as usize)).collect()
         }).unwrap_or_default();
-        if hidden_under.iter().any(|h| path.starts_with(h)) {
+        if (0..=path.len()).any(|k| hidden_under.contains(&path[..k])) {
             continue;
         }
         let folded = row["is_container"].as_bool().unwrap_or(false)
-            && collapsed.contains(&path);
+            && collapsed.contains(path.as_slice());
         let mut r = row.clone();
         r["collapsed"] = Value::Bool(folded);
-        r["panel_selected"] = Value::Bool(panel_selection.contains(&path));
+        r["panel_selected"] = Value::Bool(panel_selection.contains(path.as_slice()));
         r["renaming"] = Value::Bool(renaming == Some(path.as_slice()));
         if folded {
-            hidden_under.push(path);
+            hidden_under.insert(path);
         }
         out.push(r);
     }

@@ -696,8 +696,8 @@ const ROW_BINDINGS: &str = "__row_bindings";
 /// W2b-16 (A13, D12). The node a plan `path` names, and the scope its behavior
 /// runs in, walked from the panel's `content` by the plan's own scheme: a
 /// declared child is `children[i]`; at a `foreach`, index `i` is row `i`, whose
-/// scope is [`crate::interpreter::foreach::row_scopes`]'s, the one expansion the
-/// plan uses (S8), and the walk continues into the `do` template.
+/// scope is [`crate::interpreter::foreach::row_scope_where`]'s, one row of the
+/// expansion the plan uses (S8), and the walk continues into the `do` template.
 ///
 /// A row index past the rows the foreach expands to is refused `NoRow`; a
 /// declared index with no child is `MissingTarget`.
@@ -705,8 +705,8 @@ fn resolve_path(content: &Value, path: &[usize], scope: &Value) -> Result<(Value
     let mut cur = content.clone();
     let mut sc = scope.clone();
     for (depth, &i) in path.iter().enumerate() {
-        if let Some(rows) = crate::interpreter::foreach::row_scopes(&cur, &sc) {
-            let Some(row) = rows.into_iter().nth(i) else {
+        if let Some(row) = crate::interpreter::foreach::row_scope_where(&cur, &sc, |k, _| k == i) {
+            let Some(row) = row else {
                 return Err(Refusal::new("NoRow", format!("{:?}", &path[..=depth])));
             };
             // The loop variable this row binds, recorded so the effects runner,

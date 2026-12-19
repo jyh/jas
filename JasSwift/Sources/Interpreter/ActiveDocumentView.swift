@@ -140,17 +140,20 @@ public func treeVisibleRows(
     panelSelection: [[Int]],
     renaming: [Int]?
 ) -> [[String: Any]] {
-    var hiddenUnder: [[Int]] = []
+    // Sets, and the path's own ancestors looked up in them: Select All in a
+    // drawing of 4,000 shapes is 4,000 rows and as many selected paths.
+    let collapsed = Set(collapsed), panelSelection = Set(panelSelection)
+    var hiddenUnder = Set<[Int]>()
     var out: [[String: Any]] = []
     for row in rows {
         let path = row["path"] as? [Int] ?? []
-        if hiddenUnder.contains(where: { path.starts(with: $0) }) { continue }
+        if !hiddenUnder.isEmpty, (0...path.count).contains(where: { hiddenUnder.contains(Array(path.prefix($0))) }) { continue }
         let folded = (row["is_container"] as? Bool ?? false) && collapsed.contains(path)
         var r = row
         r["collapsed"] = folded
         r["panel_selected"] = panelSelection.contains(path)
         r["renaming"] = renaming == path
-        if folded { hiddenUnder.append(path) }
+        if folded { hiddenUnder.insert(path) }
         out.append(r)
     }
     return out

@@ -52,6 +52,12 @@ use super::expr_types::Value as EVal;
 // "not yet wired into a render path" — are both retired. The cross-app byte-gate
 // remains the parity pin; it is no longer the only reason this code is reachable.
 pub fn bind_values(panel_node: &Json, ctx: &Json) -> Json {
+    // Only values leave here, so a row of a list needs what its template names.
+    bind_values_in(panel_node, &super::foreach::for_a_plan(ctx))
+}
+
+/// [`bind_values`] in `ctx` as it is.
+pub(crate) fn bind_values_in(panel_node: &Json, ctx: &Json) -> Json {
     let root = match panel_node.get("content") {
         Some(r) if r.is_object() => r,
         _ => return json!([]),

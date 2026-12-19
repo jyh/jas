@@ -82,11 +82,11 @@
 //!
 //! A value is the row's canonical STRING. The row's value `type` is not carried.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 
-use crate::interpreter::bind_values::bind_values;
+use crate::interpreter::bind_values::bind_values_in;
 use crate::interpreter::length;
 use crate::interpreter::panel_layout::{render_plan_with_omitted, RenderLeaf};
 
@@ -590,7 +590,7 @@ fn parts_of(node: &Value, x: i64, y: i64, w: i64, h: i64) -> Option<Value> {
 }
 
 fn entry(item: &RenderLeaf, values: Map<String, Value>, acts: &PanelActions, withheld: &mut Vec<Value>,
-         resolved: &mut Vec<Vec<i64>>) -> Value {
+         resolved: &mut HashSet<Vec<i64>>) -> Value {
     // A templated id resolves only from the row's own loop variable (ruling
     // 1054, `interpreter::foreach::row_id`); any other is not resolved by any port, so it is sent
     // empty and named, never raw. Either way a foreach widget is addressed by
@@ -601,7 +601,7 @@ fn entry(item: &RenderLeaf, values: Map<String, Value>, acts: &PanelActions, wit
     if raw.contains("{{") {
         match crate::interpreter::foreach::row_id(raw, &item.ctx) {
             Some(s) => {
-                resolved.push(item.path.clone());
+                resolved.insert(item.path.clone());
                 resolved_id = s;
                 id = &resolved_id;
             }
@@ -668,11 +668,18 @@ pub fn panel_plan(
     icon_defs: &Value,
     actions: &Value,
 ) -> (Value, Value) {
+    // A row of a list holds what its template names, not the whole scope.
+    plan_in(panel_node, avail_w, avail_h, &crate::interpreter::foreach::for_a_plan(ctx), icon_defs, actions)
+}
+
+/// [`panel_plan`] in `ctx` as it is.
+fn plan_in(panel_node: &Value, avail_w: i64, avail_h: i64, ctx: &Value, icon_defs: &Value, actions: &Value)
+    -> (Value, Value) {
     let panel_id = panel_node.get("id").and_then(Value::as_str).unwrap_or("");
     let acts = PanelActions { panel_id, actions };
     let canonical = canonical_tabs(panel_node, ctx);
     let panel_node = &canonical;
-    let rows = bind_values(panel_node, ctx);
+    let rows = bind_values_in(panel_node, ctx);
     // A node whose DYNAMIC visibility resolved false is laid out as the static
     // `visible: false` the layout pass already drops, so a hidden group takes
     // no room and its widgets are not placed (the shell evaluates nothing, so it
@@ -695,7 +702,7 @@ pub fn panel_plan(
         }
     }
 
-    let mut resolved: Vec<Vec<i64>> = vec![];
+    let mut resolved: HashSet<Vec<i64>> = HashSet::new();
     let chrome: Vec<Value> = plan
         .chrome
         .iter()
@@ -730,7 +737,8 @@ pub fn panel_plan(
     };
     // Whatever is left joined nothing, except the rows of a hidden node and its
     // descendants, which are not placed on purpose. Reported in row order.
-    let is_hidden = |p: &[i64]| hidden.iter().any(|h| p.starts_with(h));
+    let hidden_at: HashSet<&[i64]> = hidden.iter().map(Vec::as_slice).collect();
+    let is_hidden = |p: &[i64]| (0..=p.len()).any(|k| hidden_at.contains(&p[..k]));
     let unjoined: Vec<Value> = rows
         .as_array()
         .into_iter()
@@ -770,7 +778,7 @@ pub fn panel_plan(
     });
     // Row 281: present ONLY when the panel expands a repeat, so a plan with none
     // keeps its bytes (and every Windows e2e baseline's `plan_sha` with them).
-    let repeats = repeats_of(&laid_out, ctx, &hidden);
+    let repeats = repeats_of(&laid_out, ctx, &hidden_at);
     let mut out = out;
     if !repeats.is_empty() {
         out["repeats"] = Value::Array(repeats);
@@ -786,9 +794,10 @@ pub fn panel_plan(
 /// addresses and `at` must not. A hidden repeat (static `visible: false`, or a
 /// dynamic visibility resolved false) places nothing and is not listed. A
 /// repeat nested in an iteration is walked in that iteration's scope.
-fn repeats_of(laid_out: &Value, ctx: &Value, hidden: &[Vec<i64>]) -> Vec<Value> {
-    fn walk(node: &Value, scope: &Value, path: &mut Vec<i64>, hidden: &[Vec<i64>], out: &mut Vec<Value>) {
-        if node.get("visible") == Some(&Value::Bool(false)) || hidden.iter().any(|h| path.starts_with(h)) {
+fn repeats_of(laid_out: &Value, ctx: &Value, hidden: &HashSet<&[i64]>) -> Vec<Value> {
+    fn walk(node: &Value, scope: &Value, path: &mut Vec<i64>, hidden: &HashSet<&[i64]>, out: &mut Vec<Value>) {
+        // A node under a hidden one is never reached: the walk is from the root.
+        if node.get("visible") == Some(&Value::Bool(false)) || hidden.contains(path.as_slice()) {
             return;
         }
         if let Some(rows) = crate::interpreter::foreach::row_scopes(node, scope) {
@@ -1278,6 +1287,73 @@ mod tests {
         plan["leaves"].as_array().unwrap().iter()
             .filter_map(|e| e["id"].as_str().map(str::to_string))
             .collect()
+    }
+
+    /// Row 580: a plan whose rows hold what their template names is the plan
+    /// whose rows hold the whole scope, to the byte, on every shipped panel.
+    #[test]
+    fn a_plan_is_the_same_whatever_else_its_rows_could_see() {
+        let ws = Workspace::load().expect("workspace");
+        let mut repeated: BTreeMap<String, u64> = BTreeMap::new();
+        // No corpus has a concept to list.
+        let mut concepts = engine_scope();
+        concepts["data"] = json!({"concepts": [{"id": "gear", "name": "Gear"}, {"id": "star", "name": "Star"}]});
+        concepts["panel"]["selected_concept"] = json!("star");
+        let mut scopes = scopes();
+        scopes.push(("concepts".to_string(), concepts));
+        for pid in &panel_ids(&ws) {
+            let spec = ws.panel(pid).unwrap();
+            for (sname, ctx) in &scopes {
+                let named = panel_plan(spec, 228, 0, ctx, ws.icons(), ws.actions());
+                assert_eq!(named, super::plan_in(spec, 228, 0, ctx, ws.icons(), ws.actions()), "{pid} {sname}");
+                for r in named.0["repeats"].as_array().into_iter().flatten() {
+                    *repeated.entry(format!("{pid} {}", r["id"])).or_default() += r["rows"].as_u64().unwrap();
+                }
+            }
+        }
+        let empty: Vec<_> = repeated.iter().filter(|(_, n)| **n == 0).collect();
+        assert!(repeated.len() >= 13 && empty.is_empty(), "a list with no row in any scope proves nothing: {repeated:?}");
+    }
+
+    /// What the engine does when a panel is open, its plan, the values it
+    /// compares after every act, a press on a row and the row's menu, gives no
+    /// list's rows the whole scope: a press makes the one row it needs.
+    #[test]
+    fn no_list_is_given_the_whole_scope_for_each_row() {
+        let ws = Workspace::load().expect("workspace");
+        let spec = ws.panel("layers_panel_content").unwrap();
+        let rows: Vec<Value> = (0..30).map(|i| json!({"path": [0, i], "name": "a", "is_container": true, "type": "layer"})).collect();
+        let mut ctx = engine_scope();
+        ctx["active_document"]["element_tree"] = json!(rows);
+        let whole = || crate::interpreter::foreach::WHOLE_ROWS.with(|n| n.get());
+        let before = whole();
+        let (plan, _) = panel_plan(spec, 228, 0, &ctx, ws.icons(), ws.actions());
+        assert!(plan["repeats"].as_array().unwrap().iter().any(|r| r["rows"] == 30), "{}", plan["repeats"]);
+        assert!(bind_values(spec, &ctx).as_array().unwrap().len() > 30);
+        assert_eq!(crate::panel_behavior::context_menu_entries(spec, &[3, 7], &ctx).map(|m| m.len() > 2).ok(), Some(true));
+        assert_eq!(whole() - before, 0);
+    }
+
+    /// A row of the Layers tree is as large in a drawing of 300 shapes as in
+    /// one of 30: it holds no list of the other rows. It held them all, so a
+    /// plan took the square of the drawing (row 580).
+    #[test]
+    fn a_layers_row_is_as_large_in_any_drawing() {
+        let ws = Workspace::load().expect("workspace");
+        let tree = crate::panel_behavior::widget_node(ws.panel("layers_panel_content").unwrap(), "lp_tree").unwrap();
+        let row_of = |n: usize| {
+            let paths: Vec<Value> = (0..n).map(|i| json!({"__path__": [0, i]})).collect();
+            let rows: Vec<Value> = (0..n).map(|i| json!({"path": [0, i], "name": "a", "is_container": true})).collect();
+            let mut ctx = engine_scope();
+            ctx["active_document"]["element_tree"] = json!(rows);
+            ctx["active_document"]["element_selection"] = json!(paths);
+            ctx["panel"]["layers_panel_selection"] = json!(paths);
+            ctx["panel"]["collapsed_paths"] = json!(paths);
+            let rows = crate::interpreter::foreach::row_scopes(tree, &crate::interpreter::foreach::for_a_plan(&ctx)).unwrap();
+            assert_eq!(rows.len(), n);
+            rows[7].clone()
+        };
+        assert_eq!(row_of(30), row_of(300));
     }
 
     /// THE COLOUR PANEL SHOWS ONE MODEL AT A TIME (the owner's note, 10-11):
