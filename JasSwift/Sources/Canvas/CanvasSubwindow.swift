@@ -235,7 +235,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
     // at render time (state.yaml stroke_brush_overrides), by the shared law.
     let brush = effectiveBrush(master: master, overrides: v.strokeBrushOverrides)
     let color = v.stroke.map { cgColor($0) }
-        ?? CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     let strokeWeight = v.stroke?.width ?? 1.0
 
     // Calligraphic: one variable-width outline polygon.
@@ -294,7 +294,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
         if lines.isEmpty { return true }
         let (r, g, b, _): (Double, Double, Double, Double) =
             v.stroke.map { $0.color.toRgba() } ?? (0, 0, 0, 1)
-        ctx.setStrokeColor(CGColor(red: r, green: g, blue: b,
+        ctx.setStrokeColor(CGColor(srgbRed: r, green: g, blue: b,
                                    alpha: _knockoutShapeOpaque ? 1 : br.alpha()))
         ctx.setLineWidth(br.lineWidth())
         ctx.setLineCap(.round)
@@ -316,7 +316,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
 
 private func cgColor(_ c: Color, opacity: Double) -> CGColor {
     let (r, g, b, a) = c.toRgba()
-    return CGColor(red: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a * opacity)
+    return CGColor(srgbRed: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a * opacity)
 }
 
 /// A paint's colour, as see-through as its colour and its own opacity make it.
@@ -506,12 +506,12 @@ private func setFill(_ ctx: CGContext, _ fill: Fill?) {
 private func cgColorFromHex(_ hex: String, alpha: Double = 1.0) -> CGColor {
     var s = hex
     if s.hasPrefix("#") { s.removeFirst() }
-    guard s.count == 6 else { return CGColor(red: 0, green: 0, blue: 0, alpha: CGFloat(alpha)) }
+    guard s.count == 6 else { return CGColor(srgbRed: 0, green: 0, blue: 0, alpha: CGFloat(alpha)) }
     let r = Int(s.prefix(2), radix: 16) ?? 0
     let g = Int(s.dropFirst(2).prefix(2), radix: 16) ?? 0
     let b = Int(s.dropFirst(4).prefix(2), radix: 16) ?? 0
     return CGColor(
-        red: CGFloat(r) / 255, green: CGFloat(g) / 255,
+        srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255,
         blue: CGFloat(b) / 255, alpha: CGFloat(alpha)
     )
 }
@@ -887,7 +887,7 @@ private func fillAndStroke(_ ctx: CGContext, _ fill: Fill?, _ stroke: Stroke?,
 /// visibility is `.outline`.
 private func applyOutlineStyle(_ ctx: CGContext) {
     ctx.setFillColor(CGColor(gray: 0, alpha: 0))
-    ctx.setStrokeColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
     ctx.setLineWidth(1.0)
     ctx.setLineCap(.butt)
     ctx.setLineJoin(.miter)
@@ -2342,7 +2342,7 @@ func drawTransformed(_ ctx: CGContext, _ t: TransformedElem, ancestorVis: Visibi
 
 // MARK: - Selection overlay drawing
 
-private let selectionColor = CGColor(red: 0, green: 0.47, blue: 1.0, alpha: 1.0)
+private let selectionColor = CGColor(srgbRed: 0, green: 0.47, blue: 1.0, alpha: 1.0)
 private let handleSize: CGFloat = handleDrawSize
 
 /// Whether to draw the blue bounding-box outline + corner-square

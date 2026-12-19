@@ -229,7 +229,7 @@ private func drawOne(_ ctx: CGContext, _ shape: ArrowShape,
         ctx.setFillColor(strokeColor)
         ctx.fillPath()
     case .outline:
-        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
         ctx.fillPath()
         ctx.addPath(path)
         ctx.setStrokeColor(strokeColor)

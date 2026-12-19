@@ -121,7 +121,7 @@ let pasteOffset: Double = 24.0      // translation in pt applied when pasting
 let polygonSides = 5                // default number of sides for the polygon tool
 let flattenSteps = elementFlattenSteps  // shared constant from Element.swift
 
-let toolSelectionColor = CGColor(red: 0, green: 0.47, blue: 1.0, alpha: 1.0)
+let toolSelectionColor = CGColor(srgbRed: 0, green: 0.47, blue: 1.0, alpha: 1.0)
 
 func constrainAngle(_ sx: Double, _ sy: Double, _ ex: Double, _ ey: Double) -> (Double, Double) {
     let dx = ex - sx, dy = ey - sy

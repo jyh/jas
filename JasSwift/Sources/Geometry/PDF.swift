@@ -868,7 +868,7 @@ private func emitTrimMarks(
     weight: Double, off: Double
 ) {
     ctx.saveGState()
-    ctx.setStrokeColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
     ctx.setLineWidth(CGFloat(weight))
     let len = trimMarkLength
     // Eight short strokes, two per corner.
@@ -908,7 +908,7 @@ private func emitRegistrationMarks(
 
 private func emitRegMark(_ ctx: CGContext, cx: Double, cy: Double, r: Double) {
     ctx.saveGState()
-    ctx.setStrokeColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
     ctx.setLineWidth(0.25)
     ctx.strokeEllipse(in: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r))
     ctx.move(to: CGPoint(x: cx - r, y: cy))
@@ -940,7 +940,7 @@ private func emitColorBars(
         let x = baseX + Double(i) * s
         if x + s > tx + tw { break }
         ctx.saveGState()
-        ctx.setFillColor(CGColor(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1))
+        ctx.setFillColor(CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1))
         ctx.fill(CGRect(x: x, y: baseY, width: s, height: s))
         ctx.restoreGState()
     }
@@ -1056,11 +1056,11 @@ private func emitPaint(
     addGeom()
     if let f = fill {
         let (r, g, b, a) = f.color.toRgba()
-        ctx.setFillColor(CGColor(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * f.opacity)))
+        ctx.setFillColor(CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * f.opacity)))
     }
     if let s = stroke {
         let (r, g, b, a) = s.color.toRgba()
-        ctx.setStrokeColor(CGColor(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * s.opacity)))
+        ctx.setStrokeColor(CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * s.opacity)))
         ctx.setLineWidth(CGFloat(s.width))
         applyStrokeStyle(ctx, s)
     }
@@ -1085,7 +1085,7 @@ private func emitStrokeOnly(
     applyTransform(ctx, transform)
     addGeom()
     let (r, g, b, a) = s.color.toRgba()
-    ctx.setStrokeColor(CGColor(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * s.opacity)))
+    ctx.setStrokeColor(CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a * s.opacity)))
     ctx.setLineWidth(CGFloat(s.width))
     applyStrokeStyle(ctx, s)
     ctx.strokePath()

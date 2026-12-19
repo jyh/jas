@@ -420,7 +420,7 @@ class TypeTool: CanvasTool {
         // Selection highlight
         if s.hasSelection {
             let (lo, hi) = s.selectionRange
-            cgCtx.setFillColor(CGColor(red: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
+            cgCtx.setFillColor(CGColor(srgbRed: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
             for (lineIdx, line) in lay.lines.enumerated() {
                 let lineLo = max(line.start, lo)
                 let lineHi = min(line.end, hi)
@@ -452,7 +452,7 @@ class TypeTool: CanvasTool {
             let (x, top, bottom) = caretLine(t, lay, s.insertion)
             let color = t.fill?.color ?? t.stroke?.color ?? Color(r: 0, g: 0, b: 0)
             let (cr, cg, cb, _) = color.toRgba()
-            cgCtx.setStrokeColor(CGColor(red: cr, green: cg, blue: cb, alpha: 1.0))
+            cgCtx.setStrokeColor(CGColor(srgbRed: cr, green: cg, blue: cb, alpha: 1.0))
             cgCtx.setLineWidth(1.5)
             cgCtx.move(to: place(x, top))
             cgCtx.addLine(to: place(x, bottom))
