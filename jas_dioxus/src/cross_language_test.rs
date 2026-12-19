@@ -2453,6 +2453,41 @@ pub(crate) mod tests {
                 compared += 1;
             }
         }
+        let corpus: serde_json::Value = serde_json::from_str(&read_fixture("paint/masks.json")).unwrap();
+        for c in corpus["cases"].as_array().unwrap() {
+            let wrap = c["wrap"].as_str().unwrap_or("<g>");
+            let page = |side: &str, mask: bool| {
+                let doc = open("", &format!("{wrap}{}</g>", c[side].as_str().unwrap()));
+                let mut elem = doc.get_element(&vec![0, 0, 0]).unwrap().clone();
+                if mask {
+                    elem.common_mut().mask = Some(Box::new(crate::geometry::element::Mask {
+                        subtree: Box::new(open("", c["mask"].as_str().unwrap()).get_element(&vec![0, 0]).unwrap().clone()),
+                        clip: c["clip"] == true, invert: c["invert"] == true, disabled: false, linked: true, unlink_transform: None,
+                    }));
+                }
+                printed_page(&doc.replace_element(&vec![0, 0, 0], elem))
+            };
+            let (Some((width, a)), Some((_, b))) = (page("drawn", true), page("same_as", false)) else { return };
+            let off = strays(width, &a, &b) + strays(width, &b, &a);
+            if off > 0 { wrong.push(format!("masks: {}: {off} pixels differ", c["name"])); }
+            compared += 1;
+        }
+        // A page set to isolate, to knock out, or both, over its artboard's colour.
+        use crate::document::paint::a7_fixture as a7;
+        for (name, isolated, knockout) in a7::REGIMES {
+            let mut doc = a7::document(isolated, knockout);
+            let mut board = crate::document::artboard::Artboard::default_with_id("a".into());
+            (board.x, board.y, board.width, board.height) = (0.0, 0.0, a7::W as f64, a7::H as f64);
+            board.fill = crate::document::artboard::ArtboardFill::Color("#cccc33".into());
+            doc.artboards = vec![board];
+            let Some((width, px)) = printed_page(&doc) else { return };
+            for x in [a7::OVERLAP_X, a7::LEAF_X, a7::OUTSIDE_X] {
+                let i = (a7::Y as usize * width + x as usize) * 3;
+                let (got, want) = (&px[i..i + 3], a7::expect(isolated, knockout, &a7::children_at(x)));
+                if got.iter().zip(want).any(|(g, w)| (*g as i32 - w).abs() > 4) { wrong.push(format!("the page, {name}: at {x} {got:?}, want {want:?}")); }
+            }
+            compared += 1;
+        }
         for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
             let Some((width, px)) = printed_page(&doc) else { return };
             wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
@@ -2461,7 +2496,7 @@ pub(crate) mod tests {
             }));
             compared += 1;
         }
-        assert!(compared >= 180, "only {compared} pages compared");
+        assert!(compared >= 200, "only {compared} pages compared");
         assert!(wrong.is_empty(), "{} wrong of {compared}:\n{}", wrong.len(), wrong.join("\n"));
     }
 

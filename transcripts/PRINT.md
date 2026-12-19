@@ -231,7 +231,8 @@ the page, and what that one did not know was left out with no word said.
   hidden is not printed.
 - **Compositing.** Every blending mode, opacity, opacity mask, gradient and page
   setting of the canvas, live: the PDF holds groups, soft masks and shadings, not a
-  picture. On the Mac a mask, and a gradient that fades, go through a picture at 288
+  picture. A page set to knock out is its layers, each less what those above it
+  cover. On the Mac a mask, and a gradient that fades, go through a picture at 288
   to the inch, and a page set to knock out is a picture whole, as the system's PDF
   has no such compositing to give.
 - **Colour.** Composite RGB (inks are phase 3).

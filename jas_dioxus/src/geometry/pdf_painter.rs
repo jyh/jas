@@ -3,9 +3,10 @@
 //!
 //! What the canvas does with surfaces PDF does with transparency groups. A group
 //! is a *form*, a stream of its own: an isolated layer is an isolated group, a
-//! mask is a soft mask, a knockout page is a knockout group. A gradient is a
-//! shading, and one that fades is a shading under a soft mask, as a shading has
-//! no transparency of its own.
+//! mask is a soft mask. A gradient is a shading, and one that fades is a shading
+//! under a soft mask, as a shading has no transparency of its own. A page that
+//! knocks out is its layers, each less what the ones above it cover: PDF has a
+//! group for that, and not every reader draws it.
 
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
 use crate::geometry::pdf::{push_cm, push_num, push_path, PdfBuilder};
@@ -62,9 +63,10 @@ impl Stream {
 enum Open {
     Layer { alpha: f64, mode: BlendMode },
     Mask(Mask),
-    /// A knockout group, and whether a child of it is open.
-    Knockout { child: bool },
-    /// A child's shape. PDF works it out from what the child paints.
+    /// A knockout group's children so far, each its shape and, once it is closed,
+    /// what it paints.
+    Knockout(Vec<(Stream, Option<Stream>)>),
+    /// A child's shape.
     Shape,
 }
 
@@ -237,14 +239,20 @@ impl<'a> PdfPainter<'a> {
         out.push_str(&format!("/{name} Do\nQ\n"));
     }
 
-    /// The child of the knockout group in hand, if one is open, is one thing to
-    /// it, whatever it is made of.
+    /// Close the child of the knockout group in hand, if one is open.
     fn close_child(&mut self) {
-        if let Some(Open::Knockout { child: child @ true }) = self.open.last_mut() {
-            *child = false;
-            let (form, _) = self.end("/CS /DeviceRGB");
-            self.put(form, 1.0, BlendMode::Normal, None);
+        if let Some(Open::Knockout(children)) = self.open.last_mut() {
+            if let Some((_, body @ None)) = children.last_mut() {
+                *body = self.streams.pop();
+            }
         }
+    }
+
+    /// Go on with what `s` holds, as if it had been written here.
+    fn append(&mut self, s: Stream) {
+        let top = self.top();
+        top.out.push_str(&s.out);
+        for (kind, _, object) in s.uses { top.name(kind, object); }
     }
 }
 
@@ -351,8 +359,7 @@ impl Painter for PdfPainter<'_> {
     }
 
     fn push_knockout_layer(&mut self) {
-        self.open.push(Open::Knockout { child: false });
-        self.begin();
+        self.open.push(Open::Knockout(vec![]));
     }
 
     fn push_knockout_shape(&mut self) {
@@ -363,17 +370,33 @@ impl Painter for PdfPainter<'_> {
 
     fn pop_knockout_shape(&mut self) {
         let Some(Open::Shape) = self.open.pop() else { panic!("pop_knockout_shape with no shape open") };
-        self.streams.pop();
-        let Some(Open::Knockout { child }) = self.open.last_mut() else { panic!("a knockout shape outside its group") };
-        *child = true;
+        let shape = self.streams.pop().expect("the shape");
+        let Some(Open::Knockout(children)) = self.open.last_mut() else { panic!("a knockout shape outside its group") };
+        children.push((shape, None));
         self.begin();
     }
 
     fn pop_knockout_layer(&mut self) {
         self.close_child();
-        let Some(Open::Knockout { .. }) = self.open.pop() else { panic!("pop_knockout_layer with no group open") };
-        let (form, _) = self.end("/K true /CS /DeviceRGB");
-        self.put(form, 1.0, BlendMode::Normal, None);
+        let Some(Open::Knockout(children)) = self.open.pop() else { panic!("pop_knockout_layer with no group open") };
+        // From the top down: what is above each, and so what is cut out of it.
+        let (mut above, mut cut): (Option<usize>, Vec<(Stream, Option<usize>)>) = (None, vec![]);
+        for (shape, body) in children.into_iter().rev() {
+            cut.push((body.expect("a child is closed"), above.map(|covered| self.white_less(covered, None))));
+            self.begin();
+            if let Some(covered) = above { self.put(covered, 1.0, BlendMode::Normal, None); }
+            self.append(shape);
+            above = Some(self.end(ISOLATED).0);
+        }
+        for (body, mask) in cut.into_iter().rev() {
+            match mask {
+                None => self.append(body),
+                Some(mask) => {
+                    let form = self.form(&body.out, &body.resources(), "/CS /DeviceRGB");
+                    self.put(form, 1.0, BlendMode::Normal, Some(mask));
+                }
+            }
+        }
     }
 
     fn draw_text_run(&mut self, run: &TextRun, brush: &Brush, paint_alpha: f64) {
