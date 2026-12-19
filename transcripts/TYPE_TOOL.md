@@ -56,6 +56,13 @@ Three gestures:
 `start_offset` holds where on the path the text begins
 (0 = start of d, 1 = end).
 
+Each letter stands with its middle at its place along the path, turned as
+the path is there. A range is in its own face and size, in its case, and
+spaced, underlined and struck through as the Character panel says; each
+letter has its piece of the line, turned with it. What would move a letter
+off the path is not drawn: a baseline shift, a scale, a turn of its own.
+The letters past either end of the path are not drawn.
+
 The curve is no part of the artwork: it is not drawn, printed or
 exported. While Type on Path is the tool, each selected text on a
 path shows its curve, as a faint line, and its start handle.
@@ -96,6 +103,24 @@ curve stays in it; for the Type tool, a press in the text's box.
 
 `test_fixtures/text_session/opening.json` holds the clicks, and
 each port runs them at two views.
+
+## How a text is drawn
+
+The three apps and the printed page draw every look of the Character panel
+beside every other, on a line, in a frame and along a path.
+`test_fixtures/paint/text.json` holds one of each beside the same letters
+put there as plain words, and each port draws both.
+
+- **An underline** is 0.12 of the size below the baseline and a
+  strikethrough 0.3 above it, each 0.07 of the size thick and never under
+  1 pt. It is as long as the letters and the spacing after each, over the
+  stretched spaces of a justified line and not over the space a line is
+  broken at. It is raised and turned with its letters.
+- **An anchored line** is measured with its spacing, the one after the last
+  letter too.
+- **A range moved along the line** (a tspan's `dx`, in its own size), or with a
+  transform of its own, is drawn so on a text of one line. A text of several
+  lines keeps its lines, and the step and the transform are not drawn.
 
 ## Where the lines and the caret are
 
