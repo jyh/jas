@@ -2438,8 +2438,11 @@ pub(crate) mod tests {
             doc.replace_element(&vec![0, 0], elem)
         };
         let (mut wrong, mut compared) = (vec![], 0);
-        for (file, drawn) in [("strokes", "drawn"), ("scaled_shapes", "scaled"), ("live_copies", "copy"), ("printed", "drawn")] {
-            let corpus: serde_json::Value = serde_json::from_str(&read_fixture(&format!("paint/{file}.json"))).unwrap();
+        for (file, corpus, drawn) in [
+            ("strokes", read_fixture("paint/strokes.json"), "drawn"), ("scaled_shapes", read_fixture("paint/scaled_shapes.json"), "scaled"),
+            ("live_copies", read_fixture("paint/live_copies.json"), "copy"), ("printed", read_fixture("paint/printed.json"), "drawn"),
+        ] {
+            let corpus: serde_json::Value = serde_json::from_str(&corpus).unwrap();
             let _brushes = crate::algorithms::brush_json::register_brush_libraries(corpus["brushes"].clone());
             for c in corpus["cases"].as_array().unwrap() {
                 let name = format!("{file}: {}", c["name"].as_str().unwrap());

@@ -4,49 +4,58 @@ import Testing
 
 /// THE PRINTED PAGE IS THE DRAWING (PRINT.md, What is printed): every case of the
 /// painting corpora, drawn on the canvas over white and read from the page as
-/// Quartz draws it. Rust's reader is `the_printed_page_is_the_drawing`
+/// Quartz draws it. Two of them are for this alone: `paint/masks.json` and
+/// `paint/printed.json`. Rust's reader is `the_printed_page_is_the_drawing`
 /// (cross_language_test.rs), which has no canvas and compares with the twins.
 @MainActor @Test func thePrintedPageIsTheDrawing() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures/paint")
+        .deletingLastPathComponent().deletingLastPathComponent()
     var wrong: [String] = [], compared = 0
-    for (file, keys) in [("strokes", ["drawn"]), ("scaled_shapes", ["scaled"]), ("live_copies", ["copy"]), ("blend", ["svg"]), ("faded", ["svg"]), ("opacity", ["svg"]), ("masks", ["drawn"]), ("printed", ["drawn"])] {
-        let corpus = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent(file + ".json"))) as? [String: Any])
+    for (url, key) in [
+        (root.appendingPathComponent("test_fixtures/paint/strokes.json"), "drawn"),
+        (root.appendingPathComponent("test_fixtures/paint/scaled_shapes.json"), "scaled"),
+        (root.appendingPathComponent("test_fixtures/paint/live_copies.json"), "copy"),
+        (root.appendingPathComponent("test_fixtures/paint/blend.json"), "svg"),
+        (root.appendingPathComponent("test_fixtures/paint/faded.json"), "svg"),
+        (root.appendingPathComponent("test_fixtures/paint/opacity.json"), "svg"),
+        (root.appendingPathComponent("test_fixtures/paint/masks.json"), "drawn"),
+        (root.appendingPathComponent("test_fixtures/paint/printed.json"), "drawn")
+    ] {
+        let file = url.deletingPathExtension().lastPathComponent
+        let corpus = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         for c in try #require(corpus["cases"] as? [[String: Any]]) {
-            for key in keys {
-                let name = "\(file): \(c["name"] ?? "")", body = try #require(c[key] as? String)
-                var doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>\(c["defs"] as? String ?? "")</defs>\(body.hasPrefix("<g") && file == "blend" || file == "faded" ? body : "<g>\(body)</g>")</svg>")
-                if let artwork = c["mask"] as? String, let first = doc.layers[0].children.first {
-                    let art = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g>\(artwork)</g></svg>").getElement([0, 0])
-                    let flags = (clip: c["clip"] as? Bool ?? true, invert: c["invert"] as? Bool ?? false)
-                    doc = doc.replaceElement([0, 0], with: withMask(first, mask: Mask(subtreeElement: art, clip: flags.clip, invert: flags.invert)))
-                }
-                // What the screen shows in another way than the page has a twin.
-                let twin = file == "printed" ? c["same_as"] as? String : nil
-                let seen = twin.map { svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><defs>\(c["same_defs"] as? String ?? "")</defs><g>\($0)</g></svg>") } ?? doc
-                let (page, canvas) = try withCanvasBrushRegistry {
-                    let before = canvasBrushLibrariesSnapshot()
-                    setCanvasBrushLibraries(corpus["brushes"] as? [String: Any] ?? [:])
-                    defer { setCanvasBrushLibraries(before) }
-                    return (try overWhite { cg in
-                        let file = try #require(CGDataProvider(data: documentToPdf(doc) as CFData))
-                        let pdf = try #require(CGPDFDocument(file)?.page(at: 1))
-                        cg.translateBy(x: 0, y: 300 - pdf.getBoxRect(.mediaBox).height)
-                        cg.drawPDFPage(pdf)
-                    }, try overWhite { cg in
-                        cg.translateBy(x: 0, y: 300); cg.scaleBy(x: 1, y: -1)
-                        withCanvasRefResolver(DocResolver(seen)) { for l in seen.layers { drawElement(cg, .layer(l)) } }
-                    })
-                }
-                // Quartz blurs a soft mask by a third of a pixel where it draws it
-                // smaller than it is, so an edge of one may show through faintly.
-                let near = file == "masks" ? 100 : 8
-                let off = strays(page, canvas, near) + strays(canvas, page, near)
-                // A thing with no fill draws nothing, and is for that.
-                let empty = c["alpha"] as? Int == 0
-                if off > 1 || empty == canvas.contains(where: { $0 < 250 }) { wrong.append("\(name): \(off) pixels differ") }
-                compared += 1
+            let name = "\(file): \(c["name"] ?? "")", body = try #require(c[key] as? String)
+            var doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>\(c["defs"] as? String ?? "")</defs>\(body.hasPrefix("<g") && file == "blend" || file == "faded" ? body : "<g>\(body)</g>")</svg>")
+            if let artwork = c["mask"] as? String, let first = doc.layers[0].children.first {
+                let art = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g>\(artwork)</g></svg>").getElement([0, 0])
+                let flags = (clip: c["clip"] as? Bool ?? true, invert: c["invert"] as? Bool ?? false)
+                doc = doc.replaceElement([0, 0], with: withMask(first, mask: Mask(subtreeElement: art, clip: flags.clip, invert: flags.invert)))
             }
+            // What the screen shows in another way than the page has a twin.
+            let twin = file == "printed" ? c["same_as"] as? String : nil
+            let seen = twin.map { svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><defs>\(c["same_defs"] as? String ?? "")</defs><g>\($0)</g></svg>") } ?? doc
+            let (page, canvas) = try withCanvasBrushRegistry {
+                let before = canvasBrushLibrariesSnapshot()
+                setCanvasBrushLibraries(corpus["brushes"] as? [String: Any] ?? [:])
+                defer { setCanvasBrushLibraries(before) }
+                return (try overWhite { cg in
+                    let file = try #require(CGDataProvider(data: documentToPdf(doc) as CFData))
+                    let pdf = try #require(CGPDFDocument(file)?.page(at: 1))
+                    cg.translateBy(x: 0, y: 300 - pdf.getBoxRect(.mediaBox).height)
+                    cg.drawPDFPage(pdf)
+                }, try overWhite { cg in
+                    cg.translateBy(x: 0, y: 300); cg.scaleBy(x: 1, y: -1)
+                    withCanvasRefResolver(DocResolver(seen)) { for l in seen.layers { drawElement(cg, .layer(l)) } }
+                })
+            }
+            // Quartz blurs a soft mask by a third of a pixel where it draws it
+            // smaller than it is, so an edge of one may show through faintly.
+            let near = file == "masks" ? 100 : 8
+            let off = strays(page, canvas, near) + strays(canvas, page, near)
+            // A thing with no fill draws nothing, and is for that.
+            let empty = c["alpha"] as? Int == 0
+            if off > 1 || empty == canvas.contains(where: { $0 < 250 }) { wrong.append("\(name): \(off) pixels differ") }
+            compared += 1
         }
     }
     #expect(compared >= 170, "only \(compared) pages compared")
