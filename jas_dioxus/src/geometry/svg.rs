@@ -2518,230 +2518,305 @@ fn parse_points(s: &str) -> Vec<(f64, f64)> {
 }
 
 // ---------------------------------------------------------------------------
-// Path d-attribute tokenizer
+// Path d-attribute parser (SVG 2 section 9.3.9)
 // ---------------------------------------------------------------------------
 
+/// Byte cursor for SVG 2 path data. Matches browser error handling: a path must
+/// begin with `M`/`m`, and parsing stops at the first syntax fault while
+/// keeping every complete segment parsed before it.
+struct PathCursor<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> PathCursor<'a> {
+    fn new(s: &'a str) -> Self {
+        Self { b: s.as_bytes(), i: 0 }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.i).copied()
+    }
+
+    fn is_wsp(c: u8) -> bool {
+        matches!(c, b' ' | b'\t' | b'\n' | 0x0C | b'\r')
+    }
+
+    fn skip_wsp(&mut self) {
+        while self.i < self.b.len() && Self::is_wsp(self.b[self.i]) {
+            self.i += 1;
+        }
+    }
+
+    fn skip_comma_wsp(&mut self) {
+        self.skip_wsp();
+        if self.peek() == Some(b',') {
+            self.i += 1;
+            self.skip_wsp();
+        }
+    }
+
+    fn next_num(&mut self) -> Option<f64> {
+        let start = self.i;
+        if matches!(self.peek(), Some(b'+' | b'-')) {
+            self.i += 1;
+        }
+        let int_start = self.i;
+        while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+            self.i += 1;
+        }
+        let has_int = self.i > int_start;
+        if self.peek() == Some(b'.') {
+            self.i += 1;
+            let frac_start = self.i;
+            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+            if self.i == frac_start {
+                return None;
+            }
+        } else if !has_int {
+            return None;
+        }
+        // Chrome's SVG number parser only enters the exponent branch when a
+        // character follows `e`/`E` (so `L79 76e` at EOF keeps `76` and stops
+        // at `e`, whereas `L79 76e V7` stops before the `L`).
+        if self.i + 1 < self.b.len() && matches!(self.peek(), Some(b'e' | b'E')) {
+            self.i += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.i += 1;
+            }
+            let exp_start = self.i;
+            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
+            if self.i == exp_start {
+                return None;
+            }
+        }
+        let s = std::str::from_utf8(&self.b[start..self.i]).ok()?;
+        let v: f64 = s.parse().ok()?;
+        if !v.is_finite() || !(v as f32).is_finite() {
+            return None;
+        }
+        self.skip_comma_wsp();
+        Some(v)
+    }
+
+    /// An arc flag is a single `'0'` or `'1'` digit (`a2 2 0 012 2`).
+    fn next_flag(&mut self) -> Option<bool> {
+        let flag = match self.peek() {
+            Some(b'0') => false,
+            Some(b'1') => true,
+            _ => return None,
+        };
+        self.i += 1;
+        self.skip_comma_wsp();
+        Some(flag)
+    }
+}
+
+fn is_path_cmd(c: u8) -> bool {
+    matches!(
+        c,
+        b'M' | b'm' | b'L' | b'l' | b'H' | b'h' | b'V' | b'v'
+            | b'C' | b'c' | b'S' | b's' | b'Q' | b'q' | b'T' | b't'
+            | b'A' | b'a' | b'Z' | b'z'
+    )
+}
+
 fn parse_path_d(d: &str) -> Vec<PathCommand> {
+    let mut cur = PathCursor::new(d);
+    cur.skip_wsp();
+    if !matches!(cur.peek(), Some(b'M' | b'm')) {
+        return Vec::new();
+    }
+
     let mut commands = Vec::new();
-    let tokens = tokenize_path(d);
-    let mut i = 0;
     let mut cur_x = 0.0_f64;
     let mut cur_y = 0.0_f64;
     let mut start_x = 0.0_f64;
     let mut start_y = 0.0_f64;
-    let mut cmd = ' ';
+    let mut cmd: u8 = 0;
 
-    let next_num = |i: &mut usize, tokens: &[PathToken]| -> f64 {
-        match tokens.get(*i) {
-            Some(PathToken::Num(v)) => { *i += 1; *v }
-            _ => 0.0,
-        }
-    };
-
-    while i < tokens.len() {
-        match &tokens[i] {
-            PathToken::Cmd(c) => {
-                cmd = *c;
-                i += 1;
-            }
-            // A number after a close belongs to nothing.
-            PathToken::Num(_) if matches!(cmd, 'Z' | 'z') => { i += 1; continue; }
-            PathToken::Num(_) => {
-                // implicit repeat of previous command
-            }
+    while let Some(c) = cur.peek() {
+        if is_path_cmd(c) {
+            cmd = c;
+            cur.i += 1;
+            cur.skip_wsp();
+        } else if matches!(cmd, 0 | b'Z' | b'z') {
+            break;
         }
 
         match cmd {
-            'Z' | 'z' => {
+            b'Z' | b'z' => {
                 commands.push(PathCommand::ClosePath);
                 cur_x = start_x;
                 cur_y = start_y;
             }
-            'M' => {
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'M' => {
+                let (Some(x), Some(y)) = (cur.next_num(), cur.next_num()) else { break };
                 commands.push(PathCommand::MoveTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
                 start_x = x; start_y = y;
-                cmd = 'L'; // implicit lineto after moveto
+                cmd = b'L'; // implicit lineto after moveto
             }
-            'm' => {
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'm' => {
+                let (Some(dx), Some(dy)) = (cur.next_num(), cur.next_num()) else { break };
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::MoveTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
                 start_x = x; start_y = y;
-                cmd = 'l';
+                cmd = b'l';
             }
-            'L' => {
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'L' => {
+                let (Some(x), Some(y)) = (cur.next_num(), cur.next_num()) else { break };
                 commands.push(PathCommand::LineTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
             }
-            'l' => {
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'l' => {
+                let (Some(dx), Some(dy)) = (cur.next_num(), cur.next_num()) else { break };
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::LineTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
             }
-            'H' => {
-                let x = next_num(&mut i, &tokens);
+            b'H' => {
+                let Some(x) = cur.next_num() else { break };
                 commands.push(PathCommand::LineTo { x: pt(x), y: pt(cur_y) });
                 cur_x = x;
             }
-            'h' => {
-                let x = cur_x + next_num(&mut i, &tokens);
+            b'h' => {
+                let Some(dx) = cur.next_num() else { break };
+                let x = cur_x + dx;
                 commands.push(PathCommand::LineTo { x: pt(x), y: pt(cur_y) });
                 cur_x = x;
             }
-            'V' => {
-                let y = next_num(&mut i, &tokens);
+            b'V' => {
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::LineTo { x: pt(cur_x), y: pt(y) });
                 cur_y = y;
             }
-            'v' => {
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'v' => {
+                let Some(dy) = cur.next_num() else { break };
+                let y = cur_y + dy;
                 commands.push(PathCommand::LineTo { x: pt(cur_x), y: pt(y) });
                 cur_y = y;
             }
-            'C' => {
-                let x1 = next_num(&mut i, &tokens);
-                let y1 = next_num(&mut i, &tokens);
-                let x2 = next_num(&mut i, &tokens);
-                let y2 = next_num(&mut i, &tokens);
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'C' => {
+                let Some(x1) = cur.next_num() else { break };
+                let Some(y1) = cur.next_num() else { break };
+                let Some(x2) = cur.next_num() else { break };
+                let Some(y2) = cur.next_num() else { break };
+                let Some(x) = cur.next_num() else { break };
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::CurveTo {
                     x1: pt(x1), y1: pt(y1), x2: pt(x2), y2: pt(y2), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'c' => {
-                let x1 = cur_x + next_num(&mut i, &tokens);
-                let y1 = cur_y + next_num(&mut i, &tokens);
-                let x2 = cur_x + next_num(&mut i, &tokens);
-                let y2 = cur_y + next_num(&mut i, &tokens);
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'c' => {
+                let Some(dx1) = cur.next_num() else { break };
+                let Some(dy1) = cur.next_num() else { break };
+                let Some(dx2) = cur.next_num() else { break };
+                let Some(dy2) = cur.next_num() else { break };
+                let Some(dx) = cur.next_num() else { break };
+                let Some(dy) = cur.next_num() else { break };
+                let (x1, y1) = (cur_x + dx1, cur_y + dy1);
+                let (x2, y2) = (cur_x + dx2, cur_y + dy2);
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::CurveTo {
                     x1: pt(x1), y1: pt(y1), x2: pt(x2), y2: pt(y2), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'S' => {
-                let x2 = next_num(&mut i, &tokens);
-                let y2 = next_num(&mut i, &tokens);
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'S' => {
+                let Some(x2) = cur.next_num() else { break };
+                let Some(y2) = cur.next_num() else { break };
+                let Some(x) = cur.next_num() else { break };
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::SmoothCurveTo {
                     x2: pt(x2), y2: pt(y2), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            's' => {
-                let x2 = cur_x + next_num(&mut i, &tokens);
-                let y2 = cur_y + next_num(&mut i, &tokens);
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b's' => {
+                let Some(dx2) = cur.next_num() else { break };
+                let Some(dy2) = cur.next_num() else { break };
+                let Some(dx) = cur.next_num() else { break };
+                let Some(dy) = cur.next_num() else { break };
+                let (x2, y2) = (cur_x + dx2, cur_y + dy2);
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::SmoothCurveTo {
                     x2: pt(x2), y2: pt(y2), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'Q' => {
-                let x1 = next_num(&mut i, &tokens);
-                let y1 = next_num(&mut i, &tokens);
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'Q' => {
+                let Some(x1) = cur.next_num() else { break };
+                let Some(y1) = cur.next_num() else { break };
+                let Some(x) = cur.next_num() else { break };
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::QuadTo {
                     x1: pt(x1), y1: pt(y1), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'q' => {
-                let x1 = cur_x + next_num(&mut i, &tokens);
-                let y1 = cur_y + next_num(&mut i, &tokens);
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'q' => {
+                let Some(dx1) = cur.next_num() else { break };
+                let Some(dy1) = cur.next_num() else { break };
+                let Some(dx) = cur.next_num() else { break };
+                let Some(dy) = cur.next_num() else { break };
+                let (x1, y1) = (cur_x + dx1, cur_y + dy1);
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::QuadTo {
                     x1: pt(x1), y1: pt(y1), x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'T' => {
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'T' => {
+                let (Some(x), Some(y)) = (cur.next_num(), cur.next_num()) else { break };
                 commands.push(PathCommand::SmoothQuadTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
             }
-            't' => {
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b't' => {
+                let (Some(dx), Some(dy)) = (cur.next_num(), cur.next_num()) else { break };
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::SmoothQuadTo { x: pt(x), y: pt(y) });
                 cur_x = x; cur_y = y;
             }
-            'A' => {
-                let rx = next_num(&mut i, &tokens);
-                let ry = next_num(&mut i, &tokens);
-                let rotation = next_num(&mut i, &tokens);
-                let large_arc = next_num(&mut i, &tokens) != 0.0;
-                let sweep = next_num(&mut i, &tokens) != 0.0;
-                let x = next_num(&mut i, &tokens);
-                let y = next_num(&mut i, &tokens);
+            b'A' => {
+                let Some(rx) = cur.next_num() else { break };
+                let Some(ry) = cur.next_num() else { break };
+                let Some(rotation) = cur.next_num() else { break };
+                let Some(large_arc) = cur.next_flag() else { break };
+                let Some(sweep) = cur.next_flag() else { break };
+                let Some(x) = cur.next_num() else { break };
+                let Some(y) = cur.next_num() else { break };
                 commands.push(PathCommand::ArcTo {
                     rx: pt(rx), ry: pt(ry), x_rotation: rotation,
                     large_arc, sweep, x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            'a' => {
-                let rx = next_num(&mut i, &tokens);
-                let ry = next_num(&mut i, &tokens);
-                let rotation = next_num(&mut i, &tokens);
-                let large_arc = next_num(&mut i, &tokens) != 0.0;
-                let sweep = next_num(&mut i, &tokens) != 0.0;
-                let x = cur_x + next_num(&mut i, &tokens);
-                let y = cur_y + next_num(&mut i, &tokens);
+            b'a' => {
+                let Some(rx) = cur.next_num() else { break };
+                let Some(ry) = cur.next_num() else { break };
+                let Some(rotation) = cur.next_num() else { break };
+                let Some(large_arc) = cur.next_flag() else { break };
+                let Some(sweep) = cur.next_flag() else { break };
+                let Some(dx) = cur.next_num() else { break };
+                let Some(dy) = cur.next_num() else { break };
+                let (x, y) = (cur_x + dx, cur_y + dy);
                 commands.push(PathCommand::ArcTo {
                     rx: pt(rx), ry: pt(ry), x_rotation: rotation,
                     large_arc, sweep, x: pt(x), y: pt(y),
                 });
                 cur_x = x; cur_y = y;
             }
-            _ => { i += 1; }
+            _ => break,
         }
     }
     crate::geometry::path_ops::plain_segments(&commands)
-}
-
-#[derive(Debug)]
-enum PathToken {
-    Cmd(char),
-    Num(f64),
-}
-
-/// The letters and numbers of a path. Seven numbers make an arc, and the
-/// fourth and fifth are flags of one digit each (`a2 2 0 012 2`).
-fn tokenize_path(d: &str) -> Vec<PathToken> {
-    let mut tokens = Vec::new();
-    let mut n = foreign::Numbers::new(d);
-    let (mut arc, mut since) = (false, 0usize);
-    while let Some(c) = n.rest().chars().next() {
-        if "MmLlHhVvCcSsQqTtAaZz".contains(c) {
-            tokens.push(PathToken::Cmd(c));
-            (arc, since) = (matches!(c, 'A' | 'a'), 0);
-            n.skip(c);
-            continue;
-        }
-        let v = if arc && matches!(since % 7, 3 | 4) { n.flag() } else { n.next() };
-        since += 1;
-        match v {
-            Some(v) => tokens.push(PathToken::Num(v)),
-            None => n.skip(c), // skip unrecognized
-        }
-    }
-    tokens
 }
 
 // ---------------------------------------------------------------------------
@@ -7528,5 +7603,117 @@ mod text_anchor_codec_tests {
         assert!(set.contains(r#""text_anchor":"end""#), "{set}");
         let back = crate::geometry::test_json::test_json_to_document(&set);
         assert_eq!(crate::geometry::test_json::document_to_test_json(&back), set, "JSON round trip");
+    }
+}
+
+#[cfg(test)]
+mod damaged_path_data_tests {
+    use super::*;
+
+    fn xml_escape_attr(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for c in s.chars() {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '"' => out.push_str("&quot;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '\t' => out.push_str("&#9;"),
+                '\n' => out.push_str("&#10;"),
+                '\r' => out.push_str("&#13;"),
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    fn parse_path_via_svg(d: &str) -> Vec<PathCommand> {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><path d="{}"/></svg>"#,
+            xml_escape_attr(d)
+        );
+        let doc = svg_to_document(&svg);
+        match &*doc.layers[0].children().unwrap()[0] {
+            Element::Path(p) => p.d.clone(),
+            other => panic!("expected Path, got {other:?}"),
+        }
+    }
+
+    fn path_kinds(cmds: &[PathCommand]) -> String {
+        cmds.iter().map(|c| match c {
+            PathCommand::MoveTo { .. } => 'M',
+            PathCommand::LineTo { .. } => 'L',
+            PathCommand::CurveTo { .. } => 'C',
+            PathCommand::QuadTo { .. } => 'Q',
+            PathCommand::ClosePath => 'Z',
+            _ => '?',
+        }).collect()
+    }
+
+    fn path_coords(cmd: &PathCommand) -> Vec<f64> {
+        match *cmd {
+            PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => vec![x, y],
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => vec![x1, y1, x2, y2, x, y],
+            PathCommand::QuadTo { x1, y1, x, y } => vec![x1, y1, x, y],
+            _ => vec![],
+        }
+    }
+
+    #[test]
+    fn damaged_path_data_matches_chrome_fixture() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "path_data/damaged_paths.json"));
+        let fx: serde_json::Value = serde_json::from_str(raw).expect("valid fixture json");
+        let min_vectors = fx["min_vectors"].as_u64().unwrap() as usize;
+        let cases = fx["cases"].as_array().unwrap();
+        assert!(cases.len() >= min_vectors);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let d = case["d"].as_str().unwrap();
+            let expected_d = case["expected_d"].as_str().unwrap();
+            let expected_count = case["expected_count"].as_u64().unwrap() as usize;
+            let expected_kinds = case["expected_kinds"].as_str().unwrap();
+            let got = parse_path_via_svg(d);
+            let want = parse_path_via_svg(expected_d);
+            assert_eq!(
+                got.len(),
+                expected_count,
+                "{name}: got {} segments ({:?}), expected {expected_count} ({expected_kinds:?}) for d={d:?}",
+                got.len(),
+                path_kinds(&got),
+            );
+            assert_eq!(
+                path_kinds(&got),
+                expected_kinds,
+                "{name}: kinds mismatch for d={d:?}",
+            );
+            assert_eq!(got.len(), want.len(), "{name}: parsed vs expected_d length mismatch");
+            for (idx, (a, b)) in got.iter().zip(want.iter()).enumerate() {
+                let ca = path_coords(a);
+                let cb = path_coords(b);
+                assert_eq!(ca.len(), cb.len(), "{name}[{idx}]: kind mismatch {a:?} vs {b:?}");
+                for (va, vb) in ca.iter().zip(cb.iter()) {
+                    assert!(
+                        (va - vb).abs() < 1e-3,
+                        "{name}[{idx}]: coordinate mismatch {a:?} vs {b:?} for d={d:?}",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_path_data_is_linear_on_pathological_inputs() {
+        assert_eq!(path_kinds(&parse_path_d("M10 10\x0cL50 10")), "ML");
+        assert_eq!(path_kinds(&parse_path_d("M10 10\x0bL50 10")), "M");
+
+        let start = std::time::Instant::now();
+        let after_z = format!("M0 0L9 9Z {}", "30 ".repeat(5000));
+        assert_eq!(path_kinds(&parse_path_d(&after_z)), "MLZ");
+        assert!(parse_path_d(&"M".repeat(20000)).is_empty());
+        assert!(parse_path_d(&"1 ".repeat(20000)).is_empty());
+        assert!(parse_path_d(&",,".repeat(20000)).is_empty());
+        let long_cut = format!("M10 10 {}X {}", "L20 20 ".repeat(2000), "L30 30 ".repeat(2000));
+        assert_eq!(parse_path_d(&long_cut).len(), 2001);
+        assert!(start.elapsed().as_secs_f64() < 2.0, "path parser exceeded 2s budget");
     }
 }

@@ -1280,156 +1280,265 @@ def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
     return tuple(result)
 
 
-# Path d-attribute tokenizer
-_PATH_CMD_RE = re.compile(r"([MmLlHhVvCcSsQqTtAaZz])|([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
+# SVG 2 section 9.3.9 path d-attribute parser
+_PATH_WSP = frozenset(" \t\n\x0c\r")
+_PATH_CMDS = frozenset("MmLlHhVvCcSsQqTtAaZz")
+_PATH_F32_MAX = 3.4028234663852886e38
 
 
 def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
-    """Parse an SVG path d attribute into PathCommands.
+    """Parse an SVG path d attribute into PathCommands (SVG 2 section 9.3.9).
 
     Supports both absolute (uppercase) and relative (lowercase) commands,
     including H/h (horizontal lineto) and V/v (vertical lineto).
     All commands are converted to absolute coordinates.
-    """
-    tokens = _PATH_CMD_RE.findall(d)
-    commands: list[PathCommand] = []
-    i = 0
-    cur_x = cur_y = 0.0  # current point (in px, before pt conversion)
-    start_x = start_y = 0.0  # subpath start (for Z)
 
-    def _next_num() -> float:
+    Matches browser error handling: a path must start with M/m, and on the
+    first syntax error parsing stops immediately, keeping every complete
+    segment parsed before the fault.
+    """
+    n = len(d)
+    i = 0
+
+    def _skip_wsp() -> None:
         nonlocal i
-        while i < len(tokens) and tokens[i][0]:
+        while i < n and d[i] in _PATH_WSP:
             i += 1
-        if i >= len(tokens):
-            raise ValueError("unexpected end of path data")
-        v = float(tokens[i][1])
-        i += 1
+
+    def _skip_comma_wsp() -> None:
+        nonlocal i
+        _skip_wsp()
+        if i < n and d[i] == ",":
+            i += 1
+            _skip_wsp()
+
+    def _next_num() -> float | None:
+        nonlocal i
+        start = i
+        if i < n and d[i] in "+-":
+            i += 1
+        int_start = i
+        while i < n and "0" <= d[i] <= "9":
+            i += 1
+        has_int = i > int_start
+        if i < n and d[i] == ".":
+            i += 1
+            frac_start = i
+            while i < n and "0" <= d[i] <= "9":
+                i += 1
+            if i == frac_start:
+                return None
+        elif not has_int:
+            return None
+        # Chrome's SVG number parser only enters the exponent branch when a
+        # character follows `e`/`E` (so `L79 76e` at EOF keeps `76` and stops
+        # at `e`, whereas `L79 76e V7` stops before the `L`).
+        if i + 1 < n and d[i] in "eE":
+            i += 1
+            if i < n and d[i] in "+-":
+                i += 1
+            exp_start = i
+            while i < n and "0" <= d[i] <= "9":
+                i += 1
+            if i == exp_start:
+                return None
+        try:
+            v = float(d[start:i])
+        except ValueError:
+            return None
+        if not math.isfinite(v) or abs(v) > _PATH_F32_MAX:
+            return None
+        _skip_comma_wsp()
         return v
 
-    def _next_flag() -> bool:
-        """An arc's mark is one digit, whatever follows it (``a2 2 0 012 2``)."""
-        num = tokens[i][1] if i < len(tokens) else ""
-        if len(num) > 1 and num[0] in "01":
-            tokens[i:i + 1] = [("", num[0]), ("", num[1:])]
-        return _next_num() != 0
+    def _next_nums(count: int) -> list[float] | None:
+        vals: list[float] = []
+        for _ in range(count):
+            v = _next_num()
+            if v is None:
+                return None
+            vals.append(v)
+        return vals
 
-    def _update(x: float, y: float) -> None:
-        nonlocal cur_x, cur_y
-        cur_x, cur_y = x, y
-
-    cmd = ""
-    while i < len(tokens):
-        cmd_str, num_str = tokens[i]
-        if cmd_str:
-            cmd = cmd_str
+    def _next_flag() -> bool | None:
+        """An arc flag is a single '0' or '1' digit (``a2 2 0 012 2``)."""
+        nonlocal i
+        if i < n and d[i] in "01":
+            flag = d[i] == "1"
             i += 1
-        elif not num_str or cmd in ("", "Z", "z"):
-            i += 1  # a number before any command, or after a close, is nobody's
-            continue
-        # A number elsewhere repeats the command before it.
+            _skip_comma_wsp()
+            return flag
+        return None
+
+    _skip_wsp()
+    if i >= n or d[i] not in "Mm":
+        return ()
+
+    commands: list[PathCommand] = []
+    cur_x = cur_y = 0.0  # current point (in px, before pt conversion)
+    start_x = start_y = 0.0  # subpath start (for Z)
+    cmd = ""
+
+    while i < n:
+        c = d[i]
+        if c in _PATH_CMDS:
+            cmd = c
+            i += 1
+            _skip_wsp()
+        elif cmd in ("", "Z", "z"):
+            break
 
         if cmd in ("Z", "z"):
             commands.append(ClosePath())
             cur_x, cur_y = start_x, start_y
         elif cmd == "M":
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = vals
             commands.append(MoveTo(_pt(x), _pt(y)))
-            _update(x, y)
-            start_x, start_y = x, y
+            cur_x = start_x = x
+            cur_y = start_y = y
             cmd = "L"  # the numbers after a move draw lines
         elif cmd == "m":
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = cur_x + vals[0], cur_y + vals[1]
             commands.append(MoveTo(_pt(x), _pt(y)))
-            _update(x, y)
-            start_x, start_y = x, y
+            cur_x = start_x = x
+            cur_y = start_y = y
             cmd = "l"
         elif cmd == "L":
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = vals
             commands.append(LineTo(_pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "l":
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = cur_x + vals[0], cur_y + vals[1]
             commands.append(LineTo(_pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "H":
             x = _next_num()
+            if x is None:
+                break
             commands.append(LineTo(_pt(x), _pt(cur_y)))
             cur_x = x
         elif cmd == "h":
-            x = cur_x + _next_num()
+            dx = _next_num()
+            if dx is None:
+                break
+            x = cur_x + dx
             commands.append(LineTo(_pt(x), _pt(cur_y)))
             cur_x = x
         elif cmd == "V":
             y = _next_num()
+            if y is None:
+                break
             commands.append(LineTo(_pt(cur_x), _pt(y)))
             cur_y = y
         elif cmd == "v":
-            y = cur_y + _next_num()
+            dy = _next_num()
+            if dy is None:
+                break
+            y = cur_y + dy
             commands.append(LineTo(_pt(cur_x), _pt(y)))
             cur_y = y
         elif cmd == "C":
-            x1, y1 = _next_num(), _next_num()
-            x2, y2 = _next_num(), _next_num()
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(6)
+            if vals is None:
+                break
+            x1, y1, x2, y2, x, y = vals
             commands.append(CurveTo(_pt(x1), _pt(y1), _pt(x2), _pt(y2),
                                     _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "c":
-            x1, y1 = cur_x + _next_num(), cur_y + _next_num()
-            x2, y2 = cur_x + _next_num(), cur_y + _next_num()
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(6)
+            if vals is None:
+                break
+            x1, y1 = cur_x + vals[0], cur_y + vals[1]
+            x2, y2 = cur_x + vals[2], cur_y + vals[3]
+            x, y = cur_x + vals[4], cur_y + vals[5]
             commands.append(CurveTo(_pt(x1), _pt(y1), _pt(x2), _pt(y2),
                                     _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "S":
-            x2, y2 = _next_num(), _next_num()
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(4)
+            if vals is None:
+                break
+            x2, y2, x, y = vals
             commands.append(SmoothCurveTo(_pt(x2), _pt(y2), _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "s":
-            x2, y2 = cur_x + _next_num(), cur_y + _next_num()
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(4)
+            if vals is None:
+                break
+            x2, y2 = cur_x + vals[0], cur_y + vals[1]
+            x, y = cur_x + vals[2], cur_y + vals[3]
             commands.append(SmoothCurveTo(_pt(x2), _pt(y2), _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "Q":
-            x1, y1 = _next_num(), _next_num()
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(4)
+            if vals is None:
+                break
+            x1, y1, x, y = vals
             commands.append(QuadTo(_pt(x1), _pt(y1), _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "q":
-            x1, y1 = cur_x + _next_num(), cur_y + _next_num()
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(4)
+            if vals is None:
+                break
+            x1, y1 = cur_x + vals[0], cur_y + vals[1]
+            x, y = cur_x + vals[2], cur_y + vals[3]
             commands.append(QuadTo(_pt(x1), _pt(y1), _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "T":
-            x, y = _next_num(), _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = vals
             commands.append(SmoothQuadTo(_pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "t":
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            vals = _next_nums(2)
+            if vals is None:
+                break
+            x, y = cur_x + vals[0], cur_y + vals[1]
             commands.append(SmoothQuadTo(_pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "A":
-            rx, ry = _next_num(), _next_num()
-            rotation = _next_num()
+            head = _next_nums(3)
+            if head is None:
+                break
             large_arc = _next_flag()
-            sweep = _next_flag()
-            x, y = _next_num(), _next_num()
+            sweep = _next_flag() if large_arc is not None else None
+            tail = _next_nums(2) if sweep is not None else None
+            if tail is None:
+                break
+            rx, ry, rotation = head
+            x, y = tail
             commands.append(ArcTo(_pt(rx), _pt(ry), rotation, large_arc, sweep,
                                   _pt(x), _pt(y)))
-            _update(x, y)
+            cur_x, cur_y = x, y
         elif cmd == "a":
-            rx, ry = _next_num(), _next_num()
-            rotation = _next_num()
+            head = _next_nums(3)
+            if head is None:
+                break
             large_arc = _next_flag()
-            sweep = _next_flag()
-            x, y = cur_x + _next_num(), cur_y + _next_num()
+            sweep = _next_flag() if large_arc is not None else None
+            tail = _next_nums(2) if sweep is not None else None
+            if tail is None:
+                break
+            rx, ry, rotation = head
+            x, y = cur_x + tail[0], cur_y + tail[1]
             commands.append(ArcTo(_pt(rx), _pt(ry), rotation, large_arc, sweep,
                                   _pt(x), _pt(y)))
-            _update(x, y)
-        else:
-            i += 1  # skip unsupported commands
+            cur_x, cur_y = x, y
 
     return plain_segments(commands)
 

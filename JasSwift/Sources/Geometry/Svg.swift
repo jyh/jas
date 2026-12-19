@@ -2122,129 +2122,212 @@ private func parsePoints(_ s: String) -> [(Double, Double)] {
     return stride(from: 0, to: v.count - 1, by: 2).map { (toPt(v[$0]), toPt(v[$0 + 1])) }
 }
 
-private func startsNumber(_ n: SvgNumbers) -> Bool {
-    var n = n
-    return n.next() != nil
+/// Byte cursor for SVG 2 section 9.3.9 path data. Matches browser error
+/// handling: a path must start with `M`/`m`, and parsing stops at the first
+/// syntax fault while keeping every complete segment parsed before it.
+private struct PathCursor {
+    let b: [UInt8]
+    var i = 0
+
+    init(_ s: String) { b = Array(s.utf8) }
+
+    var peek: UInt8? { i < b.count ? b[i] : nil }
+
+    private static func isWsp(_ c: UInt8) -> Bool {
+        c == 32 || c == 9 || c == 10 || c == 12 || c == 13
+    }
+
+    mutating func skipWsp() {
+        while i < b.count && Self.isWsp(b[i]) { i += 1 }
+    }
+
+    mutating func skipCommaWsp() {
+        skipWsp()
+        if peek == 44 {
+            i += 1
+            skipWsp()
+        }
+    }
+
+    mutating func nextNum() -> Double? {
+        let start = i
+        if let c = peek, c == 43 || c == 45 { i += 1 }
+        let intStart = i
+        while i < b.count && (48...57).contains(b[i]) { i += 1 }
+        let hasInt = i > intStart
+        if peek == 46 {
+            i += 1
+            let fracStart = i
+            while i < b.count && (48...57).contains(b[i]) { i += 1 }
+            if i == fracStart { return nil }
+        } else if !hasInt {
+            return nil
+        }
+        // Chrome's SVG number parser only enters the exponent branch when a
+        // character follows `e`/`E` (so `L79 76e` at EOF keeps `76` and stops
+        // at `e`, whereas `L79 76e V7` stops before the `L`).
+        if i + 1 < b.count, let c = peek, c == 101 || c == 69 {
+            i += 1
+            if let s = peek, s == 43 || s == 45 { i += 1 }
+            let expStart = i
+            while i < b.count && (48...57).contains(b[i]) { i += 1 }
+            if i == expStart { return nil }
+        }
+        guard let v = Double(String(decoding: b[start..<i], as: UTF8.self)),
+              v.isFinite, Float(v).isFinite else { return nil }
+        skipCommaWsp()
+        return v
+    }
+
+    /// An arc flag is a single `'0'` or `'1'` digit (`a2 2 0 012 2`).
+    mutating func nextFlag() -> Bool? {
+        guard let c = peek, c == 48 || c == 49 else { return nil }
+        i += 1
+        skipCommaWsp()
+        return c == 49
+    }
+}
+
+private func isPathCmd(_ c: UInt8) -> Bool {
+    switch c {
+    case 77, 109, 76, 108, 72, 104, 86, 118,
+         67, 99, 83, 115, 81, 113, 84, 116,
+         65, 97, 90, 122:
+        return true
+    default:
+        return false
+    }
 }
 
 private func parsePathD(_ d: String) -> [PathCommand] {
+    var cur = PathCursor(d)
+    cur.skipWsp()
+    guard let first = cur.peek, first == 77 || first == 109 else { return [] }
+
     var commands: [PathCommand] = []
-    var numbers = SvgNumbers(d)
     var curX = 0.0, curY = 0.0
     var startX = 0.0, startY = 0.0
-
-    func readNum() -> Double { numbers.next() ?? 0 }
-    /// An arc's flag is one digit (`a2 2 0 012 2`).
-    func readFlag() -> Bool { numbers.flag() == 1 }
+    var command: UInt8 = 0
 
     func update(_ x: Double, _ y: Double) { curX = x; curY = y }
 
     // A command is said once for all the segments that follow it, and the
     // numbers after a move draw lines.
-    var command: Character = " "
-    while let c = numbers.peek {
-        if "MmLlHhVvCcSsQqTtAaZz".utf8.contains(c) {
-            command = Character(UnicodeScalar(c))
-            numbers.skip()
-        } else if command == " " || command == "Z" || command == "z" || !startsNumber(numbers) {
-            numbers.skip() // a number after a close, or nothing known
-            continue
+    while let c = cur.peek {
+        if isPathCmd(c) {
+            command = c
+            cur.i += 1
+            cur.skipWsp()
+        } else if command == 0 || command == 90 || command == 122 {
+            break
         }
         switch command {
-        case "M":
-            let x = readNum(), y = readNum()
+        case 77: // M
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.moveTo(toPt(x), toPt(y)))
             update(x, y); startX = x; startY = y
-            command = "L"
-        case "m":
-            let x = curX + readNum(), y = curY + readNum()
+            command = 76 // L
+        case 109: // m
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx, y = curY + dy
             commands.append(.moveTo(toPt(x), toPt(y)))
             update(x, y); startX = x; startY = y
-            command = "l"
-        case "L":
-            let x = readNum(), y = readNum()
+            command = 108 // l
+        case 76: // L
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.lineTo(toPt(x), toPt(y)))
             update(x, y)
-        case "l":
-            let x = curX + readNum(), y = curY + readNum()
+        case 108: // l
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx, y = curY + dy
             commands.append(.lineTo(toPt(x), toPt(y)))
             update(x, y)
-        case "H":
-            let x = readNum()
+        case 72: // H
+            guard let x = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.lineTo(toPt(x), toPt(curY)))
             curX = x
-        case "h":
-            let x = curX + readNum()
+        case 104: // h
+            guard let dx = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx
             commands.append(.lineTo(toPt(x), toPt(curY)))
             curX = x
-        case "V":
-            let y = readNum()
+        case 86: // V
+            guard let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.lineTo(toPt(curX), toPt(y)))
             curY = y
-        case "v":
-            let y = curY + readNum()
+        case 118: // v
+            guard let dy = cur.nextNum() else { return plainSegments(commands) }
+            let y = curY + dy
             commands.append(.lineTo(toPt(curX), toPt(y)))
             curY = y
-        case "C":
-            let x1 = readNum(), y1 = readNum()
-            let x2 = readNum(), y2 = readNum()
-            let x = readNum(), y = readNum()
+        case 67: // C
+            guard let x1 = cur.nextNum(), let y1 = cur.nextNum(),
+                  let x2 = cur.nextNum(), let y2 = cur.nextNum(),
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.curveTo(x1: toPt(x1), y1: toPt(y1), x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "c":
-            let x1 = curX + readNum(), y1 = curY + readNum()
-            let x2 = curX + readNum(), y2 = curY + readNum()
-            let x = curX + readNum(), y = curY + readNum()
+        case 99: // c
+            guard let dx1 = cur.nextNum(), let dy1 = cur.nextNum(),
+                  let dx2 = cur.nextNum(), let dy2 = cur.nextNum(),
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x1 = curX + dx1, y1 = curY + dy1
+            let x2 = curX + dx2, y2 = curY + dy2
+            let x = curX + dx, y = curY + dy
             commands.append(.curveTo(x1: toPt(x1), y1: toPt(y1), x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "S":
-            let x2 = readNum(), y2 = readNum()
-            let x = readNum(), y = readNum()
+        case 83: // S
+            guard let x2 = cur.nextNum(), let y2 = cur.nextNum(),
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.smoothCurveTo(x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "s":
-            let x2 = curX + readNum(), y2 = curY + readNum()
-            let x = curX + readNum(), y = curY + readNum()
+        case 115: // s
+            guard let dx2 = cur.nextNum(), let dy2 = cur.nextNum(),
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x2 = curX + dx2, y2 = curY + dy2
+            let x = curX + dx, y = curY + dy
             commands.append(.smoothCurveTo(x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "Q":
-            let x1 = readNum(), y1 = readNum()
-            let x = readNum(), y = readNum()
+        case 81: // Q
+            guard let x1 = cur.nextNum(), let y1 = cur.nextNum(),
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.quadTo(x1: toPt(x1), y1: toPt(y1), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "q":
-            let x1 = curX + readNum(), y1 = curY + readNum()
-            let x = curX + readNum(), y = curY + readNum()
+        case 113: // q
+            guard let dx1 = cur.nextNum(), let dy1 = cur.nextNum(),
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x1 = curX + dx1, y1 = curY + dy1
+            let x = curX + dx, y = curY + dy
             commands.append(.quadTo(x1: toPt(x1), y1: toPt(y1), x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "T":
-            let x = readNum(), y = readNum()
+        case 84: // T
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.smoothQuadTo(toPt(x), toPt(y)))
             update(x, y)
-        case "t":
-            let x = curX + readNum(), y = curY + readNum()
+        case 116: // t
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx, y = curY + dy
             commands.append(.smoothQuadTo(toPt(x), toPt(y)))
             update(x, y)
-        case "A":
-            let rx = readNum(), ry = readNum()
-            let rot = readNum()
-            let large = readFlag()
-            let sweep = readFlag()
-            let x = readNum(), y = readNum()
+        case 65: // A
+            guard let rx = cur.nextNum(), let ry = cur.nextNum(),
+                  let rot = cur.nextNum(),
+                  let large = cur.nextFlag(), let sweep = cur.nextFlag(),
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
             commands.append(.arcTo(rx: toPt(rx), ry: toPt(ry), rotation: rot, largeArc: large, sweep: sweep, x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "a":
-            let rx = readNum(), ry = readNum()
-            let rot = readNum()
-            let large = readFlag()
-            let sweep = readFlag()
-            let x = curX + readNum(), y = curY + readNum()
+        case 97: // a
+            guard let rx = cur.nextNum(), let ry = cur.nextNum(),
+                  let rot = cur.nextNum(),
+                  let large = cur.nextFlag(), let sweep = cur.nextFlag(),
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            let x = curX + dx, y = curY + dy
             commands.append(.arcTo(rx: toPt(rx), ry: toPt(ry), rotation: rot, largeArc: large, sweep: sweep, x: toPt(x), y: toPt(y)))
             update(x, y)
-        case "Z", "z":
+        case 90, 122: // Z, z
             commands.append(.closePath)
             curX = startX; curY = startY
-        default: break
+        default:
+            return plainSegments(commands)
         }
     }
     return plainSegments(commands)

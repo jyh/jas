@@ -196,8 +196,6 @@ struct SvgNumbers {
     var peek: UInt8? {
         mutating get { skipSeparators(); return i < b.count ? b[i] : nil }
     }
-    /// Pass over one byte.
-    mutating func skip() { i += 1 }
 
     /// The next number; `nil`, with nothing taken, when there is none.
     mutating func next() -> Double? {
@@ -219,13 +217,6 @@ struct SvgNumbers {
         guard let v = Double(String(decoding: b[i..<end], as: UTF8.self)) else { return nil }
         i = end
         return v
-    }
-
-    /// An arc's flag: ONE digit, 0 or 1, which may run into the next number.
-    mutating func flag() -> Double? {
-        guard let c = peek, c == 48 || c == 49 else { return nil }
-        i += 1
-        return c == 49 ? 1 : 0
     }
 
     /// Every number up to the first thing that is not one.
