@@ -222,6 +222,33 @@ enable dashing and overwrite the dash/gap values in a single click:
 | Even dash | 12 / 12   | null      | null   |
 | Dash-dot  | 12 / 6    | 0 / 6     | null   |
 
+## How a stroke is drawn
+
+In this order, on every kind of shape:
+
+1. **Cut short.** A stroke with an arrowhead ends inside the head or at its base, so
+   that it does not show past the tip. The cut end is square whatever the cap: the
+   head covers it. Where the heads are longer than the
+   path, the heads are drawn and no line.
+2. **The line.** One line along the path; or, with *Align dashes to corners*, one for
+   each dash (`DASH_ALIGN.md`), on any shape: a box, an ellipse (its corners are its
+   four ends), a polygon, a live shape; or, with a width profile, the outline of the
+   profile, filled.
+3. **The side.** Inside and outside are for a closed path, one whose every part ends
+   where it began. The line is drawn twice as wide and the other side is cut away.
+   What is inside is what the shape's fill rule says, so on the edge of a hole the
+   inside is the far side of it. On an open path both are the middle: a line, a
+   polyline, a path with any part open. The box of a shape goes by the same rule.
+4. **The arrowheads**, in the stroke's colour, at the ends of a line, a polyline and a
+   path.
+
+A brush takes the place of all four (BRUSHES.md, Stroke styling interaction). Either
+way the stroke is on top of the fill.
+
+`test_fixtures/paint/strokes.json` holds a shape for each of these, beside the same
+picture made of plain strokes and fills; the web, the Mac and Windows compare the two
+by their pixels.
+
 ## Arrowhead shapes
 
 The 15 shapes (identical option list for both `START_ARROWHEAD` and
@@ -258,8 +285,9 @@ sits relative to the path endpoint:
 
 - `tip_at_end` (default) — arrowhead tip is at the endpoint; body
   extends inward along the path.
-- `center_at_end` — arrowhead center is at the endpoint; tip
-  extends beyond.
+- `center_at_end` — the middle of the arrowhead is at the endpoint,
+  and its tip is beyond. The line ends at the base of the head, as
+  it does with the tip at the end.
 
 ## Stroke profile
 

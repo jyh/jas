@@ -58,7 +58,10 @@ import Testing
         let (h, k) = (hits(copy), hits(twin))
         #expect(k.count > 3 && h == k, "\(name): hit at \(h.count) points, the twin at \(k.count)")
 
-        #expect(try printed(copy) == printed(twin), "\(name): printed")
+        let (u, v) = (try printed(copy), try printed(twin))
+        // Neither a gradient nor a live shape is printed yet.
+        let shown = !["a_gradient", "a_compound_shape"].contains(name)
+        #expect(u == v && v.contains { $0 != 0 } == shown, "\(name): printed")
     }
 }
 
@@ -76,6 +79,15 @@ import Testing
     #expect(docHitTest(5, 5) == .path([0, 0]))
     #expect(!documentToPdf(doc).isEmpty)
     #expect(elementIntersectsRectWith(doc.layers[0].children[0], 1, 1, 2, 2, DocResolver(doc)))
+
+    // The same through a scale that keeps strokes, which maps what the copy draws.
+    let kept = { (e: Element) in Element.live(.transformed(TransformedElem(child: e, matrix: .scale(2, 2), scaleStrokes: false))) }
+    let again = Element.group(Group(children: [.rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: .black))),
+                                               kept(.live(.reference(ReferenceElem(target: me, name: nil))))], id: "o"))
+    let nested = Document(layers: [Layer(children: [kept(.live(.reference(ReferenceElem(target: me, name: nil))))])], symbols: [again])
+    #expect(try pixels(nested).contains { $0 > 0 })
+    #expect(!documentToPdf(nested).isEmpty)
+    #expect(paintedBox(nested.layers[0].children[0], DocResolver(nested)) != nil)
 }
 
 /// Two paints at once, on two threads, each look their own copies up.
@@ -105,12 +117,14 @@ private func pixels(_ doc: Document) throws -> [UInt8] {
 }
 
 /// The printed page, as pixels: a PDF's own bytes hold its date.
-private func printed(_ doc: Document) throws -> [UInt8] {
+func printed(_ doc: Document) throws -> [UInt8] {
     let provider = try #require(CGDataProvider(data: documentToPdf(doc) as CFData))
     let page = try #require(CGPDFDocument(provider)?.page(at: 1))
     let n = 300
     let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    // The top of the page, where the drawings are; a page's zero is its foot.
+    cg.translateBy(x: 0, y: CGFloat(n) - page.getBoxRect(.mediaBox).height)
     cg.drawPDFPage(page)
     let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
     return Array(UnsafeBufferPointer(start: px, count: n * n * 4))

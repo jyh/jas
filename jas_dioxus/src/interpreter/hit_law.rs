@@ -9,7 +9,7 @@
 
 use std::f64::consts::PI;
 
-use crate::geometry::element::{Element, FillRule, PathCommand, StrokeAlign, Visibility};
+use crate::geometry::element::{is_closed_shape, Element, FillRule, PathCommand, StrokeAlign, Visibility};
 use crate::geometry::live::{resolved_rings, ElementResolver, LiveVariant, Within, DEFAULT_PRECISION};
 
 /// How far from a painted edge a click still hits, in document units.
@@ -251,7 +251,7 @@ pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool, re
         return true;
     }
     if let Some(s) = elem.stroke() {
-        let reach = if s.align == StrokeAlign::Center { s.width / 2.0 } else { s.width };
+        let reach = if s.on(is_closed_shape(elem)) == StrokeAlign::Center { s.width / 2.0 } else { s.width };
         return dist_to_outline(px, py, &outline) <= reach + HIT_TOLERANCE;
     }
     false

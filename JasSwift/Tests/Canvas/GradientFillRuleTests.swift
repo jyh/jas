@@ -5,17 +5,9 @@ import Testing
 
 /// A gradient-painted Path must honour its declared `fillRule`.
 ///
-/// `fillAndStroke` (the solid-paint branch) already reads the rule, but
-/// two branches of `fillStrokeOrOutline` did not: the gradient FILL
-/// branch clipped with `ctx.clip()` (winding) and the solid-fill +
-/// gradient-STROKE branch called a bare `ctx.fillPath()` (winding). An
-/// even-odd path with a gradient therefore filled its holes solid.
-///
-/// jas_dioxus has no such split: `conv_fill` takes the winding rule
-/// alongside the brush, whether that brush is a colour or a gradient
-/// (painter/element_render.rs), and the legacy canvas arm calls
-/// `fill_with_canvas_winding_rule` after installing the gradient
-/// (canvas/render.rs). So this was a live parity break.
+/// `drawShape` clips a gradient to the shape, and a clip has a rule of its own to
+/// be told: without it an even-odd path's holes are flooded. Rust's twin is
+/// `a_fill_keeps_its_rule` (painter/element_render/tests.rs).
 ///
 /// Unreachable from applyDestructiveBoolean (which emits solid fills)
 /// but reachable from any imported SVG that pairs `fill-rule="evenodd"`
@@ -36,19 +28,13 @@ private func opaqueGradient() -> Gradient {
 /// A donut: outer 0…100 square, concentric inner 25…75 square, wound
 /// the same way. Even-odd makes the inner square a hole; winding fills
 /// it solid.
-private func donutCGPath() -> CGPath {
-    let p = CGMutablePath()
-    p.move(to: CGPoint(x: 0, y: 0))
-    p.addLine(to: CGPoint(x: 100, y: 0))
-    p.addLine(to: CGPoint(x: 100, y: 100))
-    p.addLine(to: CGPoint(x: 0, y: 100))
-    p.closeSubpath()
-    p.move(to: CGPoint(x: 25, y: 25))
-    p.addLine(to: CGPoint(x: 75, y: 25))
-    p.addLine(to: CGPoint(x: 75, y: 75))
-    p.addLine(to: CGPoint(x: 25, y: 75))
-    p.closeSubpath()
-    return p
+private func donut(_ rule: FillRule) -> ShapeOutline {
+    var shape = ShapeOutline([
+        .moveTo(0, 0), .lineTo(100, 0), .lineTo(100, 100), .lineTo(0, 100), .closePath,
+        .moveTo(25, 25), .lineTo(75, 25), .lineTo(75, 75), .lineTo(25, 75), .closePath,
+    ], rule: rule)
+    shape.box = CGRect(x: 0, y: 0, width: 100, height: 100)
+    return shape
 }
 
 private let canvasSize = 100
@@ -79,11 +65,7 @@ private func paintDonut(
 ) -> (hole: UInt8, ring: UInt8) {
     let (ctx, buf) = makeBitmap()
     defer { buf.deallocate() }
-    ctx.addPath(donutCGPath())
-    fillStrokeOrOutline(ctx, fill, stroke,
-                        fillGradient: fillGradient, strokeGradient: strokeGradient,
-                        bbox: CGRect(x: 0, y: 0, width: 100, height: 100),
-                        outline: false, fillRule: rule)
+    drawShape(ctx, donut(rule), fill: fill, stroke: stroke, fillGradient: fillGradient, strokeGradient: strokeGradient)
     // (50, 50) is the middle of the inner square (the hole under
     // even-odd); (10, 50) is the ring, painted under either rule.
     return (alphaAt(buf, 50, 50), alphaAt(buf, 10, 50))

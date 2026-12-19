@@ -785,6 +785,40 @@ fn fill_rule_is_default(r: &FillRule) -> bool { matches!(r, FillRule::NonZero) }
 /// Axis-aligned bounding box (x, y, width, height).
 pub type Bounds = (f64, f64, f64, f64);
 
+impl Stroke {
+    /// The side of its path the stroke is on. Inside and outside are for a closed
+    /// path; an open one has neither (STROKE.md, How a stroke is drawn).
+    pub fn on(&self, closed: bool) -> StrokeAlign {
+        if closed { self.align } else { StrokeAlign::Center }
+    }
+}
+
+/// Whether every part of `path` ends where it began.
+pub fn is_closed_path(path: &[PathCommand]) -> bool {
+    let (mut start, mut at) = ((0.0, 0.0), (0.0, 0.0));
+    for c in path {
+        match *c {
+            PathCommand::MoveTo { x, y } => {
+                if at != start { return false; }
+                (start, at) = ((x, y), (x, y));
+            }
+            PathCommand::LineTo { x, y } | PathCommand::CurveTo { x, y, .. } | PathCommand::QuadTo { x, y, .. }
+            | PathCommand::SmoothCurveTo { x, y, .. } | PathCommand::SmoothQuadTo { x, y } | PathCommand::ArcTo { x, y, .. } => at = (x, y),
+            PathCommand::ClosePath => at = start,
+        }
+    }
+    at == start
+}
+
+/// Whether a stroke of `elem` can be on the inside of it.
+pub fn is_closed_shape(elem: &Element) -> bool {
+    match elem {
+        Element::Line(_) | Element::Polyline(_) => false,
+        Element::Path(e) => is_closed_path(&e.d),
+        _ => true,
+    }
+}
+
 /// Expand bounding box (x, y, w, h) by the ink the stroke actually puts
 /// OUTSIDE the path, which depends on `stroke.align`.
 ///
@@ -797,19 +831,13 @@ pub type Bounds = (f64, f64, f64, f64);
 /// the cross-language equivalence law was blind to it by construction: a shared
 /// defect agrees with itself.
 ///
-/// NO CLOSEDNESS BRANCH. `workspace/actions.yaml` says "Inside and outside
-/// behave as center on open paths", and no renderer implements that sentence:
-/// `canvas/render.rs::stroke_aligned` draws Inside by clipping to the path's
-/// fill area at 2x width, and canvas implicitly closes an open path for
-/// clipping, so an open path's ink is clipped exactly as a closed one's is.
-/// Bounds are a claim about where the ink IS, so they follow the ink. That
-/// stale sentence needs a ruling of its own; it is not honoured by guessing
-/// here.
-fn inflate_bounds(bbox: Bounds, stroke: Option<&Stroke>) -> Bounds {
+/// An open path has no inside, so its stroke is on the middle whatever `align`
+/// says ([`Stroke::on`]).
+fn inflate_bounds(bbox: Bounds, stroke: Option<&Stroke>, closed: bool) -> Bounds {
     match stroke {
         None => bbox,
         Some(s) => {
-            let outward = match s.align {
+            let outward = match s.on(closed) {
                 StrokeAlign::Center => s.width / 2.0,
                 StrokeAlign::Inside => 0.0,
                 StrokeAlign::Outside => s.width,
@@ -1648,19 +1676,19 @@ impl Element {
                 let min_y = e.y1.min(e.y2);
                 inflate_bounds(
                     (min_x, min_y, (e.x2 - e.x1).abs(), (e.y2 - e.y1).abs()),
-                    e.stroke.as_ref(),
+                    e.stroke.as_ref(), false,
                 )
             }
             Element::Rect(e) => {
-                inflate_bounds((e.x, e.y, e.width, e.height), e.stroke.as_ref())
+                inflate_bounds((e.x, e.y, e.width, e.height), e.stroke.as_ref(), true)
             }
             Element::Ellipse(e) => inflate_bounds(
                 (e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0),
-                e.stroke.as_ref(),
+                e.stroke.as_ref(), true,
             ),
-            Element::Polyline(e) => points_bounds(&e.points, e.stroke.as_ref()),
-            Element::Polygon(e) => points_bounds(&e.points, e.stroke.as_ref()),
-            Element::Path(e) => inflate_bounds(path_bounds(&e.d), e.stroke.as_ref()),
+            Element::Polyline(e) => points_bounds(&e.points, e.stroke.as_ref(), false),
+            Element::Polygon(e) => points_bounds(&e.points, e.stroke.as_ref(), true),
+            Element::Path(e) => inflate_bounds(path_bounds(&e.d), e.stroke.as_ref(), is_closed_path(&e.d)),
             Element::Text(e) => {
                 if e.is_area_text() {
                     (e.x, e.y, e.width, e.height)
@@ -1668,7 +1696,7 @@ impl Element {
                     point_text_box(e)
                 }
             }
-            Element::TextPath(e) => inflate_bounds(path_bounds(&e.d), e.stroke.as_ref()),
+            Element::TextPath(e) => inflate_bounds(path_bounds(&e.d), e.stroke.as_ref(), true),
             Element::Group(g) => children_bounds(&g.children),
             Element::Layer(l) => children_bounds(&l.children),
             Element::Live(e) => super::live::LiveElement::bounds(e),
@@ -1688,8 +1716,8 @@ impl Element {
             }
             Element::Rect(e) => (e.x, e.y, e.width, e.height),
             Element::Ellipse(e) => (e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0),
-            Element::Polyline(e) => points_bounds(&e.points, None),
-            Element::Polygon(e) => points_bounds(&e.points, None),
+            Element::Polyline(e) => points_bounds(&e.points, None, false),
+            Element::Polygon(e) => points_bounds(&e.points, None, true),
             Element::Path(e) => path_bounds(&e.d),
             Element::Text(_) | Element::TextPath(_) => {
                 // Text has no stroke inflation today; preview and
@@ -1757,7 +1785,7 @@ pub fn point_text_box(e: &TextElem) -> Bounds {
     (e.x + e.anchor_shift(wmax), e.y, wmax, height)
 }
 
-fn points_bounds(points: &[(f64, f64)], stroke: Option<&Stroke>) -> Bounds {
+fn points_bounds(points: &[(f64, f64)], stroke: Option<&Stroke>, closed: bool) -> Bounds {
     if points.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
     }
@@ -1765,7 +1793,7 @@ fn points_bounds(points: &[(f64, f64)], stroke: Option<&Stroke>) -> Bounds {
     let min_y = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
     let max_x = points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
     let max_y = points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-    inflate_bounds((min_x, min_y, max_x - min_x, max_y - min_y), stroke)
+    inflate_bounds((min_x, min_y, max_x - min_x, max_y - min_y), stroke, closed)
 }
 
 /// Return t-values in (0,1) where a cubic Bezier is at an extremum.
@@ -6087,15 +6115,6 @@ mod rect_promotion_preservation_tests {
     /// The figures are the board's own table, kept verbatim so the fix is
     /// checked against the measurement that found it rather than against
     /// itself.
-    ///
-    /// NO CLOSEDNESS BRANCH, and that is deliberate. `workspace/actions.yaml`
-    /// says "Inside and outside behave as center on open paths", but no
-    /// renderer implements that sentence: `canvas/render.rs::stroke_aligned`
-    /// draws Inside by CLIPPING to the path's fill area at 2x width, and canvas
-    /// implicitly closes an open path for clipping, so an open path's ink is
-    /// clipped the same way a closed one's is. Bounds are a claim about where
-    /// the ink is, so they follow the ink. The stale sentence is flagged for a
-    /// ruling of its own rather than silently honoured here.
     #[test]
     fn bounds_follow_stroke_alignment() {
         fn rect_with(align: StrokeAlign) -> Element {

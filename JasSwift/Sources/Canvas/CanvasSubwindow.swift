@@ -553,16 +553,15 @@ private func fillCurrentPathWithGradient(_ ctx: CGContext, _ g: Gradient, _ bbox
     ctx.restoreGState()
 }
 
-/// Apply stroke properties to the context, its opacity in its colour. Returns
-/// the alignment.
+/// Set the context up for the lines of `stroke`, its opacity in its colour.
 ///
-/// The width is the artist's: a scale on the context scales it.
-private func setStroke(_ ctx: CGContext, _ stroke: Stroke?) -> StrokeAlign {
-    guard let stroke = stroke else { return .center }
+/// The width is the artist's: a scale on the context scales it. Dashes that are
+/// aligned to the corners are lines of their own (DASH_ALIGN.md), so the platform
+/// is given none.
+private func setStroke(_ ctx: CGContext, _ stroke: Stroke, width: Double, cap: LineCap) {
     ctx.setStrokeColor(cgColor(stroke))
-    let nominalWidth = stroke.align == .center ? stroke.width : stroke.width * 2.0
-    ctx.setLineWidth(nominalWidth)
-    switch stroke.linecap {
+    ctx.setLineWidth(width)
+    switch cap {
     case .butt: ctx.setLineCap(.butt)
     case .round: ctx.setLineCap(.round)
     case .square: ctx.setLineCap(.square)
@@ -573,35 +572,177 @@ private func setStroke(_ ctx: CGContext, _ stroke: Stroke?) -> StrokeAlign {
     case .bevel: ctx.setLineJoin(.bevel)
     }
     ctx.setMiterLimit(CGFloat(stroke.miterLimit))
-    // When dash_align_anchors is on, the renderer expands the dashed
-    // stroke into solid sub-paths via DashRenderer and draws each as
-    // a solid stroke — so the platform's dash pattern must be empty
-    // here. See DASH_ALIGN.md §Algorithm.
-    if !stroke.dashPattern.isEmpty && !stroke.dashAlignAnchors {
-        ctx.setLineDash(phase: 0, lengths: stroke.dashPattern.map { CGFloat($0) })
-    } else {
-        ctx.setLineDash(phase: 0, lengths: [])
-    }
-    return stroke.align
+    ctx.setLineDash(phase: 0, lengths: stroke.dashAlignAnchors ? [] : stroke.dashPattern.map { CGFloat($0) })
 }
 
-/// Stroke the current path with alignment clipping.
-private func strokeAligned(_ ctx: CGContext, _ align: StrokeAlign) {
-    switch align {
-    case .center:
-        ctx.strokePath()
-    case .inside:
+/// A line from point to point, and back where it is closed.
+private func polyPath(_ points: [(Double, Double)], closed: Bool) -> [PathCommand] {
+    points.enumerated().map { i, p in i == 0 ? .moveTo(p.0, p.1) : .lineTo(p.0, p.1) } + (closed ? [.closePath] : [])
+}
+
+/// A shape's outline, and what it says about how a stroke on it is drawn.
+struct ShapeOutline {
+    /// Piece by piece, for what follows it: dashes, a width profile, arrowheads.
+    let cmds: [PathCommand]
+    /// As it is drawn. An ellipse and a round corner are the platform's own.
+    let exact: CGPath
+    var rule = FillRule.nonzero
+    var widths: [StrokeWidthPoint] = []
+    /// Whether it has ends for arrowheads to stand at.
+    var hasEnds = false
+    /// The box its gradients are laid out on.
+    var box = CGRect.zero
+
+    init(_ cmds: [PathCommand], rule: FillRule = .nonzero) {
+        let path = CGMutablePath()
+        buildCGPath(path, cmds)
+        (self.cmds, exact, self.rule) = (cmds, path, rule)
+    }
+
+    private init(_ cmds: [PathCommand], exact: CGPath, box: CGRect) {
+        (self.cmds, self.exact, self.box) = (cmds, exact, box)
+    }
+
+    /// Nil for what is not a shape, and for one with no points.
+    init?(_ elem: Element) {
+        switch elem {
+        case .line(let v):
+            self.init([.moveTo(v.x1, v.y1), .lineTo(v.x2, v.y2)])
+            (widths, hasEnds) = (v.widthPoints, true)
+            let b = elem.bounds
+            box = CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
+        case .rect(let v):
+            let rect = CGRect(x: v.x, y: v.y, width: v.width, height: v.height)
+            if v.rx > 0 || v.ry > 0 {
+                let rx = min(max(v.rx, 0), v.width / 2), ry = min(max(v.ry, 0), v.height / 2)
+                self.init(roundedRectPath(v.x, v.y, v.width, v.height, rx, ry),
+                          exact: CGPath(roundedRect: rect, cornerWidth: rx, cornerHeight: ry, transform: nil), box: rect)
+            } else {
+                self.init(polyPath([(v.x, v.y), (v.x + v.width, v.y), (v.x + v.width, v.y + v.height), (v.x, v.y + v.height)], closed: true),
+                          exact: CGPath(rect: rect, transform: nil), box: rect)
+            }
+        case .ellipse(let v):
+            let rect = CGRect(x: v.cx - v.rx, y: v.cy - v.ry, width: v.rx * 2, height: v.ry * 2)
+            self.init(ellipsePath(v.cx, v.cy, v.rx, v.ry), exact: CGPath(ellipseIn: rect, transform: nil), box: rect)
+        case .polyline(let v):
+            guard !v.points.isEmpty else { return nil }
+            self.init(polyPath(v.points, closed: false))
+            (hasEnds, box) = (true, polyBBox(v.points))
+        case .polygon(let v):
+            guard !v.points.isEmpty else { return nil }
+            self.init(polyPath(v.points, closed: true))
+            box = polyBBox(v.points)
+        case .path(let v):
+            self.init(v.d, rule: v.fillRule)
+            (widths, hasEnds) = (v.widthPoints, true)
+            let b = elem.bounds
+            box = CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
+        default:
+            return nil
+        }
+    }
+}
+
+private let circleKappa = 0.5522847498307933
+
+/// An ellipse from its right end, one curve to a quarter.
+private func ellipsePath(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) -> [PathCommand] {
+    let kx = rx * circleKappa, ky = ry * circleKappa
+    return [.moveTo(cx + rx, cy),
+            .curveTo(x1: cx + rx, y1: cy + ky, x2: cx + kx, y2: cy + ry, x: cx, y: cy + ry),
+            .curveTo(x1: cx - kx, y1: cy + ry, x2: cx - rx, y2: cy + ky, x: cx - rx, y: cy),
+            .curveTo(x1: cx - rx, y1: cy - ky, x2: cx - kx, y2: cy - ry, x: cx, y: cy - ry),
+            .curveTo(x1: cx + kx, y1: cy - ry, x2: cx + rx, y2: cy - ky, x: cx + rx, y: cy),
+            .closePath]
+}
+
+/// A box with round corners, from the left end of its top side.
+private func roundedRectPath(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ rx: Double, _ ry: Double) -> [PathCommand] {
+    let cx = rx * (1 - circleKappa), cy = ry * (1 - circleKappa), (r, b) = (x + w, y + h)
+    return [.moveTo(x + rx, y), .lineTo(r - rx, y),
+            .curveTo(x1: r - cx, y1: y, x2: r, y2: y + cy, x: r, y: y + ry), .lineTo(r, b - ry),
+            .curveTo(x1: r, y1: b - cy, x2: r - cx, y2: b, x: r - rx, y: b), .lineTo(x + rx, b),
+            .curveTo(x1: x + cx, y1: b, x2: x, y2: b - cy, x: x, y: b - ry), .lineTo(x, y + ry),
+            .curveTo(x1: x, y1: y + cy, x2: x + cx, y2: y, x: x + rx, y: y), .closePath]
+}
+
+/// One shape in its own paint: its fill, then its stroke. `brushed` draws the
+/// stroke in its place, where it can, and says whether it did.
+func drawShape(_ ctx: CGContext, _ shape: ShapeOutline, fill: Fill?, stroke: Stroke?,
+               fillGradient: Gradient? = nil, strokeGradient: Gradient? = nil,
+               brushed: (CGContext) -> Bool = { _ in false }) {
+    ctx.beginPath()
+    if let g = fillGradient, makeCGGradient(g) != nil {
+        ctx.addPath(shape.exact)
+        fillCurrentPathWithGradient(ctx, g, shape.box, shape.rule, opacity: fill?.opacity ?? 1)
+    } else if fill != nil {
+        setFill(ctx, fill)
+        ctx.addPath(shape.exact)
+        ctx.fillPath(using: cgFillRule(shape.rule))
+    }
+    if brushed(ctx) { return }
+    if let stroke { drawStroke(ctx, shape, stroke, gradient: strokeGradient.flatMap { makeCGGradient($0) == nil ? nil : $0 }) }
+}
+
+/// A stroke (STROKE.md, How a stroke is drawn): cut short where an arrowhead
+/// takes over, then one line, or a line for each aligned dash, or the outline of
+/// its width profile; then the arrowheads, in its colour.
+private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Stroke, gradient: Gradient?) {
+    let back = shape.hasEnds ? arrowSetbacks(stroke) : (start: 0, end: 0)
+    let cut = back.start > 0 || back.end > 0 ? ArrowTrim.trimPath(shape.cmds, startSetback: back.start, endSetback: back.end) : nil
+    let drawn = cut ?? shape.cmds
+    // The head covers the end of the line, which is cut square under it.
+    let cap = cut == nil ? stroke.linecap : .butt
+    if !shape.widths.isEmpty {
+        if drawn.count == 2, case .moveTo(let x1, let y1) = drawn[0], case .lineTo(let x2, let y2) = drawn[1] {
+            renderVariableWidthLine(ctx, x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, strokeColor: cgColor(stroke), linecap: cap)
+        } else {
+            renderVariableWidthPath(ctx, cmds: drawn, widthPoints: shape.widths, strokeColor: cgColor(stroke), linecap: cap)
+        }
+    } else {
+        var lines = shape.exact
+        let dashes = stroke.dashAlignAnchors && !stroke.dashPattern.isEmpty
+        if dashes || cut != nil {
+            let path = CGMutablePath()
+            buildCGPath(path, dashes ? DashRenderer.expandDashedStroke(path: drawn, dashArray: stroke.dashPattern, alignAnchors: true).flatMap { $0 } : drawn)
+            lines = path
+        }
+        let side = stroke.on(closed: isClosedPath(shape.cmds))
         ctx.saveGState()
-        ctx.clip()
-        ctx.strokePath()
-        ctx.restoreGState()
-    case .outside:
-        ctx.saveGState()
-        ctx.addRect(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
-        ctx.clip(using: .evenOdd)
-        ctx.strokePath()
+        // On one side: twice as wide, and the other side clipped away.
+        switch side {
+        case .center: break
+        case .inside:
+            ctx.addPath(shape.exact)
+            ctx.clip(using: cgFillRule(shape.rule))
+        case .outside:
+            ctx.addPath(shape.exact)
+            ctx.addRect(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
+            ctx.clip(using: .evenOdd)
+        }
+        setStroke(ctx, stroke, width: side == .center ? stroke.width : stroke.width * 2, cap: cap)
+        ctx.addPath(lines)
+        if let gradient {
+            // The outline of the line is new geometry, wound one way all round.
+            ctx.replacePathWithStrokedPath()
+            fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
+        } else {
+            ctx.strokePath()
+        }
         ctx.restoreGState()
     }
+    if shape.hasEnds { drawArrowheads(ctx, shape.cmds, stroke, ink: cgColor(stroke), ground: cgColor(.white, opacity: stroke.opacity)) }
+}
+
+/// The shape and not its looks: a thin black line on its outline. The spec says a
+/// stroke of size 0; one of no width draws nothing here, so it is 1 point wide.
+private func drawOutline(_ ctx: CGContext, _ path: CGPath) {
+    ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+    ctx.setLineWidth(1.0)
+    ctx.setLineCap(.butt)
+    ctx.setLineJoin(.miter)
+    ctx.addPath(path)
+    ctx.strokePath()
 }
 
 /// Convert an SVG arc to cubic Bezier curves (W3C SVG F.6).
@@ -806,169 +947,6 @@ private func buildCGPath(_ path: CGMutablePath, _ cmds: [PathCommand]) {
             lastControl = nil
         }
     }
-}
-
-private func fillAndStroke(_ ctx: CGContext, _ fill: Fill?, _ stroke: Stroke?,
-                           fillRule: FillRule = .nonzero) {
-    let hasFill = fill != nil
-    let hasStroke = stroke != nil
-    // The path's DECLARED fill rule decides which points are inside it
-    // (transcripts/BOOLEAN.md). Filling a multi-subpath path with the
-    // winding rule when it declares even-odd FILLS ITS HOLES - which is
-    // exactly the bug every multi-ring boolean result used to hit here.
-    let cgRule: CGPathFillRule = cgFillRule(fillRule)
-    if hasFill && hasStroke {
-        setFill(ctx, fill)
-        let align = setStroke(ctx, stroke)
-        if align == .center && fillRule == .nonzero {
-            ctx.drawPath(using: .fillStroke)
-        } else if align == .center {
-            // drawPath has no even-odd fill+stroke mode, so fill with
-            // the rule and re-add the path for the stroke.
-            let saved = ctx.path
-            ctx.fillPath(using: cgRule)
-            if let pth = saved { ctx.addPath(pth) }
-            strokeAligned(ctx, align)
-        } else {
-            // Fill first, then stroke with alignment clipping
-            ctx.fillPath(using: cgRule)
-            // Re-add the path since fillPath consumed it
-            // For non-center alignment, caller must handle path re-addition
-            // Fallback: just use fillStroke (alignment requires path re-tracing)
-            // For shapes that go through fillStrokeOrOutline, this is sufficient
-        }
-    } else if hasFill {
-        setFill(ctx, fill)
-        ctx.fillPath(using: cgRule)
-    } else if hasStroke {
-        let align = setStroke(ctx, stroke)
-        strokeAligned(ctx, align)
-    }
-}
-
-/// Configure `ctx` for an outline-mode draw of a shape: no fill, a
-/// thin black stroke. The spec says "stroke of size 0"; in practice
-/// a 0-width stroke renders nothing on CGContext, so we use the
-/// minimum visible width (1 point). Used when an element's effective
-/// visibility is `.outline`.
-private func applyOutlineStyle(_ ctx: CGContext) {
-    ctx.setFillColor(CGColor(gray: 0, alpha: 0))
-    ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-    ctx.setLineWidth(1.0)
-    ctx.setLineCap(.butt)
-    ctx.setLineJoin(.miter)
-}
-
-/// Either fill+stroke as configured, or stroke a thin black outline
-/// when `outline == true`. Text and TextPath are not invoked through
-/// this helper — they always render in preview style.
-private func fillStrokeOrOutline(_ ctx: CGContext, _ fill: Fill?, _ stroke: Stroke?, outline: Bool) {
-    fillStrokeOrOutline(ctx, fill, stroke, fillGradient: nil, strokeGradient: nil, bbox: .zero,
-                        outline: outline)
-}
-
-private func fillStrokeOrOutline(
-    _ ctx: CGContext, _ fill: Fill?, _ stroke: Stroke?,
-    fillGradient: Gradient?, bbox: CGRect, outline: Bool
-) {
-    fillStrokeOrOutline(ctx, fill, stroke, fillGradient: fillGradient, strokeGradient: nil, bbox: bbox,
-                        outline: outline)
-}
-
-/// Phase 6 + 8: gradient-aware fill + stroke. When fillGradient is
-/// set, renders the gradient over the current path. When
-/// strokeGradient is set, replaces the path with its stroked outline
-/// and fills that with the gradient (CGContext gradient APIs are
-/// fill-oriented).
-///
-/// Each of THIS function's own interior-painting branches takes
-/// `fillRule` — the gradient fill (via the clip), the solid fill under a
-/// gradient stroke, and `fillAndStroke`. That is a claim about this
-/// function only: the `.path` arm of `drawElementBody` paints interiors in
-/// three further places that never reach here (brushed stroke, variable
-/// width, anchor-aligned dashes), and those pass `v.fillRule` to
-/// `cgFillRule` themselves. Within THIS FILE, grepping `cgFillRule` finds
-/// every fill that reads a Path element's declared rule; the remaining bare
-/// `fillPath()` calls here paint brush outline polygons, a Rect,
-/// live-element rings and selection handles, none of which carry a rule,
-/// and jas_dioxus fills each of those with a bare `ctx.fill()` too. Says
-/// nothing about other files: PDF export, for one, ignores the rule
-/// entirely — symmetrically in both ports.
-///
-/// Internal (not private) so Tests/Canvas/GradientFillRuleTests.swift can
-/// pixel-check the branches here: CGContext state is the only place the
-/// winding rule is observable, so there is nothing to assert from outside.
-func fillStrokeOrOutline(
-    _ ctx: CGContext,
-    _ fill: Fill?,
-    _ stroke: Stroke?,
-    fillGradient: Gradient?,
-    strokeGradient: Gradient?,
-    bbox: CGRect,
-    outline: Bool,
-    fillRule: FillRule = .nonzero
-) {
-    if outline {
-        applyOutlineStyle(ctx)
-        ctx.strokePath()
-        return
-    }
-    let strokeIsGradient = strokeGradient.flatMap { makeCGGradient($0) } != nil
-    if let g = fillGradient, makeCGGradient(g) != nil {
-        let savedPath = ctx.path
-        fillCurrentPathWithGradient(ctx, g, bbox, fillRule, opacity: fill?.opacity ?? 1)
-        if let stroke = stroke {
-            if let p = savedPath { ctx.addPath(p) }
-            if strokeIsGradient, let sg = strokeGradient {
-                fillStrokedPathWithGradient(ctx, stroke: stroke, gradient: sg, bbox: bbox)
-            } else {
-                let align = setStroke(ctx, stroke)
-                strokeAligned(ctx, align)
-            }
-        }
-    } else if let stroke = stroke, strokeIsGradient, let sg = strokeGradient {
-        // Solid (or no) fill + gradient stroke.
-        let savedPath = ctx.path
-        if let fill = fill {
-            setFill(ctx, fill)
-            ctx.fillPath(using: cgFillRule(fillRule))
-            if let p = savedPath { ctx.addPath(p) }
-        }
-        fillStrokedPathWithGradient(ctx, stroke: stroke, gradient: sg, bbox: bbox)
-    } else {
-        fillAndStroke(ctx, fill, stroke, fillRule: fillRule)
-    }
-}
-
-/// Phase 8: replace the current path with its stroked outline and
-/// fill the outline with a gradient. The stroke width / cap / join
-/// generate the outline; the gradient fills it.
-private func fillStrokedPathWithGradient(
-    _ ctx: CGContext, stroke: Stroke, gradient: Gradient, bbox: CGRect
-) {
-    ctx.saveGState()
-    ctx.setLineWidth(CGFloat(stroke.width))
-    switch stroke.linecap {
-    case .butt: ctx.setLineCap(.butt)
-    case .round: ctx.setLineCap(.round)
-    case .square: ctx.setLineCap(.square)
-    }
-    switch stroke.linejoin {
-    case .miter: ctx.setLineJoin(.miter)
-    case .round: ctx.setLineJoin(.round)
-    case .bevel: ctx.setLineJoin(.bevel)
-    }
-    ctx.setMiterLimit(CGFloat(stroke.miterLimit))
-    if !stroke.dashPattern.isEmpty {
-        ctx.setLineDash(phase: 0, lengths: stroke.dashPattern.map { CGFloat($0) })
-    }
-    ctx.replacePathWithStrokedPath()
-    // The stroked OUTLINE is new geometry, not the element's interior: its
-    // regions are all positively wound, so it fills with the winding rule
-    // whatever the element declares. Even-odd here would cancel the
-    // overlaps a stroke naturally produces (joins, self-crossings).
-    fillCurrentPathWithGradient(ctx, gradient, bbox, .nonzero, opacity: stroke.opacity)
-    ctx.restoreGState()
 }
 
 // MARK: - Character-panel attribute parsing (mirrors Rust / OCaml / Python canvas)
@@ -1376,8 +1354,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             CGAffineTransform(a: $0.a, b: $0.b, c: $0.c, d: $0.d, tx: $0.e, ty: $0.f)
         } ?? .identity
         let localToDoc = own.concatenating(ctx.ctm).concatenating(_cullDocToDeviceInv)
-        if !CanvasCull.mayDraw(bounds: elem.bounds, localToDoc: localToDoc, dirtyDoc: dirty,
-                               margin: CanvasCull.margin(strokeWidth: elem.stroke?.width ?? 0, localToDoc: localToDoc)) {
+        if !CanvasCull.mayDraw(bounds: elem.bounds, strokeWidth: elem.stroke?.width ?? 0,
+                               localToDoc: localToDoc, dirtyDoc: dirty) {
             return
         }
     }
@@ -1395,216 +1373,16 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
     setElementAlpha(ctx, CGFloat(baseAlpha))
     setElementBlend(ctx, blendModeAt(elem, effective))
     switch elem {
-    case .line(let v):
-        applyTransform(ctx, v.transform)
-        var strokeAlign = StrokeAlign.center
+    case .line, .rect, .ellipse, .polyline, .polygon, .path:
+        applyTransform(ctx, elem.transform)
+        guard let shape = ShapeOutline(elem) else { break }
         if outline {
-            applyOutlineStyle(ctx)
+            drawOutline(ctx, shape.exact)
         } else {
-            strokeAlign = setStroke(ctx, v.stroke)
-        }
-        // Shorten line for arrowheads
-        var lx1 = v.x1, ly1 = v.y1, lx2 = v.x2, ly2 = v.y2
-        if !outline, let s = v.stroke {
-            let dx = lx2 - lx1, dy = ly2 - ly1
-            let len = sqrt(dx * dx + dy * dy)
-            if len > 0 {
-                let ux = dx / len, uy = dy / len
-                let startSb = arrowSetback(s.startArrow.name, strokeWidth: s.width, scalePct: s.startArrowScale)
-                let endSb = arrowSetback(s.endArrow.name, strokeWidth: s.width, scalePct: s.endArrowScale)
-                lx1 += ux * startSb; ly1 += uy * startSb
-                lx2 -= ux * endSb; ly2 -= uy * endSb
-            }
-        }
-        if !outline && !v.widthPoints.isEmpty, let s = v.stroke {
-            renderVariableWidthLine(ctx, x1: lx1, y1: ly1, x2: lx2, y2: ly2,
-                                   widthPoints: v.widthPoints,
-                                   strokeColor: cgColor(s), linecap: s.linecap)
-        } else {
-            ctx.move(to: CGPoint(x: lx1, y: ly1))
-            ctx.addLine(to: CGPoint(x: lx2, y: ly2))
-            if outline { ctx.strokePath() } else { strokeAligned(ctx, strokeAlign) }
-        }
-        // Arrowheads
-        if !outline, let s = v.stroke {
-            let center = s.arrowAlign == .centerAtEnd
-            drawArrowheadsLine(ctx, x1: v.x1, y1: v.y1, x2: v.x2, y2: v.y2,
-                              startName: s.startArrow.name, endName: s.endArrow.name,
-                              startScale: s.startArrowScale, endScale: s.endArrowScale,
-                              strokeWidth: s.width, strokeColor: cgColor(s),
-                              centerAtEnd: center)
-        }
-
-    case .rect(let v):
-        setElementAlpha(ctx, CGFloat(baseAlpha))
-        applyTransform(ctx, v.transform)
-        let rect = CGRect(x: v.x, y: v.y, width: v.width, height: v.height)
-        if !outline,
-           v.rx == 0, v.ry == 0,
-           let s = v.stroke,
-           s.dashAlignAnchors,
-           !s.dashPattern.isEmpty,
-           v.fillGradient == nil,
-           v.strokeGradient == nil {
-            // Anchor-aligned dashing for non-rounded rect: fill (if
-            // any) with the rect path, then expand the stroke into
-            // solid sub-paths via DashRenderer and stroke each. setStroke
-            // already cleared the platform's dash pattern.
-            if let fill = v.fill {
-                setFill(ctx, fill)
-                ctx.addRect(rect)
-                ctx.fillPath()
-            }
-            let cmds: [PathCommand] = [
-                .moveTo(v.x, v.y),
-                .lineTo(v.x + v.width, v.y),
-                .lineTo(v.x + v.width, v.y + v.height),
-                .lineTo(v.x, v.y + v.height),
-                .closePath,
-            ]
-            let align = setStroke(ctx, s)
-            let expanded = DashRenderer.expandDashedStroke(
-                path: cmds, dashArray: s.dashPattern, alignAnchors: true)
-            for sub in expanded {
-                buildPath(ctx, sub)
-                strokeAligned(ctx, align)
-            }
-        } else {
-            if v.rx > 0 || v.ry > 0 {
-                let path = CGPath(roundedRect: rect, cornerWidth: v.rx, cornerHeight: v.ry, transform: nil)
-                ctx.addPath(path)
-            } else {
-                ctx.addRect(rect)
-            }
-            fillStrokeOrOutline(ctx, v.fill, v.stroke, fillGradient: v.fillGradient, strokeGradient: v.strokeGradient, bbox: rect, outline: outline)
-        }
-
-
-    case .ellipse(let v):
-        setElementAlpha(ctx, CGFloat(baseAlpha))
-        applyTransform(ctx, v.transform)
-        let rect = CGRect(x: v.cx - v.rx, y: v.cy - v.ry, width: v.rx * 2, height: v.ry * 2)
-        ctx.addEllipse(in: rect)
-        fillStrokeOrOutline(ctx, v.fill, v.stroke, fillGradient: v.fillGradient, strokeGradient: v.strokeGradient, bbox: rect, outline: outline)
-
-    case .polyline(let v):
-        setElementAlpha(ctx, CGFloat(baseAlpha))
-        applyTransform(ctx, v.transform)
-        guard !v.points.isEmpty else { break }
-        ctx.move(to: CGPoint(x: v.points[0].0, y: v.points[0].1))
-        for i in 1..<v.points.count {
-            ctx.addLine(to: CGPoint(x: v.points[i].0, y: v.points[i].1))
-        }
-        let pbbox = polyBBox(v.points)
-        fillStrokeOrOutline(ctx, v.fill, v.stroke, fillGradient: v.fillGradient, strokeGradient: v.strokeGradient, bbox: pbbox, outline: outline)
-
-    case .polygon(let v):
-        setElementAlpha(ctx, CGFloat(baseAlpha))
-        applyTransform(ctx, v.transform)
-        guard !v.points.isEmpty else { break }
-        ctx.move(to: CGPoint(x: v.points[0].0, y: v.points[0].1))
-        for i in 1..<v.points.count {
-            ctx.addLine(to: CGPoint(x: v.points[i].0, y: v.points[i].1))
-        }
-        ctx.closePath()
-        let pbbox = polyBBox(v.points)
-        fillStrokeOrOutline(ctx, v.fill, v.stroke, fillGradient: v.fillGradient, strokeGradient: v.strokeGradient, bbox: pbbox, outline: outline)
-
-    case .path(let v):
-        setElementAlpha(ctx, CGFloat(baseAlpha))
-        applyTransform(ctx, v.transform)
-        if outline {
-            buildPath(ctx, v.d)
-            applyOutlineStyle(ctx)
-            ctx.strokePath()
-        } else if v.strokeBrush != nil && drawBrushedPath(ctx, v) {
-            // Brushed render handled the entire stroke appearance
-            // (BRUSHES.md §Stroke styling interaction). Fill the path
-            // first if it has a fill, then return — skip native stroke
-            // and arrowheads.
-            if v.fill != nil {
-                setFill(ctx, v.fill)
-                buildPath(ctx, v.d)
-                ctx.fillPath(using: cgFillRule(v.fillRule))
-            }
-        } else {
-            // Arc-length-trim the path for arrowheads (see ArrowTrim). Mirrors
-            // jas_dioxus render.rs: replaces the old anchor-displacement shorten
-            // that deformed curved ends and folded them past the head at large
-            // setbacks. `strokeForDraw` butts the trimmed cut so round/projecting
-            // caps can't poke into the head base (single cap per stroke -> also
-            // butts a one-armed path's free end, an accepted simplification). An
-            // empty result is heads-only: the draw calls no-op, arrowheads still
-            // draw off v.d.
-            var strokeCmds = v.d
-            var strokeForDraw = v.stroke
-            if let s = v.stroke {
-                let startSb = arrowSetback(s.startArrow.name, strokeWidth: s.width, scalePct: s.startArrowScale)
-                let endSb = arrowSetback(s.endArrow.name, strokeWidth: s.width, scalePct: s.endArrowScale)
-                if startSb > 0 || endSb > 0 {
-                    strokeCmds = ArrowTrim.trimPath(v.d, startSetback: startSb, endSetback: endSb)
-                    strokeForDraw = s.withLinecap(.butt)
-                }
-            }
-            if !v.widthPoints.isEmpty, let s = strokeForDraw {
-                // Fill first if present
-                if v.fill != nil {
-                    setFill(ctx, v.fill)
-                    buildPath(ctx, v.d)
-                    ctx.fillPath(using: cgFillRule(v.fillRule))
-                }
-                // Variable-width stroke
-                renderVariableWidthPath(ctx, cmds: strokeCmds,
-                                       widthPoints: v.widthPoints,
-                                       strokeColor: cgColor(s), linecap: s.linecap)
-            } else if let s = strokeForDraw,
-                      s.dashAlignAnchors,
-                      !s.dashPattern.isEmpty,
-                      v.fillGradient == nil,
-                      v.strokeGradient == nil {
-                // Anchor-aligned dashing: fill (if any) with the original
-                // path, then expand into solid sub-paths via DashRenderer
-                // and stroke each. setStroke already cleared the platform's
-                // dash array. Falls back to fillStrokeOrOutline when
-                // gradients are involved (gradient stroke goes through
-                // replacePathWithStrokedPath which doesn't support our
-                // sub-path expansion yet).
-                if v.fill != nil {
-                    setFill(ctx, v.fill)
-                    buildPath(ctx, v.d)
-                    ctx.fillPath(using: cgFillRule(v.fillRule))
-                }
-                let align = setStroke(ctx, s)
-                let expanded = DashRenderer.expandDashedStroke(
-                    path: strokeCmds, dashArray: s.dashPattern, alignAnchors: true)
-                for sub in expanded {
-                    buildPath(ctx, sub)
-                    strokeAligned(ctx, align)
-                }
-            } else {
-                // Normal fill+stroke (gradient-aware via fillStrokeOrOutline).
-                buildPath(ctx, strokeCmds)
-                let b = elem.bounds
-                let pbbox = CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
-                fillStrokeOrOutline(
-                    ctx, v.fill, strokeForDraw,
-                    fillGradient: v.fillGradient, strokeGradient: v.strokeGradient,
-                    bbox: pbbox, outline: false, fillRule: v.fillRule
-                )
-            }
-            // Arrowheads — anchored at the ORIGINAL v.d endpoints, never the
-            // trimmed strokeCmds. The ANGLE is the trim-chord over each head's
-            // footprint (see Arrowheads orientation contract).
-            if let s = v.stroke {
-                let center = s.arrowAlign == .centerAtEnd
-                let startSb = arrowSetback(s.startArrow.name, strokeWidth: s.width, scalePct: s.startArrowScale)
-                let endSb = arrowSetback(s.endArrow.name, strokeWidth: s.width, scalePct: s.endArrowScale)
-                drawArrowheads(ctx, cmds: v.d,
-                              startName: s.startArrow.name, endName: s.endArrow.name,
-                              startScale: s.startArrowScale, endScale: s.endArrowScale,
-                              strokeWidth: s.width, strokeColor: cgColor(s),
-                              centerAtEnd: center,
-                              startSetback: startSb, endSetback: endSb)
+            drawShape(ctx, shape, fill: elem.fill, stroke: elem.stroke,
+                      fillGradient: elem.fillGradient, strokeGradient: elem.strokeGradient) { ctx in
+                if case .path(let v) = elem, v.strokeBrush != nil { return drawBrushedPath(ctx, v) }
+                return false
             }
         }
 
@@ -2199,53 +1977,13 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             liveFill = nil
             liveStroke = nil
         }
-        var strokeAlign = StrokeAlign.center
+        // The rings are the algorithm layer's, which declares them even-odd
+        // (BOOLEAN.md, clause 4).
+        let shape = ShapeOutline(ps.filter { $0.count >= 2 }.flatMap { polyPath($0, closed: true) }, rule: FillRule(boolResultFillRule))
         if outline {
-            applyOutlineStyle(ctx)
+            drawOutline(ctx, shape.exact)
         } else {
-            setFill(ctx, liveFill)
-            strokeAlign = setStroke(ctx, liveStroke)
-        }
-        if ps.contains(where: { $0.count >= 2 }) {
-            ctx.beginPath()
-            for ring in ps where ring.count >= 2 {
-                ctx.move(to: CGPoint(x: ring[0].0, y: ring[0].1))
-                for i in 1..<ring.count {
-                    ctx.addLine(to: CGPoint(x: ring[i].0, y: ring[i].1))
-                }
-                ctx.closePath()
-            }
-            if !outline && liveFill != nil {
-                setElementAlpha(ctx, CGFloat(baseAlpha))
-                // ⛔ ROW EH. NOT a bare `ctx.fillPath()`, which means winding:
-                // these rings are the algorithm layer's own output and it
-                // declares them EVEN-ODD (BOOLEAN.md clause 4,
-                // `boolResultFillRule`). The bare call stood here until 09/02
-                // and refilled every hole a subtractFront cut. A live compound
-                // carries no `fillRule` slot -- which is why the 07/26
-                // fill-rule wave, whose remedy was to stamp the constant onto
-                // the Path ELEMENT the destructive boolean emits, could not
-                // reach this arm; `PathFillRuleRenderTests` pins that arm and
-                // `LiveFillRuleRenderTests` pins this one. Derived from the
-                // constant so the two cannot drift.
-                ctx.fillPath(using: cgFillRule(FillRule(boolResultFillRule)))
-            }
-            if outline || liveStroke != nil {
-                setElementAlpha(ctx, CGFloat(baseAlpha))
-                // strokeAligned consumes the current path (clip/stroke);
-                // the path must be re-traced if both fill and stroke run.
-                if !outline && liveFill != nil {
-                    ctx.beginPath()
-                    for ring in ps where ring.count >= 2 {
-                        ctx.move(to: CGPoint(x: ring[0].0, y: ring[0].1))
-                        for i in 1..<ring.count {
-                            ctx.addLine(to: CGPoint(x: ring[i].0, y: ring[i].1))
-                        }
-                        ctx.closePath()
-                    }
-                }
-                if outline { ctx.strokePath() } else { strokeAligned(ctx, strokeAlign) }
-            }
+            drawShape(ctx, shape, fill: liveFill, stroke: liveStroke)
         }
     }
     ctx.restoreGState()

@@ -28,8 +28,6 @@
 //! the same [`CAP_ARC_STEPS`]-segment polyline out of the same arithmetic, so
 //! the two rasterisers cannot disagree about a cap even in principle.
 
-#[cfg(feature = "web")]
-use web_sys::CanvasRenderingContext2d;
 use crate::geometry::element::{
     PathCommand, StrokeWidthPoint, LineCap, flatten_path_commands,
 };
@@ -362,53 +360,6 @@ fn append_arc(poly: &mut Vec<(f64, f64)>, cap: &StrokeCap, steps: usize) {
         let a = if decreasing { a0 - sweep * f } else { a0 + sweep * f };
         poly.push((cx + r * a.cos(), cy + r * a.sin()));
     }
-}
-
-/// Render a variable-width stroke for a path element.
-#[cfg(feature = "web")]
-pub fn render_variable_width_path(
-    ctx: &CanvasRenderingContext2d,
-    cmds: &[PathCommand],
-    width_points: &[StrokeWidthPoint],
-    stroke_color: &str,
-    linecap: LineCap,
-) {
-    let outline = variable_width_outline_path(cmds, width_points, linecap);
-    fill_outline(ctx, &outline, stroke_color);
-}
-
-/// Render a variable-width stroke for a line element.
-#[cfg(feature = "web")]
-pub fn render_variable_width_line(
-    ctx: &CanvasRenderingContext2d,
-    x1: f64, y1: f64, x2: f64, y2: f64,
-    width_points: &[StrokeWidthPoint],
-    stroke_color: &str,
-    linecap: LineCap,
-) {
-    let outline =
-        variable_width_outline_line(x1, y1, x2, y2, width_points, linecap);
-    fill_outline(ctx, &outline, stroke_color);
-}
-
-#[cfg(feature = "web")]
-fn fill_outline(
-    ctx: &CanvasRenderingContext2d,
-    outline: &StrokeOutline,
-    stroke_color: &str,
-) {
-    let poly = flatten_outline(outline, CAP_ARC_STEPS);
-    if poly.is_empty() {
-        return;
-    }
-    ctx.begin_path();
-    ctx.move_to(poly[0].0, poly[0].1);
-    for &(x, y) in &poly[1..] {
-        ctx.line_to(x, y);
-    }
-    ctx.close_path();
-    ctx.set_fill_style_str(stroke_color);
-    ctx.fill();
 }
 
 #[cfg(test)]

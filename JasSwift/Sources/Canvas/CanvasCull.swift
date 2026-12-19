@@ -41,4 +41,9 @@ enum CanvasCull {
         let box = mappedAABB(b, localToDoc).insetBy(dx: -margin, dy: -margin)
         return box.intersects(dirtyDoc)
     }
+
+    /// The same for an element of the drawing, whose margin is its stroke's.
+    static func mayDraw(bounds b: BBox, strokeWidth: Double, localToDoc: CGAffineTransform, dirtyDoc: CGRect) -> Bool {
+        mayDraw(bounds: b, localToDoc: localToDoc, dirtyDoc: dirtyDoc, margin: margin(strokeWidth: strokeWidth, localToDoc: localToDoc))
+    }
 }

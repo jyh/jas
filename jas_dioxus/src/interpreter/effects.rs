@@ -3752,7 +3752,7 @@ fn brush_update_in_library(
 #[cfg(feature = "web")]
 fn sync_canvas_brushes(store: &StateStore) {
     let libs = store.get_data_path("brush_libraries");
-    let _guard = crate::canvas::render::register_brush_libraries(libs);
+    let _guard = crate::algorithms::brush_json::register_brush_libraries(libs);
     // The guard restores the prior registry on Drop. For mutation
     // syncing we want the new value to stick, so we deliberately
     // forget the guard.

@@ -84,3 +84,11 @@ private let dirty = CGRect(x: 0, y: 0, width: 800, height: 600)
     #expect(abs(CanvasCull.margin(strokeWidth: 10, localToDoc: CGAffineTransform(rotationAngle: 1)) - 104) < 1e-9)
     #expect(CanvasCull.margin(strokeWidth: 0, localToDoc: CGAffineTransform(scaleX: 10, y: 10)) == 64)
 }
+
+/// A spike 40 units long, scaled by 10: its box ends at 250 and it paints to 600.
+@Test func aScaledSpikeIsDrawnWhereItReaches() {
+    let spike = Element.polyline(Polyline(points: [(0, 0), (20, 2.5), (0, 5)], stroke: Stroke(color: .black, width: 10)))
+    let far = CGRect(x: 450, y: 0, width: 10, height: 50), tenfold = CGAffineTransform(scaleX: 10, y: 10)
+    #expect(CanvasCull.mayDraw(bounds: spike.bounds, strokeWidth: 10, localToDoc: tenfold, dirtyDoc: far))
+    #expect(!CanvasCull.mayDraw(bounds: spike.bounds, strokeWidth: 10, localToDoc: tenfold, dirtyDoc: far.offsetBy(dx: 400, dy: 0)))
+}

@@ -3037,8 +3037,7 @@ mod tests {
     /// both clip a FILL. So the one thing clip is used for was the one thing no
     /// arm covered.
     ///
-    /// Driven through the real entry points — `rect_painter_inputs` then
-    /// `emit_shape_paint` — so the lowering under test is production's, not a
+    /// Driven through the real entry point, `emit_shape`, so the lowering under test is production's, not a
     /// copy of it written into a test.
     ///
     /// A 44x44 rect at (10,10) stroked 8 wide, sampled along y=32 (mid-height,
@@ -3047,7 +3046,7 @@ mod tests {
     #[test]
     fn an_inside_aligned_rect_stroke_is_clipped_to_the_rect_on_this_backend() {
         use crate::geometry::element::{Color as GColor, CommonProps, RectElem, Stroke};
-        use crate::painter::element_render::{emit_shape_paint, rect_painter_inputs};
+        use crate::painter::element_render::emit_shape;
 
         let mut stroke = Stroke::new(GColor::rgb(1.0, 0.0, 0.0), 8.0);
         stroke.align = StrokeAlign::Inside;
@@ -3057,10 +3056,9 @@ mod tests {
             fill_gradient: None, stroke_gradient: None,
             common: CommonProps::default(),
         };
-        let sp = rect_painter_inputs(&e, (10.0, 10.0, 44.0, 44.0))
-            .expect("a plain stroked rect is convertible, not legacy");
+        let e = crate::geometry::element::Element::Rect(e);
 
-        let buf = draw(64, 64, |p| emit_shape_paint(p, &sp, 1.0));
+        let buf = draw(64, 64, |p| emit_shape(p, &e, 1.0));
 
         assert_eq!(px(&buf, 64, 16, 32), [0, 0, 255, 255],
                    "x=16 is inside the rect and in the inward band");

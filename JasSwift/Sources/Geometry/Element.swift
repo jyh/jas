@@ -984,6 +984,39 @@ func maskRevealBox(_ stored: BBox, own: Transform?, maskXf: Transform?) -> BBox 
     return aabbThrough(stored, t)
 }
 
+extension Stroke {
+    /// The side of its path the stroke is on. Inside and outside are for a closed
+    /// path; an open one has neither (STROKE.md, How a stroke is drawn).
+    func on(closed: Bool) -> StrokeAlign { closed ? align : .center }
+}
+
+/// Whether every part of `path` ends where it began.
+func isClosedPath(_ path: [PathCommand]) -> Bool {
+    var start = (0.0, 0.0), at = (0.0, 0.0)
+    for c in path {
+        switch c {
+        case .moveTo(let x, let y):
+            if at != start { return false }
+            (start, at) = ((x, y), (x, y))
+        case .lineTo(let x, let y), .curveTo(_, _, _, _, let x, let y), .quadTo(_, _, let x, let y),
+             .smoothCurveTo(_, _, let x, let y), .smoothQuadTo(let x, let y), .arcTo(_, _, _, _, _, let x, let y):
+            at = (x, y)
+        case .closePath:
+            at = start
+        }
+    }
+    return at == start
+}
+
+/// Whether a stroke of `elem` can be on the inside of it.
+func isClosedShape(_ elem: Element) -> Bool {
+    switch elem {
+    case .line, .polyline: return false
+    case .path(let v): return isClosedPath(v.d)
+    default: return true
+    }
+}
+
 /// Expand bounding box (x, y, w, h) by the ink the stroke actually puts
 /// OUTSIDE the path, which depends on `stroke.align`.
 ///
@@ -996,13 +1029,12 @@ func maskRevealBox(_ stored: BBox, own: Transform?, maskXf: Transform?) -> BBox 
 /// the cross-language equivalence law was blind to it by construction: a shared
 /// defect agrees with itself.
 ///
-/// NO CLOSEDNESS BRANCH — see the twin's note. `actions.yaml`'s "Inside and
-/// outside behave as center on open paths" is implemented by no renderer, and
-/// bounds follow the ink rather than the stale sentence.
-private func inflateBounds(_ bbox: BBox, _ stroke: Stroke?) -> BBox {
+/// An open path has no inside, so its stroke is on the middle whatever `align`
+/// says (`Stroke.on`).
+private func inflateBounds(_ bbox: BBox, _ stroke: Stroke?, closed: Bool = true) -> BBox {
     guard let stroke = stroke else { return bbox }
     let outward: Double
-    switch stroke.align {
+    switch stroke.on(closed: closed) {
     case .center: outward = stroke.width / 2.0
     case .inside: outward = 0
     case .outside: outward = stroke.width
@@ -3023,7 +3055,7 @@ public struct Line: Equatable {
 
     public var bounds: BBox {
         let minX = min(x1, x2), minY = min(y1, y2)
-        return inflateBounds((minX, minY, abs(x2 - x1), abs(y2 - y1)), stroke)
+        return inflateBounds((minX, minY, abs(x2 - x1), abs(y2 - y1)), stroke, closed: false)
     }
 }
 
@@ -3167,7 +3199,7 @@ public struct Polyline: Equatable {
         guard !points.isEmpty else { return (0, 0, 0, 0) }
         let xs = points.map(\.0), ys = points.map(\.1)
         let minX = xs.min()!, minY = ys.min()!
-        return inflateBounds((minX, minY, xs.max()! - minX, ys.max()! - minY), stroke)
+        return inflateBounds((minX, minY, xs.max()! - minX, ys.max()! - minY), stroke, closed: false)
     }
 
     public static func == (lhs: Polyline, rhs: Polyline) -> Bool {
@@ -3523,7 +3555,7 @@ public struct Path: Equatable {
     }
 
     public var bounds: BBox {
-        return inflateBounds(pathBounds(d), stroke)
+        return inflateBounds(pathBounds(d), stroke, closed: isClosedPath(d))
     }
 }
 

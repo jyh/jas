@@ -207,7 +207,7 @@ func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode
     let hasFill = elem.fill != nil || elem.fillGradient != nil
     if hasFill && insideFill(elem, outline, px, py) { return true }
     if let s = elem.stroke {
-        let reach = s.align == .center ? s.width / 2.0 : s.width
+        let reach = s.on(closed: isClosedShape(elem)) == .center ? s.width / 2.0 : s.width
         return distToOutline(px, py, outline) <= reach + HIT_TOLERANCE
     }
     return false

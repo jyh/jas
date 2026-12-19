@@ -113,7 +113,7 @@ pub const JAS_PAINT_NULL_ENGINE: i32 = 8;
 /// * `SCENE_INCOMPLETE` — the BACKEND lacks something (the declared non-Normal
 ///   blend gap). Fixed in `Direct2DPainter`.
 /// * `DOCUMENT_INCOMPLETE` — the ELEMENT still routes to the legacy renderer
-///   (`element_needs_legacy`): text, a freeform gradient, an un-ported piece of
+///   (`element_needs_legacy`): a text it cannot set, an un-ported piece of
 ///   the node-2 delta. Fixed in `element_render`, and it shrinks every time a
 ///   slice of the delta lands.
 ///
@@ -1858,24 +1858,8 @@ mod tests {
     }
 
     /// An element the native walk cannot draw.
-    ///
-    /// ⛔ A FREEFORM GRADIENT, DELIBERATELY, AND NOT TEXT. Text is the obvious
-    /// choice and it is the WRONG one: text is legacy only until `measure_text`
-    /// arrives as a caller-owned service, at which point this arm would start
-    /// passing for the wrong reason -- or worse, quietly stop testing anything
-    /// while still going green. A freeform gradient is legacy BY CONTRACT (A5:
-    /// a build-time lowering concern the seam never carries; no backend answer
-    /// unlocks it), so the arm stays meaningful however much of the delta lands.
     fn an_unpaintable_element() -> Element {
-        let mut r = match a_paintable_rect() {
-            Element::Rect(r) => r,
-            _ => unreachable!(),
-        };
-        r.fill_gradient = Some(Box::new(Gradient {
-            gtype: GradientType::Freeform,
-            ..Gradient::default()
-        }));
-        Element::Rect(r)
+        crate::painter::element_render::unpaintable_text()
     }
 
     /// A document of PH1-expressible layers paints, and the surface CHANGES.
@@ -1915,6 +1899,35 @@ mod tests {
             let px = read_wh(&dev, &ctx, &t, 100, 100);
             wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| rgb_at_w(&px, x, y, 100).into()));
         }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// `paint/strokes.json`, read from the surface: a stroke looks as the Stroke
+    /// panel says, on every kind of shape (STROKE.md, How a stroke is drawn).
+    #[test]
+    fn a_stroke_looks_as_the_panel_says() {
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../test_fixtures/", "paint/strokes.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 41, "the corpus shrank");
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(corpus["brushes"].clone());
+        let wrong: Vec<String> = cases.iter().filter_map(|c| {
+            let pixels = |body: &str| {
+                let doc = crate::geometry::svg::svg_to_document(&format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>"));
+                let (dev, ctx) = warp();
+                let t = tex_wh(&dev, false, 300, 300);
+                let surface: IDXGISurface = t.cast().expect("surface");
+                let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, 300.0, 300.0) };
+                assert_eq!(rc, JAS_PAINT_OK, "{}", c["name"]);
+                read_wh(&dev, &ctx, &t, 300, 300)
+            };
+            let (a, b) = (pixels(c["drawn"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
+            let inked = b.chunks(4).filter(|p| p[3] > 0).count();
+            let near = if c["curved"] == true { 140 } else { 2 };
+            let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > near)).count();
+            (inked < 50 || off > 0).then(|| format!("{}: {off} pixels differ of {inked} inked", c["name"]))
+        }).collect();
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 

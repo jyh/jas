@@ -3,19 +3,12 @@
 //! Draws the document onto an HTML <canvas> via web_sys::CanvasRenderingContext2d.
 
 use std::cell::RefCell;
-// In scope so RenderResolver's `resolve` (paint inheritance lookup) is callable.
+#[cfg(test)]
 use crate::geometry::live::ElementResolver;
-
 use wasm_bindgen::JsCast;
 use web_sys::CanvasRenderingContext2d;
 
-use crate::algorithms::calligraphic_outline::{calligraphic_outline, CalligraphicBrush};
-use crate::algorithms::art_along_path::art_along_path;
-use crate::algorithms::pattern_along_path::pattern_along_path;
-use crate::algorithms::bristle_stroke::bristle_stroke;
-use crate::algorithms::brush_json::{
-    art_from_json, bristle_from_json, effective_brush, pattern_from_json,
-};
+use crate::algorithms::brush_json::register_brush_libraries;
 use crate::document::artboard::{Artboard, ArtboardFill};
 use crate::document::document::Document;
 use crate::geometry::element::Visibility;
@@ -29,39 +22,6 @@ use crate::tools::tool::HANDLE_DRAW_SIZE;
 use super::ctx_guard::CtxSaveGuard;
 use crate::surface::web::{CompositeOp, WebSurface};
 use crate::surface::PixelSurface;
-
-// ---------------------------------------------------------------------------
-// Brush library lookup (thread-local, set for the duration of render())
-// ---------------------------------------------------------------------------
-//
-// The Calligraphic outliner needs brush parameters keyed by the
-// jas:stroke-brush "<library>/<brush>" slug carried on each PathElem.
-// Threading brush_libraries through every canvas helper signature would
-// be invasive in this 2000-line file, so we mirror the thread_local
-// pattern used by `interpreter::doc_primitives` for Document.
-
-thread_local! {
-    static CURRENT_BRUSH_LIBS: RefCell<serde_json::Value> =
-        RefCell::new(serde_json::Value::Null);
-}
-
-/// Install `libs` as the current render's brush library registry.
-/// Returns a guard whose Drop restores the previous registry.
-pub struct BrushLibsGuard {
-    prior: serde_json::Value,
-}
-
-impl Drop for BrushLibsGuard {
-    fn drop(&mut self) {
-        let prior = std::mem::replace(&mut self.prior, serde_json::Value::Null);
-        CURRENT_BRUSH_LIBS.with(|c| *c.borrow_mut() = prior);
-    }
-}
-
-pub fn register_brush_libraries(libs: serde_json::Value) -> BrushLibsGuard {
-    let prior = CURRENT_BRUSH_LIBS.with(|c| c.replace(libs));
-    BrushLibsGuard { prior }
-}
 
 // Reference resolution (REFERENCE_GRAPH.md Phase 1b / Phase 4b): an
 // id->element index. As of Phase 4b the index is a PERSISTENT map computed
@@ -104,11 +64,8 @@ pub use crate::document::id_index::{
 /// safely). This is the Phase-4b paint entry: the caller passes the Model's
 /// persistent index (an O(1) rpds clone) — no per-paint rebuild.
 ///
-/// ⚖️ `precision` IS PART OF THE INSTALL, NOT A SEPARATE ARGUMENT THE LIVE ARMS
-/// CARRY. Both walks evaluate live geometry against the same ambient context
-/// (LIVE_ELEMENTS.md §2); the legacy arms below still take their own
-/// `precision` parameter down the draw stack and pass it explicitly, which is
-/// unchanged — this is what the NATIVE walk, which has no such parameter, reads.
+/// `precision` is part of the install: a live shape is evaluated at it where it
+/// is drawn.
 pub fn install_ref_index(index: IdIndex, precision: f64) -> RefIndexGuard {
     install_paint_context(index, precision)
 }
@@ -124,166 +81,6 @@ pub fn install_ref_index(index: IdIndex, precision: f64) -> RefIndexGuard {
 #[allow(dead_code)]
 pub fn register_ref_index(doc: &Document) -> RefIndexGuard {
     install_ref_index(rebuild_id_index(doc), crate::geometry::live::DEFAULT_PRECISION)
-}
-
-/// Look up a brush by its "<library>/<brush>" slug in the current
-/// thread-local registry. Returns None if the slug is missing or
-/// malformed, so the caller can fall back to the plain native stroke
-/// render (null-on-missing per BRUSHES.md §Selection model).
-fn lookup_brush(slug: &str) -> Option<serde_json::Value> {
-    let sep = slug.find('/')?;
-    let (lib_id, brush_slug) = slug.split_at(sep);
-    let brush_slug = &brush_slug[1..]; // skip the '/'
-    CURRENT_BRUSH_LIBS.with(|c| {
-        let libs = c.borrow();
-        let lib = libs.get(lib_id)?;
-        let brushes = lib.get("brushes")?.as_array()?;
-        brushes
-            .iter()
-            .find(|b| b.get("slug").and_then(|v| v.as_str()) == Some(brush_slug))
-            .cloned()
-    })
-}
-
-/// If the brush JSON describes a Calligraphic brush, extract its
-/// angle / roundness / size into the native struct. Other brush types
-/// return None in Phase 1 — the renderer falls back to plain stroke
-/// (matches BRUSHES.md Phase 1 "Calligraphic only" scope).
-fn calligraphic_from_json(brush: &serde_json::Value) -> Option<CalligraphicBrush> {
-    if brush.get("type").and_then(|v| v.as_str()) != Some("calligraphic") {
-        return None;
-    }
-    Some(CalligraphicBrush {
-        angle: brush.get("angle").and_then(|v| v.as_f64()).unwrap_or(0.0),
-        roundness: brush.get("roundness").and_then(|v| v.as_f64()).unwrap_or(100.0),
-        size: brush.get("size").and_then(|v| v.as_f64()).unwrap_or(5.0),
-    })
-}
-
-/// Draw `elem` as a brushed stroke: compute the Calligraphic outline
-/// polygon and fill it with the element's stroke colour. Returns true
-/// if the brushed render succeeded; false when the brush is missing or
-/// not Calligraphic (the caller then falls back to the plain stroke
-/// render).
-fn draw_brushed_path(
-    ctx: &CanvasRenderingContext2d,
-    elem: &PathElem,
-    outline: bool,
-) -> bool {
-    if outline {
-        // Outline (wireframe) mode ignores brushes; caller handles.
-        return false;
-    }
-    let slug = match elem.stroke_brush.as_deref() {
-        Some(s) => s,
-        None => return false,
-    };
-    let master = match lookup_brush(slug) {
-        Some(b) => b,
-        None => return false, // null-on-missing fallback
-    };
-    // Row 410: the element's per-instance overrides are laid over the master
-    // at render time (state.yaml stroke_brush_overrides), by the shared law.
-    let brush = effective_brush(&master, elem.stroke_brush_overrides.as_deref());
-    let color = match elem.stroke.as_ref() {
-        Some(s) => css_color(&s.color),
-        None => "#000000".to_string(),
-    };
-    let stroke_weight = elem.stroke.as_ref().map(|s| s.width).unwrap_or(1.0);
-
-    // Calligraphic: one variable-width outline polygon.
-    if let Some(cal) = calligraphic_from_json(&brush) {
-        let pts = calligraphic_outline(&elem.d, &cal);
-        if pts.len() < 3 {
-            return true; // degenerate — handled (emit nothing)
-        }
-        ctx.set_fill_style_str(&color);
-        ctx.begin_path();
-        ctx.move_to(pts[0].0, pts[0].1);
-        for p in &pts[1..] {
-            ctx.line_to(p.0, p.1);
-        }
-        ctx.close_path();
-        ctx.fill();
-        return true;
-    }
-
-    // Art: one artwork warped along the path; fill each warped polygon.
-    if let Some(art) = art_from_json(&brush, stroke_weight) {
-        let polys = art_along_path(&elem.d, &art);
-        if polys.is_empty() {
-            return true;
-        }
-        ctx.set_fill_style_str(&color);
-        for poly in &polys {
-            if poly.len() < 3 {
-                continue;
-            }
-            ctx.begin_path();
-            ctx.move_to(poly[0].0, poly[0].1);
-            for p in &poly[1..] {
-                ctx.line_to(p.0, p.1);
-            }
-            ctx.close_path();
-            ctx.fill();
-        }
-        return true;
-    }
-
-    // Pattern: side tile repeated along the path; fill each warped tile.
-    if let Some(pat) = pattern_from_json(&brush, stroke_weight) {
-        let polys = pattern_along_path(&elem.d, &pat);
-        if polys.is_empty() {
-            return true;
-        }
-        ctx.set_fill_style_str(&color);
-        for poly in &polys {
-            if poly.len() < 3 {
-                continue;
-            }
-            ctx.begin_path();
-            ctx.move_to(poly[0].0, poly[0].1);
-            for p in &poly[1..] {
-                ctx.line_to(p.0, p.1);
-            }
-            ctx.close_path();
-            ctx.fill();
-        }
-        return true;
-    }
-
-    // Bristle: N semi-transparent offset bristle lines stroked in the
-    // stroke colour (per-bristle alpha, they overlap and build up).
-    if let Some(br) = bristle_from_json(&brush, stroke_weight) {
-        let lines = bristle_stroke(&elem.d, &br);
-        if lines.is_empty() {
-            return true;
-        }
-        let (r, g, b) = elem
-            .stroke
-            .as_ref()
-            .map(|s| {
-                let (rf, gf, bf, _) = s.color.to_rgba();
-                ((rf * 255.0).round() as u8, (gf * 255.0).round() as u8, (bf * 255.0).round() as u8)
-            })
-            .unwrap_or((0, 0, 0));
-        ctx.set_stroke_style_str(&format!("rgba({r},{g},{b},{})", br.alpha()));
-        ctx.set_line_width(br.line_width());
-        for line in &lines {
-            if line.len() < 2 {
-                continue;
-            }
-            ctx.begin_path();
-            ctx.move_to(line[0].0, line[0].1);
-            for p in &line[1..] {
-                ctx.line_to(p.0, p.1);
-            }
-            ctx.stroke();
-        }
-        return true;
-    }
-
-    false // other brush types → plain stroke fallback
 }
 
 // ---------------------------------------------------------------------------
@@ -316,191 +113,10 @@ fn css_color(c: &Color) -> String {
 // the web painter no longer reaches into `canvas/` for it.
 pub(crate) use crate::surface::web::blend_mode_css;
 
-/// Build a CanvasGradient from a `Gradient` and the element's bounding box.
-/// Returns None if the gradient is freeform (rendering deferred to a later
-/// phase) or has fewer than 2 stops.
-fn make_canvas_gradient(
-    ctx: &CanvasRenderingContext2d,
-    g: &Gradient,
-    bx: f64, by: f64, bw: f64, bh: f64,
-) -> Option<web_sys::CanvasGradient> {
-    if g.stops.len() < 2 { return None; }
-    let cg = match g.gtype {
-        GradientType::Linear => {
-            // Angle convention: 0° = left-to-right; positive rotates CCW.
-            // Endpoints lie on the bbox boundary aligned with the angle.
-            let cx = bx + bw / 2.0;
-            let cy = by + bh / 2.0;
-            let rad = g.angle.to_radians();
-            let half_diag = (bw * bw + bh * bh).sqrt() / 2.0;
-            let dx = rad.cos() * half_diag;
-            let dy = -rad.sin() * half_diag; // canvas y is down
-            ctx.create_linear_gradient(cx - dx, cy - dy, cx + dx, cy + dy)
-        }
-        GradientType::Radial => {
-            let cx = bx + bw / 2.0;
-            let cy = by + bh / 2.0;
-            let r = (bw.max(bh) / 2.0) * (g.aspect_ratio / 100.0).max(0.01);
-            ctx.create_radial_gradient(cx, cy, 0.0, cx, cy, r).ok()?
-        }
-        GradientType::Freeform => return None,
-    };
-    for stop in &g.stops {
-        let mut c = stop.color.with_alpha(stop.opacity / 100.0);
-        // The opacity field is applied via alpha so a per-stop opacity of
-        // 50 becomes a stop with an rgba color at 50% alpha.
-        if stop.opacity == 100.0 {
-            c = stop.color;
-        }
-        let _ = cg.add_color_stop((stop.location / 100.0) as f32, &css_color(&c));
-    }
-    Some(cg)
-}
-
-fn poly_bbox(pts: &[(f64, f64)]) -> (f64, f64, f64, f64) {
-    if pts.is_empty() { return (0.0, 0.0, 0.0, 0.0); }
-    let (mut x_min, mut y_min) = pts[0];
-    let (mut x_max, mut y_max) = pts[0];
-    for &(x, y) in &pts[1..] {
-        if x < x_min { x_min = x; } if x > x_max { x_max = x; }
-        if y < y_min { y_min = y; } if y > y_max { y_max = y; }
-    }
-    (x_min, y_min, x_max - x_min, y_max - y_min)
-}
-
-fn apply_fill(
-    ctx: &CanvasRenderingContext2d, fill: Option<&Fill>,
-    fill_gradient: Option<&Gradient>, bbox: (f64, f64, f64, f64),
-) -> f64 {
-    if let Some(g) = fill_gradient {
-        let (bx, by, bw, bh) = bbox;
-        if let Some(cg) = make_canvas_gradient(ctx, g, bx, by, bw, bh) {
-            ctx.set_fill_style_canvas_gradient(&cg);
-            return fill.map(|f| f.opacity).unwrap_or(1.0);
-        }
-    }
-    match fill {
-        Some(f) => {
-            ctx.set_fill_style_str(&css_color(&f.color));
-            f.opacity
-        }
-        None => {
-            ctx.set_fill_style_str("transparent");
-            1.0
-        }
-    }
-}
-
-/// Return value from apply_stroke: (opacity, alignment).
-fn apply_stroke(
-    ctx: &CanvasRenderingContext2d,
-    stroke: Option<&Stroke>,
-) -> (f64, StrokeAlign) {
-    apply_stroke_with_gradient(ctx, stroke, None, (0.0, 0.0, 0.0, 0.0))
-}
-
-/// Phase 8: gradient-aware stroke. When `stroke_gradient` is set and
-/// renderable, sets the context stroke style to a CanvasGradient
-/// (within-stroke sub-mode only; along / across remain
-/// `pending_renderer` per GRADIENT.md §Stroke sub-modes).
-fn apply_stroke_with_gradient(
-    ctx: &CanvasRenderingContext2d,
-    stroke: Option<&Stroke>,
-    stroke_gradient: Option<&Gradient>,
-    bbox: (f64, f64, f64, f64),
-) -> (f64, StrokeAlign) {
-    match stroke {
-        Some(s) => {
-            if let Some(g) = stroke_gradient {
-                let (bx, by, bw, bh) = bbox;
-                if let Some(cg) = make_canvas_gradient(ctx, g, bx, by, bw, bh) {
-                    ctx.set_stroke_style_canvas_gradient(&cg);
-                } else {
-                    ctx.set_stroke_style_str(&css_color(&s.color));
-                }
-            } else {
-                ctx.set_stroke_style_str(&css_color(&s.color));
-            }
-            // Inside/outside use 2x width; the clip removes the unwanted half.
-            let effective_width = match s.align {
-                StrokeAlign::Center => s.width,
-                StrokeAlign::Inside | StrokeAlign::Outside => s.width * 2.0,
-            };
-            ctx.set_line_width(effective_width);
-            ctx.set_line_cap(match s.linecap {
-                LineCap::Butt => "butt",
-                LineCap::Round => "round",
-                LineCap::Square => "square",
-            });
-            ctx.set_line_join(match s.linejoin {
-                LineJoin::Miter => "miter",
-                LineJoin::Round => "round",
-                LineJoin::Bevel => "bevel",
-            });
-            ctx.set_miter_limit(s.miter_limit);
-            let da = s.dash_array();
-            // When dash_align_anchors is on, the renderer expands the
-            // dashed stroke into solid sub-paths via DashRenderer and
-            // draws each as a solid stroke — so the platform's dash
-            // attribute must be empty here. See DASH_ALIGN.md
-            // §Algorithm. Per-shape callers branch on
-            // s.dash_align_anchors to choose the dasher path.
-            if !da.is_empty() && !s.dash_align_anchors {
-                let js_array = js_sys::Array::new();
-                for &v in da {
-                    js_array.push(&wasm_bindgen::JsValue::from_f64(v));
-                }
-                ctx.set_line_dash(&js_array).ok();
-            } else {
-                ctx.set_line_dash(&js_sys::Array::new()).ok();
-            }
-            (s.opacity, s.align)
-        }
-        None => {
-            ctx.set_stroke_style_str("transparent");
-            ctx.set_line_width(0.0);
-            (1.0, StrokeAlign::Center)
-        }
-    }
-}
-
-/// Stroke the current path with alignment clipping.
-/// The current path must already be traced on the context.
-/// For Inside, clips to the path fill area, strokes at 2x width (set by apply_stroke).
-/// For Outside, clips to the inverse of the path (evenodd with large rect), strokes at 2x width.
-/// For Center, just strokes normally.
-fn stroke_aligned(ctx: &CanvasRenderingContext2d, align: StrokeAlign) {
-    match align {
-        StrokeAlign::Center => {
-            ctx.stroke();
-        }
-        StrokeAlign::Inside => {
-            // The current path is still on the context. Clip to it,
-            // then stroke — only the inner half of the 2x-width stroke is visible.
-            // The clip is scoped to this arm by the guard (see CtxSaveGuard).
-            let _ctx_guard = CtxSaveGuard::new(ctx);
-            ctx.clip();
-            ctx.stroke();
-        }
-        StrokeAlign::Outside => {
-            // The current path is still on the context. Add a huge rect
-            // to the existing path (rect() doesn't clear it), then clip
-            // with evenodd — this clips to everything OUTSIDE the shape.
-            // Guarded: the reflection call below can panic on an exotic
-            // context, and Drop still pops the clip on that path.
-            let _ctx_guard = CtxSaveGuard::new(ctx);
-            ctx.rect(-1e6, -1e6, 2e6, 2e6);
-            // Call clip("evenodd") via js_sys since web-sys may not expose the overload
-            let _ = js_sys::Reflect::apply(
-                &js_sys::Function::from(wasm_bindgen::JsValue::from(
-                    js_sys::Reflect::get(ctx, &wasm_bindgen::JsValue::from_str("clip")).unwrap()
-                )),
-                ctx,
-                &js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("evenodd")),
-            );
-            ctx.stroke();
-        }
-    }
+/// Set the colour of the letters drawn next. Returns the fill's own opacity.
+fn apply_fill(ctx: &CanvasRenderingContext2d, fill: Option<&Fill>) -> f64 {
+    ctx.set_fill_style_str(&fill.map_or("transparent".to_string(), |f| css_color(&f.color)));
+    fill.map_or(1.0, |f| f.opacity)
 }
 
 fn apply_transform(ctx: &CanvasRenderingContext2d, transform: Option<&Transform>) {
@@ -537,21 +153,6 @@ pub(crate) fn build_path(ctx: &CanvasRenderingContext2d, cmds: &[PathCommand]) {
 // Draw a single element
 // ---------------------------------------------------------------------------
 
-/// Configure `ctx` for an outline-mode draw of a shape: no fill, a
-/// thin black stroke. The spec says "stroke of size 0"; in practice
-/// a canvas stroke width of 0 renders nothing, so we use the minimum
-/// visible width (1 pixel). This is the mode used for every non-Text
-/// element when its effective visibility is [`Visibility::Outline`].
-fn apply_outline_style(ctx: &CanvasRenderingContext2d) {
-    ctx.set_stroke_style_str("rgb(0,0,0)");
-    ctx.set_fill_style_str("transparent");
-    ctx.set_line_width(1.0);
-    ctx.set_line_cap("butt");
-    ctx.set_line_join("miter");
-    ctx.set_line_dash(&wasm_bindgen::JsValue::from(js_sys::Array::new())).ok();
-    ctx.set_miter_limit(10.0);
-}
-
 /// The device-pixel size of the surface the walk paints into. Threaded from
 /// [`render`] down the recursion because the mask composite sizes its scratch
 /// surfaces from it — it used to be read off `ctx.canvas()`, a web handle
@@ -572,25 +173,6 @@ impl TargetSize {
     }
 }
 
-/// Fill the current path under a DECLARED fill rule -- the one lowering of
-/// `FillRule` onto the canvas API in this file.
-///
-/// ⛔ IT IS A FUNCTION BECAUSE THE BARE CALL IS THE BUG. `ctx.fill()` means
-/// non-zero, silently and by specification, so every site that fills without
-/// naming a rule has SILENTLY CHOSEN one. Two arms in this file did:
-/// `PathFillRuleRenderTests`'s Swift siblings found three more on that port,
-/// and row EH found this file's `Element::Live` arm. Routing both arms through
-/// one function makes the choice impossible to make by omission -- the
-/// parameter has to be supplied, and a reader can see what it was.
-fn fill_under_rule(ctx: &CanvasRenderingContext2d, rule: crate::geometry::element::FillRule) {
-    match rule {
-        crate::geometry::element::FillRule::NonZero => ctx.fill(),
-        crate::geometry::element::FillRule::EvenOdd => {
-            ctx.fill_with_canvas_winding_rule(web_sys::CanvasWindingRule::Evenodd)
-        }
-    }
-}
-
 /// Draw `elem` on a surface of `target`'s size. A scale in the drawing scales
 /// its strokes and corners, as the context does of itself (SCALE_TOOL.md, Apply
 /// behavior, clause 2).
@@ -599,7 +181,6 @@ fn draw_element(
     target: TargetSize,
     elem: &Element,
     ancestor_vis: Visibility,
-    precision: f64,
 ) {
     // Opacity mask: when an element carries an active mask,
     // redirect rendering through the mask composite path. The plan
@@ -615,18 +196,18 @@ fn draw_element(
             if draw_masked_element_through_the_seam(ctx, elem, ancestor_vis) {
                 return;
             }
-            draw_element_with_mask(ctx, target, elem, mask, plan, ancestor_vis, precision);
+            draw_element_with_mask(ctx, target, elem, mask, plan, ancestor_vis);
             return;
         }
     }
     let vis = std::cmp::min(ancestor_vis, elem.visibility());
     if vis != Visibility::Invisible
         && crate::geometry::element::is_drawn_apart(elem, vis)
-        && draw_apart(ctx, target, elem, ancestor_vis, precision)
+        && draw_apart(ctx, target, elem, ancestor_vis)
     {
         return;
     }
-    draw_element_body(ctx, target, elem, ancestor_vis, precision);
+    draw_element_body(ctx, target, elem, ancestor_vis);
 }
 
 /// Draw an element apart and put the picture down once, with the mode, the
@@ -641,7 +222,6 @@ fn draw_apart(
     target: TargetSize,
     elem: &Element,
     ancestor_vis: Visibility,
-    precision: f64,
 ) -> bool {
     let (scratch_idx, _lease) = ScratchLease::acquire();
     if target.w == 0 || target.h == 0 {
@@ -662,7 +242,7 @@ fn draw_apart(
     if let Some((a, b, c, d, e, f)) = view {
         off.ctx().set_transform(a, b, c, d, e, f).ok();
     }
-    draw_element_body(off.ctx(), target, &as_drawn_apart(elem), ancestor_vis, precision);
+    draw_element_body(off.ctx(), target, &as_drawn_apart(elem), ancestor_vis);
     off.composite_part_onto(ctx, part, CompositeOp::Blend(elem.mode()), ctx.global_alpha() * elem.opacity());
     true
 }
@@ -759,7 +339,6 @@ fn draw_masked_element_through_the_seam(
     ancestor_vis: Visibility,
 ) -> bool {
     use crate::painter::capability::Caps;
-    use crate::painter::Painter as _;
 
     if ancestor_vis != Visibility::Preview {
         return false;
@@ -897,7 +476,6 @@ fn draw_page_layers(
     ctx: &CanvasRenderingContext2d,
     target: TargetSize,
     doc: &Document,
-    precision: f64,
 ) {
     let sized = target.w > 0 && target.h > 0;
     let page = if doc.document_setup.page_isolated_blending && sized {
@@ -917,10 +495,10 @@ fn draw_page_layers(
     };
     let knocked_out = doc.document_setup.page_knockout_group
         && sized
-        && draw_knockout_layers(surface_ctx, target, doc, precision);
+        && draw_knockout_layers(surface_ctx, target, doc);
     if !knocked_out {
         for layer in &doc.layers {
-            draw_element(surface_ctx, target, layer, Visibility::Preview, precision);
+            draw_element(surface_ctx, target, layer, Visibility::Preview);
         }
     }
     if let Some(page) = page {
@@ -941,7 +519,7 @@ fn draw_page_layers(
 ///
 /// Returns `false`, having drawn nothing, when it cannot take the bracket —
 /// no transform to open the painter's surfaces in, or a top-level layer whose
-/// subtree the seam cannot lower (rich text, a freeform gradient): that
+/// subtree the seam cannot lower (rich text): that
 /// layer's shape would be missing, and a missing shape makes the layer vanish
 /// (`f = 0` leaves `S` untouched), which is worse than the ordinary
 /// compositing the caller then draws. ⚠️ So on the web such a page renders
@@ -951,7 +529,6 @@ fn draw_knockout_layers(
     ctx: &CanvasRenderingContext2d,
     target: TargetSize,
     doc: &Document,
-    precision: f64,
 ) -> bool {
     use crate::painter::capability::Caps;
     use crate::painter::element_render::{emit_element, subtree_needs_legacy, OpaqueShape};
@@ -973,7 +550,7 @@ fn draw_knockout_layers(
         painter.push_knockout_shape();
         emit_element(&mut OpaqueShape::new(&mut painter), layer, 1.0);
         painter.pop_knockout_shape();
-        painter.with_target(|t| draw_element(t, target, layer, Visibility::Preview, precision));
+        painter.with_target(|t| draw_element(t, target, layer, Visibility::Preview));
     }
     painter.pop_knockout_layer();
     true
@@ -1177,7 +754,6 @@ fn apply_clip_in_luminance(
     off: &WebSurface,
     target: TargetSize,
     mask: &Mask,
-    precision: f64,
 ) -> bool {
     let luma = match get_mask_luma_scratch(scratch_idx, target.w, target.h) {
         Some(s) => s,
@@ -1187,7 +763,7 @@ fn apply_clip_in_luminance(
     if let Some((a, b, c, d, e, f)) = read_ctx_transform(off.ctx()) {
         luma.ctx().set_transform(a, b, c, d, e, f).ok();
     }
-    draw_element(luma.ctx(), target, &mask.subtree, Visibility::Preview, precision);
+    draw_element(luma.ctx(), target, &mask.subtree, Visibility::Preview);
     if crate::surface::promote_to_luminance(&luma, 0, 0, target.w, target.h).is_none() {
         return false;
     }
@@ -1234,7 +810,6 @@ fn apply_mask_artwork(
     off: &WebSurface,
     target: TargetSize,
     mask: &Mask,
-    precision: f64,
     op: CompositeOp,
 ) -> bool {
     let art = match get_mask_luma_scratch(scratch_idx, target.w, target.h) {
@@ -1247,7 +822,7 @@ fn apply_mask_artwork(
     if let Some((a, b, c, d, e, f)) = read_ctx_transform(off.ctx()) {
         art.ctx().set_transform(a, b, c, d, e, f).ok();
     }
-    draw_element(art.ctx(), target, &mask.subtree, Visibility::Preview, precision);
+    draw_element(art.ctx(), target, &mask.subtree, Visibility::Preview);
     // Device-space composite under `op`. Any clip the caller set survives: a
     // clip is rasterised into device space when it is set. `off`'s transform
     // and state are as they were when this returns.
@@ -1268,7 +843,6 @@ fn draw_element_with_mask(
     mask: &Mask,
     plan: MaskPlan,
     ancestor_vis: Visibility,
-    precision: f64,
 ) {
     // The inherited ancestor-group alpha product, read BEFORE this function
     // touches `ctx`. Same idiom as the unmasked path (`draw_element_body`
@@ -1286,7 +860,7 @@ fn draw_element_with_mask(
         None => {
             // No scratch surface can be made (no DOM) — fall back to the
             // no-mask path rather than draw nothing.
-            draw_element_body(ctx, target, elem, ancestor_vis, precision);
+            draw_element_body(ctx, target, elem, ancestor_vis);
             return;
         }
     };
@@ -1312,7 +886,7 @@ fn draw_element_with_mask(
     {
         let _ctx_guard = CtxSaveGuard::new(off_ctx);
         off_ctx.set_global_alpha(parent_alpha);
-        draw_element_body(off_ctx, target, &as_drawn_apart(elem), ancestor_vis, precision);
+        draw_element_body(off_ctx, target, &as_drawn_apart(elem), ancestor_vis);
     }
 
     // Pass 2: apply the mask's effective transform (per
@@ -1370,7 +944,7 @@ fn draw_element_with_mask(
                 // *something*.
                 let fell_back = !apply_clip_in_luminance(
                     scratch_idx,
-                    &off, target, mask, precision,
+                    &off, target, mask,
                 );
                 if fell_back {
                     // ⚠️ CHANGED BY INSPECTION, NOT BY MEASUREMENT, and said so
@@ -1382,7 +956,7 @@ fn draw_element_with_mask(
                     // that fails soft into an INERT mask is the worse of the two
                     // wrongs it is choosing between.
                     apply_mask_artwork(
-                        scratch_idx, &off, target, mask, precision,
+                        scratch_idx, &off, target, mask,
                         CompositeOp::DestinationIn,
                     );
                 }
@@ -1393,7 +967,7 @@ fn draw_element_with_mask(
                 // surface, because the artwork's own blend modes would
                 // otherwise clobber the operation; see `apply_mask_artwork`.
                 apply_mask_artwork(
-                    scratch_idx, &off, target, mask, precision,
+                    scratch_idx, &off, target, mask,
                     CompositeOp::DestinationOut,
                 );
             }
@@ -1407,7 +981,7 @@ fn draw_element_with_mask(
                 // the element remains untouched.
                 if matches!(reveal_bbox, Some((_, _, bw, bh)) if bw > 0.0 && bh > 0.0) {
                     apply_mask_artwork(
-                        scratch_idx, &off, target, mask, precision,
+                        scratch_idx, &off, target, mask,
                         CompositeOp::DestinationIn,
                     );
                 }
@@ -1442,7 +1016,6 @@ fn draw_element_body(
     target: TargetSize,
     elem: &Element,
     ancestor_vis: Visibility,
-    precision: f64,
 ) {
     // Effective visibility is the minimum of the inherited (capping)
     // visibility and this element's own. Groups/Layers propagate the
@@ -1467,458 +1040,20 @@ fn draw_element_body(
     ctx.set_global_composite_operation(blend_mode_css(blend_mode_at(elem, effective))).ok();
 
     match elem {
-        Element::Line(e) => {
-            // PH1 Painter conversion (capability-routed). A plain
-            // center-aligned, solid, arrowless line's leaf paint routes through
-            // Canvas2dPainter — BYTE-IDENTICAL to the legacy body below (see
-            // `painter::element_render::line_painter_inputs` for the exact
-            // ctx-sequence equivalence argument). The shared per-element
-            // prologue/epilogue (save · transform · global_alpha(base_alpha) ·
-            // composite · restore) stays raw ctx; only the leaf paint is
-            // rewritten. Any line needing an arrowhead / variable width /
-            // inside-outside alignment / a stroke gradient / anchor-aligned
-            // dashing, or in outline mode, falls through to the unchanged
-            // legacy path.
-            let converted = if outline {
-                false
-            } else if let Some(lp) = crate::painter::element_render::line_painter_inputs(e) {
-                use crate::painter::Painter as _;
-                let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
-                painter.stroke_path(&lp.path, &lp.brush, &lp.stroke, base_alpha * lp.stroke_op);
-                true
-            } else {
-                false
-            };
-            if !converted {
-            let (mut stroke_op, mut stroke_align) = (1.0, StrokeAlign::Center);
+        // A shape is drawn by the painter every canvas shares, and so is its
+        // outline. The alpha is passed on, not read back from the context.
+        Element::Line(_) | Element::Rect(_) | Element::Ellipse(_) | Element::Polyline(_) | Element::Polygon(_) | Element::Path(_)
+        | Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_) | crate::geometry::live::LiveVariant::Recorded(_)
+            | crate::geometry::live::LiveVariant::Generated(_)) => {
+            let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
             if outline {
-                apply_outline_style(ctx);
+                crate::painter::element_render::emit_outline_body(&mut painter, elem, base_alpha);
             } else {
-                (stroke_op, stroke_align) = apply_stroke(ctx, e.stroke.as_ref());
+                crate::painter::element_render::emit_shape(&mut painter, elem, base_alpha);
             }
-            // Shorten line endpoints to accommodate arrowheads
-            let (mut lx1, mut ly1, mut lx2, mut ly2) = (e.x1, e.y1, e.x2, e.y2);
-            if !outline {
-                if let Some(s) = e.stroke.as_ref() {
-                    let dx = lx2 - lx1;
-                    let dy = ly2 - ly1;
-                    let len = (dx * dx + dy * dy).sqrt();
-                    if len > 0.0 {
-                        let ux = dx / len;
-                        let uy = dy / len;
-                        let start_sb = super::arrowheads::arrow_setback(
-                            s.start_arrow.as_str(), s.width, s.start_arrow_scale);
-                        let end_sb = super::arrowheads::arrow_setback(
-                            s.end_arrow.as_str(), s.width, s.end_arrow_scale);
-                        lx1 += ux * start_sb;
-                        ly1 += uy * start_sb;
-                        lx2 -= ux * end_sb;
-                        ly2 -= uy * end_sb;
-                    }
-                }
-            }
-            ctx.set_global_alpha(base_alpha * stroke_op);
-            if !outline && !e.width_points.is_empty() {
-                // Variable-width stroke via offset paths
-                if let Some(s) = e.stroke.as_ref() {
-                    let color = css_color(&s.color);
-                    crate::algorithms::offset_path::render_variable_width_line(
-                        ctx, lx1, ly1, lx2, ly2,
-                        &e.width_points, &color, s.linecap,
-                    );
-                }
-            } else {
-                ctx.begin_path();
-                ctx.move_to(lx1, ly1);
-                ctx.line_to(lx2, ly2);
-                stroke_aligned(ctx, stroke_align);
-            }
-            // Arrowheads — oriented off the ORIGINAL endpoints (e.x1..e.y2),
-            // never the shortened lx1..ly2 used for the stroke body.
-            if !outline {
-                if let Some(s) = e.stroke.as_ref() {
-                    let color = css_color(&s.color);
-                    let center = s.arrow_align == ArrowAlign::CenterAtEnd;
-                    super::arrowheads::draw_arrowheads_line(
-                        ctx, e.x1, e.y1, e.x2, e.y2,
-                        s.start_arrow.as_str(), s.end_arrow.as_str(),
-                        s.start_arrow_scale, s.end_arrow_scale,
-                        s.width, &color, center,
-                    );
-                }
-            }
-            } // end `if !converted`: the PH1 painter route handled the leaf paint
-        }
-        Element::Rect(e) => {
-            // PH2 Painter conversion (capability-routed), mirroring the Line arm.
-            // A convertible Rect's fill+stroke leaf paint routes through
-            // Canvas2dPainter — display-list-equivalent to the legacy body below
-            // (the fill/stroke reorder is pixel-identical; see the PH2 design).
-            // A freeform gradient or anchor-dash expansion (which the two-paint
-            // seam can't reproduce), and outline mode, fall through unchanged.
-            let converted = if outline {
-                false
-            } else if let Some(sp) = crate::painter::element_render::rect_painter_inputs(
-                e, (e.x, e.y, e.width, e.height),
-            ) {
-                let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
-                crate::painter::element_render::emit_shape_paint(&mut painter, &sp, base_alpha);
-                true
-            } else {
-                false
-            };
-            if !converted {
-            let (mut fill_op, mut stroke_op, mut stroke_align) = (1.0, 1.0, StrokeAlign::Center);
-            if outline {
-                apply_outline_style(ctx);
-            } else {
-                let bbox = (e.x, e.y, e.width, e.height);
-                fill_op = apply_fill(ctx, e.fill.as_ref(),
-                    e.fill_gradient.as_deref(), bbox);
-                (stroke_op, stroke_align) = apply_stroke_with_gradient(
-                    ctx, e.stroke.as_ref(),
-                    e.stroke_gradient.as_deref(), bbox);
-            }
-            let has_fill = !outline && (e.fill.is_some() || e.fill_gradient.is_some());
-            let has_stroke = outline || e.stroke.is_some();
-            if e.rx > 0.0 || e.ry > 0.0 {
-                let rx = e.rx.max(0.0).min(e.width / 2.0);
-                let ry = e.ry.max(0.0).min(e.height / 2.0);
-                let x = e.x;
-                let y = e.y;
-                let w = e.width;
-                let h = e.height;
-                ctx.begin_path();
-                ctx.move_to(x + rx, y);
-                ctx.line_to(x + w - rx, y);
-                ctx.quadratic_curve_to(x + w, y, x + w, y + ry);
-                ctx.line_to(x + w, y + h - ry);
-                ctx.quadratic_curve_to(x + w, y + h, x + w - rx, y + h);
-                ctx.line_to(x + rx, y + h);
-                ctx.quadratic_curve_to(x, y + h, x, y + h - ry);
-                ctx.line_to(x, y + ry);
-                ctx.quadratic_curve_to(x, y, x + rx, y);
-                ctx.close_path();
-                if has_fill {
-                    ctx.set_global_alpha(base_alpha * fill_op);
-                    ctx.fill();
-                }
-                if has_stroke {
-                    ctx.set_global_alpha(base_alpha * stroke_op);
-                    stroke_aligned(ctx, stroke_align);
-                }
-            } else {
-                if has_fill {
-                    ctx.set_global_alpha(base_alpha * fill_op);
-                    ctx.fill_rect(e.x, e.y, e.width, e.height);
-                }
-                if has_stroke {
-                    ctx.set_global_alpha(base_alpha * stroke_op);
-                    let dasher_active = e.stroke.as_ref()
-                        .map(|s| s.dash_align_anchors && !s.dash_array().is_empty())
-                        .unwrap_or(false);
-                    if dasher_active {
-                        let s = e.stroke.as_ref().unwrap();
-                        let cmds = vec![
-                            PathCommand::MoveTo { x: e.x, y: e.y },
-                            PathCommand::LineTo { x: e.x + e.width, y: e.y },
-                            PathCommand::LineTo { x: e.x + e.width, y: e.y + e.height },
-                            PathCommand::LineTo { x: e.x, y: e.y + e.height },
-                            PathCommand::ClosePath,
-                        ];
-                        let expanded = crate::algorithms::dash_renderer::expand_dashed_stroke(
-                            &cmds, s.dash_array(), true);
-                        for sub in &expanded {
-                            ctx.begin_path();
-                            build_path(ctx, sub);
-                            stroke_aligned(ctx, stroke_align);
-                        }
-                    } else {
-                        // Use path-based stroke for alignment support
-                        ctx.begin_path();
-                        ctx.rect(e.x, e.y, e.width, e.height);
-                        stroke_aligned(ctx, stroke_align);
-                    }
-                }
-            }
-            } // end `if !converted`: the PH2 painter route handled the paints
-        }
-        Element::Ellipse(e) => {
-            // PH2 Painter conversion (capability-routed). RP3 as Circle: a
-            // non-center stroke stays legacy. Freeform gradient / outline fall
-            // through unchanged.
-            let converted = if outline {
-                false
-            } else if let Some(sp) = crate::painter::element_render::ellipse_painter_inputs(
-                e, (e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0),
-            ) {
-                let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
-                crate::painter::element_render::emit_shape_paint(&mut painter, &sp, base_alpha);
-                true
-            } else {
-                false
-            };
-            if !converted {
-            let (mut fill_op, mut stroke_op, mut stroke_align) = (1.0, 1.0, StrokeAlign::Center);
-            if outline {
-                apply_outline_style(ctx);
-            } else {
-                let bbox = (e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0);
-                fill_op = apply_fill(ctx, e.fill.as_ref(),
-                    e.fill_gradient.as_deref(), bbox);
-                (stroke_op, stroke_align) = apply_stroke_with_gradient(
-                    ctx, e.stroke.as_ref(),
-                    e.stroke_gradient.as_deref(), bbox);
-            }
-            ctx.begin_path();
-            ctx.ellipse(e.cx, e.cy, e.rx, e.ry, 0.0, 0.0, std::f64::consts::TAU)
-                .ok();
-            if !outline && (e.fill.is_some() || e.fill_gradient.is_some()) {
-                ctx.set_global_alpha(base_alpha * fill_op);
-                ctx.fill();
-            }
-            if outline || e.stroke.is_some() {
-                ctx.set_global_alpha(base_alpha * stroke_op);
-                stroke_aligned(ctx, stroke_align);
-            }
-            } // end `if !converted`: the PH2 painter route handled the paints
-        }
-        Element::Polyline(e) => {
-            // PH2 Painter conversion (capability-routed). Inside/outside strokes
-            // ride the path clip lowering; a freeform gradient, an empty point
-            // list, or outline mode falls through to the unchanged legacy path.
-            let converted = if outline {
-                false
-            } else if let Some(sp) =
-                crate::painter::element_render::polyline_painter_inputs(e, poly_bbox(&e.points))
-            {
-                let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
-                crate::painter::element_render::emit_shape_paint(&mut painter, &sp, base_alpha);
-                true
-            } else {
-                false
-            };
-            if !converted {
-            let (mut fill_op, mut stroke_op, mut stroke_align) = (1.0, 1.0, StrokeAlign::Center);
-            if outline {
-                apply_outline_style(ctx);
-            } else {
-                let bbox = poly_bbox(&e.points);
-                fill_op = apply_fill(ctx, e.fill.as_ref(),
-                    e.fill_gradient.as_deref(), bbox);
-                (stroke_op, stroke_align) = apply_stroke_with_gradient(
-                    ctx, e.stroke.as_ref(),
-                    e.stroke_gradient.as_deref(), bbox);
-            }
-            if !e.points.is_empty() {
-                ctx.begin_path();
-                ctx.move_to(e.points[0].0, e.points[0].1);
-                for &(x, y) in &e.points[1..] {
-                    ctx.line_to(x, y);
-                }
-                if !outline && (e.fill.is_some() || e.fill_gradient.is_some()) {
-                    ctx.set_global_alpha(base_alpha * fill_op);
-                    ctx.fill();
-                }
-                if outline || e.stroke.is_some() {
-                    ctx.set_global_alpha(base_alpha * stroke_op);
-                    stroke_aligned(ctx, stroke_align);
-                }
-            }
-            } // end `if !converted`: the PH2 painter route handled the paints
-        }
-        Element::Polygon(e) => {
-            // PH2 Painter conversion (capability-routed). Inside/outside strokes
-            // ride the path clip lowering; a freeform gradient, an empty point
-            // list, or outline mode falls through to the unchanged legacy path.
-            let converted = if outline {
-                false
-            } else if let Some(sp) =
-                crate::painter::element_render::polygon_painter_inputs(e, poly_bbox(&e.points))
-            {
-                let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
-                crate::painter::element_render::emit_shape_paint(&mut painter, &sp, base_alpha);
-                true
-            } else {
-                false
-            };
-            if !converted {
-            let (mut fill_op, mut stroke_op, mut stroke_align) = (1.0, 1.0, StrokeAlign::Center);
-            if outline {
-                apply_outline_style(ctx);
-            } else {
-                let bbox = poly_bbox(&e.points);
-                fill_op = apply_fill(ctx, e.fill.as_ref(),
-                    e.fill_gradient.as_deref(), bbox);
-                (stroke_op, stroke_align) = apply_stroke_with_gradient(
-                    ctx, e.stroke.as_ref(),
-                    e.stroke_gradient.as_deref(), bbox);
-            }
-            if !e.points.is_empty() {
-                ctx.begin_path();
-                ctx.move_to(e.points[0].0, e.points[0].1);
-                for &(x, y) in &e.points[1..] {
-                    ctx.line_to(x, y);
-                }
-                ctx.close_path();
-                if !outline && (e.fill.is_some() || e.fill_gradient.is_some()) {
-                    ctx.set_global_alpha(base_alpha * fill_op);
-                    ctx.fill();
-                }
-                if outline || e.stroke.is_some() {
-                    ctx.set_global_alpha(base_alpha * stroke_op);
-                    stroke_aligned(ctx, stroke_align);
-                }
-            }
-            } // end `if !converted`: the PH2 painter route handled the paints
-        }
-        Element::Path(e) => {
-            // PH2 Painter conversion (capability-routed). RP2: a set stroke
-            // brush renders a filled outline (draw_brushed_path), nothing like a
-            // native stroke — it stays legacy, together with variable width,
-            // arrowheads, anchor-dash expansion, freeform gradients, and outline
-            // mode. The gradient bbox is `elem.bounds()` — exactly the box the
-            // legacy arm passes (for Path that box IS bounds()). The A3 fill
-            // winding is the element's fill_rule.
-            let converted = if outline {
-                false
-            } else if let Some(sp) =
-                crate::painter::element_render::path_painter_inputs(e, elem.bounds())
-            {
-                let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
-                crate::painter::element_render::emit_shape_paint(&mut painter, &sp, base_alpha);
-                true
-            } else {
-                false
-            };
-            if !converted {
-            let (mut fill_op, mut stroke_op, mut stroke_align) = (1.0, 1.0, StrokeAlign::Center);
-            if outline {
-                apply_outline_style(ctx);
-            } else {
-                let b = elem.bounds();
-                fill_op = apply_fill(ctx, e.fill.as_ref(),
-                    e.fill_gradient.as_deref(), b);
-                (stroke_op, stroke_align) = apply_stroke_with_gradient(
-                    ctx, e.stroke.as_ref(),
-                    e.stroke_gradient.as_deref(), b);
-            }
-            // Fill uses the original path
-            if !outline && (e.fill.is_some() || e.fill_gradient.is_some()) {
-                ctx.begin_path();
-                build_path(ctx, &e.d);
-                ctx.set_global_alpha(base_alpha * fill_op);
-                fill_under_rule(ctx, e.fill_rule);
-            }
-            // Brushed stroke — when stroke_brush resolves to a known
-            // Calligraphic brush, draw its variable-width outline as a
-            // filled polygon using the element's stroke colour. Skips
-            // the native stroke / arrowhead pipeline below. See
-            // BRUSHES.md §Stroke styling interaction.
-            //
-            // Gate the native stroke + arrowhead sections on this flag
-            // rather than `return`ing from here: this branch is the
-            // WEDGESTORM site, where the early return skipped the
-            // epilogue restore() and leaked one save per brushed frame
-            // (every later repaint then compounded the view transform on
-            // the leaked state — the "receding artboard cascade"). The
-            // prologue's CtxSaveGuard now makes such a return harmless,
-            // but the flag is also what the surrounding sections mean:
-            // the brush renderer owns the whole stroke appearance.
-            let stroke_brushed = if !outline && e.stroke_brush.is_some() {
-                ctx.set_global_alpha(base_alpha * stroke_op);
-                // False when the slug didn't resolve or the brush type
-                // isn't supported yet → fall through to native stroke.
-                draw_brushed_path(ctx, e, outline)
-            } else {
-                false
-            };
-            // Stroke uses an arc-length-trimmed path to accommodate arrowheads:
-            // walk in from each armed end by the setback along arc length, split
-            // the straddled segment (de Casteljau), drop the tail. Replaces the
-            // old anchor-displacement (which deformed curved ends and folded them
-            // past the head at large setbacks). An empty result means the setbacks
-            // meet-or-exceed the length -> heads-only, no stroke; every draw path
-            // below no-ops on empty cmds, and the arrowheads still draw off `e.d`.
-            if !stroke_brushed && (outline || e.stroke.is_some()) {
-                let trimmed = if !outline {
-                    if let Some(s) = e.stroke.as_ref() {
-                        let start_sb = super::arrowheads::arrow_setback(
-                            s.start_arrow.as_str(), s.width, s.start_arrow_scale);
-                        let end_sb = super::arrowheads::arrow_setback(
-                            s.end_arrow.as_str(), s.width, s.end_arrow_scale);
-                        if start_sb > 0.0 || end_sb > 0.0 {
-                            Some(crate::algorithms::arrow_trim::trim_path(&e.d, start_sb, end_sb))
-                        } else { None }
-                    } else { None }
-                } else { None };
-                // Butt the trimmed cut: the head covers the stroke's end at the
-                // head base, so a round/projecting cap there would poke half a
-                // width into/under the head. A single canvas stroke carries one
-                // cap, so this also butts a one-armed path's free end — an
-                // accepted simplification; arrowheaded ends are the target.
-                if trimmed.is_some() {
-                    ctx.set_line_cap("butt");
-                }
-                let stroke_cmds = trimmed.as_deref().unwrap_or(&e.d);
-                ctx.set_global_alpha(base_alpha * stroke_op);
-                if !outline && !e.width_points.is_empty() {
-                    // Variable-width stroke via offset paths
-                    if let Some(s) = e.stroke.as_ref() {
-                        let color = css_color(&s.color);
-                        crate::algorithms::offset_path::render_variable_width_path(
-                            ctx, stroke_cmds, &e.width_points, &color, s.linecap,
-                        );
-                    }
-                } else if let Some(s) = e.stroke.as_ref() {
-                    if s.dash_align_anchors && !s.dash_array().is_empty() {
-                        // Anchor-aligned dashing: expand into solid
-                        // sub-paths and stroke each. apply_stroke
-                        // already cleared the platform's dash array.
-                        let expanded = crate::algorithms::dash_renderer::expand_dashed_stroke(
-                            stroke_cmds, s.dash_array(), true);
-                        for sub in &expanded {
-                            ctx.begin_path();
-                            build_path(ctx, sub);
-                            stroke_aligned(ctx, stroke_align);
-                        }
-                    } else {
-                        ctx.begin_path();
-                        build_path(ctx, stroke_cmds);
-                        stroke_aligned(ctx, stroke_align);
-                    }
-                } else {
-                    ctx.begin_path();
-                    build_path(ctx, stroke_cmds);
-                    stroke_aligned(ctx, stroke_align);
-                }
-            }
-            // Arrowheads — anchored at the ORIGINAL `e.d` endpoints, never the
-            // shortened/trimmed `stroke_cmds`. The ANGLE is the trim-chord over
-            // each head's footprint (from the trim cut-point to the original
-            // endpoint), so end-hooks and degenerate micro-segments can't swing
-            // it. See the orientation contract on draw_arrowheads.
-            if !stroke_brushed && !outline {
-                if let Some(s) = e.stroke.as_ref() {
-                    let color = css_color(&s.color);
-                    let center = s.arrow_align == ArrowAlign::CenterAtEnd;
-                    let start_sb = super::arrowheads::arrow_setback(
-                        s.start_arrow.as_str(), s.width, s.start_arrow_scale);
-                    let end_sb = super::arrowheads::arrow_setback(
-                        s.end_arrow.as_str(), s.width, s.end_arrow_scale);
-                    super::arrowheads::draw_arrowheads(
-                        ctx, &e.d,
-                        s.start_arrow.as_str(), s.end_arrow.as_str(),
-                        s.start_arrow_scale, s.end_arrow_scale,
-                        s.width, &color, center,
-                        start_sb, end_sb,
-                    );
-                }
-            }
-            } // end `if !converted`: the PH2 painter route handled the paints
         }
         Element::Text(e) => {
-            let fill_op = apply_fill(ctx, e.fill.as_ref(), None, (0.0, 0.0, 0.0, 0.0));
+            let fill_op = apply_fill(ctx, e.fill.as_ref());
             ctx.set_global_alpha(base_alpha * fill_op);
             // Multi-tspan text that is laid out (area text, a set leading,
             // a paragraph field) draws the shared plan (`text_runs::plan`):
@@ -2190,7 +1325,7 @@ fn draw_element_body(
             // (TYPE_TOOL.md), the Type on a Path tool shows it.
             let content_str = e.content();
             if !content_str.is_empty() && !e.d.is_empty() {
-                let fill_op = apply_fill(ctx, e.fill.as_ref(), None, (0.0, 0.0, 0.0, 0.0));
+                let fill_op = apply_fill(ctx, e.fill.as_ref());
                 ctx.set_global_alpha(base_alpha * fill_op);
                 let font = format!(
                     "{} {} {}px {}",
@@ -2244,12 +1379,12 @@ fn draw_element_body(
             // effective visibility (which already incorporates our
             // ancestor's cap).
             for child in &g.children {
-                draw_element(ctx, target, child, effective, precision);
+                draw_element(ctx, target, child, effective);
             }
         }
         Element::Layer(l) => {
             for child in &l.children {
-                draw_element(ctx, target, child, effective, precision);
+                draw_element(ctx, target, child, effective);
             }
         }
         // ⭐ THE LIVE TRANSFORM OPERATION (council 2026-10-16, ruling 4), as the
@@ -2263,87 +1398,17 @@ fn draw_element_body(
             if t.scale_strokes {
                 let _ctx_guard = CtxSaveGuard::new(ctx);
                 apply_transform(ctx, Some(&t.matrix));
-                draw_element(ctx, target, &t.child, effective, precision);
+                draw_element(ctx, target, &t.child, effective);
             } else {
-                crate::geometry::transformed::draw_kept(t, |child| draw_element(ctx, target, child, effective, precision));
+                crate::geometry::transformed::draw_kept(t, |child| draw_element(ctx, target, child, effective));
             }
         }
         // A live copy draws what its original draws (SYMBOLS.md §3). The context
         // already carries the copy's own transform and opacity.
         Element::Live(crate::geometry::live::LiveVariant::Reference(r)) => {
             crate::document::id_index::draw_original(r, |original| {
-                draw_element(ctx, target, original, effective, precision);
+                draw_element(ctx, target, original, effective);
             });
-        }
-        Element::Live(v) => {
-            // Evaluate the live element, resolving references against the
-            // render-scoped index. The cycle guard is a fresh local per
-            // top-level evaluate.
-            let mut visiting = crate::geometry::live::VisitSet::new();
-            let (ps, live_fill, live_stroke) = match v {
-                crate::geometry::live::LiveVariant::CompoundShape(cs) => (
-                    cs.evaluate_with(precision, &RenderResolver, &mut visiting),
-                    cs.fill.clone(),
-                    cs.stroke.clone(),
-                ),
-                // A recorded element renders its replayed (derived) geometry,
-                // resolved against its inputs (RECORDED_ELEMENTS.md).
-                crate::geometry::live::LiveVariant::Recorded(rec) => (
-                    rec.evaluate_with(precision, &RenderResolver, &mut visiting),
-                    rec.fill.clone(),
-                    rec.stroke.clone(),
-                ),
-                // A generated element renders its concept's evaluated geometry,
-                // resolving the concept via the resolver's registry (CONCEPTS.md).
-                crate::geometry::live::LiveVariant::Generated(ge) => (
-                    ge.evaluate_with(precision, &RenderResolver, &mut visiting),
-                    ge.fill.clone(),
-                    ge.stroke.clone(),
-                ),
-                // Drawn by the arms above; here only so the match is total.
-                crate::geometry::live::LiveVariant::Transformed(_)
-                | crate::geometry::live::LiveVariant::Reference(_) => return,
-            };
-            let (mut fill_op, mut stroke_op, mut stroke_align) =
-                (1.0, 1.0, StrokeAlign::Center);
-            if outline {
-                apply_outline_style(ctx);
-            } else {
-                fill_op = apply_fill(ctx, live_fill.as_ref(), None, (0.0, 0.0, 0.0, 0.0));
-                (stroke_op, stroke_align) = apply_stroke(ctx, live_stroke.as_ref());
-            }
-            if ps.iter().any(|r| r.len() >= 2) {
-                ctx.begin_path();
-                for ring in &ps {
-                    if ring.len() < 2 { continue; }
-                    ctx.move_to(ring[0].0, ring[0].1);
-                    for &(x, y) in &ring[1..] {
-                        ctx.line_to(x, y);
-                    }
-                    ctx.close_path();
-                }
-                if !outline && live_fill.is_some() {
-                    ctx.set_global_alpha(base_alpha * fill_op);
-                    // ⛔ ROW EH. NOT a bare `ctx.fill()`, which means non-zero:
-                    // these rings are the algorithm layer's own output and it
-                    // declares them EVEN-ODD (BOOLEAN.md clause 4). The bare
-                    // call stood here until 09/02 and refilled every hole a
-                    // `SubtractFront` cut. A live element carries no
-                    // `fill_rule` field to consult -- that is why the 07/26
-                    // fill-rule wave, which stamps the constant onto the Path
-                    // ELEMENT the destructive boolean emits, could not reach
-                    // this arm -- so the rule comes from the constant directly.
-                    fill_under_rule(
-                        ctx,
-                        crate::geometry::element::FillRule::from(
-                            crate::algorithms::boolean::RESULT_FILL_RULE),
-                    );
-                }
-                if outline || live_stroke.is_some() {
-                    ctx.set_global_alpha(base_alpha * stroke_op);
-                    stroke_aligned(ctx, stroke_align);
-                }
-            }
         }
     }
     // restore happens via _ctx_guard's Drop.
@@ -3148,7 +2213,7 @@ pub fn render(
     if let Some(path) = mask_isolation_path {
         if let Some(elem) = doc.get_element(&path.to_vec()) {
             if let Some(mask) = elem.common().mask.as_deref() {
-                draw_element(ctx, target, &mask.subtree, Visibility::Preview, precision);
+                draw_element(ctx, target, &mask.subtree, Visibility::Preview);
             }
         }
     } else if let Some(iso_path) = layers_isolation_path {
@@ -3164,14 +2229,14 @@ pub fn render(
             let _ctx_guard = CtxSaveGuard::new(ctx);
             ctx.set_global_alpha(0.15);
             for layer in &doc.layers {
-                draw_element(ctx, target, layer, Visibility::Preview, precision);
+                draw_element(ctx, target, layer, Visibility::Preview);
             }
         }
         if let Some(iso_elem) = doc.get_element(&iso_path.to_vec()) {
-            draw_element(ctx, target, iso_elem, Visibility::Preview, precision);
+            draw_element(ctx, target, iso_elem, Visibility::Preview);
         }
     } else {
-        draw_page_layers(ctx, target, doc, precision);
+        draw_page_layers(ctx, target, doc);
     }
 
     // Layer 4: fade overlay (dims regions outside any artboard).
@@ -4230,9 +3295,9 @@ mod ph4_conversion_tests {
         if older {
             let mask = elem.common().mask.as_deref().unwrap();
             let plan = mask_plan(mask).unwrap();
-            draw_element_with_mask(&ctx, target, elem, mask, plan, Visibility::Preview, 1.0);
+            draw_element_with_mask(&ctx, target, elem, mask, plan, Visibility::Preview);
         } else {
-            draw_element(&ctx, target, elem, Visibility::Preview, 1.0);
+            draw_element(&ctx, target, elem, Visibility::Preview);
         }
         // x=3 is inside BOTH body rects; x=1 is inside only the first.
         (alpha_at(&s, 3.0, 4.0), alpha_at(&s, 1.0, 4.0))
@@ -4284,7 +3349,7 @@ mod ph4_conversion_tests {
             isolated_blending: false,
             knockout_group: false,
         });
-        draw_element(&ctx, TargetSize::of(&s), &doc, Visibility::Preview, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), &doc, Visibility::Preview);
         assert_eq!(alpha_at(&s, 10.0, 4.0), 255,
                    "the bracket must open in the frame the context is already in");
         assert_eq!(alpha_at(&s, 2.0, 4.0), 0,
@@ -4302,9 +3367,9 @@ mod ph4_conversion_tests {
         if before {
             let m = elem.common().mask.as_deref().unwrap();
             let plan = mask_plan(m).unwrap();
-            draw_element_with_mask(&ctx, target, elem, m, plan, Visibility::Preview, 1.0);
+            draw_element_with_mask(&ctx, target, elem, m, plan, Visibility::Preview);
         } else {
-            draw_element(&ctx, target, elem, Visibility::Preview, 1.0);
+            draw_element(&ctx, target, elem, Visibility::Preview);
         }
         (0..width)
             .map(|x| if alpha_at(&s, x as f64 + 0.5, 4.0) > 127 { '#' } else { '.' })
@@ -4449,7 +3514,7 @@ mod ph4_conversion_tests {
         );
         let m = doc.common().mask.as_deref().unwrap();
         let plan = mask_plan(m).unwrap();
-        draw_element_with_mask(&ctx, TargetSize::of(&s), &doc, m, plan, Visibility::Preview, 1.0);
+        draw_element_with_mask(&ctx, TargetSize::of(&s), &doc, m, plan, Visibility::Preview);
         let ink: String = (0..20)
             .map(|x| if alpha_at(&s, x as f64 + 0.5, 4.0) > 127 { '#' } else { '.' })
             .collect();
@@ -4499,9 +3564,9 @@ mod ph4_conversion_tests {
             if before {
                 let m = body.common().mask.as_deref().unwrap();
                 let plan = mask_plan(m).unwrap();
-                draw_element_with_mask(&ctx, target, &body, m, plan, Visibility::Preview, 1.0);
+                draw_element_with_mask(&ctx, target, &body, m, plan, Visibility::Preview);
             } else {
-                draw_element(&ctx, target, &body, Visibility::Preview, 1.0);
+                draw_element(&ctx, target, &body, Visibility::Preview);
             }
             (0..16)
                 .map(|x| if alpha_at(&s, x as f64 + 0.5, 1.5) > 127 { '#' } else { '.' })
@@ -4577,22 +3642,10 @@ mod ph4_conversion_tests {
     /// other test in this module would still pass.
     #[wasm_bindgen_test]
     fn a_document_the_seam_cannot_express_still_renders_the_legacy_way() {
-        // A freeform gradient never crosses the seam (contract A5), so the whole
-        // masked group must stay legacy.
-        let mut legacy_child = RectElem {
-            x: 2.0, y: 0.0, width: 6.0, height: 8.0, rx: 0.0, ry: 0.0,
-            fill: Some(Fill { color: Color::BLACK, opacity: 1.0 }),
-            stroke: None, common: CommonProps::default(),
-            fill_gradient: None, stroke_gradient: None,
-        };
-        legacy_child.fill_gradient = Some(Box::new(crate::geometry::element::Gradient {
-            gtype: crate::geometry::element::GradientType::Freeform,
-            ..crate::geometry::element::Gradient::default()
-        }));
         let doc = Element::Group(GroupElem {
             children: vec![
                 Rc::new(opaque_rect(0.0, 0.0, 6.0, 8.0, Color::BLACK)),
-                Rc::new(Element::Rect(legacy_child)),
+                Rc::new(crate::painter::element_render::unpaintable_text()),
             ],
             common: CommonProps {
                 opacity: 0.5,
@@ -4609,7 +3662,7 @@ mod ph4_conversion_tests {
         let legacy = render(&doc, 1.0, true);
         let live = render(&doc, 1.0, false);
         assert_eq!(legacy, live,
-                   "a masked group with a freeform-gradient child must render \
+                   "a masked group with a child the seam cannot draw must render \
                     identically to today -- the bracket would have DROPPED that \
                     child, which is why the router refuses it");
         // …and a control: the pixels are not simply both empty.
@@ -4697,7 +3750,7 @@ mod ctx_transform_tests {
         }));
         let mask = elem.common().mask.as_deref().unwrap().clone();
         let plan = mask_plan(&mask).unwrap();
-        draw_element_with_mask(&ctx, TargetSize::of(&s), &elem, &mask, plan, Visibility::Preview, 1.0);
+        draw_element_with_mask(&ctx, TargetSize::of(&s), &elem, &mask, plan, Visibility::Preview);
 
         let alpha = |x: f64| s.read_rgba(x as u32, 4, 1, 1).unwrap()[3];
         assert_eq!(alpha(10.0), 255,
@@ -4808,10 +3861,12 @@ mod fill_rule_pixel_tests {
         }))
     }
 
-    /// The LEGACY walk: `canvas::render`'s own `Element::Live` arm, raw `ctx`.
+    /// The web's canvas walk.
     fn legacy(elem: &Element) -> (u8, u8) {
         let (s, ctx) = surface(SIZE, SIZE);
-        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0);
+        let _pc = crate::document::id_index::install_paint_context(
+            crate::document::id_index::IdIndex::new(), crate::geometry::live::DEFAULT_PRECISION);
+        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview);
         (alpha_at(&s, HOLE.0, HOLE.1), alpha_at(&s, RING.0, RING.1))
     }
 
@@ -4933,7 +3988,7 @@ mod fill_rule_pixel_tests {
                 stroke_brush_overrides: None,
             });
             let (s, ctx) = surface(SIZE, SIZE);
-            draw_element(&ctx, TargetSize::of(&s), &e, Visibility::Preview, 1.0);
+            draw_element(&ctx, TargetSize::of(&s), &e, Visibility::Preview);
             (alpha_at(&s, HOLE.0, HOLE.1), alpha_at(&s, RING.0, RING.1))
         };
 
@@ -5019,7 +4074,7 @@ mod laid_out_runs_pixel_tests {
     fn inks(elem: &Element, y0: u32, y1: u32) -> bool {
         let s = WebSurface::offscreen(300, 100).expect("a DOM is present in the browser lane");
         let ctx = s.ctx().clone();
-        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview);
         let px = s.read_rgba(0, y0, 300, y1 - y0).expect("in bounds");
         px.chunks(4).any(|p| p[3] > 0)
     }
@@ -5039,7 +4094,7 @@ mod laid_out_runs_pixel_tests {
     fn ink_extent(elem: &Element) -> Option<(u32, u32)> {
         let s = WebSurface::offscreen(300, 150).expect("a DOM is present in the browser lane");
         let ctx = s.ctx().clone();
-        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview);
         let px = s.read_rgba(0, 0, 300, 150).expect("in bounds");
         let cols: Vec<u32> = (0..300u32)
             .filter(|&x| (0..150u32).any(|y| px[((y * 300 + x) * 4 + 3) as usize] > 0))
@@ -5078,7 +4133,7 @@ mod laid_out_runs_pixel_tests {
     fn inks_in(elem: &Element, x0: u32, x1: u32, y0: u32, y1: u32) -> bool {
         let s = WebSurface::offscreen(300, 100).expect("a DOM is present in the browser lane");
         let ctx = s.ctx().clone();
-        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview, 1.0);
+        draw_element(&ctx, TargetSize::of(&s), elem, Visibility::Preview);
         let px = s.read_rgba(x0, y0, x1 - x0, y1 - y0).expect("in bounds");
         px.chunks(4).any(|p| p[3] > 0)
     }
@@ -5130,7 +4185,7 @@ mod laid_out_runs_pixel_tests {
                 c["svg"].as_str().unwrap()));
             let s = WebSurface::offscreen(320, 320).expect("a DOM is present in the browser lane");
             let ctx = s.ctx().clone();
-            draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0);
+            draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview);
             let b: Vec<u32> = c["box"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
             let px = s.read_rgba(b[0], b[1], b[2] - b[0], b[3] - b[1]).expect("in bounds");
             let (most, want) = (px.chunks(4).map(|p| p[3] as i64).max().unwrap(), c["alpha"].as_i64().unwrap());
@@ -5147,7 +4202,7 @@ mod laid_out_runs_pixel_tests {
         for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
             let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc), 0.5);
             let s = WebSurface::offscreen(100, 100).expect("a DOM is present in the browser lane");
-            draw_page_layers(s.ctx(), TargetSize::of(&s), &doc, 0.5);
+            draw_page_layers(s.ctx(), TargetSize::of(&s), &doc);
             let px = s.read_rgba(0, 0, 100, 100).expect("in bounds");
             wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
                 let i = ((y * 100 + x) * 4) as usize;
@@ -5169,7 +4224,7 @@ mod laid_out_runs_pixel_tests {
             stroke: Some(Stroke::new(Color::WHITE, 2.0)), fill_gradient: None, stroke_gradient: None,
             common: crate::geometry::element::CommonProps { opacity: 0.5, ..Default::default() },
         });
-        draw_element(s.ctx(), TargetSize::of(&s), &e, Visibility::Preview, 1.0);
+        draw_element(s.ctx(), TargetSize::of(&s), &e, Visibility::Preview);
         let alpha = |x: u32, y: u32| s.read_rgba(x, y, 1, 1).unwrap()[3];
         let close = |x, y, want: u8| assert!(alpha(x, y).abs_diff(want) <= 2, "{x}, {y}: {}, want {want}", alpha(x, y));
         for (x, y, want) in [(70, 60, 128), (59, 49, 128), (81, 71, 128), (56, 60, 0), (84, 60, 0), (15, 15, 0)] { close(x, y, want); }
@@ -5222,7 +4277,7 @@ mod laid_out_runs_pixel_tests {
                     crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
                 let ctx = s.ctx().clone();
-                draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0);
+                draw_element(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview);
                 s.read_rgba(0, 0, 300, 300).expect("in bounds")
             };
             let b = pixels(c["same_as"].as_str().unwrap(), None, false);
@@ -5265,7 +4320,7 @@ mod laid_out_runs_pixel_tests {
                     doc = doc.replace_element(&vec![0, 0], elem);
                 }
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
-                draw_element(s.ctx(), TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0);
+                draw_element(s.ctx(), TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview);
                 s.read_rgba(0, 0, 300, 300).expect("in bounds")
             };
             let (a, b) = (pixels(c["scaled"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
@@ -5284,6 +4339,37 @@ mod laid_out_runs_pixel_tests {
         }
     }
 
+    /// `paint/strokes.json`, read from pixels: a stroke looks as the Stroke panel
+    /// says, on every kind of shape. Swift's reader is `Tests/Canvas/StrokeLookTests.swift`.
+    #[wasm_bindgen_test]
+    fn a_stroke_looks_as_the_panel_says() {
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "paint/strokes.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 41, "the corpus shrank");
+        let _libs = register_brush_libraries(corpus["brushes"].clone());
+        let wrong: Vec<String> = cases.iter().filter_map(|c| {
+            let pixels = |body: &str| {
+                let doc = crate::geometry::svg::svg_to_document(&format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>"));
+                let _ids = crate::document::id_index::install_paint_context(
+                    crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
+                let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
+                draw_element(s.ctx(), TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview);
+                // As they are seen: the colour of a pixel that is hardly there is noise.
+                let mut px = s.read_rgba(0, 0, 300, 300).expect("in bounds");
+                for p in px.chunks_mut(4) { for i in 0..3 { p[i] = (p[i] as u16 * p[3] as u16 / 255) as u8; } }
+                px
+            };
+            let (a, b) = (pixels(c["drawn"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
+            let inked = b.chunks(4).filter(|p| p[3] > 0).count();
+            let near = if c["curved"] == true { 140 } else { 2 };
+            let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > near)).count();
+            (inked < 50 || off > 0).then(|| format!("{}: {off} pixels differ of {inked} inked", c["name"]))
+        }).collect();
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// An outline shows the shape and not its looks: a black hairline screened
     /// onto a white page would be no line. Drawn by both of the web's painters,
     /// and the stroke and fill of the second shape would take a layer.
@@ -5299,8 +4385,8 @@ mod laid_out_runs_pixel_tests {
                 s.ctx().fill_rect(0.0, 0.0, 100.0, 100.0);
                 let elem = doc.get_element(&vec![0, 0]).unwrap();
                 match elem.common().mask.as_deref() {
-                    Some(m) if older => draw_element_with_mask(s.ctx(), TargetSize::of(&s), elem, m, mask_plan(m).unwrap(), Visibility::Outline, 1.0),
-                    _ => draw_element(s.ctx(), TargetSize::of(&s), elem, Visibility::Outline, 1.0),
+                    Some(m) if older => draw_element_with_mask(s.ctx(), TargetSize::of(&s), elem, m, mask_plan(m).unwrap(), Visibility::Outline),
+                    _ => draw_element(s.ctx(), TargetSize::of(&s), elem, Visibility::Outline),
                 }
                 let px = s.read_rgba(0, 0, 100, 100).expect("in bounds");
                 let dark = px.chunks(4).filter(|p| p[0] < 200).count();
@@ -5396,7 +4482,7 @@ mod page_isolation_pixel_tests {
         rect.common_mut().mode = crate::painter::BlendMode::Multiply;
         doc.layers[0].children_mut().unwrap().push(Rc::new(rect));
         doc.document_setup.page_isolated_blending = isolated;
-        draw_page_layers(&ctx, TargetSize::of(&s), &doc, 1.0);
+        draw_page_layers(&ctx, TargetSize::of(&s), &doc);
         let px = s.read_rgba(8, 8, 1, 1).expect("in bounds");
         [px[0], px[1], px[2], px[3]]
     }
@@ -5574,7 +4660,7 @@ mod a7_knockout_pixel_tests {
         ctx.set_fill_style_str(&format!("rgb({},{},{})",
             (fx::B0[0] * 255.0).round(), (fx::B0[1] * 255.0).round(), (fx::B0[2] * 255.0).round()));
         ctx.fill_rect(0.0, 0.0, fx::W as f64, fx::H as f64);
-        draw_page_layers(&ctx, TargetSize::of(&s), doc, 1.0);
+        draw_page_layers(&ctx, TargetSize::of(&s), doc);
         xs.iter().map(|&x| {
             let p = s.read_rgba(x, fx::Y, 1, 1).expect("in bounds");
             [p[0] as i32, p[1] as i32, p[2] as i32]
@@ -5626,21 +4712,16 @@ mod a7_knockout_pixel_tests {
     }
 
     /// ⚠️ THE STATED LIMIT: a page whose layer the seam cannot shape (here a
-    /// freeform-gradient fill, which never crosses the seam) draws WITHOUT
+    /// text the seam does not draw) draws WITHOUT
     /// knockout on the web, exactly as the neither-flag page does, rather than
     /// lose that layer's shape (and so the layer itself).
     #[wasm_bindgen_test]
     fn a_page_the_seam_cannot_shape_falls_back_to_ordinary() {
-        use crate::geometry::element::{Gradient, GradientType};
         let mut doc = fx::document(false, true);
         let mut plain = fx::document(false, false);
         for d in [&mut doc, &mut plain] {
             let kids = d.layers[0].children_mut().unwrap();
-            let mut e = (*kids[0]).clone();
-            if let Element::Rect(r) = &mut e {
-                r.fill_gradient = Some(Box::new(Gradient { gtype: GradientType::Freeform, ..Gradient::default() }));
-            }
-            kids[0] = std::rc::Rc::new(e);
+            kids[0] = std::rc::Rc::new(crate::painter::element_render::unpaintable_text());
         }
         let xs = [fx::OVERLAP_X, fx::LEAF_X];
         let (ko, ordinary) = (render_at(&doc, &xs), render_at(&plain, &xs));

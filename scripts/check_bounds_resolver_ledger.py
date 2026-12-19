@@ -210,10 +210,6 @@ LEDGER: dict[str, dict[str, str]] = {
             "i.e. hides the masked element entirely. Rare enough to want a "
             "repro before a fix, and MASKS.md does not say whether an "
             "instance may BE a mask at all.",
-        "let b = elem.bounds();":
-            "NOT REACHABLE — gradient bbox inside the `Element::Path` arm.",
-        "crate::painter::element_render::path_painter_inputs(e, elem.bounds())":
-            "NOT REACHABLE — same arm.",
         "let (bx, by, bw, bh) = elem.bounds();":
             "NOT REACHABLE — the text-like selection outline; guarded by "
             "`is_text_like` (Text | TextPath). The CONTAINER arm beside it "

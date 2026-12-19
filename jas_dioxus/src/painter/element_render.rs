@@ -47,22 +47,17 @@
 //!    ⇒ **Nothing on this seam approximates a shape now. If a future lowering
 //!    wants to, it needs its own ruling — there is no precedent here to cite.**
 //!
-//! 2. **The capability router** [`element_needs_legacy`] — which takes the
-//!    BACKEND's answers, not only the element — and the byte-identical
-//!    leaf-paint helper [`line_painter_inputs`] — the PH3 production slice.
-//!    `render.rs` routes an element that needs a PH3 feature (type-on-path /
-//!    placed-glyph text, freeform gradient) to the legacy raw-`ctx` path
-//!    unchanged. ⚖️ AN OPACITY MASK IS NO LONGER IN THAT LIST: since PH4 a
-//!    masked element whose WHOLE SUBTREE converts takes the A6 bracket in
-//!    production too — see [`subtree_needs_legacy`], which is the router
-//!    production asks and which this shallow one is not a substitute for. The
-//!    one PH1 leaf paint that is proven
-//!    byte-identical to `render.rs` today — a plain center-aligned, solid,
-//!    arrowless [`Line`](Element::Line) — routes through a
-//!    [`Canvas2dPainter`](super::canvas2d::Canvas2dPainter). See
-//!    `line_painter_inputs` for the exact equivalence argument.
+//! 2. **The capability router** [`element_needs_legacy`], which takes the
+//!    BACKEND's answers, not only the element. A text the seam cannot set goes to
+//!    the web's older raw-`ctx` walk. A masked element whose WHOLE SUBTREE
+//!    converts takes the A6 bracket in production too: [`subtree_needs_legacy`]
+//!    is the router production asks.
 //!
-//! EXCLUDED, AND FOR THREE DIFFERENT REASONS — the distinction matters because
+//! 3. **One shape in its own paint**, [`emit_shape`]: its fill, then its stroke
+//!    with everything the Stroke panel says about it. The web's canvas walk draws
+//!    its shapes here as well, so there is one answer to how a stroke looks.
+//!
+//! EXCLUDED, AND FOR TWO DIFFERENT REASONS — the distinction matters because
 //! only one of them can ever change by itself:
 //! - **opacity masks** — NO LONGER EXCLUDED CATEGORICALLY (council 08/29, row
 //!   (e) = option (b)). A masked element takes the A6 element bracket on a
@@ -71,14 +66,13 @@
 //!   [`Painter::supports`](super::Painter::supports).
 //! - **type-on-path / placed-glyph text** (PH3) — net-new shaping work that
 //!   exists in no backend, so there is deliberately no capability for it.
-//! - **freeform gradients** — a build-time lowering concern the seam never
-//!   carries (contract A5); no backend answer unlocks it either.
 
+use crate::algorithms::arrowheads;
 use crate::geometry::element::{
-    Arrowhead, Color, Element, EllipseElem, Fill, FillRule, Gradient, GradientType,
-    LineElem, PathCommand, PathElem, PolygonElem, PolylineElem, RectElem, Stroke, StrokeAlign,
+    Color, Element, EllipseElem, Fill, FillRule, Gradient, GradientType,
+    PathCommand, PathElem, RectElem, Stroke, StrokeAlign, StrokeWidthPoint,
     Visibility,
-    blend_mode_at, is_drawn_apart, may_paint_a_place_twice,
+    blend_mode_at, is_closed_path, is_drawn_apart, may_paint_a_place_twice,
 };
 
 use super::capability::{Capability, Caps};
@@ -114,12 +108,10 @@ use super::{
 ///   to #55, and the state Direct2D will pass through — must stay legacy. The
 ///   corpus can express that state only because `a6_layer_no_mask.json` exists;
 ///   see [`capability`](crate::painter::capability).
-/// - **not backend questions, and there is no capability for them** — a
-///   freeform gradient is a build-time lowering concern that never crosses the
-///   seam (contract A5); text/type-on-path is PH3 net-new shaping work; the
-///   `*_painter_inputs` mirrors below are properties of the two-paint seam
-///   itself. No backend answer unlocks any of these, and inventing a capability
-///   for them would ask backends a question they cannot answer.
+/// - **not a backend question, and there is no capability for it** — a text
+///   this seam cannot set (PH3 shaping work). No backend answer unlocks it, and
+///   inventing a capability for it would ask backends a question they cannot
+///   answer.
 pub fn element_needs_legacy(elem: &Element, caps: Caps) -> bool {
     // ⛔ AN ACTIVE OPACITY MASK IS NOW A QUESTION ABOUT THE BACKEND, AND THIS IS
     // THE FLIP. It used to be an unconditional `return true` — correct while
@@ -180,21 +172,6 @@ pub fn element_needs_legacy(elem: &Element, caps: Caps) -> bool {
     {
         return true;
     }
-    // Freeform gradient on fill or stroke (never crosses the seam).
-    if elem
-        .fill_gradient()
-        .map(|g| g.gtype == GradientType::Freeform)
-        .unwrap_or(false)
-    {
-        return true;
-    }
-    if elem
-        .stroke_gradient()
-        .map(|g| g.gtype == GradientType::Freeform)
-        .unwrap_or(false)
-    {
-        return true;
-    }
     // Text / type-on-path. ⭐ LIVE GEOMETRY LEFT THIS CLAUSE IN ROW CV, and the
     // clause is NARROWED rather than deleted: text is PH3 shaping work this seam
     // has no vocabulary for, and a wider edit would silently put it on a path
@@ -248,54 +225,7 @@ pub fn element_needs_legacy(elem: &Element, caps: Caps) -> bool {
     // ⭐ AND THE REAL POINT IS THE OTHER CALLER. Any NATIVE walk of a document
     // through `emit_element` now gets outline mode -- which is how a Windows
     // app renders it, with `canvas::render` not involved at all.
-    // PH2 production-routing mirror: an element whose `*_painter_inputs` would
-    // return `None` (a capability the two-paint seam can't reproduce) stays on
-    // legacy in production, so the reference goldens must exclude it too — else
-    // they would model a route production never takes.
-    //
-    // ⚠️ THE MIRROR IS NO LONGER EXACT FOR ELLIPSES, and that is stated rather
-    // than left for a reader to trip over. Since RP3 (2026-09-01) a non-centre
-    // ellipse stroke converts HERE and still returns `None` from
-    // `ellipse_painter_inputs` — deliberately: the native walk has no
-    // arc-with-alignment primitive and takes the four-cubic ring, while the web
-    // leaf sits beside a real `ctx.ellipse()` and would spend R4's one exception
-    // to gain nothing. See `ellipse_painter_inputs` for the full argument.
-    match elem {
-        // ⭐ RP3 IS LOWERED NOW (ruled 2026-09-01, option (a)) — this clause
-        // used to read `Element::Ellipse(e) => stroke_non_center(e.stroke)`,
-        // on the ground that *"an ellipse arc carries no align and can't be a
-        // clip path"*. The first half is still true and the second is answered:
-        // the non-centre stroke rides `ellipse_bezier_path`, a four-cubic ring
-        // that CAN be a clip path, through the same `emit_path_stroke` every
-        // other shape uses.
-        //
-        // ⚖️ IT IS CONTRACT R4's ONE NAMED EXCEPTION, and the citation belongs
-        // here because this is where a reader asks why. Every other lowering on
-        // this seam changes how ops are EXPRESSED; this one changes WHAT SHAPE
-        // is drawn, by at most `ELLIPSE_BEZIER_MAX_RADIAL_DEVIATION` of the
-        // radius. The licence was granted on the condition that the error be a
-        // MEASURED BOUND rather than a prose "close enough" —
-        // `tests::the_bezier_ellipse_deviation_is_pinned` is that condition,
-        // and it fails in BOTH directions so the bound cannot silently go slack.
-        //
-        // ⛔ The exception is exactly this wide. It buys a non-centre STROKE and
-        // nothing else: the fill keeps the exact conic, and no other element
-        // gains a right to approximate by pointing at this one.
-        Element::Ellipse(_) => false,
-        // The legacy Rect arm expands anchor-aligned dashing into sub-paths.
-        Element::Rect(e) => e.stroke.as_ref().map(expands_anchor_dash).unwrap_or(false),
-        // RP2 (set stroke brush → filled outline), variable width, arrowheads,
-        // and anchor-dash expansion are all Path-arm behaviors off the seam.
-        Element::Path(e) => {
-            e.stroke_brush.is_some()
-                || !e.width_points.is_empty()
-                || e.stroke
-                    .as_ref()
-                    .map(|s| has_arrowhead(s) || expands_anchor_dash(s))
-                    .unwrap_or(false)
-        }
-        _ => false,
-    }
+    false
 }
 
 /// **The PRODUCTION router.** Does this element, ITS WHOLE SUBTREE, and (when
@@ -310,7 +240,7 @@ pub fn element_needs_legacy(elem: &Element, caps: Caps) -> bool {
 ///
 /// - **A legacy-only DESCENDANT of a masked element is dropped.**
 ///   [`emit_element`] returns without painting for an element that needs
-///   legacy, so a masked group holding a freeform-gradient child emits the
+///   legacy, so a masked group holding a text it cannot draw emits the
 ///   bracket and simply omits the child. Nothing reports it.
 /// - **Legacy-only MASK ARTWORK deletes the ELEMENT.** `LuminanceClipIn` is
 ///   `α_S ← α_S · M`; artwork that paints nothing gives `M = 0` everywhere, so
@@ -1211,360 +1141,6 @@ fn emit_text_on_path(p: &mut dyn Painter, e: &crate::geometry::element::TextPath
     }
 }
 
-/// A stroke aligned inside/outside rather than centered (RP3 helper).
-fn stroke_non_center(s: Option<&Stroke>) -> bool {
-    s.map(|s| s.align != StrokeAlign::Center).unwrap_or(false)
-}
-
-/// The `Painter` inputs for a PH1-convertible [`Line`](Element::Line): its
-/// path, a solid brush, the stroke style, and the stroke's own opacity.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LinePaint {
-    pub path: Vec<PathCommand>,
-    pub brush: Brush,
-    pub stroke: StrokeStyle,
-    /// The stroke's paint-time opacity (`Stroke::opacity`, today's `stroke_op`).
-    pub stroke_op: f64,
-}
-
-/// Return the `Painter` inputs for `e` IFF a plain `Line` stroke is expressible
-/// on the PH1 seam **byte-identically** to `render.rs`'s legacy Line body,
-/// else `None` (the caller keeps the legacy path). This is the one production
-/// leaf-paint the PH1 conversion routes through the `Painter`.
-///
-/// # Convertible ⟺ every divergence source is absent
-///
-/// Convertible = a stroke is present, with: a solid color (**no** stroke
-/// gradient), **center** alignment (inside/outside add clip ops), **no**
-/// arrowheads (setback + arrowhead draws), **no** variable width
-/// (`width_points`), and **no** anchor-aligned dashing (the dash-expansion
-/// path). `outline` mode is handled by the caller (it takes a different
-/// style) and is NOT convertible here.
-///
-/// # Why the emitted ops are byte-identical to the legacy body
-///
-/// `render.rs`'s Line body, for exactly this case, issues (after the shared
-/// per-element prologue that stays raw `ctx`):
-/// `set_stroke_style_str(css) · set_line_width(w) · set_line_cap · set_line_join
-/// · set_miter_limit · set_line_dash(dash) · set_global_alpha(base·op) ·
-/// begin_path · move_to · line_to · stroke`. A
-/// [`Canvas2dPainter`](super::canvas2d::Canvas2dPainter) with an EMPTY group
-/// stack, on `stroke_path` (whose body is ordered
-/// brush → stroke-style → alpha → path → stroke), emits that identical
-/// sequence when the caller passes `paint_alpha = base_alpha * stroke_op`
-/// (`apply_alpha` multiplies the empty group product `1.0`). `css_color`,
-/// the cap/join strings, and the dash array all match `render.rs` by
-/// construction (same helpers / same mapping).
-pub fn line_painter_inputs(e: &LineElem) -> Option<LinePaint> {
-    let s = e.stroke.as_ref()?;
-    // Solid only — a stroke gradient takes the gradient path.
-    if e.stroke_gradient.is_some() {
-        return None;
-    }
-    // No variable width, no arrowheads, center alignment only.
-    if !e.width_points.is_empty() {
-        return None;
-    }
-    if s.align != StrokeAlign::Center {
-        return None;
-    }
-    if s.start_arrow != crate::geometry::element::Arrowhead::None
-        || s.end_arrow != crate::geometry::element::Arrowhead::None
-    {
-        return None;
-    }
-    // Anchor-aligned dashing with an active pattern takes the dash-expansion
-    // path (and `render.rs` then clears the platform dash); not convertible.
-    if s.dash_align_anchors && !s.dash_array().is_empty() {
-        return None;
-    }
-    Some(LinePaint {
-        path: vec![
-            PathCommand::MoveTo { x: e.x1, y: e.y1 },
-            PathCommand::LineTo { x: e.x2, y: e.y2 },
-        ],
-        brush: Brush::Solid(s.color),
-        stroke: stroke_style(s, s.width),
-        stroke_op: s.opacity,
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Multi-paint production conversion (PH2)
-// ---------------------------------------------------------------------------
-//
-// PH2 extends the PH1 Line pattern to the multi-paint kinds (Rect / Circle /
-// Ellipse / Polygon / Polyline / Path). Each `*_painter_inputs` mirrors
-// `line_painter_inputs`: it returns the resolved `Painter` inputs IFF the paint
-// is display-list-equivalent (contract R4) to `render.rs`'s legacy body — a fill
-// (A3 winding, A4 alpha = base·fill_op) THEN a stroke (A4 alpha = base·stroke_op)
-// — else `None`, and the caller keeps the unchanged legacy path. Circle/Ellipse
-// ride the A2 fill/stroke `ellipse_arc` split.
-//
-// A capability the legacy arm renders that the two-paint seam can't reproduce
-// EXACTLY routes to `None`: a set stroke brush (RP2, Path), variable width,
-// arrowheads (Path), anchor-aligned dashing that EXPANDS into sub-paths
-// (Rect/Path), inside/outside on an ellipse arc (RP3, Circle/Ellipse), and any
-// freeform gradient. `outline` mode is guarded at the call site, exactly as for
-// Line. RP1: a gradient (fill OR stroke) resolves its endpoints on the geometry
-// bbox the legacy arm passes — supplied by the caller, never `Element::bounds()`.
-
-/// The geometry of a convertible element: a path (Rect / Polygon / Polyline /
-/// Path) or the A2 ellipse-arc primitive (Circle / Ellipse).
-#[derive(Debug, Clone, PartialEq)]
-pub enum ConvGeom {
-    Path(Vec<PathCommand>),
-    Arc(EllipseArc),
-}
-
-/// The resolved fill of a convertible element.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ConvFill {
-    pub brush: Brush,
-    pub winding: FillRule,
-    /// The fill's paint-time opacity (`Fill::opacity`, today's `fill_op`).
-    pub op: f64,
-}
-
-/// The resolved stroke of a convertible element. `style.width` is the NOMINAL
-/// width; the inside/outside 2× is applied by [`emit_shape_paint`] with the
-/// build-time clip, mirroring `render.rs`'s `apply_stroke` + `stroke_aligned`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ConvStroke {
-    pub brush: Brush,
-    pub style: StrokeStyle,
-    pub align: StrokeAlign,
-    /// The stroke's paint-time opacity (`Stroke::opacity`, today's `stroke_op`).
-    pub op: f64,
-}
-
-/// The `Painter` inputs for a convertible multi-paint element. Emitted by
-/// [`emit_shape_paint`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct ShapePaint {
-    pub geom: ConvGeom,
-    pub fill: Option<ConvFill>,
-    pub stroke: Option<ConvStroke>,
-}
-
-/// Emit a convertible element through `p`: fill THEN stroke, each at
-/// `base_alpha × paint_op` (A4). Path strokes honor `align` via the build-time
-/// clip lowering (contract A5 / `stroke_aligned`); arc strokes are Center-only
-/// by construction (RP3 keeps non-center circles/ellipses on legacy).
-pub fn emit_shape_paint(p: &mut dyn Painter, sp: &ShapePaint, base_alpha: f64) {
-    if let Some(f) = sp.fill.as_ref() {
-        match &sp.geom {
-            ConvGeom::Path(path) => p.fill_path(path, f.winding, &f.brush, base_alpha * f.op),
-            ConvGeom::Arc(arc) => p.fill_ellipse_arc(arc, f.winding, &f.brush, base_alpha * f.op),
-        }
-    }
-    if let Some(s) = sp.stroke.as_ref() {
-        let alpha = base_alpha * s.op;
-        match &sp.geom {
-            ConvGeom::Arc(arc) => p.stroke_ellipse_arc(arc, &s.brush, &s.style, s.align, alpha),
-            ConvGeom::Path(path) => {
-                emit_aligned_path_stroke(p, path, &s.brush, &s.style, s.align, alpha)
-            }
-        }
-    }
-}
-
-/// Stroke `path` honoring `align` (Center = a bare stroke; Inside/Outside = the
-/// 2× width clipped to the shape). The same lowering as the reference
-/// [`emit_path_stroke`], driven by pre-resolved production inputs.
-fn emit_aligned_path_stroke(
-    p: &mut dyn Painter,
-    path: &[PathCommand],
-    brush: &Brush,
-    style: &StrokeStyle,
-    align: StrokeAlign,
-    alpha: f64,
-) {
-    match align {
-        StrokeAlign::Center => p.stroke_path(path, brush, style, alpha),
-        StrokeAlign::Inside => {
-            p.push_state(super::Transform::IDENTITY);
-            p.clip(path, FillRule::NonZero);
-            p.stroke_path(path, brush, &doubled(style), alpha);
-            p.pop_state();
-        }
-        StrokeAlign::Outside => {
-            let mut clip_path = path.to_vec();
-            clip_path.extend_from_slice(&huge_rect_path());
-            p.push_state(super::Transform::IDENTITY);
-            p.clip(&clip_path, FillRule::EvenOdd);
-            p.stroke_path(path, brush, &doubled(style), alpha);
-            p.pop_state();
-        }
-    }
-}
-
-/// The stroke style at 2× width for the inside/outside clip lowering (the clip
-/// removes the unwanted half — `render.rs::apply_stroke`).
-fn doubled(style: &StrokeStyle) -> StrokeStyle {
-    StrokeStyle { width: style.width * 2.0, ..style.clone() }
-}
-
-/// A gradient that is present AND freeform — never crosses the seam (A5); the
-/// element stays legacy.
-fn is_freeform(grad: Option<&Gradient>) -> bool {
-    grad.map(|g| g.gtype == GradientType::Freeform).unwrap_or(false)
-}
-
-/// Anchor-aligned dashing with an active pattern: the legacy Rect/Path arms
-/// expand it into solid sub-paths via the dash renderer (not one `stroke_path`).
-fn expands_anchor_dash(s: &Stroke) -> bool {
-    s.dash_align_anchors && !s.dash_array().is_empty()
-}
-
-/// A stroke that draws an arrowhead (setback + arrowhead geometry off the seam).
-fn has_arrowhead(s: &Stroke) -> bool {
-    s.start_arrow != Arrowhead::None || s.end_arrow != Arrowhead::None
-}
-
-/// Resolve the optional fill of `(fill, grad)` into a [`ConvFill`] at `winding`.
-fn conv_fill(
-    fill: Option<&Fill>,
-    grad: Option<&Gradient>,
-    bbox: (f64, f64, f64, f64),
-    winding: FillRule,
-) -> Option<ConvFill> {
-    fill_paint(fill, grad, bbox).map(|(brush, op)| ConvFill { brush, winding, op })
-}
-
-/// Resolve the optional stroke of an element into a [`ConvStroke`]. `bbox` is the
-/// geometry box the legacy arm resolves the stroke gradient on (RP1).
-fn conv_stroke(
-    stroke: Option<&Stroke>,
-    grad: Option<&Gradient>,
-    bbox: (f64, f64, f64, f64),
-) -> Option<ConvStroke> {
-    stroke.map(|s| ConvStroke {
-        brush: stroke_brush(s, grad, bbox),
-        style: stroke_style(s, s.width),
-        align: s.align,
-        op: s.opacity,
-    })
-}
-
-/// Convertible [`Rect`](Element::Rect) inputs, or `None` (legacy). `bbox` is the
-/// geometry box `(x, y, w, h)` — the box the legacy Rect arm resolves gradients
-/// on (RP1). A plain and a rounded rect both lower to the path form (fill_path +
-/// aligned stroke_path), display-list-equivalent to the legacy `fill_rect` /
-/// `rect` bodies.
-pub fn rect_painter_inputs(e: &RectElem, bbox: (f64, f64, f64, f64)) -> Option<ShapePaint> {
-    if is_freeform(e.fill_gradient.as_deref()) || is_freeform(e.stroke_gradient.as_deref()) {
-        return None;
-    }
-    if e.stroke.as_ref().map(expands_anchor_dash).unwrap_or(false) {
-        return None;
-    }
-    Some(ShapePaint {
-        geom: ConvGeom::Path(rounded_rect_path(e.x, e.y, e.width, e.height, e.rx, e.ry)),
-        fill: conv_fill(e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, FillRule::NonZero),
-        stroke: conv_stroke(e.stroke.as_ref(), e.stroke_gradient.as_deref(), bbox),
-    })
-}
-
-/// Convertible [`Ellipse`](Element::Ellipse) inputs, or `None`. Equal radii come
-/// through here too -- the circle twin was deleted with the circle kind on
-/// 2026-07-30.
-///
-/// ⚖️ RP3: A NON-CENTRE STROKE STILL STAYS LEGACY **HERE**, AND THAT IS NO
-/// LONGER THE SAME ANSWER [`element_needs_legacy`] GIVES. The 2026-09-01 ruling
-/// lowered the non-centre ellipse stroke on the REFERENCE renderer, through a
-/// four-cubic ring that can be a clip path; this function feeds a DIFFERENT
-/// consumer -- `render.rs`'s per-leaf conversion -- and returns
-/// [`ConvGeom::Arc`], which by construction cannot carry the inside/outside
-/// clip.
-///
-/// ⇒ **The divergence is deliberate and each side is right for its consumer.**
-/// The native walk has no arc-with-alignment primitive, so it takes the ring
-/// and pays [`ELLIPSE_BEZIER_MAX_RADIAL_DEVIATION`]. The web leaf sits beside a
-/// legacy path with a REAL `ctx.ellipse()` that draws the exact conic, so
-/// converting it here would spend R4's one exception to gain nothing --
-/// approximating a shape the caller can already draw perfectly.
-///
-/// ⛔ SO THE "PH2 PRODUCTION-ROUTING MIRROR" COMMENT ON THE ROUTER IS NO LONGER
-/// EXACT FOR ELLIPSES, and saying so is the point of this note: a reader who
-/// assumed the two agreed would look for a bug on whichever side they checked
-/// second. Making them agree means giving this function a `Path` geom, which is
-/// a change to what the WEB app renders and was not asked for by the ruling.
-pub fn ellipse_painter_inputs(e: &EllipseElem, bbox: (f64, f64, f64, f64)) -> Option<ShapePaint> {
-    if is_freeform(e.fill_gradient.as_deref()) || is_freeform(e.stroke_gradient.as_deref()) {
-        return None;
-    }
-    if stroke_non_center(e.stroke.as_ref()) {
-        return None;
-    }
-    Some(ShapePaint {
-        geom: ConvGeom::Arc(EllipseArc::ellipse(e.cx, e.cy, e.rx, e.ry)),
-        fill: conv_fill(e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, FillRule::NonZero),
-        stroke: conv_stroke(e.stroke.as_ref(), e.stroke_gradient.as_deref(), bbox),
-    })
-}
-
-/// Convertible [`Polygon`](Element::Polygon) inputs, or `None`. An empty point
-/// list stays legacy (paints nothing either way). Inside/outside strokes ride
-/// the path clip lowering.
-pub fn polygon_painter_inputs(e: &PolygonElem, bbox: (f64, f64, f64, f64)) -> Option<ShapePaint> {
-    if e.points.is_empty() {
-        return None;
-    }
-    if is_freeform(e.fill_gradient.as_deref()) || is_freeform(e.stroke_gradient.as_deref()) {
-        return None;
-    }
-    Some(ShapePaint {
-        geom: ConvGeom::Path(poly_path(&e.points, true)),
-        fill: conv_fill(e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, FillRule::NonZero),
-        stroke: conv_stroke(e.stroke.as_ref(), e.stroke_gradient.as_deref(), bbox),
-    })
-}
-
-/// Convertible [`Polyline`](Element::Polyline) inputs, or `None`. Like Polygon
-/// but the path is not closed.
-pub fn polyline_painter_inputs(e: &PolylineElem, bbox: (f64, f64, f64, f64)) -> Option<ShapePaint> {
-    if e.points.is_empty() {
-        return None;
-    }
-    if is_freeform(e.fill_gradient.as_deref()) || is_freeform(e.stroke_gradient.as_deref()) {
-        return None;
-    }
-    Some(ShapePaint {
-        geom: ConvGeom::Path(poly_path(&e.points, false)),
-        fill: conv_fill(e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, FillRule::NonZero),
-        stroke: conv_stroke(e.stroke.as_ref(), e.stroke_gradient.as_deref(), bbox),
-    })
-}
-
-/// Convertible [`Path`](Element::Path) inputs, or `None`. `bbox` is
-/// `elem.bounds()` — the box the legacy Path arm resolves gradients on (RP1;
-/// for Path that box IS `bounds()`). RP2: a set `stroke_brush` renders a filled
-/// outline, nothing like a native stroke → legacy. Variable width, arrowheads,
-/// and anchor-dash expansion likewise stay legacy. The A3 fill winding is the
-/// element's `fill_rule` (EvenOdd for boolean-op holes).
-pub fn path_painter_inputs(e: &PathElem, bbox: (f64, f64, f64, f64)) -> Option<ShapePaint> {
-    if is_freeform(e.fill_gradient.as_deref()) || is_freeform(e.stroke_gradient.as_deref()) {
-        return None;
-    }
-    if e.stroke_brush.is_some() || !e.width_points.is_empty() {
-        return None;
-    }
-    if e
-        .stroke
-        .as_ref()
-        .map(|s| has_arrowhead(s) || expands_anchor_dash(s))
-        .unwrap_or(false)
-    {
-        return None;
-    }
-    Some(ShapePaint {
-        geom: ConvGeom::Path(e.d.clone()),
-        fill: conv_fill(e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, e.fill_rule),
-        stroke: conv_stroke(e.stroke.as_ref(), e.stroke_gradient.as_deref(), bbox),
-    })
-}
-
 // ---------------------------------------------------------------------------
 // The reference renderer (Phase-2 gate)
 // ---------------------------------------------------------------------------
@@ -1827,109 +1403,6 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
             crate::document::id_index::draw_original(r, |original| emit_element_with_vis(p, original, eff, vis));
         }
         _ if vis == Visibility::Outline => emit_outline_body(p, elem, eff),
-        Element::Line(e) => {
-            if let Some(s) = e.stroke.as_ref() {
-                let brush = stroke_brush(s, e.stroke_gradient.as_deref(), gradient_bbox(elem));
-                emit_path_stroke(
-                    p,
-                    &[
-                        PathCommand::MoveTo { x: e.x1, y: e.y1 },
-                        PathCommand::LineTo { x: e.x2, y: e.y2 },
-                    ],
-                    &brush,
-                    s,
-                    eff,
-                );
-            }
-        }
-        Element::Rect(e) => {
-            let bbox = gradient_bbox(elem);
-            if e.rx > 0.0 || e.ry > 0.0 {
-                let path = rounded_rect_path(e.x, e.y, e.width, e.height, e.rx, e.ry);
-                emit_fill_path(p, &path, FillRule::NonZero, e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, eff);
-                if let Some(s) = e.stroke.as_ref() {
-                    let brush = stroke_brush(s, e.stroke_gradient.as_deref(), bbox);
-                    emit_path_stroke(p, &path, &brush, s, eff);
-                }
-            } else {
-                let rect = Rect { x: e.x, y: e.y, w: e.width, h: e.height };
-                if let Some((brush, op)) = fill_paint(e.fill.as_ref(), e.fill_gradient.as_deref(), bbox) {
-                    p.fill_rect(rect, &brush, eff * op);
-                }
-                if let Some(s) = e.stroke.as_ref() {
-                    // Center alignment lowers to stroke_rect; inside/outside
-                    // would need the shape as a path for the clip lowering, so
-                    // route those through the path form.
-                    let brush = stroke_brush(s, e.stroke_gradient.as_deref(), bbox);
-                    if s.align == StrokeAlign::Center {
-                        p.stroke_rect(rect, &brush, &stroke_style(s, s.width), eff * s.opacity);
-                    } else {
-                        let path = rounded_rect_path(e.x, e.y, e.width, e.height, 0.0, 0.0);
-                        emit_path_stroke(p, &path, &brush, s, eff);
-                    }
-                }
-            }
-        }
-        Element::Ellipse(e) => {
-            let bbox = gradient_bbox(elem);
-            let arc = EllipseArc::ellipse(e.cx, e.cy, e.rx, e.ry);
-            if let Some((brush, op)) = fill_paint(e.fill.as_ref(), e.fill_gradient.as_deref(), bbox) {
-                p.fill_ellipse_arc(&arc, FillRule::NonZero, &brush, eff * op);
-            }
-            if let Some(s) = e.stroke.as_ref() {
-                let brush = stroke_brush(s, e.stroke_gradient.as_deref(), bbox);
-                // ⭐⭐ RP3 IS RETIRED HERE (council 2026-09-02, EXACT ELLIPSE
-                // EVERYWHERE). This clause used to branch: a CENTRE stroke kept
-                // the exact conic and an inside/outside one rode a four-cubic
-                // bézier ring, because alignment lowers as clip-then-stroke-at-2×
-                // and `Painter::clip` takes a PATH (amendment A5). That ring was
-                // contract R4's single named exception — the one place on this
-                // seam where what is DRAWN changed rather than how it was
-                // expressed, bounded at `ELLIPSE_BEZIER_MAX_RADIAL_DEVIATION`.
-                //
-                // ⇒ **THERE IS NO BRANCH NOW.** The align rides the arc and the
-                // backend does the clip with its own exact conic, so every
-                // ellipse stroke — centre or not — is the true ellipse.
-                // **R4 is back to ZERO named exceptions.**
-                //
-                // ⛔ AND A5 SURVIVES VERBATIM: nothing was added to clipping.
-                // The alternative was an ellipse-clip entry, which A5 forbids by
-                // name. See `Painter::stroke_ellipse_arc` for the full argument.
-                p.stroke_ellipse_arc(
-                    &arc, &brush, &stroke_style(s, s.width), s.align, eff * s.opacity,
-                );
-            }
-        }
-        Element::Polyline(e) => {
-            if !e.points.is_empty() {
-                let path = poly_path(&e.points, false);
-                let bbox = gradient_bbox(elem);
-                emit_fill_path(p, &path, FillRule::NonZero, e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, eff);
-                if let Some(s) = e.stroke.as_ref() {
-                    let brush = stroke_brush(s, e.stroke_gradient.as_deref(), bbox);
-                    emit_path_stroke(p, &path, &brush, s, eff);
-                }
-            }
-        }
-        Element::Polygon(e) => {
-            if !e.points.is_empty() {
-                let path = poly_path(&e.points, true);
-                let bbox = gradient_bbox(elem);
-                emit_fill_path(p, &path, FillRule::NonZero, e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, eff);
-                if let Some(s) = e.stroke.as_ref() {
-                    let brush = stroke_brush(s, e.stroke_gradient.as_deref(), bbox);
-                    emit_path_stroke(p, &path, &brush, s, eff);
-                }
-            }
-        }
-        Element::Path(e) => {
-            let bbox = gradient_bbox(elem);
-            emit_fill_path(p, &e.d, e.fill_rule, e.fill.as_ref(), e.fill_gradient.as_deref(), bbox, eff);
-            if let Some(s) = e.stroke.as_ref() {
-                let brush = stroke_brush(s, e.stroke_gradient.as_deref(), bbox);
-                emit_path_stroke(p, &e.d, &brush, s, eff);
-            }
-        }
         // ⭐ ROW DR: SEGMENTED text takes the tspan walk; flat keeps the single
         // run below. The router has already guaranteed both halves are
         // reachable -- feature-free tspans and a resolvable face.
@@ -2047,45 +1520,10 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                 }
             }
         }
-        // ⭐ ROW CV -- LIVE GEOMETRY, ported from `render.rs`'s `Element::Live`
-        // arm. The element IS its evaluated output: one traced path over the
-        // rings, filled and stroked with the live element's own paint. See
-        // [`live_paint`] for where the geometry and the paint come from.
-        Element::Live(v) => {
-            let (rings, live_fill, live_stroke) = live_paint(v);
-            let path = live_rings_path(&rings);
-            // ⛔ EMPTY GEOMETRY EMITS NOTHING AT ALL -- not an empty fill, not a
-            // begin/close pair. `render.rs` guards the whole block on
-            // `ps.iter().any(|r| r.len() >= 2)`, and that guard is the uniform
-            // failure rule's visible half: a dangling reference, an unknown
-            // concept and a cycle all arrive here as an empty ring set.
-            if !path.is_empty() {
-                // ⚖️ NO GRADIENT, AND THAT IS THE MODEL'S ANSWER RATHER THAN A
-                // SIMPLIFICATION: `Element::fill_gradient`/`stroke_gradient`
-                // return `None` for every `Live` variant -- live elements carry
-                // no gradient field at all -- which is why legacy's Live arm
-                // calls `apply_fill(.., None, (0,0,0,0))` and the plain
-                // `apply_stroke`. The bbox below is therefore never read.
-                // ⛔ ROW EH -- THE RULE COMES FROM THE PRODUCER, NOT FROM THE
-                // RENDERER. These rings are the algorithm layer's own output,
-                // and BOOLEAN.md's carried-rule law (clause 4) declares such a
-                // result EVEN-ODD. `FillRule::NonZero` stood here until 09/02
-                // and refilled every hole a `SubtractFront` cut: the cutter's
-                // interior sits inside two co-oriented rings, so its winding is
-                // ±2. Derived from the constant rather than spelled, so the two
-                // cannot drift.
-                emit_fill_path(p, &path,
-                               FillRule::from(crate::algorithms::boolean::RESULT_FILL_RULE),
-                               live_fill.as_ref(), None,
-                               (0.0, 0.0, 0.0, 0.0), eff);
-                if let Some(s) = live_stroke.as_ref() {
-                    emit_path_stroke(p, &path, &Brush::Solid(s.color), s, eff);
-                }
-            }
-        }
         // ⭐ ROW DR capability 2. The router has already guaranteed a
         // single-font, feature-free run with a resolvable face.
         Element::TextPath(tp) => emit_text_on_path(p, tp, eff),
+        _ => emit_shape(p, elem, eff),
     }
 
     if pushed {
@@ -2187,10 +1625,10 @@ pub(crate) fn live_rings_path(rings: &crate::algorithms::boolean::PolygonSet) ->
 /// * **Scale Strokes ON** draws the child UNDER the matrix: the backend
 ///   strokes in the transformed space, which is "converting the stroke to
 ///   outlines, then scaling", exactly, for any matrix.
-/// * **Scale Strokes OFF** draws the child through [`MappedGeometry`]: every
-///   coordinate the child emits is mapped through the matrix and drawn under
-///   the CURRENT CTM, so the stroke keeps its own width on the mapped geometry
-///   ("the stroke should stay 1pt", on every edge, under any matrix).
+/// * **Scale Strokes OFF** draws the child with every coordinate mapped through
+///   the matrix ([`draw_kept`](crate::geometry::transformed::draw_kept)), so the
+///   stroke keeps its own width on the mapped geometry ("the stroke should stay
+///   1pt", on every edge, under any matrix).
 pub(crate) fn emit_transformed(
     p: &mut dyn Painter,
     t: &crate::geometry::live::TransformedElem,
@@ -2202,181 +1640,7 @@ pub(crate) fn emit_transformed(
         emit_element_with_vis(p, &t.child, eff, vis);
         p.pop_state();
     } else {
-        let mut mapped = MappedGeometry::new(p, t.matrix);
-        emit_element_with_vis(&mut mapped, &t.child, eff, vis);
-    }
-}
-
-/// A painter that maps every coordinate its caller draws through a matrix and
-/// forwards the MAPPED geometry to the inner painter, leaving stroke widths as
-/// the caller authored them: the Scale Strokes OFF half of [`emit_transformed`].
-///
-/// ⭐ A `push_state(t)` inside (the child's own transform, a stroke-align clip
-/// bracket) composes `t` into the mapping and forwards `push_state(IDENTITY)`,
-/// so the inner painter still saves and restores clip and alpha state at the
-/// same points while its CTM never sees the matrix.
-///
-/// ⚠️ LIMITS, stated where the behaviour is:
-/// * A transform the CHILD carries itself scales its own stroke by
-///   √|det| of that transform alone, which is exact only when that transform
-///   is uniform. (The wrapper's matrix never scales the stroke, which is the
-///   point; the child's own stored transform is the old ON representation.)
-/// * Dashes, caps and miters stay in authored units, as the width does.
-/// * A text run is drawn under the full mapping (glyphs have no stroke on
-///   this seam, so there is nothing to keep).
-struct MappedGeometry<'a> {
-    inner: &'a mut dyn Painter,
-    /// The full mapping (wrapper matrix · pushes inside), top of stack last.
-    map: Vec<super::Transform>,
-    /// The pushes inside the wrapper alone, for the child's own stroke scale.
-    local: Vec<super::Transform>,
-}
-
-impl<'a> MappedGeometry<'a> {
-    fn new(inner: &'a mut dyn Painter, matrix: super::Transform) -> Self {
-        Self { inner, map: vec![matrix], local: vec![super::Transform::IDENTITY] }
-    }
-
-    fn top(&self) -> super::Transform {
-        *self.map.last().expect("MappedGeometry: unbalanced pop_state")
-    }
-
-    fn map_path(&self, path: &[PathCommand]) -> Vec<PathCommand> {
-        crate::geometry::transformed::map_path_commands(path, &self.top())
-    }
-
-    /// The authored style with the child's OWN pushes' scale applied (see the
-    /// type's limits), never the wrapper's.
-    fn style(&self, stroke: &StrokeStyle) -> StrokeStyle {
-        let l = *self.local.last().expect("MappedGeometry: unbalanced pop_state");
-        let k = (l.a * l.d - l.b * l.c).abs().sqrt();
-        if k == 1.0 {
-            return stroke.clone();
-        }
-        StrokeStyle {
-            width: stroke.width * k,
-            dash: stroke.dash.iter().map(|d| d * k).collect(),
-            ..stroke.clone()
-        }
-    }
-}
-
-fn rect_as_path(r: &Rect) -> [PathCommand; 5] {
-    [
-        PathCommand::MoveTo { x: r.x, y: r.y },
-        PathCommand::LineTo { x: r.x + r.w, y: r.y },
-        PathCommand::LineTo { x: r.x + r.w, y: r.y + r.h },
-        PathCommand::LineTo { x: r.x, y: r.y + r.h },
-        PathCommand::ClosePath,
-    ]
-}
-
-/// The image of an ellipse arc under an affine map, as an ellipse arc: an
-/// affine image of an ellipse IS an ellipse, so this is exact (no bezier ring,
-/// no new R4 exception), and the backend keeps its stroke align. See
-/// [`crate::geometry::transformed::ellipse_axes_through`] for the derivation.
-fn map_ellipse_arc(m: &super::Transform, arc: &EllipseArc) -> EllipseArc {
-    let (rx, ry, rotation, theta, mirrored) =
-        crate::geometry::transformed::ellipse_axes_through(m, arc.rx, arc.ry, arc.rotation);
-    let sign = if mirrored { -1.0 } else { 1.0 };
-    let (cx, cy) = m.apply_point(arc.cx, arc.cy);
-    EllipseArc {
-        cx,
-        cy,
-        rx,
-        ry,
-        rotation,
-        start: sign * arc.start + theta,
-        end: sign * arc.end + theta,
-        ccw: arc.ccw != mirrored,
-    }
-}
-
-impl Painter for MappedGeometry<'_> {
-    fn supports(&self, cap: crate::painter::capability::Capability) -> bool {
-        self.inner.supports(cap)
-    }
-    fn fill_path(&mut self, path: &[PathCommand], winding: FillRule, brush: &Brush, paint_alpha: f64) {
-        let mapped = self.map_path(path);
-        self.inner.fill_path(&mapped, winding, brush, paint_alpha);
-    }
-    fn stroke_path(&mut self, path: &[PathCommand], brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
-        let (mapped, style) = (self.map_path(path), self.style(stroke));
-        self.inner.stroke_path(&mapped, brush, &style, paint_alpha);
-    }
-    /// A mapped rectangle is not axis-aligned in general, so it goes as a path.
-    fn fill_rect(&mut self, rect: Rect, brush: &Brush, paint_alpha: f64) {
-        self.fill_path(&rect_as_path(&rect), FillRule::NonZero, brush, paint_alpha);
-    }
-    fn stroke_rect(&mut self, rect: Rect, brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
-        self.stroke_path(&rect_as_path(&rect), brush, stroke, paint_alpha);
-    }
-    fn fill_ellipse_arc(&mut self, arc: &EllipseArc, winding: FillRule, brush: &Brush, paint_alpha: f64) {
-        let mapped = map_ellipse_arc(&self.top(), arc);
-        self.inner.fill_ellipse_arc(&mapped, winding, brush, paint_alpha);
-    }
-    fn stroke_ellipse_arc(&mut self, arc: &EllipseArc, brush: &Brush, stroke: &StrokeStyle, align: StrokeAlign, paint_alpha: f64) {
-        let (mapped, style) = (map_ellipse_arc(&self.top(), arc), self.style(stroke));
-        self.inner.stroke_ellipse_arc(&mapped, brush, &style, align, paint_alpha);
-    }
-    fn clip(&mut self, path: &[PathCommand], winding: FillRule) {
-        let mapped = self.map_path(path);
-        self.inner.clip(&mapped, winding);
-    }
-    fn push_state(&mut self, transform: super::Transform) {
-        let (m, l) = (self.top(), *self.local.last().expect("MappedGeometry: unbalanced"));
-        self.map.push(m.multiply(&transform));
-        self.local.push(l.multiply(&transform));
-        self.inner.push_state(super::Transform::IDENTITY);
-    }
-    fn pop_state(&mut self) {
-        assert!(self.map.len() > 1, "MappedGeometry: pop_state below the wrapper");
-        self.map.pop();
-        self.local.pop();
-        self.inner.pop_state();
-    }
-    fn push_group(&mut self, alpha: f64, blend: BlendMode) {
-        self.inner.push_group(alpha, blend);
-    }
-    fn pop_group(&mut self) {
-        self.inner.pop_group();
-    }
-    /// A mask's box stands in the frame it is pushed in, so it is mapped too.
-    fn push_mask_layer(&mut self, mask: Mask) {
-        self.inner.push_mask_layer(match mask {
-            Mask::AlphaRevealOutsideBbox { bbox: b } => {
-                let (x, y, w, h) = crate::geometry::element::aabb_through((b.x, b.y, b.w, b.h), &self.top());
-                Mask::AlphaRevealOutsideBbox { bbox: Rect { x, y, w, h } }
-            }
-            other => other,
-        });
-    }
-    fn pop_mask_layer(&mut self) {
-        self.inner.pop_mask_layer();
-    }
-    fn push_isolated_layer(&mut self, alpha: f64, blend: BlendMode) {
-        self.inner.push_isolated_layer(alpha, blend);
-    }
-    fn pop_isolated_layer(&mut self) {
-        self.inner.pop_isolated_layer();
-    }
-    fn push_knockout_layer(&mut self) {
-        self.inner.push_knockout_layer();
-    }
-    fn push_knockout_shape(&mut self) {
-        self.inner.push_knockout_shape();
-    }
-    fn pop_knockout_shape(&mut self) {
-        self.inner.pop_knockout_shape();
-    }
-    fn pop_knockout_layer(&mut self) {
-        self.inner.pop_knockout_layer();
-    }
-    fn draw_text_run(&mut self, run: &TextRun, brush: &Brush, paint_alpha: f64) {
-        let m = self.top();
-        self.inner.push_state(m);
-        self.inner.draw_text_run(run, brush, paint_alpha);
-        self.inner.pop_state();
+        crate::geometry::transformed::draw_kept(t, |child| emit_element_with_vis(p, child, eff, vis));
     }
 }
 
@@ -2552,7 +1816,7 @@ fn outline_stroke_style() -> StrokeStyle {
 /// a fall-through would now be a real hole, not an unreachable arm: an outlined
 /// group holding a live child would drop the child rather than wireframe it.
 /// `render.rs`'s Live arm branches on `outline` like every other arm does.
-fn emit_outline_body(p: &mut dyn Painter, elem: &Element, eff: f64) {
+pub(crate) fn emit_outline_body(p: &mut dyn Painter, elem: &Element, eff: f64) {
     let brush = Brush::Solid(Color::rgb(0.0, 0.0, 0.0));
     let style = outline_stroke_style();
     match elem {
@@ -2637,34 +1901,187 @@ fn emit_fill_path(
     }
 }
 
-/// Emit a stroke of `path` honoring `s.align` via a build-time clip lowering
-/// (contract: inside/outside stroke = 2× width clipped to the shape, exactly
-/// today's `stroke_aligned`). Center is a bare `stroke_path`.
-fn emit_path_stroke(p: &mut dyn Painter, path: &[PathCommand], brush: &Brush, s: &Stroke, eff: f64) {
-    let alpha = eff * s.opacity;
-    match s.align {
-        StrokeAlign::Center => {
-            p.stroke_path(path, brush, &stroke_style(s, s.width), alpha);
+/// One shape in its own paint, in the space the caller has set up, at the alpha
+/// `eff`: its fill, then its stroke. Every painter draws a shape here, the web's
+/// canvas walk too.
+///
+/// A live shape is its evaluated output, filled and stroked with its own paint
+/// ([`live_paint`]): nothing at all where that is empty (a dangling reference,
+/// an unknown concept, a cycle). Its rings are the algorithm layer's, which
+/// declares them even-odd (BOOLEAN.md, clause 4).
+pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
+    let (fill, fill_gradient) = (elem.fill(), elem.fill_gradient());
+    let closed = |path: Vec<PathCommand>| (path, FillRule::NonZero, &[][..], false);
+    let (path, rule, widths, arrows): (Vec<PathCommand>, FillRule, &[StrokeWidthPoint], bool) = match elem {
+        Element::Line(e) => (
+            vec![PathCommand::MoveTo { x: e.x1, y: e.y1 }, PathCommand::LineTo { x: e.x2, y: e.y2 }],
+            FillRule::NonZero, &e.width_points[..], true),
+        Element::Rect(e) => closed(rect_geometry_path(e)),
+        Element::Ellipse(e) => closed(ellipse_path(e)),
+        Element::Polyline(e) if !e.points.is_empty() => (poly_path(&e.points, false), FillRule::NonZero, &[][..], true),
+        Element::Polygon(e) if !e.points.is_empty() => closed(poly_path(&e.points, true)),
+        Element::Path(e) => (e.d.clone(), e.fill_rule, &e.width_points[..], true),
+        Element::Live(v) => {
+            let (rings, fill, stroke) = live_paint(v);
+            let (path, rule) = (live_rings_path(&rings), crate::algorithms::boolean::RESULT_FILL_RULE.into());
+            if !path.is_empty() {
+                emit_fill_path(p, &path, rule, fill.as_ref(), None, (0.0, 0.0, 0.0, 0.0), eff);
+                if let Some(s) = &stroke {
+                    emit_stroke(p, &path, &Stroked { stroke: s, brush: Brush::Solid(s.color), rule, widths: &[], arrows: false }, eff);
+                }
+            }
+            return;
         }
-        StrokeAlign::Inside => {
-            // save · clip(path) · stroke(2×) · restore.
+        _ => return,
+    };
+    let bbox = gradient_bbox(elem);
+    // A plain box and an ellipse are drawn as what they are.
+    match elem {
+        Element::Line(_) => {}
+        Element::Rect(e) if e.rx <= 0.0 && e.ry <= 0.0 => {
+            if let Some((brush, op)) = fill_paint(fill, fill_gradient, bbox) {
+                p.fill_rect(Rect { x: e.x, y: e.y, w: e.width, h: e.height }, &brush, eff * op);
+            }
+        }
+        Element::Ellipse(e) => {
+            if let Some((brush, op)) = fill_paint(fill, fill_gradient, bbox) {
+                p.fill_ellipse_arc(&EllipseArc::ellipse(e.cx, e.cy, e.rx, e.ry), FillRule::NonZero, &brush, eff * op);
+            }
+        }
+        _ => emit_fill_path(p, &path, rule, fill, fill_gradient, bbox, eff),
+    }
+    if let Element::Path(e) = elem {
+        if e.stroke_brush.as_deref().is_some_and(|slug| emit_brushed(p, e, slug, eff)) {
+            return;
+        }
+    }
+    let Some(s) = elem.stroke() else { return };
+    let brush = stroke_brush(s, elem.stroke_gradient(), bbox);
+    match elem {
+        Element::Rect(e) if e.rx <= 0.0 && e.ry <= 0.0 && s.align == StrokeAlign::Center && !has_aligned_dashes(s) => {
+            p.stroke_rect(Rect { x: e.x, y: e.y, w: e.width, h: e.height }, &brush, &stroke_style(s, s.width), eff * s.opacity);
+        }
+        Element::Ellipse(e) if !has_aligned_dashes(s) => {
+            p.stroke_ellipse_arc(&EllipseArc::ellipse(e.cx, e.cy, e.rx, e.ry), &brush, &stroke_style(s, s.width), s.align, eff * s.opacity);
+        }
+        _ => emit_stroke(p, &path, &Stroked { stroke: s, brush, rule, widths, arrows }, eff),
+    }
+}
+
+/// A stroke, and what its shape says about how it is drawn.
+struct Stroked<'a> {
+    stroke: &'a Stroke,
+    /// Its gradient, or its colour.
+    brush: Brush,
+    /// What is inside the shape, for a stroke on one side of its path.
+    rule: FillRule,
+    /// Its width profile; empty for one width all along.
+    widths: &'a [StrokeWidthPoint],
+    /// Whether the shape has ends for arrowheads to stand at.
+    arrows: bool,
+}
+
+/// Whether the dashes are laid out from corner to corner (DASH_ALIGN.md), so
+/// that the painter is given each as a line of its own.
+fn has_aligned_dashes(s: &Stroke) -> bool {
+    s.dash_align_anchors && !s.dash_array().is_empty()
+}
+
+/// A stroke along `path` (STROKE.md, How a stroke is drawn): cut short where an
+/// arrowhead takes over, then one line, or a line for each aligned dash, or the
+/// outline of its width profile; then the arrowheads, in its colour.
+fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f64) {
+    let (s, alpha) = (look.stroke, eff * look.stroke.opacity);
+    let (start, end) = if look.arrows { arrowheads::setbacks(s) } else { (0.0, 0.0) };
+    let cut = (start > 0.0 || end > 0.0).then(|| crate::algorithms::arrow_trim::trim_path(path, start, end));
+    let drawn = cut.as_deref().unwrap_or(path);
+    let style = |width: f64| {
+        let style = stroke_style(s, width);
+        // The head covers the end of the line, which is cut square under it.
+        if cut.is_some() { StrokeStyle { cap: super::LineCap::Butt, ..style } } else { style }
+    };
+    if !look.widths.is_empty() {
+        use crate::algorithms::offset_path::{flatten_outline, variable_width_outline_line, variable_width_outline_path, CAP_ARC_STEPS};
+        let cap = style(0.0).cap;
+        let outline = match *drawn {
+            [PathCommand::MoveTo { x: x1, y: y1 }, PathCommand::LineTo { x: x2, y: y2 }] => variable_width_outline_line(x1, y1, x2, y2, look.widths, cap),
+            _ => variable_width_outline_path(drawn, look.widths, cap),
+        };
+        fill_polygon(p, &flatten_outline(&outline, CAP_ARC_STEPS), &Brush::Solid(s.color), alpha);
+    } else {
+        let dashes;
+        let lines = if has_aligned_dashes(s) {
+            dashes = crate::algorithms::dash_renderer::expand_dashed_stroke(drawn, s.dash_array(), true).concat();
+            &dashes
+        } else {
+            drawn
+        };
+        let align = s.on(is_closed_path(path));
+        if lines.is_empty() {
+            // The heads take up the whole path.
+        } else if align == StrokeAlign::Center {
+            p.stroke_path(lines, &look.brush, &style(s.width), alpha);
+        } else {
+            // On one side: twice as wide, and the other side clipped away
+            // (contract A5: the caller builds the region, a huge box less the
+            // shape for the outside).
             p.push_state(super::Transform::IDENTITY);
-            p.clip(path, FillRule::NonZero);
-            p.stroke_path(path, brush, &stroke_style(s, s.width * 2.0), alpha);
+            if align == StrokeAlign::Inside {
+                p.clip(path, look.rule);
+            } else {
+                p.clip(&[path, &huge_rect_path()].concat(), FillRule::EvenOdd);
+            }
+            p.stroke_path(lines, &look.brush, &style(s.width * 2.0), alpha);
             p.pop_state();
         }
-        StrokeAlign::Outside => {
-            // save · clip(path + huge rect, evenodd → outside) · stroke(2×) ·
-            // restore. The compound clip path is caller-built (contract A5:
-            // clip is path-only; the even-odd outside trick lives at the call
-            // site).
-            let mut clip_path = path.to_vec();
-            clip_path.extend_from_slice(&huge_rect_path());
-            p.push_state(super::Transform::IDENTITY);
-            p.clip(&clip_path, FillRule::EvenOdd);
-            p.stroke_path(path, brush, &stroke_style(s, s.width * 2.0), alpha);
-            p.pop_state();
+    }
+    if look.arrows {
+        let ink = Brush::Solid(s.color);
+        for head in arrowheads::heads(path, s) {
+            if head.filled {
+                p.fill_path(&head.path, FillRule::NonZero, &ink, alpha);
+            } else {
+                p.fill_path(&head.path, FillRule::NonZero, &Brush::Solid(Color::WHITE), alpha);
+                p.stroke_path(&head.path, &ink, &outline_stroke_style(), alpha);
+            }
         }
+    }
+}
+
+/// The stroke of `e` as the brush `slug` draws it (BRUSHES.md, Stroke styling
+/// interaction). False, and nothing drawn, where no library has that brush.
+fn emit_brushed(p: &mut dyn Painter, e: &PathElem, slug: &str, eff: f64) -> bool {
+    use crate::algorithms::{art_along_path::art_along_path, brush_json::*, bristle_stroke::bristle_stroke,
+                            calligraphic_outline::calligraphic_outline, pattern_along_path::pattern_along_path};
+    let Some(master) = lookup_brush(slug) else { return false };
+    let brush = effective_brush(&master, e.stroke_brush_overrides.as_deref());
+    let (color, width, opacity) = e.stroke.as_ref().map_or((Color::BLACK, 1.0, 1.0), |s| (s.color, s.width, s.opacity));
+    let pieces = if let Some(b) = calligraphic_from_json(&brush) {
+        vec![calligraphic_outline(&e.d, &b)]
+    } else if let Some(b) = art_from_json(&brush, width) {
+        art_along_path(&e.d, &b)
+    } else if let Some(b) = pattern_from_json(&brush, width) {
+        pattern_along_path(&e.d, &b)
+    } else if let Some(b) = bristle_from_json(&brush, width) {
+        // Bristles build up where they cross, at the brush's own opacity.
+        let ink = Brush::Solid(color.with_alpha(b.alpha()));
+        let style = StrokeStyle { width: b.line_width(), cap: super::LineCap::Round, ..outline_stroke_style() };
+        for line in bristle_stroke(&e.d, &b).iter().filter(|l| l.len() > 1) {
+            p.stroke_path(&poly_path(line, false), &ink, &style, eff);
+        }
+        return true;
+    } else {
+        return false;
+    };
+    for piece in &pieces {
+        fill_polygon(p, piece, &Brush::Solid(color), eff * opacity);
+    }
+    true
+}
+
+fn fill_polygon(p: &mut dyn Painter, points: &[(f64, f64)], brush: &Brush, alpha: f64) {
+    if points.len() > 2 {
+        p.fill_path(&poly_path(points, true), FillRule::NonZero, brush, alpha);
     }
 }
 
@@ -2721,7 +2138,8 @@ fn stroke_style(s: &Stroke, width: f64) -> StrokeStyle {
 /// Build a `LinearGradient`/`RadialGradient` brush with endpoints resolved from
 /// the element bbox + angle/aspect at BUILD time (contract R3: the Painter
 /// never sees `angle`/`aspect_ratio`). Ports `render.rs::make_canvas_gradient`.
-/// `None` for a freeform gradient or fewer than two stops.
+/// `None` for a freeform gradient, which nothing draws yet, or fewer than two
+/// stops: the shape is in the colour under it.
 fn resolve_gradient(g: &Gradient, bbox: (f64, f64, f64, f64)) -> Option<Brush> {
     if g.stops.len() < 2 {
         return None;
@@ -2769,28 +2187,30 @@ fn resolve_gradient(g: &Gradient, bbox: (f64, f64, f64, f64)) -> Option<Brush> {
 // Geometry helpers
 // ---------------------------------------------------------------------------
 
-/// The circle/ellipse Bézier constant, `4/3 · (√2 − 1)`.
-///
-/// The value that makes a cubic meet a quarter-arc at both ends WITH MATCHING
-/// TANGENTS. It is not a fitted constant and not a tuning knob: it falls out of
-/// requiring the curve to pass through the arc's endpoints with the right
-/// derivative, which is why the same digits appear in `geometry::pdf` and
-/// `canvas::arrowheads` — three sites, one derivation.
-// ⚰️ UNUSED SINCE RP3 RETIRED (council 2026-09-02): its only consumer was
-// `ellipse_bezier_path`, deleted with the exception it served. Kept rather than
-// deleted because `canvas::arrowheads` and `geometry::pdf` each carry their OWN
-// copy of this literal, and this is the crate's one DERIVED copy -- its test
-// checks it against 4/3·(√2−1). The consolidation is available, not taken here:
-// RP3's scope is the ellipse stroke, not three call sites' constants.
-#[allow(dead_code)]
+/// The circle/ellipse Bézier constant, `4/3 · (√2 − 1)`: the value that makes a
+/// cubic meet a quarter-arc at both ends with matching tangents.
 pub(crate) const ELLIPSE_KAPPA: f64 = 0.5522847498307933;
-
-
 
 /// A rect's outline as the path this renderer strokes for it (corner radii
 /// included), for a caller that must map it (Release Transform, OFF).
 pub(crate) fn rect_geometry_path(e: &RectElem) -> Vec<PathCommand> {
     rounded_rect_path(e.x, e.y, e.width, e.height, e.rx, e.ry)
+}
+
+/// An ellipse's outline from its right end, one curve to a quarter: for what
+/// follows it piece by piece. The shape itself is drawn as an ellipse.
+fn ellipse_path(e: &EllipseElem) -> Vec<PathCommand> {
+    let (kx, ky) = (e.rx * ELLIPSE_KAPPA, e.ry * ELLIPSE_KAPPA);
+    let curve = |x1, y1, x2, y2, x, y| PathCommand::CurveTo { x1, y1, x2, y2, x, y };
+    let (left, right, top, bottom) = (e.cx - e.rx, e.cx + e.rx, e.cy - e.ry, e.cy + e.ry);
+    vec![
+        PathCommand::MoveTo { x: right, y: e.cy },
+        curve(right, e.cy + ky, e.cx + kx, bottom, e.cx, bottom),
+        curve(e.cx - kx, bottom, left, e.cy + ky, left, e.cy),
+        curve(left, e.cy - ky, e.cx - kx, top, e.cx, top),
+        curve(e.cx + kx, top, right, e.cy - ky, right, e.cy),
+        PathCommand::ClosePath,
+    ]
 }
 
 fn rounded_rect_path(x: f64, y: f64, w: f64, h: f64, rx_in: f64, ry_in: f64) -> Vec<PathCommand> {
@@ -2885,6 +2305,17 @@ fn huge_rect_path() -> [PathCommand; 5] {
         PathCommand::LineTo { x: -1e6, y: 1e6 },
         PathCommand::ClosePath,
     ]
+}
+
+/// A letter whose spacing no reader can read: what no painter of this seam
+/// draws, on any backend, for the tests of who is asked and what is refused.
+#[cfg(test)]
+pub(crate) fn unpaintable_text() -> Element {
+    let doc = crate::geometry::svg::svg_to_document(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><g><text x=\"2\" y=\"8\" font-size=\"8\" fill=\"rgb(0,0,0)\">a</text></g></svg>");
+    let mut text = doc.get_element(&vec![0, 0]).expect("the letter").clone();
+    if let Element::Text(t) = &mut text { t.letter_spacing = "wide".into(); }
+    text
 }
 
 #[cfg(test)]
