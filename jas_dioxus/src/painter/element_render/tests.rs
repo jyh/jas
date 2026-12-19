@@ -12,9 +12,7 @@
 //! `cargo test -p jas_dioxus regenerate_reference_goldens -- --ignored`.
 
 use super::{
-    element_needs_legacy, ellipse_painter_inputs, emit_element, subtree_needs_legacy,
-    emit_shape_paint, line_painter_inputs, path_painter_inputs, polygon_painter_inputs,
-    polyline_painter_inputs, rect_painter_inputs, ConvGeom, ShapePaint,
+    element_needs_legacy, emit_element, emit_shape, subtree_needs_legacy,
 };
 use crate::painter::capability::{Capability, Caps};
 use crate::painter::recording::Command;
@@ -364,13 +362,7 @@ fn render_line_convert() -> String {
         common: common(),
         stroke_gradient: None,
     };
-    let lp = line_painter_inputs(&e).expect("convertible");
-    let base_alpha = 1.0_f64;
-    let mut rec = RecordingPainter::new();
-    rec.stroke_path(&lp.path, &lp.brush, &lp.stroke, base_alpha * lp.stroke_op);
-    let mut json = rec.to_canonical_json();
-    json.push('\n');
-    json
+    record_shape(&Element::Line(e), 1.0)
 }
 
 /// ON-DEMAND regenerator — rewrites every committed golden. Ignored so it never
@@ -389,7 +381,7 @@ fn regenerate_reference_goldens() {
     eprintln!("wrote {path}");
     for (name, sp, alpha) in convert_cases() {
         let path = golden_path(name);
-        std::fs::write(&path, record_convert(&sp, alpha)).expect("write convert golden");
+        std::fs::write(&path, record_shape(&sp, alpha)).expect("write convert golden");
         eprintln!("wrote {path}");
     }
 }
@@ -771,24 +763,6 @@ fn a_disabled_mask_is_not_a_capability_question() {
 }
 
 #[test]
-fn freeform_gradient_needs_legacy() {
-    let mut e = RectElem {
-        x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
-        fill: fill(Color::WHITE), stroke: None,
-        common: common(), fill_gradient: None, stroke_gradient: None,
-    };
-    e.fill_gradient = Some(Box::new(Gradient { gtype: GradientType::Freeform, ..Gradient::default() }));
-    let e = Element::Rect(e);
-    assert!(element_needs_legacy(&e, Caps::NONE), "freeform gradient stays legacy");
-    // ⛔ AND IT STAYS LEGACY ON A BACKEND THAT CAN DO EVERYTHING. A freeform
-    // gradient is a BUILD-TIME lowering concern that never crosses the seam
-    // (contract A5) -- there is no capability for it and there must not be one,
-    // or the router would start asking backends about a question they cannot
-    // answer. The two clauses of this router are different KINDS of "no".
-    assert!(element_needs_legacy(&e, all_caps()), "freeform gradient is not a backend question");
-}
-
-#[test]
 fn groups_and_shapes_do_not_need_legacy() {
     // Sanity: nested groups and plain shapes route through the seam.
     for (_name, doc) in reference_docs() {
@@ -797,51 +771,6 @@ fn groups_and_shapes_do_not_need_legacy() {
                     "reference-doc element should convert on any backend with a layer to fade it on");
         }
     }
-}
-
-#[test]
-fn plain_line_is_painter_convertible() {
-    let e = LineElem {
-        x1: 5.0, y1: 6.0, x2: 100.0, y2: 40.0,
-        stroke: Some(stroke(Color::rgb(0.0, 0.5, 0.0), 3.0)),
-        width_points: vec![],
-        common: common(),
-        stroke_gradient: None,
-    };
-    let lp = line_painter_inputs(&e).expect("plain solid center line converts");
-    assert_eq!(lp.path.len(), 2);
-    assert_eq!(lp.stroke.width, 3.0);
-    assert_eq!(lp.stroke_op, 1.0);
-    assert!(matches!(lp.brush, crate::painter::Brush::Solid(_)));
-}
-
-#[test]
-fn arrowed_line_is_not_convertible() {
-    let mut s = stroke(Color::BLACK, 2.0);
-    s.end_arrow = Arrowhead::SimpleArrow;
-    let e = LineElem {
-        x1: 0.0, y1: 0.0, x2: 10.0, y2: 0.0,
-        stroke: Some(s), width_points: vec![], common: common(), stroke_gradient: None,
-    };
-    assert!(line_painter_inputs(&e).is_none(), "an arrowhead forces legacy");
-}
-
-#[test]
-fn gradient_or_aligned_line_is_not_convertible() {
-    // Inside alignment → legacy.
-    let e1 = LineElem {
-        x1: 0.0, y1: 0.0, x2: 10.0, y2: 0.0,
-        stroke: Some(stroke_aligned(Color::BLACK, 2.0, StrokeAlign::Inside)),
-        width_points: vec![], common: common(), stroke_gradient: None,
-    };
-    assert!(line_painter_inputs(&e1).is_none(), "inside align forces legacy");
-    // Stroke gradient → legacy.
-    let e2 = LineElem {
-        x1: 0.0, y1: 0.0, x2: 10.0, y2: 0.0,
-        stroke: Some(stroke(Color::BLACK, 2.0)),
-        width_points: vec![], common: common(), stroke_gradient: Some(linear_grad(0.0)),
-    };
-    assert!(line_painter_inputs(&e2).is_none(), "stroke gradient forces legacy");
 }
 
 /// The convertible-line Painter op is byte-stable: recording the same line's
@@ -876,18 +805,18 @@ fn anchor_dash(width: f64) -> Stroke {
     s
 }
 
-/// Record the Painter ops for a convertible element (as the production call
-/// site does), canonically. Shared by the gate test and the regenerator.
-fn record_convert(sp: &ShapePaint, base_alpha: f64) -> String {
+/// What is painted for one shape, canonically. Shared by the gate test and the
+/// regenerator.
+fn record_shape(shape: &Element, base_alpha: f64) -> String {
     let mut rec = RecordingPainter::new();
-    emit_shape_paint(&mut rec, sp, base_alpha);
+    emit_shape(&mut rec, shape, base_alpha);
     let mut json = rec.to_canonical_json();
     json.push('\n');
     json
 }
 
-/// The convertible reference elements: `(golden name, resolved paint, base_alpha)`.
-fn convert_cases() -> Vec<(&'static str, ShapePaint, f64)> {
+/// The reference shapes: `(golden name, the shape, base_alpha)`.
+fn convert_cases() -> Vec<(&'static str, Element, f64)> {
     vec![
         ("ref_rect_convert", rect_case(), 0.9),
         ("ref_rect_gradstroke_convert", rect_gradstroke_case(), 1.0),
@@ -899,7 +828,7 @@ fn convert_cases() -> Vec<(&'static str, ShapePaint, f64)> {
     ]
 }
 
-fn path_case() -> ShapePaint {
+fn path_case() -> Element {
     // A two-subpath EvenOdd path (boolean-op output) with a fill and a solid
     // center stroke — locks the A3 winding riding fill_path.
     let e = PathElem {
@@ -918,15 +847,10 @@ fn path_case() -> ShapePaint {
         common: common(),
         ..PathElem::default()
     };
-    path_painter_inputs(&e, elem_bounds_path(&e)).expect("convertible path")
+    Element::Path(e)
 }
 
-/// The bbox the legacy Path arm resolves gradients on (`elem.bounds()`).
-fn elem_bounds_path(e: &PathElem) -> (f64, f64, f64, f64) {
-    Element::Path(e.clone()).bounds()
-}
-
-fn rect_gradstroke_case() -> ShapePaint {
+fn rect_gradstroke_case() -> Element {
     // A wide gradient STROKE must resolve its gradient on the geometry bbox
     // the legacy Rect arm passes; a stroke-inflated bbox (±10 here) would
     // shift the recorded gradient endpoints and diverge from this golden.
@@ -938,192 +862,69 @@ fn rect_gradstroke_case() -> ShapePaint {
         fill_gradient: None,
         stroke_gradient: Some(linear_grad(0.0)),
     };
-    rect_painter_inputs(&e, (e.x, e.y, e.width, e.height))
-        .expect("convertible gradient-stroke rect")
+    Element::Rect(e)
 }
 
-fn polygon_case() -> ShapePaint {
+fn polygon_case() -> Element {
     let e = PolygonElem {
         points: vec![(40.0, 180.0), (100.0, 180.0), (80.0, 240.0), (50.0, 230.0)],
         fill: fill_op(Color::rgb(0.2, 0.6, 0.3), 0.9),
         stroke: Some(stroke(Color::BLACK, 2.0)),
         common: common(), fill_gradient: None, stroke_gradient: None,
     };
-    polygon_painter_inputs(&e, super::poly_bbox(&e.points)).expect("convertible polygon")
+    Element::Polygon(e)
 }
 
-fn polyline_case() -> ShapePaint {
+fn polyline_case() -> Element {
     let e = PolylineElem {
         points: vec![(20.0, 200.0), (60.0, 150.0), (110.0, 210.0), (160.0, 160.0)],
         fill: None,
         stroke: Some(stroke(Color::rgb(0.8, 0.4, 0.0), 2.5)),
         common: common(), fill_gradient: None, stroke_gradient: None,
     };
-    polyline_painter_inputs(&e, super::poly_bbox(&e.points)).expect("convertible polyline")
+    Element::Polyline(e)
 }
 
-fn ellipse_bbox(e: &EllipseElem) -> (f64, f64, f64, f64) {
-    (e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0)
-}
-
-fn ellipse_case() -> ShapePaint {
+fn ellipse_case() -> Element {
     let e = EllipseElem {
         cx: 120.0, cy: 80.0, rx: 60.0, ry: 35.0,
         fill: fill(Color::rgb(0.2, 0.4, 0.8)),
         stroke: Some(stroke(Color::rgb(0.1, 0.1, 0.1), 1.5)),
         common: common(), fill_gradient: None, stroke_gradient: None,
     };
-    ellipse_painter_inputs(&e, ellipse_bbox(&e)).expect("convertible ellipse")
+    Element::Ellipse(e)
 }
 
-// A round ellipse. Kept as its own helper so the circle-shaped assertions below
-// stay legible after the circle KIND went away -- they are still about round
-// geometry, which did not.
-fn circle_bbox(e: &EllipseElem) -> (f64, f64, f64, f64) {
-    (e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0)
-}
-
-fn circle_case() -> ShapePaint {
+fn circle_case() -> Element {
     let e = EllipseElem {
         cx: 90.0, cy: 70.0, rx: 45.0, ry: 45.0,
         fill: fill_op(Color::rgb(0.9, 0.3, 0.2), 0.7),
         stroke: Some(stroke(Color::BLACK, 2.5)),
         common: common(), fill_gradient: None, stroke_gradient: None,
     };
-    ellipse_painter_inputs(&e, circle_bbox(&e)).expect("convertible circle")
+    Element::Ellipse(e)
 }
 
-fn rect_case() -> ShapePaint {
+fn rect_case() -> Element {
     let e = RectElem {
         x: 15.0, y: 25.0, width: 120.0, height: 70.0, rx: 10.0, ry: 6.0,
         fill: fill_op(Color::rgb(0.2, 0.5, 0.8), 0.85),
         stroke: Some(stroke(Color::rgb(0.1, 0.1, 0.1), 3.0)),
         common: common(), fill_gradient: None, stroke_gradient: None,
     };
-    rect_painter_inputs(&e, (e.x, e.y, e.width, e.height)).expect("convertible rect")
+    Element::Rect(e)
 }
 
 /// Every convert case serializes to exactly its committed golden.
 #[test]
 fn convert_ops_match_goldens() {
     for (name, sp, alpha) in convert_cases() {
-        let json = record_convert(&sp, alpha);
+        let json = record_shape(&sp, alpha);
         let golden = std::fs::read_to_string(golden_path(name))
             .unwrap_or_else(|_| panic!("missing golden {name}; run regenerate_reference_goldens"));
         assert_eq!(json.trim(), golden.trim(), "convert case {name} diverged from its golden");
     }
 }
-
-// -- Rect --------------------------------------------------------------------
-
-fn plain_rect_elem() -> RectElem {
-    RectElem {
-        x: 15.0, y: 25.0, width: 120.0, height: 70.0, rx: 0.0, ry: 0.0,
-        fill: fill(Color::rgb(0.2, 0.5, 0.8)),
-        stroke: Some(stroke(Color::BLACK, 2.0)),
-        common: common(), fill_gradient: None, stroke_gradient: None,
-    }
-}
-
-#[test]
-fn rect_plain_solid_is_convertible() {
-    let e = plain_rect_elem();
-    let sp = rect_painter_inputs(&e, (e.x, e.y, e.width, e.height)).expect("plain rect converts");
-    assert!(sp.fill.is_some(), "has a fill");
-    assert!(sp.stroke.is_some(), "has a stroke");
-    assert!(matches!(sp.geom, ConvGeom::Path(_)), "rect lowers to a path");
-}
-
-#[test]
-fn rect_freeform_gradient_not_convertible() {
-    let mut e = plain_rect_elem();
-    e.fill_gradient = Some(freeform_grad());
-    assert!(
-        rect_painter_inputs(&e, (e.x, e.y, e.width, e.height)).is_none(),
-        "freeform fill gradient stays legacy"
-    );
-    let mut e = plain_rect_elem();
-    e.stroke_gradient = Some(freeform_grad());
-    assert!(
-        rect_painter_inputs(&e, (e.x, e.y, e.width, e.height)).is_none(),
-        "freeform stroke gradient stays legacy"
-    );
-}
-
-#[test]
-fn rect_anchor_dash_not_convertible() {
-    let mut e = plain_rect_elem();
-    e.stroke = Some(anchor_dash(3.0));
-    assert!(
-        rect_painter_inputs(&e, (e.x, e.y, e.width, e.height)).is_none(),
-        "anchor-aligned dashing expands to sub-paths — stays legacy"
-    );
-}
-
-#[test]
-fn rect_regular_dash_is_convertible() {
-    // A plain (non-anchor) dash carries in the stroke style — convertible.
-    let mut s = stroke(Color::BLACK, 2.0);
-    s.dash_pattern[0] = 6.0;
-    s.dash_pattern[1] = 3.0;
-    s.dash_len = 2;
-    let mut e = plain_rect_elem();
-    e.stroke = Some(s);
-    let sp = rect_painter_inputs(&e, (e.x, e.y, e.width, e.height)).expect("regular dash converts");
-    let cs = sp.stroke.expect("stroke");
-    assert_eq!(cs.style.dash, vec![6.0, 3.0], "the dash pattern crosses the seam");
-}
-
-// -- Circle ------------------------------------------------------------------
-
-fn plain_circle_elem() -> EllipseElem {
-    EllipseElem {
-        cx: 90.0, cy: 70.0, rx: 45.0, ry: 45.0,
-        fill: fill(Color::rgb(0.9, 0.3, 0.2)),
-        stroke: Some(stroke(Color::BLACK, 2.0)),
-        common: common(), fill_gradient: None, stroke_gradient: None,
-    }
-}
-
-#[test]
-fn circle_center_solid_is_convertible() {
-    let e = plain_circle_elem();
-    let sp = ellipse_painter_inputs(&e, circle_bbox(&e)).expect("center circle converts");
-    assert!(matches!(sp.geom, ConvGeom::Arc(_)), "circle lowers to an ellipse arc");
-    assert!(sp.fill.is_some() && sp.stroke.is_some());
-}
-
-#[test]
-fn circle_non_center_stroke_not_convertible() {
-    for align in [StrokeAlign::Inside, StrokeAlign::Outside] {
-        let mut e = plain_circle_elem();
-        e.stroke = Some(stroke_aligned(Color::BLACK, 4.0, align));
-        assert!(
-            ellipse_painter_inputs(&e, circle_bbox(&e)).is_none(),
-            "RP3: a {align:?}-aligned circle stroke stays legacy"
-        );
-    }
-}
-
-#[test]
-fn circle_freeform_gradient_not_convertible() {
-    let mut e = plain_circle_elem();
-    e.fill_gradient = Some(freeform_grad());
-    assert!(ellipse_painter_inputs(&e, circle_bbox(&e)).is_none());
-}
-
-#[test]
-fn circle_anchor_dash_renders_solid_and_converts() {
-    // A circle has no dasher-expansion arm: anchor dashing renders SOLID in
-    // legacy (the platform dash is cleared), and the seam clears it too — so
-    // the circle stays convertible with an empty dash (equivalent, not excluded).
-    let mut e = plain_circle_elem();
-    e.stroke = Some(anchor_dash(3.0));
-    let sp = ellipse_painter_inputs(&e, circle_bbox(&e)).expect("anchor-dash circle still converts");
-    assert!(sp.stroke.expect("stroke").style.dash.is_empty(), "anchor dash lowers to solid");
-}
-
-// -- Ellipse -----------------------------------------------------------------
 
 fn plain_ellipse_elem() -> EllipseElem {
     EllipseElem {
@@ -1134,231 +935,70 @@ fn plain_ellipse_elem() -> EllipseElem {
     }
 }
 
-#[test]
-fn ellipse_center_solid_is_convertible() {
-    let e = plain_ellipse_elem();
-    let sp = ellipse_painter_inputs(&e, ellipse_bbox(&e)).expect("center ellipse converts");
-    assert!(matches!(sp.geom, ConvGeom::Arc(_)), "ellipse lowers to an ellipse arc");
-}
-
-#[test]
-fn ellipse_non_center_stroke_not_convertible() {
-    for align in [StrokeAlign::Inside, StrokeAlign::Outside] {
-        let mut e = plain_ellipse_elem();
-        e.stroke = Some(stroke_aligned(Color::BLACK, 4.0, align));
-        assert!(
-            ellipse_painter_inputs(&e, ellipse_bbox(&e)).is_none(),
-            "RP3: a {align:?}-aligned ellipse stroke stays legacy"
-        );
-    }
-}
-
-#[test]
-fn ellipse_freeform_gradient_not_convertible() {
-    let mut e = plain_ellipse_elem();
-    e.stroke_gradient = Some(freeform_grad());
-    assert!(ellipse_painter_inputs(&e, ellipse_bbox(&e)).is_none());
-}
-
-// -- Polyline ----------------------------------------------------------------
-
-fn plain_polyline_elem() -> PolylineElem {
-    PolylineElem {
-        points: vec![(20.0, 200.0), (60.0, 150.0), (110.0, 210.0)],
-        fill: None,
-        stroke: Some(stroke(Color::BLACK, 2.0)),
-        common: common(), fill_gradient: None, stroke_gradient: None,
-    }
-}
-
-#[test]
-fn polyline_open_path_is_convertible() {
-    let e = plain_polyline_elem();
-    let sp = polyline_painter_inputs(&e, super::poly_bbox(&e.points)).expect("polyline converts");
-    if let ConvGeom::Path(p) = &sp.geom {
-        // Open: no ClosePath command.
-        assert!(!p.iter().any(|c| matches!(c, crate::geometry::element::PathCommand::ClosePath)));
-    } else {
-        panic!("polyline lowers to a path");
-    }
-}
-
-#[test]
-fn polyline_empty_points_not_convertible() {
-    let e = PolylineElem { points: vec![], ..plain_polyline_elem() };
-    assert!(polyline_painter_inputs(&e, super::poly_bbox(&e.points)).is_none());
-}
-
-#[test]
-fn polyline_freeform_gradient_not_convertible() {
-    let mut e = plain_polyline_elem();
-    e.fill_gradient = Some(freeform_grad());
-    assert!(polyline_painter_inputs(&e, super::poly_bbox(&e.points)).is_none());
-}
-
-/// An inside-aligned path stroke lowers to the build-time clip sequence
-/// (save · clip · stroke at 2× width · restore) — the shared A5 lowering.
-#[test]
-fn inside_align_stroke_uses_clip_lowering() {
-    let mut e = plain_polyline_elem();
-    e.stroke = Some(stroke_aligned(Color::BLACK, 3.0, StrokeAlign::Inside));
-    let sp = polyline_painter_inputs(&e, super::poly_bbox(&e.points)).expect("converts");
+/// The commands painted for one shape.
+fn painted(shape: Element) -> Vec<Command> {
     let mut rec = RecordingPainter::new();
-    emit_shape_paint(&mut rec, &sp, 1.0);
-    let cmds = rec.commands();
-    assert!(
-        matches!(cmds[0], Command::PushState { .. })
-            && matches!(cmds[1], Command::Clip { .. })
-            && matches!(cmds[3], Command::PopState),
-        "inside align emits push_state · clip · stroke_path · pop_state, got {cmds:?}"
-    );
-    match &cmds[2] {
-        Command::StrokePath { stroke, .. } => {
-            assert_eq!(stroke.width, 6.0, "inside stroke is drawn at 2× width")
-        }
-        other => panic!("expected a stroke_path at index 2, got {other:?}"),
-    }
+    emit_shape(&mut rec, &shape, 1.0);
+    rec.commands().to_vec()
 }
 
-// -- Polygon -----------------------------------------------------------------
-
-fn plain_polygon_elem() -> PolygonElem {
-    PolygonElem {
-        points: vec![(40.0, 180.0), (100.0, 180.0), (80.0, 240.0), (50.0, 230.0)],
-        fill: fill(Color::rgb(0.2, 0.6, 0.3)),
-        stroke: Some(stroke(Color::BLACK, 2.0)),
-        common: common(), fill_gradient: None, stroke_gradient: None,
-    }
-}
-
-#[test]
-fn polygon_closed_path_is_convertible() {
-    let e = plain_polygon_elem();
-    let sp = polygon_painter_inputs(&e, super::poly_bbox(&e.points)).expect("polygon converts");
-    if let ConvGeom::Path(p) = &sp.geom {
-        // Closed: a ClosePath command terminates the ring.
-        assert!(matches!(p.last(), Some(crate::geometry::element::PathCommand::ClosePath)));
-    } else {
-        panic!("polygon lowers to a path");
-    }
-    assert!(sp.fill.is_some() && sp.stroke.is_some());
-}
-
-#[test]
-fn polygon_empty_points_not_convertible() {
-    let e = PolygonElem { points: vec![], ..plain_polygon_elem() };
-    assert!(polygon_painter_inputs(&e, super::poly_bbox(&e.points)).is_none());
-}
-
-#[test]
-fn polygon_freeform_gradient_not_convertible() {
-    let mut e = plain_polygon_elem();
-    e.stroke_gradient = Some(freeform_grad());
-    assert!(polygon_painter_inputs(&e, super::poly_bbox(&e.points)).is_none());
-}
-
-// -- Path --------------------------------------------------------------------
-
-fn plain_path_elem() -> PathElem {
+fn a_path(fill_rule: FillRule, stroke: Option<Stroke>) -> PathElem {
+    let corner = |x, y| PathCommand::LineTo { x, y };
     PathElem {
-        d: vec![
-            PathCommand::MoveTo { x: 20.0, y: 200.0 },
-            PathCommand::CurveTo { x1: 60.0, y1: 120.0, x2: 140.0, y2: 280.0, x: 180.0, y: 200.0 },
-            PathCommand::ClosePath,
-        ],
-        fill: fill(Color::rgb(0.2, 0.6, 0.3)),
-        stroke: Some(stroke(Color::BLACK, 2.0)),
-        common: common(),
-        ..PathElem::default()
+        d: vec![PathCommand::MoveTo { x: 20.0, y: 20.0 }, corner(120.0, 20.0), corner(120.0, 100.0), PathCommand::ClosePath],
+        fill: fill(Color::rgb(0.2, 0.6, 0.3)), stroke, fill_rule, common: common(), ..PathElem::default()
     }
 }
 
+/// A stroke on the inside: the shape's own region, then the line twice as wide.
+/// The region is the one its fill rule says, or a hole would be inside.
 #[test]
-fn path_solid_center_is_convertible() {
-    let e = plain_path_elem();
-    let sp = path_painter_inputs(&e, elem_bounds_path(&e)).expect("plain path converts");
-    assert!(sp.fill.is_some() && sp.stroke.is_some());
-    assert!(matches!(sp.geom, ConvGeom::Path(_)));
+fn a_stroke_on_the_inside_is_clipped_to_what_is_filled() {
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        let cmds = painted(Element::Path(PathElem { fill: None, ..a_path(rule, Some(stroke_aligned(Color::BLACK, 3.0, StrokeAlign::Inside))) }));
+        match &cmds[..] {
+            [Command::PushState { .. }, Command::Clip { winding, .. }, Command::StrokePath { stroke, .. }, Command::PopState] => {
+                assert_eq!(*winding, rule);
+                assert_eq!(stroke.width, 6.0);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
+/// The fill rule goes with the fill whatever it is painted with, and whatever
+/// draws the stroke over it.
 #[test]
-fn path_evenodd_winding_crosses_the_seam() {
-    let mut e = plain_path_elem();
-    e.fill_rule = FillRule::EvenOdd;
-    let sp = path_painter_inputs(&e, elem_bounds_path(&e)).expect("converts");
-    assert_eq!(sp.fill.expect("fill").winding, FillRule::EvenOdd, "A3 winding rides fill_path");
+fn a_fill_keeps_its_rule() {
+    let widths = vec![StrokeWidthPoint { t: 0.0, width_left: 1.0, width_right: 1.0 }, StrokeWidthPoint { t: 1.0, width_left: 3.0, width_right: 3.0 }];
+    let mut arrowed = stroke(Color::BLACK, 2.0);
+    arrowed.end_arrow = Arrowhead::SimpleArrow;
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        for e in [
+            a_path(rule, None),
+            PathElem { fill_gradient: Some(linear_grad(45.0)), ..a_path(rule, Some(stroke(Color::BLACK, 2.0))) },
+            PathElem { width_points: widths.clone(), ..a_path(rule, Some(stroke(Color::BLACK, 2.0))) },
+            PathElem { stroke_brush: Some("nowhere/none".into()), ..a_path(rule, Some(anchor_dash(2.0))) },
+            a_path(rule, Some(arrowed)),
+        ] {
+            let gradient = e.fill_gradient.is_some();
+            match &painted(Element::Path(e))[0] {
+                Command::FillPath { winding, brush, .. } => {
+                    assert_eq!(*winding, rule);
+                    assert_eq!(matches!(brush, crate::painter::Brush::Linear(_)), gradient, "{brush:?}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
 }
 
-/// The gradient twin of `path_evenodd_winding_crosses_the_seam`: the
-/// winding rule rides `fill_path` whatever the BRUSH is. `conv_fill`
-/// takes the rule alongside the brush, so a gradient-painted even-odd
-/// path keeps its holes.
-///
-/// This is the parity mirror of JasSwift
-/// Tests/Canvas/GradientFillRuleTests.swift, where the same invariant
-/// had to be repaired: Swift's gradient branches clipped and filled with
-/// the winding rule unconditionally, so a gradient flooded the holes of
-/// an imported even-odd path while Rust kept them.
+/// A freeform gradient is not drawn yet: the shape is in the colour under it.
 #[test]
-fn path_evenodd_winding_survives_a_gradient_fill() {
-    let mut e = plain_path_elem();
-    e.fill_rule = FillRule::EvenOdd;
-    e.fill_gradient = Some(linear_grad(45.0));
-    let sp = path_painter_inputs(&e, elem_bounds_path(&e)).expect("converts");
-    let f = sp.fill.expect("fill");
-    assert_eq!(f.winding, FillRule::EvenOdd,
-               "a gradient brush must not reset the winding rule");
-    // And it really is the gradient, not a solid colour fallback.
-    assert!(matches!(f.brush, crate::painter::Brush::Linear(_)),
-            "expected a linear-gradient brush, got {:?}", f.brush);
-    // A gradient STROKE alongside must not disturb it either.
-    e.stroke_gradient = Some(linear_grad(90.0));
-    let sp = path_painter_inputs(&e, elem_bounds_path(&e)).expect("converts");
-    assert_eq!(sp.fill.expect("fill").winding, FillRule::EvenOdd);
-}
-
-#[test]
-fn path_stroke_brush_not_convertible() {
-    // RP2: a set stroke brush renders a filled outline, not a native stroke.
-    let mut e = plain_path_elem();
-    e.stroke_brush = Some("calligraphic/flat".to_string());
-    assert!(path_painter_inputs(&e, elem_bounds_path(&e)).is_none(), "RP2: stroke brush stays legacy");
-}
-
-#[test]
-fn path_variable_width_not_convertible() {
-    let mut e = plain_path_elem();
-    e.width_points = vec![
-        StrokeWidthPoint { t: 0.0, width_left: 1.0, width_right: 1.0 },
-        StrokeWidthPoint { t: 1.0, width_left: 3.0, width_right: 3.0 },
-    ];
-    assert!(path_painter_inputs(&e, elem_bounds_path(&e)).is_none(), "variable width stays legacy");
-}
-
-#[test]
-fn path_arrowhead_not_convertible() {
-    let mut s = stroke(Color::BLACK, 2.0);
-    s.end_arrow = Arrowhead::SimpleArrow;
-    let mut e = plain_path_elem();
-    e.stroke = Some(s);
-    assert!(path_painter_inputs(&e, elem_bounds_path(&e)).is_none(), "arrowheads stay legacy");
-}
-
-#[test]
-fn path_anchor_dash_not_convertible() {
-    let mut e = plain_path_elem();
-    e.stroke = Some(anchor_dash(2.0));
-    assert!(
-        path_painter_inputs(&e, elem_bounds_path(&e)).is_none(),
-        "the Path arm expands anchor dashing — stays legacy"
-    );
-}
-
-#[test]
-fn path_freeform_gradient_not_convertible() {
-    let mut e = plain_path_elem();
-    e.fill_gradient = Some(freeform_grad());
-    assert!(path_painter_inputs(&e, elem_bounds_path(&e)).is_none());
+fn a_freeform_gradient_shows_the_colour_under_it() {
+    let shape = Element::Path(PathElem { fill_gradient: Some(freeform_grad()), ..a_path(FillRule::NonZero, None) });
+    assert!(!element_needs_legacy(&shape, Caps::NONE));
+    assert!(matches!(&painted(shape)[..], [Command::FillPath { brush: crate::painter::Brush::Solid(c), .. }] if *c == Color::rgb(0.2, 0.6, 0.3)));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1572,8 +1212,7 @@ fn emit_element_refuses_to_hand_the_bracket_to_a_backend_that_answers_no() {
 /// OWNER. The group-children loop used to filter legacy-only children itself;
 /// that filter is gone, because `emit_element` now asks the router for every
 /// element. This is the arm that proves the filtering did not go with it — a
-/// CAPABILITY-INDEPENDENT legacy child (freeform gradient: contract A5, it never
-/// crosses the seam on any backend) inside a group must still paint nothing,
+/// CAPABILITY-INDEPENDENT legacy child (a text no painter draws) inside a group must still paint nothing,
 /// while its plain sibling paints.
 ///
 /// Without this, moving the check would have been verified only for masks, and
@@ -1581,16 +1220,9 @@ fn emit_element_refuses_to_hand_the_bracket_to_a_backend_that_answers_no() {
 /// groups — the half of a change that nobody looks at.
 #[test]
 fn a_legacy_only_child_paints_nothing_even_though_the_loop_no_longer_filters() {
-    let mut freeform = RectElem {
-        x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
-        fill: fill(Color::WHITE), stroke: None,
-        common: common(), fill_gradient: None, stroke_gradient: None,
-    };
-    freeform.fill_gradient =
-        Some(Box::new(Gradient { gtype: GradientType::Freeform, ..Gradient::default() }));
     let g = Element::Group(GroupElem {
         children: vec![
-            Rc::new(Element::Rect(freeform)),
+            Rc::new(super::unpaintable_text()),
             Rc::new(rect(50.0, 50.0, 4.0, 4.0, fill(Color::BLACK), None)),
         ],
         common: common(),
@@ -1605,11 +1237,11 @@ fn a_legacy_only_child_paints_nothing_even_though_the_loop_no_longer_filters() {
     let fills: Vec<_> = ops.as_array().unwrap().iter()
         .filter(|o| o["cmd"] == "fill_rect").collect();
     assert_eq!(fills.len(), 1,
-               "exactly the non-legacy sibling paints -- the freeform-gradient \
+               "exactly the non-legacy sibling paints -- the legacy-only \
                 child must be routed away by `emit_element` now that the loop \
                 does not:\n{json}");
     assert_eq!(fills[0]["rect"]["x"].as_f64(), Some(50.0),
-               "…and it is the SIBLING that survived, not the freeform child");
+               "…and it is the SIBLING that survived, not the other child");
 }
 
 /// ⭐ THE ROUTING END OF CONDITION (i), AND IT DESCRIBES A REAL BACKEND.
@@ -1669,20 +1301,6 @@ fn a_masked_element_with_a_non_normal_blend_needs_the_effect_graph_too() {
 // becomes content loss
 // ---------------------------------------------------------------------------
 
-/// A freeform-gradient rect: convertible by nothing, on any backend. The one
-/// legacy-only leaf these tests need, built once.
-fn freeform_rect() -> Element {
-    let mut e = RectElem {
-        x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
-        fill: fill(Color::WHITE), stroke: None,
-        common: common(), fill_gradient: None, stroke_gradient: None,
-    };
-    e.fill_gradient = Some(Box::new(Gradient {
-        gtype: GradientType::Freeform, ..Gradient::default()
-    }));
-    Element::Rect(e)
-}
-
 /// A masked GROUP whose body subtree holds one convertible child and one
 /// legacy-only child. The group itself carries nothing legacy — which is the
 /// whole point.
@@ -1691,7 +1309,7 @@ fn masked_group_with_a_legacy_child() -> Element {
     let mut g = GroupElem {
         children: vec![
             Rc::new(rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None)),
-            Rc::new(freeform_rect()),
+            Rc::new(super::unpaintable_text()),
         ],
         common: common(),
         isolated_blending: false,
@@ -1710,7 +1328,7 @@ fn masked_rect_with_a_legacy_mask() -> Element {
     let mut r = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None);
     if let Element::Rect(e) = &mut r {
         e.common.mask = Some(Box::new(Mask {
-            subtree: Box::new(freeform_rect()),
+            subtree: Box::new(super::unpaintable_text()),
             clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
         }));
     }
@@ -1749,7 +1367,7 @@ fn the_shallow_router_says_yes_to_a_masked_group_that_would_lose_a_child() {
         .filter(|c| matches!(c, Command::FillRect { .. }))
         .count();
     assert_eq!(body_paints, 1,
-               "two body children, one paint: the freeform child is gone and \
+               "two body children, one paint: the legacy-only child is gone and \
                 the bracket closed over the hole:\n{got:#?}");
 }
 
@@ -1796,26 +1414,22 @@ fn production_routing_accepts_a_fully_convertible_masked_element() {
 /// original needs, a copy of it needs, masked by one or masking with one.
 #[test]
 fn a_live_copy_needs_the_painter_its_original_needs() {
-    let freeform = |id: &str| {
-        let mut r = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None);
-        if let Element::Rect(e) = &mut r {
-            e.fill_gradient = Some(Box::new(crate::geometry::element::Gradient {
-                gtype: crate::geometry::element::GradientType::Freeform, ..Default::default() }));
-        }
-        r.common_mut().id = Some(id.into());
-        r
+    let refused = |id: &str| {
+        let mut text = super::unpaintable_text();
+        text.common_mut().id = Some(id.into());
+        text
     };
     let copy_of = |id: &str| Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef(id.into()), common())));
     let holding = |child: Element| Element::Group(crate::geometry::element::GroupElem {
         children: vec![Rc::new(child)], common: common(), isolated_blending: false, knockout_group: false });
     let mut plain = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None);
     plain.common_mut().id = Some("plain".into());
-    let mut chain = copy_of("freeform");
+    let mut chain = copy_of("refused");
     chain.common_mut().id = Some("chain".into());
     let mut itself = holding(copy_of("itself"));
     itself.common_mut().id = Some("itself".into());
     let mut index = IdIndex::new();
-    for e in [freeform("freeform"), plain, chain, itself] {
+    for e in [refused("refused"), plain, chain, itself] {
         index = index.insert(e.common().id.clone().unwrap(), Rc::new(e));
     }
     let _originals = install_paint_context(index, crate::geometry::live::DEFAULT_PRECISION);
@@ -1823,15 +1437,15 @@ fn a_live_copy_needs_the_painter_its_original_needs() {
     assert!(!subtree_needs_legacy(&copy_of("plain"), all_caps()), "the control");
     assert!(!subtree_needs_legacy(&copy_of("nobody"), all_caps()), "a copy of nothing draws nothing");
     assert!(!subtree_needs_legacy(&copy_of("itself"), all_caps()), "and one that draws itself ends");
-    assert!(subtree_needs_legacy(&copy_of("freeform"), all_caps()));
+    assert!(subtree_needs_legacy(&copy_of("refused"), all_caps()));
     assert!(subtree_needs_legacy(&copy_of("chain"), all_caps()), "a copy of a copy");
-    assert!(subtree_needs_legacy(&holding(copy_of("freeform")), all_caps()), "one in a group");
+    assert!(subtree_needs_legacy(&holding(copy_of("refused")), all_caps()), "one in a group");
     let scaled = |child: Element| Element::Live(LiveVariant::Transformed(
         crate::geometry::live::TransformedElem::new(Rc::new(child), crate::geometry::element::Transform::scale(2.0, 1.0), false)));
-    assert!(subtree_needs_legacy(&scaled(copy_of("freeform")), all_caps()), "and one under a scale");
+    assert!(subtree_needs_legacy(&scaled(copy_of("refused")), all_caps()), "and one under a scale");
     assert!(!subtree_needs_legacy(&scaled(copy_of("plain")), all_caps()));
     let mut masked = masked_rect(true, false);
-    masked.common_mut().mask.as_mut().unwrap().subtree = Box::new(copy_of("freeform"));
+    masked.common_mut().mask.as_mut().unwrap().subtree = Box::new(copy_of("refused"));
     assert!(subtree_needs_legacy(&masked, all_caps()), "one that is the mask");
 }
 
@@ -3739,50 +3353,6 @@ fn a_transformed_rect_draws_its_stroke_by_scale_strokes() {
         }
     }
     assert!(wrong.is_empty(), "a 200 % x 300 % Transformed 1 pt rect: {wrong:?}");
-}
-
-/// An ellipse's image under an affine map is an ellipse, and
-/// `map_ellipse_arc` must produce THAT ellipse: every point of the original,
-/// mapped, must be the mapped arc's point at the mapped angle. Driven over a
-/// non-uniform scale, a rotation of one, a shear, and a MIRROR (which negates
-/// the angles and flips the sweep).
-#[test]
-fn a_mapped_ellipse_arc_is_the_image_of_the_arc() {
-    use crate::painter::EllipseArc;
-    let arc = EllipseArc { cx: 3.0, cy: -1.0, rx: 5.0, ry: 2.0, rotation: 0.3, start: 0.2, end: 2.5, ccw: false };
-    let at = |a: &EllipseArc, t: f64| {
-        let (x, y) = (a.rx * t.cos(), a.ry * t.sin());
-        let (c, s) = (a.rotation.cos(), a.rotation.sin());
-        (a.cx + c * x - s * y, a.cy + s * x + c * y)
-    };
-    let mats = [
-        ("scale 2x3", Transform::scale(2.0, 3.0)),
-        ("rotate*scale", Transform::rotate(30.0).multiply(&Transform::scale(2.0, 0.5))),
-        ("shear", Transform::shear(0.4, 0.1).translated(7.0, -2.0)),
-        ("mirror", Transform::scale(-1.0, 2.0)),
-    ];
-    let mut wrong = vec![];
-    for (name, m) in mats {
-        let mapped = super::map_ellipse_arc(&m, &arc);
-        let mirrored = (m.a * m.d - m.b * m.c) < 0.0;
-        if mapped.ccw != (arc.ccw != mirrored) {
-            wrong.push(format!("{name}: sweep {} (mirrored={mirrored})", mapped.ccw));
-        }
-        // Sample the arc's span through its own parameter. The mapped angle
-        // runs from mapped.start in the mapped sweep direction.
-        for k in 0..=8 {
-            let f = k as f64 / 8.0;
-            let t = arc.start + f * (arc.end - arc.start);
-            let tm = mapped.start + f * (mapped.end - mapped.start);
-            let want = { let (x, y) = at(&arc, t); m.apply_point(x, y) };
-            let got = at(&mapped, tm);
-            if (want.0 - got.0).abs() > 1e-9 || (want.1 - got.1).abs() > 1e-9 {
-                wrong.push(format!("{name} at f={f}: want {want:?} got {got:?}"));
-                break;
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// The stack order decides the case (council 2026-10-16, ruling 4): a scale

@@ -622,6 +622,9 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
         // Row 202: the Model's persistent index, an O(1) clone, as the web's
         // `render()` installs it, instead of a rebuild per frame.
         let index = engine.with_model(|m| m.id_index().clone());
+        // The brushes a path may name, as the web's `render()` installs them.
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(
+            engine.with_store_mut(|s| s.get_data_path("brush_libraries")));
         crate::document::paint::emit_document_with_index(
             p, doc, index, engine_paint_precision(engine), isolation.as_deref());
         let border = crate::painter::StrokeStyle {

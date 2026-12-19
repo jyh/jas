@@ -1,13 +1,51 @@
-//! Brush-library JSON parsers: a library entry (BRUSHES.md §Brush libraries)
-//! into the parameter struct its stroke algorithm takes.
-//!
-//! Lifted verbatim from `canvas/render.rs`, which is web-gated, so the one
-//! reader the native build has (`brush_preview`, for the panel plan) can reach
-//! them. The canvas renderer imports them from here.
+//! The brush libraries a paint draws with, and the readers of one brush
+//! (BRUSHES.md §Brush libraries): a library entry into the parameters its stroke
+//! algorithm takes.
 
 use super::art_along_path::ArtBrush;
 use super::bristle_stroke::BristleBrush;
+use super::calligraphic_outline::CalligraphicBrush;
 use super::pattern_along_path::PatternBrush;
+
+thread_local! {
+    /// The libraries of the paint in hand, by id. A path names its brush as
+    /// `<library>/<brush>`; threading the libraries through every drawing call
+    /// would put them in signatures that have no other use for them.
+    static INSTALLED: std::cell::RefCell<serde_json::Value> = const { std::cell::RefCell::new(serde_json::Value::Null) };
+}
+
+/// Puts the libraries that were installed before back, when it is dropped.
+pub struct BrushLibsGuard {
+    prior: serde_json::Value,
+}
+
+impl Drop for BrushLibsGuard {
+    fn drop(&mut self) {
+        let prior = std::mem::take(&mut self.prior);
+        INSTALLED.with(|c| *c.borrow_mut() = prior);
+    }
+}
+
+/// Install `libs` (the store's `data.brush_libraries`) for the paints that follow.
+pub fn register_brush_libraries(libs: serde_json::Value) -> BrushLibsGuard {
+    BrushLibsGuard { prior: INSTALLED.with(|c| c.replace(libs)) }
+}
+
+/// The installed brush `slug` (`<library>/<brush>`) names. None where there is
+/// none, and then the plain stroke is drawn (BRUSHES.md §Selection model).
+pub(crate) fn lookup_brush(slug: &str) -> Option<serde_json::Value> {
+    let (library, brush) = slug.split_once('/')?;
+    INSTALLED.with(|c| c.borrow().get(library)?.get("brushes")?.as_array()?.iter()
+        .find(|b| b.get("slug").and_then(|v| v.as_str()) == Some(brush)).cloned())
+}
+
+/// A calligraphic brush's angle, roundness and size.
+pub(crate) fn calligraphic_from_json(brush: &serde_json::Value) -> Option<CalligraphicBrush> {
+    let num = |key: &str, or: f64| brush.get(key).and_then(|v| v.as_f64()).unwrap_or(or);
+    (brush.get("type").and_then(|v| v.as_str()) == Some("calligraphic")).then(|| CalligraphicBrush {
+        angle: num("angle", 0.0), roundness: num("roundness", 100.0), size: num("size", 5.0),
+    })
+}
 
 /// Build a `BristleBrush` from the library JSON. Shared with the
 /// Brushes-panel `brush_preview` thumbnail.
@@ -115,9 +153,6 @@ pub(crate) fn art_from_json(brush: &serde_json::Value, stroke_weight: f64) -> Op
 /// master's key, SHALLOW (an object value replaces the master's object whole);
 /// when it is absent, empty, unparseable or any other JSON value, the result
 /// is the master. The master is never modified.
-// Called by `canvas::render::draw_brushed_path` (web-gated) and by the
-// cross-language corpus test in both default and FFI builds.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn effective_brush(
     master: &serde_json::Value,
     overrides: Option<&str>,
