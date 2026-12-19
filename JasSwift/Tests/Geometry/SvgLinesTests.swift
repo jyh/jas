@@ -77,6 +77,7 @@ private func area(_ words: String) -> Document {
     let two = #"<tspan x="10" y="50">one</tspan><tspan x="10" dy="24">two</tspan>"#
     #expect(all(theirs(two)) == "one\ntwo")
     #expect(all(theirs(#"<tspan font-weight="bold">"# + two + "</tspan>")) == "one\ntwo", "one level down")
+    #expect(all(theirs(##"<a href="#x">"## + two + "</a>")) == "one\ntwo", "in a link")
     // Two columns, named by their `x` alone, are two texts.
     #expect(theirs(#"<tspan x="10">one</tspan><tspan x="60">two</tspan>"#).layers[0].children.count == 2)
     // Letters a file raises with no `x` are raised.
@@ -84,15 +85,39 @@ private func area(_ words: String) -> Document {
         guard case .text(let t)? = theirs("<tspan>x</tspan><tspan \(up)>2</tspan>").layers[0].children.first else { Issue.record("expected a text"); continue }
         #expect(t.tspans.last?.baselineShift == 6, "\(up)")
     }
-    func saved(_ words: String, without parts: String...) -> String {
-        let svg = documentToSvg(theirs(words)), out = parts.reduce(svg) { $0.replacingOccurrences(of: $1, with: "") }
-        #expect(out != svg)
-        return out
+    let saved = documentToSvg(theirs("one\n\nthree")), dropped = saved.replacingOccurrences(of: #" jas:lines="placed""#, with: "")
+    #expect(dropped != saved)
+    #expect(all(svgToDocument(dropped)) == "one\n\nthree", "the mark dropped")
+}
+
+/// Under the mark the lines are this app's, whatever an editor made of the rest
+/// of the text: its words come back, with no line end at a wrap and no leading
+/// that nobody set.
+@Test func underTheMarkTheWordsAreTheModels() {
+    func texts(_ svg: String) -> [[String]] {
+        svgToDocument(svg).layers.flatMap(\.children).map { if case .text(let t) = $0 { [t.content, t.lineHeight] } else { [] } }
     }
-    for (name, svg, reads) in [
-        ("the mark dropped", saved("one\n\nthree", without: #" jas:lines="placed""#), "one\n\nthree"),
-        ("the mark kept, the spelling not", saved("one\ntwo", without: #" stroke="none""#, #" xml:space="preserve""#), "one\ntwo"),
-    ] { #expect(all(svgToDocument(svg)) == reads, "\(name)") }
+    func flat(_ words: String) -> Document { doc("<text x=\"10\" y=\"50\" \(four)>\(words)</text>") }
+    for (d, reads) in [(area("wwww wwww"), "wwww wwww"), (flat("one\n\nthree"), "one\n\nthree"), (flat("a  b\nc"), "a  b\nc")] {
+        let svg = documentToSvg(d)
+        #expect(svg.contains(" jas:lines="))
+        for (what, from, to) in [
+            ("as saved", "", ""), ("the stroke not said", #" stroke="none""#, ""), ("a class", " jas:lines=", #" class="k" jas:lines="#),
+            ("the paint another's", #" fill="rgb(0,0,0)""#, ##" fill="#000""##), ("no word of the spaces", #" xml:space="preserve""#, ""),
+            ("each line styled", #"<tspan x="10""#, #"<tspan font-style="italic" x="10""#),
+            ("in a link", #" jas:lines="placed""#, #" data-link="" jas:lines="placed""#),
+            ("laid out", "><tspan", ">\n      <tspan"),
+        ] {
+            var edited = from.isEmpty ? svg : svg.replacingOccurrences(of: from, with: to)
+            if what == "in a link", let at = edited.range(of: "><tspan") {
+                edited = edited.replacingCharacters(in: at, with: ##"><a href="#x"><tspan"##).replacingOccurrences(of: "</text>", with: "</a></text>")
+            }
+            #expect(from.isEmpty == (edited == svg), "\(what)")
+            #expect(texts(edited) == [[reads, ""]], "\(what): \(edited)")
+            // And with none of the four.
+            #expect(texts(edited.replacingOccurrences(of: #" stroke="none""#, with: "")) == [[reads, ""]], "\(what), no stroke")
+        }
+    }
 }
 
 /// What an editor wrote on one line of a marked text is kept.
@@ -112,7 +137,7 @@ private func area(_ words: String) -> Document {
     #expect(saved(doc(#"<text x="10" y="50" \#(four)>one two</text>"#)) == "one two")
     #expect(saved(area("w")) == "w")
     // Its spaces are said to be kept where any would be folded.
-    for (words, said) in [("a b", false), (" a", true), ("a ", true), ("a  b", true)] {
+    for (words, said) in [("a b", false), (" a", true), ("a ", true), ("a  b", true), ("a&#9;b", true)] {
         let svg = documentToSvg(doc("<text x=\"10\" y=\"50\" \(four)>\(words)</text>"))
         #expect(svg.contains(#"xml:space="preserve""#) == said, "\(words.debugDescription)")
     }
@@ -128,4 +153,12 @@ private func area(_ words: String) -> Document {
     let sharp = doc("<text x=\"10\" y=\"50\" \(four) text-transform=\"uppercase\">\u{DF}\none</text>")
     #expect(saved(sharp) == "<tspan x=\"10\" y=\"50\">\u{DF}</tspan><tspan display=\"none\">&#10;</tspan><tspan x=\"10\" y=\"74\">one</tspan>")
     #expect(again(sharp) == ["\u{DF}\none"])
+    // Nor does it give a letter another's width: the lines are where the words
+    // as they are written are.
+    func lines(_ more: String) -> String {
+        saved(doc("<text x=\"10\" y=\"50\" style=\"inline-size: 92px; white-space: pre-wrap;\" \(four)\(more)>\u{DF}\u{DF}\u{DF} WWW</text>"))
+    }
+    #expect(lines("").components(separatedBy: "<tspan x=").count == 3)
+    #expect(lines(#" text-transform="uppercase""#) == lines(""))
+    #expect(lines(#" font-variant="small-caps""#) == lines(""))
 }

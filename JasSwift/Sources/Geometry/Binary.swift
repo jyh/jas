@@ -1261,8 +1261,10 @@ private func packDocument(_ doc: Document) -> MsgValue {
     // tolerates the field's absence via arr.count.
     let sortedMasters = doc.symbols.sorted { ($0.id ?? "") < ($1.id ?? "") }
     let symbols: [MsgValue] = sortedMasters.map { packElement($0) }
+    // The pages, one text, in the place after: a document that says nothing of
+    // them is the bytes it always was.
     return .array([.array(layers), vint(doc.selectedLayer), packSelection(doc.selection),
-                   .array(symbols)])
+                   .array(symbols)] + (pagesJson(doc).map { [.string($0)] } ?? []))
 }
 
 // MARK: - Unpack (MsgValue -> Document)
@@ -1773,16 +1775,15 @@ private func unpackDocument(_ v: MsgValue) throws -> Document {
     } else {
         symbols = []
     }
-    // Binary format predates the artboards feature — parsed docs have
-    // empty artboards; the app's load-time repair adds a default at
-    // load.
-    return dedupeElementIds(Document(
-        layers: layers,
-        symbols: symbols,
-        selectedLayer: selectedLayer,
-        selection: selection,
-        artboards: []
-    ))
+    // A document with no page in it, and one written before 2026-12-18, which had
+    // no place for them, comes back with none; the app's load-time repair adds
+    // one.
+    var doc = Document(layers: layers, symbols: symbols, selectedLayer: selectedLayer, selection: selection, artboards: [])
+    if arr.count > 4 {
+        guard case .string(let text) = arr[4], let pages = readPagesJson(text) else { throw BinaryError.invalidData("the pages do not read") }
+        doc = doc.replacing(artboards: pages.artboards, artboardOptions: pages.options, documentSetup: pages.setup, printPreferences: pages.print)
+    }
+    return dedupeElementIds(doc)
 }
 
 // MARK: - Public API

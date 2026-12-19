@@ -1061,9 +1061,11 @@ public func pasteFragmentInto(
     var layers = doc.layers
     var newSelection: Selection = []
     let drawn = originalsNamed(fragment)
+    let entries = fragment.map { splitFragmentEntry($0, drawn: drawn) }
+    // A live copy pasted with its original stays as far from it.
+    let moves = Moves(entries.flatMap(\.1).map { ($0, (offset, offset)) })
 
-    for entry in fragment {
-        let (name, children) = splitFragmentEntry(entry, drawn: drawn)
+    for (name, children) in entries {
         if children.isEmpty { continue }
         let idx: Int
         if preserveLayers, let n = name {
@@ -1079,7 +1081,7 @@ public func pasteFragmentInto(
         // from a hand-written field list (see the doc comment).
         var target = layers[idx]
         for child in children {
-            let translated = EditClipboard.translateElement(child, dx: offset, dy: offset)
+            let translated = moves.settle(EditClipboard.translateElement(child, dx: offset, dy: offset))
             newSelection.append(ElementSelection.all([idx, target.children.count]))
             target.children.append(translated)
         }

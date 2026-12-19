@@ -8,7 +8,7 @@ import Foundation
 // it drops without a word. So the whole difference is settled HERE, once, on
 // the XML tree, before any element is read. Mirrors Rust `svg/foreign.rs`,
 // whose header is the full statement; the shared vectors are
-// `test_fixtures/svg/foreign_shapes.svg`, `foreign_text.svg` and
+// `test_fixtures/svg/foreign_shapes.svg`, `foreign_text.svg`, `foreign_corners.svg` and
 // `inherited_paint.svg`, each against a twin written as this app writes.
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
@@ -270,7 +270,7 @@ private func fontSize(_ s: String, _ parent: Double) -> Double? {
     case "xx-small": return 9
     case "x-small": return 10
     case "small": return 13
-    case "medium": return 16
+    case "medium", "initial": return 16
     case "large": return 18
     case "x-large": return 24
     case "xx-large": return 32
@@ -315,6 +315,13 @@ private func openFont(_ node: XMLElement) {
 
 /// The most elements the uses of one file may open into.
 private let useRoom = 100_000
+/// The most uses one inside another that are opened; no deeper one is drawn.
+private let deepest = 100
+/// The most live copies one inside another that stay live.
+private let liveDepth = 32
+/// The mark on a use that was opened, until the walk has put it in its place:
+/// empty, then `placed`.
+private let openedMark = "data-jas-opened"
 
 private func elements(_ e: XMLElement) -> [XMLElement] { (e.children ?? []).compactMap { $0 as? XMLElement } }
 
@@ -333,26 +340,51 @@ private func openUses(_ root: XMLElement) {
     guard any(root) else { return }
     let source = root.copy() as! XMLElement
     let opening = Opening()
+    var masters: [XMLElement] = []
     for child in elements(source) {
         if child.tag == "defs" {
-            for master in elements(child) { opening.nameAll(master, true) }
+            for m in elements(child) { opening.nameAll(m, true) }
+            masters += elements(child).filter(isRead)
         } else {
             opening.nameAll(child, true)
+            // A group here becomes a layer, which no live copy can draw. One
+            // this app wrote as a layer was never drawn by its copy either, and
+            // a paste makes it a group again, so that copy stays live.
+            if !shapeTags.contains(child.tag), child.tag != "use", child.said("inkscape:groupmode") != "layer", let id = child.said("id"), opening.named[id]?.node === child { opening.named[id]?.held = false }
         }
     }
-    for child in elements(root) where child.tag == "defs" {
-        // A master every use of which is opened is no master.
-        for m in elements(child) where isRead(m) && !(m.said("id") != nil && opening.paintsItself(m)) { m.detach() }
-        for master in elements(child) { opening.walk(master) }
+    // A master every use of which is opened is no master. The document then
+    // holds nothing that was in it, and a master that draws that is none
+    // either. (Opening them all is right too, and where it ends.)
+    for round in 0... {
+        let stays = masters.map { round < liveDepth && $0.said("id") != nil && opening.paintsItself($0) }
+        for (m, kept) in zip(masters, stays) where !kept { opening.letGo(m) }
+        masters = zip(masters, stays).filter(\.1).map(\.0)
+        if !stays.contains(false) { break }
+        opening.painted = [:]
+    }
+    let kept = Set(masters.map(ObjectIdentifier.init))
+    for (child, from) in zip(elements(root), elements(source)) where child.tag == "defs" {
+        for (m, same) in zip(elements(child), elements(from)) where isRead(m) && !kept.contains(ObjectIdentifier(same)) { m.detach() }
     }
     opening.walk(root)
 }
 
+/// The paint and the font a drawing must say to look the same anywhere.
+private let paintAndFont = ["fill", "stroke", "font-family", "font-size"]
+
+/// A value that is no more than the one above it.
+private func takes(_ v: String) -> Bool { ["inherit", "unset", "revert"].contains(trimmed(v)) }
+
 private final class Opening {
     /// An element a `<use>` can name, and whether the document will hold it
-    /// under this id: it is drawn, or it is a master (a child of the root's
+    /// under this id: it is drawn, or it is in a master (a child of the root's
     /// `<defs>`, SYMBOLS.md §5).
     var named: [String: (node: XMLElement, held: Bool)] = [:]
+    /// Of a target that says all its paint, how many live copies deep it goes;
+    /// -1 for one that does not. Asked once, as uses of uses ask it again and
+    /// again.
+    var painted: [ObjectIdentifier: Int] = [:]
     /// The ids being opened, so one that draws itself stops.
     var inside: [String] = []
     var room = useRoom
@@ -360,7 +392,16 @@ private final class Opening {
     func nameAll(_ node: XMLElement, _ above: Bool) {
         let held = above && isRead(node)
         if let id = node.said("id"), named[id] == nil { named[id] = (node, held) }
-        for c in elements(node) { nameAll(c, held) }
+        // Of a switch, one child is drawn.
+        let inside = elements(node)
+        let drawn = node.tag == "switch" ? firstDrawn(inside) : nil
+        for c in inside { nameAll(c, held && (node.tag != "switch" || c === drawn)) }
+    }
+
+    /// The document will not hold `node`, nor what is in it.
+    func letGo(_ node: XMLElement) {
+        if let id = node.said("id"), named[id]?.node === node { named[id]?.held = false }
+        for c in elements(node) { letGo(c) }
     }
 
     func target(_ node: XMLElement) -> (node: XMLElement, held: Bool)? {
@@ -387,24 +428,40 @@ private final class Opening {
 
     /// Whether every shape under `node` says its own paint (and a text its
     /// font), so that nothing it is drawn with comes from where it stands.
-    func paintsItself(_ node: XMLElement) -> Bool { allPainted(node, [], 0) }
+    func paintsItself(_ node: XMLElement) -> Bool { targetPainted(node, 0) != nil }
 
-    private func allPainted(_ node: XMLElement, _ above: Set<String>, _ depth: Int) -> Bool {
-        func says(_ p: String) -> Bool {
-            above.contains(p) || node.said(p).map { !["inherit", "unset", "revert", "currentcolor"].contains(trimmed($0).lowercased()) } ?? false
-        }
-        let four = ["fill", "stroke", "font-family", "font-size"]
+    private func targetPainted(_ node: XMLElement, _ depth: Int) -> Int? {
+        let asked = ObjectIdentifier(node)
+        if let known = painted[asked] { return known < 0 ? nil : known }
+        // One that draws itself never gets to say.
+        painted[asked] = -1
+        let all = allPainted(node, [], depth)
+        painted[asked] = all ?? -1
+        return all
+    }
+
+    private func allPainted(_ node: XMLElement, _ above: Set<String>, _ depth: Int) -> Int? {
+        func says(_ p: String) -> Bool { node.said(p).map { !takes($0) && trimmed($0).lowercased() != "currentcolor" } ?? false }
+        // One that says itself whether it is seen is opened: a live copy of a
+        // hidden thing is drawn.
+        if let v = node.said("visibility"), !takes(v) { return nil }
+        let said = above.union(paintAndFont.filter(says))
         switch node.tag {
-        case "line": return says("stroke")
-        case "text": return four.allSatisfy(says)
-        case let t where shapeTags.contains(t): return says("fill") && says("stroke")
+        case "line": return said.contains("stroke") ? 0 : nil
+        case "text": return said.count == paintAndFont.count ? 0 : nil
+        case let t where shapeTags.contains(t): return said.isSuperset(of: ["fill", "stroke"]) ? 0 : nil
         case "use":
-            guard depth < 32 else { return false }
-            guard let t = target(node) else { return true }
-            return t.held && allPainted(t.node, above, depth + 1)
+            // A live copy takes nothing from where it stands.
+            guard let t = target(node) else { return 0 }
+            guard t.held, depth < liveDepth, let deep = targetPainted(t.node, depth + 1), deep < liveDepth else { return nil }
+            return deep + 1
         default:
-            let said = Set(four.filter(says))
-            return elements(node).allSatisfy { allPainted($0, said, depth) }
+            var deep = 0
+            for c in elements(node) {
+                guard let one = allPainted(c, said, depth) else { return nil }
+                deep = max(deep, one)
+            }
+            return deep
         }
     }
 
@@ -412,29 +469,29 @@ private final class Opening {
         guard let (target, held) = target(node) else { return }
         // A use of a hidden element draws nothing; a live copy of one is drawn.
         if target.said("display").map(trimmed) == "none" { node.say("display", "none") }
-        if held, paintsItself(target) { moveToPlace(node); return }
+        // Its place waits for the walk, which knows what a percentage is of.
+        if held, paintsItself(target) { return }
         let id = target.said("id") ?? ""
-        guard !inside.contains(id), takeRoom(target) else { become(node, nil); return }
+        guard inside.count < deepest, !inside.contains(id), takeRoom(target) else { become(node, nil); return }
         let copy = target.copy() as! XMLElement
         dropIds(copy)
         inside.append(id)
         if copy.tag == "use" { settleUse(copy) } else { walk(copy) }
         inside.removeLast()
-        if elements(copy).isEmpty, !shapeTags.contains(copy.tag), copy.tag != "text" || svgOwnText(copy).isEmpty { become(node, nil); return }
+        // A copy that is still a use is a live one.
+        if elements(copy).isEmpty, !shapeTags.contains(copy.tag), copy.tag != "use", copy.tag != "text" || svgOwnText(copy).isEmpty { become(node, nil); return }
+        // A symbol with a box is a drawing in a drawing, as large as the use
+        // says.
+        let boxed = copy.tag == "svg" || (copy.tag == "symbol" && copy.said("viewBox") != nil)
+        if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
         for p in ["href", "xlink:href"] { node.removeAttribute(forName: p) }
-        // A symbol is a drawing in a drawing, where and as large as the use says.
-        if copy.tag == "svg" || (copy.tag == "symbol" && copy.said("viewBox") != nil) {
-            node.name = "svg"
-            wear(node, copy)
-            move(copy.children ?? [], to: node)
-            return
+        for p in ["width", "height"] {
+            if boxed, let v = node.said(p) { copy.say(p, v) }
+            node.removeAttribute(forName: p)
         }
-        if copy.tag == "symbol" { copy.name = "g" }
-        moveToPlace(node)
         node.name = "g"
-        for p in ["width", "height"] { node.removeAttribute(forName: p) }
         move([copy], to: node)
-        while foldIntoOnlyChild(node) {}
+        node.say(openedMark, "")
     }
 
     /// Count what a copy will hold against the room; `false` past it.
@@ -475,8 +532,8 @@ private func move(_ children: [XMLNode], to node: XMLElement) {
 }
 
 /// A use's `x` and `y` are one more step of its transform, the innermost.
-private func moveToPlace(_ node: XMLElement) {
-    let (x, y) = (node.said("x").flatMap { length($0, 0, 16) } ?? 0, node.said("y").flatMap { length($0, 0, 16) } ?? 0)
+private func moveToPlace(_ node: XMLElement, _ here: Above) {
+    let x = node.said("x").flatMap { length($0, here.wide, here.font) } ?? 0, y = node.said("y").flatMap { length($0, here.tall, here.font) } ?? 0
     node.say("x", nil)
     node.say("y", nil)
     if (x, y) != (0, 0) {
@@ -486,13 +543,18 @@ private func moveToPlace(_ node: XMLElement) {
 
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
-private func foldIntoOnlyChild(_ node: XMLElement) -> Bool {
+/// `here` is what the group has taken.
+private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     let inside = elements(node)
-    guard node.tag == "g", inside.count == 1, let only = inside.first, isRead(only), only.tag != "svg",
+    guard node.tag == "g", inside.count == 1, let only = inside.first, isRead(only),
           // Two opacities multiply, two blend modes are two steps, and a live
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
           ["opacity", "mix-blend-mode", "display"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }) else { return false }
+    // What it takes from above, and a size in the size above, are the group's.
+    openFont(only)
+    for p in paintNames + fontNames + ["color", "visibility"] where only.said(p).map(takes) ?? false { only.say(p, nil) }
+    _ = plainSize(only, here.font)
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
     only.say("transform", moved.isEmpty ? nil : moved.joined(separator: " "))
     node.say("transform", nil)
@@ -544,6 +606,15 @@ private func settleNode(_ node: XMLElement, _ above: Above, root: Bool) {
     openFont(node)
     takeNamed(node, &here)
     let tag = node.tag
+    // Here it is known what a use's place is a part of, and what the shapes it
+    // opened into take.
+    let opened = node.said(openedMark)
+    if tag == "use" || opened == "" { moveToPlace(node, here) }
+    if opened != nil {
+        node.say(openedMark, "placed")
+        if foldIntoOnlyChild(node, here) { settleNode(node, above, root: root); return }
+        node.say(openedMark, nil)
+    }
     // A group's `visibility` is for what is in it: here, each shape is hidden
     // or it is not.
     if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
@@ -574,11 +645,7 @@ private let black = "rgb(0,0,0)"
 
 /// Take what this node says over what is above it, each value made plain.
 private func takeNamed(_ node: XMLElement, _ here: inout Above) {
-    if let s = node.said("font-size").map(trimmed) {
-        let v = fontSize(s, here.font)
-        if let v { here.font = v }
-        if v == nil || Double(s) == nil { node.say("font-size", v.map(fmtFull)) }
-    }
+    if let v = plainSize(node, here.font) { here.font = v }
     switch node.said("xml:space") {
     case "preserve": here.keepSpaces = true
     case "default": here.keepSpaces = false
@@ -611,6 +678,14 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         default: here.named[p] = v
         }
     }
+}
+
+/// Make the size of a node's letters a number, inside `parent`'s.
+private func plainSize(_ node: XMLElement, _ parent: Double) -> Double? {
+    guard let s = node.said("font-size").map(trimmed) else { return nil }
+    let v = fontSize(s, parent)
+    node.say("font-size", v.map { Double(s) == nil ? fmtFull($0) : s })
+    return v
 }
 
 /// Make one attribute a number; a word in its place leaves the default.
@@ -714,20 +789,43 @@ private struct PlacedRuns {
 /// Whether a text is spelled as this app spells one, letters and all. Its words
 /// are then taken as they are: the flat text of an old file does not say that
 /// its double spaces and its line ends are meant.
-private func isOurs(_ node: XMLElement) -> Bool {
-    ["font-family", "font-size", "fill", "stroke"].allSatisfy { node.said($0) != nil }
+private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
+    func ourPaint(_ v: String) -> Bool {
+        v == "none" || v.hasPrefix("url(#") || (v.hasPrefix("rgb") && !v.contains { $0 == " " || $0 == "%" })
+    }
+    return paintAndFont.allSatisfy { node.said($0) != nil }
+        && ["fill", "stroke"].allSatisfy { ourPaint(node.said($0) ?? "") }
         && node.said("class") == nil
         && node.said("style").map(isOurTextStyle) ?? true
+        && here.named["dominant-baseline"] == nil
+        && isNumber(node, "x", "") && isNumber(node, "y", "") && node.said("dx") == nil && node.said("dy") == nil
+        && isNumber(node, "letter-spacing", "em") && isNumber(node, "line-height", "pt")
+        && ourTspans(node)
+}
+
+/// Whether the tspans say their spacing as this app does (TSPAN.md).
+private func ourTspans(_ node: XMLElement) -> Bool {
+    elements(node).filter { $0.tag == "tspan" }.allSatisfy {
+        isNumber($0, "letter-spacing", "em") && isNumber($0, "line-height", "")
+            && (isNumber($0, "baseline-shift", "pt") || isNumber($0, "baseline-shift", "")) && ourTspans($0)
+    }
+}
+
+/// Whether a node says nothing for `p`, or a number and then `unit`.
+private func isNumber(_ node: XMLElement, _ p: String, _ unit: String) -> Bool {
+    node.said(p).map { $0.hasSuffix(unit) && Double($0.dropLast(unit.count)) != nil } ?? true
 }
 
 private func settleText(_ node: XMLElement, _ above: Above) {
     var here = above
+    // Under this app's mark the places are its own and the words the model's,
+    // whatever an editor made of the rest of the text.
     let placed = node.said(svgLinesMark) != nil
     node.say(svgLinesMark, nil)
-    // This app gives letters a place only under its mark.
-    let ours = isOurs(node) && (placed || !hasPlaces(node))
-    if ours && placed { takePlacesAway(node) }
-    here.keepSpaces = here.keepSpaces || ours
+    if placed { takePlacesAway(node) }
+    // It gives letters a place only there.
+    let ours = isOurs(node, here) && !hasPlaces(node)
+    here.keepSpaces = here.keepSpaces || ours || placed
     var start = Place()
     if !ours {
         start = takePlace(node, here, start)
@@ -748,12 +846,12 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     (start.x, start.y) = (nil, nil)
     var runs: [Run] = []
     gather(path ?? node, nil, here, ours, &start, &runs)
-    foldSpaces(&runs)
+    foldSpaces(&runs, placed)
     runs.removeAll { $0.bare && $0.text.isEmpty }
     // Places along a path are the path's: the letters follow one another on it.
     if ours || path != nil { writeText(node, path, here, runs); return }
     var lines = linesOf(runs, x, y)
-    if let pitch = joinLines(&lines) { here.named["line-height"] = points(pitch, here) }
+    if let pitch = joinLines(&lines, here.font) { here.named["line-height"] = points(pitch, here) }
     if lines.count <= 1 {
         let line = lines.first ?? PlacedRuns(x: x, y: y, runs: [])
         node.say("x", fmtFull(line.x))
@@ -844,12 +942,19 @@ private func linesOf(_ runs: [Run], _ x: Double, _ y: Double) -> [PlacedRuns] {
     return lines
 }
 
+/// Lines closer together than this part of their letters' size are letters over
+/// letters, and one further on than this many lines is a text of its own. (A
+/// file may put two lines a hair apart and the next far down: that many line
+/// ends would fill the memory.)
+private let closest = 0.25
+private let farthest = 10.0
+
 /// Lines under one another, evenly apart and in one paint, are one text with
 /// line ends in it. Answers the distance from one to the next.
-private func joinLines(_ lines: inout [PlacedRuns]) -> Double? {
+private func joinLines(_ lines: inout [PlacedRuns], _ font: Double) -> Double? {
     let steps = zip(lines.dropFirst(), lines).map { $0.y - $1.y }
-    guard let pitch = steps.min(), pitch > 0,
-          steps.allSatisfy({ let n = ($0 / pitch).rounded(); return abs($0 - n * pitch) <= 0.02 * pitch + 0.01 }),
+    guard let pitch = steps.min(), pitch > 0, pitch >= closest * font,
+          steps.allSatisfy({ let n = ($0 / pitch).rounded(); return n <= farthest && abs($0 - n * pitch) <= 0.02 * pitch + 0.01 }),
           zip(lines.dropFirst(), lines).allSatisfy({ abs($0.x - $1.x) <= 0.5 }) else { return nil }
     let paints = lines.flatMap(\.runs).filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named) }
     guard paints.allSatisfy({ $0 == paints[0] }) else { return nil }
@@ -971,13 +1076,14 @@ private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double) {
 /// Fold the file's own layout: a run of spaces, tabs and line ends is one
 /// space, and none at either end of the text. A run that was all layout is left
 /// empty and `bare`, which is to say gone. Where the file says to keep its
-/// spaces they are kept, but for the indentation between two tspans.
-private func foldSpaces(_ runs: inout [Run]) {
+/// spaces they are kept, but for the indentation between two tspans; that of a
+/// `placed` text is gone already.
+private func foldSpaces(_ runs: inout [Run], _ placed: Bool) {
     var afterSpace = true
     let alone = runs.count == 1
     for i in runs.indices {
         if runs[i].keepSpaces {
-            if runs[i].bare, !alone, runs[i].text.contains("\n"), trimmed(runs[i].text).isEmpty { runs[i].text = "" }
+            if runs[i].bare, !alone, !placed, runs[i].text.contains("\n"), trimmed(runs[i].text).isEmpty { runs[i].text = "" }
             if let last = runs[i].text.unicodeScalars.last { afterSpace = last == " " }
             continue
         }

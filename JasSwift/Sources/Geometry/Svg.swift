@@ -500,9 +500,9 @@ public func tspansFromSvgFragment(_ svg: String) -> [Tspan]? {
 /// font-style, text-decoration.
 func tspanSvg(_ t: Tspan) -> String { tspanSvg(t, around: escapeXml(t.content)) }
 
-/// Whether a reader that keeps no spaces would draw `s` with fewer: it folds a
-/// run of them to one and drops those at either end.
-private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") }
+/// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
+/// run of them to one, drops those at either end, and has no tab.
+private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") || s.contains("\t") }
 
 /// `tspanSvg` around its content already written as XML.
 private func tspanSvg(_ t: Tspan, around body: String) -> String {
@@ -2730,6 +2730,8 @@ private func parseSelector(_ sel: Substring) -> (steps: [CssStep], weight: Int)?
                 step.classes.append(n)
                 weight += 1_000
             } else {
+                // No element has two ids.
+                if let other = step.id, other != n { return nil }
                 step.id = n
                 weight += 1_000_000
             }
@@ -2831,6 +2833,10 @@ private func applyCss(_ node: XMLElement, _ rules: [CssRule], _ above: [CssEleme
     for (prop, (_, value)) in winners {
         node.removeAttribute(forName: prop)
         node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
+    }
+    // A word of CSS is the same word in capitals.
+    for p in ["display", "visibility", "mix-blend-mode"] {
+        if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
     }
     for child in node.children ?? [] {
         if let e = child as? XMLElement { applyCss(e, rules, above + [me]) }
@@ -2952,7 +2958,7 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
             }
         }
     }
-    if layers.isEmpty { layers = [Layer(children: [])] }
+    if layers.isEmpty { layers = [Layer(name: "Layer", children: [])] }
     return dedupeElementIds(normalizeDocument(Document(
         layers: layers, symbols: symbols, artboards: parsedArtboards,
         artboardOptions: parseArtboardOptions(root),

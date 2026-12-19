@@ -139,6 +139,71 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     #expect((1000..<200_000).contains(count(root)))
 }
 
+private let painted = #"<rect id="u0" width="1" height="1" fill="none" stroke="none"/>"#
+private let unpainted = #"<rect id="u0" width="1" height="1"/>"#
+private func file(_ defs: String, _ body: String) -> Document {
+    svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs>"# + defs + "</defs>" + body + "</svg>")
+}
+private func drawn(_ doc: Document) -> [String] {
+    doc.layers.flatMap(\.children).map { if case .live = $0 { "live" } else if case .rect = $0 { "rect" } else { "other" } }
+}
+
+/// Live copies of live copies are asked about once each, not once for every way
+/// to them: a file of one kilobyte could take for ever to open.
+@Test func usesOfPaintedUsesOpenAtOnce() {
+    var defs = painted
+    for i in 1..<7 { defs += "<g id=\"u\(i)\">" + String(repeating: "<use href=\"#u\(i - 1)\"/>", count: 10) + "</g>" }
+    let from = Date()
+    #expect(file(defs, "<use href=\"#u6\"/>").symbols.count == 7)
+    #expect(Date().timeIntervalSince(from) < 3)
+}
+
+/// A use of a use of a use, as many as a file likes: the first copies of a shape
+/// that is kept are live, the deeper ones are opened, and past the deepest
+/// nothing is drawn. (It once ended the program.)
+@Test func aLongChainOfUsesEnds() {
+    func chain(_ leaf: String, _ n: Int) -> Document {
+        file(leaf + (1...n).map { "<use id=\"u\($0)\" href=\"#u\($0 - 1)\"/>" }.joined(), "<use href=\"#u\(n)\"/>")
+    }
+    #expect(chain(painted, 60).symbols.count == 33)
+    #expect(drawn(chain(painted, 60)) == ["live"])
+    #expect(chain(unpainted, 60).symbols.isEmpty)
+    #expect(drawn(chain(unpainted, 60)) == ["rect"])
+    #expect(drawn(chain(unpainted, 20_000)) == [])
+    // Asked from its far end, it is as long.
+    func back(_ n: Int) -> Document {
+        file((1...n).reversed().map { "<use id=\"u\($0)\" href=\"#u\($0 - 1)\"/>" }.joined() + painted, "<use href=\"#u\(n)\"/>")
+    }
+    #expect(drawn(back(60)) == ["live"])
+    #expect(drawn(back(20_000)) == [])
+}
+
+/// A name said twice is the first one's: a master that goes takes no other with
+/// it.
+@Test func aNameSaidTwiceIsTheFirstOnes() {
+    let doc = file(painted + #"<g><rect id="u0" width="9" height="9"/></g>"#, ##"<use href="#u0"/>"##)
+    #expect(doc.symbols.count == 1)
+    #expect(drawn(doc) == ["live"])
+}
+
+/// Masters that each draw from inside the one before, the first of which is
+/// none: none is, one after another, and the shape is drawn.
+@Test func mastersThatDrawFromOneThatIsNoneAreNone() {
+    for n in [2, 20, 200] {
+        let defs = #"<g id="m0"><rect width="1" height="1"/><rect id="r0" width="1" height="1" fill="none" stroke="none"/></g>"#
+            + (1..<n).map { "<g id=\"m\($0)\"><use href=\"#r\($0 - 1)\"/><rect id=\"r\($0)\" width=\"1\" height=\"1\" fill=\"none\" stroke=\"none\"/></g>" }.joined()
+        let doc = file(defs, "<use href=\"#r\(n - 1)\"/>")
+        #expect(doc.symbols.isEmpty, "\(n)")
+        #expect(drawn(doc) == ["rect"], "\(n)")
+    }
+}
+
+/// A drawing of nothing has one layer, named as the web app names it.
+@Test func aDrawingOfNothingHasOneNamedLayer() {
+    let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#)
+    #expect(doc.layers.map(\.name) == ["Layer"] && doc.layers[0].children.isEmpty)
+}
+
 /// The spaces of a flat text this app wrote are its own, however many.
 @Test func aSavedTextsSpacesAndLinesAreKept() {
     let flat = #"<text x="1" y="2" font-family="Arial" font-size="12" fill="none" stroke="none">"#

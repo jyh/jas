@@ -584,7 +584,11 @@ def _pack_document(doc: Document) -> list:
     # tolerates the field's absence via arr index 3.
     sorted_masters = sorted(doc.symbols, key=lambda m: getattr(m, "id", None) or "")
     symbols = [_pack_element(m) for m in sorted_masters]
-    return [layers, doc.selected_layer, _pack_selection(doc.selection), symbols]
+    # The pages, one text, in the place after: a document that says nothing of
+    # them is the bytes it always was.
+    from geometry.test_json import pages_json
+    pages = pages_json(doc)
+    return [layers, doc.selected_layer, _pack_selection(doc.selection), symbols, *([] if pages is None else [pages])]
 
 
 # -- Unpack (msgpack structure -> Document) ----------------------------------
@@ -920,9 +924,13 @@ def _unpack_document(arr: list) -> Document:
         symbols = tuple(_unpack_element(m) for m in arr[3])
     else:
         symbols = ()
+    # A document with no page in it, and one written before 2026-12-18, which had
+    # no place for them, comes back with none.
+    from geometry.test_json import read_pages_json
+    pages = read_pages_json(arr[4]) if len(arr) > 4 else {}
     return Document(layers=layers, symbols=symbols,
                     selected_layer=selected_layer,
-                    selection=selection)
+                    selection=selection, **pages)
 
 
 # -- Public API --------------------------------------------------------------

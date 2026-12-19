@@ -189,8 +189,7 @@ pub(crate) fn load_session() -> Option<(usize, Vec<(String, Document)>)> {
 
         match binary_to_document(&bytes) {
             Ok(mut doc) => {
-                // The binary format predates the artboards feature so
-                // unpack_document sets `artboards: Vec::new()`. Run the
+                // A session stored before 2026-12-18 holds no artboard. Run the
                 // at-least-one-artboard repair here per ARTBOARDS.md
                 // §At-least-one-artboard invariant — without it the
                 // restored tab has no artboard and
@@ -270,5 +269,8 @@ mod tests {
         assert_eq!(decoded, binary);
         let doc2 = binary_to_document(&decoded).unwrap();
         assert_eq!(doc.selected_layer, doc2.selected_layer);
+        // Its one page is the same page, not another like it.
+        assert_eq!(doc.artboards.len(), 1);
+        assert_eq!(doc.artboards, doc2.artboards);
     }
 }

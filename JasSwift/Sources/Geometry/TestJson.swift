@@ -1002,20 +1002,8 @@ private func printPreferencesJson(_ p: PrintPreferences) -> String {
 /// artboards or non-default options serialize them explicitly.
 package func documentToTestJson(_ doc: Document) -> String {
     let layers = doc.layers.map { elementJson(.layer($0)) }
-    let o = JsonObj()
-    if doc.artboardOptions != .default {
-        o.raw("artboard_options", artboardOptionsJson(doc.artboardOptions))
-    }
-    if !doc.artboards.isEmpty {
-        o.raw("artboards", artboardsJson(doc.artboards))
-    }
-    if doc.documentSetup != .default {
-        o.raw("document_setup", documentSetupJson(doc.documentSetup))
-    }
+    let o = pagesObj(doc)
     o.raw("layers", jsonArray(layers))
-    if doc.printPreferences != .default {
-        o.raw("print_preferences", printPreferencesJson(doc.printPreferences))
-    }
     o.int("selected_layer", doc.selectedLayer)
     o.raw("selection", selectionJson(Array(doc.selection)))
     // Symbols (master store, SYMBOLS.md §5): emit only when non-empty so
@@ -1026,6 +1014,39 @@ package func documentToTestJson(_ doc: Document) -> String {
         o.raw("symbols", symbolsJson(doc.symbols))
     }
     return o.build()
+}
+
+/// What a document says of its pages, each part only where it is not the default.
+private func pagesObj(_ doc: Document) -> JsonObj {
+    let o = JsonObj()
+    if doc.artboardOptions != .default {
+        o.raw("artboard_options", artboardOptionsJson(doc.artboardOptions))
+    }
+    if !doc.artboards.isEmpty {
+        o.raw("artboards", artboardsJson(doc.artboards))
+    }
+    if doc.documentSetup != .default {
+        o.raw("document_setup", documentSetupJson(doc.documentSetup))
+    }
+    if doc.printPreferences != .default {
+        o.raw("print_preferences", printPreferencesJson(doc.printPreferences))
+    }
+    return o
+}
+
+/// The artboards, their options, the Document Setup and the print preferences as
+/// one canonical JSON text, the binary format's; `nil` at their defaults.
+/// Mirrors Rust `pages_json`.
+func pagesJson(_ doc: Document) -> String? {
+    let text = pagesObj(doc).build()
+    return text == "{}" ? nil : text
+}
+
+/// The pages that `pagesJson` wrote; `nil` for a text that is none.
+func readPagesJson(_ json: String) -> (artboards: [Artboard], options: ArtboardOptions, setup: DocumentSetup, print: PrintPreferences)? {
+    guard let v = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return nil }
+    return (parseArtboards(v["artboards"]), parseArtboardOptions(v["artboard_options"]),
+            parseDocumentSetup(v["document_setup"]), parsePrintPreferences(v["print_preferences"]))
 }
 
 /// Serialize the master store as a sorted-by-id JSON array of element JSON.

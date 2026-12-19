@@ -112,6 +112,7 @@ private func assertSvgRoundtrip(_ name: String) {
         "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
         "text_lines", "text_lines_placed", "text_area_height",
         "kept_looks", "kept_live", "foreign_hidden", "foreign_hidden_plain",
+        "foreign_corners", "foreign_corners_plain",
     ]
     for name in names { assertSvgRoundtrip(name) }
 }
@@ -286,6 +287,12 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 @Test func svgParseForeignText() {
     assertSvgParse("foreign_text_plain")
     assertSvgParse("foreign_text")
+}
+/// Row 570: a shape drawn by name from a place the document does not keep, and a
+/// text that only looks like this app's. Mirrors the Rust arm.
+@Test func svgParseForeignCorners() {
+    assertSvgParse("foreign_corners_plain")
+    assertSvgParse("foreign_corners")
 }
 /// Row 564: the file keeps everything, written byte for byte as the three
 /// programs write it and read back to the same document. Mirrors the Rust arm.
@@ -612,9 +619,8 @@ private func readFixtureData(_ path: String) -> Data {
         "line_width_profile",
         // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
         "layer_color",
-        // Row 564. `kept_looks` has artboards, which this codec does not hold
-        // (row 565).
-        "kept_live",
+        // Row 564, and 565: `kept_looks` has artboards and their options.
+        "kept_looks", "kept_live",
     ]
     for name in names {
         let expected = readFixture("expected/\(name).json").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -7773,7 +7779,10 @@ private func wireUnhex(_ s: String) -> Data {
         let name = case_["name"] as! String
         let portHex = (case_["port_hex"] as? [String: String]) ?? [:]
         let expected = portHex["swift"] ?? (case_["hex"] as! String)
-        let got = wireHex(documentToBinary(wireCaseDocument(name), compress: false))
+        // A case may hold its document, as canonical JSON, instead of a name.
+        let held = try case_["document"].map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        let packed = held.map(testJsonToDocument) ?? wireCaseDocument(name)
+        let got = wireHex(documentToBinary(packed, compress: false))
         let pinNote = portHex["swift"] != nil
             ? " (a port_hex entry pins this case as a live divergence; if it closed, delete the entry)"
             : ""
@@ -7783,6 +7792,7 @@ private func wireUnhex(_ s: String) -> Data {
         // would be a green gate over a broken codec.
         let decoded = try binaryToDocument(wireUnhex(expected))
         #expect(!decoded.layers.isEmpty, "binaryWire: case '\(name)' decoded to no layers")
+        if held != nil { #expect(documentToTestJson(decoded) == documentToTestJson(packed), "binaryWire: case '\(name)' decodes to another document") }
     }
 }
 

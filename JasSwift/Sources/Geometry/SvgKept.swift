@@ -42,9 +42,17 @@ func sayBlend(_ elem: Element, _ out: String, nameEnd: String.Index) -> String {
     return out[..<nameEnd] + " style=\"" + said + "\"" + out[nameEnd...]
 }
 
-/// Whether a `style` is one this app writes on a text.
+/// Whether a `style` is one this app writes on a text: an area text's width and
+/// its wrapping, and a blend mode, and no more.
 func isOurTextStyle(_ style: String) -> Bool {
-    style.hasPrefix("inline-size") || style.hasPrefix("mix-blend-mode: ")
+    style.split(separator: ";").allSatisfy { said in
+        let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        switch halves[0] {
+        case "", "inline-size", "mix-blend-mode": return true
+        case "white-space": return halves.last == "pre-wrap"
+        default: return false
+        }
+    }
 }
 
 /// `elem` blending and hidden as its node says.

@@ -1100,7 +1100,7 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
     let paragraphs = buildParagraphSegments(tspans: v.tspans, content: content, isArea: v.isAreaText)
     // Each character in its own tspan's font, as it is drawn.
     let widths = measurer != nil ? [] : textPerCharWidths(
-        v.tspans, element: v, sizeScale: sizeScale,
+        v.tspans, element: v, sizeScale: sizeScale, cased: cased,
         spacing: letterSpacingPx(v.letterSpacing, v.kerning, fontSize: effectiveFs))
     var layout = layoutTextWithParagraphs(content, maxWidth: v.isAreaText ? v.width : 0, fontSize: textLeading(v, effectiveFs),
                                           paragraphs: paragraphs, measure: measure, perCharWidths: measurer != nil ? nil : widths)

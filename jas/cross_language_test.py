@@ -383,8 +383,8 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
-            # Row 564. `kept_looks` has artboards, which this codec does not
-            # hold (row 565).
+            # Row 564. `kept_looks` holds a transformed element, which this
+            # codec cannot pack; its pages are the wire case `pages`.
             "kept_live",
         ]
         for name in names:
@@ -551,6 +551,9 @@ class CrossLanguageTest(absltest.TestCase):
                 return [f"slot {path or '/'} (fixture {want!r}, python {got!r})"]
             return []
 
+        # A case may hold its document, as canonical JSON, instead of a name.
+        held = {c["name"]: test_json_to_document(json.dumps(c["document"])) for c in fx["cases"] if "document" in c}
+        cases |= held
         self.assertEqual(sorted(cases), sorted(c["name"] for c in fx["cases"]),
                          "binary_wire: the cases built here are not the fixture's")
         for case in fx["cases"]:
@@ -569,6 +572,9 @@ class CrossLanguageTest(absltest.TestCase):
             # broken reader.
             self.assertTrue(binary_to_document(want).layers,
                             f"binary_wire: case '{name}' decoded to no layers")
+            if name in held:
+                self.assertEqual(document_to_test_json(binary_to_document(want)), document_to_test_json(held[name]),
+                                 f"binary_wire: case '{name}' decodes to another document")
 
     def test_svg_tool_origin_survives_without_arrowheads(self):
         # A `jas:`-prefixed attribute obliges the root <svg> to declare the
@@ -1069,6 +1075,20 @@ class CrossLanguageTest(absltest.TestCase):
         text = doc.layers[0].children[0]
         self.assertEqual("".join(t.content for t in text.tspans), "one two")
         self.assertEqual([t.content for t in text.tspans if t.font_weight == "bold"], ["w"])
+
+    def test_a_placed_line_styled_whole_leaves_the_others(self):
+        # Another program made one whole line of a text this app placed bold.
+        end = '<tspan display="none">&#10;</tspan>'
+        for bold in range(3):
+            lines = [f'<tspan x="10" y="{50 + 24 * i}"{" font-weight=" + chr(34) + "bold" + chr(34) if i == bold else ""}>{w}</tspan>'
+                     for i, w in enumerate(("one", "two", "six"))]
+            doc = svg_to_document(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="500" height="500">'
+                '<text x="10" y="50" font-family="Arial" font-size="20" fill="rgb(0,0,0)" stroke="none" jas:lines="placed">'
+                f'{end.join(lines)}</text></svg>')
+            text = doc.layers[0].children[0]
+            self.assertEqual("".join(t.content for t in text.tspans), "one\ntwo\nsix")
+            self.assertEqual([t.content for t in text.tspans if t.font_weight == "bold"], [("one", "two", "six")[bold]])
 
     def test_operation_paste_live_copies(self):
         # A live copy is pasted with its original, and no paste gives two

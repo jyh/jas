@@ -3269,6 +3269,14 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
     // replaceElement; the outer loop updates model.document at the
     // end.
     var newDoc = model.document
+    // One that stands right already goes nowhere, and has that to keep to.
+    let shifted = Set(translations.map(\.path)), stay = elements.map(\.0).filter { !shifted.contains($0) }
+    let moves = Moves(onPage: newDoc, translations.map { ($0.path, ($0.dx, $0.dy)) } + stay.map { ($0, (0, 0)) })
+    for path in stay {
+        guard let was = newDoc.tryGetElement(path) else { continue }
+        let now = moves.settle(was)
+        if now != was { newDoc = newDoc.replaceElement(path, with: now) }
+    }
     for t in translations {
         // Bake the offset on the page into raw coords (vs `withTransformTranslated`,
         // which only updates the transform field). The bake keeps
@@ -3277,7 +3285,7 @@ public func applyAlignOperation(model: Model, store: StateStore, op: String) {
         // click computes deltas off the original (un-aligned) bbox
         // and doubles the offset.
         guard let moved = elementMovedOnPage(newDoc, t.path, dx: t.dx, dy: t.dy) else { continue }
-        newDoc = newDoc.replaceElement(t.path, with: moved)
+        newDoc = newDoc.replaceElement(t.path, with: moves.settle(moved))
     }
     // Undoable align. The snapshot effect already opened the txn, so
     // editDocument joins it (else it self-brackets one step). Mirrors Rust

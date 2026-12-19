@@ -51,9 +51,13 @@ pub(super) fn say_blend(elem: &Element, out: String, name_end: usize) -> String 
     }
 }
 
-/// Whether a `style` is one this app writes on a text.
+/// Whether a `style` is one this app writes on a text: an area text's width and
+/// its wrapping, and a blend mode, and no more.
 pub(super) fn is_our_text_style(style: &str) -> bool {
-    style.starts_with("inline-size") || style.starts_with("mix-blend-mode: ")
+    style.split(';').all(|said| {
+        let (p, v) = said.split_once(':').unwrap_or((said, ""));
+        matches!((p.trim(), v.trim()), ("", _) | ("inline-size" | "mix-blend-mode", _) | ("white-space", "pre-wrap"))
+    })
 }
 
 pub(super) fn blend_mode(node: &XmlNode) -> BlendMode {
@@ -318,6 +322,9 @@ mod tests {
             Value::Number(n) => { let f = n.as_f64().unwrap(); vec![json!(if f > 0.0 && f <= 1.0 { f / 2.0 } else { f + 3.0 }), json!(f as i64 - 1), json!(f as i64 + 1)] }
             _ if at.ends_with("/text_anchor") => vec![json!("middle")],
             _ if at.ends_with("/Layer/color") => vec![json!("#112233")],
+            // In the units the panels write.
+            _ if at.ends_with("/letter_spacing") => vec![json!("0.1em"), json!(0.1)],
+            _ if at.ends_with("/line_height") => vec![json!("9pt"), json!(1.5)],
             _ => vec![json!(true), json!(3.0), json!("12"), paint(), json!({"a": 2.0, "b": 0.0, "c": 0.0, "d": 3.0, "e": 5.25, "f": 7.5}),
                 json!(["12"]), json!([3.0]), json!([{"t": 0.0, "width_left": 1.0, "width_right": 2.0}]),
                 json!({"gtype": "linear", "angle": 30.0, "aspect_ratio": 100.0, "method": "classic", "dither": false, "stroke_sub_mode": "within",

@@ -96,15 +96,21 @@ fn is_place(n: &XmlNode) -> bool {
 /// Whether any letters under `node` are given a place. (`dx` says none: this
 /// app writes a tspan's own.)
 pub(super) fn has_places(node: &XmlNode) -> bool {
-    node.children.iter().any(|c| strip_ns(&c.tag) == "tspan" && (["x", "y", "dy"].iter().any(|p| c.attrs.contains_key(*p)) || has_places(c)))
+    node.children.iter().any(|c| match strip_ns(&c.tag) {
+        "tspan" => ["x", "y", "dy"].iter().any(|p| c.attrs.contains_key(*p)) || has_places(c),
+        "a" => has_places(c),
+        _ => false,
+    })
 }
 
 /// Take the places out of a text this app placed: its words again, in the
-/// tspans they were in. A word another program styled inside a place keeps the
-/// tspan that says so.
+/// tspans they were in. A word, or a whole line, that another program styled
+/// keeps the tspan that says so, and not its place. Outside a place a line end
+/// is an editor's indentation: the model's own are each in one.
 pub(super) fn take_away(node: &mut XmlNode) {
+    let placed = is_place(node);
     let mut kept: Vec<XmlNode> = Vec::new();
-    let mut put = |kept: &mut Vec<XmlNode>, text: String| match kept.last_mut() {
+    let put = |kept: &mut Vec<XmlNode>, text: String| match kept.last_mut() {
         Some(last) if last.tag == TEXT => last.text.push_str(&text),
         _ => kept.push(XmlNode { tag: TEXT.into(), attrs: Default::default(), children: Vec::new(), text }),
     };
@@ -115,9 +121,12 @@ pub(super) fn take_away(node: &mut XmlNode) {
                 if inside.tag == TEXT { put(&mut kept, inside.text) } else { kept.push(inside) }
             }
         } else if c.tag == TEXT {
-            put(&mut kept, c.text);
+            if placed || !(c.text.contains('\n') && c.text.trim().is_empty()) { put(&mut kept, c.text); }
         } else {
-            if strip_ns(&c.tag) == "tspan" { take_away(&mut c); }
+            if matches!(strip_ns(&c.tag), "tspan" | "a") {
+                for p in ["x", "y"] { c.attrs.remove(p); }
+                take_away(&mut c);
+            }
             kept.push(c);
         }
     }
@@ -188,6 +197,12 @@ mod tests {
         assert_eq!(saved(&area("ii ii")), "ii ii");
         let tracked = document_to_svg(&area("ii ii")).replace(r#" style="inline"#, r#" letter-spacing="1em" style="inline"#);
         assert_eq!(lines(&svg_to_document(&tracked)), 2);
+        // A kerning that is a word has no width and takes none away.
+        for word in ["auto", "optical"] {
+            let kerned = tracked.replace(r#" style="inline"#, &format!(r#" jas:kerning-mode="{word}" style="inline"#));
+            assert_ne!(kerned, tracked);
+            assert_eq!(lines(&svg_to_document(&kerned)), 2, "{word}");
+        }
     }
 
     /// A line is written where the paragraph's alignment puts it.
@@ -209,6 +224,7 @@ mod tests {
         let two = r#"<tspan x="10" y="50">one</tspan><tspan x="10" dy="24">two</tspan>"#;
         assert_eq!(all(&theirs(two)), "one\ntwo");
         assert_eq!(all(&theirs(&format!(r#"<tspan font-weight="bold">{two}</tspan>"#))), "one\ntwo", "one level down");
+        assert_eq!(all(&theirs(&format!(r##"<a href="#x">{two}</a>"##))), "one\ntwo", "in a link");
         // Two columns, named by their `x` alone, are two texts.
         let columns = theirs(r#"<tspan x="10">one</tspan><tspan x="60">two</tspan>"#);
         assert_eq!(columns.layers[0].children().unwrap().len(), 2);
@@ -220,13 +236,37 @@ mod tests {
             }
         }
         let saved = |words: &str| document_to_svg(&theirs(words));
-        let (dropped, marked) = (saved("one\n\nthree"), saved("one\ntwo"));
-        for (name, svg, reads) in [
-            ("the mark dropped", dropped.replace(r#" jas:lines="placed""#, ""), "one\n\nthree"),
-            ("the mark kept, the spelling not", marked.replace(r#" stroke="none""#, "").replace(r#" xml:space="preserve""#, ""), "one\ntwo"),
-        ] {
-            assert!(svg != dropped && svg != marked, "{name}");
-            assert_eq!(all(&svg_to_document(&svg)), reads, "{name}");
+        assert_eq!(all(&svg_to_document(&saved("one\n\nthree").replace(r#" jas:lines="placed""#, ""))), "one\n\nthree", "the mark dropped");
+    }
+
+    /// Under the mark the lines are this app's, whatever an editor made of the
+    /// rest of the text: its words come back, with no line end at a wrap and no
+    /// leading that nobody set.
+    #[test]
+    fn under_the_mark_the_words_are_the_models() {
+        let texts = |svg: &str| svg_to_document(svg).layers.iter().flat_map(|l| l.children().unwrap().to_vec()).map(|e| match &*e {
+            Element::Text(t) => (t.tspans.iter().map(|t| t.content.clone()).collect::<String>(), t.line_height.clone()),
+            _ => panic!("expected a text"),
+        }).collect::<Vec<_>>();
+        let flat = |words: &str| doc(&format!(r#"<text x="10" y="50" {FOUR}>{words}</text>"#));
+        for (d, reads) in [(area("wwww wwww"), "wwww wwww"), (flat("one\n\nthree"), "one\n\nthree"), (flat("a  b\nc"), "a  b\nc")] {
+            let svg = document_to_svg(&d);
+            assert!(svg.contains(" jas:lines="), "{svg}");
+            for (what, from, to) in [
+                ("as saved", "", ""), ("the stroke not said", r#" stroke="none""#, ""), ("a class", " jas:lines=", r#" class="k" jas:lines="#),
+                ("the paint another's", r#" fill="rgb(0,0,0)""#, r##" fill="#000""##), ("no word of the spaces", r#" xml:space="preserve""#, ""),
+                ("each line styled", r#"<tspan x="10""#, r#"<tspan font-style="italic" x="10""#),
+                ("in a link", r#" jas:lines="placed""#, r#" data-link="" jas:lines="placed""#),
+                ("laid out", "><tspan", ">\n      <tspan"),
+            ] {
+                let mut edited = svg.replace(from, to);
+                if what == "in a link" { edited = edited.replacen("><tspan", r##"><a href="#x"><tspan"##, 1).replace("</text>", "</a></text>"); }
+                assert_eq!(from.is_empty(), edited == svg, "{what}");
+                assert_eq!(texts(&edited), [(reads.to_string(), String::new())], "{what}: {edited}");
+                // And with none of the four.
+                let bare = edited.replace(r#" stroke="none""#, "");
+                assert_eq!(texts(&bare), [(reads.to_string(), String::new())], "{what}, no stroke: {bare}");
+            }
         }
     }
 
@@ -250,7 +290,7 @@ mod tests {
         assert_eq!(saved(&doc(&format!(r#"<text x="10" y="50" {FOUR}>one two</text>"#))), "one two");
         assert_eq!(saved(&area("w")), "w");
         // Its spaces are said to be kept where any would be folded.
-        for (words, said) in [("a b", false), (" a", true), ("a ", true), ("a  b", true)] {
+        for (words, said) in [("a b", false), (" a", true), ("a ", true), ("a  b", true), ("a&#9;b", true)] {
             let svg = document_to_svg(&doc(&format!(r#"<text x="10" y="50" {FOUR}>{words}</text>"#)));
             assert_eq!(svg.contains(r#"xml:space="preserve""#), said, "{words:?}");
         }

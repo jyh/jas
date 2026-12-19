@@ -445,8 +445,8 @@ The `geometry/svg` module handles reading and writing SVG files:
   look different there becomes the shapes it draws (SYMBOLS.md §5), units and
   percentages become numbers, inherited paint and fonts are written on the shape
   or text that takes them, and a text's letters become a flat list of tspans.
-  Lines placed evenly under one another are one text with line ends in it;
-  letters in places no one text has become a group of texts. A file this app
+  Lines placed evenly under one another are one text with line ends in it
+  (TSPAN.md); letters in places no one text has become a group of texts. A file this app
   wrote passes through it unchanged. Not read, and dropped without a
   word: images, clip paths, masks, filters, patterns, markers, and style
   rules that select by an attribute, a state or a sibling.

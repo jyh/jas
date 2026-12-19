@@ -1263,20 +1263,8 @@ fn print_preferences_json(p: &PrintPreferences) -> String {
 /// with artboards or non-default options serialize them explicitly.
 pub fn document_to_test_json(doc: &Document) -> String {
     let layers: Vec<String> = doc.layers.iter().map(|l| element_json(l)).collect();
-    let mut o = JsonObj::new();
-    if doc.artboard_options != ArtboardOptions::default() {
-        o.raw("artboard_options", artboard_options_json(&doc.artboard_options));
-    }
-    if !doc.artboards.is_empty() {
-        o.raw("artboards", artboards_json(&doc.artboards));
-    }
-    if doc.document_setup != DocumentSetup::default() {
-        o.raw("document_setup", document_setup_json(&doc.document_setup));
-    }
+    let mut o = pages(doc);
     o.raw("layers", json_array(&layers));
-    if doc.print_preferences != PrintPreferences::default() {
-        o.raw("print_preferences", print_preferences_json(&doc.print_preferences));
-    }
     o.int("selected_layer", doc.selected_layer);
     o.raw("selection", selection_json(&doc.selection));
     // Symbols (master store, SYMBOLS.md §5): emit only when non-empty so
@@ -1287,6 +1275,46 @@ pub fn document_to_test_json(doc: &Document) -> String {
         o.raw("symbols", symbols_json(&doc.symbols));
     }
     o.build()
+}
+
+/// What a document says of its pages, each part only where it is not the
+/// default.
+fn pages(doc: &Document) -> JsonObj {
+    let mut o = JsonObj::new();
+    if doc.artboard_options != ArtboardOptions::default() {
+        o.raw("artboard_options", artboard_options_json(&doc.artboard_options));
+    }
+    if !doc.artboards.is_empty() {
+        o.raw("artboards", artboards_json(&doc.artboards));
+    }
+    if doc.document_setup != DocumentSetup::default() {
+        o.raw("document_setup", document_setup_json(&doc.document_setup));
+    }
+    if doc.print_preferences != PrintPreferences::default() {
+        o.raw("print_preferences", print_preferences_json(&doc.print_preferences));
+    }
+    o
+}
+
+/// The artboards, their options, the Document Setup and the print preferences as
+/// one canonical JSON text, the binary format's; `None` at their defaults.
+pub fn pages_json(doc: &Document) -> Option<String> {
+    let o = pages(doc);
+    (!o.entries.is_empty()).then(|| o.build())
+}
+
+/// Give `doc` the pages that [`pages_json`] wrote.
+pub fn read_pages_json(json: &str, doc: &mut Document) -> Result<(), String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("the pages do not read: {e}"))?;
+    read_pages(&v, doc);
+    Ok(())
+}
+
+fn read_pages(v: &serde_json::Value, doc: &mut Document) {
+    doc.artboards = parse_artboards(&v["artboards"]);
+    doc.artboard_options = parse_artboard_options(&v["artboard_options"]);
+    doc.document_setup = parse_document_setup(&v["document_setup"]);
+    doc.print_preferences = parse_print_preferences(&v["print_preferences"]);
 }
 
 /// Serialize the master store as a sorted-by-id JSON array of element JSON.
@@ -2205,26 +2233,23 @@ pub fn test_json_to_document(json: &str) -> Document {
         .iter().map(|l| parse_element(l)).collect();
     let selected_layer = v["selected_layer"].as_u64().unwrap_or(0) as usize;
     let selection = parse_selection(&v["selection"]);
-    let artboards = parse_artboards(&v["artboards"]);
-    let artboard_options = parse_artboard_options(&v["artboard_options"]);
-    let document_setup = parse_document_setup(&v["document_setup"]);
-    let print_preferences = parse_print_preferences(&v["print_preferences"]);
     // Symbols (master store): absent key → empty (legacy fixtures predate
     // symbols and stay byte-identical). Masters parse with the same
     // parse_element as layer content.
     let symbols: Vec<Element> = v["symbols"].as_array()
         .map(|arr| arr.iter().map(parse_element).collect())
         .unwrap_or_default();
-    let doc = Document {
+    let mut doc = Document {
         layers,
         symbols,
         selected_layer,
         selection,
-        artboards,
-        artboard_options,
-        document_setup,
-        print_preferences,
+        artboards: Vec::new(),
+        artboard_options: ArtboardOptions::default(),
+        document_setup: DocumentSetup::default(),
+        print_preferences: PrintPreferences::default(),
     };
+    read_pages(&v, &mut doc);
     // Enforce the unique-id invariant on import (first-pre-order-wins);
     // a no-op for well-formed (unique-id) documents. See REFERENCE_GRAPH.md §2.5.
     crate::geometry::normalize::dedupe_element_ids(&doc)

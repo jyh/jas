@@ -1409,6 +1409,7 @@ def paste_fragment_into(doc, fragment, offset: float, preserve_layers: bool):
     comes here through :func:`_settle_names`. Mirrors Rust
     ``paste_fragment_into``."""
     from document.document import ElementSelection
+    from document.together import moves_of, settle_copies
     from geometry.element import translate_element
     if not doc.layers:
         return None
@@ -1416,8 +1417,10 @@ def paste_fragment_into(doc, fragment, offset: float, preserve_layers: bool):
     new_doc = doc
     new_selection: list = []
     drawn = set(_originals_named(fragment))
-    for entry in fragment:
-        name, children = _split_fragment_entry(entry, drawn)
+    entries = [_split_fragment_entry(entry, drawn) for entry in fragment]
+    # A live copy pasted with its original stays as far from it.
+    moves = moves_of([(c, (offset, offset)) for _, children in entries for c in children])
+    for name, children in entries:
         if not children:
             continue
         if preserve_layers and name is not None:
@@ -1430,7 +1433,7 @@ def paste_fragment_into(doc, fragment, offset: float, preserve_layers: bool):
             layer = new_doc.layers[idx]
             at = len(layer.children)
             layer = dataclasses.replace(
-                layer, children=layer.children + (translate_element(child, offset, offset),))
+                layer, children=layer.children + (settle_copies(translate_element(child, offset, offset), moves),))
             new_doc = dataclasses.replace(
                 new_doc, layers=new_doc.layers[:idx] + (layer,) + new_doc.layers[idx + 1:])
             new_selection.append(ElementSelection.all((idx, at)))

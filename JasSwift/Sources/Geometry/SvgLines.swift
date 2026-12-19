@@ -90,26 +90,37 @@ private func isPlace(_ e: XMLElement) -> Bool {
     return !says.isEmpty && says.allSatisfy { ["x", "y", "display"].contains($0) }
 }
 
-private func tspans(_ e: XMLElement) -> [XMLElement] {
-    (e.children ?? []).compactMap { $0 as? XMLElement }.filter { $0.tag == "tspan" }
+/// The tspans and links in `e`.
+private func inside(_ e: XMLElement) -> [XMLElement] {
+    (e.children ?? []).compactMap { $0 as? XMLElement }.filter { $0.tag == "tspan" || $0.tag == "a" }
 }
 
 /// Whether any letters under `node` are given a place. (`dx` says none: this app
 /// writes a tspan's own.)
 func hasPlaces(_ node: XMLElement) -> Bool {
-    tspans(node).contains { t in ["x", "y", "dy"].contains { t.said($0) != nil } || hasPlaces(t) }
+    inside(node).contains { t in t.tag == "tspan" && ["x", "y", "dy"].contains { t.said($0) != nil } || hasPlaces(t) }
 }
 
 /// Take the places out of a text this app placed: its words again, in the
-/// tspans they were in. A word another program styled inside a place keeps the
-/// tspan that says so.
+/// tspans they were in. A word, or a whole line, that another program styled
+/// keeps the tspan that says so, and not its place. Outside a place a line end is
+/// an editor's indentation: the model's own are each in one.
 func takePlacesAway(_ node: XMLElement) {
-    for t in tspans(node) {
+    if !isPlace(node) {
+        for c in node.children ?? [] where c.kind == .text {
+            let words = (c.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+            if words.contains("\n"), words.allSatisfy(\.isWhitespace) { c.detach() }
+        }
+    }
+    for t in inside(node) {
         takePlacesAway(t)
-        guard isPlace(t) else { continue }
-        let at = t.index, inside = t.children ?? []
+        guard t.tag == "tspan", isPlace(t) else {
+            for p in ["x", "y"] { t.say(p, nil) }
+            continue
+        }
+        let at = t.index, words = t.children ?? []
         t.detach()
-        for (i, c) in inside.enumerated() {
+        for (i, c) in words.enumerated() {
             c.detach()
             node.insertChild(c, at: at + i)
         }

@@ -5,6 +5,7 @@ pub mod document;
 pub mod document_setup;
 pub mod evaluated_bounds;
 pub mod selection_geometry;
+pub mod together;
 pub mod id_index;
 pub mod layers_drop;
 pub mod model;

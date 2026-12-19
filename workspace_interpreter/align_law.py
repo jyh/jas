@@ -201,6 +201,7 @@ def apply_align_to_document(
 
     from algorithms import align as aa
     from document.controller import element_moved_on_page
+    from document.together import moves_on_page, settle_copies
     from geometry.element import Rect
     from workspace_interpreter.effects import _element_evaluated_bbox
 
@@ -282,8 +283,19 @@ def apply_align_to_document(
         return None
 
     new_doc = doc
+    # A live copy goes as far as it is asked to, whatever its original brings it
+    # (SYMBOLS.md section 7, Move). One that stands right already goes nowhere,
+    # and has that to keep to.
+    shifted = {tuple(t.path) for t in translations}
+    stay = [tuple(p) for p, _ in elements if tuple(p) not in shifted]
+    moves = moves_on_page(doc, [(tuple(t.path), (t.dx, t.dy)) for t in translations] + [(p, (0.0, 0.0)) for p in stay])
+    for path in stay:
+        was = doc.get_element(path)
+        now = settle_copies(was, moves)
+        if now != was:
+            new_doc = new_doc.replace_element(path, now)
     for t in translations:
         moved = element_moved_on_page(new_doc, t.path, t.dx, t.dy)
         if moved is not None:
-            new_doc = new_doc.replace_element(t.path, moved)
+            new_doc = new_doc.replace_element(t.path, settle_copies(moved, moves))
     return new_doc

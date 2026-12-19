@@ -1293,6 +1293,11 @@ public class Controller {
     public func moveSelection(dx: Double, dy: Double) {
         var doc = model.document
         let entries = doc.selection
+        // What moves whole, so a live copy that goes with its original goes no
+        // further than it. Twin of Rust's `move_selection`.
+        let moves = Moves(onPage: doc, entries.filter { es in
+            doc.tryGetElement(es.path).map { es.kind.isAll(total: $0.controlPointCount) } ?? false
+        }.map { ($0.path, (dx, dy)) })
         for es in entries {
             // AN ANCESTOR IN THE SELECTION COVERS ITS DESCENDANTS (§16.4).
             //
@@ -1320,7 +1325,7 @@ public class Controller {
             // S-3: the delta arrives in DOCUMENT space; control points live in
             // the element's LOCAL space.
             let (ldx, ldy) = documentDeltaToLocal(doc, es.path, dx: dx, dy: dy, elem, es.kind)
-            let newElem = elem.moveControlPoints(es.kind, dx: ldx, dy: ldy)
+            let newElem = moves.settle(elem.moveControlPoints(es.kind, dx: ldx, dy: ldy))
             doc = doc.replaceElement(es.path, with: newElem)
             // A sample that PROMOTES the element (Rect -> Polygon) must carry
             // the control-point selection across the promotion, or the next

@@ -4610,11 +4610,17 @@ private func artboardMove(model: Model, store: StateStore, ctx: [String: Any], d
     if ids.isEmpty { return }
     artboardDragWrite(model, commit: commit) { doc in
         if dx == 0 && dy == 0 { return doc }
+        let carried = Set(doc.layers.enumerated().flatMap { li, layer in
+            layer.children.enumerated().filter { ci, child in
+                artboardSoleContainer(doc, li, ci, child).map(ids.contains) ?? false
+            }.map { [li, $0.offset] }
+        })
+        let moves = Moves(onPage: doc, carried.map { ($0, (dx, dy)) })
         // T4: a layer is a bystander this rebuild only passes through.
         let layers = doc.layers.enumerated().map { li, layer in
             layer.withChildren(layer.children.enumerated().map { ci, child in
-                guard let id = artboardSoleContainer(doc, li, ci, child), ids.contains(id) else { return child }
-                return memberMovedOnPage(doc, li, ci, child, dx: dx, dy: dy)
+                guard carried.contains([li, ci]) else { return child }
+                return moves.settle(memberMovedOnPage(doc, li, ci, child, dx: dx, dy: dy))
             })
         }
         return doc.replacing(layers: layers, artboards: doc.artboards.map {

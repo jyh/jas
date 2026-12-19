@@ -93,5 +93,187 @@
       }
     ],
     "expected_json": "move_turned_wrapper_goes_where_it_is_dragged.json"
+  },
+  {
+    "name": "move_an_original_with_its_copies",
+    "_doc": [
+      "SYMBOLS.md section 7, Move: each goes as far as it is dragged. A copy that is only elsewhere keeps its transform; one that is turned, scaled or mirrored gives back what its original brings it, and so does a copy of a copy."
+    ],
+    "setup_svg": "originals_and_copies.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          1
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          2
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          6
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          7
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_an_original_with_its_copies.json"
+  },
+  {
+    "name": "move_a_group_that_holds_an_original_and_its_copy",
+    "_doc": [
+      "The pair goes as one, as any two members do."
+    ],
+    "setup_svg": "originals_and_copies.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          3
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_a_group_that_holds_an_original_and_its_copy.json"
+  },
+  {
+    "name": "move_an_original_in_a_scaled_group_with_its_copy",
+    "_doc": [
+      "The copy draws its original without the group it stands in, so it gives back the original's own move, half of the drag here."
+    ],
+    "setup_svg": "originals_and_copies.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          4
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          5
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_an_original_in_a_scaled_group_with_its_copy.json"
+  },
+  {
+    "name": "move_a_member_of_a_scaled_group_with_its_copy",
+    "_doc": [
+      "The member alone is selected: its own move is half of the drag, and that is what the copy gives back."
+    ],
+    "setup_svg": "originals_and_copies.svg",
+    "ops": [
+      {
+        "op": "select_path",
+        "path": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          5
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_a_member_of_a_scaled_group_with_its_copy.json"
+  },
+  {
+    "name": "move_only_the_copies",
+    "_doc": [
+      "The control: the original stays, and nothing is given back."
+    ],
+    "setup_svg": "originals_and_copies.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          1
+        ]
+      },
+      {
+        "op": "add_to_selection",
+        "path": [
+          0,
+          2
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_only_the_copies.json"
+  },
+  {
+    "name": "move_only_the_original",
+    "_doc": [
+      "The control: its copies follow it, and keep their transforms."
+    ],
+    "setup_svg": "originals_and_copies.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "dx": 12,
+        "dy": -7,
+        "op": "move_selection"
+      }
+    ],
+    "expected_json": "move_only_the_original.json"
   }
 ]
