@@ -287,7 +287,7 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
                 // Dialog body — rendered from YAML content tree
                 div {
                     style: "padding:0;",
-                    {super::renderer::render_element(&content, &eval_ctx)}
+                    {super::renderer::render_element(&content, &eval_ctx.into())}
                 }
             }
         }

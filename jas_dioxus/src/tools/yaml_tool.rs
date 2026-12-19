@@ -5533,7 +5533,7 @@ mod tests {
         // (JYH, council 2026-07-29: "it should be as if the children are
         // selected too"). The child's row is still marked -- the shorthand is
         // expanded at the point of USE, not written into the model.
-        let paths: Vec<_> = sel.iter().map(|s| s.path.clone()).collect();
+        let paths: std::collections::HashSet<_> = sel.iter().map(|s| s.path.clone()).collect();
         use crate::document::controller::path_is_selected_or_under;
         assert!(path_is_selected_or_under(&paths, &vec![0, 0]),
                 "the group's own row is marked");

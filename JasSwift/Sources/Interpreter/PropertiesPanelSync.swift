@@ -29,8 +29,9 @@ private func propChildren(_ e: Element) -> [Element] { e.pathChildren }
 /// no transform-folding code at all; the `element_evaluated_bounds` family
 /// gates this function instead (CORPUS_CENSUS.md 5.1).
 public func elementEvaluatedBBox(_ doc: Document, _ path: ElementPath) -> BBox? {
-    // `doc` is the whole document, so the resolver is built here rather than
-    // threaded in; this is the Properties-panel path, not a per-frame one.
+    // One element. A reader of many makes one resolver and calls
+    // `elementBoxOnPage`: an index for each element took the square of the
+    // drawing's size each time the panels were drawn (row 566).
     elementBoxOnPage(doc, path, RebuildResolver(document: doc)) { $0.geometricBounds }
 }
 
@@ -164,8 +165,9 @@ func selectionEvaluatedBounds(_ doc: Document) -> BBox {
     var minX = Double.infinity, minY = Double.infinity
     var maxX = -Double.infinity, maxY = -Double.infinity
     var any = false
+    let resolver = DocResolver(doc)
     for es in doc.selection {
-        if let b = elementEvaluatedBBox(doc, es.path) {
+        if let b = elementBoxOnPage(doc, es.path, resolver, { $0.geometricBounds }) {
             any = true
             minX = min(minX, b.x); minY = min(minY, b.y)
             maxX = max(maxX, b.x + b.width); maxY = max(maxY, b.y + b.height)
@@ -413,9 +415,10 @@ public func applyPropertiesField(controller: Controller, field: String, value: A
 /// document must keep at least one artboard (`ensureArtboardsInvariant`).
 public func deletableEmptyArtboardIds(_ doc: Document) -> [String] {
     var occupied: [BBox] = []
+    let resolver = DocResolver(doc)
     for (li, layer) in doc.layers.enumerated() {
         for ci in layer.children.indices {
-            if let b = elementEvaluatedBBox(doc, [li, ci]) { occupied.append(b) }
+            if let b = elementBoxOnPage(doc, [li, ci], resolver, { $0.geometricBounds }) { occupied.append(b) }
         }
     }
 

@@ -112,7 +112,7 @@ private func makeSelectionCtrl() -> Controller {
     // group, then copy each member INTO the source".
     #expect(selPaths(ctrl.document.selection) == [[0, 1]])
     // THE 'AS IF' SURVIVES — every member's row is still marked in the panel.
-    let sel = ctrl.document.selection.map(\.path)
+    let sel = ctrl.document.selectedPaths
     #expect(pathIsSelectedOrUnder(sel, [0, 1, 0]) && pathIsSelectedOrUnder(sel, [0, 1, 1]),
             "both members' rows stay marked")
 }
@@ -127,7 +127,7 @@ private func makeSelectionCtrl() -> Controller {
     // group, then copy each member INTO the source".
     #expect(selPaths(ctrl.document.selection) == [[0, 1]])
     // THE 'AS IF' SURVIVES — every member's row is still marked in the panel.
-    let sel = ctrl.document.selection.map(\.path)
+    let sel = ctrl.document.selectedPaths
     #expect(pathIsSelectedOrUnder(sel, [0, 1, 0]) && pathIsSelectedOrUnder(sel, [0, 1, 1]),
             "both members' rows stay marked")
 }

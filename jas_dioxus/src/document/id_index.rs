@@ -78,6 +78,12 @@ impl crate::geometry::live::ElementResolver for IndexResolver<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many indexes this thread has built: each reads the whole document.
+    pub(crate) static REBUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn collect_ref_ids(elem: &std::rc::Rc<Element>, out: &mut IdIndex) {
     if let Some(id) = &elem.common().id {
         // first-occurrence wins (the unique-id invariant means there are no
@@ -115,6 +121,8 @@ fn collect_ref_ids(elem: &std::rc::Rc<Element>, out: &mut IdIndex) {
 /// the §2 deterministic-order rule (the unique-id invariant means there are no
 /// collisions in a well-formed document).
 pub fn rebuild_id_index(doc: &Document) -> IdIndex {
+    #[cfg(test)]
+    REBUILDS.with(|n| n.set(n.get() + 1));
     let mut index = IdIndex::new();
     for layer in &doc.layers {
         if let Some(children) = layer.children() {
