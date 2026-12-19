@@ -1350,14 +1350,16 @@ mod tests {
         }
     }
 
-    /// A text of two lines is one line of its words, and not nothing.
+    /// A text of two lines is printed: as its lines where there is something to measure
+    /// with, which is Windows, and as one line of its words elsewhere.
     #[test]
     fn a_text_of_two_lines_prints_its_words() {
         let mut doc = crate::geometry::svg::svg_to_document("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\">one</text></svg>");
         let Element::Text(mut t) = doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("a text") };
         t.tspans[0].content = "one\ntwo".into();
         doc = doc.replace_element(&vec![0, 0], Element::Text(t));
-        assert!(String::from_utf8_lossy(&document_to_pdf(&doc)).contains("(one two) Tj"));
+        let s = String::from_utf8_lossy(&document_to_pdf(&doc)).into_owned();
+        assert!(s.contains("(one two) Tj") || s.contains("(one) Tj") && s.contains("(two) Tj"), "{s}");
     }
 
     /// The least miter limit PDF has is 1, and a reader may refuse a file with less.
