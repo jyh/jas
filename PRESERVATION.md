@@ -39,13 +39,12 @@ mutation route.
 
 A vector declares exactly ONE of `setup_svg` or `setup_test_json`.
 
-`setup_test_json` exists because the SVG codec has **no counterpart** for a
-mask, a blend mode or a stroke alignment, and neither port writes a `jas:`
-extension for the two gradients, the stroke brush or the width profile (the
-`svg` column of `test_fixtures/expected/codec_field_survival.json`).
-`preservation_nested_attrs.svg` says so in its own header. A corpus whose only
-door is SVG therefore **cannot place a mask or a blend mode on a bystander** —
-which is exactly the class T4 exists to watch. The canonical test JSON carries
+`setup_test_json` was made when the SVG codec held no mask, blend mode, stroke
+alignment, gradient, stroke brush or width profile. Of those only the mask is
+still missing (the `svg` column of
+`test_fixtures/expected/codec_field_survival.json`), so a corpus whose only door
+is SVG **cannot place a mask on a bystander** — which is the class T4 exists to
+watch. The canonical test JSON carries
 all of them (§7), so it is the door that can express the setup the law needs.
 Pairing `setup_test_json` with `events` is refused: the gesture runner takes SVG
 text and would silently run against the wrong document.
@@ -290,7 +289,7 @@ bystanders_unchanged VIOLATED: p_dashed.stroke: {"align":"inside",…,
 ```
 
 Each reds **one** vector: the twelve older ones cannot see either, because their
-SVG setups cannot hold the fields.
+SVG setups hold none of the fields.
 
 **Still outside the ceiling, banked and named:** the five arrowhead fields
 (`start_arrow`, `end_arrow`, both scales, `arrow_align`) are the same shape of

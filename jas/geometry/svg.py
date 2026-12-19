@@ -15,14 +15,14 @@ from document.document import Document
 from geometry.normalize import dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
-    ArcTo, Circle, ClosePath, Color, RgbColor, CompoundOperation,
+    ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
     CompoundShape, CurveTo, Element,
     Ellipse, Fill, Group, Layer, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
     SmoothCurveTo,
-    SmoothQuadTo, Stroke, StrokeWidthPoint, Text, TextPath, Transform,
-    FillRule,
+    SmoothQuadTo, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
+    FillRule, Visibility,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 
@@ -86,6 +86,9 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
     # files; ignored on import from non-jas SVG.
     if stroke.dash_align_anchors:
         parts.append(' data-jas-dash-align-anchors="true"')
+    # SVG has no word for a stroke inside or outside its path.
+    if stroke.align != StrokeAlign.CENTER:
+        parts.append(f' jas:stroke-align="{stroke.align.value}"')
     return "".join(parts)
 
 
@@ -333,12 +336,96 @@ def _path_data(commands: tuple[PathCommand, ...]) -> str:
     return " ".join(parts)
 
 
+# What a file keeps of an element beyond its shape and its paint (the rule, and
+# why, are in jas_dioxus's geometry/svg/kept.rs): how it blends and whether it
+# is hidden, in SVG's own words where it has them, and the live elements it has
+# no word for. The apps also put the shapes such an element draws inside its
+# group, for other programs; this writer does not, and no reader reads them.
+
+def _kept_attrs(elem: Element) -> str:
+    visibility = getattr(elem, "visibility", Visibility.PREVIEW)
+    if visibility == Visibility.INVISIBLE:
+        return ' display="none"'
+    return ' jas:visibility="outline"' if visibility == Visibility.OUTLINE else ""
+
+
+def _say_blend(elem: Element, out: str, name_end: int) -> str:
+    """``out``, its first tag blending as ``elem`` does: a blend mode has only
+    a place in ``style``, after what is there."""
+    mode = getattr(elem, "blend_mode", BlendMode.NORMAL)
+    if mode == BlendMode.NORMAL:
+        return out
+    said = f"mix-blend-mode: {mode.value.replace('_', '-')}"
+    style = re.search(r' style="[^"]*', out[:out.index(">")])
+    if style:
+        return f"{out[:style.end()]} {said}{out[style.end():]}"
+    return f'{out[:name_end]} style="{said}"{out[name_end:]}'
+
+
+def _own_paint(elem: Element) -> str:
+    """The paint a live element says on its own group, only what it has."""
+    return ((_fill_attrs(elem.fill) if elem.fill is not None else "")
+            + (_stroke_attrs(elem.stroke) if elem.stroke is not None else ""))
+
+
+def _blend_mode(node: ET.Element) -> BlendMode:
+    said = re.search(r"mix-blend-mode\s*:\s*([a-z-]+)", node.get("style", ""))
+    try:
+        return BlendMode(said.group(1).replace("-", "_")) if said else BlendMode.NORMAL
+    except ValueError:
+        return BlendMode.NORMAL
+
+
+def _visibility(node: ET.Element) -> Visibility:
+    if node.get("display", "").strip() == "none":
+        return Visibility.INVISIBLE
+    return Visibility.OUTLINE if _jas_get(node, "visibility") == "outline" else Visibility.PREVIEW
+
+
+def _kept_live(node: ET.Element, **common) -> Element | None:
+    """The live element a group says it is, or None for any other group."""
+    from geometry import test_json
+
+    def read(name):
+        try:
+            return json.loads(node.get(name) or "null")
+        except ValueError:
+            return None
+    kind = node.get("data-jas-live")
+    if kind == "reference" and node.get("data-jas-target") is not None:
+        return ReferenceElem(
+            target=node.get("data-jas-target"),
+            instance_transform=_parse_matrix_attr(node, "data-jas-instance-transform"),
+            fill=test_json._parse_fill(read("data-jas-own-fill")),
+            stroke=test_json._parse_stroke(read("data-jas-own-stroke")), **common)
+    if kind == "generated" and node.get("data-jas-concept") is not None:
+        return GeneratedElem(concept_id=node.get("data-jas-concept"), params=read("data-jas-params") or {},
+                             fill=_parse_fill(node), stroke=_parse_stroke(node), **common)
+    # A file saved before 2026-12-18 holds no recipe, and no shape.
+    if kind == "recorded" and node.get("data-jas-ops") is not None:
+        return RecordedElem(ops=test_json.parse_ops(read("data-jas-ops")),
+                            inputs=tuple(i for i in (node.get("data-jas-inputs") or "").split(",") if i),
+                            fill=_parse_fill(node), stroke=_parse_stroke(node), **common)
+    return None
+
+
 def element_svg(elem: Element, indent: str = "") -> str:
     """Public: Render a single element as an SVG fragment (recursive for groups/layers)."""
     return _element_svg(elem, indent)
 
 
 def _element_svg(elem: Element, indent: str) -> str:
+    out = _element_svg_body(elem, indent)
+    attrs = _kept_attrs(elem)
+    if not attrs and getattr(elem, "blend_mode", BlendMode.NORMAL) == BlendMode.NORMAL:
+        return out
+    # Right after the tag's name, where the apps put it.
+    name_end = re.match(r"\s*<[A-Za-z0-9]+", out).end()
+    out = _say_blend(elem, out, name_end)
+    return f"{out[:name_end]}{attrs}{out[name_end:]}"
+
+
+def _element_svg_body(elem: Element, indent: str) -> str:
     """Render an element as SVG XML."""
     match elem:
         case Line(x1=x1, y1=y1, x2=x2, y2=y2,
@@ -559,35 +646,37 @@ def _element_svg(elem: Element, indent: str) -> str:
             # matrix format, and ONLY when set so existing <use> fixtures stay
             # byte-identical.
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
-                     f'{_id_lock_attrs(eid, elem.locked)}'
-                     f'{_instance_transform_attr(instance_transform)}')
-            return f'{indent}<use href="#{escape(target)}"{attrs}/>'
+                     f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(elem.name)}')
+            if elem.fill is not None or elem.stroke is not None:
+                # No `<use>` can say a paint of the copy's own.
+                from geometry import test_json
+                own = "".join(
+                    f' data-jas-own-{key}="{escape(value, _QUOTE)}"' for key, value in (
+                        ("fill", elem.fill and test_json._fill_json(elem.fill)),
+                        ("stroke", elem.stroke and test_json._stroke_json(elem.stroke))) if value)
+                return (f'{indent}<g data-jas-live="reference" data-jas-target="{escape(target)}"'
+                        f'{own}{_instance_transform_attr(instance_transform)}{attrs}></g>')
+            return f'{indent}<use href="#{escape(target)}"{attrs}{_instance_transform_attr(instance_transform)}/>'
 
         case RecordedElem(inputs=inputs, opacity=opacity,
                           transform=transform, id=eid):
-            # A recorded element exports as a data-jas-live group carrying the
-            # recipe's input ids. Full SVG round-trip (the ops) is deferred
-            # (RECORDED_ELEMENTS.md §8); no current fixture exercises it.
-            # Mirror Rust common_attrs_no_name: opacity + transform + id, no
-            # name (live elements never emit inkscape:label).
+            from geometry import test_json
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
-                     f'{_id_lock_attrs(eid, elem.locked)}')
-            joined = ",".join(inputs)
+                     f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(elem.name)}')
             return (f'{indent}<g data-jas-live="recorded"'
-                    f' data-jas-inputs="{escape(joined)}"{attrs}></g>')
+                    f' data-jas-inputs="{escape(",".join(inputs))}"'
+                    f' data-jas-ops="{escape(test_json.ops_json(elem.ops), _QUOTE)}"'
+                    f'{_own_paint(elem)}{attrs}></g>')
 
         case GeneratedElem(concept_id=concept_id, params=params,
                            opacity=opacity, transform=transform, id=eid):
-            # A generated element exports as a data-jas-live group carrying the
-            # concept id + params. Full SVG round-trip is deferred (CONCEPTS.md);
-            # no current fixture exercises it (data-jas-params is not compared).
+            from geometry import test_json
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
-                     f'{_id_lock_attrs(eid, elem.locked)}')
-            params_str = json.dumps(params, sort_keys=True,
-                                    separators=(",", ":"))
+                     f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(elem.name)}')
             return (f'{indent}<g data-jas-live="generated"'
                     f' data-jas-concept="{escape(concept_id)}"'
-                    f' data-jas-params="{escape(params_str)}"{attrs}></g>')
+                    f' data-jas-params="{escape(test_json._canonical_value(params), _QUOTE)}"'
+                    f'{_own_paint(elem)}{attrs}></g>')
 
         case TransformedElem(child=child, matrix=matrix,
                              scale_strokes=scale_strokes, opacity=opacity,
@@ -981,7 +1070,9 @@ def _parse_stroke(node: ET.Element) -> Stroke | None:
     miter_limit = _safe_float(node.get("stroke-miterlimit"), 10.0)
     dash_align_raw = (node.get("data-jas-dash-align-anchors") or "").strip()
     dash_align_anchors = dash_align_raw in ("true", "1")
-    return Stroke(c, width, lc, lj, opacity,
+    align = {"inside": StrokeAlign.INSIDE, "outside": StrokeAlign.OUTSIDE}.get(
+        _jas_get(node, "stroke-align"), StrokeAlign.CENTER)
+    return Stroke(c, width, lc, lj, opacity, align=align,
                   miter_limit=miter_limit, dash_pattern=tuple(dashes),
                   dash_align_anchors=dash_align_anchors)
 
@@ -1397,7 +1488,18 @@ def _text_anchor_from_attr(v: str | None) -> str:
 
 
 def _parse_element(node: ET.Element) -> Element | None:
-    """Parse an SVG XML element into a document Element."""
+    """Parse an SVG XML element into a document Element, blending and hidden as
+    the node says (`_kept_attrs`)."""
+    elem = _parse_element_body(node)
+    if elem is None:
+        return None
+    mode, visibility = _blend_mode(node), _visibility(node)
+    if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
+        elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
+    return elem
+
+
+def _parse_element_body(node: ET.Element) -> Element | None:
     tag = _strip_ns(node.tag)
     fill = _parse_fill(node)
     stroke = _parse_stroke(node)
@@ -1592,6 +1694,9 @@ def _parse_element(node: ET.Element) -> Element | None:
         return t
 
     if tag == "g":
+        live = _kept_live(node, id=eid, name=name, locked=locked, opacity=opacity, transform=transform)
+        if live is not None:
+            return live
         children = []
         # What each child wears AS SAVED: a compound shape of the old schema
         # has had its own transform rewritten by the time it is a child.
@@ -2004,8 +2109,8 @@ def _parse_artboards(root: ET.Element):
     ``<sodipodi:namedview>`` into Artboards. Per the writer side,
     x/y/width/height are stored in px and converted back to internal pt units
     here. ``inkscape:label`` carries the user-visible name, falling back to the
-    id when absent. Phase-1 jas-specific fields are not round-tripped through
-    SVG (defaulted). Returns ``()`` when no namedview / pages are present.
+    id when absent. What an artboard says of itself beyond a page is in ``jas:``
+    attributes, each absent at its default. Returns ``()`` when no namedview / pages are present.
     Mirrors the Rust ``parse_artboards`` (the cross-language SVG read contract).
     """
     from document.artboard import Artboard
@@ -2027,13 +2132,22 @@ def _parse_artboards(root: ET.Element):
                 y=_pt(_parse_float_attr(page, "y", 0.0)),
                 width=_pt(_parse_float_attr(page, "width", 0.0)),
                 height=_pt(_parse_float_attr(page, "height", 0.0)),
-                fill="transparent",
-                show_center_mark=False,
-                show_cross_hairs=False,
-                show_video_safe_areas=False,
-                video_ruler_pixel_aspect_ratio=1.0,
+                fill=_jas_get(page, "fill") or "transparent",
+                show_center_mark=_jas_get(page, "center-mark") == "true",
+                show_cross_hairs=_jas_get(page, "cross-hairs") == "true",
+                show_video_safe_areas=_jas_get(page, "video-safe-areas") == "true",
+                video_ruler_pixel_aspect_ratio=_safe_float(_jas_get(page, "video-ruler-pixel-aspect-ratio"), 1.0),
             ))
     return tuple(out)
+
+
+def _parse_artboard_options(root: ET.Element):
+    """The two switches all the artboards share, both on until turned off."""
+    from document.artboard import ArtboardOptions
+    view = next((c for c in root if _strip_ns(c.tag) == "namedview"), None)
+    on = {} if view is None else {name: _jas_get(view, name.replace("_", "-")) != "false"
+                                  for name in ("fade_region_outside_artboard", "update_while_dragging")}
+    return ArtboardOptions(**on)
 
 
 def svg_to_document(svg: str) -> Document:
@@ -2077,6 +2191,7 @@ def svg_to_document(svg: str) -> Document:
             # pinned group identity survives the structural promotion).
             layers.append(Layer(children=elem.children, name="",
                                 opacity=elem.opacity, transform=elem.transform,
+                                blend_mode=elem.blend_mode, visibility=elem.visibility,
                                 id=elem.id))
         else:
             # Wrap standalone elements in a default layer
@@ -2093,5 +2208,6 @@ def svg_to_document(svg: str) -> Document:
         layers=tuple(layers),
         symbols=tuple(symbols),
         artboards=parsed_artboards,
+        artboard_options=_parse_artboard_options(root),
         document_setup=parsed_setup,
         print_preferences=parsed_prefs)))

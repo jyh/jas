@@ -322,7 +322,7 @@ Attributes are written onto the selected path element:
 | Join (miter / round / bevel) | `stroke-linejoin` |
 | Miter limit             | `stroke-miterlimit` (omit when join ≠ miter) |
 | Dashed + pattern        | `stroke-dasharray` = the non-null dash/gap pairs, flattened left-to-right; omit when dashed=false |
-| Align stroke            | `paint-order` / custom — SVG has no native inside/outside stroke, so inside/outside are approximated via path offset; center = native |
+| Align stroke            | `jas:stroke-align="inside"` or `"outside"`, nothing for center. SVG has no inside or outside stroke, so another program draws it on the middle of the path |
 | Start / End arrowhead   | custom marker references (`marker-start`, `marker-end`) resolving to per-shape markers |
 | Arrowhead scale         | marker `markerWidth` / `markerHeight` scaled against stroke weight |
 | Arrow align             | determines whether the marker reference uses its `tip` or `center` alignment variant |

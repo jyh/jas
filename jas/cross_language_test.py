@@ -195,6 +195,7 @@ _SURVIVAL_ROWS = [
     ("common.mask", "path", ("mask",)),
     ("common.mode", "path", ("blend_mode",)),
     ("common.tool_origin", "path", ("tool_origin",)),
+    ("common.visibility", "path", ("visibility",)),
     ("fill_gradient", "path", ("fill_gradient",)),
     ("fill_rule", "path", ("fill_rule",)),
     ("group.isolated_blending", "group", ("isolated_blending",)),
@@ -290,6 +291,9 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            # Row 564. `kept_looks` has artboards, which this writer has never
+            # written; its elements are in the survival matrix below.
+            "kept_live",
         ]
         for name in names:
             svg = _read_fixture(f"svg/{name}.svg")
@@ -335,6 +339,8 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            # Row 564: what a file keeps beyond shape and paint.
+            "kept_looks", "kept_live",
         ]
         for name in names:
             expected = _read_fixture(f"expected/{name}.json")
@@ -377,6 +383,9 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
+            # Row 564. `kept_looks` has artboards, which this codec does not
+            # hold (row 565).
+            "kept_live",
         ]
         for name in names:
             expected = _read_fixture(f"expected/{name}.json")
@@ -685,6 +694,12 @@ class CrossLanguageTest(absltest.TestCase):
     def test_svg_parse_text_area_height(self):
         """Row 556: a text box's height, said and not said."""
         _assert_svg_parse(self, "text_area_height")
+
+    def test_svg_parse_kept(self):
+        """Row 564: how an element blends, what is hidden, which side a stroke
+        is on, a live copy's own paint, concepts, recipes and artboards."""
+        _assert_svg_parse(self, "kept_looks")
+        _assert_svg_parse(self, "kept_live")
 
     def test_svg_parse_text_path_basic(self):
         _assert_svg_parse(self, "text_path_basic")

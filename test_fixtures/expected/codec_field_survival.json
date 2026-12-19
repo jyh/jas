@@ -244,6 +244,7 @@
   "common.mask",
   "common.mode",
   "common.tool_origin",
+  "common.visibility",
   "fill_gradient",
   "fill_rule",
   "group.isolated_blending",
@@ -272,6 +273,7 @@
    "common.mask": "PRESERVED",
    "common.mode": "PRESERVED",
    "common.tool_origin": "PRESERVED",
+   "common.visibility": "PRESERVED",
    "fill_gradient": "PRESERVED",
    "fill_rule": "PRESERVED",
    "group.isolated_blending": "PRESERVED",
@@ -299,6 +301,7 @@
    "common.mask": "PRESERVED",
    "common.mode": "PRESERVED",
    "common.tool_origin": "PRESERVED",
+   "common.visibility": "PRESERVED",
    "fill_gradient": "PRESERVED",
    "fill_rule": "PRESERVED",
    "group.isolated_blending": "PRESERVED",
@@ -324,8 +327,9 @@
   "svg": {
    "common.locked": "PRESERVED",
    "common.mask": "DROPPED",
-   "common.mode": "DROPPED",
+   "common.mode": "PRESERVED",
    "common.tool_origin": "PRESERVED",
+   "common.visibility": "PRESERVED",
    "fill_gradient": "PRESERVED",
    "fill_rule": "PRESERVED",
    "group.isolated_blending": "PRESERVED",
@@ -334,7 +338,7 @@
    "layer.isolated_blending": "PRESERVED",
    "layer.knockout_group": "PRESERVED",
    "line.width_points": "PRESERVED",
-   "stroke.align": "DROPPED",
+   "stroke.align": "PRESERVED",
    "stroke.arrow_align": "PRESERVED",
    "stroke.dash_align_anchors": "PRESERVED",
    "stroke.dash_pattern": "PRESERVED",
@@ -430,7 +434,8 @@
   "svg": {
    "common.tool_origin": "REPRESENTABLE_BUT_DROPPED (Rust, until this wave). `jas:tool-origin` is written by JasSwift's <path> arm AND parsed by Rust's own `parse_common` for every element -- so the representation exists, this port's reader consumes it, and only this port's writer omitted it. Closed in the same wave as this fixture.",
    "common.mask": "NO_COUNTERPART as things stand. SVG has <mask>, but neither port writes or reads any mask construct, and jas's Mask carries `invert`, `disabled`, `linked` and `unlink_transform` with no SVG analogue. Documented, not guessed.",
-   "common.mode": "NO_COUNTERPART as things stand. CSS `mix-blend-mode` covers the 16 modes, but neither port writes or reads it.",
+   "common.visibility": "PRESERVED as of 2026-12-18, and not watched here before: a hidden element is `display=\"none\"`, SVG's own, and one shown as an outline is `jas:visibility=\"outline\"`. Until then the reader said the state was runtime-only and cited a rationale in DOCUMENT.md that was never written there; hide a layer, save, open, and it was back on the page.",
+  "common.mode": "PRESERVED as of 2026-12-18, as `mix-blend-mode` in the element's `style`: CSS names the same 16 modes, so every other program blends it too, and theirs are read. It read NO_COUNTERPART until then, though CSS had the counterpart all along: save a drawing with a Multiply shape, open it, and the shape was Normal. The shared vector is `svg/kept_looks.svg`.",
    "fill_gradient": "CLOSED 2026-10-09 (I1b-1). Standard SVG gradients cannot carry `midpoint_to_next`, `aspect_ratio`, `method`, `dither`, `stroke_sub_mode` or freeform nodes, so both writers emit `jas:fill-gradient` carrying the canonical test-JSON gradient (the one form both ports already write byte-identically), and both readers parse it; JasSwift's normalizeElement forwards it. The standard <linearGradient>/<radialGradient> beside it, for other apps, is I1b-2: written and read in both ports for linear and radial, at the painter's geometry; freeform has no standard form.",
    "stroke_gradient": "CLOSED 2026-10-09 (I1b-1) -- as fill_gradient, through `jas:stroke-gradient`; the stroke sub-mode, which has no SVG meaning, rides inside it.",
    "stroke_brush": "PRESERVED as of BRUSHSAVE (2026-08-05). A jas-private reference (\"<library>/<brush>\") riding `jas:stroke-brush` on <path>, written and read in all three implementations. This entry still read NO_COUNTERPART ('no port writes one') from 2026-08-05 until 2026-09-21, while the survival cell above it read PRESERVED.",
@@ -442,7 +447,7 @@
    "stroke.dash_align_anchors": "PRESERVED -- both ports write `data-jas-dash-align-anchors=\"true\"` and both read it.",
    "stroke.dash_pattern": "PRESERVED as of CODECSAT. It was REPRESENTABLE_BUT_DROPPED in BOTH ports: `stroke-dasharray` is a STANDARD SVG presentation attribute and neither port wrote it or read it, so a dashed stroke saved to SVG came back SOLID while the jas-private flag saying HOW to lay the dashes out was carried faithfully. NOTE ON THE FIXTURE'S OWN VALUES: SVG lengths are written in px at 4 decimal places, so a pt value whose px form is not exact at 4dp does not come back bit-equal (4pt -> 5.3333px -> 3.999975pt). The saturated pattern is 3 / 1.5 / 6 / 0.75 pt = 4 / 2 / 8 / 1 px exactly, so this cell reads DROPPED only for an OMISSION and never for a rounding. Every other SVG length in this document has the same ~1e-5 property; the string-oracle gates absorb it because canonical test-JSON rounds to 4dp.",
    "stroke.miter_limit": "PRESERVED as of CODECSAT. It was REPRESENTABLE_BUT_DROPPED in BOTH ports: `stroke-miterlimit` is a STANDARD SVG presentation attribute; neither port wrote it and each reader hard-coded 10.0. Unitless, so no px conversion and no rounding question.",
-   "stroke.align": "NO_COUNTERPART as things stand. Inside/outside stroke alignment has no attribute in SVG 1.1 (`stroke-alignment` is an unshipped SVG 2 draft), so a faithful export needs a jas: extension -- which is a naming decision, not a repair, and is banked rather than guessed.",
+   "stroke.align": "PRESERVED as of 2026-12-18, as `jas:stroke-align`, written only when it is not center. SVG 1.1 has no word for it (`stroke-alignment` is an unshipped SVG 2 draft), so another program draws the stroke on the middle of its path. The naming this entry left open follows `jas:arrow-align`.",
    "_container_flags": "PRESERVED as of 2026-07-28. It was REPRESENTABLE_BUT_DROPPED, and the argument is worth stating because the obvious reading is the other one. Measured 2026-07-28: neither port wrote or read any attribute for either flag on <g>, and both parse arms hard-coded them false (jas_dioxus/src/geometry/svg.rs:1959/:1961; JasSwift's `parseElement` omitted the arguments). NO STANDARD SVG ATTRIBUTE EXISTS for either -- CSS `isolation: isolate` is close to isolated blending but is a RENDERING property whose meaning a jas file would then have to honour, and knockout groups are a PDF transparency-group concept with no SVG analogue at all. That would make this NO_COUNTERPART under this file's own definition, EXCEPT that the definition's third clause is 'a slot the format has been extended with before', and this codec has been extended with jas-private attributes three times: `jas:tool-origin`, `data-jas-dash-align-anchors`, and -- one day before this row -- `jas:locked`, which is the same shape exactly (a workspace-private container-and-leaf BOOLEAN, no standard attribute, written only when true). So the representation is available and the precedent is one commit old; what was missing was the writer. See `common.locked` above for the namespace reasoning this row follows verbatim. WHAT LANDED: ` jas:isolated-blending=\"true\"` and ` jas:knockout-group=\"true\"` on `<g>`, written only when true and read back in both ports' groupmode branch. THE CHOICE THIS ROW DID NOT MAKE, stated so it is not mistaken for one: it does NOT write `isolation=\"isolate\"`, because that is a rendering property this application does not yet honour (transcripts/OPACITY.md marks both flags `pending_renderer`), and emitting a standard property whose behaviour we do not implement would be the guess the Preservation Law forbids. If the renderer later implements isolation, writing the standard property ALONGSIDE the jas: one is an additive change, and the round trip would keep reading the jas: attribute. GOLDEN CHURN: ZERO -- 0 containers across the SVG fixtures carry either flag, the same measurement `jas:locked` reported one day earlier."
   }
  }

@@ -14,10 +14,9 @@
            r_front  (Rect, id + name + opacity)
          r_bystander (Rect, id + name)   <- names no edit; the T4 witness
 
-     Deliberately NOT set: mask, blendMode, visibility. The SVG reader
-     populates none of them (visibility is runtime-only by DOCUMENT.md; mask
-     and blend mode have no reader), so writing them here would produce a
-     fixture that silently asserts nothing. See PRESERVATION.md. -->
+     NOT set: mask, blendMode, visibility. The SVG reader read none of them
+     when this was written. It reads the last two since 2026-12-18 (the mask
+     not yet); this fixture keeps its bytes. See PRESERVATION.md. -->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 200" width="200" height="200">
   <g inkscape:groupmode="layer" inkscape:label="Main Layer" id="lyr_main" opacity="0.9">
     <g inkscape:label="Inner Group" id="grp_inner" opacity="0.8">

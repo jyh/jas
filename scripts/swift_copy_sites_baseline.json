@@ -116,55 +116,6 @@
         "strokeGradient"
       ]
     },
-    "JasSwift/Sources/Geometry/Normalize.swift::Ellipse": {
-      "sites": 1,
-      "missing": [
-        "blendMode",
-        "mask"
-      ]
-    },
-    "JasSwift/Sources/Geometry/Normalize.swift::Line": {
-      "sites": 1,
-      "missing": [
-        "blendMode",
-        "mask"
-      ]
-    },
-    "JasSwift/Sources/Geometry/Normalize.swift::Path": {
-      "sites": 1,
-      "missing": [
-        "blendMode",
-        "mask"
-      ]
-    },
-    "JasSwift/Sources/Geometry/Normalize.swift::Polygon": {
-      "sites": 1,
-      "missing": [
-        "blendMode",
-        "mask"
-      ]
-    },
-    "JasSwift/Sources/Geometry/Normalize.swift::Polyline": {
-      "sites": 1,
-      "missing": [
-        "blendMode",
-        "mask"
-      ]
-    },
-    "JasSwift/Sources/Geometry/Normalize.swift::Rect": {
-      "sites": 1,
-      "missing": [
-        "blendMode",
-        "mask"
-      ]
-    },
-    "JasSwift/Sources/Geometry/Normalize.swift::TextPath": {
-      "sites": 1,
-      "missing": [
-        "blendMode",
-        "mask"
-      ]
-    },
     "JasSwift/Sources/Tools/TypeOnPathTool.swift::TextPath": {
       "sites": 1,
       "missing": [

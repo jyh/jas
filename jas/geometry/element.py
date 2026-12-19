@@ -211,7 +211,7 @@ class Visibility(Enum):
       exception and still renders as PREVIEW.
     - INVISIBLE: not drawn and not hittable.
 
-    This state is runtime-only — it is not persisted to SVG.
+    In the SVG file: ``display="none"``, or ``jas:visibility="outline"``.
     """
     INVISIBLE = 0
     OUTLINE = 1

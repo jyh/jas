@@ -111,6 +111,7 @@ private func assertSvgRoundtrip(_ name: String) {
         "inherited_paint", "inherited_paint_inlined",
         "foreign_shapes", "foreign_shapes_plain", "foreign_text", "foreign_text_plain",
         "text_lines", "text_lines_placed", "text_area_height",
+        "kept_looks", "kept_live", "foreign_hidden", "foreign_hidden_plain",
     ]
     for name in names { assertSvgRoundtrip(name) }
 }
@@ -285,6 +286,17 @@ private func hrefRectFillGradient(_ defs: String, _ fill: String = "g") -> Gradi
 @Test func svgParseForeignText() {
     assertSvgParse("foreign_text_plain")
     assertSvgParse("foreign_text")
+}
+/// Row 564: the file keeps everything, written byte for byte as the three
+/// programs write it and read back to the same document. Mirrors the Rust arm.
+@Test func aSavedFileKeepsWhatSvgHasNoShapeFor() {
+    for name in ["kept_looks", "kept_live"] {
+        assertSvgParse(name)
+        let file = readFixture("svg/\(name).svg")
+        #expect(documentToSvg(svgToDocument(file)) == file, "\(name).svg is written as it was read")
+    }
+    assertSvgParse("foreign_hidden")
+    assertSvgParse("foreign_hidden_plain")
 }
 /// Row 556: a text box opens as high as it was saved, and one whose file does
 /// not say gets room for its letters, accented or not. Mirrors the Rust arm.
@@ -531,8 +543,8 @@ private func assertJsonRoundtrip(_ name: String) {
         // ANY ELEMENT CARRIES A NAME, live kinds included (the name maps to
         // SVG inkscape:label). live_named names the compound AND the
         // reference AND both operands; live_named_recipe names the recorded
-        // and generated kinds, which have no SVG read path and so can only be
-        // reached through the JSON/binary lanes. Mirrors the Rust
+        // and generated kinds, which had no SVG read path until
+        // 2026-12-18 (kept_live.svg holds both now). Mirrors the Rust
         // json_roundtrip_all_expected registration.
         "live_named", "live_named_recipe",
         // LOCKSVG: the two lock goldens pin the canonical-JSON lane too, so a
@@ -544,6 +556,8 @@ private func assertJsonRoundtrip(_ name: String) {
         "line_width_profile",
         // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
         "layer_color",
+        // Row 564: what a file keeps beyond shape and paint.
+        "kept_looks", "kept_live",
     ]
     for name in names { assertJsonRoundtrip(name) }
 }
@@ -598,6 +612,9 @@ private func readFixtureData(_ path: String) -> Data {
         "line_width_profile",
         // STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
         "layer_color",
+        // Row 564. `kept_looks` has artboards, which this codec does not hold
+        // (row 565).
+        "kept_live",
     ]
     for name in names {
         let expected = readFixture("expected/\(name).json").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -6363,7 +6380,7 @@ private let actionFixtures = [
     "toggle_all_layers_outline.json",
     // S4 second-branch coverage: the toggle_all_layers_* verbs branch on the
     // current uniform state (any-visible->invisible vs all-invisible->preview,
-    // etc.). SVG does not serialize visibility/lock, so each fixture reaches
+    // etc.). No setup SVG here says either, so each fixture reaches
     // the second branch by dispatching the SAME verb twice on the production
     // path. Mirrors the Rust ACTION_FIXTURES additions (symmetry enforced by
     // scripts/check_corpus_manifest.py).
@@ -7541,6 +7558,7 @@ private func survivalRow(_ beforeDoc: Document, _ afterDoc: Document) -> [(Strin
         ("common.mask", s(a.mask == before.mask)),
         ("common.mode", s(a.blendMode == before.blendMode)),
         ("common.tool_origin", s(a.toolOrigin == before.toolOrigin)),
+        ("common.visibility", s(a.visibility == before.visibility)),
         ("fill_gradient", s(a.fillGradient == before.fillGradient)),
         ("fill_rule", s(a.fillRule == before.fillRule)),
         ("group.isolated_blending", s(ag.isolatedBlending == bg.isolatedBlending)),

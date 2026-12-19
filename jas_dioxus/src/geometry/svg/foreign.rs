@@ -22,7 +22,7 @@
 //! `foreign_text.svg` and `inherited_paint.svg`, each against a twin written
 //! as this app writes.
 
-use super::{fmt, lines, strip_ns, XmlNode};
+use super::{fmt, kept, lines, strip_ns, XmlNode};
 use std::collections::HashMap;
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
@@ -294,6 +294,10 @@ impl<'a> Opening<'a> {
 
     fn settle_use(&mut self, node: &mut XmlNode) {
         let Some((target, held)) = self.target(node) else { return };
+        // A use of a hidden element draws nothing; a live copy of one is drawn.
+        if target.attrs.get("display").is_some_and(|d| d.trim() == "none") {
+            node.attrs.insert("display".into(), "none".into());
+        }
         if held && self.paints_itself(target) { return move_to_place(node); }
         let id = target.attrs.get("id").cloned().unwrap_or_default();
         if self.inside.contains(&id) { *node = nothing(); return; }
@@ -350,9 +354,10 @@ fn nothing() -> XmlNode {
 fn fold_into_only_child(node: &mut XmlNode) -> bool {
     if strip_ns(&node.tag) != "g" || node.children.len() != 1 { return false; }
     let only = &node.children[0];
-    // Two opacities multiply, and a live shape's attributes are its own.
+    // Two opacities multiply, two blend modes are two steps, and a live
+    // shape's attributes are its own.
     if !is_read(only) || strip_ns(&only.tag) == "svg" || only.attrs.contains_key("data-jas-live")
-        || (node.attrs.contains_key("opacity") && only.attrs.contains_key("opacity")) { return false; }
+        || ["opacity", "mix-blend-mode", "display"].iter().any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p)) { return false; }
     let mut only = node.children.remove(0);
     let moved = match (node.attrs.remove("transform"), only.attrs.remove("transform")) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
@@ -378,6 +383,8 @@ struct Above {
     font: f64,
     /// `xml:space="preserve"`, or a style that says the same.
     keep_spaces: bool,
+    /// `visibility: hidden`, which something inside may take back.
+    hidden: bool,
     /// Points in a user unit.
     unit: f64,
 }
@@ -392,7 +399,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
         }
     };
     open_uses(root);
-    settle_node(root, &Above { named: HashMap::new(), wide, tall, font: 16.0, keep_spaces: false, unit }, true);
+    settle_node(root, &Above { named: HashMap::new(), wide, tall, font: 16.0, keep_spaces: false, hidden: false, unit }, true);
 }
 
 fn view_box(node: &XmlNode) -> Option<[f64; 4]> {
@@ -405,6 +412,11 @@ fn settle_node(node: &mut XmlNode, above: &Above, root: bool) {
     open_font(node);
     take_named(node, &mut here);
     let tag = strip_ns(&node.tag).to_string();
+    // A group's `visibility` is for what is in it: here, each shape is hidden
+    // or it is not.
+    if here.hidden && (SHAPES.contains(&tag.as_str()) || matches!(tag.as_str(), "text" | "use")) {
+        node.attrs.insert("display".into(), "none".into());
+    }
     match tag.as_str() {
         "a" => node.tag = "g".into(),
         "switch" => {
@@ -441,6 +453,11 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
     match node.attrs.get("xml:space").map(String::as_str) {
         Some("preserve") => here.keep_spaces = true,
         Some("default") => here.keep_spaces = false,
+        _ => {}
+    }
+    match node.attrs.get("visibility").map(|v| v.trim()) {
+        Some("hidden" | "collapse") => here.hidden = true,
+        Some("visible" | "initial") => here.hidden = false,
         _ => {}
     }
     if let Some(style) = node.attrs.get("style")
@@ -591,7 +608,7 @@ struct Line {
 fn is_ours(node: &XmlNode) -> bool {
     ["font-family", "font-size", "fill", "stroke"].iter().all(|p| node.attrs.contains_key(*p))
         && !node.attrs.contains_key("class")
-        && node.attrs.get("style").is_none_or(|s| s.starts_with("inline-size"))
+        && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s))
 }
 
 fn settle_text(node: &mut XmlNode, mut here: Above) {
@@ -653,7 +670,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
 }
 
 /// What a text says as an element, and not of its letters.
-const GROUPS_OWN: &[&str] = &["id", "transform", "opacity", "inkscape:label", "jas:locked"];
+const GROUPS_OWN: &[&str] = &["id", "transform", "opacity", "mix-blend-mode", "display", "inkscape:label", "jas:locked"];
 
 /// A length as this app writes a line height.
 fn points(v: f64, here: &Above) -> String { format!("{}pt", fmt(v * here.unit)) }

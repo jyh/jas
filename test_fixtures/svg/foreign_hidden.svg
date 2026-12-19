@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What other programs hide and blend, in each way they say it: a layer put
+     away by a style, a class in a sheet, a group whose `visibility` one shape
+     inside takes back, a use of a hidden shape, and blend modes in a style and
+     in a sheet, one inside another (a group and its shape, a use and what it
+     draws, a text in two places). Its twin, foreign_hidden_plain.svg, is the
+     same document as this app would write it. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 200 100" width="200" height="100">
+  <style>.away{display:none} .on{display:inline} .darker{mix-blend-mode:multiply} .unknown{mix-blend-mode:plus-lighter}</style>
+  <g inkscape:groupmode="layer" inkscape:label="Guides" style="display:none">
+    <rect width="10" height="10" fill="red"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Art">
+    <rect class="away" x="20" width="10" height="10" fill="red"/>
+    <rect class="on" x="40" width="10" height="10" fill="red"/>
+    <g visibility="hidden">
+      <rect x="60" width="10" height="10" fill="red"/>
+      <rect x="80" width="10" height="10" fill="red" visibility="visible"/>
+      <text x="100" y="10" font-size="10" font-family="Arial">away</text>
+    </g>
+    <rect id="spare" x="120" width="10" height="10" fill="red" stroke="none" display="none"/>
+    <use xlink:href="#spare" y="20"/>
+    <rect class="darker" x="140" width="10" height="10" fill="red"/>
+    <circle cx="165" cy="5" r="5" fill="blue" style="mix-blend-mode:color-dodge;isolation:auto"/>
+    <rect class="unknown" x="180" width="10" height="10" fill="red"/>
+    <g style="mix-blend-mode:screen">
+      <path d="M0 50h10v10z" fill="lime" style="mix-blend-mode:difference"/>
+    </g>
+    <defs><rect id="bare" width="10" height="10" style="mix-blend-mode:darken"/></defs>
+    <use xlink:href="#bare" x="20" y="50" fill="red" style="mix-blend-mode:lighten"/>
+    <text font-size="10" font-family="Arial" class="darker"><tspan x="40" y="60">here</tspan><tspan x="90" y="55">and there</tspan></text>
+  </g>
+</svg>

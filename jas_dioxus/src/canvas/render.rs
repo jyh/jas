@@ -429,14 +429,16 @@ fn transform_scale_factor(transform: Option<&Transform>) -> f64 {
 fn counter_scaled_element(elem: &Element, element_scale: f64) -> (Element, f64) {
     let elem_scale = element_scale * transform_scale_factor(elem.transform());
     if elem_scale > 1e-6 && (elem_scale - 1.0).abs() > 1e-9 {
-        // Counter-scale the stroke width (if any) ...
+        // Counter-scale the stroke width (if any). A live copy's own stroke is
+        // left as it is: what the copy draws wears it, and comes through here
+        // itself ...
         let mut out = match elem.stroke() {
-            Some(s) => {
+            Some(s) if !matches!(elem, Element::Live(crate::geometry::live::LiveVariant::Reference(_))) => {
                 let mut scaled = s.clone();
                 scaled.width = s.width / elem_scale;
                 with_stroke(elem, Some(scaled))
             }
-            None => elem.clone(),
+            _ => elem.clone(),
         };
         // ... and a rounded rect's corner radii, so the corner stays a fixed
         // size under a scale (scale_corners defaults OFF). When it was ON the

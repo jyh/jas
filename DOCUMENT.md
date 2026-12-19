@@ -152,9 +152,25 @@ Every element carries these properties:
 |----------|------|---------|-------------|
 | `opacity` | float | 1.0 | Opacity from 0.0 (transparent) to 1.0 (opaque) |
 | `transform` | Transform or nil | nil | Optional 2D affine transform |
+| `mode` | BlendMode | normal | How the element blends with what is under it. In SVG: `style="mix-blend-mode: multiply"`, which other programs draw and whose own is read |
+| `visibility` | Visibility | preview | Drawn, drawn as an outline, or hidden; a container caps what is in it. In SVG: `display="none"` when hidden, `jas:visibility="outline"` for an outline, nothing otherwise |
 | `locked` | bool | false | If true, the element cannot be selected or edited. Persists to SVG as `jas:locked="true"` (namespace `urn:jas:1`), written only when true; see `transcripts/LAYER_STRUCTURE.md` §13.1 |
 
 ---
+
+#### What the SVG file keeps
+
+**A saved file keeps every field of every element.** What SVG can say is written
+in SVG's own words, so other programs show it and theirs are read; the rest is
+in private attributes (`jas:…`, `data-jas-…`), each written only when it is not
+the default. A live element that another program cannot draw (a concept, a
+recorded recipe, a live copy with a paint of its own) is a
+`<g data-jas-live="…">` that says what it is and holds the shapes it draws:
+another program shows the shapes, this one makes the element again and does not
+read them. The test `every_field_of_every_kind_is_in_the_file`
+(`jas_dioxus/src/geometry/svg/kept.rs`) finds the fields in the model itself, so
+a field added tomorrow is asked about tomorrow. One field is still lost: the
+opacity mask.
 
 ### Line
 

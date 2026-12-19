@@ -182,6 +182,14 @@ private func colorJson(_ c: Color) -> String {
     return o.build()
 }
 
+// A fill, a stroke and a recipe in the one spelling every port writes, for the
+// SVG file too (SvgKept.swift).
+func canonicalFill(_ f: Fill?) -> String { fillJson(f) }
+func canonicalStroke(_ s: Stroke?) -> String { strokeJson(s) }
+func fillFromCanonical(_ v: Any?) -> Fill? { parseFill(v) }
+func strokeFromCanonical(_ v: Any?) -> Stroke? { parseStroke(v) }
+func recordedOps(fromCanonical v: Any?) -> [PrimitiveOp] { (v as? [[String: Any]] ?? []).map { parseRecordedOp($0) } }
+
 private func fillJson(_ fill: Fill?) -> String {
     guard let f = fill else { return "null" }
     let o = JsonObj()

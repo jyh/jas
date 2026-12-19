@@ -4,6 +4,7 @@
 //! Conversion factor: 96/72 (CSS px per pt at 96 DPI).
 
 mod foreign;
+mod kept;
 mod lines;
 
 use std::collections::HashMap;
@@ -373,6 +374,13 @@ fn stroke_attrs(stroke: &Option<Stroke>) -> String {
             }
             if s.arrow_align == ArrowAlign::CenterAtEnd {
                 parts.push(" jas:arrow-align=\"center_at_end\"".to_string());
+            }
+            // SVG draws every stroke on the middle of its path and has no
+            // word for a stroke inside or outside it.
+            match s.align {
+                StrokeAlign::Center => {}
+                StrokeAlign::Inside => parts.push(" jas:stroke-align=\"inside\"".to_string()),
+                StrokeAlign::Outside => parts.push(" jas:stroke-align=\"outside\"".to_string()),
             }
             parts.join("")
         }
@@ -934,18 +942,18 @@ pub fn element_svg(elem: &Element, indent: &str) -> String {
     if out.ends_with('\n') {
         out.pop();
     }
-    let attrs = gradient_attrs(elem);
-    if attrs.is_empty() {
-        return out;
+    let gradients = gradient_attrs(elem);
+    if !gradients.is_empty() {
+        out = add_standard_gradients(elem, out);
     }
-    let out = add_standard_gradients(elem, out);
     // Inserted right after the tag name, in both ports, so the two writers
     // agree on where the attribute sits.
     let open = indent.len() + 1;
     let name_end = out[open..]
         .find(|c: char| !c.is_ascii_alphanumeric())
         .map_or(out.len(), |i| open + i);
-    format!("{}{}{}", &out[..name_end], attrs, &out[name_end..])
+    let out = kept::say_blend(elem, out, name_end);
+    format!("{}{}{}{}", &out[..name_end], kept::attrs(elem), gradients, &out[name_end..])
 }
 
 fn element_svg_body(elem: &Element, indent: &str) -> String {
@@ -1311,6 +1319,9 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 // emitted as data-jas-instance-transform in the same matrix
                 // format as transform_attr, and ONLY when set so existing <use>
                 // fixtures stay byte-identical.
+                if let Some(copy) = kept::painted_copy(r, &common_attrs(&r.common), indent) {
+                    return copy;
+                }
                 let inst_xform = match &r.transform {
                     None => String::new(),
                     Some(t) => format!(
@@ -1326,30 +1337,10 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 )
             }
             crate::geometry::live::LiveVariant::Recorded(rec) => {
-                // Recorded elements export as a data-jas-live group carrying the
-                // recipe's input ids. Full SVG round-trip (the ops) is deferred
-                // (RECORDED_ELEMENTS.md §8); no current fixture exercises it.
-                let inputs = rec.inputs.iter()
-                    .map(|i| i.0.as_str()).collect::<Vec<_>>().join(",");
-                format!(
-                    "{}<g data-jas-live=\"recorded\" data-jas-inputs=\"{}\"{}></g>",
-                    indent,
-                    escape_xml(&inputs),
-                    common_attrs(&rec.common),
-                )
+                kept::recorded(rec, &common_attrs(&rec.common), indent)
             }
             crate::geometry::live::LiveVariant::Generated(ge) => {
-                // Generated elements export as a data-jas-live group carrying the
-                // concept id + params JSON. Full SVG round-trip is deferred
-                // (CONCEPTS.md); no current fixture exercises it.
-                let params = serde_json::to_string(&ge.params).unwrap_or_default();
-                format!(
-                    "{}<g data-jas-live=\"generated\" data-jas-concept=\"{}\" data-jas-params=\"{}\"{}></g>",
-                    indent,
-                    escape_xml(&ge.concept_id),
-                    escape_xml(&params),
-                    common_attrs(&ge.common),
-                )
+                kept::generated(ge, &common_attrs(&ge.common), indent)
             }
             crate::geometry::live::LiveVariant::Transformed(t) => {
                 // A transformed element exports as a data-jas-live group around
@@ -1398,6 +1389,8 @@ pub fn document_to_svg(doc: &Document) -> String {
     use crate::document::document_setup::DocumentSetup;
     use crate::document::print_preferences::PrintPreferences;
 
+    let _originals = kept::OriginalsScope::enter(doc);
+
     let (bx, by, bw, bh) = doc.bounds();
     let vb = format!(
         "{} {} {} {}",
@@ -1421,16 +1414,17 @@ pub fn document_to_svg(doc: &Document) -> String {
     let setup_default = doc.document_setup == DocumentSetup::default();
     let prefs_default = doc.print_preferences == PrintPreferences::default();
     let want_namedview =
-        !doc.artboards.is_empty() || !setup_default || !prefs_default;
+        !doc.artboards.is_empty() || !setup_default || !prefs_default || !artboard_options_attrs(&doc.artboard_options).is_empty();
     if want_namedview {
-        lines.push("  <sodipodi:namedview id=\"namedview1\">".to_string());
+        lines.push(format!("  <sodipodi:namedview id=\"namedview1\"{}>", artboard_options_attrs(&doc.artboard_options)));
         for ab in &doc.artboards {
             lines.push(format!(
-                "    <inkscape:page x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" id=\"{}\" inkscape:label=\"{}\"/>",
+                "    <inkscape:page x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" id=\"{}\" inkscape:label=\"{}\"{}/>",
                 fmt(px(ab.x)), fmt(px(ab.y)),
                 fmt(px(ab.width)), fmt(px(ab.height)),
                 escape_xml(&ab.id),
                 escape_xml(&ab.name),
+                artboard_attrs(ab),
             ));
         }
         if !setup_default {
@@ -2318,7 +2312,12 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
         "center_at_end" => ArrowAlign::CenterAtEnd,
         _ => ArrowAlign::TipAtEnd,
     };
-    Some(Stroke { color, width, linecap: lc, linejoin: lj, miter_limit, align: StrokeAlign::Center, dash_pattern, dash_len, dash_align_anchors, start_arrow, end_arrow, start_arrow_scale, end_arrow_scale, arrow_align, opacity })
+    let align = match get_s(node, "jas:stroke-align", "") {
+        "inside" => StrokeAlign::Inside,
+        "outside" => StrokeAlign::Outside,
+        _ => StrokeAlign::Center,
+    };
+    Some(Stroke { color, width, linecap: lc, linejoin: lj, miter_limit, align, dash_pattern, dash_len, dash_align_anchors, start_arrow, end_arrow, start_arrow_scale, end_arrow_scale, arrow_align, opacity })
 }
 
 /// A `transform` attribute: a LIST of functions (SVG 1.1 §7.6), composed so
@@ -2399,12 +2398,9 @@ fn parse_opacity(node: &XmlNode) -> f64 {
 }
 
 fn parse_common(node: &XmlNode) -> CommonProps {
-    // `visibility` is runtime-only state — it is not preserved in
-    // SVG, so it always loads as `Preview`. See SELECTION.md /
-    // DOCUMENT.md for the rationale.
     CommonProps {
         opacity: parse_opacity(node),
-        mode: crate::geometry::element::BlendMode::default(),
+        mode: kept::blend_mode(node),
         transform: parse_transform(node),
         // LOCKSVG (2026-07-28): the workspace-private lock flag, written by
         // `id_lock_attrs` above. It was hard-coded `false` here from the day
@@ -2414,7 +2410,7 @@ fn parse_common(node: &XmlNode) -> CommonProps {
         // Only the exact string "true" locks: a foreign or malformed value
         // must not silently protect artwork the artist never protected.
         locked: node.attrs.get("jas:locked").map(|v| v == "true").unwrap_or(false),
-        visibility: crate::geometry::element::Visibility::default(),
+        visibility: kept::visibility(node),
         mask: None,
         tool_origin: node.attrs.get("jas:tool-origin").cloned(),
         // User-visible name. Read inkscape:label attribute first
@@ -2959,6 +2955,9 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             }))
         }
         "g" => {
+            if let Some(live) = kept::live(node, &common) {
+                return Some(live);
+            }
             let mut children = Vec::new();
             // What each child wears AS SAVED: a compound shape of the old
             // schema has had its own transform rewritten by the time it is a
@@ -3123,6 +3122,8 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
     "text-transform",
+    // CSS alone has it, so only a `style` or a sheet can say it.
+    "mix-blend-mode",
 ];
 
 struct CssDecl {
@@ -3392,6 +3393,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let _unit = UserUnitScope::enter(root_user_unit_pt(&root));
     let _gradients = StdGradientScope::enter(&root);
     let artboards = parse_artboards(&root);
+    let artboard_options = parse_artboard_options(&root);
     let (document_setup, print_preferences) = parse_jas_print_blocks(&root);
     let mut layers: Vec<Element> = Vec::new();
     // Symbols (master store, SYMBOLS.md §5 / Fork S3): <defs> children parse
@@ -3469,7 +3471,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
         let mut d = Document::default();
         d.symbols = symbols;
         d.artboards = artboards;
-        d.artboard_options = crate::document::artboard::ArtboardOptions::default();
+        d.artboard_options = artboard_options;
         d.document_setup = document_setup;
         d.print_preferences = print_preferences;
         // Some(...): a well-formed SVG with no drawable layers is an EMPTY
@@ -3483,7 +3485,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
         selected_layer: 0,
         selection: Vec::new(),
         artboards,
-        artboard_options: crate::document::artboard::ArtboardOptions::default(),
+        artboard_options,
         document_setup,
         print_preferences,
     };
@@ -3566,6 +3568,39 @@ fn root_sheet(root: &XmlNode) -> Option<crate::document::artboard::Artboard> {
     Some(ab)
 }
 
+/// What an artboard says that a page of Inkscape's does not, only where it is
+/// not the default.
+fn artboard_attrs(ab: &crate::document::artboard::Artboard) -> String {
+    let mut s = String::new();
+    if ab.fill != crate::document::artboard::ArtboardFill::Transparent {
+        s += &format!(" jas:fill=\"{}\"", escape_xml(&ab.fill.as_canonical()));
+    }
+    for (on, name) in [(ab.show_center_mark, "center-mark"), (ab.show_cross_hairs, "cross-hairs"), (ab.show_video_safe_areas, "video-safe-areas")] {
+        if on { s += &format!(" jas:{name}=\"true\""); }
+    }
+    if ab.video_ruler_pixel_aspect_ratio != 1.0 {
+        s += &format!(" jas:video-ruler-pixel-aspect-ratio=\"{}\"", fmt(ab.video_ruler_pixel_aspect_ratio));
+    }
+    s
+}
+
+/// The two switches all the artboards share, both on until turned off.
+fn artboard_options_attrs(o: &crate::document::artboard::ArtboardOptions) -> String {
+    let mut s = String::new();
+    if !o.fade_region_outside_artboard { s += " jas:fade-region-outside-artboard=\"false\""; }
+    if !o.update_while_dragging { s += " jas:update-while-dragging=\"false\""; }
+    s
+}
+
+fn parse_artboard_options(root: &XmlNode) -> crate::document::artboard::ArtboardOptions {
+    let view = root.children.iter().find(|c| strip_ns(&c.tag) == "namedview");
+    let on = |name: &str| view.is_none_or(|v| get_s(v, name, "") != "false");
+    crate::document::artboard::ArtboardOptions {
+        fade_region_outside_artboard: on("jas:fade-region-outside-artboard"),
+        update_while_dragging: on("jas:update-while-dragging"),
+    }
+}
+
 fn parse_artboards(root: &XmlNode) -> Vec<crate::document::artboard::Artboard> {
     use crate::document::artboard::{Artboard, ArtboardFill};
     let mut out = Vec::new();
@@ -3589,15 +3624,11 @@ fn parse_artboards(root: &XmlNode) -> Vec<crate::document::artboard::Artboard> {
                 y: pt(get_f(page, "y", 0.0)),
                 width: pt(get_f(page, "width", 0.0)),
                 height: pt(get_f(page, "height", 0.0)),
-                // Phase-1 jas-specific fields are not round-tripped
-                // through SVG; default them. Adding `jas:`-prefixed
-                // attributes for the on/off toggles is a follow-up
-                // when they become user-controllable.
-                fill: ArtboardFill::Transparent,
-                show_center_mark: false,
-                show_cross_hairs: false,
-                show_video_safe_areas: false,
-                video_ruler_pixel_aspect_ratio: 1.0,
+                fill: page.attrs.get("jas:fill").map_or(ArtboardFill::Transparent, |f| ArtboardFill::from_canonical(f)),
+                show_center_mark: get_s(page, "jas:center-mark", "") == "true",
+                show_cross_hairs: get_s(page, "jas:cross-hairs", "") == "true",
+                show_video_safe_areas: get_s(page, "jas:video-safe-areas", "") == "true",
+                video_ruler_pixel_aspect_ratio: get_f(page, "jas:video-ruler-pixel-aspect-ratio", 1.0),
             });
         }
     }

@@ -345,7 +345,7 @@ func rgbToHsbComponents(r: Double, g: Double, b: Double) -> (Double, Double, Dou
 ///   exception and still renders as `preview`.
 /// - `invisible`: not drawn and not hittable.
 ///
-/// This state is runtime-only and is not persisted to SVG.
+/// In the SVG file: `display="none"`, or `jas:visibility="outline"`.
 public enum Visibility: Int, Equatable, Hashable, Comparable {
     case invisible = 0
     case outline = 1
