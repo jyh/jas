@@ -157,6 +157,63 @@ pub fn emit_document_with_index(
     }
 }
 
+/// `test_fixtures/paint/blend.json`, shared by the arms that read pixels: the
+/// browser's (`canvas::render`) and Windows's (`ffi_paint`). Swift's reader is
+/// `Tests/Canvas/BlendTests.swift`.
+#[cfg(test)]
+pub(crate) mod blend_corpus {
+    use super::*;
+    use crate::geometry::element::{Element, Mask};
+
+    /// (name, the drawing on its white page, the colour at each place).
+    pub(crate) fn cases() -> Vec<(String, Document, Vec<([u32; 2], [u8; 3])>)> {
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "paint/blend.json"))).unwrap();
+        let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><rect width=\"100\" height=\"100\" fill=\"rgb(255,255,255)\" stroke=\"none\"/></g>{body}</svg>"));
+        let mut out = vec![];
+        for c in corpus["cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let num = |v: &serde_json::Value| v.as_u64().unwrap() as u32;
+            let at: Vec<_> = c["at"].as_array().unwrap().iter()
+                .map(|p| ([num(&p[0]) * 3 / 4, num(&p[1]) * 3 / 4], [0, 1, 2].map(|i| num(&p[2][i]) as u8))).collect();
+            let doc = open(c["svg"].as_str().unwrap());
+            // What Detach leaves of a live copy looks as the copy did.
+            let mut add = |name: String, doc: Document| {
+                let last = vec![doc.layers.len() - 1, doc.layers.last().unwrap().children().unwrap().len() - 1];
+                if let Some(Element::Live(crate::geometry::live::LiveVariant::Reference(_))) = doc.get_element(&last) {
+                    let mut model = crate::document::model::Model::new(doc.clone(), None);
+                    crate::document::controller::Controller::detach(&mut model, &last);
+                    assert!(!matches!(model.document().get_element(&last), Some(Element::Live(_))), "{name}");
+                    out.push((format!("{name}, detached"), model.document().clone(), at.clone()));
+                }
+                out.push((name, doc, at.clone()));
+            };
+            if c["unmasked"].is_null() {
+                let last = vec![doc.layers.len() - 1, doc.layers.last().unwrap().children().unwrap().len() - 1];
+                let mut elem = doc.get_element(&last).unwrap().clone();
+                let cover = open("<g><rect x=\"-500\" y=\"-500\" width=\"1000\" height=\"1000\" fill=\"rgb(255,255,255)\" stroke=\"none\"/></g>");
+                elem.common_mut().mask = Some(Box::new(Mask {
+                    subtree: Box::new(cover.get_element(&vec![1, 0]).unwrap().clone()),
+                    clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+                }));
+                add(format!("{name}, masked"), doc.replace_element(&last, elem));
+            }
+            add(name.to_string(), doc);
+        }
+        assert!(out.len() >= 35, "the corpus shrank: {}", out.len());
+        out
+    }
+
+    /// The places where `pixel` is not the colour the corpus says.
+    pub(crate) fn wrong(name: &str, at: &[([u32; 2], [u8; 3])], pixel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<String> {
+        at.iter().filter_map(|&([x, y], want)| {
+            let got = pixel(x, y);
+            got.iter().zip(want).any(|(g, w)| g.abs_diff(w) > 3).then(|| format!("{name}: at {x}, {y} {got:?}, want {want:?}"))
+        }).collect()
+    }
+}
+
 /// THE `a7_knockout` SCENE (design block §5), shared by every Rust arm that
 /// renders it: the recorder golden here, the Canvas2D arms
 /// (`canvas::render`, `painter::canvas2d`) and the Direct2D arm.
@@ -166,8 +223,8 @@ pub fn emit_document_with_index(
 /// and a saturated channel hides mutant 6's brightening). Layer 1: an opaque
 /// red rect, x ∈ [0, 20). Layer 2: one leaf, colour (0, 0.5, 1), element
 /// opacity 0.5, blend Multiply, x ∈ [10, 30): half over layer 1, half over
-/// bare backdrop. The alpha and the blend sit on the LEAF (a container's own
-/// mode is inert, and C2 dies only if the alpha is inside the child).
+/// bare backdrop. The alpha and the blend sit on the LEAF (C2 dies
+/// only if the alpha is inside the child).
 ///
 /// ⛔ THE BLOCK'S §5 TABLE IS NEVER TYPED HERE. [`expect`] computes every
 /// expectation from these inputs by the law; see its doc comment.
@@ -527,14 +584,14 @@ mod tests {
     /// `jas_paint_document`) drew an unmasked Multiply shape as Normal, while
     /// the web walk (`render.rs`, per-element `globalCompositeOperation`) and
     /// Swift (`setBlendMode`) apply it. A leaf's own mode now rides the
-    /// existing NON-isolated `push_group(1.0, mode)`, which is the per-primitive
-    /// semantics both of them have (the Painter contract's "somewhere to land"
-    /// for today's per-element composite op). A group's own mode stays inert
-    /// (D3): on the web its children override it.
+    /// existing NON-isolated `push_group(1.0, mode)` where it paints each place
+    /// once. Anything else is drawn on a layer of its own, and that is blended.
     fn groups(cmds: &[Command]) -> Vec<String> {
         cmds.iter().filter_map(|c| match c {
             Command::PushGroup { alpha, blend } => Some(format!("push({alpha},{blend:?})")),
             Command::PopGroup => Some("pop".into()),
+            Command::PushIsolatedLayer { alpha, blend } => Some(format!("layer({alpha},{blend:?})")),
+            Command::PopIsolatedLayer => Some("flatten".into()),
             _ => None,
         }).collect()
     }
@@ -573,14 +630,57 @@ mod tests {
     }
 
     #[test]
-    fn a_containers_own_mode_stays_inert_and_its_childs_does_not() {
+    fn a_layer_that_blends_is_blended_once_and_its_child_inside_it() {
         use crate::painter::BlendMode as B;
         let doc = doc_with(vec![rect_at(0.0, Color::rgb(1.0, 0.0, 0.0)),
                                 with_mode(rect_at(20.0, Color::rgb(0.0, 0.0, 1.0)), B::Screen)], B::Multiply);
         let mut rec = RecordingPainter::new();
         emit_document(&mut rec, &doc, DEFAULT_PRECISION);
-        assert_eq!(groups(rec.commands()), vec!["push(1,Screen)".to_string(), "pop".into()],
-                   "the Multiply layer brackets nothing (D3); the Screen child is bracketed: {:?}", rec.commands());
+        assert_eq!(groups(rec.commands()), ["layer(1,Multiply)", "push(1,Screen)", "pop", "flatten"],
+                   "{:?}", rec.commands());
+    }
+
+    /// The parents' alpha and the thing's own are spent once, on the layer: what
+    /// is inside is drawn whole. A shape that paints each place once needs none.
+    #[test]
+    fn a_blended_things_opacity_is_spent_on_its_layer() {
+        use crate::painter::BlendMode as B;
+        let mut pair = rect_at(0.0, Color::rgb(1.0, 0.0, 0.0));
+        if let Element::Rect(r) = &mut pair { r.stroke = Some(crate::geometry::element::Stroke::new(Color::BLACK, 2.0)); }
+        let mut faint = with_mode(pair, B::Multiply);
+        faint.common_mut().opacity = 0.5;
+        let mut doc = doc_with(vec![faint], B::Normal);
+        doc.layers[0].common_mut().opacity = 0.5;
+        let mut rec = RecordingPainter::new();
+        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        assert_eq!(groups(rec.commands()), ["layer(0.25,Multiply)", "flatten"], "{:?}", rec.commands());
+        let alphas: Vec<f64> = rec.commands().iter().filter_map(|c| match c {
+            Command::FillRect { paint_alpha, .. } | Command::StrokeRect { paint_alpha, .. } => Some(*paint_alpha),
+            _ => None,
+        }).collect();
+        assert_eq!(alphas, [1.0, 1.0], "{:?}", rec.commands());
+    }
+
+    /// An outline shows the shape and not its looks: nothing is blended there,
+    /// masked or not, so a screened shape's hairline is not lost on white.
+    #[test]
+    fn an_outline_is_not_blended() {
+        use crate::geometry::element::{Mask, Visibility};
+        use crate::painter::BlendMode as B;
+        let outlined = |mut e: Element| { e.common_mut().visibility = Visibility::Outline; with_mode(e, B::Screen) };
+        let one = outlined(rect_at(0.0, Color::rgb(1.0, 0.0, 0.0)));
+        let mut masked = one.clone();
+        masked.common_mut().mask = Some(Box::new(Mask {
+            subtree: Box::new(rect_at(0.0, Color::WHITE)), clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+        }));
+        let mut rec = RecordingPainter::new();
+        emit_document(&mut rec, &doc_with(vec![one, masked], B::Normal), DEFAULT_PRECISION);
+        assert_eq!(groups(rec.commands()), ["layer(1,Normal)", "flatten"], "{:?}", rec.commands());
+        let mut doc = doc_with(vec![rect_at(0.0, Color::BLACK)], B::Screen);
+        doc.layers[0].common_mut().visibility = Visibility::Outline;
+        let mut rec = RecordingPainter::new();
+        emit_document(&mut rec, &doc, DEFAULT_PRECISION);
+        assert!(groups(rec.commands()).is_empty(), "{:?}", rec.commands());
     }
 
     fn rect_at(x: f64, color: Color) -> Element {

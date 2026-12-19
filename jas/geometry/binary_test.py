@@ -286,6 +286,32 @@ class BinaryRoundtripTest(absltest.TestCase):
             ))))
 
 
+class BinaryPagesTest(absltest.TestCase):
+
+    def test_pages_that_do_not_read_cost_only_themselves(self):
+        # A stored drawing whose pages are no JSON is still a drawing.
+        import msgpack
+        doc = _wrap(Rect(x=1, y=2, width=3, height=4))
+        blob = document_to_binary(doc, compress=False)
+        head = len(MAGIC) + 4
+        top = msgpack.unpackb(blob[head:], raw=False)
+        for junk in ('{"artboards":[{"width":inf}]}', "{", None, 7, []):
+            data = blob[:head] + msgpack.packb([*top[:4], junk])
+            self.assertEqual(binary_to_document(data).layers, doc.layers, repr(junk))
+
+    def test_a_number_without_an_end_is_not_said(self):
+        from geometry.svg import svg_to_document
+        for n in ("inf", "-inf", "infinity", "nan", "1e999"):
+            doc = svg_to_document(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"'
+                ' xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" viewBox="0 0 96 96">'
+                f'<sodipodi:namedview><inkscape:page id="p" x="{n}" y="8" width="{n}" height="80"/></sodipodi:namedview>'
+                f'<rect x="{n}" y="8" width="16" height="{n}" opacity="{n}"/></svg>')
+            p, r = doc.artboards[0], doc.layers[0].children[0]
+            self.assertEqual((p.x, p.y, p.width, p.height), (0, 6, 0, 60), n)
+            self.assertEqual((r.x, r.y, r.width, r.height, r.opacity), (0, 6, 12, 0, 1), n)
+
+
 class BinaryJsonCrossFormatTest(absltest.TestCase):
     """Round-trip through binary and verify against canonical JSON fixtures."""
 

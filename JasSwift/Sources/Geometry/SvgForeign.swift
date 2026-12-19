@@ -350,7 +350,7 @@ private func openUses(_ root: XMLElement) {
             // A group here becomes a layer, which no live copy can draw. One
             // this app wrote as a layer was never drawn by its copy either, and
             // a paste makes it a group again, so that copy stays live.
-            if !shapeTags.contains(child.tag), child.tag != "use", child.said("inkscape:groupmode") != "layer", let id = child.said("id"), opening.named[id]?.node === child { opening.named[id]?.held = false }
+            if !shapeTags.contains(child.tag), child.tag != "use", child.tag != "text", child.said("inkscape:groupmode") != "layer", let id = child.said("id"), opening.named[id]?.node === child { opening.named[id]?.held = false }
         }
     }
     // A master every use of which is opened is no master. The document then

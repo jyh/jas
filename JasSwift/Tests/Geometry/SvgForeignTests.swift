@@ -244,3 +244,35 @@ private func drawn(_ doc: Document) -> [String] {
     #expect(text(#"<text style="font: inherit">a</text>"#)?.fontSize == 12)
     #expect(text(#"<text style="font: bold">a</text>"#)?.fontWeight == "normal")
 }
+
+/// A size without an end is no size: it is as if the file did not say it.
+@Test func aNumberWithoutAnEndIsNotSaid() throws {
+    for n in ["inf", "-inf", "infinity", "nan", "1e999"] {
+        let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="i" xmlns:sodipodi="s" viewBox="0 0 96 96"><sodipodi:namedview><inkscape:page id="p" x="N" y="8" width="N" height="80"/></sodipodi:namedview><rect x="N" y="8" width="16" height="N" opacity="N"/></svg>"#
+            .replacingOccurrences(of: "\"N\"", with: "\"\(n)\""))
+        let p = try #require(doc.artboards.first)
+        #expect([p.x, p.y, p.width, p.height] == [0, 6, 0, 60], "\(n)")
+        guard case .rect(let r) = try #require(doc.layers.first?.children.first) else { Issue.record("expected a rect"); return }
+        #expect([r.x, r.y, r.width, r.height, r.opacity] == [0, 6, 12, 0, 1], "\(n)")
+    }
+}
+
+/// A text at the top of the page is no layer: a copy of it stays live, as a
+/// shape's does.
+@Test func aCopyOfATextAtTheTopStaysLive() throws {
+    for original in [##"<text id="t" x="5" y="20" font-family="Arial" font-size="12" fill="rgb(0,0,0)" stroke="none">one</text>"##,
+                     ##"<rect id="t" width="5" height="20" fill="rgb(0,0,0)" stroke="none"/>"##] {
+        let doc = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">"## + original + ##"<use href="#t" x="10" y="20"/></svg>"##)
+        guard case .live(.reference) = try #require(doc.layers.first?.children.last) else { Issue.record("\(original)"); continue }
+    }
+}
+
+/// A stored session whose pages do not read keeps its drawing: the pages alone
+/// are lost. (A page of infinite width was written as `inf`, which no JSON
+/// reader takes, and the next start dropped the whole drawing.)
+@Test func pagesThatDoNotReadCostOnlyThemselves() throws {
+    let doc = Document(layers: [Layer(children: [.rect(Rect(x: 1, y: 2, width: 3, height: 4))])],
+                       artboards: [Artboard(id: "a", x: 0, y: 0, width: .infinity, height: 10)])
+    let back = try binaryToDocument(documentToBinary(doc))
+    #expect(back.layers == doc.layers && back.artboards.isEmpty)
+}

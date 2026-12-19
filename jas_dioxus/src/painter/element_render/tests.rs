@@ -1462,7 +1462,7 @@ fn group_with_a_masked_child() -> Element {
 /// "HEAD's legacy path gives `own²` with the ancestors DISCARDED … so a
 /// 0.5-opacity element in a 0.5-alpha group came out at 0.25". That was D-α,
 /// and it had been repaired in `canvas/render.rs` five days before this test
-/// was written (`mask_blit_alpha`, `c59e5349`). Worse, the example it named
+/// was written (`c59e5349`). Worse, the example it named
 /// gives 0.25 under the defect AND under the law — the commit that fixed D-α
 /// says so in as many words — so the witness could not have separated them.
 /// ⇒ **A DISPLAY-LIST TEST CANNOT SEE THE LEGACY PATH AT ALL**, and a claim
@@ -1790,6 +1790,49 @@ fn production_routing_accepts_a_fully_convertible_masked_element() {
     // …and the backend answer still governs, deep or not.
     assert!(subtree_needs_legacy(&masked_rect(true, false), Caps::NONE),
             "the capability question survives the deep walk");
+}
+
+/// A live copy has no children, and draws what its original draws: what the
+/// original needs, a copy of it needs, masked by one or masking with one.
+#[test]
+fn a_live_copy_needs_the_painter_its_original_needs() {
+    let freeform = |id: &str| {
+        let mut r = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None);
+        if let Element::Rect(e) = &mut r {
+            e.fill_gradient = Some(Box::new(crate::geometry::element::Gradient {
+                gtype: crate::geometry::element::GradientType::Freeform, ..Default::default() }));
+        }
+        r.common_mut().id = Some(id.into());
+        r
+    };
+    let copy_of = |id: &str| Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef(id.into()), common())));
+    let holding = |child: Element| Element::Group(crate::geometry::element::GroupElem {
+        children: vec![Rc::new(child)], common: common(), isolated_blending: false, knockout_group: false });
+    let mut plain = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None);
+    plain.common_mut().id = Some("plain".into());
+    let mut chain = copy_of("freeform");
+    chain.common_mut().id = Some("chain".into());
+    let mut itself = holding(copy_of("itself"));
+    itself.common_mut().id = Some("itself".into());
+    let mut index = IdIndex::new();
+    for e in [freeform("freeform"), plain, chain, itself] {
+        index = index.insert(e.common().id.clone().unwrap(), Rc::new(e));
+    }
+    let _originals = install_paint_context(index, crate::geometry::live::DEFAULT_PRECISION);
+
+    assert!(!subtree_needs_legacy(&copy_of("plain"), all_caps()), "the control");
+    assert!(!subtree_needs_legacy(&copy_of("nobody"), all_caps()), "a copy of nothing draws nothing");
+    assert!(!subtree_needs_legacy(&copy_of("itself"), all_caps()), "and one that draws itself ends");
+    assert!(subtree_needs_legacy(&copy_of("freeform"), all_caps()));
+    assert!(subtree_needs_legacy(&copy_of("chain"), all_caps()), "a copy of a copy");
+    assert!(subtree_needs_legacy(&holding(copy_of("freeform")), all_caps()), "one in a group");
+    let scaled = |child: Element| Element::Live(LiveVariant::Transformed(
+        crate::geometry::live::TransformedElem::new(Rc::new(child), crate::geometry::element::Transform::scale(2.0, 1.0), false)));
+    assert!(subtree_needs_legacy(&scaled(copy_of("freeform")), all_caps()), "and one under a scale");
+    assert!(!subtree_needs_legacy(&scaled(copy_of("plain")), all_caps()));
+    let mut masked = masked_rect(true, false);
+    masked.common_mut().mask.as_mut().unwrap().subtree = Box::new(copy_of("freeform"));
+    assert!(subtree_needs_legacy(&masked, all_caps()), "one that is the mask");
 }
 
 /// The deep walk must not change the answer for anything WITHOUT a mask — it is
@@ -4659,4 +4702,46 @@ fn an_unmasked_blended_leaf_needs_a_backend_that_composites_group_blends() {
     assert!(!element_needs_legacy(&r, all_caps()), "the same element routes with the capability");
     let normal = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), None);
     assert!(!element_needs_legacy(&normal, without), "a Normal leaf never needed it");
+    // One that may paint a place twice takes a layer, and needs what a layer needs.
+    let mut both = rect(0.0, 0.0, 10.0, 10.0, fill(Color::BLACK), Some(stroke(Color::BLACK, 2.0)));
+    both.common_mut().mode = crate::painter::BlendMode::Multiply;
+    assert!(!element_needs_legacy(&both, without));
+    for cap in [Capability::IsolatedLayers, Capability::NonNormalBlend] {
+        let without = Capability::ALL.into_iter().filter(|c| *c != cap).fold(Caps::NONE, Caps::with);
+        assert!(element_needs_legacy(&both, without), "{cap:?}");
+        assert!(!element_needs_legacy(&r, without), "one paint needs no layer: {cap:?}");
+    }
+}
+
+/// What is drawn apart before it is blended: anything that may paint one place
+/// twice, kind by kind, and nothing else.
+#[test]
+fn what_may_paint_a_place_twice() {
+    use crate::geometry::element::may_paint_a_place_twice as twice;
+    let (f, s) = (fill(Color::BLACK), Some(stroke(Color::BLACK, 2.0)));
+    let square = |f, s| rect(0.0, 0.0, 10.0, 10.0, f, s);
+    assert!(!twice(&square(f, None)) && !twice(&square(None, s)), "one paint");
+    assert!(twice(&square(f, s)), "a stroke over a fill");
+    let graded = |fill_too: bool, stroke_too: bool| {
+        let mut e = square(None, None);
+        if let Element::Rect(r) = &mut e {
+            r.fill_gradient = fill_too.then(|| linear_grad(0.0));
+            r.stroke_gradient = stroke_too.then(|| linear_grad(0.0));
+        }
+        e
+    };
+    assert!(!twice(&graded(true, false)) && !twice(&graded(false, true)) && twice(&graded(true, true)), "gradients are paints");
+    let line = |arrow: Arrowhead| {
+        let mut st = stroke(Color::BLACK, 2.0);
+        st.end_arrow = arrow;
+        Element::Line(LineElem { x1: 0.0, y1: 0.0, x2: 9.0, y2: 0.0, stroke: Some(st), width_points: vec![], common: common(), stroke_gradient: None })
+    };
+    assert!(!twice(&line(Arrowhead::None)) && twice(&line(Arrowhead::SimpleArrow)), "a head over its line");
+    for (name, doc) in reference_docs() {
+        for e in &doc {
+            if matches!(e, Element::Group(_) | Element::Layer(_) | Element::Text(_) | Element::TextPath(_)) { assert!(twice(e), "{name}"); }
+        }
+    }
+    let copy = Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef("o".into()), common())));
+    assert!(twice(&copy), "a live copy may be of any of these");
 }

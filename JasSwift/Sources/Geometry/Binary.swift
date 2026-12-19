@@ -1779,8 +1779,9 @@ private func unpackDocument(_ v: MsgValue) throws -> Document {
     // no place for them, comes back with none; the app's load-time repair adds
     // one.
     var doc = Document(layers: layers, symbols: symbols, selectedLayer: selectedLayer, selection: selection, artboards: [])
-    if arr.count > 4 {
-        guard case .string(let text) = arr[4], let pages = readPagesJson(text) else { throw BinaryError.invalidData("the pages do not read") }
+    // Pages that do not read are as if there were none: they are not worth the
+    // drawing.
+    if arr.count > 4, case .string(let text) = arr[4], let pages = readPagesJson(text) {
         doc = doc.replacing(artboards: pages.artboards, artboardOptions: pages.options, documentSetup: pages.setup, printPreferences: pages.print)
     }
     return dedupeElementIds(doc)

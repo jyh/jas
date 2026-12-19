@@ -227,7 +227,7 @@ fn open_uses(root: &mut XmlNode) {
             // A group here becomes a layer, which no live copy can draw. One
             // this app wrote as a layer was never drawn by its copy either, and
             // a paste makes it a group again, so that copy stays live.
-            let becomes_layer = !SHAPES.contains(&strip_ns(&child.tag)) && strip_ns(&child.tag) != "use"
+            let becomes_layer = !SHAPES.contains(&strip_ns(&child.tag)) && !matches!(strip_ns(&child.tag), "use" | "text")
                 && child.attrs.get("inkscape:groupmode").is_none_or(|mode| mode != "layer");
             if let Some(it) = child.attrs.get("id").and_then(|id| named.get_mut(id.as_str())) && becomes_layer && std::ptr::eq(it.node, child) { it.held = false; }
         }
@@ -1225,6 +1225,31 @@ mod tests {
 
     /// A word that is only a space between two styled words is kept by Save and
     /// by Copy.
+    /// A size without an end is no size: it is as if the file did not say it.
+    #[test]
+    fn a_number_without_an_end_is_not_said() {
+        for n in ["inf", "-inf", "infinity", "nan", "1e999"] {
+            let doc = svg_to_document(&format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="i" xmlns:sodipodi="s" viewBox="0 0 96 96"><sodipodi:namedview><inkscape:page id="p" x="{n}" y="8" width="{n}" height="80"/></sodipodi:namedview><rect x="{n}" y="8" width="16" height="{n}" opacity="{n}"/></svg>"#));
+            let p = &doc.artboards[0];
+            assert_eq!((p.x, p.y, p.width, p.height), (0.0, 6.0, 0.0, 60.0), "{n}");
+            let Element::Rect(r) = &*doc.layers[0].children().unwrap()[0] else { panic!("expected a rect") };
+            assert_eq!((r.x, r.y, r.width, r.height, r.common.opacity), (0.0, 6.0, 12.0, 0.0, 1.0), "{n}");
+        }
+    }
+
+    /// A text at the top of the page is no layer: a copy of it stays live, as a
+    /// shape's does.
+    #[test]
+    fn a_copy_of_a_text_at_the_top_stays_live() {
+        for original in [r#"<text id="t" x="5" y="20" font-family="Arial" font-size="12" fill="rgb(0,0,0)" stroke="none">one</text>"#,
+                         r#"<rect id="t" width="5" height="20" fill="rgb(0,0,0)" stroke="none"/>"#] {
+            let doc = svg_to_document(&format!(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">{original}<use href="#t" x="10" y="20"/></svg>"##));
+            let last = doc.layers[0].children().unwrap().last().unwrap().clone();
+            assert!(matches!(&*last, Element::Live(crate::geometry::live::LiveVariant::Reference(_))), "{original}: {last:?}");
+        }
+    }
+
     #[test]
     fn a_lone_space_in_a_tspan_survives() {
         use super::super::{tspans_from_svg_fragment, tspans_to_svg_fragment};

@@ -1740,6 +1740,9 @@ class ReferenceElem(LiveElement):
             return None
 
         def painted(leaf):
+            # What stands under a scale of its own is painted too.
+            if isinstance(leaf, TransformedElem):
+                return dataclasses.replace(leaf, child=map_paintable(leaf.child, painted))
             wears = {}
             for field, own in (("fill", self.fill), ("stroke", self.stroke)):
                 if own is not None and hasattr(leaf, field):
@@ -1754,6 +1757,32 @@ class ReferenceElem(LiveElement):
         if over is not None:
             own = over.multiply(own) if own is not None else over
         return dataclasses.replace(original, locked=False, visibility=Visibility.PREVIEW, transform=own)
+
+    def detached(self, resolver: ElementResolver) -> "Element | None":
+        """What Detach leaves in the copy's place (SYMBOLS.md section 7): what
+        the copy draws, wearing what the copy wore. The original wears it
+        itself, or, where it cannot, a group round it does. The ids are the
+        caller's to clear. Mirrors Rust ``ReferenceElem::detached``, which says
+        why."""
+        plain = self.drawn(resolver)
+        if plain is None:
+            return None
+        normal = BlendMode.NORMAL
+        blends = plain.blend_mode != normal
+        worn = dict(opacity=self.opacity, transform=self.transform, locked=self.locked,
+                    visibility=self.visibility, blend_mode=self.blend_mode, mask=self.mask, name=self.name)
+        if (blends and self.blend_mode != normal
+                or self.mask is not None and (blends or plain.mask is not None or plain.transform is not None)):
+            return Group(children=(plain,), **worn)
+        worn["opacity"] *= plain.opacity
+        if self.transform is None:
+            worn["transform"] = plain.transform
+        elif plain.transform is not None:
+            worn["transform"] = self.transform.multiply(plain.transform)
+        for field, unsaid in (("blend_mode", normal), ("mask", None), ("name", None)):
+            if worn[field] == unsaid:
+                worn[field] = getattr(plain, field)
+        return dataclasses.replace(plain, **worn)
 
     def evaluate_with(self, precision: float, resolver: ElementResolver,
                       visiting: set):

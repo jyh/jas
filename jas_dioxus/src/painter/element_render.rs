@@ -78,6 +78,7 @@ use crate::geometry::element::{
     Arrowhead, Color, Element, EllipseElem, Fill, FillRule, Gradient, GradientType,
     LineElem, PathCommand, PathElem, PolygonElem, PolylineElem, RectElem, Stroke, StrokeAlign,
     Visibility,
+    blend_mode_at, may_paint_a_place_twice,
 };
 
 use super::capability::{Capability, Caps};
@@ -156,17 +157,21 @@ pub fn element_needs_legacy(elem: &Element, caps: Caps) -> bool {
             return true;
         }
     }
-    // STATUS-jas row 195: an UNMASKED leaf with a non-Normal mode is emitted
-    // under `push_group(1.0, mode)` (see `emit_element_with_vis`). A backend
-    // that cannot composite a group blend would draw it Normal and say
-    // nothing, so it is not routed there: the same protection the clause above
-    // gives a masked element.
-    if active_mask(elem).is_none()
-        && elem.common().mode != crate::painter::BlendMode::Normal
-        && !matches!(elem, Element::Group(_) | Element::Layer(_))
-        && !caps.supplies(Caps::NONE.with(Capability::NonNormalGroupBlend))
-    {
-        return true;
+    // An UNMASKED element with a non-Normal mode is blended as it lands when it
+    // paints each place once, under `push_group(1.0, mode)`, and on a layer of
+    // its own when it may not (see `emit_element_with_vis`). A backend that
+    // cannot do the one it takes would draw it Normal and say nothing, so it is
+    // not routed there: the same protection the clause above gives a masked
+    // element.
+    if active_mask(elem).is_none() && elem.common().mode != crate::painter::BlendMode::Normal {
+        let required = if may_paint_a_place_twice(elem) {
+            Caps::NONE.with(Capability::IsolatedLayers).with(Capability::NonNormalBlend)
+        } else {
+            Caps::NONE.with(Capability::NonNormalGroupBlend)
+        };
+        if !caps.supplies(required) {
+            return true;
+        }
     }
     // Freeform gradient on fill or stroke (never crosses the seam).
     if elem
@@ -329,7 +334,21 @@ pub fn subtree_needs_legacy(elem: &Element, caps: Caps) -> bool {
             return true;
         }
     }
-    false
+    // A live copy has no children: it draws its original, and needs what that
+    // needs. Looked up in the installed paint context, as the drawing is, so
+    // the caller asks with the document's ids in place. Nor has a shape under a
+    // scale of its own, which draws what is under it.
+    let mut inside = false;
+    if let Element::Live(v) = elem {
+        match v {
+            crate::geometry::live::LiveVariant::Reference(r) => crate::document::id_index::draw_original(r, |original| {
+                inside = subtree_needs_legacy(original, caps);
+            }),
+            crate::geometry::live::LiveVariant::Transformed(t) => inside = subtree_needs_legacy(&t.child, caps),
+            _ => {}
+        }
+    }
+    inside
 }
 
 /// ⭐ ROW DA's PREDICATE: does this text element still need the legacy renderer?
@@ -1604,7 +1623,7 @@ fn active_mask(elem: &Element) -> Option<&crate::geometry::element::Mask> {
 /// WRITTEN, AND IS CORRECTED HERE. It read: "HEAD renders a masked element
 /// inside an alpha group at `own²` … the ancestors' contribution is discarded".
 /// That was D-α, and it was repaired in `canvas/render.rs` on 2026-08-24
-/// (`mask_blit_alpha`, commit `c59e5349`) — five days before this comment was
+/// (commit `c59e5349`) — five days before this comment was
 /// authored. Production has rendered `ancestors × own` ever since. The example
 /// the claim travelled with (own 0.5 in a 0.5 group) yields 0.25 under BOTH the
 /// defect and the law, which is precisely why nobody re-derived it: **the
@@ -1646,7 +1665,7 @@ fn emit_masked_element(
         Rect { x: bx, y: by, w: bw, h: bh },
     );
 
-    p.push_isolated_layer(elem.opacity(), elem.common().mode);
+    p.push_isolated_layer(elem.opacity(), blend_mode_at(elem, vis));
     // The body: ancestors ride the paint alpha (this producer FOLDS group
     // alpha rather than emitting `push_group`), the element's own opacity
     // rides the layer above.
@@ -1723,24 +1742,26 @@ pub fn emit_element_with_vis(
         emit_masked_element(p, elem, mask, incoming_alpha, vis);
         return;
     }
-    // STATUS-jas row 195: a LEAF's own blend mode rides the NON-isolated
-    // `push_group(1.0, mode)`, which is per-primitive compositing against the
-    // live backdrop: what the web walk's per-element `globalCompositeOperation`
-    // and Swift's `setBlendMode` do. The opacity is already folded into the
-    // body's alpha, so the group carries 1.0. Before this, the A6 bracket above
-    // was the only place a blend crossed the seam, and an unmasked Multiply
-    // shape painted as Normal on every native backend (Windows included). A
-    // container's own mode stays inert (D3, the contract's "Group blend is
-    // inert by construction"): on the web its children override it.
-    let mode = elem.common().mode;
-    let leaf = !matches!(elem, Element::Group(_) | Element::Layer(_));
-    if leaf && mode != BlendMode::Normal {
+    // A mode blends the element once, as a whole, with what is under it
+    // (OPACITY.md, Blending). One that may paint a place twice (a group, a live
+    // copy, a fill under a stroke) is drawn apart, on a layer of its own, and
+    // the layer is blended: the ancestors' alpha and its own opacity are spent
+    // there, once. One that paints each place once is blended as it lands,
+    // which is the same picture without the layer: the NON-isolated
+    // `push_group(1.0, mode)`, its opacity folded into the body's alpha.
+    let alpha = incoming_alpha * elem.opacity();
+    let mode = blend_mode_at(elem, vis);
+    if mode == BlendMode::Normal {
+        emit_element_body(p, elem, alpha, vis);
+    } else if may_paint_a_place_twice(elem) {
+        p.push_isolated_layer(alpha, mode);
+        emit_element_body(p, elem, 1.0, vis);
+        p.pop_isolated_layer();
+    } else {
         p.push_group(1.0, mode);
-        emit_element_body(p, elem, incoming_alpha * elem.opacity(), vis);
+        emit_element_body(p, elem, alpha, vis);
         p.pop_group();
-        return;
     }
-    emit_element_body(p, elem, incoming_alpha * elem.opacity(), vis);
 }
 
 /// The element's own paint ops at a GIVEN effective alpha, under its own

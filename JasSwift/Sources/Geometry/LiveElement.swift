@@ -461,18 +461,47 @@ public struct ReferenceElem: Equatable {
     /// what is kept and what is not.
     public func drawn(_ resolver: ElementResolver) -> Element? {
         guard var original = resolver.resolve(target) else { return nil }
-        if fill != nil || stroke != nil {
-            original = original.mapPaintable { leaf in
-                var leaf = leaf
-                if fill != nil { leaf = withFill(withFillGradient(leaf, fillGradient: nil), fill: fill) }
-                if stroke != nil { leaf = withStroke(withStrokeGradient(leaf, strokeGradient: nil), stroke: stroke) }
-                return leaf
-            }
-        }
+        if fill != nil || stroke != nil { original = painted(original) }
         if original.isLocked { original = original.withLocked(false) }
         if original.visibility != .preview { original = original.withVisibility(.preview) }
         if let instanceTransform { original = original.withTransformPremultiplied(instanceTransform) }
         return original
+    }
+
+    /// `elem` in the copy's own paint, down to every shape in it: a group's
+    /// members, and what a scale of its own stands over.
+    private func painted(_ elem: Element) -> Element {
+        elem.mapPaintable { leaf in
+            if case .live(.transformed(var t)) = leaf {
+                t.child = painted(t.child)
+                return .live(.transformed(t))
+            }
+            var leaf = leaf
+            if fill != nil { leaf = withFill(withFillGradient(leaf, fillGradient: nil), fill: fill) }
+            if stroke != nil { leaf = withStroke(withStrokeGradient(leaf, strokeGradient: nil), stroke: stroke) }
+            return leaf
+        }
+    }
+
+    /// What Detach leaves in the copy's place (SYMBOLS.md §7): what the copy
+    /// draws, wearing what the copy wore, so that nothing on the page moves.
+    /// The original wears it itself, or, where it cannot, a group round it does.
+    /// The ids are the caller's to clear. Mirrors Rust `ReferenceElem::detached`,
+    /// which says why.
+    public func detached(_ resolver: ElementResolver) -> Element? {
+        guard var plain = drawn(resolver) else { return nil }
+        let blends = plain.blendMode != .normal
+        if blends && blendMode != .normal
+            || mask != nil && (blends || plain.mask != nil || plain.transform != nil) {
+            return .group(Group(children: [plain], opacity: opacity, transform: transform, locked: locked,
+                                visibility: visibility, blendMode: blendMode, mask: mask, name: name))
+        }
+        plain = plain.withCommon(opacity: plain.opacity * opacity, blendMode: blendMode == .normal ? nil : blendMode)
+            .withLocked(locked).withVisibility(visibility)
+        if let mask { plain = withMask(plain, mask: mask) }
+        if let name { plain = plain.withName(name) }
+        if let transform { plain = plain.withTransformPremultiplied(transform) }
+        return plain
     }
 
     /// Resolver-aware evaluation: resolve the target and return its

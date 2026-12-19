@@ -712,8 +712,9 @@ impl Controller {
     /// pure lookup over ALL id-bearing elements (`doc.symbols` AND `layers`;
     /// deterministic, no entropy). The copy is born id-less ([`clear_ids`], per
     /// the duplication rule) and wears what the instance did: its transforms,
-    /// its opacity and its paint (`ReferenceElem::drawn`). The master and
-    /// every other instance are untouched, and nothing is minted. No-op when the
+    /// its paint, its opacity, mode and mask, its name
+    /// (`ReferenceElem::detached`). The master and every other instance are
+    /// untouched, and nothing is minted. No-op when the
     /// path is invalid, not a reference, or the target is unresolvable.
     pub fn detach(model: &mut Model, path: &ElementPath) {
         let doc = model.document().clone();
@@ -722,17 +723,10 @@ impl Controller {
         let crate::geometry::element::Element::Live(
             crate::geometry::live::LiveVariant::Reference(instance),
         ) = elem else { return };
-        // An independent copy of what the instance draws, born id-less, where
-        // the instance draws it and as faint as it draws it.
+        // An independent copy of what the instance draws, born id-less.
         let resolver = crate::document::id_index::DocResolver::new(&doc);
-        let Some(original) = instance.drawn(&resolver) else { return };
-        let mut copy = (*original).clone();
+        let Some(mut copy) = instance.detached(&resolver) else { return };
         crate::geometry::element::clear_ids(&mut copy);
-        let common = copy.common_mut();
-        common.opacity *= instance.common.opacity;
-        if let Some(placed) = instance.common.transform {
-            common.transform = Some(common.transform.map_or(placed, |own| placed.multiply(&own)));
-        }
 
         model.edit_document(doc.replace_element(path, copy));
     }
@@ -8153,6 +8147,32 @@ mod tests {
             assert_eq!(r.fill, red);
         } else {
             panic!("expected a Rect copy");
+        }
+    }
+
+    /// A mask, which a file does not hold yet, goes where the mode goes: on the
+    /// original when it has none and stands plainly, or on a group round it.
+    #[test]
+    fn detach_keeps_the_copys_mask() {
+        use crate::geometry::element::{Mask, Transform};
+        let mask = |x: f64| Some(Box::new(Mask { subtree: Box::new(make_rect(x, 0.0, 5.0, 5.0)), clip: true, invert: false,
+                                                 disabled: false, linked: true, unlink_transform: None }));
+        for (own_mask, own_turn, in_a_group) in [(None, None, false), (mask(1.0), None, true), (None, Some(Transform::rotate(20.0)), true)] {
+            let mut original = make_rect(0.0, 0.0, 10.0, 10.0);
+            (original.common_mut().mask, original.common_mut().transform) = (own_mask.clone(), own_turn);
+            let mut model = Model::default();
+            Controller::add_element(&mut model, original);
+            Controller::make_symbol(&mut model, &vec![0, 0], "m1", "i1");
+            let mut worn = model.document().get_element(&vec![0, 0]).unwrap().clone();
+            worn.common_mut().mask = mask(2.0);
+            model.set_document_for_test(model.document().replace_element(&vec![0, 0], worn));
+            Controller::detach(&mut model, &vec![0, 0]);
+            let left = model.document().get_element(&vec![0, 0]).unwrap();
+            assert_eq!(left.common().mask, mask(2.0));
+            assert_eq!(matches!(left, Element::Group(_)), in_a_group);
+            if let Element::Group(g) = left {
+                assert_eq!((&g.children[0].common().mask, g.children[0].common().transform), (&own_mask, own_turn));
+            }
         }
     }
 

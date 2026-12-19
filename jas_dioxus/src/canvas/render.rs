@@ -429,11 +429,11 @@ fn transform_scale_factor(transform: Option<&Transform>) -> f64 {
 fn counter_scaled_element(elem: &Element, element_scale: f64) -> (Element, f64) {
     let elem_scale = element_scale * transform_scale_factor(elem.transform());
     if elem_scale > 1e-6 && (elem_scale - 1.0).abs() > 1e-9 {
-        // Counter-scale the stroke width (if any). A live copy's own stroke is
-        // left as it is: what the copy draws wears it, and comes through here
-        // itself ...
+        // Counter-scale the stroke width (if any). A live copy's own stroke, and
+        // that of a shape under a scale of its own, is left as it is: what they
+        // draw wears it, and comes through here itself ...
         let mut out = match elem.stroke() {
-            Some(s) if !matches!(elem, Element::Live(crate::geometry::live::LiveVariant::Reference(_))) => {
+            Some(s) if !matches!(elem, Element::Live(crate::geometry::live::LiveVariant::Reference(_) | crate::geometry::live::LiveVariant::Transformed(_))) => {
                 let mut scaled = s.clone();
                 scaled.width = s.width / elem_scale;
                 with_stroke(elem, Some(scaled))
@@ -703,7 +703,52 @@ fn draw_element_scaled(
             return;
         }
     }
+    let vis = std::cmp::min(ancestor_vis, elem.visibility());
+    if vis != Visibility::Invisible
+        && blend_mode_at(elem, vis) != crate::painter::BlendMode::Normal
+        && may_paint_a_place_twice(elem)
+        && draw_blended_whole(ctx, target, elem, ancestor_vis, precision, element_scale)
+    {
+        return;
+    }
     draw_element_body(ctx, target, elem, ancestor_vis, precision, element_scale);
+}
+
+/// Draw an element apart and blend the picture once, with the mode, the opacity
+/// and the parents' alpha spent there (OPACITY.md, Blending): the seam's
+/// `push_isolated_layer`, on this walk's own scratch surfaces. `false`, having
+/// drawn nothing, when no surface can be made.
+fn draw_blended_whole(
+    ctx: &CanvasRenderingContext2d,
+    target: TargetSize,
+    elem: &Element,
+    ancestor_vis: Visibility,
+    precision: f64,
+    element_scale: f64,
+) -> bool {
+    let (scratch_idx, _lease) = ScratchLease::acquire();
+    if target.w == 0 || target.h == 0 {
+        return false;
+    }
+    let Some(off) = get_mask_scratch(scratch_idx, target.w, target.h) else {
+        return false;
+    };
+    off.reset();
+    if let Some((a, b, c, d, e, f)) = read_ctx_transform(ctx) {
+        off.ctx().set_transform(a, b, c, d, e, f).ok();
+    }
+    draw_element_body(off.ctx(), target, &as_drawn_apart(elem), ancestor_vis, precision, element_scale);
+    off.composite_onto(ctx, CompositeOp::Blend(elem.mode()), ctx.global_alpha() * elem.opacity());
+    true
+}
+
+/// `elem` as it is drawn on a surface of its own: the composite of that surface
+/// carries the mode and the opacity.
+fn as_drawn_apart(elem: &Element) -> Element {
+    let mut plain = elem.clone();
+    let common = plain.common_mut();
+    (common.mode, common.opacity) = (crate::painter::BlendMode::Normal, 1.0);
+    plain
 }
 
 /// Would production's `counter_scaled_element` change anything the seam would
@@ -744,7 +789,19 @@ fn subtree_would_be_counter_scaled(elem: &Element, acc: f64) -> bool {
             return true;
         }
     }
-    false
+    // A live copy has no children: it draws its original, under its own scale.
+    // Nor has a shape under a scale of its own, which draws what is under it.
+    let mut inside = false;
+    if let Element::Live(v) = elem {
+        match v {
+            crate::geometry::live::LiveVariant::Reference(r) => crate::document::id_index::draw_original(r, |original| {
+                inside = subtree_would_be_counter_scaled(original, s);
+            }),
+            crate::geometry::live::LiveVariant::Transformed(t) => inside = subtree_would_be_counter_scaled(&t.child, s),
+            _ => {}
+        }
+    }
+    inside
 }
 
 // ⚖️ HISTORY, because a deleted refusal leaves no trace at the site that
@@ -766,9 +823,13 @@ fn subtree_would_be_counter_scaled(elem: &Element, acc: f64) -> bool {
 ///
 /// # ⚠️ WHAT CHANGES ON SCREEN WHEN THIS FIRES — the announcement, in the code
 ///
+/// (Since 2026-12-18 the legacy composite spends the two factors as the bracket
+/// does, so which painter draws a masked element no longer shows; the table is
+/// what it did until then.)
+///
 /// This is A6 §6.2, and it is a ratified behaviour change for shipped documents
 /// (Captain, 2026-08-30) rather than a refactor. It is NOT the `own²` defect —
-/// that was D-α, repaired in this file on 2026-08-24 (`mask_blit_alpha`), and a
+/// that was D-α, repaired in this file on 2026-08-24, and a
 /// masked element already renders at `ancestors × own` here. What changes is
 /// WHICH FACTOR IS ISOLATED:
 ///
@@ -918,28 +979,6 @@ fn mask_plan(mask: &Mask) -> Option<MaskPlan> {
         crate::painter::Mask::AlphaClipOut => MaskPlan::ClipOut,
         crate::painter::Mask::AlphaRevealOutsideBbox { .. } => MaskPlan::RevealOutsideBbox,
     })
-}
-
-/// The alpha the masked element's composited scratch is blitted at.
-///
-/// THE MULTIPLICATIVE LAW — `painter/mod.rs:62-64` (effective alpha = product
-/// of open group alphas x paint alpha), `OPACITY.md`, and this file's own
-/// unmasked path (`base_alpha = parent_alpha * elem.opacity()`, :1205):
-/// **each factor applies EXACTLY ONCE.**
-///
-/// The body pass already multiplied `own_opacity` into every primitive on the
-/// scratch (it runs with the scratch ctx's `parent_alpha` = 1.0), so the blit
-/// contributes the INHERITED ancestor-group product and must NOT re-apply
-/// `own_opacity`. Re-applying it squares the element's own alpha, and because
-/// `set_global_alpha` REPLACES the context's alpha rather than multiplying
-/// into it, it also discards every ancestor group's contribution.
-///
-/// `own_opacity` is taken deliberately and deliberately unused: it is the
-/// factor a future edit is most likely to re-introduce here, and naming it
-/// makes that edit visible to `mask_blit_alpha_is_independent_of_own_opacity`.
-fn mask_blit_alpha(parent_alpha: f64, own_opacity: f64) -> f64 {
-    let _ = own_opacity;
-    parent_alpha
 }
 
 /// Return the transform that should be applied when rendering the
@@ -1276,7 +1315,6 @@ fn apply_clip_in_luminance(
     off: &WebSurface,
     target: TargetSize,
     mask: &Mask,
-    ancestor_vis: Visibility,
     precision: f64,
 ) -> bool {
     let luma = match get_mask_luma_scratch(scratch_idx, target.w, target.h) {
@@ -1287,7 +1325,7 @@ fn apply_clip_in_luminance(
     if let Some((a, b, c, d, e, f)) = read_ctx_transform(off.ctx()) {
         luma.ctx().set_transform(a, b, c, d, e, f).ok();
     }
-    draw_element(luma.ctx(), target, &mask.subtree, ancestor_vis, precision);
+    draw_element(luma.ctx(), target, &mask.subtree, Visibility::Preview, precision);
     if crate::surface::promote_to_luminance(&luma, 0, 0, target.w, target.h).is_none() {
         return false;
     }
@@ -1334,7 +1372,6 @@ fn apply_mask_artwork(
     off: &WebSurface,
     target: TargetSize,
     mask: &Mask,
-    ancestor_vis: Visibility,
     precision: f64,
     op: CompositeOp,
 ) -> bool {
@@ -1348,7 +1385,7 @@ fn apply_mask_artwork(
     if let Some((a, b, c, d, e, f)) = read_ctx_transform(off.ctx()) {
         art.ctx().set_transform(a, b, c, d, e, f).ok();
     }
-    draw_element(art.ctx(), target, &mask.subtree, ancestor_vis, precision);
+    draw_element(art.ctx(), target, &mask.subtree, Visibility::Preview, precision);
     // Device-space composite under `op`. Any clip the caller set survives: a
     // clip is rasterised into device space when it is set. `off`'s transform
     // and state are as they were when this returns.
@@ -1410,8 +1447,14 @@ fn draw_element_with_mask(
     // Pass 1: draw the element body (skipping the mask dispatch so
     // we don't recurse into ourselves) onto the offscreen canvas. The
     // masked element carries the inherited element-transform scale so its
-    // own stroke is counter-scaled like any other.
-    draw_element_body(off_ctx, target, elem, ancestor_vis, precision, element_scale);
+    // own stroke is counter-scaled like any other. The parents' alpha goes into
+    // each thing it paints, and its own is spent once, on the finished picture
+    // (OPACITY.md, the masked element is an isolated layer), as the seam does.
+    {
+        let _ctx_guard = CtxSaveGuard::new(off_ctx);
+        off_ctx.set_global_alpha(parent_alpha);
+        draw_element_body(off_ctx, target, &as_drawn_apart(elem), ancestor_vis, precision, element_scale);
+    }
 
     // Pass 2: apply the mask's effective transform (per
     // ``effective_mask_transform``), then composite the mask
@@ -1468,7 +1511,7 @@ fn draw_element_with_mask(
                 // *something*.
                 let fell_back = !apply_clip_in_luminance(
                     scratch_idx,
-                    &off, target, mask, ancestor_vis, precision,
+                    &off, target, mask, precision,
                 );
                 if fell_back {
                     // ⚠️ CHANGED BY INSPECTION, NOT BY MEASUREMENT, and said so
@@ -1480,7 +1523,7 @@ fn draw_element_with_mask(
                     // that fails soft into an INERT mask is the worse of the two
                     // wrongs it is choosing between.
                     apply_mask_artwork(
-                        scratch_idx, &off, target, mask, ancestor_vis, precision,
+                        scratch_idx, &off, target, mask, precision,
                         CompositeOp::DestinationIn,
                     );
                 }
@@ -1491,7 +1534,7 @@ fn draw_element_with_mask(
                 // surface, because the artwork's own blend modes would
                 // otherwise clobber the operation; see `apply_mask_artwork`.
                 apply_mask_artwork(
-                    scratch_idx, &off, target, mask, ancestor_vis, precision,
+                    scratch_idx, &off, target, mask, precision,
                     CompositeOp::DestinationOut,
                 );
             }
@@ -1505,7 +1548,7 @@ fn draw_element_with_mask(
                 // the element remains untouched.
                 if matches!(reveal_bbox, Some((_, _, bw, bh)) if bw > 0.0 && bh > 0.0) {
                     apply_mask_artwork(
-                        scratch_idx, &off, target, mask, ancestor_vis, precision,
+                        scratch_idx, &off, target, mask, precision,
                         CompositeOp::DestinationIn,
                     );
                 }
@@ -1516,20 +1559,14 @@ fn draw_element_with_mask(
         }
     }
 
-    // Copy the composited offscreen pixels onto the main ctx at
-    // device coordinates (0, 0), under the INHERITED ancestor-group alpha —
-    // which is what the comment here always claimed ("the main ctx's alpha
-    // will apply to the final blit, matching the non-mask path") and what
-    // `set_global_alpha(elem.opacity())` used to contradict on the line below
-    // it: that both squared the element's own opacity (the body pass already
-    // applied it on the scratch) and REPLACED the ancestors' product rather
-    // than multiplying into it. See [mask_blit_alpha] for the law.
-    // A device-space composite; `ctx`'s transform, alpha and composite
-    // operation are as they were when it returns.
+    // Copy the composited offscreen pixels onto the main ctx at device
+    // coordinates (0, 0), under the element's own opacity and mode: the
+    // parents' alpha went into the body above. `ctx`'s transform, alpha and
+    // composite operation are as they were when it returns.
     off.composite_onto(
         ctx,
-        CompositeOp::Blend(elem.mode()),
-        mask_blit_alpha(parent_alpha, elem.opacity()),
+        CompositeOp::Blend(blend_mode_at(elem, std::cmp::min(ancestor_vis, elem.visibility()))),
+        elem.opacity(),
     );
 }
 
@@ -1580,7 +1617,7 @@ fn draw_element_body(
     let elem = &elem_copy;
     let base_alpha = parent_alpha * elem.opacity();
     ctx.set_global_alpha(base_alpha);
-    ctx.set_global_composite_operation(blend_mode_css(elem.mode())).ok();
+    ctx.set_global_composite_operation(blend_mode_css(blend_mode_at(elem, effective))).ok();
 
     match elem {
         Element::Line(e) => {
@@ -2370,15 +2407,23 @@ fn draw_element_body(
                 draw_element_scaled(ctx, target, child, effective, precision, elem_scale);
             }
         }
-        // ⭐ THE LIVE TRANSFORM OPERATION (council 2026-10-16, ruling 4) draws
-        // through the seam, the renderer of record, so the web walk and the
-        // native walk cannot disagree about Scale Strokes. The context already
-        // carries the wrapper's own transform and alpha.
-        // ⚠️ LIMIT: the child is drawn by the seam's stroke model, which does
-        // not counter-scale against an ANCESTOR's transform as this walk does.
+        // ⭐ THE LIVE TRANSFORM OPERATION (council 2026-10-16, ruling 4), as the
+        // Mac's `drawTransformed` has it. Scale Strokes ON draws the child UNDER
+        // the matrix, which is no scale to keep a stroke's width under; OFF draws
+        // a copy of it with every coordinate mapped, so the stroke keeps its own
+        // width on every edge. The context already carries the wrapper's own
+        // transform and alpha. This walk draws the child and not the seam, which
+        // draws nothing for an arrowhead, a brush, a varying width or an
+        // underline (`paint/scaled_shapes.json`).
         Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
-            let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(ctx);
-            crate::painter::element_render::emit_transformed(&mut painter, t, base_alpha, effective);
+            if t.scale_strokes {
+                let _ctx_guard = CtxSaveGuard::new(ctx);
+                apply_transform(ctx, Some(&t.matrix));
+                draw_element_scaled(ctx, target, &t.child, effective, precision, elem_scale);
+            } else {
+                let mapped = crate::geometry::transformed::map_element_geometry(&t.child, &t.matrix);
+                draw_element_scaled(ctx, target, &mapped, effective, precision, elem_scale);
+            }
         }
         // A live copy draws what its original draws (SYMBOLS.md §3). The context
         // already carries the copy's own transform and opacity.
@@ -3488,6 +3533,40 @@ mod tests {
         assert!(subtree_would_be_counter_scaled(&e, 1.0));
     }
 
+    /// A live copy is drawn under the scale that reaches it, so the guard looks
+    /// at its original there.
+    #[test]
+    fn counter_scale_guard_looks_inside_a_live_copy() {
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
+        let with_id = |mut e: Element, id: &str| { e.common_mut().id = Some(id.into()); e };
+        let copy = |id: &str, transform: Option<Transform>| {
+            let common = crate::geometry::element::CommonProps { transform, ..Default::default() };
+            Element::Live(LiveVariant::Reference(ReferenceElem::new(ElementRef(id.into()), common)))
+        };
+        let mut index = crate::document::id_index::IdIndex::new();
+        for e in [with_id(stroked_rect(4.0, None), "stroked"), with_id(filled_rect(None), "filled"),
+                  with_id(stroked_rect(4.0, Some(scale2())), "grown")] {
+            index = index.insert(e.common().id.clone().unwrap(), std::rc::Rc::new(e));
+        }
+        let _originals = install_paint_context(index, 0.5);
+        assert!(!subtree_would_be_counter_scaled(&copy("stroked", None), 1.0), "the control");
+        assert!(!subtree_would_be_counter_scaled(&copy("filled", Some(scale2())), 1.0), "nothing to keep");
+        assert!(subtree_would_be_counter_scaled(&copy("stroked", Some(scale2())), 1.0), "the copy's own scale");
+        assert!(subtree_would_be_counter_scaled(&copy("stroked", None), 2.0), "its parents' scale");
+        assert!(subtree_would_be_counter_scaled(&copy("grown", None), 1.0), "its original's scale");
+        // Nor has a shape under a scale of its own any children.
+        let scaled = |child: Element, transform| {
+            let mut t = crate::geometry::live::TransformedElem::new(std::rc::Rc::new(child), scale2(), true);
+            t.common.transform = transform;
+            Element::Live(LiveVariant::Transformed(t))
+        };
+        assert!(!subtree_would_be_counter_scaled(&scaled(stroked_rect(4.0, None), None), 1.0), "its matrix is no scale to keep a width under");
+        assert!(subtree_would_be_counter_scaled(&scaled(stroked_rect(4.0, None), Some(scale2())), 1.0), "its own transform is");
+        assert!(!subtree_would_be_counter_scaled(&scaled(filled_rect(None), Some(scale2())), 1.0));
+        // A group under a scale says no stroke of its own: the guard goes on in.
+        assert!(subtree_would_be_counter_scaled(&scaled(group_of(vec![stroked_rect(4.0, None)], None), Some(scale2())), 1.0));
+    }
+
     /// A DISABLED mask is never drawn, so its artwork cannot diverge.
     #[test]
     fn counter_scale_guard_ignores_a_disabled_masks_artwork() {
@@ -3925,38 +4004,6 @@ mod tests {
             linked: true,
             unlink_transform: None,
         }
-    }
-
-    #[test]
-    fn mask_blit_alpha_carries_the_inherited_ancestor_product() {
-        // D-alpha, half 1: set_global_alpha REPLACES, so the blit must carry
-        // the ancestors or their alpha is silently dropped.
-        assert_eq!(mask_blit_alpha(0.5, 1.0), 0.5);
-        assert_eq!(mask_blit_alpha(0.25, 0.8), 0.25);
-    }
-
-    #[test]
-    fn mask_blit_alpha_is_independent_of_own_opacity() {
-        // D-alpha, half 2: the scratch already carries own_opacity. Re-applying
-        // it here squares it. This is the assertion that fails if anyone
-        // reinstates `elem.opacity()` -- or "fixes" it to parent * opacity.
-        for own in [0.0, 0.25, 0.5, 1.0] {
-            assert_eq!(
-                mask_blit_alpha(0.5, own), 0.5,
-                "blit alpha must not vary with own_opacity (got own={own})"
-            );
-        }
-    }
-
-    #[test]
-    fn masked_effective_alpha_is_the_product_each_factor_once() {
-        // The net the artist sees: scratch (own) x blit (ancestors).
-        // Discriminating cases -- 0.5/0.5 is NOT one, because the squared
-        // defect and the correct law both yield 0.25 there.
-        let net = |parent: f64, own: f64| own * mask_blit_alpha(parent, own);
-        assert_eq!(net(1.0, 0.5), 0.5);  // squared defect would give 0.25
-        assert_eq!(net(0.5, 1.0), 0.5);  // ancestor-ignored would give 1.0
-        assert_eq!(net(0.5, 0.5), 0.25); // the design block's example
     }
 
     /// ⛔ THIS TEST HAD NO `#[test]` ATTRIBUTE AND HAD NEVER RUN. Its three
@@ -4566,14 +4613,14 @@ mod ph4_conversion_tests {
     }
 
     /// Render `elem` under an ancestor alpha of `parent`, either through the
-    /// LEGACY composite (`before = true`) or through whatever
+    /// older composite (`older = true`) or through whatever
     /// [`draw_element_scaled`] routes to today. Returns
     /// `(alpha in the overlap, alpha outside it)`.
-    fn render(elem: &Element, parent: f64, before: bool) -> (u8, u8) {
+    fn render(elem: &Element, parent: f64, older: bool) -> (u8, u8) {
         let (s, ctx) = surface(8, 8);
         let target = TargetSize::of(&s);
         ctx.set_global_alpha(parent);
-        if before {
+        if older {
             let mask = elem.common().mask.as_deref().unwrap();
             let plan = mask_plan(mask).unwrap();
             draw_element_with_mask(&ctx, target, elem, mask, plan, Visibility::Preview, 1.0, 1.0);
@@ -4588,61 +4635,20 @@ mod ph4_conversion_tests {
         (got as i32 - want as i32).abs() <= 2
     }
 
-    /// ⚠️⚠️ **THE RATIFIED A6 §6.2 BEHAVIOUR CHANGE, BEFORE AND AFTER, IN
-    /// PIXELS.** This is the announcement.
-    ///
-    /// ⛔ AND IT IS NOT THE `own²` DEFECT. That was D-α; it was repaired in this
-    /// file on 2026-08-24 (`mask_blit_alpha`) and a masked element has rendered
-    /// at `ancestors × own` here ever since. The change this conversion lands is
-    /// a different one, and it had to be measured to be named: **which factor
-    /// is isolated.**
-    ///
-    /// ```text
-    ///                          own opacity            ancestor product
-    ///   legacy composite   per-primitive (compounds)  once, on the scratch
-    ///   A6 bracket         once, at the composite     per-primitive (compounds)
-    /// ```
-    ///
-    /// The contract pins group alpha as NON-isolated and A6 makes the masked
-    /// element an ISOLATED layer carrying its own opacity. Production had both
-    /// the wrong way round, so the two arms below SWAP their numbers when the
-    /// same total alpha is moved from the ancestor to the element:
-    ///
-    /// ```text
-    ///   parent 1.0 · own 0.5   overlap  191 (before)  ->  128 (after)
-    ///   parent 0.5 · own 1.0   overlap  128 (before)  ->  191 (after)
-    /// ```
+    /// A6 §6.2 (ratified 2026-08-30), in pixels, in BOTH of the web's painters:
+    /// a masked element's own opacity is spent once, on the finished picture,
+    /// and its parents' multiplies into each thing it paints. Where the body
+    /// overlaps itself the two differ, so moving the same 0.5 from the element
+    /// to its parent moves the overlap from 0.5 to 1 - 0.5 x 0.5 = 0.75. Until
+    /// 2026-12-18 the older painter had the two the other way round.
     #[wasm_bindgen_test]
-    fn a6_bracket_changes_what_a_masked_overlapping_body_renders() {
-        // ARM 1 — the element carries the alpha.
-        let doc = masked_overlapping_group(0.5);
-        let (before_overlap, before_plain) = render(&doc, 1.0, true);
-        let (after_overlap, after_plain) = render(&doc, 1.0, false);
-        assert!(close(before_overlap, 191),
-                "BEFORE: own 0.5 applied per-primitive compounds in the overlap \
-                 to 1-(1-0.5)^2 = 0.75; got {before_overlap}");
-        assert!(close(after_overlap, 128),
-                "AFTER: own 0.5 rides the isolated layer and is spent once; \
-                 got {after_overlap} (191 means the bracket did not fire)");
-
-        // ⛔ THE UNCHANGED HALF, ASSERTED. Outside the overlap nothing moves —
-        // so the difference above is the ISOLATION, not a global alpha shift.
-        assert!(close(before_plain, 128) && close(after_plain, 128),
-                "outside the overlap both paths give ancestors x own = 0.5; \
-                 got before {before_plain}, after {after_plain}");
-
-        // ARM 2 — THE SAME TOTAL ALPHA, MOVED TO THE ANCESTOR. The numbers swap,
-        // which is what proves the two paths differ by WHICH factor is isolated
-        // rather than by one of them being uniformly darker.
-        let doc = masked_overlapping_group(1.0);
-        let (before_overlap, _) = render(&doc, 0.5, true);
-        let (after_overlap, _) = render(&doc, 0.5, false);
-        assert!(close(before_overlap, 128),
-                "BEFORE: the ancestor's 0.5 is applied ONCE to the finished \
-                 scratch, so the overlap does not compound; got {before_overlap}");
-        assert!(close(after_overlap, 191),
-                "AFTER: the ancestor product is non-isolated and multiplies into \
-                 every primitive, so the overlap compounds; got {after_overlap}");
+    fn a_masked_bodys_own_opacity_is_spent_once_in_both_painters() {
+        for older in [true, false] {
+            let (overlap, plain) = render(&masked_overlapping_group(0.5), 1.0, older);
+            assert!(close(overlap, 128) && close(plain, 128), "its own, older {older}: {overlap}, {plain}");
+            let (overlap, plain) = render(&masked_overlapping_group(1.0), 0.5, older);
+            assert!(close(overlap, 191) && close(plain, 128), "its parents', older {older}: {overlap}, {plain}");
+        }
     }
 
     /// ⛔ THE CONVERTED PATH UNDER A VIEW TRANSFORM — the arm that keeps the
@@ -5526,6 +5532,35 @@ mod laid_out_runs_pixel_tests {
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
+    /// `paint/blend.json`, read from pixels: a thing is blended once, as a whole.
+    #[wasm_bindgen_test]
+    fn a_thing_is_blended_once_as_a_whole() {
+        let mut wrong = vec![];
+        for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
+            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc), 0.5);
+            let s = WebSurface::offscreen(100, 100).expect("a DOM is present in the browser lane");
+            draw_page_layers(s.ctx(), TargetSize::of(&s), &doc, 0.5);
+            let px = s.read_rgba(0, 0, 100, 100).expect("in bounds");
+            wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
+                let i = ((y * 100 + x) * 4) as usize;
+                [px[i], px[i + 1], px[i + 2]]
+            }));
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// `doc` with its first shape masked by `artwork`, a shape in SVG.
+    fn masked_by(doc: Document, artwork: &str) -> Document {
+        let artwork = crate::geometry::svg::svg_to_document(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><g>{artwork}</g></svg>"));
+        let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
+        elem.common_mut().mask = Some(Box::new(Mask {
+            subtree: Box::new(artwork.get_element(&vec![0, 0]).unwrap().clone()),
+            clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+        }));
+        doc.replace_element(&vec![0, 0], elem)
+    }
+
     /// `paint/live_copies.json`, read from pixels: a live copy looks as the same
     /// drawing without one does. Swift's reader is `Tests/Canvas/LiveCopyTests.swift`.
     #[wasm_bindgen_test]
@@ -5534,7 +5569,7 @@ mod laid_out_runs_pixel_tests {
             include_str!(concat!("../../../test_fixtures/", "paint/live_copies.json"))).unwrap();
         let mut wrong = vec![];
         for c in corpus["cases"].as_array().unwrap() {
-            let pixels = |body: &str, own: Option<&str>| {
+            let pixels = |body: &str, own: Option<&str>, detached: bool| {
                 let mut doc = crate::geometry::svg::svg_to_document(&format!(
                     "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{body}</g></svg>",
                     c["defs"].as_str().unwrap()));
@@ -5543,6 +5578,14 @@ mod laid_out_runs_pixel_tests {
                         Some(Fill::new(Color::from_hex(hex).unwrap())));
                     doc = doc.replace_element(&vec![0, 0], painted);
                 }
+                if let Some(artwork) = c["mask"].as_str() {
+                    doc = masked_by(doc, artwork);
+                }
+                if detached {
+                    let mut model = crate::document::model::Model::new(doc, None);
+                    crate::document::controller::Controller::detach(&mut model, &vec![0, 0]);
+                    doc = model.document().clone();
+                }
                 let _copies = crate::document::id_index::install_paint_context(
                     crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
@@ -5550,12 +5593,74 @@ mod laid_out_runs_pixel_tests {
                 draw_element_scaled(&ctx, TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0, 1.0);
                 s.read_rgba(0, 0, 300, 300).expect("in bounds")
             };
-            let (a, b) = (pixels(c["copy"].as_str().unwrap(), c["fill"].as_str()), pixels(c["same_as"].as_str().unwrap(), None));
+            let b = pixels(c["same_as"].as_str().unwrap(), None, false);
+            let inked = b.chunks(4).filter(|p| p[3] > 0).count();
+            for detached in [false, true] {
+                let a = pixels(c["copy"].as_str().unwrap(), c["fill"].as_str(), detached);
+                let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 2)).count();
+                if inked < 50 || off > 0 { wrong.push(format!("{}, detached {detached}: {off} pixels differ of {inked} inked", c["name"])); }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// `paint/scaled_shapes.json`, read from pixels: what the Scale tool leaves
+    /// is the same drawing, scaled. Swift's reader is `Tests/Canvas/ScaledShapeTests.swift`.
+    #[wasm_bindgen_test]
+    fn a_shape_under_a_scale_of_its_own_is_drawn() {
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "paint/scaled_shapes.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 11, "the corpus shrank");
+        let mut wrong = vec![];
+        for c in cases {
+            let pixels = |body: &str| {
+                let mut doc = crate::geometry::svg::svg_to_document(&format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>"));
+                if let Some(artwork) = c["mask"].as_str() { doc = masked_by(doc, artwork); }
+                let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
+                draw_element_scaled(s.ctx(), TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0, 1.0);
+                s.read_rgba(0, 0, 300, 300).expect("in bounds")
+            };
+            let (a, b) = (pixels(c["scaled"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
             let inked = b.chunks(4).filter(|p| p[3] > 0).count();
             let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 2)).count();
             if inked < 50 || off > 0 { wrong.push(format!("{}: {off} pixels differ of {inked} inked", c["name"])); }
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+        // What the table cannot hold, as it needs a brush library.
+        let _libs = register_brush_libraries(serde_json::json!({"t": {"brushes": [
+            {"slug": "fat", "type": "calligraphic", "angle": 0.0, "roundness": 100.0, "size": 14.0}]}}));
+        for strokes in [true, false] {
+            let doc = crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"{strokes}\" transform=\"matrix(2,0,0,1,0,0)\"><path d=\"M10,40 L60,40\" fill=\"none\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\" jas:stroke-brush=\"t/fat\"/></g></g></svg>"));
+            assert!(inks_in(&doc.layers[0].children().unwrap()[0], 30, 60, 24, 27), "a brushed line under a scale, strokes {strokes}");
+        }
+    }
+
+    /// An outline shows the shape and not its looks: a black hairline screened
+    /// onto a white page would be no line. Drawn by both of the web's painters,
+    /// and the stroke and fill of the second shape would take a layer.
+    #[wasm_bindgen_test]
+    fn an_outline_is_not_blended_on_the_page() {
+        for (shape, masked) in [("stroke=\"none\"", false), ("stroke=\"rgb(0,0,0)\"", false), ("stroke=\"none\"", true)] {
+            let mut doc = crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"rgb(255,0,0)\" {shape} style=\"mix-blend-mode:screen\"/></g></svg>"));
+            if masked { doc = masked_by(doc, "<rect x=\"0\" y=\"0\" width=\"200\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/>"); }
+            for older in [false, true] {
+                let s = WebSurface::offscreen(100, 100).expect("a DOM is present in the browser lane");
+                s.ctx().set_fill_style_str("#ffffff");
+                s.ctx().fill_rect(0.0, 0.0, 100.0, 100.0);
+                let elem = doc.get_element(&vec![0, 0]).unwrap();
+                match elem.common().mask.as_deref() {
+                    Some(m) if older => draw_element_with_mask(s.ctx(), TargetSize::of(&s), elem, m, mask_plan(m).unwrap(), Visibility::Outline, 1.0, 1.0),
+                    _ => draw_element_scaled(s.ctx(), TargetSize::of(&s), elem, Visibility::Outline, 1.0, 1.0),
+                }
+                let px = s.read_rgba(0, 0, 100, 100).expect("in bounds");
+                let dark = px.chunks(4).filter(|p| p[0] < 200).count();
+                assert!(dark > 100, "{shape}, masked {masked}, older {older}: {dark} dark pixels");
+            }
+        }
     }
 
     /// Letters on a path stand on it, baseline on the curve (TYPE_TOOL.md):

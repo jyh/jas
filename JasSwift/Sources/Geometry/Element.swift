@@ -2210,6 +2210,29 @@ public enum Element: Equatable {
     }
 }
 
+// MARK: - Blending
+
+/// The mode `elem` is blended by where it is seen as `vis`. An outline is a
+/// drawing of the shape and not of its looks, so it is blended by none: a black
+/// hairline screened onto a page would be no line at all. Rust's `blend_mode_at`.
+public func blendModeAt(_ elem: Element, _ vis: Visibility) -> BlendMode {
+    vis == .outline ? .normal : elem.blendMode
+}
+
+/// Whether `elem` may paint one place more than once. A blending mode blends a
+/// thing once, as a whole (OPACITY.md, Blending), so one that paints more than
+/// once is drawn apart first. One fill, or one stroke, is blended as it lands.
+/// Rust's `may_paint_a_place_twice`.
+public func mayPaintAPlaceTwice(_ elem: Element) -> Bool {
+    switch elem {
+    case .group, .layer, .text, .textPath, .live(.reference), .live(.transformed): return true
+    case .path(let p) where p.strokeBrush != nil: return true
+    default:
+        if let s = elem.stroke, s.startArrow != .none || s.endArrow != .none { return true }
+        return (elem.fill != nil || elem.fillGradient != nil) && (elem.stroke != nil || elem.strokeGradient != nil)
+    }
+}
+
 // MARK: - Fill / Stroke replacement helpers
 
 /// Return a copy of `element` with the fill replaced. Line has no fill

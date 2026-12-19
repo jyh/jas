@@ -86,14 +86,18 @@ written without one.
 ## 4. Per-instance overrides ("Dynamic Symbols")
 
 An instance adjusts independently of its master via the `ReferenceElem`'s own
-fields, composed onto the resolved master geometry:
+fields, composed onto the original as it is drawn (§3):
 
 - **Paint** (done, Fork F3): unset `fill`/`stroke` inherit the master's; setting
   them overrides for that instance only. On a master with members it reaches each
-  of them, as a paint given to a group does.
+  of them, as a paint given to a group does, and what stands under a scale of its
+  own inside the master too.
+- **Opacity, blending mode, mask**: the instance's own, over the original's. A
+  mode blends what the instance draws once, as a whole (transcripts/OPACITY.md,
+  Blending).
 - **Transform** (P4, Fork F2 — to be wired): the per-instance affine. Final
-  geometry composes **`common.transform ∘ instance.transform ∘ (master local
-  geometry)`** (REFERENCE_GRAPH.md §4). `common.transform` is the element-level
+  geometry composes **`common.transform ∘ instance.transform ∘ (the original as it
+  stands, its own transform included)`** (REFERENCE_GRAPH.md §4). `common.transform` is the element-level
   placement the move tool already mutates (and that Make Instance's offset rides
   on); `instance.transform` is the *parametric* override (mirror/scale a single
   instance while the master stays put). Wiring it is a cross-language
@@ -159,8 +163,12 @@ All ids are minted by the initiator and carried verbatim in the op payload
 - **Place Instance:** insert a `ReferenceElem` targeting an existing master
   (offset like Make Instance). The Symbols panel's drag/click-to-place.
 - **Detach** (break link / expand): replace an instance with an independent copy
-  of the resolved master geometry (id-less, per `clear_ids`), applying the
-  instance's overrides; the master and other instances are untouched.
+  of what it draws (id-less, per `clear_ids`), so that nothing on the page looks
+  different; the master and other instances are untouched. The copy wears what
+  the instance wore: its transforms, its paint, its opacity over the original's,
+  its mode, its mask, its name, its lock. Where the original cannot wear it (both
+  have a mode; or the instance has a mask, and the original a mode, a mask or a
+  turn of its own), a group round the original does.
 - **Redefine:** replace a master's element in `doc.symbols` with the current
   selection; all instances re-resolve next paint.
 

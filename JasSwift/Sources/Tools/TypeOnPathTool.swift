@@ -466,14 +466,14 @@ class TypeOnPathTool: CanvasTool {
             cgCtx.addLine(to: sp(hx, hy + r))
             cgCtx.addLine(to: sp(hx - r, hy))
             cgCtx.closePath()
-            cgCtx.setFillColor(CGColor(red: 1.0, green: 0.78, blue: 0.31, alpha: 1.0))
+            cgCtx.setFillColor(CGColor(srgbRed: 1.0, green: 0.78, blue: 0.31, alpha: 1.0))
             cgCtx.fillPath()
             cgCtx.move(to: sp(hx, hy - r))
             cgCtx.addLine(to: sp(hx + r, hy))
             cgCtx.addLine(to: sp(hx, hy + r))
             cgCtx.addLine(to: sp(hx - r, hy))
             cgCtx.closePath()
-            cgCtx.setStrokeColor(CGColor(red: 1.0, green: 0.55, blue: 0.0, alpha: 1.0))
+            cgCtx.setStrokeColor(CGColor(srgbRed: 1.0, green: 0.55, blue: 0.0, alpha: 1.0))
             cgCtx.strokePath()
         }
 
@@ -488,7 +488,7 @@ class TypeOnPathTool: CanvasTool {
 
         if s.hasSelection {
             let (lo, hi) = s.selectionRange
-            cgCtx.setFillColor(CGColor(red: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
+            cgCtx.setFillColor(CGColor(srgbRed: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
             for g in lay.glyphs where g.idx >= lo && g.idx < hi && !g.overflow {
                 let (p, half) = ((g.cx, g.cy, g.angle), g.width / 2)
                 cgCtx.addLines(between: [at(p, -half, up), at(p, half, up), at(p, half, down), at(p, -half, down)])
@@ -503,7 +503,7 @@ class TypeOnPathTool: CanvasTool {
             else if let st = pr.stroke { color = st.color }
             else { color = Color(r: 0, g: 0, b: 0) }
             let (cr, cg, cb, _) = color.toRgba()
-            cgCtx.setStrokeColor(CGColor(red: cr, green: cg, blue: cb, alpha: 1.0))
+            cgCtx.setStrokeColor(CGColor(srgbRed: cr, green: cg, blue: cb, alpha: 1.0))
             cgCtx.setLineWidth(1.5)
             cgCtx.move(to: at(p, 0, up))
             cgCtx.addLine(to: at(p, 0, down))

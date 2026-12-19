@@ -12,22 +12,12 @@ import AppKit
 //
 // ⛔ THE BLOCK'S §5 TABLE IS NEVER TYPED HERE. `law` computes each expectation
 // from the scene's inputs. The view is drawn into a RAW sRGB RGBA8 bitmap of
-// our own (not `cacheDisplay`, which colour-manages the read-back), and the
-// inputs are taken into that space the way the renderer's own colours land
-// there: B0 is an sRGB artboard colour (exact), the element colours are
-// `CGColor(red:green:blue:alpha:)`, converted. The law is then evaluated in
-// that space, which is where CoreGraphics composites.
+// our own (not `cacheDisplay`, which colour-manages the read-back), and every
+// colour lands there as it is written. The law is then evaluated in that space,
+// which is where CoreGraphics composites.
 
 private let W = 40, H = 10, Y = 5
 private let overlapX = 15, leafX = 25, outsideX = 35, edgeX = 10
-
-/// sRGB components of a colour built the way the renderer builds element
-/// colours (`cgColor` in CanvasSubwindow.swift).
-private func landed(_ r: Double, _ g: Double, _ b: Double) -> [Double] {
-    let c = CGColor(red: r, green: g, blue: b, alpha: 1)
-    let s = c.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)!
-    return s.components!.prefix(3).map(Double.init)
-}
 
 private let b0: [Double] = [204, 204, 51].map { $0 / 255 }   // "#cccc33", sRGB, exact
 
@@ -80,7 +70,7 @@ private func law(iso: Bool, ko: Bool, _ children: [Child], term: ChildTerm = .a7
     return (0..<3).map { Int((min(max(s[$0] / s[3], 0), 1) * 255).rounded()) }
 }
 
-private let red = landed(1, 0, 0), leaf = landed(0, 0.5, 1), blue = landed(0, 0, 1)
+private let red = [1.0, 0, 0], leaf = [0, 0.5, 1.0], blue = [0, 0, 1.0]
 
 private func children(at x: Int) -> [Child] {
     let cx = Double(x) + 0.5
@@ -89,8 +79,8 @@ private func children(at x: Int) -> [Child] {
 }
 
 /// The edge arms (addendum A7.1 §4, the twin of `a7_fixture::EDGES`): layer
-/// 2's leaf, its left edge on a half pixel. (name, document colour, landed
-/// colour, element opacity, blend.) E1 separates A7.1 from the ratified term
+/// 2's leaf, its left edge on a half pixel. (name, document colour, the same
+/// as components, element opacity, blend.) E1 separates A7.1 from the ratified term
 /// but equals ordinary compositing; E2 and E3 separate all three.
 private let edges: [(String, Color, [Double], Double, Blend)] = [
     ("E1 opaque Normal blue", Color(r: 0, g: 0, b: 1), blue, 1, .normal),
@@ -178,8 +168,8 @@ private let regimes: [(String, Bool, Bool)] = [
 @Test @MainActor func theKnockoutEdgePixelsCountCoverageOnceOnTheMac() {
     var worst = 0
     var report: [String] = []
-    for (e, (name, _, landedColour, op, blend)) in edges.enumerated() {
-        let ch: [Child] = [(red, 1, .normal, 1), (landedColour, op, blend, 0.5)]
+    for (e, (name, _, parts, op, blend)) in edges.enumerated() {
+        let ch: [Child] = [(red, 1, .normal, 1), (parts, op, blend, 0.5)]
         let want = law(iso: false, ko: true, ch)
         let ratified = law(iso: false, ko: true, ch, term: .ratified)
         let ordinary = law(iso: false, ko: false, ch)

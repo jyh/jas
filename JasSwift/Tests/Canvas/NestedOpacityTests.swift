@@ -11,9 +11,8 @@ import Testing
 /// elem.opacity()` (`jas_dioxus/src/canvas/render.rs`), with the intent in its
 /// own comment: *"we want this element's effective alpha to MULTIPLY into any
 /// outer alpha (parent group opacity, isolation dim) rather than replace it."*
-/// Its masked path then blits at `mask_blit_alpha(parent_alpha, own) =
-/// parent_alpha`, because the body pass already spent `own` once — the repair
-/// it calls D-α, landed 2026-08-24.
+/// Its masked path spends each factor in one place — the repair it calls D-α,
+/// landed 2026-08-24.
 ///
 /// JasSwift did neither. Every arm called `ctx.setAlpha(v.opacity)`, which
 /// REPLACES, and the masked path set the layer's composite-back alpha to the
@@ -147,4 +146,19 @@ private func maskedBlackRect(_ opacity: Double) -> Element {
     let got = centreAlpha(.group(Group(children: [maskedBlackRect(0.5)], opacity: 0.5)))
     #expect(close(got, 64),
             "0.5 group × 0.5 own = 0.25 (got \(got), want ~64) — green before the repair too, by two errors cancelling")
+}
+
+/// Where a masked body overlaps itself, its own opacity is spent once, on the
+/// finished picture, and its parents' multiplies into each thing it paints
+/// (A6 §6.2): the same 0.5 gives 128 in the overlap when it is the group's own
+/// and 191 when it is its parent's. Rust asks both of the web's painters
+/// (`a_masked_bodys_own_opacity_is_spent_once_in_both_painters`).
+@Test func aMaskedBodysOwnOpacityIsSpentOnce() {
+    let cover = Mask(subtreeElement: .rect(Rect(x: 0, y: 0, width: 8, height: 8, fill: Fill(color: .white))))
+    let pair = { (own: Double) in
+        Element.group(Group(children: [blackRect(1), blackRect(1)], opacity: own, mask: cover))
+    }
+    let itsOwn = centreAlpha(pair(0.5)), itsParents = centreAlpha(.group(Group(children: [pair(1)], opacity: 0.5)))
+    #expect(close(itsOwn, 128), "its own: \(itsOwn)")
+    #expect(close(itsParents, 191), "its parent's: \(itsParents)")
 }

@@ -597,7 +597,7 @@ func parseOverlayColor(_ s: String) -> CGColor? {
         }
         if let c = Color.fromHex(expanded) {
             let (r, g, b, a) = c.toRgba()
-            return CGColor(red: r, green: g, blue: b, alpha: a)
+            return CGColor(srgbRed: r, green: g, blue: b, alpha: a)
         }
         return nil
     }
@@ -612,7 +612,7 @@ func parseOverlayColor(_ s: String) -> CGColor? {
               let r = Double(parts[0]), let g = Double(parts[1]),
               let b = Double(parts[2]) else { return nil }
         let a: Double = parts.count >= 4 ? (Double(parts[3]) ?? 1) : 1
-        return CGColor(red: r / 255, green: g / 255, blue: b / 255, alpha: a)
+        return CGColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a)
     }
     // CSS named colors (e.g. the pencil / paintbrush preview specs' `stroke:
     // black`). Rust renders these for free — it hands the raw string to the
@@ -621,7 +621,7 @@ func parseOverlayColor(_ s: String) -> CGColor? {
     // named-color map so overlay and element colors agree.
     if let c = svgNamedColor(t) {
         let (r, g, b, a) = c.toRgba()
-        return CGColor(red: r, green: g, blue: b, alpha: a)
+        return CGColor(srgbRed: r, green: g, blue: b, alpha: a)
     }
     return nil
 }
@@ -690,8 +690,8 @@ private func drawArtboardResizeHandles(
     let handleSize: CGFloat = 8.0
     let half = handleSize / 2.0
     cgCtx.saveGState()
-    cgCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-    cgCtx.setStrokeColor(CGColor(red: 0, green: 120/255.0, blue: 1, alpha: 1))
+    cgCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    cgCtx.setStrokeColor(CGColor(srgbRed: 0, green: 120/255.0, blue: 1, alpha: 1))
     cgCtx.setLineWidth(1.5)
     for (dx, dy) in positions {
         let vx = CGFloat(dx * zoom + offx)
@@ -725,7 +725,7 @@ private func drawArtboardOutlinePreview(
     let vw = CGFloat(ab.width * zoom)
     let vh = CGFloat(ab.height * zoom)
     cgCtx.saveGState()
-    cgCtx.setStrokeColor(CGColor(red: 0, green: 120/255.0, blue: 1, alpha: 1))
+    cgCtx.setStrokeColor(CGColor(srgbRed: 0, green: 120/255.0, blue: 1, alpha: 1))
     cgCtx.setLineWidth(1.0)
     cgCtx.stroke(CGRect(x: vx, y: vy, width: vw, height: vh))
     cgCtx.restoreGState()
@@ -971,7 +971,7 @@ private func drawPenOverlay(
     // then parseOverlayColor, with the prior hardcoded value as a defensive
     // fallback when a key is missing). Hardcoded fallbacks: path/anchor/handle
     // = blue (0,0.47,1), preview = gray (0.4), close-hit = orange (1,0.47,0).
-    let blueFallback = CGColor(red: 0, green: 0.47, blue: 1.0, alpha: 1)
+    let blueFallback = CGColor(srgbRed: 0, green: 0.47, blue: 1.0, alpha: 1)
     let pathColor = parseOverlayColor((spec["path_color"] as? String) ?? "")
         ?? blueFallback
     let previewColor = parseOverlayColor((spec["preview_color"] as? String) ?? "")
@@ -981,7 +981,7 @@ private func drawPenOverlay(
     let handleColor = parseOverlayColor((spec["handle_color"] as? String) ?? "")
         ?? blueFallback
     let closeHitColor = parseOverlayColor((spec["close_hit_color"] as? String) ?? "")
-        ?? CGColor(red: 1, green: 0.47, blue: 0, alpha: 1)
+        ?? CGColor(srgbRed: 1, green: 0.47, blue: 0, alpha: 1)
     let anchorMarker = (spec["anchor_marker"] as? String) ?? "dot"
 
     cgCtx.setStrokeColor(pathColor)
@@ -1058,9 +1058,9 @@ private func drawPartialSelectionOverlay(
     _ cgCtx: CGContext, _ spec: [String: Any], _ ctx: [String: Any],
     model: Model
 ) {
-    let stroke = CGColor(red: 0, green: 0.47, blue: 1, alpha: 1)
+    let stroke = CGColor(srgbRed: 0, green: 0.47, blue: 1, alpha: 1)
     cgCtx.setStrokeColor(stroke)
-    cgCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    cgCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
     cgCtx.setLineWidth(1)
 
     // Anchor + handle positions come back from controlPointPositions /
@@ -1238,7 +1238,7 @@ private func drawOvalCursorOverlay(
         return "#000000"
     }()
     let strokeColor = parseOverlayColor(strokeColorStr)
-        ?? CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
 
     let dashed: Bool = {
         switch spec["dashed"] {
@@ -1369,9 +1369,9 @@ private func drawCursorColorChipOverlay(
         cgCtx.setFillColor(cgColor)
         cgCtx.fill(CGRect(x: chipX, y: chipY, width: chipW, height: chipH))
     } else {
-        cgCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        cgCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
         cgCtx.fill(CGRect(x: chipX, y: chipY, width: chipW, height: chipH))
-        cgCtx.setStrokeColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        cgCtx.setStrokeColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
         cgCtx.setLineWidth(1.5)
         cgCtx.beginPath()
         cgCtx.move(to: CGPoint(x: chipX, y: chipY + chipH))
@@ -1385,7 +1385,7 @@ private func drawCursorColorChipOverlay(
     let strokeColor = strokeEntry?["color"]
     let borderCG: CGColor = {
         if let s = strokeColor, let cg = cgColorFromAny(s) { return cg }
-        return CGColor(red: 0.53, green: 0.53, blue: 0.53, alpha: 1)
+        return CGColor(srgbRed: 0.53, green: 0.53, blue: 0.53, alpha: 1)
     }()
     cgCtx.setStrokeColor(borderCG)
     cgCtx.setLineWidth(1)
@@ -1398,12 +1398,12 @@ private func drawCursorColorChipOverlay(
 private func cgColorFromAny(_ v: Any) -> CGColor? {
     if let s = v as? String, let c = Color.fromHex(s) {
         if case let .rgb(r, g, b, a) = c {
-            return CGColor(red: CGFloat(r), green: CGFloat(g),
+            return CGColor(srgbRed: CGFloat(r), green: CGFloat(g),
                            blue: CGFloat(b), alpha: CGFloat(a))
         }
     }
     if let arr = v as? [Double], arr.count >= 3 {
-        return CGColor(red: CGFloat(arr[0]), green: CGFloat(arr[1]),
+        return CGColor(srgbRed: CGFloat(arr[0]), green: CGFloat(arr[1]),
                        blue: CGFloat(arr[2]),
                        alpha: arr.count >= 4 ? CGFloat(arr[3]) : 1)
     }
@@ -1411,7 +1411,7 @@ private func cgColorFromAny(_ v: Any) -> CGColor? {
        let r = d["r"] as? Double,
        let g = d["g"] as? Double,
        let b = d["b"] as? Double {
-        return CGColor(red: CGFloat(r), green: CGFloat(g),
+        return CGColor(srgbRed: CGFloat(r), green: CGFloat(g),
                        blue: CGFloat(b),
                        alpha: CGFloat((d["a"] as? Double) ?? 1))
     }
@@ -1490,7 +1490,7 @@ private func drawReferencePointCross(
     let z = model.zoomLevel
     let rx = docRx * z + model.viewOffsetX
     let ry = docRy * z + model.viewOffsetY
-    let color = CGColor(red: 0x4A / 255.0, green: 0x9E / 255.0,
+    let color = CGColor(srgbRed: 0x4A / 255.0, green: 0x9E / 255.0,
                         blue: 0xFF / 255.0, alpha: 1)
     cgCtx.setStrokeColor(color)
     cgCtx.setLineWidth(1.0)
@@ -1609,7 +1609,7 @@ private func drawBBoxGhost(
     let toScreen = { (p: (Double, Double)) -> (Double, Double) in
         (p.0 * z + offx, p.1 * z + offy)
     }
-    cgCtx.setStrokeColor(CGColor(red: 0x4A / 255.0, green: 0x9E / 255.0,
+    cgCtx.setStrokeColor(CGColor(srgbRed: 0x4A / 255.0, green: 0x9E / 255.0,
                                   blue: 0xFF / 255.0, alpha: 1))
     cgCtx.setLineWidth(1.0)
     cgCtx.setLineDash(phase: 0, lengths: [4, 2])

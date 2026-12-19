@@ -87,14 +87,18 @@ public func installCanvasBrushRegistry(from model: Model) {
 // render-scoped id→element index, rebuilt each paint from the document
 // (the rebuild strategy; the persistent-incremental index is Phase 4).
 // As with the brush registry above, threading a resolver through every
-// drawing helper signature would be invasive; the canvas is
-// single-threaded UI, so a file-local resolver `var`, installed for the
-// duration of `draw(_:)`, suffices. This mirrors Rust's render-scoped
+// drawing helper signature would be invasive, so it is installed for the
+// duration of `draw(_:)`, for the thread that paints: a paint never waits, and
+// two paints on two threads each keep their own. This is Rust's render-scoped
 // thread-local `CURRENT_REF_INDEX` / `RenderResolver`. The cycle-guard
 // `VisitSet` is never held here — it stays a fresh local per top-level
 // `evaluateWith`, matching the reference.
 
-private var _currentRefResolver: ElementResolver = NullResolver()
+private let refResolverKey = "jas.canvas.refResolver"
+private var _currentRefResolver: ElementResolver {
+    get { Thread.current.threadDictionary[refResolverKey] as? ElementResolver ?? NullResolver() }
+    set { Thread.current.threadDictionary[refResolverKey] = newValue }
+}
 
 /// Install `resolver` as the current render's reference resolver. The
 /// caller restores the prior value after the paint (see `draw(_:)`).
@@ -235,7 +239,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
     // at render time (state.yaml stroke_brush_overrides), by the shared law.
     let brush = effectiveBrush(master: master, overrides: v.strokeBrushOverrides)
     let color = v.stroke.map { cgColor($0) }
-        ?? CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     let strokeWeight = v.stroke?.width ?? 1.0
 
     // Calligraphic: one variable-width outline polygon.
@@ -294,7 +298,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
         if lines.isEmpty { return true }
         let (r, g, b, _): (Double, Double, Double, Double) =
             v.stroke.map { $0.color.toRgba() } ?? (0, 0, 0, 1)
-        ctx.setStrokeColor(CGColor(red: r, green: g, blue: b,
+        ctx.setStrokeColor(CGColor(srgbRed: r, green: g, blue: b,
                                    alpha: _knockoutShapeOpaque ? 1 : br.alpha()))
         ctx.setLineWidth(br.lineWidth())
         ctx.setLineCap(.round)
@@ -316,7 +320,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
 
 private func cgColor(_ c: Color, opacity: Double) -> CGColor {
     let (r, g, b, a) = c.toRgba()
-    return CGColor(red: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a * opacity)
+    return CGColor(srgbRed: r, green: g, blue: b, alpha: _knockoutShapeOpaque ? 1 : a * opacity)
 }
 
 /// A paint's colour, as see-through as its colour and its own opacity make it.
@@ -372,6 +376,23 @@ private func setElementAlpha(_ ctx: CGContext, _ a: CGFloat) {
 /// `ctx.setBlendMode` for an element's own blend; Normal in shape mode.
 private func setElementBlend(_ ctx: CGContext, _ m: BlendMode) {
     ctx.setBlendMode(_knockoutShapeOpaque ? .normal : cgBlendMode(m))
+}
+
+/// Draw an element apart and blend the picture once, with the mode, the opacity
+/// and the parents' alpha spent there (OPACITY.md, Blending). Rust's
+/// `draw_blended_whole`.
+private func drawBlendedWhole(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility,
+                              elementScale: Double, ancestorAlpha: Double) {
+    ctx.saveGState()
+    ctx.setAlpha(CGFloat(ancestorAlpha * elementOpacity(elem)))
+    setElementBlend(ctx, elem.blendMode)
+    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    ctx.setAlpha(1)
+    ctx.setBlendMode(.normal)
+    drawElementBody(ctx, elem.withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis,
+                    elementScale: elementScale, ancestorAlpha: 1)
+    ctx.endTransparencyLayer()
+    ctx.restoreGState()
 }
 
 /// Map a BlendMode to its CoreGraphics counterpart. CoreGraphics natively
@@ -467,9 +488,12 @@ func transformScaleFactor(_ t: Transform?) -> Double {
 func counterScaledElement(_ elem: Element, elementScale: Double) -> (element: Element, scale: Double) {
     let scale = elementScale * transformScaleFactor(elem.transform)
     guard scale > 1e-6 && abs(scale - 1.0) > 1e-9 else { return (elem, scale) }
-    // A live copy's own stroke is left as it is: what the copy draws wears it,
-    // and comes through here itself.
-    if case .live(.reference) = elem { return (elem, scale) }
+    // A live copy's own stroke, and that of a shape under a scale of its own, is
+    // left as it is: what they draw wears it, and comes through here itself.
+    switch elem {
+    case .live(.reference), .live(.transformed): return (elem, scale)
+    default: break
+    }
     var out = elem
     if let stroke = elem.stroke {
         out = withStroke(out, stroke: stroke.withWidth(stroke.width / scale))
@@ -506,12 +530,12 @@ private func setFill(_ ctx: CGContext, _ fill: Fill?) {
 private func cgColorFromHex(_ hex: String, alpha: Double = 1.0) -> CGColor {
     var s = hex
     if s.hasPrefix("#") { s.removeFirst() }
-    guard s.count == 6 else { return CGColor(red: 0, green: 0, blue: 0, alpha: CGFloat(alpha)) }
+    guard s.count == 6 else { return CGColor(srgbRed: 0, green: 0, blue: 0, alpha: CGFloat(alpha)) }
     let r = Int(s.prefix(2), radix: 16) ?? 0
     let g = Int(s.dropFirst(2).prefix(2), radix: 16) ?? 0
     let b = Int(s.dropFirst(4).prefix(2), radix: 16) ?? 0
     return CGColor(
-        red: CGFloat(r) / 255, green: CGFloat(g) / 255,
+        srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255,
         blue: CGFloat(b) / 255, alpha: CGFloat(alpha)
     )
 }
@@ -887,7 +911,7 @@ private func fillAndStroke(_ ctx: CGContext, _ fill: Fill?, _ stroke: Stroke?,
 /// visibility is `.outline`.
 private func applyOutlineStyle(_ ctx: CGContext) {
     ctx.setFillColor(CGColor(gray: 0, alpha: 0))
-    ctx.setStrokeColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
     ctx.setLineWidth(1.0)
     ctx.setLineCap(.butt)
     ctx.setLineJoin(.miter)
@@ -1283,14 +1307,13 @@ private func elementOpacity(_ e: Element) -> Double {
 private func compositeMaskArtwork(
     _ ctx: CGContext,
     _ mask: Mask,
-    op: CGBlendMode,
-    ancestorVis: Visibility
+    op: CGBlendMode
 ) {
     ctx.setBlendMode(op)
     ctx.beginTransparencyLayer(auxiliaryInfo: nil)
     ctx.setBlendMode(.normal)
     ctx.setAlpha(1.0)
-    drawElement(ctx, mask.subtreeElement, ancestorVis: ancestorVis)
+    drawElement(ctx, mask.subtreeElement)
     ctx.endTransparencyLayer()
 }
 
@@ -1310,32 +1333,22 @@ private func drawElementWithMask(
     ancestorAlpha: Double = 1.0
 ) {
     ctx.saveGState()
-    // ⚖️ THE ANCESTORS' PRODUCT COMPOSITES THE LAYER BACK; THE ELEMENT'S OWN
-    // OPACITY IS SPENT ONCE, INSIDE — the Swift spelling of jas_dioxus's
-    // `mask_blit_alpha(parent_alpha, own) = parent_alpha`, and A6 §6.2's
-    // choice of which factor is ISOLATED.
-    //
-    // ⛔ THIS LINE READ `setAlpha(elementOpacity(elem))`, WHICH SPENT `own`
-    // TWICE — once here at composite-back and again inside the layer, where
-    // `drawElementBody` applies it to the body. That is jas_dioxus's D-α
-    // defect (repaired there 2026-08-24), alive in JasSwift until 2026-08-31,
-    // and it DISCARDED the ancestor product on the same line.
-    // ⚠️ transcripts/OPACITY.md asserted the opposite — "the Swift port's
-    // masked composite already spends the element's own opacity once … read
-    // in CanvasSubwindow.swift, not executed". MEASURED: a 0.5 element under
-    // a full white mask rendered at 0.25, with the same element unmasked at
-    // 0.5 as the control. Pinned by NestedOpacityTests.
-    ctx.setAlpha(CGFloat(ancestorAlpha))
-    setElementBlend(ctx, elem.blendMode)
+    // The element's own opacity is spent once, on the finished picture, and the
+    // parents' goes into each thing it paints (OPACITY.md, the masked element is
+    // an isolated layer; A6 §6.2), as in Rust's two painters. Each is spent in
+    // one place only: own² and a lost parent were both bugs here once
+    // (NestedOpacityTests).
+    ctx.setAlpha(CGFloat(elementOpacity(elem)))
+    setElementBlend(ctx, blendModeAt(elem, min(ancestorVis, elem.visibility)))
     ctx.beginTransparencyLayer(auxiliaryInfo: nil)
     // Inside the layer start from an identity compositing state so
     // the element body / mask subtree don't double-apply the
-    // outer alpha / blend. The body pass therefore runs at
-    // `ancestorAlpha: 1.0` — its own opacity, once.
+    // outer alpha / blend.
     ctx.setAlpha(1.0)
     ctx.setBlendMode(.normal)
-    drawElementBody(ctx, elem, ancestorVis: ancestorVis, elementScale: elementScale,
-                    ancestorAlpha: 1.0)
+    drawElementBody(ctx, elem.withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis,
+                    elementScale: elementScale, ancestorAlpha: ancestorAlpha)
+    ctx.setAlpha(1.0)
     // Apply the mask's effective transform (per
     // ``effectiveMaskTransform``), then composite the mask subtree
     // against the element body. Track C phase 3.
@@ -1361,10 +1374,10 @@ private func drawElementWithMask(
     switch plan {
     case .clipIn:
         // `α_S ← α_S · M` over the whole layer. OPACITY.md §Rendering.
-        compositeMaskArtwork(ctx, mask, op: .destinationIn, ancestorVis: ancestorVis)
+        compositeMaskArtwork(ctx, mask, op: .destinationIn)
     case .clipOut:
         // `α_S ← α_S · (1 − M)` over the whole layer. OPACITY.md §Rendering.
-        compositeMaskArtwork(ctx, mask, op: .destinationOut, ancestorVis: ancestorVis)
+        compositeMaskArtwork(ctx, mask, op: .destinationOut)
     case .revealOutsideBbox:
         // `clip: false, invert: false`: keep the element body at
         // full alpha outside the mask subtree's bounding box; the bbox
@@ -1372,7 +1385,7 @@ private func drawElementWithMask(
         // transform), so only the ``.destinationIn`` composite runs
         // here. OPACITY.md §Rendering.
         if let (_, _, bw, bh) = revealBBox, bw > 0, bh > 0 {
-            compositeMaskArtwork(ctx, mask, op: .destinationIn, ancestorVis: ancestorVis)
+            compositeMaskArtwork(ctx, mask, op: .destinationIn)
         }
         // Empty-bbox mask: no clip; element body passes through
         // unmodified (mask has nothing to composite against).
@@ -1401,6 +1414,12 @@ func drawElement(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility = .p
     if !_knockoutShapeOpaque, let mask = elem.mask, let plan = maskPlan(mask) {
         drawElementWithMask(ctx, elem, mask, plan: plan, ancestorVis: ancestorVis,
                             elementScale: elementScale, ancestorAlpha: ancestorAlpha)
+        return
+    }
+    // A7: nor does a mode, so shape mode draws no layer for one.
+    let vis = min(ancestorVis, elem.visibility)
+    if !_knockoutShapeOpaque, vis != .invisible, blendModeAt(elem, vis) != .normal, mayPaintAPlaceTwice(elem) {
+        drawBlendedWhole(ctx, elem, ancestorVis: ancestorVis, elementScale: elementScale, ancestorAlpha: ancestorAlpha)
         return
     }
     drawElementBody(ctx, elem, ancestorVis: ancestorVis, elementScale: elementScale,
@@ -1452,7 +1471,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
     // reason. Pinned by NestedOpacityTests.
     let baseAlpha = ancestorAlpha * elementOpacity(elem)
     setElementAlpha(ctx, CGFloat(baseAlpha))
-    setElementBlend(ctx, elem.blendMode)
+    setElementBlend(ctx, blendModeAt(elem, effective))
     switch elem {
     case .line(let v):
         applyTransform(ctx, v.transform)
@@ -2342,7 +2361,7 @@ func drawTransformed(_ ctx: CGContext, _ t: TransformedElem, ancestorVis: Visibi
 
 // MARK: - Selection overlay drawing
 
-private let selectionColor = CGColor(red: 0, green: 0.47, blue: 1.0, alpha: 1.0)
+private let selectionColor = CGColor(srgbRed: 0, green: 0.47, blue: 1.0, alpha: 1.0)
 private let handleSize: CGFloat = handleDrawSize
 
 /// Whether to draw the blue bounding-box outline + corner-square

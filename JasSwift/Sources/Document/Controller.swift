@@ -613,8 +613,8 @@ public class Controller {
     /// a pure lookup over ALL id-bearing elements (`doc.symbols` AND `layers`;
     /// deterministic, no entropy). The copy is born id-less (``clearingIds``,
     /// per the duplication rule) and wears what the instance did: its
-    /// transforms, its opacity and its paint (`ReferenceElem.drawn`). The master
-    /// and every other instance are untouched, and nothing is minted. A no-op
+    /// transforms, its paint, its opacity, mode and mask, its name
+    /// (`ReferenceElem.detached`). The master and every other instance are untouched, and nothing is minted. A no-op
     /// when the path is invalid, not a reference, or the target is
     /// unresolvable. Mirrors Rust `Controller::detach`.
     public func detach(_ path: ElementPath) {
@@ -622,14 +622,9 @@ public class Controller {
         guard let elem = doc.tryGetElement(path) else { return }
         // Must be a reference instance.
         guard case .live(.reference(let instance)) = elem else { return }
-        // An independent copy of what the instance draws, born id-less, where
-        // the instance draws it and as faint as it draws it.
-        guard let original = instance.drawn(DocResolver(doc)) else { return }
-        var copy = original.clearingIds()
-        if instance.opacity != 1 { copy = withOpacity(copy, opacity: copy.opacity * instance.opacity) }
-        if let placed = instance.transform { copy = copy.withTransformPremultiplied(placed) }
-
-        model.editDocument(doc.replaceElement(path, with: copy))
+        // An independent copy of what the instance draws, born id-less.
+        guard let copy = instance.detached(DocResolver(doc)) else { return }
+        model.editDocument(doc.replaceElement(path, with: copy.clearingIds()))
     }
 
     /// Set the instance `transform` of the `ReferenceElem` at `path` (Symbols

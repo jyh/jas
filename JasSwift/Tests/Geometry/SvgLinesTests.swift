@@ -162,3 +162,13 @@ private func area(_ words: String) -> Document {
     #expect(lines(#" text-transform="uppercase""#) == lines(""))
     #expect(lines(#" font-variant="small-caps""#) == lines(""))
 }
+
+/// Another program moved what both lines say to the group round them and laid
+/// the file out again: the spaces between the tags are no words.
+@Test func aTextThatSaysOnlyItsPlaceIsNoLine() throws {
+    let d = doc("<g font-family=\"Arial\" font-size=\"20\" fill=\"#000\" stroke=\"none\">\n  <text x=\"10\" y=\"50\" jas:lines=\"placed\">\n    <tspan x=\"10\" y=\"50\">one</tspan>\n    <tspan display=\"none\">&#10;</tspan>\n    <tspan x=\"10\" y=\"74\">two</tspan>\n  </text>\n</g>")
+    var first = try #require(d.layers.first?.children.first)
+    if case .group(let g) = first { first = try #require(g.children.first) }
+    guard case .text(let t) = first else { Issue.record("expected a text"); return }
+    #expect(t.content == "one\ntwo")
+}

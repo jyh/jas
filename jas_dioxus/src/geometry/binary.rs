@@ -1451,8 +1451,10 @@ fn unpack_document(v: &Value) -> Result<Document, String> {
         document_setup: crate::document::document_setup::DocumentSetup::default(),
         print_preferences: crate::document::print_preferences::PrintPreferences::default(),
     };
-    if let Some(pages) = arr.get(4) {
-        crate::geometry::test_json::read_pages_json(pages.as_str().ok_or("the pages are no text")?, &mut doc)?;
+    // Pages that do not read are as if there were none: they are not worth the
+    // drawing. (`read_pages_json` touches `doc` only once the text has parsed.)
+    if let Some(pages) = arr.get(4).and_then(Value::as_str) {
+        crate::geometry::test_json::read_pages_json(pages, &mut doc).ok();
     }
     Ok(doc)
 }
@@ -2328,6 +2330,25 @@ mod tests {
                     other => panic!("expected Path, got {other:?}"),
                 }
             }
+        }
+    }
+
+    /// A stored session whose pages do not read keeps its drawing: the pages
+    /// alone are lost. (A page of infinite width was written as `inf`, which no
+    /// JSON reader takes, and the next start dropped the whole drawing.)
+    #[test]
+    fn pages_that_do_not_read_cost_only_themselves() {
+        let mut doc = doc_with(Element::Path(ext_path()));
+        doc.artboards = vec![crate::document::artboard::Artboard { width: f64::INFINITY, ..crate::document::artboard::Artboard::default_with_id("a".into()) }];
+        let back = binary_to_document(&document_to_binary(&doc, false)).expect("the drawing loads");
+        assert_eq!(first_child(&back), first_child(&doc));
+        assert!(back.artboards.is_empty());
+        for junk in [Value::Nil, Value::from(7), Value::String("{".into()), Value::Array(vec![])] {
+            let blob = document_to_binary(&doc, false);
+            let Value::Array(mut top) = rmpv::decode::read_value(&mut &blob[HEADER_SIZE..]).expect("msgpack") else { panic!() };
+            top[4] = junk.clone();
+            let back = binary_to_document(&frame(&Value::Array(top))).unwrap_or_else(|e| panic!("{junk}: {e}"));
+            assert_eq!(first_child(&back), first_child(&doc), "{junk}");
         }
     }
 

@@ -2288,16 +2288,27 @@ pub(crate) mod tests {
     fn live_copy_twins() -> Vec<(String, bool, crate::document::document::Document, crate::document::document::Document)> {
         let corpus: serde_json::Value = serde_json::from_str(&read_fixture("paint/live_copies.json")).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 19, "the live-copy corpus lost cases: {}", cases.len());
+        assert!(cases.len() >= 27, "the live-copy corpus lost cases: {}", cases.len());
         cases.iter().map(|c| {
             let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{}</defs><g>{body}</g></svg>",
                 c["defs"].as_str().unwrap()));
-            let (mut copy, twin) = (open(c["copy"].as_str().unwrap()), open(c["same_as"].as_str().unwrap()));
+            let (mut copy, mut twin) = (open(c["copy"].as_str().unwrap()), open(c["same_as"].as_str().unwrap()));
             if let Some(hex) = c["fill"].as_str() {
                 let fill = crate::geometry::element::Fill::new(crate::geometry::element::Color::from_hex(hex).unwrap());
                 let painted = crate::geometry::element::with_fill(copy.get_element(&vec![0, 0]).unwrap(), Some(fill));
                 copy = copy.replace_element(&vec![0, 0], painted);
+            }
+            if let Some(artwork) = c["mask"].as_str() {
+                let subtree = open(artwork).get_element(&vec![0, 0]).unwrap().clone();
+                for doc in [&mut copy, &mut twin] {
+                    let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
+                    elem.common_mut().mask = Some(Box::new(crate::geometry::element::Mask {
+                        subtree: Box::new(subtree.clone()),
+                        clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+                    }));
+                    *doc = doc.replace_element(&vec![0, 0], elem);
+                }
             }
             assert!(matches!(&*copy.layers[0].children().unwrap()[0], crate::geometry::element::Element::Live(crate::geometry::live::LiveVariant::Reference(_))),
                 "{}: the reader kept no live copy, so this case tests nothing", c["name"]);

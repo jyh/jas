@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:jas="urn:jas:1" viewBox="0 0 160 80" width="160" height="80">
+  <defs>
+    <rect x="0" y="0" width="16" height="16" fill="rgb(200,40,40)" stroke="none" id="plain"/>
+    <g id="pair" opacity="0.5">
+      <rect x="0" y="0" width="16" height="16" fill="rgb(40,160,40)" stroke="none"/>
+      <rect x="8" y="8" width="16" height="16" fill="rgb(40,40,200)" stroke="none"/>
+    </g>
+    <rect x="0" y="0" width="16" height="16" fill="rgb(200,200,40)" stroke="none" style="mix-blend-mode: screen;" id="lit"/>
+  </defs>
+  <g inkscape:groupmode="layer" inkscape:label="Layer">
+    <rect x="0" y="0" width="160" height="80" fill="rgb(240,200,80)" stroke="none"/>
+    <use href="#pair" opacity="0.5" transform="matrix(1.0,0.0,0.0,1.0,8,8)" inkscape:label="faint"/>
+    <use href="#plain" style="mix-blend-mode: multiply;" transform="matrix(1.0,0.0,0.0,1.0,48,8)"/>
+    <use href="#lit" style="mix-blend-mode: multiply;" opacity="0.75" transform="matrix(2.0,0.0,0.0,2.0,80,8)" inkscape:label="twice"/>
+    <use href="#lit" transform="matrix(1.0,0.0,0.0,1.0,128,8)" jas:locked="true"/>
+  </g>
+</svg>
