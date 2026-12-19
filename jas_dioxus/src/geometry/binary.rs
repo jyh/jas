@@ -904,12 +904,16 @@ fn pack_document(doc: &Document) -> Value {
             .cmp(b.common().id.as_deref().unwrap_or(""))
     });
     let symbols: Vec<Value> = sorted.iter().map(|m| pack_element(m)).collect();
-    Value::Array(vec![
+    let mut out = vec![
         Value::Array(layers),
         vuint(doc.selected_layer),
         pack_selection(&doc.selection),
         Value::Array(symbols),
-    ])
+    ];
+    // The pages, one text, in the place after: a document that says nothing of
+    // them is the bytes it always was.
+    out.extend(crate::geometry::test_json::pages_json(doc).map(Value::from));
+    Value::Array(out)
 }
 
 // -- Unpack (Value -> Document) ----------------------------------------------
@@ -1433,14 +1437,11 @@ fn unpack_document(v: &Value) -> Result<Document, String> {
         Some(Value::Array(xs)) => xs.iter().map(unpack_element).collect::<Result<Vec<_>, String>>()?,
         _ => Vec::new(),
     };
-    // Binary format predates the artboards feature — parsed docs
-    // start with empty artboards. Callers that hand the result to the
-    // app (session.rs::load_session) run
-    // ensure_artboards_invariant after unpack to satisfy
-    // ARTBOARDS.md §At-least-one-artboard invariant; the
-    // cross-language round-trip tests intentionally don't (they
-    // compare bytes, not semantics).
-    Ok(Document {
+    // A document with no page in it, and one written before 2026-12-18, which
+    // had no place for them, comes back with none: the app's load
+    // (session.rs::load_session) gives it one, per ARTBOARDS.md
+    // §At-least-one-artboard invariant.
+    let mut doc = Document {
         layers,
         symbols,
         selected_layer,
@@ -1449,7 +1450,11 @@ fn unpack_document(v: &Value) -> Result<Document, String> {
         artboard_options: crate::document::artboard::ArtboardOptions::default(),
         document_setup: crate::document::document_setup::DocumentSetup::default(),
         print_preferences: crate::document::print_preferences::PrintPreferences::default(),
-    })
+    };
+    if let Some(pages) = arr.get(4) {
+        crate::geometry::test_json::read_pages_json(pages.as_str().ok_or("the pages are no text")?, &mut doc)?;
+    }
+    Ok(doc)
 }
 
 // -- Public API --------------------------------------------------------------
@@ -1678,7 +1683,7 @@ mod tests {
             common: CommonProps::default(),
             color: None,
         });
-        Document { layers: vec![layer], selected_layer: 0, ..Document::default() }
+        Document { layers: vec![layer], selected_layer: 0, artboards: vec![], ..Document::default() }
     }
 
     fn first_path_rule(doc: &Document) -> FillRule {

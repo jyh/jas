@@ -181,9 +181,8 @@ pub(crate) mod tests {
             // TAG_LIVE slot 5 like every other element's. Both fixtures name
             // their live elements, so a codec that packed nil there reds.
             "live_named", "live_named_recipe",
-            // Row 564. `kept_looks` has artboards, which this codec does not
-            // hold (row 565).
-            "kept_live",
+            // Row 564, and 565: `kept_looks` has artboards and their options.
+            "kept_looks", "kept_live",
             // LOCKSVG: `common.locked` rides pack_common slot 1 and always
             // did; these two goldens make that a MEASUREMENT rather than an
             // assumption, on a document where the flag is actually true.
@@ -9797,7 +9796,8 @@ pub(crate) mod tests {
             color: None,
         });
         let doc = |kids: Vec<Element>| Document {
-            layers: vec![layer(kids)], selected_layer: 0, ..Document::default()
+            // No page: the default one's id is another at every run.
+            layers: vec![layer(kids)], selected_layer: 0, artboards: vec![], ..Document::default()
         };
         match name {
             // Every non-text, non-live tag at its default, so the arity of
@@ -9910,7 +9910,9 @@ pub(crate) mod tests {
             let name = case["name"].as_str().expect("case name");
             let expected = case["port_hex"].get("rust").and_then(|v| v.as_str())
                 .unwrap_or_else(|| case["hex"].as_str().expect("case hex"));
-            let got = wire_hex(&document_to_binary(&wire_case_document(name), false));
+            // A case may hold its document, as canonical JSON, instead of a name.
+            let packed = case.get("document").map_or_else(|| wire_case_document(name), |d| test_json_to_document(&d.to_string()));
+            let got = wire_hex(&document_to_binary(&packed, false));
             assert_eq!(got, expected,
                 "binary_wire: case '{name}' bytes changed. If the codec changed on \
                  PURPOSE, regenerate with `cargo test print_binary_wire_hex -- --ignored \
@@ -9921,6 +9923,9 @@ pub(crate) mod tests {
             let doc = binary_to_document(&crate::geometry::binary::unhex_for_tests(expected))
                 .unwrap_or_else(|e| panic!("binary_wire: case '{name}' does not decode: {e}"));
             assert!(!doc.layers.is_empty(), "binary_wire: case '{name}' decoded to no layers");
+            if case.get("document").is_some() {
+                assert_eq!(document_to_test_json(&doc), document_to_test_json(&packed), "binary_wire: case '{name}' decodes to another document");
+            }
         }
     }
 

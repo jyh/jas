@@ -112,7 +112,7 @@ public extension WorkspaceState {
     static func sessionDocument(fromBlob blob: Data) -> Document? {
         do {
             var doc = try binaryToDocument(blob)
-            // The binary format predates the artboards feature
+            // A session stored before 2026-12-18 holds no artboard
             // and decodes into a doc with `artboards: []`. The
             // canvas relies on the at-least-one-artboard
             // invariant; without this, the restored doc shows

@@ -987,20 +987,9 @@ def document_to_test_json(doc: Document) -> str:
     byte contract with legacy fixtures (which predate artboards) still
     holds.
     """
-    from document.artboard import ArtboardOptions
-    from document.document_setup import DocumentSetup
-    from document.print_preferences import PrintPreferences
     layers = [_element_json(l) for l in doc.layers]
-    o = _JsonObj()
-    if doc.artboard_options != ArtboardOptions():
-        o.raw("artboard_options", _artboard_options_json(doc.artboard_options))
-    if len(doc.artboards) > 0:
-        o.raw("artboards", _artboards_json(doc.artboards))
-    if doc.document_setup != DocumentSetup():
-        o.raw("document_setup", _document_setup_json(doc.document_setup))
+    o = _pages(doc)
     o.raw("layers", _json_array(layers))
-    if doc.print_preferences != PrintPreferences():
-        o.raw("print_preferences", _print_preferences_json(doc.print_preferences))
     o.int_("selected_layer", doc.selected_layer)
     o.raw("selection", _selection_json(doc.selection))
     # Symbols (master store, SYMBOLS.md §5): emit only when non-empty so
@@ -1010,6 +999,46 @@ def document_to_test_json(doc: Document) -> str:
     if doc.symbols:
         o.raw("symbols", _symbols_json(doc.symbols))
     return o.build()
+
+
+def _pages(doc):
+    """What a document says of its pages, each part only where it is not the
+    default."""
+    from document.artboard import ArtboardOptions
+    from document.document_setup import DocumentSetup
+    from document.print_preferences import PrintPreferences
+    o = _JsonObj()
+    if doc.artboard_options != ArtboardOptions():
+        o.raw("artboard_options", _artboard_options_json(doc.artboard_options))
+    if len(doc.artboards) > 0:
+        o.raw("artboards", _artboards_json(doc.artboards))
+    if doc.document_setup != DocumentSetup():
+        o.raw("document_setup", _document_setup_json(doc.document_setup))
+    if doc.print_preferences != PrintPreferences():
+        o.raw("print_preferences", _print_preferences_json(doc.print_preferences))
+    return o
+
+
+def pages_json(doc) -> str | None:
+    """The artboards, their options, the Document Setup and the print preferences
+    as one canonical JSON text, the binary format's; ``None`` at their defaults.
+    Mirrors Rust ``pages_json``."""
+    text = _pages(doc).build()
+    return None if text == "{}" else text
+
+
+def read_pages_json(text: str) -> dict:
+    """The fields of a ``Document`` that :func:`pages_json` wrote."""
+    return _read_pages(json.loads(text))
+
+
+def _read_pages(d: dict) -> dict:
+    return {
+        "artboards": _parse_artboards(d.get("artboards", [])),
+        "artboard_options": _parse_artboard_options(d.get("artboard_options", None)),
+        "document_setup": _parse_document_setup(d.get("document_setup", None)),
+        "print_preferences": _parse_print_preferences(d.get("print_preferences", None)),
+    }
 
 
 def _symbols_json(symbols) -> str:
@@ -1752,10 +1781,6 @@ def test_json_to_document(json_str: str) -> Document:
     layers = tuple(_parse_element(l) for l in d["layers"])
     selected_layer = d["selected_layer"]
     selection = _parse_selection(d["selection"])
-    artboards = _parse_artboards(d.get("artboards", []))
-    artboard_options = _parse_artboard_options(d.get("artboard_options", None))
-    document_setup = _parse_document_setup(d.get("document_setup", None))
-    print_preferences = _parse_print_preferences(d.get("print_preferences", None))
     # Symbols (master store): absent key -> empty (legacy fixtures predate
     # symbols and stay byte-identical). Masters parse with the same
     # _parse_element as layer content.
@@ -1763,11 +1788,7 @@ def test_json_to_document(json_str: str) -> Document:
     return dedupe_element_ids(Document(
                     layers=layers, symbols=symbols,
                     selected_layer=selected_layer,
-                    selection=selection,
-                    artboards=artboards,
-                    artboard_options=artboard_options,
-                    document_setup=document_setup,
-                    print_preferences=print_preferences))
+                    selection=selection, **_read_pages(d)))
 
 # Prevent pytest from collecting this function as a test (the file name
 # test_json.py matches pytest's test_*.py pattern).

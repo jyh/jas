@@ -383,8 +383,8 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
-            # Row 564. `kept_looks` has artboards, which this codec does not
-            # hold (row 565).
+            # Row 564. `kept_looks` holds a transformed element, which this
+            # codec cannot pack; its pages are the wire case `pages`.
             "kept_live",
         ]
         for name in names:
@@ -551,6 +551,9 @@ class CrossLanguageTest(absltest.TestCase):
                 return [f"slot {path or '/'} (fixture {want!r}, python {got!r})"]
             return []
 
+        # A case may hold its document, as canonical JSON, instead of a name.
+        held = {c["name"]: test_json_to_document(json.dumps(c["document"])) for c in fx["cases"] if "document" in c}
+        cases |= held
         self.assertEqual(sorted(cases), sorted(c["name"] for c in fx["cases"]),
                          "binary_wire: the cases built here are not the fixture's")
         for case in fx["cases"]:
@@ -569,6 +572,9 @@ class CrossLanguageTest(absltest.TestCase):
             # broken reader.
             self.assertTrue(binary_to_document(want).layers,
                             f"binary_wire: case '{name}' decoded to no layers")
+            if name in held:
+                self.assertEqual(document_to_test_json(binary_to_document(want)), document_to_test_json(held[name]),
+                                 f"binary_wire: case '{name}' decodes to another document")
 
     def test_svg_tool_origin_survives_without_arrowheads(self):
         # A `jas:`-prefixed attribute obliges the root <svg> to declare the
