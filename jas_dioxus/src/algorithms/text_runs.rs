@@ -113,20 +113,79 @@ pub fn tspan_face<'a>(
     e: &'a crate::geometry::element::TextElem,
     t: &'a crate::geometry::tspan::Tspan,
 ) -> RunFace<'a> {
-    let weight = match t.font_weight.as_deref() {
-        Some(w) => w,
-        None => if e.font_weight == "bold" { "bold" } else { "normal" },
-    };
-    let style = match t.font_style.as_deref() {
-        Some(s) => s,
-        None => if e.font_style == "italic" || e.font_style == "oblique" { "italic" } else { "normal" },
-    };
+    over(element_face(e), t)
+}
+
+/// What `t` says of its face, over `base`.
+fn over<'a>(base: RunFace<'a>, t: &'a crate::geometry::tspan::Tspan) -> RunFace<'a> {
     RunFace {
-        family: t.font_family.as_deref().unwrap_or(&e.font_family),
-        size: t.font_size.unwrap_or(e.font_size),
-        weight,
-        style,
+        family: t.font_family.as_deref().unwrap_or(base.family),
+        size: t.font_size.unwrap_or(base.size),
+        weight: t.font_weight.as_deref().unwrap_or(if base.weight == "bold" { "bold" } else { "normal" }),
+        style: t.font_style.as_deref().unwrap_or(if matches!(base.style, "italic" | "oblique") { "italic" } else { "normal" }),
     }
+}
+
+/// The lines a range at `size` wears, its element saying `element` of them: how far
+/// below the baseline, how thick.
+pub fn lines_worn(element: &str, t: &crate::geometry::tspan::Tspan, size: f64) -> Vec<(f64, f64)> {
+    [(DecorationKind::Underline, 0.12), (DecorationKind::LineThrough, -0.3)].into_iter()
+        .filter(|(kind, _)| wears(element, t, *kind))
+        .map(|(_, below)| (below * size, (size * 0.07).max(1.0))).collect()
+}
+
+/// One letter of a type on a path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PathLetter<'a> {
+    pub text: String,
+    pub face: RunFace<'a>,
+    /// Where the letter's middle stands on the path, and the path's direction
+    /// there in radians. Its baseline is the path.
+    pub x: f64,
+    pub y: f64,
+    pub angle: f64,
+    /// Its own width, half of it on either side of the middle.
+    pub width: f64,
+    /// Its part of each line it wears: how far below the path, how thick. As long
+    /// as the letter and the spacing after it.
+    pub lines: Vec<(f64, f64)>,
+    pub spacing: f64,
+}
+
+/// Type on a path as every renderer draws it (TYPE_TOOL.md, Type on a path): each
+/// range in its own face, in its case, spaced and underlined as the Character panel
+/// says, every letter turned to the path. The letters whose middle is past either end
+/// are not drawn. None where a face cannot be measured. What would move a letter off
+/// the path (a baseline shift, a scale, a turn of its own) is not drawn.
+pub fn along_path<'a>(
+    e: &'a crate::geometry::element::TextPathElem,
+    measurer: &dyn Fn(&RunFace) -> Option<Box<dyn Fn(&str) -> f64>>,
+) -> Option<Vec<PathLetter<'a>>> {
+    let points = crate::geometry::element::flatten_path_commands(&e.d);
+    let total: f64 = points.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
+    let em = |v: &str| crate::geometry::tspan::parse_em_as_thousandths(v).unwrap_or(0.0);
+    let spacing = (em(&e.letter_spacing) + em(&e.kerning)) * e.font_size / 1000.0;
+    let (mut out, mut at) = (vec![], e.start_offset * total);
+    for t in e.tspans.iter().filter(|t| !t.content.is_empty()) {
+        let face = over(base.clone(), t);
+        let measure = measurer(&face)?;
+        let lines = lines_worn(&e.text_decoration, t, face.size);
+        for c in in_case(&e.text_transform, &e.font_variant, t).chars() {
+            let text = c.to_string();
+            let width = measure(&text);
+            let middle = (at + width / 2.0) / total;
+            // None is past a path of no length, as no number is.
+            if !(middle <= 1.0) { return Some(out); }
+            if middle >= 0.0 {
+                let point = |t: f64| crate::geometry::measure::path_point_at_offset(&e.d, t);
+                let ((x, y), (x2, y2)) = (point(middle), point(((at + width) / total).min(1.0)));
+                out.push(PathLetter { text, face: face.clone(), x, y, angle: (y2 - y).atan2(x2 - x), width, lines: lines.clone(), spacing });
+            }
+            at += width + spacing;
+        }
+    }
+    Some(out)
 }
 
 /// An element baseline shift as `(size_scale, y_shift)`, the flat path's
@@ -215,10 +274,14 @@ pub struct Decoration {
 /// Whether tspan `t` draws `kind`: its own tokens when it overrides (an
 /// empty override is "none"), else the element's.
 fn decorated(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tspan, kind: DecorationKind) -> bool {
+    wears(&e.text_decoration, t, kind)
+}
+
+fn wears(element: &str, t: &crate::geometry::tspan::Tspan, kind: DecorationKind) -> bool {
     let token = match kind { DecorationKind::Underline => "underline", DecorationKind::LineThrough => "line-through" };
     match &t.text_decoration {
         Some(own) => own.iter().any(|w| w == token),
-        None => e.text_decoration.split_whitespace().any(|w| w == token),
+        None => element.split_whitespace().any(|w| w == token),
     }
 }
 
@@ -300,8 +363,12 @@ fn decorations(
 /// caps upper-case, lowercase lower-cases. The text as written when the
 /// transform would change its character count.
 fn cased(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tspan) -> String {
-    let tt = t.text_transform.as_deref().unwrap_or(&e.text_transform);
-    let fv = t.font_variant.as_deref().unwrap_or(&e.font_variant);
+    in_case(&e.text_transform, &e.font_variant, t)
+}
+
+fn in_case(transform: &str, variant: &str, t: &crate::geometry::tspan::Tspan) -> String {
+    let tt = t.text_transform.as_deref().unwrap_or(transform);
+    let fv = t.font_variant.as_deref().unwrap_or(variant);
     let out = if tt == "uppercase" || fv == "small-caps" {
         t.content.to_uppercase()
     } else if tt == "lowercase" {
@@ -515,10 +582,8 @@ fn push_word(out: &mut Vec<TextRun>, text: String, start: usize, tspan: usize, g
 /// text by metrics belonging to no font).
 ///
 /// Each line's baseline is [`leading`] and [`settle`]'s. What the plan does NOT
-/// draw (spacing that does not read, a scale or rotation, a baseline shift that
-/// does not read, a tspan's dx or transform, a shifted or rotated tspan's
-/// decoration) is the router's to keep away from it
-/// (`element_render::runs_plan_excludes`). A tspan's own size is drawn (its
+/// draw (a value that does not read; a tspan's dx or transform) is the router's
+/// (`element_render::takes_the_runs`, `runs_plan_excludes`). A tspan's own size is drawn (its
 /// characters measured and its run drawn at that size, on the element's
 /// uniform leading), and so are a case transform (each tspan's text as
 /// `cased` transforms it) and an element baseline shift ([`baseline_shift`]:

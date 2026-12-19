@@ -1064,7 +1064,7 @@ fn draw_element_body(
             // baseline. Single no-override tspan falls through to the flat
             // fast path below.
             let is_flat = e.render_is_flat();
-            if !is_flat && crate::painter::element_render::needs_layout(e)
+            if crate::painter::element_render::takes_the_runs(e)
                 && !crate::painter::element_render::runs_plan_excludes(e)
             {
                 draw_laid_out_runs(ctx, e);
@@ -1323,54 +1323,19 @@ fn draw_element_body(
         Element::TextPath(e) => {
             // The letters alone: the curve is no part of the artwork
             // (TYPE_TOOL.md), the Type on a Path tool shows it.
-            let content_str = e.content();
-            if !content_str.is_empty() && !e.d.is_empty() {
-                let fill_op = apply_fill(ctx, e.fill.as_ref());
-                ctx.set_global_alpha(base_alpha * fill_op);
-                let font = format!(
-                    "{} {} {}px {}",
-                    e.font_style, e.font_weight, e.font_size, e.font_family
-                );
-                ctx.set_font(&font);
-
-                // Flatten the path and measure total length
-                let pts = flatten_path_commands(&e.d);
-                let mut lengths = vec![0.0_f64];
-                for i in 1..pts.len() {
-                    let dx = pts[i].0 - pts[i - 1].0;
-                    let dy = pts[i].1 - pts[i - 1].1;
-                    lengths.push(lengths[i - 1] + (dx * dx + dy * dy).sqrt());
-                }
-                let total = *lengths.last().unwrap_or(&0.0);
-                if total > 0.0 {
-                    // Glyph advances come from the crate's font-metrics
-                    // provider (the same one `Element::bounds` and the text
-                    // pipeline use), not from a query on the painting context:
-                    // a display list cannot answer "how wide is this glyph",
-                    // so the caller-owned service does (ruling 2026-08-31).
-                    let measure = crate::tools::text_measure::make_measurer(&font, e.font_size);
-                    let mut offset = e.start_offset * total;
-                    for ch in content_str.chars() {
-                        let ch_str = ch.to_string();
-                        let ch_width = measure(&ch_str);
-                        let t = (offset + ch_width / 2.0) / total;
-                        if t > 1.0 { break; }
-                        if t >= 0.0 {
-                            // Get point and tangent at offset
-                            let (px, py) = path_point_at_offset(&e.d, t);
-                            let t2 = ((offset + ch_width) / total).min(1.0);
-                            let (px2, py2) = path_point_at_offset(&e.d, t2);
-                            let angle = (py2 - py).atan2(px2 - px);
-
-                            // The glyph's frame on the path; popped at the
-                            // end of this branch (see CtxSaveGuard).
-                            let _ctx_guard = CtxSaveGuard::new(ctx);
-                            ctx.translate(px, py).ok();
-                            ctx.rotate(angle).ok();
-                            ctx.fill_text(&ch_str, -ch_width / 2.0, 0.0).ok();
-                        }
-                        offset += ch_width;
-                    }
+            let css = |f: &crate::algorithms::text_runs::RunFace| crate::tools::text_measure::font_string(f.style, f.weight, f.size, f.family);
+            let canvas = |f: &crate::algorithms::text_runs::RunFace| Some(crate::tools::text_measure::make_measurer(&css(f), f.size));
+            let fill_op = apply_fill(ctx, e.fill.as_ref());
+            ctx.set_global_alpha(base_alpha * fill_op);
+            for l in crate::algorithms::text_runs::along_path(e, &canvas).unwrap_or_default() {
+                let _ctx_guard = CtxSaveGuard::new(ctx);
+                ctx.translate(l.x, l.y).ok();
+                ctx.rotate(l.angle).ok();
+                ctx.set_font(&css(&l.face));
+                let x = -l.width / 2.0;
+                ctx.fill_text(&l.text, x, 0.0).ok();
+                for (below, thick) in l.lines {
+                    draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, e.fill.as_ref());
                 }
             }
         }
@@ -1524,31 +1489,13 @@ fn draw_segmented_text(
     ctx: &CanvasRenderingContext2d,
     e: &crate::geometry::element::TextElem,
 ) {
-    // Parent fallbacks for each tspan field.
-    let parent_bold = e.font_weight == "bold";
-    let parent_italic = e.font_style == "italic" || e.font_style == "oblique";
-    // Parent decoration tokens — used when the tspan doesn't override.
-    let parent_decor: Vec<&str> = e.text_decoration
-        .split_whitespace()
-        .filter(|t| !t.is_empty() && *t != "none")
-        .collect();
-
     // The baseline sits at the first visual line: element y + 0.8 *
     // font_size. Segmented rendering is one-line only for now.
     let baseline = e.y + e.font_size * 0.8;
     // Each tspan's canvas font and size, with the parent's fallbacks.
     let tspan_font = |t: &crate::geometry::tspan::Tspan| {
-        let eff_family = t.font_family.as_deref().unwrap_or(&e.font_family);
-        let eff_size = t.font_size.unwrap_or(e.font_size);
-        let eff_weight = match t.font_weight.as_deref() {
-            Some(w) => w,
-            None => if parent_bold { "bold" } else { "normal" },
-        };
-        let eff_style = match t.font_style.as_deref() {
-            Some(s) => s,
-            None => if parent_italic { "italic" } else { "normal" },
-        };
-        (format!("{} {} {}px {}", eff_style, eff_weight, eff_size, eff_family), eff_size)
+        let f = crate::algorithms::text_runs::tspan_face(e, t);
+        (crate::tools::text_measure::font_string(f.style, f.weight, f.size, f.family), f.size)
     };
     // The point-text anchor moves the whole line by its width, measured with
     // the SAME per-tspan fonts and `dx` nudges the pen advances by below.
@@ -1607,34 +1554,11 @@ fn draw_segmented_text(
             None
         };
 
-        // Effective decoration: Some([..]) overrides parent (empty
-        // list = explicit no-decoration); None inherits parent tokens.
-        let (has_underline, has_strike) = match t.text_decoration.as_deref() {
-            Some(members) => (
-                members.iter().any(|m| m == "underline"),
-                members.iter().any(|m| m == "line-through"),
-            ),
-            None => (
-                parent_decor.iter().any(|m| *m == "underline"),
-                parent_decor.iter().any(|m| *m == "line-through"),
-            ),
-        };
-        let measure = crate::tools::text_measure::make_measurer(&font, eff_size);
-        let w = measure(&t.content);
-        if has_underline || has_strike {
-            if has_rotate || has_transform {
-                // Decorations draw in the tspan's local frame so
-                // they rotate / transform with the glyphs.
-                draw_text_decorations(
-                    ctx, 0.0, 0.0, w, eff_size,
-                    has_underline, has_strike, e.fill.as_ref(),
-                );
-            } else {
-                draw_text_decorations(
-                    ctx, cx, tspan_baseline, w, eff_size,
-                    has_underline, has_strike, e.fill.as_ref(),
-                );
-            }
+        let w = crate::tools::text_measure::make_measurer(&font, eff_size)(&t.content);
+        // In the tspan's own frame, so that a line turns with its letters.
+        let (x, y) = if has_rotate || has_transform { (0.0, 0.0) } else { (cx, tspan_baseline) };
+        for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
+            draw_text_line(ctx, x, x + w, y + below, thick, e.fill.as_ref());
         }
         // Pop the tspan frame here rather than at the loop-body end, so the
         // guarded span is exactly the former save/restore span.
@@ -1653,27 +1577,20 @@ fn draw_text_decorations(
     strike: bool,
     fill: Option<&Fill>,
 ) {
-    let color = match fill {
-        Some(f) => css_color(&f.color),
-        None => "currentColor".to_string(),
-    };
-    let thickness = (font_size * 0.07).max(1.0);
-    ctx.set_stroke_style_str(&color);
-    ctx.set_line_width(thickness);
-    if underline {
-        let y = baseline_y + font_size * 0.12;
-        ctx.begin_path();
-        ctx.move_to(x, y);
-        ctx.line_to(x + width, y);
-        ctx.stroke();
+    let thick = (font_size * 0.07).max(1.0);
+    for (worn, below) in [(underline, 0.12), (strike, -0.3)] {
+        if worn { draw_text_line(ctx, x, x + width, baseline_y + font_size * below, thick, fill); }
     }
-    if strike {
-        let y = baseline_y - font_size * 0.3;
-        ctx.begin_path();
-        ctx.move_to(x, y);
-        ctx.line_to(x + width, y);
-        ctx.stroke();
-    }
+}
+
+/// A line under or through letters, in their colour.
+fn draw_text_line(ctx: &CanvasRenderingContext2d, x0: f64, x1: f64, y: f64, thick: f64, fill: Option<&Fill>) {
+    ctx.set_stroke_style_str(&fill.map_or_else(|| "currentColor".to_string(), |f| css_color(&f.color)));
+    ctx.set_line_width(thick);
+    ctx.begin_path();
+    ctx.move_to(x0, y);
+    ctx.line_to(x1, y);
+    ctx.stroke();
 }
 
 /// the element's path in the selection color.
@@ -4344,10 +4261,20 @@ mod laid_out_runs_pixel_tests {
     /// says, on every kind of shape. Swift's reader is `Tests/Canvas/StrokeLookTests.swift`.
     #[wasm_bindgen_test]
     fn a_stroke_looks_as_the_panel_says() {
-        let corpus: serde_json::Value = serde_json::from_str(
-            include_str!(concat!("../../../test_fixtures/", "paint/strokes.json"))).unwrap();
+        looks_like_its_twin("strokes", include_str!(concat!("../../../test_fixtures/", "paint/strokes.json")), 42);
+    }
+
+    /// `paint/text.json`, read from pixels: a text looks as the Character panel says,
+    /// on a line, in a frame and on a path.
+    #[wasm_bindgen_test]
+    fn a_text_looks_as_the_panel_says() {
+        looks_like_its_twin("text", include_str!(concat!("../../../test_fixtures/", "paint/text.json")), 29);
+    }
+
+    fn looks_like_its_twin(file: &str, corpus: &str, floor: usize) {
+        let corpus: serde_json::Value = serde_json::from_str(corpus).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 42, "the corpus shrank");
+        assert!(cases.len() >= floor, "the corpus shrank");
         let _libs = register_brush_libraries(corpus["brushes"].clone());
         let wrong: Vec<String> = cases.iter().filter_map(|c| {
             let pixels = |body: &str| {
@@ -4356,7 +4283,7 @@ mod laid_out_runs_pixel_tests {
                 let _ids = crate::document::id_index::install_paint_context(
                     crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
-                draw_element(s.ctx(), TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview);
+                for e in doc.layers[0].children().unwrap() { draw_element(s.ctx(), TargetSize::of(&s), e, Visibility::Preview); }
                 // As they are seen: the colour of a pixel that is hardly there is noise.
                 let mut px = s.read_rgba(0, 0, 300, 300).expect("in bounds");
                 for p in px.chunks_mut(4) { for i in 0..3 { p[i] = (p[i] as u16 * p[3] as u16 / 255) as u8; } }
@@ -4365,7 +4292,9 @@ mod laid_out_runs_pixel_tests {
             let (a, b) = (pixels(c["drawn"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
             let inked = b.chunks(4).filter(|p| p[3] > 0).count();
             let near = if c["curved"] == true { 140 } else { 2 };
-            let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > near)).count();
+            let off = if file == "text" { crate::painter::corpus::apart(300, 4, &a, &b) } else {
+                a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > near)).count()
+            };
             (inked < 50 || off > 0).then(|| format!("{}: {off} pixels differ of {inked} inked", c["name"]))
         }).collect();
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
@@ -4411,6 +4340,16 @@ mod laid_out_runs_pixel_tests {
         assert!(inks_in(&e, 10, 70, 34, 40), "the capitals reach up from the curve");
         assert!(!inks_in(&e, 10, 70, 62, 100), "nothing hangs below it");
         assert!(!inks_in(&e, 100, 290, 0, 100), "and no line where there are no letters");
+    }
+
+    /// Every measurer reads one hidden canvas, and a styled text has several in hand at
+    /// once: each measures in its own face, whichever was made last.
+    #[wasm_bindgen_test]
+    fn a_measurer_keeps_its_face_beside_another() {
+        let of = |size: f64| crate::tools::text_measure::make_measurer(&format!("normal normal {size}px sans-serif"), size);
+        let alone = of(10.0)("MMM");
+        let (small, large) = (of(10.0), of(40.0));
+        assert_eq!((small("MMM"), large("MMM") > 3.0 * alone, small("MMM")), (alone, true, alone));
     }
 
     /// Tracking is in the layout, on the flat path and on the plan's: a box
