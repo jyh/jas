@@ -441,7 +441,13 @@ private final class Opening {
     }
 
     private func allPainted(_ node: XMLElement, _ above: Set<String>, _ depth: Int) -> Int? {
-        func says(_ p: String) -> Bool { node.said(p).map { !takes($0) && trimmed($0).lowercased() != "currentcolor" } ?? false }
+        func says(_ p: String) -> Bool {
+            node.said(p).map {
+                !takes($0)
+                    && trimmed($0).lowercased() != "currentcolor"
+                    && (!(p == "fill" || p == "stroke") || isValidSvgPaintValue($0))
+            } ?? false
+        }
         // One that says itself whether it is seen is opened: a live copy of a
         // hidden thing is drawn.
         if let v = node.said("visibility"), !takes(v) { return nil }
@@ -671,12 +677,22 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimmed) else { continue }
-        switch v {
+        let low = v.lowercased()
+        switch low {
         case "inherit", "unset", "revert": break
         case "initial": here.named[p] = nil
-        // `url("#g")` is `url(#g)`.
-        case _ where v.hasPrefix("url("): here.named[p] = v.filter { $0 != "\"" && $0 != "'" }
-        default: here.named[p] = v
+        default:
+            if p == "color" {
+                if low != "currentcolor", isValidSvgColorValue(v) { here.named[p] = v }
+            } else if p == "fill" || p == "stroke" {
+                guard isValidSvgPaintValue(v) else { continue }
+                here.named[p] = low.hasPrefix("url(") ? v.filter { $0 != "\"" && $0 != "'" } : v
+            } else if v.hasPrefix("url(") {
+                // `url("#g")` is `url(#g)`.
+                here.named[p] = v.filter { $0 != "\"" && $0 != "'" }
+            } else {
+                here.named[p] = v
+            }
         }
     }
 }

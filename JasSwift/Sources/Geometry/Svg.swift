@@ -670,7 +670,38 @@ private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
 }
 
-private func collectStdGradients(_ node: XMLElement, into out: inout [String: StdGradientDef]) {
+private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?) -> (Color, Double)? {
+    guard let raw = node.attribute(forName: "color")?.stringValue else { return inherited }
+    let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    if low == "initial" { return nil }
+    if low == "inherit" || low == "unset" || low == "revert" || low == "currentcolor" { return inherited }
+    if low == "transparent" { return (.black, 0) }
+    if let c = parseColorOpt(t) {
+        let (r, g, b, a) = c.toRgba()
+        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+    }
+    return inherited
+}
+
+private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (Color, Double) {
+    let t = (raw ?? "black").trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    if low == "transparent" { return (.black, 0) }
+    if low == "currentcolor" { return current ?? (.black, 1) }
+    if let c = parseColorOpt(t) {
+        let (r, g, b, a) = c.toRgba()
+        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+    }
+    return (.black, 1)
+}
+
+private func collectStdGradients(
+    _ node: XMLElement,
+    inheritedColor: (Color, Double)? = nil,
+    into out: inout [String: StdGradientDef]
+) {
+    let hereColor = nodeCurrentColor(node, inheritedColor)
     let tag = node.localName ?? ""
     if tag == "linearGradient" || tag == "radialGradient",
        let id = node.attribute(forName: "id")?.stringValue {
@@ -678,9 +709,10 @@ private func collectStdGradients(_ node: XMLElement, into out: inout [String: St
         for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
             let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
             let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
-            guard let off = parsed,
-                  let color = parseColor(c.attribute(forName: "stop-color")?.stringValue ?? "black") else { continue }
-            let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1)
+            guard let off = parsed else { continue }
+            let stopCur = nodeCurrentColor(c, hereColor)
+            let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
+            let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
             stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
                                       location: min(max(off, 0), 1) * 100, midpointToNext: 50))
         }
@@ -690,7 +722,9 @@ private func collectStdGradients(_ node: XMLElement, into out: inout [String: St
                                  userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
                                  attrs: attrs, stops: stops)
     }
-    for case let c as XMLElement in node.children ?? [] { collectStdGradients(c, into: &out) }
+    for case let c as XMLElement in node.children ?? [] {
+        collectStdGradients(c, inheritedColor: hereColor, into: &out)
+    }
 }
 
 /// The gradient attributes an `href` passes down (SVG 1.1 §13.2.2–3).
@@ -1475,23 +1509,58 @@ private func rootUserUnitPt(_ root: XMLElement) -> Double {
 }
 
 private let namedColors: [String: (Int, Int, Int)] = [
-    "black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0),
-    "green": (0, 128, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0),
-    "cyan": (0, 255, 255), "magenta": (255, 0, 255), "gray": (128, 128, 128),
-    "grey": (128, 128, 128), "silver": (192, 192, 192), "maroon": (128, 0, 0),
-    "olive": (128, 128, 0), "lime": (0, 255, 0), "aqua": (0, 255, 255),
-    "teal": (0, 128, 128), "navy": (0, 0, 128), "fuchsia": (255, 0, 255),
-    "purple": (128, 0, 128), "orange": (255, 165, 0), "pink": (255, 192, 203),
-    "brown": (165, 42, 42), "coral": (255, 127, 80), "crimson": (220, 20, 60),
-    "gold": (255, 215, 0), "indigo": (75, 0, 130), "ivory": (255, 255, 240),
-    "khaki": (240, 230, 140), "lavender": (230, 230, 250), "plum": (221, 160, 221),
-    "salmon": (250, 128, 114), "sienna": (160, 82, 45), "tan": (210, 180, 140),
-    "tomato": (255, 99, 71), "turquoise": (64, 224, 208), "violet": (238, 130, 238),
-    "wheat": (245, 222, 179), "steelblue": (70, 130, 180), "skyblue": (135, 206, 235),
-    "slategray": (112, 128, 144), "slategrey": (112, 128, 144),
-    "darkgray": (169, 169, 169), "darkgrey": (169, 169, 169),
-    "lightgray": (211, 211, 211), "lightgrey": (211, 211, 211),
-    "darkblue": (0, 0, 139), "darkgreen": (0, 100, 0), "darkred": (139, 0, 0),
+    "aliceblue": (240, 248, 255), "antiquewhite": (250, 235, 215), "aqua": (0, 255, 255),
+    "aquamarine": (127, 255, 212), "azure": (240, 255, 255), "beige": (245, 245, 220),
+    "bisque": (255, 228, 196), "black": (0, 0, 0), "blanchedalmond": (255, 235, 205),
+    "blue": (0, 0, 255), "blueviolet": (138, 43, 226), "brown": (165, 42, 42),
+    "burlywood": (222, 184, 135), "cadetblue": (95, 158, 160), "chartreuse": (127, 255, 0),
+    "chocolate": (210, 105, 30), "coral": (255, 127, 80), "cornflowerblue": (100, 149, 237),
+    "cornsilk": (255, 248, 220), "crimson": (220, 20, 60), "cyan": (0, 255, 255),
+    "darkblue": (0, 0, 139), "darkcyan": (0, 139, 139), "darkgoldenrod": (184, 134, 11),
+    "darkgray": (169, 169, 169), "darkgreen": (0, 100, 0), "darkgrey": (169, 169, 169),
+    "darkkhaki": (189, 183, 107), "darkmagenta": (139, 0, 139), "darkolivegreen": (85, 107, 47),
+    "darkorange": (255, 140, 0), "darkorchid": (153, 50, 204), "darkred": (139, 0, 0),
+    "darksalmon": (233, 150, 122), "darkseagreen": (143, 188, 143), "darkslateblue": (72, 61, 139),
+    "darkslategray": (47, 79, 79), "darkslategrey": (47, 79, 79), "darkturquoise": (0, 206, 209),
+    "darkviolet": (148, 0, 211), "deeppink": (255, 20, 147), "deepskyblue": (0, 191, 255),
+    "dimgray": (105, 105, 105), "dimgrey": (105, 105, 105), "dodgerblue": (30, 144, 255),
+    "firebrick": (178, 34, 34), "floralwhite": (255, 250, 240), "forestgreen": (34, 139, 34),
+    "fuchsia": (255, 0, 255), "gainsboro": (220, 220, 220), "ghostwhite": (248, 248, 255),
+    "gold": (255, 215, 0), "goldenrod": (218, 165, 32), "gray": (128, 128, 128),
+    "green": (0, 128, 0), "greenyellow": (173, 255, 47), "grey": (128, 128, 128),
+    "honeydew": (240, 255, 240), "hotpink": (255, 105, 180), "indianred": (205, 92, 92),
+    "indigo": (75, 0, 130), "ivory": (255, 255, 240), "khaki": (240, 230, 140),
+    "lavender": (230, 230, 250), "lavenderblush": (255, 240, 245), "lawngreen": (124, 252, 0),
+    "lemonchiffon": (255, 250, 205), "lightblue": (173, 216, 230), "lightcoral": (240, 128, 128),
+    "lightcyan": (224, 255, 255), "lightgoldenrodyellow": (250, 250, 210),
+    "lightgray": (211, 211, 211), "lightgreen": (144, 238, 144), "lightgrey": (211, 211, 211),
+    "lightpink": (255, 182, 193), "lightsalmon": (255, 160, 122), "lightseagreen": (32, 178, 170),
+    "lightskyblue": (135, 206, 250), "lightslategray": (119, 136, 153),
+    "lightslategrey": (119, 136, 153), "lightsteelblue": (176, 196, 222),
+    "lightyellow": (255, 255, 224), "lime": (0, 255, 0), "limegreen": (50, 205, 50),
+    "linen": (250, 240, 230), "magenta": (255, 0, 255), "maroon": (128, 0, 0),
+    "mediumaquamarine": (102, 205, 170), "mediumblue": (0, 0, 205), "mediumorchid": (186, 85, 211),
+    "mediumpurple": (147, 112, 219), "mediumseagreen": (60, 179, 113),
+    "mediumslateblue": (123, 104, 238), "mediumspringgreen": (0, 250, 154),
+    "mediumturquoise": (72, 209, 204), "mediumvioletred": (199, 21, 133),
+    "midnightblue": (25, 25, 112), "mintcream": (245, 255, 250), "mistyrose": (255, 228, 225),
+    "moccasin": (255, 228, 181), "navajowhite": (255, 222, 173), "navy": (0, 0, 128),
+    "oldlace": (253, 245, 230), "olive": (128, 128, 0), "olivedrab": (107, 142, 35),
+    "orange": (255, 165, 0), "orangered": (255, 69, 0), "orchid": (218, 112, 214),
+    "palegoldenrod": (238, 232, 170), "palegreen": (152, 251, 152),
+    "paleturquoise": (175, 238, 238), "palevioletred": (219, 112, 147),
+    "papayawhip": (255, 239, 213), "peachpuff": (255, 218, 185), "peru": (205, 133, 63),
+    "pink": (255, 192, 203), "plum": (221, 160, 221), "powderblue": (176, 224, 230),
+    "purple": (128, 0, 128), "rebeccapurple": (102, 51, 153), "red": (255, 0, 0),
+    "rosybrown": (188, 143, 143), "royalblue": (65, 105, 225), "saddlebrown": (139, 69, 19),
+    "salmon": (250, 128, 114), "sandybrown": (244, 164, 96), "seagreen": (46, 139, 87),
+    "seashell": (255, 245, 238), "sienna": (160, 82, 45), "silver": (192, 192, 192),
+    "skyblue": (135, 206, 235), "slateblue": (106, 90, 205), "slategray": (112, 128, 144),
+    "slategrey": (112, 128, 144), "snow": (255, 250, 250), "springgreen": (0, 255, 127),
+    "steelblue": (70, 130, 180), "tan": (210, 180, 140), "teal": (0, 128, 128),
+    "thistle": (216, 191, 216), "tomato": (255, 99, 71), "turquoise": (64, 224, 208),
+    "violet": (238, 130, 238), "wheat": (245, 222, 179), "white": (255, 255, 255),
+    "whitesmoke": (245, 245, 245), "yellow": (255, 255, 0), "yellowgreen": (154, 205, 50),
 ]
 
 /// SVG/CSS named-color lookup, shared with the overlay-style color parser
@@ -1535,11 +1604,12 @@ private func colorFunction(_ s: String) -> Color? {
     }
 }
 
-private func parseColor(_ s: String) -> Color? {
+private func parseColorOpt(_ s: String) -> Color? {
     let s = s.trimmingCharacters(in: .whitespaces)
-    if s == "none" { return nil }
-    // Named SVG colors
-    if let (r, g, b) = namedColors[s.lowercased()] {
+    let low = s.lowercased()
+    if low == "none" { return nil }
+    // Named SVG/CSS Color 4 colors
+    if let (r, g, b) = namedColors[low] {
         return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
     }
     // Hex colors: #RGB, #RGBA, #RRGGBB, #RRGGBBAA
@@ -1575,9 +1645,42 @@ private func parseColor(_ s: String) -> Color? {
         }
         return nil
     }
-    if let c = colorFunction(s) { return c }
-    print("Warning: unrecognized SVG color value: \(s)")
+    return colorFunction(s)
+}
+
+private func parseColor(_ s: String) -> Color? {
+    let trimmed = s.trimmingCharacters(in: .whitespaces)
+    if trimmed.lowercased() == "none" { return nil }
+    if let c = parseColorOpt(trimmed) { return c }
+    print("Warning: unrecognized SVG color value: \(trimmed)")
     return nil
+}
+
+private func isCssWideKeyword(_ s: String) -> Bool {
+    let low = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return low == "inherit" || low == "initial" || low == "unset" || low == "revert"
+}
+
+/// Whether `s` is a valid CSS `color` value (not an unknown name).
+func isValidSvgColorValue(_ s: String) -> Bool {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    return low == "transparent" || low == "currentcolor" || parseColorOpt(t) != nil
+}
+
+/// Whether `s` is a valid SVG `fill`/`stroke` paint value.
+func isValidSvgPaintValue(_ s: String) -> Bool {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    if low == "none" || low == "transparent" || low == "currentcolor" { return true }
+    if low.hasPrefix("url(") {
+        guard let close = t.firstIndex(of: ")") else { return false }
+        let rest = t[t.index(after: close)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        if rest.isEmpty { return true }
+        let rlow = rest.lowercased()
+        return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(rest) != nil
+    }
+    return parseColorOpt(t) != nil
 }
 
 /// Parse an SVG `<tspan>` child node into one or more Tspans. Only
@@ -1869,7 +1972,8 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
 }
 
 private func parseFill(_ node: XMLElement) -> Fill? {
-    guard let val = node.attribute(forName: "fill")?.stringValue, val != "none" else { return nil }
+    guard let val = node.attribute(forName: "fill")?.stringValue,
+          val.trimmingCharacters(in: .whitespaces).lowercased() != "none" else { return nil }
     // `url(#g) <colour>`: the colour is the element's own fill; a bare
     // `url(#g)` has none (I1b-2, as Rust's `parse_fill`).
     guard let c = parseColor(paintUrlId(val) != nil ? paintFallback(val) : val) else { return nil }
@@ -2817,6 +2921,8 @@ private func cssKeyGreater(_ a: CssKey, _ b: CssKey) -> Bool {
 private func applyCss(_ node: XMLElement, _ rules: [CssRule], _ above: [CssElement]) {
     var winners: [String: (CssKey, String)] = [:]
     func offer(_ prop: String, _ key: CssKey, _ value: String) {
+        if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
+        if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
         if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
         winners[prop] = (key, value)
     }

@@ -959,78 +959,213 @@ def _safe_float(s: str | None, default: float = 0.0) -> float:
 
 
 _NAMED_COLORS: dict[str, tuple[int, int, int]] = {
-    "black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0),
-    "green": (0, 128, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0),
-    "cyan": (0, 255, 255), "magenta": (255, 0, 255), "gray": (128, 128, 128),
-    "grey": (128, 128, 128), "silver": (192, 192, 192), "maroon": (128, 0, 0),
-    "olive": (128, 128, 0), "lime": (0, 255, 0), "aqua": (0, 255, 255),
-    "teal": (0, 128, 128), "navy": (0, 0, 128), "fuchsia": (255, 0, 255),
-    "purple": (128, 0, 128), "orange": (255, 165, 0), "pink": (255, 192, 203),
-    "brown": (165, 42, 42), "coral": (255, 127, 80), "crimson": (220, 20, 60),
-    "gold": (255, 215, 0), "indigo": (75, 0, 130), "ivory": (255, 255, 240),
-    "khaki": (240, 230, 140), "lavender": (230, 230, 250), "plum": (221, 160, 221),
-    "salmon": (250, 128, 114), "sienna": (160, 82, 45), "tan": (210, 180, 140),
-    "tomato": (255, 99, 71), "turquoise": (64, 224, 208), "violet": (238, 130, 238),
-    "wheat": (245, 222, 179), "steelblue": (70, 130, 180), "skyblue": (135, 206, 235),
-    "slategray": (112, 128, 144), "slategrey": (112, 128, 144),
-    "darkgray": (169, 169, 169), "darkgrey": (169, 169, 169),
-    "lightgray": (211, 211, 211), "lightgrey": (211, 211, 211),
-    "darkblue": (0, 0, 139), "darkgreen": (0, 100, 0), "darkred": (139, 0, 0),
+    "aliceblue": (240, 248, 255), "antiquewhite": (250, 235, 215), "aqua": (0, 255, 255),
+    "aquamarine": (127, 255, 212), "azure": (240, 255, 255), "beige": (245, 245, 220),
+    "bisque": (255, 228, 196), "black": (0, 0, 0), "blanchedalmond": (255, 235, 205),
+    "blue": (0, 0, 255), "blueviolet": (138, 43, 226), "brown": (165, 42, 42),
+    "burlywood": (222, 184, 135), "cadetblue": (95, 158, 160), "chartreuse": (127, 255, 0),
+    "chocolate": (210, 105, 30), "coral": (255, 127, 80), "cornflowerblue": (100, 149, 237),
+    "cornsilk": (255, 248, 220), "crimson": (220, 20, 60), "cyan": (0, 255, 255),
+    "darkblue": (0, 0, 139), "darkcyan": (0, 139, 139), "darkgoldenrod": (184, 134, 11),
+    "darkgray": (169, 169, 169), "darkgreen": (0, 100, 0), "darkgrey": (169, 169, 169),
+    "darkkhaki": (189, 183, 107), "darkmagenta": (139, 0, 139), "darkolivegreen": (85, 107, 47),
+    "darkorange": (255, 140, 0), "darkorchid": (153, 50, 204), "darkred": (139, 0, 0),
+    "darksalmon": (233, 150, 122), "darkseagreen": (143, 188, 143), "darkslateblue": (72, 61, 139),
+    "darkslategray": (47, 79, 79), "darkslategrey": (47, 79, 79), "darkturquoise": (0, 206, 209),
+    "darkviolet": (148, 0, 211), "deeppink": (255, 20, 147), "deepskyblue": (0, 191, 255),
+    "dimgray": (105, 105, 105), "dimgrey": (105, 105, 105), "dodgerblue": (30, 144, 255),
+    "firebrick": (178, 34, 34), "floralwhite": (255, 250, 240), "forestgreen": (34, 139, 34),
+    "fuchsia": (255, 0, 255), "gainsboro": (220, 220, 220), "ghostwhite": (248, 248, 255),
+    "gold": (255, 215, 0), "goldenrod": (218, 165, 32), "gray": (128, 128, 128),
+    "green": (0, 128, 0), "greenyellow": (173, 255, 47), "grey": (128, 128, 128),
+    "honeydew": (240, 255, 240), "hotpink": (255, 105, 180), "indianred": (205, 92, 92),
+    "indigo": (75, 0, 130), "ivory": (255, 255, 240), "khaki": (240, 230, 140),
+    "lavender": (230, 230, 250), "lavenderblush": (255, 240, 245), "lawngreen": (124, 252, 0),
+    "lemonchiffon": (255, 250, 205), "lightblue": (173, 216, 230), "lightcoral": (240, 128, 128),
+    "lightcyan": (224, 255, 255), "lightgoldenrodyellow": (250, 250, 210),
+    "lightgray": (211, 211, 211), "lightgreen": (144, 238, 144), "lightgrey": (211, 211, 211),
+    "lightpink": (255, 182, 193), "lightsalmon": (255, 160, 122), "lightseagreen": (32, 178, 170),
+    "lightskyblue": (135, 206, 250), "lightslategray": (119, 136, 153),
+    "lightslategrey": (119, 136, 153), "lightsteelblue": (176, 196, 222),
+    "lightyellow": (255, 255, 224), "lime": (0, 255, 0), "limegreen": (50, 205, 50),
+    "linen": (250, 240, 230), "magenta": (255, 0, 255), "maroon": (128, 0, 0),
+    "mediumaquamarine": (102, 205, 170), "mediumblue": (0, 0, 205), "mediumorchid": (186, 85, 211),
+    "mediumpurple": (147, 112, 219), "mediumseagreen": (60, 179, 113),
+    "mediumslateblue": (123, 104, 238), "mediumspringgreen": (0, 250, 154),
+    "mediumturquoise": (72, 209, 204), "mediumvioletred": (199, 21, 133),
+    "midnightblue": (25, 25, 112), "mintcream": (245, 255, 250), "mistyrose": (255, 228, 225),
+    "moccasin": (255, 228, 181), "navajowhite": (255, 222, 173), "navy": (0, 0, 128),
+    "oldlace": (253, 245, 230), "olive": (128, 128, 0), "olivedrab": (107, 142, 35),
+    "orange": (255, 165, 0), "orangered": (255, 69, 0), "orchid": (218, 112, 214),
+    "palegoldenrod": (238, 232, 170), "palegreen": (152, 251, 152),
+    "paleturquoise": (175, 238, 238), "palevioletred": (219, 112, 147),
+    "papayawhip": (255, 239, 213), "peachpuff": (255, 218, 185), "peru": (205, 133, 63),
+    "pink": (255, 192, 203), "plum": (221, 160, 221), "powderblue": (176, 224, 230),
+    "purple": (128, 0, 128), "rebeccapurple": (102, 51, 153), "red": (255, 0, 0),
+    "rosybrown": (188, 143, 143), "royalblue": (65, 105, 225), "saddlebrown": (139, 69, 19),
+    "salmon": (250, 128, 114), "sandybrown": (244, 164, 96), "seagreen": (46, 139, 87),
+    "seashell": (255, 245, 238), "sienna": (160, 82, 45), "silver": (192, 192, 192),
+    "skyblue": (135, 206, 235), "slateblue": (106, 90, 205), "slategray": (112, 128, 144),
+    "slategrey": (112, 128, 144), "snow": (255, 250, 250), "springgreen": (0, 255, 127),
+    "steelblue": (70, 130, 180), "tan": (210, 180, 140), "teal": (0, 128, 128),
+    "thistle": (216, 191, 216), "tomato": (255, 99, 71), "turquoise": (64, 224, 208),
+    "violet": (238, 130, 238), "wheat": (245, 222, 179), "white": (255, 255, 255),
+    "whitesmoke": (245, 245, 245), "yellow": (255, 255, 0), "yellowgreen": (154, 205, 50),
 }
+
+
+def _parse_color_opt(s: str) -> Color | None:
+    """Parse color string without logging: rgb()/rgba(), #hex, or CSS Color 4 named color."""
+    s = s.strip()
+    low = s.lower()
+    if low == "none":
+        return None
+    named = _NAMED_COLORS.get(low)
+    if named is not None:
+        return RgbColor(named[0] / 255.0, named[1] / 255.0, named[2] / 255.0)
+    if s.startswith("#"):
+        h = s[1:]
+        try:
+            if len(h) == 3:
+                return RgbColor(
+                    int(h[0] + h[0], 16) / 255.0,
+                    int(h[1] + h[1], 16) / 255.0,
+                    int(h[2] + h[2], 16) / 255.0,
+                )
+            if len(h) == 4:
+                return RgbColor(
+                    int(h[0] + h[0], 16) / 255.0,
+                    int(h[1] + h[1], 16) / 255.0,
+                    int(h[2] + h[2], 16) / 255.0,
+                    int(h[3] + h[3], 16) / 255.0,
+                )
+            if len(h) == 6:
+                return RgbColor(
+                    int(h[0:2], 16) / 255.0,
+                    int(h[2:4], 16) / 255.0,
+                    int(h[4:6], 16) / 255.0,
+                )
+            if len(h) == 8:
+                return RgbColor(
+                    int(h[0:2], 16) / 255.0,
+                    int(h[2:4], 16) / 255.0,
+                    int(h[4:6], 16) / 255.0,
+                    int(h[6:8], 16) / 255.0,
+                )
+        except ValueError:
+            return None
+        return None
+    m = re.fullmatch(r"rgba?\(([^)]+)\)", s, re.IGNORECASE)
+    if m:
+        parts = [p.strip() for p in m.group(1).split(",")]
+        if len(parts) < 3:
+            return None
+        try:
+            r = int(parts[0]) / 255.0
+            g = int(parts[1]) / 255.0
+            b = int(parts[2]) / 255.0
+            a = float(parts[3]) if len(parts) > 3 else 1.0
+            return RgbColor(r, g, b, a)
+        except ValueError:
+            return None
+    return None
 
 
 def _parse_color(s: str) -> Color | None:
     """Parse color string: rgb()/rgba(), #RRGGBB, #RGB, named colors, or 'none'."""
     s = s.strip()
-    if s == "none":
+    if s.lower() == "none":
         return None
-    # Named SVG colors
-    named = _NAMED_COLORS.get(s.lower())
-    if named is not None:
-        return RgbColor(named[0] / 255.0, named[1] / 255.0, named[2] / 255.0)
-    # Hex colors: #RGB, #RGBA, #RRGGBB, #RRGGBBAA
-    if s.startswith("#"):
-        h = s[1:]
-        if len(h) == 3:
-            r = int(h[0] + h[0], 16) / 255.0
-            g = int(h[1] + h[1], 16) / 255.0
-            b = int(h[2] + h[2], 16) / 255.0
-            return RgbColor(r, g, b)
-        if len(h) == 4:
-            r = int(h[0] + h[0], 16) / 255.0
-            g = int(h[1] + h[1], 16) / 255.0
-            b = int(h[2] + h[2], 16) / 255.0
-            a = int(h[3] + h[3], 16) / 255.0
-            return RgbColor(r, g, b, a)
-        if len(h) == 6:
-            r = int(h[0:2], 16) / 255.0
-            g = int(h[2:4], 16) / 255.0
-            b = int(h[4:6], 16) / 255.0
-            return RgbColor(r, g, b)
-        if len(h) == 8:
-            r = int(h[0:2], 16) / 255.0
-            g = int(h[2:4], 16) / 255.0
-            b = int(h[4:6], 16) / 255.0
-            a = int(h[6:8], 16) / 255.0
-            return RgbColor(r, g, b, a)
-        return None
-    # rgb()/rgba() functional notation
-    m = re.match(r"rgba?\(([^)]+)\)", s)
-    if m:
-        parts = m.group(1).split(",")
-        r = int(parts[0].strip()) / 255.0
-        g = int(parts[1].strip()) / 255.0
-        b = int(parts[2].strip()) / 255.0
-        a = float(parts[3].strip()) if len(parts) > 3 else 1.0
-        return RgbColor(r, g, b, a)
+    c = _parse_color_opt(s)
+    if c is not None:
+        return c
     import logging
     logging.warning("Unrecognized SVG color value: %s", s)
     return None
 
 
-def _parse_fill(node: ET.Element) -> Fill | None:
-    val = node.get("fill")
-    if val is None or val == "none":
+def _is_valid_color_value(s: str) -> bool:
+    """Whether ``s`` is a valid CSS ``color`` value (not an unknown name)."""
+    low = s.strip().lower()
+    if low in ("transparent", "currentcolor"):
+        return True
+    return _parse_color_opt(s) is not None
+
+
+def _is_valid_paint_value(s: str) -> bool:
+    """Whether ``s`` is a valid SVG ``fill``/``stroke`` paint value."""
+    t = s.strip()
+    low = t.lower()
+    if low in ("none", "transparent", "currentcolor"):
+        return True
+    if low.startswith("url("):
+        close = t.find(")")
+        if close < 0:
+            return False
+        rest = t[close + 1:].strip()
+        if not rest:
+            return True
+        rlow = rest.lower()
+        return rlow in ("none", "transparent", "currentcolor") or _parse_color_opt(rest) is not None
+    return _parse_color_opt(t) is not None
+
+
+_PAINT_UNSET = object()
+
+
+def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, str]:
+    """Resolve inherited ``fill``, ``stroke``, and ``color`` on ``node``.
+
+    An unrecognized color name counts as not said, leaving the inherited paint
+    in force (as in Chrome).
+    """
+    here = dict(above)
+
+    def apply_prop(prop: str, raw: str) -> None:
+        v = raw.strip()
+        low = v.lower()
+        if low in ("inherit", "unset", "revert"):
+            return
+        if low == "initial":
+            here.pop(prop, None)
+            return
+        if prop == "color":
+            if low == "currentcolor":
+                return
+            if _is_valid_color_value(v):
+                here["color"] = v
+        elif _is_valid_paint_value(v):
+            here[prop] = v
+
+    for prop in ("fill", "stroke", "color"):
+        val = node.get(prop)
+        if val is not None:
+            apply_prop(prop, val)
+    style = node.get("style", "")
+    if style:
+        for decl in style.split(";"):
+            if ":" not in decl:
+                continue
+            k, v = decl.split(":", 1)
+            prop = k.strip().lower()
+            if prop not in ("fill", "stroke", "color"):
+                continue
+            v = re.sub(r"\s*!important\s*$", "", v.strip(), flags=re.IGNORECASE)
+            apply_prop(prop, v)
+    return here
+
+
+def _effective_paint(here: dict[str, str], prop: str, default: str | None) -> str | None:
+    val = here.get(prop, default)
+    if val is not None and val.strip().lower() == "currentcolor":
+        return here.get("color", "rgb(0,0,0)")
+    return val
+
+
+def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
+    if val is _PAINT_UNSET:
+        val = node.get("fill")
+    if val is None or val.strip().lower() == "none":
         return None
     c = _parse_color(val)
     if c is None:
@@ -1039,9 +1174,10 @@ def _parse_fill(node: ET.Element) -> Fill | None:
     return Fill(c, opacity)
 
 
-def _parse_stroke(node: ET.Element) -> Stroke | None:
-    val = node.get("stroke")
-    if val is None or val == "none":
+def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
+    if val is _PAINT_UNSET:
+        val = node.get("stroke")
+    if val is None or val.strip().lower() == "none":
         return None
     c = _parse_color(val)
     if c is None:
@@ -1511,10 +1647,10 @@ def _text_anchor_from_attr(v: str | None) -> str:
     return ""
 
 
-def _parse_element(node: ET.Element) -> Element | None:
+def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
     """Parse an SVG XML element into a document Element, blending and hidden as
     the node says (`_kept_attrs`)."""
-    elem = _parse_element_body(node)
+    elem = _parse_element_body(node, inherited or {})
     if elem is None:
         return None
     mode, visibility = _blend_mode(node), _visibility(node)
@@ -1523,10 +1659,18 @@ def _parse_element(node: ET.Element) -> Element | None:
     return elem
 
 
-def _parse_element_body(node: ET.Element) -> Element | None:
+def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
     tag = _strip_ns(node.tag)
-    fill = _parse_fill(node)
-    stroke = _parse_stroke(node)
+    here = _resolve_node_paint(node, inherited)
+    if tag in ("rect", "circle", "ellipse", "polyline", "polygon", "path", "text"):
+        fill = _parse_fill(node, _effective_paint(here, "fill", "rgb(0,0,0)"))
+        stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
+    elif tag == "line":
+        fill = None
+        stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
+    else:
+        fill = _parse_fill(node)
+        stroke = _parse_stroke(node)
     opacity = _parse_opacity(node)
     transform = _parse_transform(node)
     # User-visible name from inkscape:label (preferred) or <title> child.
@@ -1725,10 +1869,11 @@ def _parse_element_body(node: ET.Element) -> Element | None:
         # What each child wears AS SAVED: a compound shape of the old schema
         # has had its own transform rewritten by the time it is a child.
         worn_as_saved = []
+        child_inherited = {} if node.get("data-jas-live") is not None else here
         for child in node:
             if _strip_ns(child.tag) == "title":
                 continue  # title used for name; skip as element
-            elem = _parse_element(child)
+            elem = _parse_element(child, child_inherited)
             if elem is not None:
                 children.append(elem)
                 worn_as_saved.append(
@@ -2187,6 +2332,7 @@ def svg_to_document(svg: str) -> Document:
     # document order. Each <defs> child is its normal element (carrying its
     # id); instances ride the existing <use href="#id"> path in the layers.
     symbols: list[Element] = []
+    root_paint = _resolve_node_paint(root, {})
     for child in root:
         # Skip namedview — its children are pulled out above.
         if _strip_ns(child.tag) == "namedview":
@@ -2195,11 +2341,11 @@ def svg_to_document(svg: str) -> Document:
         # doc.symbols, never layers.
         if _strip_ns(child.tag) == "defs":
             for def_child in child:
-                master = _parse_element(def_child)
+                master = _parse_element(def_child, root_paint)
                 if master is not None:
                     symbols.append(master)
             continue
-        elem = _parse_element(child)
+        elem = _parse_element(child, root_paint)
         if elem is None:
             continue
         if isinstance(elem, Layer):
