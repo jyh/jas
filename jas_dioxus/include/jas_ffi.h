@@ -235,7 +235,7 @@
  * * `SCENE_INCOMPLETE` — the BACKEND lacks something (the declared non-Normal
  *   blend gap). Fixed in `Direct2DPainter`.
  * * `DOCUMENT_INCOMPLETE` — the ELEMENT still routes to the legacy renderer
- *   (`element_needs_legacy`): text, a freeform gradient, an un-ported piece of
+ *   (`element_needs_legacy`): a text it cannot set, an un-ported piece of
  *   the node-2 delta. Fixed in `element_render`, and it shrinks every time a
  *   slice of the delta lands.
  *
