@@ -670,7 +670,38 @@ private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
 }
 
-private func collectStdGradients(_ node: XMLElement, into out: inout [String: StdGradientDef]) {
+private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?) -> (Color, Double)? {
+    guard let raw = node.attribute(forName: "color")?.stringValue else { return inherited }
+    let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    if low == "initial" { return nil }
+    if low == "inherit" || low == "unset" || low == "revert" || low == "currentcolor" { return inherited }
+    if low == "transparent" { return (.black, 0) }
+    if let c = parseColorOpt(t) {
+        let (r, g, b, a) = c.toRgba()
+        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+    }
+    return inherited
+}
+
+private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (Color, Double) {
+    let t = (raw ?? "black").trimmingCharacters(in: .whitespacesAndNewlines)
+    let low = t.lowercased()
+    if low == "transparent" { return (.black, 0) }
+    if low == "currentcolor" { return current ?? (.black, 1) }
+    if let c = parseColorOpt(t) {
+        let (r, g, b, a) = c.toRgba()
+        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+    }
+    return (.black, 1)
+}
+
+private func collectStdGradients(
+    _ node: XMLElement,
+    inheritedColor: (Color, Double)? = nil,
+    into out: inout [String: StdGradientDef]
+) {
+    let hereColor = nodeCurrentColor(node, inheritedColor)
     let tag = node.localName ?? ""
     if tag == "linearGradient" || tag == "radialGradient",
        let id = node.attribute(forName: "id")?.stringValue {
@@ -679,8 +710,9 @@ private func collectStdGradients(_ node: XMLElement, into out: inout [String: St
             let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
             let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
             guard let off = parsed else { continue }
-            let color = parseColor(c.attribute(forName: "stop-color")?.stringValue ?? "black") ?? .black
-            let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1)
+            let stopCur = nodeCurrentColor(c, hereColor)
+            let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
+            let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
             stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
                                       location: min(max(off, 0), 1) * 100, midpointToNext: 50))
         }
@@ -690,7 +722,9 @@ private func collectStdGradients(_ node: XMLElement, into out: inout [String: St
                                  userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
                                  attrs: attrs, stops: stops)
     }
-    for case let c as XMLElement in node.children ?? [] { collectStdGradients(c, into: &out) }
+    for case let c as XMLElement in node.children ?? [] {
+        collectStdGradients(c, inheritedColor: hereColor, into: &out)
+    }
 }
 
 /// The gradient attributes an `href` passes down (SVG 1.1 §13.2.2–3).
@@ -2888,7 +2922,7 @@ private func applyCss(_ node: XMLElement, _ rules: [CssRule], _ above: [CssEleme
     var winners: [String: (CssKey, String)] = [:]
     func offer(_ prop: String, _ key: CssKey, _ value: String) {
         if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
-        if prop == "color" && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
+        if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
         if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
         winners[prop] = (key, value)
     }

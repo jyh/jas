@@ -617,7 +617,7 @@ struct StdGradientScope(HashMap<String, StdGradientDef>);
 impl StdGradientScope {
     fn enter(root: &XmlNode) -> Self {
         let mut found = HashMap::new();
-        collect_std_gradients(root, &mut found);
+        collect_std_gradients(root, None, &mut found);
         resolve_std_gradient_hrefs(&mut found);
         StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)))
     }
@@ -679,7 +679,48 @@ fn resolve_std_gradient_hrefs(found: &mut HashMap<String, StdGradientDef>) {
     found.extend(resolved);
 }
 
-fn collect_std_gradients(node: &XmlNode, out: &mut HashMap<String, StdGradientDef>) {
+fn color_rgb_alpha(c: Color) -> (Color, f64) {
+    let (r, g, b, a) = c.to_rgba();
+    (Color::rgb(r, g, b), a.clamp(0.0, 1.0))
+}
+
+fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option<(Color, f64)> {
+    let Some(raw) = node.attrs.get("color").map(|s| s.trim()) else {
+        return inherited;
+    };
+    if raw.eq_ignore_ascii_case("initial") {
+        return None;
+    }
+    if raw.eq_ignore_ascii_case("inherit")
+        || raw.eq_ignore_ascii_case("unset")
+        || raw.eq_ignore_ascii_case("revert")
+        || raw.eq_ignore_ascii_case("currentcolor")
+    {
+        return inherited;
+    }
+    if raw.eq_ignore_ascii_case("transparent") {
+        return Some((Color::BLACK, 0.0));
+    }
+    parse_color(raw).map(color_rgb_alpha).or(inherited)
+}
+
+fn resolve_stop_color(raw: Option<&str>, current: Option<(Color, f64)>) -> (Color, f64) {
+    let s = raw.map(str::trim).unwrap_or("black");
+    if s.eq_ignore_ascii_case("transparent") {
+        return (Color::BLACK, 0.0);
+    }
+    if s.eq_ignore_ascii_case("currentcolor") {
+        return current.unwrap_or((Color::BLACK, 1.0));
+    }
+    parse_color(s).map(color_rgb_alpha).unwrap_or((Color::BLACK, 1.0))
+}
+
+fn collect_std_gradients(
+    node: &XmlNode,
+    inherited_color: Option<(Color, f64)>,
+    out: &mut HashMap<String, StdGradientDef>,
+) {
+    let here_color = node_current_color(node, inherited_color);
     let tag = strip_ns(&node.tag);
     if tag == "linearGradient" || tag == "radialGradient" {
         if let Some(id) = node.attrs.get("id") {
@@ -691,8 +732,12 @@ fn collect_std_gradients(node: &XmlNode, out: &mut HashMap<String, StdGradientDe
                         Some(pct) => pct.trim().parse::<f64>().ok()? / 100.0,
                         None => raw.trim().parse::<f64>().ok()?,
                     }.clamp(0.0, 1.0);
-                    let color = parse_color(c.attrs.get("stop-color").map(String::as_str).unwrap_or("black")).unwrap_or(Color::BLACK);
-                    let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0);
+                    let stop_cur = node_current_color(c, here_color);
+                    let (color, color_alpha) = resolve_stop_color(
+                        c.attrs.get("stop-color").map(String::as_str),
+                        stop_cur,
+                    );
+                    let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0) * color_alpha;
                     Some(GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
                                         midpoint_to_next: 50.0 })
                 })
@@ -706,7 +751,7 @@ fn collect_std_gradients(node: &XmlNode, out: &mut HashMap<String, StdGradientDe
         }
     }
     for c in &node.children {
-        collect_std_gradients(c, out);
+        collect_std_gradients(c, here_color, out);
     }
 }
 
@@ -2185,6 +2230,9 @@ fn parse_color(s: &str) -> Option<Color> {
     }
     // Hex
     if let Some(h) = s.strip_prefix('#') {
+        if !h.is_ascii() {
+            return None;
+        }
         if h.len() == 3 {
             let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()? as f64 / 255.0;
             let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()? as f64 / 255.0;
@@ -2262,7 +2310,7 @@ pub(super) fn is_valid_paint_value(s: &str) -> bool {
     {
         return true;
     }
-    if t.len() >= 4 && t[..4].eq_ignore_ascii_case("url(") {
+    if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
         let Some(close) = t.find(')') else { return false };
         let rest = t[close + 1..].trim();
         return rest.is_empty()
@@ -3370,7 +3418,7 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
         if (prop == "fill" || prop == "stroke") && !is_css_wide_keyword(value) && !is_valid_paint_value(value) {
             return;
         }
-        if prop == "color" && !is_css_wide_keyword(value) && !is_valid_color_value(value) {
+        if (prop == "color" || prop == "stop-color") && !is_css_wide_keyword(value) && !is_valid_color_value(value) {
             return;
         }
         let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
@@ -5200,6 +5248,41 @@ mod tests {
                     let stroke = r.stroke.as_ref().unwrap_or_else(|| panic!("{cname}: stroke vanished, expected {want:?}"));
                     assert_eq!(rgb_bytes(stroke.color), want, "{cname}: stroke rgb");
                 }
+            }
+        }
+
+        // Gradient stop-color cases (transparent, currentColor, unknown, CSS4 names).
+        let stop_cases = fixture["gradient_stops"].as_array().unwrap();
+        assert!(!stop_cases.is_empty());
+        for sc in stop_cases {
+            let sname = sc["name"].as_str().unwrap();
+            let doc = svg_to_document(sc["svg"].as_str().unwrap());
+            let Element::Rect(gr) = find_in_doc(&doc, "t")
+                .unwrap_or_else(|| panic!("missing target rect in '{sname}'"))
+            else {
+                panic!("expected rect in '{sname}'")
+            };
+            let g = gr.fill_gradient.as_ref().unwrap_or_else(|| panic!("{sname}: gradient missing"));
+            let want_stops = sc["stops"].as_array().unwrap();
+            assert_eq!(want_stops.len(), 2, "{sname}: fixture expects 2 endpoint stops");
+            assert!(g.stops.len() >= 2, "{sname}: expected at least 2 stops, got {}", g.stops.len());
+            for (idx, (got, want)) in [g.stops.first().unwrap(), g.stops.last().unwrap()]
+                .into_iter()
+                .zip(want_stops.iter())
+                .enumerate()
+            {
+                let want_rgb = [
+                    want["rgb"][0].as_u64().unwrap() as u8,
+                    want["rgb"][1].as_u64().unwrap() as u8,
+                    want["rgb"][2].as_u64().unwrap() as u8,
+                ];
+                let want_op = want["opacity"].as_f64().unwrap();
+                assert_eq!(rgb_bytes(got.color), want_rgb, "{sname}[{idx}]: stop rgb");
+                assert!(
+                    (got.opacity - want_op).abs() < 1e-6,
+                    "{sname}[{idx}]: stop opacity {}, expected {want_op}",
+                    got.opacity,
+                );
             }
         }
 

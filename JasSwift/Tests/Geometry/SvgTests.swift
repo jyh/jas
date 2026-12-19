@@ -2106,6 +2106,30 @@ private func everyFieldTspan() -> Tspan {
         }
     }
 
+    let stopCases = try #require(fixture["gradient_stops"] as? [[String: Any]])
+    #expect(!stopCases.isEmpty)
+    for sc in stopCases {
+        let sname = try #require(sc["name"] as? String)
+        let svg = try #require(sc["svg"] as? String)
+        let doc = svgToDocument(svg)
+        guard let elem = findById(doc.layers.map { .layer($0) }, "t"),
+              case .rect(let gr) = elem,
+              let g = gr.fillGradient else {
+            Issue.record("\(sname): missing target rect or gradient"); continue
+        }
+        let wantStops = try #require(sc["stops"] as? [[String: Any]])
+        #expect(wantStops.count == 2, "\(sname): fixture expects 2 endpoint stops")
+        #expect(g.stops.count >= 2, "\(sname): expected at least 2 stops, got \(g.stops.count)")
+        guard let firstStop = g.stops.first, let lastStop = g.stops.last else { continue }
+        for (idx, (got, want)) in zip([firstStop, lastStop], wantStops).enumerated() {
+            let wantRgb = try #require(want["rgb"] as? [Int])
+            let wantOp = try #require(want["opacity"] as? Double)
+            let gotColor = Color.fromHex(got.color) ?? .black
+            #expect(rgbBytes(gotColor) == wantRgb, "\(sname)[\(idx)]: stop rgb")
+            #expect(abs(got.opacity - wantOp) < 1e-6, "\(sname)[\(idx)]: stop opacity \(got.opacity), expected \(wantOp)")
+        }
+    }
+
     // CSS stylesheet rule with an unknown color name is ignored, and an invalid
     // url() fallback leaves the inherited paint in force.
     for (label, body) in [
