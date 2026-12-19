@@ -19,6 +19,7 @@ from geometry.element import (
     QuadTo, SmoothQuadTo, ArcTo, ClosePath,
 )
 from geometry.binary import document_to_binary, binary_to_document, MAGIC, VERSION
+from geometry.path_ops import plain_segments
 from geometry.test_json import document_to_test_json, test_json_to_document
 
 _FIXTURES = os.path.join(os.path.dirname(__file__), "..", "..", "test_fixtures")
@@ -111,6 +112,17 @@ class BinaryRoundtripTest(absltest.TestCase):
         actual = document_to_test_json(doc2)
         self.assertEqual(actual, expected)
 
+    def _assert_opens_plain(self, *d, **paint):
+        """Work saved with a curve that carries on from the last, or an arc, in
+        it opens with the curves those stand for, so each number and flag is
+        read: a flag lost would be another curve."""
+        for kind in (Path, TextPath):
+            doc2 = _roundtrip(_wrap(kind(d=d, **paint)))
+            self.assertEqual(document_to_test_json(doc2),
+                             document_to_test_json(_wrap(kind(d=plain_segments(d), **paint))))
+            self.assertFalse([c for c in doc2.layers[0].children[0].d
+                              if isinstance(c, (SmoothCurveTo, SmoothQuadTo, ArcTo))])
+
     # -- Basic element types --
 
     def test_roundtrip_empty_document(self):
@@ -155,18 +167,17 @@ class BinaryRoundtripTest(absltest.TestCase):
                     fill=Fill(color=RgbColor(0.5, 0.5, 0.5)))))
 
     def test_roundtrip_path_all_commands(self):
-        self._assert_roundtrip(_wrap(
-            Path(d=(
-                MoveTo(10.0, 20.0),
-                LineToCmd(30.0, 40.0),
-                CurveTo(1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
-                SmoothCurveTo(7.0, 8.0, 9.0, 10.0),
-                QuadTo(11.0, 12.0, 13.0, 14.0),
-                SmoothQuadTo(15.0, 16.0),
-                ArcTo(20.0, 20.0, 0.0, True, False, 50.0, 50.0),
-                ClosePath(),
-            ), fill=Fill(color=RgbColor(0.0, 0.0, 0.0)),
-               stroke=Stroke(color=RgbColor(1.0, 0.0, 0.0), width=1.0))))
+        self._assert_opens_plain(
+            MoveTo(10.0, 20.0),
+            LineToCmd(30.0, 40.0),
+            CurveTo(1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
+            SmoothCurveTo(7.0, 8.0, 9.0, 10.0),
+            QuadTo(11.0, 12.0, 13.0, 14.0),
+            SmoothQuadTo(15.0, 16.0),
+            ArcTo(20.0, 20.0, 0.0, True, False, 50.0, 50.0),
+            ClosePath(),
+            fill=Fill(color=RgbColor(0.0, 0.0, 0.0)),
+            stroke=Stroke(color=RgbColor(1.0, 0.0, 0.0), width=1.0))
 
     def test_roundtrip_text(self):
         self._assert_roundtrip(_wrap(
@@ -278,12 +289,12 @@ class BinaryRoundtripTest(absltest.TestCase):
         self._assert_roundtrip(_wrap(Path(d=())))
 
     def test_roundtrip_arc_flags(self):
-        self._assert_roundtrip(_wrap(
-            Path(d=(
-                MoveTo(0.0, 0.0),
-                ArcTo(10.0, 10.0, 45.0, True, False, 20.0, 20.0),
-                ArcTo(10.0, 10.0, 0.0, False, True, 30.0, 30.0),
-            ))))
+        for large in (False, True):
+            for sweep in (False, True):
+                self._assert_opens_plain(
+                    MoveTo(0.0, 0.0),
+                    ArcTo(30.0, 20.0, 45.0, large, sweep, 20.0, 20.0),
+                    ArcTo(10.0, 10.0, 0.0, not large, sweep, 30.0, 30.0))
 
 
 class BinaryPagesTest(absltest.TestCase):

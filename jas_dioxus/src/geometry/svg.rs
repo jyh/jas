@@ -2631,7 +2631,7 @@ fn parse_path_d(d: &str) -> Vec<PathCommand> {
             _ => { i += 1; }
         }
     }
-    commands
+    crate::geometry::path_ops::plain_segments(&commands)
 }
 
 #[derive(Debug)]

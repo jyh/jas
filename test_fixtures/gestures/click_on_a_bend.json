@@ -1,0 +1,36 @@
+[
+ {
+  "_doc": "A path in another program's words: the curve that carries on from the last (S in the file) bends away from the line between its ends, and a click on the bend selects the path. So do the next two, on a T and on the top of an arc (A).",
+  "name": "click_on_the_bend_of_a_smooth_curve",
+  "setup_svg": "path_all_commands.svg",
+  "tool": "selection",
+  "events": [
+   {"kind": "press", "x": 121.875, "y": 36.25},
+   {"kind": "release", "x": 121.875, "y": 36.25}
+  ],
+  "expected_json": "click_on_a_bend_expected.json",
+  "expected_can_undo": false
+ },
+ {
+  "name": "click_on_the_bend_of_a_smooth_quadratic",
+  "setup_svg": "path_all_commands.svg",
+  "tool": "selection",
+  "events": [
+   {"kind": "press", "x": 225, "y": 62.5},
+   {"kind": "release", "x": 225, "y": 62.5}
+  ],
+  "expected_json": "click_on_a_bend_expected.json",
+  "expected_can_undo": false
+ },
+ {
+  "name": "click_on_the_top_of_an_arc",
+  "setup_svg": "path_all_commands.svg",
+  "tool": "selection",
+  "events": [
+   {"kind": "press", "x": 272.65, "y": -22.65},
+   {"kind": "release", "x": 272.65, "y": -22.65}
+  ],
+  "expected_json": "click_on_a_bend_expected.json",
+  "expected_can_undo": false
+ }
+]

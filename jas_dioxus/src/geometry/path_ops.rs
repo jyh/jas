@@ -12,6 +12,110 @@
 
 use crate::geometry::element::{PathCommand, FLATTEN_STEPS};
 
+// ---------------------------------------------------------------------------
+// A path as it is opened: lines and curves that say all they are
+// ---------------------------------------------------------------------------
+
+/// The same path with no command that leans on the one before it: a curve that
+/// carries on from the last (`S`, `T`) with its first handle written out, and
+/// an arc (`A`) as one cubic for each quarter turn, or part of one.
+///
+/// Every way into a document reads its paths through this (the SVG reader, and
+/// the reader of work saved inside the app), so what draws, selects, dashes,
+/// cuts or prints a path never meets one of the three.
+pub fn plain_segments(commands: &[PathCommand]) -> Vec<PathCommand> {
+    use PathCommand::*;
+    let mut out = Vec::with_capacity(commands.len());
+    let (mut at, mut start) = ((0.0, 0.0), (0.0, 0.0));
+    // The last handle of the curve just drawn, if that was a cubic, or a
+    // quadratic: each carries on from its own kind alone.
+    let (mut cubic, mut quad) = (None, None);
+    for &cmd in commands {
+        let (from_cubic, from_quad) = (cubic.take(), quad.take());
+        let mirrored = |h: Option<(f64, f64)>| h.map_or(at, |(x, y)| (2.0 * at.0 - x, 2.0 * at.1 - y));
+        match cmd {
+            SmoothCurveTo { x2, y2, x, y } => {
+                let (x1, y1) = mirrored(from_cubic);
+                cubic = Some((x2, y2));
+                out.push(CurveTo { x1, y1, x2, y2, x, y });
+            }
+            SmoothQuadTo { x, y } => {
+                let (x1, y1) = mirrored(from_quad);
+                quad = Some((x1, y1));
+                out.push(QuadTo { x1, y1, x, y });
+            }
+            ArcTo { rx, ry, x_rotation, large_arc, sweep, x, y } =>
+                out.extend(arc_curves(at, (rx, ry), x_rotation, large_arc, sweep, (x, y))),
+            CurveTo { x2, y2, .. } => { cubic = Some((x2, y2)); out.push(cmd); }
+            QuadTo { x1, y1, .. } => { quad = Some((x1, y1)); out.push(cmd); }
+            MoveTo { .. } | LineTo { .. } | ClosePath => out.push(cmd),
+        }
+        at = cmd_endpoint(&cmd).unwrap_or(start);
+        if matches!(cmd, MoveTo { .. }) { start = at; }
+    }
+    out
+}
+
+/// An arc of an ellipse as cubic curves, one for each quarter turn or part of
+/// one (SVG 2, implementation notes B.2). Sizes too small to reach from `from`
+/// to `to` are grown until they do; an arc with no size, or that ends where it
+/// starts, is the line to its end, as a browser draws it.
+fn arc_curves(
+    from: (f64, f64), radii: (f64, f64), rotation: f64, large: bool, sweep: bool, to: (f64, f64),
+) -> Vec<PathCommand> {
+    let line = || vec![PathCommand::LineTo { x: to.0, y: to.1 }];
+    let (rx, ry) = (radii.0.abs(), radii.1.abs());
+    if rx == 0.0 || ry == 0.0 || from == to { return line(); }
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    // Half the way from end to end, where the ellipse is a circle of radius 1
+    // that stands level.
+    let (hx, hy) = ((to.0 - from.0) / 2.0, (to.1 - from.1) / 2.0);
+    let (ux, uy) = ((cos * hx + sin * hy) / rx, (cos * hy - sin * hx) / ry);
+    let reach = (ux * ux + uy * uy).sqrt();
+    // The short way round so large a circle leaves the line by less than a hair
+    // of it, and the sums below would lose that hair and more.
+    if !large && reach < 1e-7 { return line(); }
+    // The centre is `rise` half-ways off the middle, square to the way. Half a
+    // turn is its own case: there the last digit of `reach`, which is not the
+    // same on every computer, would move the centre by its square root. It is
+    // also the arc whose sizes are grown: round the middle, through both ends.
+    let half_turn = std::f64::consts::PI;
+    let (rise, turn) = if reach > 1.0 - 1e-12 {
+        (0.0, half_turn)
+    } else {
+        let short = 2.0 * reach.asin();
+        ((1.0 - reach * reach).sqrt() / reach, if large { 2.0 * half_turn - short } else { short })
+    };
+    let rise = if large == sweep { -rise } else { rise };
+    let (cx, cy) = (-rise * uy, rise * ux);
+    let turn = if sweep { turn } else { -turn };
+    let pieces = (turn.abs() / (half_turn / 2.0) - 1e-6).ceil().max(1.0);
+    let handle = 4.0 / 3.0 * (turn / pieces / 4.0).tan();
+    // The point of that circle `i` pieces on from the start, as a direction
+    // from the centre, and the place on the page of a point beside it.
+    let (sx, sy) = (-ux - cx, -uy - cy);
+    let on = |i: f64| {
+        let (s, c) = (turn * i / pieces).sin_cos();
+        (sx * c - sy * s, sx * s + sy * c)
+    };
+    let (mx, my) = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    let place = |x: f64, y: f64| {
+        let (x, y) = ((cx + x) * rx, (cy + y) * ry);
+        (mx + cos * x - sin * y, my + sin * x + cos * y)
+    };
+    let mut out = Vec::new();
+    for i in 0..pieces as usize {
+        let ((ax, ay), (bx, by)) = (on(i as f64), on(i as f64 + 1.0));
+        let (x1, y1) = place(ax - handle * ay, ay + handle * ax);
+        let (x2, y2) = place(bx + handle * by, by - handle * bx);
+        let (x, y) = if i + 1 == pieces as usize { to } else { place(bx, by) };
+        // Sizes past what a number holds draw nothing anyone could see bend.
+        if ![x1, y1, x2, y2, x, y].iter().all(|v| v.is_finite()) { return line(); }
+        out.push(PathCommand::CurveTo { x1, y1, x2, y2, x, y });
+    }
+    out
+}
+
 /// Return the endpoint of a path command. For `ClosePath` the endpoint
 /// is the subpath's start (MoveTo), which this helper doesn't track —
 /// returns `None` and lets callers decide (Eraser treats it as "no
@@ -1164,6 +1268,19 @@ mod tests {
         assert_eq!(cmds.len(), 5);
         assert!(matches!(cmds[0], PathCommand::MoveTo { x, y } if x == 0.0 && y == 0.0));
         assert!(matches!(cmds[4], PathCommand::ClosePath));
+    }
+
+    /// What a path opens as is the shared pair's (`foreign_curves.svg` and its
+    /// twin). An arc past what a number holds is in no file a browser reads.
+    #[test]
+    fn an_arc_past_what_a_number_holds_is_the_line_to_its_end() {
+        let from = PathCommand::MoveTo { x: 0.0, y: 0.0 };
+        for r in [1e200, 1e308, f64::INFINITY, f64::NAN] {
+            for large_arc in [false, true] {
+                let arc = PathCommand::ArcTo { rx: r, ry: r, x_rotation: 0.0, large_arc, sweep: true, x: 10.0, y: 0.0 };
+                assert_eq!(plain_segments(&[from, arc]), [from, PathCommand::LineTo { x: 10.0, y: 0.0 }], "{r} {large_arc}");
+            }
+        }
     }
 
     #[test]

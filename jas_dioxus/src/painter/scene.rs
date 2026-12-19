@@ -76,16 +76,12 @@ pub fn build_proof_scene(p: &mut impl Painter) {
     // `build_synthetic_scene` below, which has no golden, so a source grep
     // counted it as covered while the recorded output never carried it.
     //
-    // The fill_path deliberately contains an ARC. The windows seat measured
-    // (2026-08-05) that Rust FLATTENS every `ArcTo` to a line
-    // (`painter/canvas2d.rs:130`, and no arc-to-bezier exists in this crate)
-    // while Swift draws a real curve via `arcToBeziers` — a live artist-visible
-    // divergence, reachable by any rounded shape exported from another tool.
-    // A golden pinned WITHOUT an arc would certify a vocabulary real files use
-    // and this corpus never sees. It does not catch the divergence — both
-    // ports emit an identical display list and differ strictly below it — but
-    // it locates the flattening in the consumer and leaves a scene ready for a
-    // consumption-level check.
+    // The fill_path deliberately contains an ARC, which is the one command the
+    // painters do not draw alike: `painter/canvas2d.rs` draws the line to its
+    // end, Swift's canvas the curve (`arcToBeziers`), and Direct2D refuses the
+    // page. No opened document holds one since 2026-12-18 (a file's arcs are
+    // opened as curves, `path_ops::plain_segments`), so nobody meets that
+    // difference; the scene keeps the command in the recorded vocabulary.
     p.push_state(Transform::IDENTITY);
     p.clip(
         &[

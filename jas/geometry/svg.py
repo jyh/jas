@@ -25,6 +25,7 @@ from geometry.element import (
     FillRule, Visibility,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
+from geometry.path_ops import plain_segments
 
 _PT_TO_PX = 96.0 / 72.0
 
@@ -1170,20 +1171,27 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
         i += 1
         return v
 
+    def _next_flag() -> bool:
+        """An arc's mark is one digit, whatever follows it (``a2 2 0 012 2``)."""
+        num = tokens[i][1] if i < len(tokens) else ""
+        if len(num) > 1 and num[0] in "01":
+            tokens[i:i + 1] = [("", num[0]), ("", num[1:])]
+        return _next_num() != 0
+
     def _update(x: float, y: float) -> None:
         nonlocal cur_x, cur_y
         cur_x, cur_y = x, y
 
+    cmd = ""
     while i < len(tokens):
         cmd_str, num_str = tokens[i]
         if cmd_str:
             cmd = cmd_str
             i += 1
-        elif num_str:
-            pass  # implicit repeat of previous command
-        else:
-            i += 1
+        elif not num_str or cmd in ("", "Z", "z"):
+            i += 1  # a number before any command, or after a close, is nobody's
             continue
+        # A number elsewhere repeats the command before it.
 
         if cmd in ("Z", "z"):
             commands.append(ClosePath())
@@ -1193,11 +1201,13 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
             commands.append(MoveTo(_pt(x), _pt(y)))
             _update(x, y)
             start_x, start_y = x, y
+            cmd = "L"  # the numbers after a move draw lines
         elif cmd == "m":
             x, y = cur_x + _next_num(), cur_y + _next_num()
             commands.append(MoveTo(_pt(x), _pt(y)))
             _update(x, y)
             start_x, start_y = x, y
+            cmd = "l"
         elif cmd == "L":
             x, y = _next_num(), _next_num()
             commands.append(LineTo(_pt(x), _pt(y)))
@@ -1267,8 +1277,8 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
         elif cmd == "A":
             rx, ry = _next_num(), _next_num()
             rotation = _next_num()
-            large_arc = _next_num() != 0
-            sweep = _next_num() != 0
+            large_arc = _next_flag()
+            sweep = _next_flag()
             x, y = _next_num(), _next_num()
             commands.append(ArcTo(_pt(rx), _pt(ry), rotation, large_arc, sweep,
                                   _pt(x), _pt(y)))
@@ -1276,8 +1286,8 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
         elif cmd == "a":
             rx, ry = _next_num(), _next_num()
             rotation = _next_num()
-            large_arc = _next_num() != 0
-            sweep = _next_num() != 0
+            large_arc = _next_flag()
+            sweep = _next_flag()
             x, y = cur_x + _next_num(), cur_y + _next_num()
             commands.append(ArcTo(_pt(rx), _pt(ry), rotation, large_arc, sweep,
                                   _pt(x), _pt(y)))
@@ -1285,7 +1295,7 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
         else:
             i += 1  # skip unsupported commands
 
-    return tuple(commands)
+    return plain_segments(commands)
 
 
 _SVG_NS = "http://www.w3.org/2000/svg"

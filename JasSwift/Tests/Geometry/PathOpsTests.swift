@@ -374,3 +374,17 @@ import Testing
         }
     }
 }
+
+// MARK: - A path as it is opened
+
+/// What a path opens as is the shared pair's (`foreign_curves.svg` and its twin).
+/// An arc past what a number holds is in no file a browser reads. Mirrors the
+/// Rust arm.
+@Test func anArcPastWhatANumberHoldsIsTheLineToItsEnd() {
+    for r in [1e200, 1e308, Double.infinity, Double.nan] {
+        for large in [false, true] {
+            let arc = PathCommand.arcTo(rx: r, ry: r, rotation: 0, largeArc: large, sweep: true, x: 10, y: 0)
+            #expect(plainSegments([.moveTo(0, 0), arc]) == [.moveTo(0, 0), .lineTo(10, 0)], "\(r) \(large)")
+        }
+    }
+}

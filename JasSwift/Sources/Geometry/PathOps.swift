@@ -67,6 +67,115 @@ public func cmdStartPoint(_ cmds: [PathCommand], _ cmdIdx: Int) -> (Double, Doub
     return cmdEndpoint(cmds[cmdIdx - 1]) ?? (0, 0)
 }
 
+// MARK: - A path as it is opened: lines and curves that say all they are
+
+/// The same path with no command that leans on the one before it: a curve that
+/// carries on from the last (`S`, `T`) with its first handle written out, and an
+/// arc (`A`) as one cubic for each quarter turn, or part of one.
+///
+/// Every way into a document reads its paths through this (the SVG reader, and
+/// the reader of work saved inside the app), so what draws, selects, dashes, cuts
+/// or prints a path never meets one of the three. Mirrors Rust `plain_segments`.
+public func plainSegments(_ commands: [PathCommand]) -> [PathCommand] {
+    var out: [PathCommand] = []
+    out.reserveCapacity(commands.count)
+    var at = (0.0, 0.0), start = (0.0, 0.0)
+    // The last handle of the curve just drawn, if that was a cubic, or a
+    // quadratic: each carries on from its own kind alone.
+    var cubic: (Double, Double)?, quad: (Double, Double)?
+    for cmd in commands {
+        let (fromCubic, fromQuad) = (cubic, quad)
+        (cubic, quad) = (nil, nil)
+        func mirrored(_ h: (Double, Double)?) -> (Double, Double) {
+            h.map { (2 * at.0 - $0.0, 2 * at.1 - $0.1) } ?? at
+        }
+        switch cmd {
+        case .smoothCurveTo(let x2, let y2, let x, let y):
+            let (x1, y1) = mirrored(fromCubic)
+            cubic = (x2, y2)
+            out.append(.curveTo(x1: x1, y1: y1, x2: x2, y2: y2, x: x, y: y))
+        case .smoothQuadTo(let x, let y):
+            let (x1, y1) = mirrored(fromQuad)
+            quad = (x1, y1)
+            out.append(.quadTo(x1: x1, y1: y1, x: x, y: y))
+        case .arcTo(let rx, let ry, let rotation, let large, let sweep, let x, let y):
+            out += arcCurves(from: at, radii: (rx, ry), rotation: rotation, large: large, sweep: sweep, to: (x, y))
+        case .curveTo(_, _, let x2, let y2, _, _):
+            cubic = (x2, y2)
+            out.append(cmd)
+        case .quadTo(let x1, let y1, _, _):
+            quad = (x1, y1)
+            out.append(cmd)
+        case .moveTo, .lineTo, .closePath:
+            out.append(cmd)
+        }
+        at = cmdEndpoint(cmd) ?? start
+        if case .moveTo = cmd { start = at }
+    }
+    return out
+}
+
+/// An arc of an ellipse as cubic curves, one for each quarter turn or part of one
+/// (SVG 2, implementation notes B.2). Sizes too small to reach from `from` to `to`
+/// are grown until they do; an arc with no size, or that ends where it starts, is
+/// the line to its end, as a browser draws it. Mirrors Rust `arc_curves`, sum for
+/// sum: the two write the same digits.
+private func arcCurves(
+    from: (Double, Double), radii: (Double, Double), rotation: Double,
+    large: Bool, sweep: Bool, to: (Double, Double)
+) -> [PathCommand] {
+    let line = [PathCommand.lineTo(to.0, to.1)]
+    let (rx, ry) = (abs(radii.0), abs(radii.1))
+    if rx == 0 || ry == 0 || from == to { return line }
+    let turned = rotation * (Double.pi / 180)
+    let (sin, cos) = (Foundation.sin(turned), Foundation.cos(turned))
+    // Half the way from end to end, where the ellipse is a circle of radius 1 that
+    // stands level.
+    let (hx, hy) = ((to.0 - from.0) / 2, (to.1 - from.1) / 2)
+    let (ux, uy) = ((cos * hx + sin * hy) / rx, (cos * hy - sin * hx) / ry)
+    let reach = (ux * ux + uy * uy).squareRoot()
+    // The short way round so large a circle leaves the line by less than a hair of
+    // it, and the sums below would lose that hair and more.
+    if !large && reach < 1e-7 { return line }
+    // The centre is `rise` half-ways off the middle, square to the way. Half a turn
+    // is its own case: there the last digit of `reach`, which is not the same on
+    // every computer, would move the centre by its square root. It is also the arc
+    // whose sizes are grown: round the middle, through both ends.
+    var (rise, turn) = (0.0, Double.pi)
+    if !(reach > 1 - 1e-12) {
+        let short = 2 * asin(reach)
+        (rise, turn) = ((1 - reach * reach).squareRoot() / reach, large ? 2 * Double.pi - short : short)
+    }
+    if large == sweep { rise = -rise }
+    let (cx, cy) = (-rise * uy, rise * ux)
+    if !sweep { turn = -turn }
+    let pieces = max(1, (abs(turn) / (Double.pi / 2) - 1e-6).rounded(.up))
+    let handle = 4.0 / 3.0 * tan(turn / pieces / 4)
+    // The point of that circle `i` pieces on from the start, as a direction from the
+    // centre, and the place on the page of a point beside it.
+    let (sx, sy) = (-ux - cx, -uy - cy)
+    func on(_ i: Double) -> (Double, Double) {
+        let (s, c) = (Foundation.sin(turn * i / pieces), Foundation.cos(turn * i / pieces))
+        return (sx * c - sy * s, sx * s + sy * c)
+    }
+    let (mx, my) = ((from.0 + to.0) / 2, (from.1 + to.1) / 2)
+    func place(_ px: Double, _ py: Double) -> (Double, Double) {
+        let (x, y) = ((cx + px) * rx, (cy + py) * ry)
+        return (mx + cos * x - sin * y, my + sin * x + cos * y)
+    }
+    var out: [PathCommand] = []
+    for i in 0..<Int(pieces) {
+        let (a, b) = (on(Double(i)), on(Double(i) + 1))
+        let (x1, y1) = place(a.0 - handle * a.1, a.1 + handle * a.0)
+        let (x2, y2) = place(b.0 + handle * b.1, b.1 - handle * b.0)
+        let (x, y) = i + 1 == Int(pieces) ? to : place(b.0, b.1)
+        // Sizes past what a number holds draw nothing anyone could see bend.
+        guard [x1, y1, x2, y2, x, y].allSatisfy(\.isFinite) else { return line }
+        out.append(.curveTo(x1: x1, y1: y1, x2: x2, y2: y2, x: x, y: y))
+    }
+    return out
+}
+
 // MARK: - Flattening
 
 /// Flatten path commands into a polyline with a parallel cmd-index

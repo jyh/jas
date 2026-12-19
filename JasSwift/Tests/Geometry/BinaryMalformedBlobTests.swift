@@ -757,6 +757,9 @@ private func onBigStack<T>(_ body: @escaping () -> T) -> T {
             Issue.record("expected Path at index 3"); continue
         }
         #expect(p.fillRule == .evenodd)
-        #expect(p.d.count == 2)
+        // The arc is read whole, as the curves it is.
+        guard case .path(let saved) = path else { Issue.record("expected Path"); continue }
+        #expect(p.d == plainSegments(saved.d))
+        #expect(p.d.count > 2)
     }
 }

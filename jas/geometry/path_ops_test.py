@@ -15,11 +15,68 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from geometry import path_ops, regular_shapes
-from geometry.element import ClosePath, CurveTo, LineTo, MoveTo
+from geometry.element import ArcTo, ClosePath, CurveTo, LineTo, MoveTo, QuadTo
 
 
 def _close(a, b, tol=1e-9):
     return abs(a - b) < tol
+
+
+# ── A path as it is opened ───────────────────────────────
+
+
+class TestPlainSegments:
+    def test_every_path_of_the_shared_pair(self):
+        # The SVG reader's own words for the same paths (Chrome draws the two
+        # files alike; the app readers are held to the same pair).
+        import re
+        from geometry.svg import _parse_path_d
+        here = os.path.join(_REPO_ROOT, "test_fixtures", "svg")
+        paths = [re.findall(r' d="([^"]*)"', open(os.path.join(here, f), encoding="utf-8").read())
+                 for f in ("foreign_curves.svg", "foreign_curves_plain.svg")]
+        assert len(paths[0]) == len(paths[1]) >= 36
+        for foreign, plain in zip(*paths):
+            got, want = _parse_path_d(foreign), _parse_path_d(plain)
+            assert [type(c) for c in got] == [type(c) for c in want], foreign
+            assert {type(c) for c in got} <= {MoveTo, LineTo, CurveTo, QuadTo, ClosePath}
+            for a, b in zip(got, want):
+                assert all(_close(x, y, 1e-6) for x, y in zip(vars(a).values(), vars(b).values())), foreign
+
+    def test_a_number_that_is_nobodys_is_passed_over(self):
+        from geometry.svg import _parse_path_d
+        assert _parse_path_d("5 M0 0L9 0Z 7 8") == (MoveTo(0, 0), LineTo(6.75, 0), ClosePath())
+
+    def test_an_arc_keeps_to_its_ellipse(self):
+        for large in (False, True):
+            for sweep in (False, True):
+                d = path_ops.plain_segments((MoveTo(5, 7), ArcTo(40, 25, 33, large, sweep, 41, 19)))
+                c, s = math.cos(math.radians(33)), math.sin(math.radians(33))
+                # The centre is the one point as far, by the ellipse's measure,
+                # from both ends and from the end of each piece.
+                at, unit = (5, 7), lambda p: ((c * p[0] + s * p[1]) / 40, (c * p[1] - s * p[0]) / 25)
+                points = [unit(at)]
+                for curve in d[1:]:
+                    points += [unit(path_ops.eval_cubic(*at, curve.x1, curve.y1, curve.x2, curve.y2,
+                                                        curve.x, curve.y, i / 8)) for i in range(1, 9)]
+                    at = (curve.x, curve.y)
+                assert at == (41, 19)
+                (ax, ay), (bx, by) = points[0], points[-1]
+                h = math.hypot(bx - ax, by - ay) / 2
+                off = math.sqrt(1 - h * h) / h * (1 if large != sweep else -1) / 2
+                centre = ((ax + bx) / 2 - off * (by - ay), (ay + by) / 2 + off * (bx - ax))
+                for p in points:
+                    assert _close(math.hypot(p[0] - centre[0], p[1] - centre[1]), 1, 3e-4), (large, sweep, p)
+                # The long way round is more than half of it.
+                assert (len(d) - 1 > 2) == large
+
+    def test_sizes_past_what_a_number_holds_are_a_line(self):
+        for r in (1e200, 1e308, float("inf")):
+            for large in (False, True):
+                arc = ArcTo(r, r, 0, large, True, 10, 0)
+                assert path_ops.plain_segments((MoveTo(0, 0), arc)) == (MoveTo(0, 0), LineTo(10, 0)), (r, large)
+        # One size that a number holds, and a curve that it does not.
+        tall = ArcTo(8, 1.7e308, 0, True, True, 10, 0)
+        assert path_ops.plain_segments((MoveTo(0, 0), tall)) == (MoveTo(0, 0), LineTo(10, 0))
 
 
 # ── Basic helpers ────────────────────────────────────────

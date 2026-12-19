@@ -2143,7 +2143,7 @@ private func parsePathD(_ d: String) -> [PathCommand] {
         default: break
         }
     }
-    return commands
+    return plainSegments(commands)
 }
 
 /// The number `name` says. `inf` and `nan` parse, and a size without an end is no

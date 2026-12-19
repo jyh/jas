@@ -21,10 +21,10 @@
 //! recorded scenes in `painter/testdata/` the command census is
 //! `M 30 · L 68 · C 5 · Q 17 · Z 23` — no `S`, no `T`, no `A`. The smooth
 //! variants are implemented here anyway because their reflection law is short
-//! and testable. `ArcTo` REFUSES: B1 found it is emitted by no production call
-//! site and covered by no golden, so an implementation would ship untested, and
-//! a wrong arc is the kind of error that looks like a slightly different curve
-//! rather than a failure.
+//! and testable. `ArcTo` REFUSES: no opened document holds one since 2026-12-18
+//! (a file's arcs are opened as curves, `path_ops::plain_segments`) and no golden
+//! covers one, so an implementation would ship untested, and a wrong arc is the
+//! kind of error that looks like a slightly different curve rather than a failure.
 
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -154,46 +154,21 @@ pub fn build(factory: &ID2D1Factory, path: &[PathCommand], winding: FillRule)
                 PathCommand::ArcTo { .. } => {
                     // Refuse rather than approximate: a wrong arc reads as a
                     // slightly different curve, not as a failure, so building
-                    // it blind would ship untested geometry. That much stands.
+                    // it blind would ship untested geometry.
                     //
-                    // THE REASON THIS USED TO GIVE WAS FALSE, and it is
-                    // corrected here rather than quietly dropped, because the
-                    // next reader would have acted on it. It said "B1
-                    // established no production call site emits an arc and no
-                    // golden covers one." Measured 2026-08-05:
-                    //
-                    //   svg.rs:1828 / :1842   the SVG parser EMITS ArcTo, for
-                    //                         both `A` and `a`
-                    //   binary.rs:998         arcs survive the binary codec
-                    //   element_render.rs:428 path_painter_inputs does NOT
-                    //                         filter them -- it refuses
-                    //                         freeform gradients, brushes,
-                    //                         width points, arrowheads and
-                    //                         anchor-dash, then passes `e.d`
-                    //                         through verbatim
-                    //
-                    // So the route from "open an SVG containing an arc" to this
-                    // panic is unbroken, and every rounded shape exported by a
-                    // mainstream tool arrives as an arc. What is true is only
-                    // that Direct2D IS NOT PRODUCTION-WIRED: nothing outside
-                    // painter/direct2d/ references it and `d2d` is off by
-                    // default. This panic is armed by wiring it up, which is
-                    // what B1 is building toward -- so it needs a gate before
-                    // that lands, not after.
-                    //
-                    // A golden does cover an arc, incidentally:
-                    // test_fixtures/svg/path_all_commands.svg. It is consumed
-                    // only by the SVG-parse and binary round-trip checks, both
-                    // structural, so nothing renders it.
+                    // Until 2026-12-18 every page with an arc from another
+                    // program came here and was refused whole. The SVG reader
+                    // and the reader of saved work now write an arc out as
+                    // curves (`path_ops::plain_segments`), so one that comes
+                    // here was put in the document by the program itself.
                     if open {
                         sink.EndFigure(D2D1_FIGURE_END_OPEN);
                     }
                     let _ = sink.Close();
                     unimplemented!(
-                        "PathCommand::ArcTo has no Direct2D implementation yet. D2D1_ARC_SEGMENT \
-                         is endpoint-parameterised and needs a full-sweep split; B1 established \
-                         no production call site emits one and no golden covers one, so building \
-                         it blind would ship untested geometry."
+                        "PathCommand::ArcTo has no Direct2D implementation. A file's arcs are \
+                         opened as curves (path_ops::plain_segments), so nothing should \
+                         bring one here; write it out as curves where it is made."
                     );
                 }
                 PathCommand::ClosePath => {
@@ -357,7 +332,7 @@ mod tests {
     /// ArcTo must REFUSE. An approximated arc reads as a slightly different
     /// curve rather than as a failure, which is the worst way to be wrong.
     #[test]
-    #[should_panic(expected = "no Direct2D implementation yet")]
+    #[should_panic(expected = "PathCommand::ArcTo has no Direct2D implementation")]
     fn arcto_refuses_rather_than_approximating() {
         let (_t, f) = factory();
         let p = vec![

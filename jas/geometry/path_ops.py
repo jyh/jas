@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from geometry.element import (
     FLATTEN_STEPS,
+    ArcTo,
     ClosePath,
     CurveTo,
     LineTo,
@@ -62,6 +63,8 @@ def cmd_endpoint(cmd: PathCommand) -> tuple[float, float] | None:
         return (cmd.x, cmd.y)
     if isinstance(cmd, SmoothQuadTo):
         return (cmd.x, cmd.y)
+    if isinstance(cmd, ArcTo):
+        return (cmd.x, cmd.y)
     return None
 
 
@@ -85,6 +88,111 @@ def cmd_start_point(cmds, cmd_idx: int) -> tuple[float, float]:
     prev = cmds[cmd_idx - 1]
     ep = cmd_endpoint(prev)
     return ep if ep is not None else (0.0, 0.0)
+
+
+# ── A path as it is opened: lines and curves that say all they are ──
+
+
+def plain_segments(commands) -> tuple[PathCommand, ...]:
+    """The same path with no command that leans on the one before it: a curve
+    that carries on from the last (``S``, ``T``) with its first handle written
+    out, and an arc (``A``) as one cubic for each quarter turn, or part of one.
+
+    Every way into a document reads its paths through this (the SVG reader, and
+    the reader of work saved inside the app), so what draws, selects, dashes,
+    cuts or prints a path never meets one of the three. Mirrors Rust
+    ``plain_segments``."""
+    out: list[PathCommand] = []
+    at = start = (0.0, 0.0)
+    # The last handle of the curve just drawn, if that was a cubic, or a
+    # quadratic: each carries on from its own kind alone.
+    cubic = quad = None
+    for cmd in commands:
+        from_cubic, from_quad, cubic, quad = cubic, quad, None, None
+
+        def mirrored(h, at=at):
+            return at if h is None else (2.0 * at[0] - h[0], 2.0 * at[1] - h[1])
+
+        if isinstance(cmd, SmoothCurveTo):
+            cubic = (cmd.x2, cmd.y2)
+            out.append(CurveTo(*mirrored(from_cubic), cmd.x2, cmd.y2, cmd.x, cmd.y))
+        elif isinstance(cmd, SmoothQuadTo):
+            quad = mirrored(from_quad)
+            out.append(QuadTo(*quad, cmd.x, cmd.y))
+        elif isinstance(cmd, ArcTo):
+            out.extend(_arc_curves(at, cmd))
+        else:
+            if isinstance(cmd, CurveTo):
+                cubic = (cmd.x2, cmd.y2)
+            elif isinstance(cmd, QuadTo):
+                quad = (cmd.x1, cmd.y1)
+            out.append(cmd)
+        at = cmd_endpoint(cmd) or start
+        if isinstance(cmd, MoveTo):
+            start = at
+    return tuple(out)
+
+
+def _arc_curves(begin: tuple[float, float], arc: ArcTo) -> list[PathCommand]:
+    """An arc of an ellipse as cubic curves, one for each quarter turn or part
+    of one (SVG 2, implementation notes B.2). Sizes too small to reach from
+    ``begin`` to the end are grown until they do; an arc with no size, or that
+    ends where it starts, is the line to its end, as a browser draws it. Mirrors
+    Rust ``arc_curves``, sum for sum: the two write the same digits."""
+    end, line = (arc.x, arc.y), [LineTo(arc.x, arc.y)]
+    rx, ry = abs(arc.rx), abs(arc.ry)
+    if rx == 0 or ry == 0 or begin == end:
+        return line
+    sin, cos = math.sin(math.radians(arc.x_rotation)), math.cos(math.radians(arc.x_rotation))
+    # Half the way from end to end, where the ellipse is a circle of radius 1
+    # that stands level.
+    hx, hy = (end[0] - begin[0]) / 2.0, (end[1] - begin[1]) / 2.0
+    ux, uy = (cos * hx + sin * hy) / rx, (cos * hy - sin * hx) / ry
+    reach = math.sqrt(ux * ux + uy * uy)
+    # The short way round so large a circle leaves the line by less than a hair
+    # of it, and the sums below would lose that hair and more.
+    if not math.isfinite(reach) or reach < (1e-300 if arc.large_arc else 1e-7):
+        return line
+    # The centre is ``rise`` half-ways off the middle, square to the way. Half a
+    # turn is its own case: there the last digit of ``reach``, which is not the
+    # same on every computer, would move the centre by its square root. It is
+    # also the arc whose sizes are grown: round the middle, through both ends.
+    rise, turn = 0.0, math.pi
+    if reach <= 1.0 - 1e-12:
+        short = 2.0 * math.asin(reach)
+        rise = math.sqrt(1.0 - reach * reach) / reach
+        turn = 2.0 * math.pi - short if arc.large_arc else short
+    if arc.large_arc == arc.sweep:
+        rise = -rise
+    cx, cy = -rise * uy, rise * ux
+    if not arc.sweep:
+        turn = -turn
+    pieces = max(1, math.ceil(abs(turn) / (math.pi / 2.0) - 1e-6))
+    handle = 4.0 / 3.0 * math.tan(turn / pieces / 4.0)
+    # The point of that circle ``i`` pieces on from the start, as a direction
+    # from the centre, and the place on the page of a point beside it.
+    sx, sy = -ux - cx, -uy - cy
+
+    def on(i):
+        s, c = math.sin(turn * i / pieces), math.cos(turn * i / pieces)
+        return sx * c - sy * s, sx * s + sy * c
+
+    mx, my = (begin[0] + end[0]) / 2.0, (begin[1] + end[1]) / 2.0
+
+    def place(px, py):
+        x, y = (cx + px) * rx, (cy + py) * ry
+        return mx + cos * x - sin * y, my + sin * x + cos * y
+
+    out: list[PathCommand] = []
+    for i in range(pieces):
+        (ax, ay), (bx, by) = on(i), on(i + 1)
+        last = end if i + 1 == pieces else place(bx, by)
+        points = (*place(ax - handle * ay, ay + handle * ax), *place(bx + handle * by, by - handle * bx), *last)
+        # Sizes past what a number holds draw nothing anyone could see bend.
+        if not all(map(math.isfinite, points)):
+            return line
+        out.append(CurveTo(*points))
+    return out
 
 
 # ── Flattening ───────────────────────────────────────────

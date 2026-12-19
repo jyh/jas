@@ -1162,8 +1162,8 @@ private func addPathCommands(_ ctx: CGContext, _ commands: [PathCommand]) {
                              control: CGPoint(x: qCtrl.0, y: qCtrl.1))
             cur = (x, y); prevCubicCp = nil; prevQuadCp = qCtrl
         case .arcTo(_, _, _, _, _, let x, let y):
-            // Phase 1B deferral: arc-as-line fallback. Real arc
-            // flattening is part of the arc-extrema gap backlog.
+            // A straight line to the end. No opened document holds an arc: the
+            // readers write each out as curves (`plainSegments`).
             ctx.addLine(to: CGPoint(x: x, y: y))
             cur = (x, y); prevCubicCp = nil; prevQuadCp = nil
         case .closePath:
