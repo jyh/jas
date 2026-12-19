@@ -4346,7 +4346,7 @@ mod laid_out_runs_pixel_tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "paint/strokes.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 41, "the corpus shrank");
+        assert!(cases.len() >= 42, "the corpus shrank");
         let _libs = register_brush_libraries(corpus["brushes"].clone());
         let wrong: Vec<String> = cases.iter().filter_map(|c| {
             let pixels = |body: &str| {

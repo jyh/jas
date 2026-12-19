@@ -783,7 +783,7 @@ pub(super) struct PdfBuilder {
 }
 
 impl PdfBuilder {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             bytes: Vec::new(),
             offsets: Vec::new(),
@@ -897,7 +897,7 @@ impl PdfBuilder {
         self.bytes.extend_from_slice(trailer.as_bytes());
     }
 
-    fn into_bytes(self) -> Vec<u8> {
+    pub(super) fn into_bytes(self) -> Vec<u8> {
         self.bytes
     }
 }

@@ -547,3 +547,29 @@ fn ramp(stops: &[ColorStop], of: impl Fn(&Color) -> Vec<f64>) -> String {
             vec!["0 1"; parts.len()].join(" ")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The contract of a layer (`Painter::pop_isolated_layer`): it is put down at
+    /// its own alpha times that of the groups it is in. The document's walk gives a
+    /// layer the whole product itself, so only this says it.
+    #[test]
+    fn a_layer_in_a_faded_group_is_faded_by_both() {
+        let mut file = PdfBuilder::new();
+        let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 });
+        p.push_group(0.5, BlendMode::Normal);
+        p.push_isolated_layer(0.5, BlendMode::Normal);
+        p.fill_rect(Rect { x: 1.0, y: 1.0, w: 2.0, h: 2.0 }, &Brush::Solid(Color::BLACK), 1.0);
+        p.pop_isolated_layer();
+        p.pop_group();
+        let (page, uses) = p.finish();
+        let state = page.split("/E").nth(1).and_then(|s| s.split(' ').next()).expect("a graphics state");
+        assert!(uses.contains(&format!("/E{state} {state} 0 R")), "{uses}");
+        let written = String::from_utf8_lossy(&file.into_bytes()).into_owned();
+        assert!(written.contains(&format!("{state} 0 obj\n<< /Type /ExtGState /ca 0.25 /CA 0.25 >>")), "{written}");
+        // And what is in it is not faded once more.
+        assert_eq!(written.matches("/ca ").count(), 1, "{written}");
+    }
+}

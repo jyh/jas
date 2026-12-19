@@ -2438,14 +2438,18 @@ pub(crate) mod tests {
             doc.replace_element(&vec![0, 0], elem)
         };
         let (mut wrong, mut compared) = (vec![], 0);
-        for (file, drawn) in [("strokes", "drawn"), ("scaled_shapes", "scaled"), ("live_copies", "copy")] {
+        for (file, drawn) in [("strokes", "drawn"), ("scaled_shapes", "scaled"), ("live_copies", "copy"), ("printed", "drawn")] {
             let corpus: serde_json::Value = serde_json::from_str(&read_fixture(&format!("paint/{file}.json"))).unwrap();
             let _brushes = crate::algorithms::brush_json::register_brush_libraries(corpus["brushes"].clone());
             for c in corpus["cases"].as_array().unwrap() {
                 let name = format!("{file}: {}", c["name"].as_str().unwrap());
                 // A mask under the operation, and a colour the copy takes: the canvas's own readers have them.
                 if !c["child_mask"].is_null() || !c["fill"].is_null() { continue }
-                let page = |side: &str| printed_page(&masked(open(c["defs"].as_str().unwrap_or_default(), c[side].as_str().unwrap()), c["mask"].as_str()));
+                let page = |side: &str| {
+                    let own = if side == "same_as" { c["same_defs"].as_str() } else { None };
+                    let defs = own.or(c["defs"].as_str()).unwrap_or_default();
+                    printed_page(&masked(open(defs, c[side].as_str().unwrap()), c["mask"].as_str()))
+                };
                 let (Some((width, a)), Some((_, b))) = (page(drawn), page("same_as")) else { return };
                 let inked = b.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
                 let off = strays(width, &a, &b) + strays(width, &b, &a);
@@ -2480,6 +2484,10 @@ pub(crate) mod tests {
             (board.x, board.y, board.width, board.height) = (0.0, 0.0, a7::W as f64, a7::H as f64);
             board.fill = crate::document::artboard::ArtboardFill::Color("#cccc33".into());
             doc.artboards = vec![board];
+            // With a layer between them that draws nothing the two are the same.
+            let mut between = doc.layers[0].clone();
+            between.children_mut().unwrap().clear();
+            doc.layers.insert(1, between);
             let Some((width, px)) = printed_page(&doc) else { return };
             for x in [a7::OVERLAP_X, a7::LEAF_X, a7::OUTSIDE_X] {
                 let i = (a7::Y as usize * width + x as usize) * 3;
@@ -2488,6 +2496,19 @@ pub(crate) mod tests {
             }
             compared += 1;
         }
+        // The drawing stops at the bleed: the marks have the rest of the page.
+        let mut doc = open("", "<rect x=\"-400\" y=\"-400\" width=\"1200\" height=\"1200\" fill=\"rgb(220,20,60)\" stroke=\"none\"/>");
+        let mut board = crate::document::artboard::Artboard::default_with_id("a".into());
+        (board.x, board.y, board.width, board.height) = (0.0, 0.0, 100.0, 100.0);
+        doc.artboards = vec![board];
+        let marks = &mut doc.print_preferences.marks_and_bleed;
+        (marks.trim_marks, marks.use_document_bleed, marks.mark_offset) = (true, false, 6.0);
+        (marks.bleed_left, marks.bleed_right, marks.bleed_top, marks.bleed_bottom) = (10.0, 10.0, 10.0, 10.0);
+        let Some((width, px)) = printed_page(&doc) else { return };
+        let row = &px[width * 3 * 60..width * 3 * 61];
+        let red = row.chunks(3).filter(|p| *p == [220, 20, 60]).count();
+        if width != 160 || red != 120 { wrong.push(format!("the bleed: {red} of {width} across are red, want 120 of 160")); }
+        compared += 1;
         for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
             let Some((width, px)) = printed_page(&doc) else { return };
             wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
@@ -2496,7 +2517,7 @@ pub(crate) mod tests {
             }));
             compared += 1;
         }
-        assert!(compared >= 200, "only {compared} pages compared");
+        assert!(compared >= 212, "only {compared} pages compared");
         assert!(wrong.is_empty(), "{} wrong of {compared}:\n{}", wrong.len(), wrong.join("\n"));
     }
 
