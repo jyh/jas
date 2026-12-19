@@ -166,9 +166,10 @@ All ids are minted by the initiator and carried verbatim in the op payload
   of what it draws (id-less, per `clear_ids`), so that nothing on the page looks
   different; the master and other instances are untouched. The copy wears what
   the instance wore: its transforms, its paint, its opacity over the original's,
-  its mode, its mask, its name, its lock. Where the original cannot wear it (both
-  have a mode; or the instance has a mask, and the original a mode, a mask or a
-  turn of its own), a group round the original does.
+  its mode, its mask, its name, its lock. Where the original cannot wear it (it
+  has a mode, and the instance a mode or a fade, which shuts the original's mode
+  off from the page; or the instance has a mask, and the original a mode, a mask
+  or a turn of its own), a group round the original does.
 - **Redefine:** replace a master's element in `doc.symbols` with the current
   selection; all instances re-resolve next paint.
 

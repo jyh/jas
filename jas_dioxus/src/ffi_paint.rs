@@ -1901,8 +1901,8 @@ mod tests {
                    "and it must be THE DOCUMENT'S colour, not merely different");
     }
 
-    /// `paint/blend.json`, read from the surface: a thing is blended once, as a
-    /// whole (OPACITY.md, Blending).
+    /// `paint/blend.json` and `faded.json`, read from the surface: a thing is
+    /// blended, and faded, once, as a whole (OPACITY.md, Blending and Fading).
     #[test]
     fn a_thing_is_blended_once_as_a_whole() {
         let mut wrong = vec![];

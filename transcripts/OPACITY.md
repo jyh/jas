@@ -214,6 +214,27 @@ the page; and the stroke of a multiplied shape hides the shape's own fill.
   lands, which is the same picture without a layer.
 - An outline (outline mode) is never blended: it shows the shape, not its looks.
 
+### Fading
+
+**An opacity fades a thing once, as a whole**, as a blending mode blends it, and
+as a browser draws the saved file. Where two members of a half-faded group
+overlap, the upper one hides the lower and the page shows through the upper one;
+the stroke of a half-faded shape hides the shape's own fill.
+
+- One fade after another is their product: a 50 % member of a 50 % group is a
+  quarter there.
+- A faded group is a picture of its own, so a member's blending mode blends with
+  the members under it and not with the page.
+- A thing that paints each place once (one fill, one stroke, members that are
+  one such thing) is faded as it lands, which is the same picture without a
+  layer.
+- An outline is not drawn apart, as it is not blended.
+- The dimming of what is outside an isolated group is not an opacity of the
+  artist's: it dims each thing as it lands.
+
+Until 2026-12-18 an opacity went into each thing that was painted, and a
+half-faded group showed its members through each other.
+
 This is what `mix-blend-mode` says in the file and what a browser draws. Pinned
 in pixels by `test_fixtures/paint/blend.json` for the browser, the Mac and
 Windows. Until 2026-12-18 a mode on a group, a layer or a live copy changed
@@ -267,6 +288,10 @@ group product multiplies into **each body primitive**:
 ```
   effective alpha = own_opacity  ·  compositeOf( body primitives, each at ∏ ancestor alphas )
 ```
+
+Since 2026-12-18 an ancestor that is faded, and holds what may paint a place
+twice, is drawn apart itself (Fading, above), so the ancestors' alpha that
+arrives here is 1 but for the dimming round an isolated group.
 
 The mask artwork is itself isolated: it renders on a fresh transparent
 surface at alpha context 1.0, so nothing outside the element modulates it.

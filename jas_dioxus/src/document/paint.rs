@@ -157,7 +157,7 @@ pub fn emit_document_with_index(
     }
 }
 
-/// `test_fixtures/paint/blend.json`, shared by the arms that read pixels: the
+/// `test_fixtures/paint/blend.json` and `faded.json`, shared by the arms that read pixels: the
 /// browser's (`canvas::render`) and Windows's (`ffi_paint`). Swift's reader is
 /// `Tests/Canvas/BlendTests.swift`.
 #[cfg(test)]
@@ -167,13 +167,14 @@ pub(crate) mod blend_corpus {
 
     /// (name, the drawing on its white page, the colour at each place).
     pub(crate) fn cases() -> Vec<(String, Document, Vec<([u32; 2], [u8; 3])>)> {
-        let corpus: serde_json::Value = serde_json::from_str(
-            include_str!(concat!("../../../test_fixtures/", "paint/blend.json"))).unwrap();
+        let corpora = [include_str!(concat!("../../../test_fixtures/", "paint/blend.json")),
+                       include_str!(concat!("../../../test_fixtures/", "paint/faded.json"))]
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap());
         let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><rect width=\"100\" height=\"100\" fill=\"rgb(255,255,255)\" stroke=\"none\"/></g>{body}</svg>"));
         let mut out = vec![];
-        for c in corpus["cases"].as_array().unwrap() {
-            let name = c["name"].as_str().unwrap();
+        for (file, c) in corpora.iter().zip(["blended", "faded"]).flat_map(|(c, file)| c["cases"].as_array().unwrap().iter().map(move |c| (file, c))) {
+            let name = format!("{file}: {}", c["name"].as_str().unwrap());
             let num = |v: &serde_json::Value| v.as_u64().unwrap() as u32;
             let at: Vec<_> = c["at"].as_array().unwrap().iter()
                 .map(|p| ([num(&p[0]) * 3 / 4, num(&p[1]) * 3 / 4], [0, 1, 2].map(|i| num(&p[2][i]) as u8))).collect();
@@ -199,9 +200,9 @@ pub(crate) mod blend_corpus {
                 }));
                 add(format!("{name}, masked"), doc.replace_element(&last, elem));
             }
-            add(name.to_string(), doc);
+            add(name, doc);
         }
-        assert!(out.len() >= 35, "the corpus shrank: {}", out.len());
+        assert!(out.len() >= 93, "the corpus shrank: {}", out.len());
         out
     }
 
@@ -640,8 +641,9 @@ mod tests {
                    "{:?}", rec.commands());
     }
 
-    /// The parents' alpha and the thing's own are spent once, on the layer: what
-    /// is inside is drawn whole. A shape that paints each place once needs none.
+    /// A thing's own alpha is spent once, on its layer, and so is its parent's:
+    /// what is inside is drawn whole, and it blends with what is in its parent,
+    /// not with the page.
     #[test]
     fn a_blended_things_opacity_is_spent_on_its_layer() {
         use crate::painter::BlendMode as B;
@@ -653,7 +655,7 @@ mod tests {
         doc.layers[0].common_mut().opacity = 0.5;
         let mut rec = RecordingPainter::new();
         emit_document(&mut rec, &doc, DEFAULT_PRECISION);
-        assert_eq!(groups(rec.commands()), ["layer(0.25,Multiply)", "flatten"], "{:?}", rec.commands());
+        assert_eq!(groups(rec.commands()), ["layer(0.5,Normal)", "layer(0.5,Multiply)", "flatten", "flatten"], "{:?}", rec.commands());
         let alphas: Vec<f64> = rec.commands().iter().filter_map(|c| match c {
             Command::FillRect { paint_alpha, .. } | Command::StrokeRect { paint_alpha, .. } => Some(*paint_alpha),
             _ => None,

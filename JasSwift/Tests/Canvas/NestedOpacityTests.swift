@@ -59,10 +59,10 @@ private func makeBitmap() -> (CGContext, UnsafeMutablePointer<UInt8>) {
 }
 
 /// Alpha at the centre of the body, where every fixture's shapes overlap.
-private func centreAlpha(_ elem: Element) -> Int {
+private func centreAlpha(_ elem: Element, under alpha: Double = 1) -> Int {
     let (ctx, buf) = makeBitmap()
     defer { buf.deallocate() }
-    drawElement(ctx, elem)
+    drawElement(ctx, elem, ancestorAlpha: alpha)
     return Int(buf[(4 * bmpW + 4) * 4 + 3])
 }
 
@@ -149,9 +149,10 @@ private func maskedBlackRect(_ opacity: Double) -> Element {
 }
 
 /// Where a masked body overlaps itself, its own opacity is spent once, on the
-/// finished picture, and its parents' multiplies into each thing it paints
-/// (A6 §6.2): the same 0.5 gives 128 in the overlap when it is the group's own
-/// and 191 when it is its parent's. Rust asks both of the web's painters
+/// finished picture, and so is its parent's, which is drawn apart as it is
+/// (OPACITY.md, Fading). An alpha that is no opacity of the artist's, the
+/// dimming round an isolated group, multiplies into each thing it paints (A6
+/// §6.2): the same 0.5 gives 191 in the overlap there, and not 128. Rust asks both of the web's painters
 /// (`a_masked_bodys_own_opacity_is_spent_once_in_both_painters`).
 @Test func aMaskedBodysOwnOpacityIsSpentOnce() {
     let cover = Mask(subtreeElement: .rect(Rect(x: 0, y: 0, width: 8, height: 8, fill: Fill(color: .white))))
@@ -159,6 +160,8 @@ private func maskedBlackRect(_ opacity: Double) -> Element {
         Element.group(Group(children: [blackRect(1), blackRect(1)], opacity: own, mask: cover))
     }
     let itsOwn = centreAlpha(pair(0.5)), itsParents = centreAlpha(.group(Group(children: [pair(1)], opacity: 0.5)))
+    let dimmed = centreAlpha(pair(1), under: 0.5)
     #expect(close(itsOwn, 128), "its own: \(itsOwn)")
-    #expect(close(itsParents, 191), "its parent's: \(itsParents)")
+    #expect(close(itsParents, 128), "its parent's: \(itsParents)")
+    #expect(close(dimmed, 191), "dimmed: \(dimmed)")
 }

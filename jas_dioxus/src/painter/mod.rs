@@ -71,7 +71,10 @@
 //!   product internally; NOTHING reads it back off the context (D3: the
 //!   group-alpha getter dies). `VelloPainter` (PH5) will EMULATE this
 //!   per-primitive rather than use a `push_layer` (a push_layer would isolate
-//!   and stop overlaps compounding — the wrong semantics).
+//!   and stop overlaps compounding — the wrong semantics). ⚠️ This is what the
+//!   OP does, and no longer what an artist's opacity does: `emit_element` draws
+//!   a faded element that may paint a place twice on an isolated layer
+//!   (transcripts/OPACITY.md, Fading; 2026-12-18).
 //!
 //! - **`push_group`'s blend is per primitive.** It carries a
 //!   [`BlendMode`] so the mechanical rewrite of today's per-element

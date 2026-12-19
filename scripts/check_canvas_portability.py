@@ -91,7 +91,7 @@ SRC = REPO / "jas_dioxus" / "src"
 # was created (2026-09-01, PR #71) to be THE ONE COPY of the
 # `save · reset transform · set alpha · set composite op · drawImage · restore`
 # sequence. Matched on code, not prose.
-BLIT = re.compile(r"\bdraw_image_with_html_canvas_element\s*\(")
+BLIT = re.compile(r"\bdraw_image_with_html_canvas_element(?:_and_\w+)?\s*\(")
 
 # The files allowed to spell a blit by hand, and why. ⛔ THIS TABLE MAY ONLY
 # SHRINK, and adding to it is a STOP AND FLAG: a second hand-rolled blit is not
@@ -398,6 +398,8 @@ def self_test() -> int:
     # about them; its own self-test is what stops it going the same way.
     if BLIT.search(COMMENT.sub("", "    // draw_image_with_html_canvas_element in prose")):
         failures.append("blit arm matched prose")
+    if not BLIT.search("        let _ = p.draw_image_with_html_canvas_element_and_dw_and_dh(c, 0.0, 0.0, 1.0, 1.0);"):
+        failures.append("a blit of a part, or to a size, is not seen as one")
     if not BLIT.search("        let _ = p.draw_image_with_html_canvas_element(c, 0.0, 0.0);"):
         failures.append("blit arm missed a real blit")
     # ...and it must not match a NAME that merely contains it.

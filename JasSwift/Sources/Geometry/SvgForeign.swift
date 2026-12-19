@@ -550,6 +550,7 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           // Two opacities multiply, two blend modes are two steps, and a live
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
+          node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
           ["opacity", "mix-blend-mode", "display"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)

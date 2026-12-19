@@ -491,7 +491,7 @@ public struct ReferenceElem: Equatable {
     public func detached(_ resolver: ElementResolver) -> Element? {
         guard var plain = drawn(resolver) else { return nil }
         let blends = plain.blendMode != .normal
-        if blends && blendMode != .normal
+        if blends && (blendMode != .normal || opacity < 1)
             || mask != nil && (blends || plain.mask != nil || plain.transform != nil) {
             return .group(Group(children: [plain], opacity: opacity, transform: transform, locked: locked,
                                 visibility: visibility, blendMode: blendMode, mask: mask, name: name))

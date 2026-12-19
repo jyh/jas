@@ -2221,8 +2221,8 @@ public func blendModeAt(_ elem: Element, _ vis: Visibility) -> BlendMode {
 
 /// Whether `elem` may paint one place more than once. A blending mode blends a
 /// thing once, as a whole (OPACITY.md, Blending), so one that paints more than
-/// once is drawn apart first. One fill, or one stroke, is blended as it lands.
-/// Rust's `may_paint_a_place_twice`.
+/// once is drawn apart first (`isDrawnApart`). One fill, or one stroke, is
+/// blended as it lands. Rust's `may_paint_a_place_twice`.
 public func mayPaintAPlaceTwice(_ elem: Element) -> Bool {
     switch elem {
     case .group, .layer, .text, .textPath, .live(.reference), .live(.transformed): return true
@@ -2231,6 +2231,111 @@ public func mayPaintAPlaceTwice(_ elem: Element) -> Bool {
         if let s = elem.stroke, s.startArrow != .none || s.endArrow != .none { return true }
         return (elem.fill != nil || elem.fillGradient != nil) && (elem.stroke != nil || elem.strokeGradient != nil)
     }
+}
+
+/// Whether `elem`, seen as `vis`, is drawn apart and put down once: a mode
+/// blends a thing, and an opacity fades it, as a whole (OPACITY.md, Blending
+/// and Fading). Not an outline, which shows the shape and not its looks.
+/// `resolver` finds a live copy's original. Rust's `is_drawn_apart`.
+public func isDrawnApart(_ elem: Element, _ vis: Visibility, _ resolver: ElementResolver) -> Bool {
+    /// Whether a fade of `elem` would show one part of it through another.
+    func showsThrough(_ elem: Element, _ resolver: ElementResolver) -> Bool {
+        let members: [Element]
+        var resolver = resolver
+        switch elem {
+        case .group(let g): members = g.children
+        case .layer(let l): members = l.children
+        case .live(.transformed(let t)): members = [t.child]
+        case .live(.reference(let r)):
+            members = r.drawn(resolver).map { [$0] } ?? []
+            resolver = Within(outside: resolver, original: r.target)
+        default: return mayPaintAPlaceTwice(elem)
+        }
+        // What draws one thing is that thing, unless it blends: with what is
+        // drawn with it, which is nothing.
+        guard members.count == 1 else { return !members.isEmpty }
+        return members[0].blendMode != .normal || showsThrough(members[0], resolver)
+    }
+    if vis == .outline { return false }
+    return elem.blendMode != .normal ? mayPaintAPlaceTwice(elem) : elem.opacity < 1 && showsThrough(elem, resolver)
+}
+
+/// A box, in the frame `elem` stands in, that holds all it paints, so that its
+/// layer need be no larger: one of the whole page takes 11 ms here. Nil where
+/// that is not known: a brush, an outline's hairline, a smooth or an arc
+/// segment, letters in a frame, along a path or moved one by one, a shape worked out from others. `above` is the
+/// scale of all it is in: a stroke is as wide as the artist said under any
+/// scale. `resolver` finds a live copy's original. Rust's `painted_box`.
+public func paintedBox(_ elem: Element, above: Double, _ resolver: ElementResolver) -> BBox? {
+    func round(_ b: BBox, _ r: Double) -> BBox { (b.x - r, b.y - r, b.width + 2 * r, b.height + 2 * r) }
+    func mapped(_ b: BBox, _ t: Transform) -> BBox {
+        let at = [(b.x, b.y), (b.x + b.width, b.y), (b.x, b.y + b.height), (b.x + b.width, b.y + b.height)].map { t.applyPoint($0.0, $0.1) }
+        let xs = at.map(\.0), ys = at.map(\.1)
+        return (xs.min()!, ys.min()!, xs.max()! - xs.min()!, ys.max()! - ys.min()!)
+    }
+    if elem.visibility == .outline { return nil }
+    let own = elem.transform ?? .identity
+    let det = abs(own.a * own.d - own.b * own.c).squareRoot()
+    let scale = above * (det > 0 ? det : 1)
+    // In its own frame, and so before its own transform.
+    let inner: BBox
+    switch elem {
+    case .group(_), .layer(_):
+        let children: [Element]
+        switch elem {
+        case .group(let g): children = g.children
+        case .layer(let l): children = l.children
+        default: children = []
+        }
+        var all: BBox?
+        for child in children where child.visibility != .invisible {
+            guard let b = paintedBox(child, above: scale, resolver) else { return nil }
+            let a = all ?? b
+            let left = min(a.x, b.x), top = min(a.y, b.y)
+            all = (left, top, max(a.x + a.width, b.x + b.width) - left, max(a.y + a.height, b.y + b.height) - top)
+        }
+        inner = all ?? (0, 0, 0, 0)
+    case .live(.reference(let r)):
+        guard let original = r.drawn(resolver) else { return (0, 0, 0, 0) }
+        guard let b = paintedBox(original, above: scale, Within(outside: resolver, original: r.target)) else { return nil }
+        inner = b
+    case .live(.transformed(let t)):
+        guard let b = t.scaleStrokes ? paintedBox(t.child, above: scale, resolver).map({ mapped($0, t.matrix) })
+            : paintedBox(mapElementGeometry(t.child, t.matrix), above: scale, resolver) else { return nil }
+        inner = b
+    case .text(let t):
+        func moved(_ shift: String, _ rest: [String]) -> Bool { !["", "super", "sub"].contains(shift) || rest.contains { !$0.isEmpty } }
+        if t.width > 0 || moved(t.baselineShift, [t.rotate, t.horizontalScale, t.verticalScale])
+            || t.tspans.contains(where: { $0.baselineShift != nil || $0.rotate != nil || $0.transform != nil || $0.dx != nil || $0.jasListStyle != nil }) {
+            return nil
+        }
+        // A letter may lean or swing out of its line, by less than two ems.
+        let em = t.tspans.compactMap(\.fontSize).reduce(t.fontSize, max)
+        inner = round(elem.withTransformSet(.identity).bounds, 2 * em)
+    case .textPath, .live: return nil
+    // The path's own bounds take a smooth or an arc segment for less than is
+    // drawn of it.
+    case .path(let p) where p.strokeBrush != nil || p.d.contains(where: {
+        switch $0 { case .arcTo, .smoothCurveTo, .smoothQuadTo: return true; default: return false } }): return nil
+    default:
+        let points: [StrokeWidthPoint]
+        switch elem {
+        case .path(let p): points = p.widthPoints
+        case .line(let l): points = l.widthPoints
+        default: points = []
+        }
+        let widest = points.map { 2 * max($0.widthLeft, $0.widthRight) }.max() ?? 0
+        // A sharp corner reaches its limit's share of the width, a square end and
+        // a stroke that is all outside less than the width and a half, and no
+        // head further than five widths along and across, at its scale.
+        let reach = elem.stroke.map { s in
+            let heads = [(s.startArrow, s.startArrowScale), (s.endArrow, s.endArrowScale)].filter { $0.0 != .none }.map { 7.5 * $0.1 / 100 }
+            return max(s.width, widest) * max(s.miterLimit, 1.5, heads.max() ?? 0) / (scale > 1e-6 ? scale : 1)
+        } ?? 0
+        inner = round(withStroke(elem.withTransformSet(.identity), stroke: nil).bounds, reach)
+    }
+    let box = mapped(inner, own)
+    return box.x.isFinite && box.y.isFinite && box.width.isFinite && box.height.isFinite ? box : nil
 }
 
 // MARK: - Fill / Stroke replacement helpers
