@@ -239,13 +239,15 @@ the page, and what that one did not know was left out with no word said.
 - **`placement_x`, `placement_y`, `scaling_mode`** move and scale the drawing on the
   page. `auto_rotate`, `transverse` and `tile_*` are stored and not used yet.
 
-**Letters.** On the Mac they are the drawing's, with its fonts in the file. On the
-web and Windows the file holds no font yet: a plain line of text is printed in the
-nearest of the faces every reader has (Helvetica, Times, Courier), with the letters
-of Western languages; any other text, of several styles, in a frame, spaced or
-underlined, is one plain line; type on a path is left out.
+**Letters.** Every text is printed as it is drawn: its styles, its lines and frame,
+its spacing and underlines, along its path. On the Mac the letters are the
+drawing's, with its fonts in the file. On the web and Windows the file holds no
+font yet, so each run is printed in the nearest of the faces every reader has
+(Helvetica, Times, Courier), with the letters of Western languages, and is made as
+wide as the drawing has it: lines end where they end on the screen, and the next
+run stands where it stands there.
 
-`the_printed_page_is_the_drawing` (Rust) draws 191 pages with a PDF reader and holds
+`the_printed_page_is_the_drawing` (Rust) draws 244 pages with a PDF reader and holds
 them to the painting corpora of `test_fixtures/paint`; `thePrintedPageIsTheDrawing`
 (Swift) holds each to the Mac's own canvas.
 
