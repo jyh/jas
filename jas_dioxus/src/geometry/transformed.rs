@@ -137,9 +137,7 @@ fn kept(child: &Element, m: &Transform, k: f64) -> TransformedElem {
         return TransformedElem::new(Rc::new(child.clone()), *m, false);
     }
     let mut child = child.clone();
-    let grown = Transform::scale(k, k);
-    let common = child.common_mut();
-    common.transform = Some(common.transform.map_or(grown, |own| grown.multiply(&own)));
+    place_under(child.common_mut(), &Transform::scale(k, k));
     TransformedElem::new(Rc::new(child), m.multiply(&Transform::scale(1.0 / k, 1.0 / k)), false)
 }
 
@@ -164,7 +162,7 @@ pub fn wearing(worn: &CommonProps, mut elem: Element) -> Element {
     own.opacity *= worn.opacity;
     own.visibility = own.visibility.min(worn.visibility);
     if let Some(over) = worn.transform {
-        own.transform = Some(own.transform.map_or(over, |own| over.multiply(&own)));
+        place_under(own, &over);
     }
     elem
 }
@@ -197,7 +195,36 @@ pub fn draw_kept(t: &TransformedElem, paint: impl FnOnce(&Element)) {
     }
 }
 
+/// `elem` under `m_in`, its stroke scaled by `k_in`, and its mask with it: the
+/// artwork is mapped as the shape is, whether it follows the shape's transform
+/// or stands where it was unlinked. What is left on the transform (a text's
+/// matrix, an ellipse's turn) a linked mask still follows.
 fn map_with(elem: &Element, m_in: &Transform, k_in: f64) -> Element {
+    let mut out = map_shape(elem, m_in, k_in);
+    let Some(mask) = elem.common().mask.as_deref().filter(|_| !keeps_its_operation(elem)) else { return out };
+    let stands = if mask.linked { elem.transform().copied() } else { mask.unlink_transform };
+    let (mut m, k) = stands.map_or((*m_in, k_in), |t| (m_in.multiply(&t), k_in * uniform_scale(&t)));
+    let common = out.common_mut();
+    if mask.linked && common.transform == Some(m) { return out }
+    if let Some(back) = common.transform.filter(|_| mask.linked).and_then(|t| t.inverse()) {
+        m = back.multiply(&m);
+    }
+    let mut mapped = mask.clone();
+    (mapped.subtree, mapped.unlink_transform) = (Box::new(map_with(&mask.subtree, &m, k)), None);
+    common.mask = Some(Box::new(mapped));
+    out
+}
+
+/// `common`, standing under `over` from here on, and its mask with it.
+pub fn place_under(common: &mut CommonProps, over: &Transform) {
+    let under = |t: Option<Transform>| Some(t.map_or(*over, |own| over.multiply(&own)));
+    common.transform = under(common.transform);
+    if let Some(mask) = common.mask.as_mut().filter(|m| !m.linked) {
+        mask.unlink_transform = under(mask.unlink_transform);
+    }
+}
+
+fn map_shape(elem: &Element, m_in: &Transform, k_in: f64) -> Element {
     let (m, k) = match elem.transform() {
         Some(t) => (m_in.multiply(t), k_in * uniform_scale(t)),
         None => (*m_in, k_in),

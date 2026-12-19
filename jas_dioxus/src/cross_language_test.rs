@@ -2415,7 +2415,7 @@ pub(crate) mod tests {
             let (a, b) = (print("scaled"), print("same_as"));
             match name {
                 // Letters are no painting here; no live shape is printed yet.
-                "an_underlined_text" | "an_underlined_text_made_wide" | "a_compound_shape_kept" => { assert!(b.is_empty(), "{name}: now printed, so compare it"); continue }
+                "an_underlined_text" | "an_underlined_text_made_wide" | "a_compound_shape_kept" | "a_shape_that_crosses_itself_kept" => { assert!(b.is_empty(), "{name}: now printed, so compare it"); continue }
                 // The twin of an uneven stroke is two fills; nor is this one printed yet.
                 "an_uneven_plain_scale" | "a_live_copy_under_a_plain_scale" => { assert_eq!((a.len(), b.len()), (1, 2), "{name}"); continue }
                 _ => {}
@@ -2425,7 +2425,10 @@ pub(crate) mod tests {
                 && p.1.len() == q.1.len() && p.1.iter().zip(&q.1).all(|(p, q)| (p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3));
             if !same { wrong.push(format!("{name}:\n  scaled {a:?}\n  same_as {b:?}")); }
         }
-        assert!(compared >= 27, "only {compared} compared");
+        assert!(compared >= 32, "only {compared} compared");
+        let hidden = printed_paintings(&crate::geometry::svg::svg_to_document(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" display=\"none\" transform=\"scale(2)\"><rect width=\"9\" height=\"9\"/></g></g></svg>"));
+        assert!(hidden.is_empty(), "a hidden one is not printed: {hidden:?}");
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 

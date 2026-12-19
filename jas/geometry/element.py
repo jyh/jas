@@ -2078,11 +2078,11 @@ class TransformedElem(LiveElement):
         * OFF over a live copy, a recorded or a generated shape is not ended:
           the child has no coordinates to hold it, so the wrapper stays.
         """
-        from geometry.transformed import keeps_its_operation, map_element_geometry, wearing
+        from geometry.transformed import keeps_its_operation, map_element_geometry, placed_under, wearing
         if not self.scale_strokes and keeps_its_operation(self.child):
             return self
         if self.scale_strokes:
-            out = dataclasses.replace(self.child, transform=self.child_to_wrapper())
+            out = placed_under(self.matrix, self.child)
         else:
             out = map_element_geometry(self.child, self.matrix)
         return wearing(self, out, self.transform)

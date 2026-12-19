@@ -3921,6 +3921,25 @@ fn a_released_wrapper_keeps_its_childs_kind_where_it_can() {
     }
 }
 
+/// A mask that keeps what is outside its box: under a scale that keeps strokes
+/// the box is the scaled artwork's, as the artwork itself is.
+#[test]
+fn the_box_of_a_mask_is_scaled_with_it() {
+    let mut masked = rect(2.0, 2.0, 10.0, 10.0, fill(Color::BLACK), None);
+    masked.common_mut().mask = Some(Box::new(crate::geometry::element::Mask {
+        subtree: Box::new(rect(3.0, 4.0, 5.0, 6.0, fill(Color::WHITE), None)),
+        clip: false, invert: false, disabled: false, linked: true, unlink_transform: None,
+    }));
+    let t = crate::geometry::live::TransformedElem::new(std::rc::Rc::new(masked), Transform::scale(2.0, 3.0), false);
+    let mut rec = RecordingPainter::new();
+    super::emit_transformed(&mut rec, &t, 1.0, Visibility::Preview);
+    let boxes: Vec<_> = rec.commands().iter().filter_map(|c| match c {
+        Command::PushMaskLayer { mask: crate::painter::Mask::AlphaRevealOutsideBbox { bbox } } => Some((bbox.x, bbox.y, bbox.w, bbox.h)),
+        _ => None,
+    }).collect();
+    assert_eq!(boxes, vec![(6.0, 12.0, 10.0, 18.0)], "{:?}", rec.commands());
+}
+
 /// A plain scale scales the stroke (SCALE_TOOL.md, Apply behavior, clause 2):
 /// 1 pt under a stored scale(2, 2) is drawn 2 pt on every edge. The Mac's twin
 /// is `aStoredScaleScalesTheStroke`; both are cases of `paint/scaled_shapes.json`.

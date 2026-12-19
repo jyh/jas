@@ -2202,10 +2202,7 @@ impl Controller {
                 new_doc = new_doc.replace_element(path, t.released());
             }
         }
-        // Some operations cannot be ended (`TransformedElem::released`).
-        if new_doc.layers != doc.layers {
-            model.edit_document(new_doc);
-        }
+        model.edit_document(new_doc);
     }
 
     /// Expand every compound shape the selection holds into static Polygon

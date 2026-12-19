@@ -250,9 +250,9 @@ identity per `project_element_identity_paths.md`):
      live copy has no coordinates of its own: what it draws is mapped
      in its place, and its original is left alone. A compound shape's
      operands are mapped, and a recorded or a generated shape is its
-     outline, mapped. A scale that was in the drawing before keeps
-     what it did: a 4 pt stroke under a plain scale of 2 stays at the
-     8 pt it was drawn with.
+     outline, mapped. A mask is mapped with what it masks. A scale
+     that was in the drawing before keeps what it did: a 4 pt stroke
+     under a plain scale of 2 stays at the 8 pt it was drawn with.
 3. **Rounded corners.** When `state.scale_corners` is true and the
    element is a `rounded_rect`: `rx ← rx · |sx|` and
    `ry ← ry · |sy|`. Other element types: no-op. When

@@ -33,7 +33,7 @@ def _load_vectors() -> list[dict]:
 
 def test_release_transform_corpus_shape():
     vectors = _load_vectors()
-    assert len(vectors) >= 34, f"expected at least 34 vectors, got {len(vectors)}"
+    assert len(vectors) >= 41, f"expected at least 41 vectors, got {len(vectors)}"
     seen: set[str] = set()
     for i, vec in enumerate(vectors):
         name = vec.get("name")
@@ -47,7 +47,7 @@ def test_release_transform_corpus_shape():
 
 def test_release_transform_corpus_matches_in_every_vector():
     vectors = _load_vectors()
-    assert len(vectors) >= 34, f"expected at least 34 vectors, got {len(vectors)}"
+    assert len(vectors) >= 41, f"expected at least 41 vectors, got {len(vectors)}"
     failures: list[str] = []
     for vec in vectors:
         name = vec["name"]

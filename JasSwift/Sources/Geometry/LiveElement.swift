@@ -1781,7 +1781,7 @@ public struct TransformedElem: Equatable {
     /// the wrapper stays. Mirrors jas_dioxus `TransformedElem::released`.
     public func released() -> Element {
         if !scaleStrokes && keepsItsOperation(child) { return .live(.transformed(self)) }
-        let out = scaleStrokes ? child.withTransformPremultiplied(matrix) : mapElementGeometry(child, matrix)
+        let out = scaleStrokes ? placedUnder(matrix, child) : mapElementGeometry(child, matrix)
         return wearing(self, out, transform: transform)
     }
 }

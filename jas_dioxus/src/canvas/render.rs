@@ -5177,14 +5177,20 @@ mod laid_out_runs_pixel_tests {
 
     /// `doc` with its first shape masked by `artwork`, a shape in SVG.
     fn masked_by(doc: Document, artwork: &str) -> Document {
+        let masked = masked_shape(doc.get_element(&vec![0, 0]).unwrap(), artwork);
+        doc.replace_element(&vec![0, 0], masked)
+    }
+
+    /// `elem` masked by `artwork`, a shape in SVG.
+    fn masked_shape(elem: &Element, artwork: &str) -> Element {
         let artwork = crate::geometry::svg::svg_to_document(&format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><g>{artwork}</g></svg>"));
-        let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
+        let mut elem = elem.clone();
         elem.common_mut().mask = Some(Box::new(Mask {
             subtree: Box::new(artwork.get_element(&vec![0, 0]).unwrap().clone()),
             clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
         }));
-        doc.replace_element(&vec![0, 0], elem)
+        elem
     }
 
     /// `paint/live_copies.json`, read from pixels: a live copy looks as the same
@@ -5237,7 +5243,7 @@ mod laid_out_runs_pixel_tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "paint/scaled_shapes.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 32, "the corpus shrank");
+        assert!(cases.len() >= 38, "the corpus shrank");
         let mut wrong = vec![];
         for c in cases {
             let pixels = |body: &str| {
@@ -5247,6 +5253,17 @@ mod laid_out_runs_pixel_tests {
                 if let Some(artwork) = c["mask"].as_str() { doc = masked_by(doc, artwork); }
                 let _copies = crate::document::id_index::install_paint_context(
                     crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
+                if let (Some(inside), Some(same)) = (c["child_mask"].as_str(), c["same_mask"].as_str()) {
+                    let mut elem = doc.get_element(&vec![0, 0]).unwrap().clone();
+                    elem = match &mut elem {
+                        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+                            t.child = std::rc::Rc::new(masked_shape(&t.child, inside));
+                            elem
+                        }
+                        _ => masked_shape(&elem, same),
+                    };
+                    doc = doc.replace_element(&vec![0, 0], elem);
+                }
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
                 draw_element(s.ctx(), TargetSize::of(&s), &doc.layers[0].children().unwrap()[0], Visibility::Preview, 1.0);
                 s.read_rgba(0, 0, 300, 300).expect("in bounds")

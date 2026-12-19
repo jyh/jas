@@ -1224,14 +1224,13 @@ impl TransformedElem {
     /// * OFF over a live copy, a recorded or a generated shape is not ended:
     ///   the child has no coordinates to hold it, so the wrapper stays.
     pub fn released(&self) -> Element {
-        use crate::geometry::transformed::{keeps_its_operation, map_element_geometry, wearing};
+        use crate::geometry::transformed::{keeps_its_operation, map_element_geometry, place_under, wearing};
         if !self.scale_strokes && keeps_its_operation(&self.child) {
             return Element::Live(LiveVariant::Transformed(self.clone()));
         }
         let out = if self.scale_strokes {
             let mut c = (*self.child).clone();
-            let t = c.transform().map_or(self.matrix, |t| self.matrix.multiply(t));
-            c.common_mut().transform = Some(t);
+            place_under(c.common_mut(), &self.matrix);
             c
         } else {
             map_element_geometry(&self.child, &self.matrix)

@@ -180,10 +180,7 @@ def _kept(child: Element, m: Transform, k: float) -> TransformedElem:
     of the matrix. Mirrors Rust ``kept``."""
     if k in (0.0, 1.0):
         return TransformedElem(child=child, matrix=m, scale_strokes=False)
-    grown = Transform.scale(k)
-    own = getattr(child, "transform", None)
-    child = dataclasses.replace(child, transform=grown if own is None else grown.multiply(own))
-    return TransformedElem(child=child, matrix=m.multiply(Transform.scale(1.0 / k)), scale_strokes=False)
+    return TransformedElem(child=placed_under(Transform.scale(k), child), matrix=m.multiply(Transform.scale(1.0 / k)), scale_strokes=False)
 
 
 def keeps_its_operation(child: Element) -> bool:
@@ -202,19 +199,47 @@ def wearing(worn: TransformedElem, elem: Element, transform: Transform | None) -
     if worn.mask is not None or blends and (worn.opacity < 1.0 or worn.blend_mode != BlendMode.NORMAL):
         return Group(children=(elem,), opacity=worn.opacity, transform=transform,
                      visibility=worn.visibility, blend_mode=worn.blend_mode, mask=worn.mask)
-    own = getattr(elem, "transform", None)
-    if transform is not None:
-        own = transform if own is None else transform.multiply(own)
     return dataclasses.replace(
-        elem,
+        elem if transform is None else placed_under(transform, elem),
         opacity=elem.opacity * worn.opacity,
         blend_mode=elem.blend_mode if blends else worn.blend_mode,
         visibility=min(elem.visibility, worn.visibility),
-        transform=own,
     )
 
 
+def placed_under(over: Transform, elem: Element) -> Element:
+    """``elem``, standing under ``over`` from here on, and its mask with it.
+    Mirrors Rust ``place_under``."""
+    def under(t: Transform | None) -> Transform:
+        return over if t is None else over.multiply(t)
+    mask = elem.mask
+    if mask is not None and not mask.linked:
+        mask = dataclasses.replace(mask, unlink_transform=under(mask.unlink_transform))
+    return dataclasses.replace(elem, transform=under(elem.transform), mask=mask)
+
+
 def _map_with(elem: Element, m_in: Transform, k_in: float) -> Element:
+    """``elem`` under ``m_in``, its stroke scaled by ``k_in``, and its mask with
+    it: the artwork is mapped as the shape is, whether it follows the shape's
+    transform or stands where it was unlinked. What is left on the transform (a
+    text's matrix, an ellipse's turn) a linked mask still follows. Mirrors Rust
+    ``map_with``."""
+    out = _map_shape(elem, m_in, k_in)
+    mask = elem.mask
+    if mask is None or keeps_its_operation(elem):
+        return out
+    stands = elem.transform if mask.linked else mask.unlink_transform
+    m, k = (m_in, k_in) if stands is None else (m_in.multiply(stands), k_in * uniform_scale(stands))
+    if mask.linked and out.transform == m:
+        return out
+    back = out.transform.inverse() if mask.linked and out.transform is not None else None
+    if back is not None:
+        m = back.multiply(m)
+    return dataclasses.replace(
+        out, mask=dataclasses.replace(mask, subtree=_map_with(mask.subtree, m, k), unlink_transform=None))
+
+
+def _map_shape(elem: Element, m_in: Transform, k_in: float) -> Element:
     own = getattr(elem, "transform", None)
     if own is not None:
         m = m_in.multiply(own)
