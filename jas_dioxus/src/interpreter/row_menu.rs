@@ -98,7 +98,8 @@ mod tests {
     #[test]
     fn the_row_menu_is_the_yamls_menu_in_the_rows_scope() {
         let (holder, ctx) = holder_and_ctx();
-        let (es, _) = row_menu(&holder, &ctx, &[0]).expect("row [0] has a menu");
+        let (es, scope) = row_menu(&holder, &ctx, &[0]).expect("row [0] has a menu");
+        assert_eq!(scope["node"]["path"], serde_json::json!([0]), "row [1], a layer too, is drawn above it");
         assert_eq!(labels(&es), ["Options for Layer...", "Duplicate", "Delete Selection", "-",
                                  "Enter Isolation Mode", "-", "Flatten Artwork", "Collect in New Layer"]);
         let enabled = |es: &[RowMenuEntry], l: &str| es.iter().find_map(|e| match e {
