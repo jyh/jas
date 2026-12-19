@@ -3,27 +3,11 @@ import Foundation
 import Testing
 @testable import JasLib
 
-/// The `.path` arm of `drawElementBody` paints the element's interior in
-/// FOUR places, not one. Only the last routes through
-/// `fillStrokeOrOutline`; the other three are their own fill calls,
-/// each preceding a special stroke renderer:
-///
-///   - the strokeBrush branch (a resolved brush owns the stroke),
-///   - the widthPoints branch (variable-width profile),
-///   - the dashAlignAnchors branch (anchor-aligned dashes).
-///
-/// All four read `fillRule` now. Until this file existed the three above
-/// called a bare `ctx.fillPath()`, which means winding, so an even-odd
-/// path had its holes flooded whenever any of those strokes was in play.
-///
-/// jas_dioxus has no such split: its legacy Path arm emits the fill ONCE
-/// at the top with `match e.fill_rule` and only then chooses a stroke
-/// renderer (canvas/render.rs §Element::Path). `path_painter_inputs`
-/// returns None for exactly these three cases, so in Rust all three land
-/// on that single fill_rule-honouring fill. Applying a calligraphic
-/// brush, a variable-width profile, or anchor-aligned dashes to an
-/// even-odd boolean result therefore kept the hole in Rust and flooded it
-/// in Swift — a live parity divergence, not a latent one.
+/// A path's fill is under its declared rule whatever draws the stroke over it: a
+/// brush, a width profile, aligned dashes, or nothing. They were four fills in
+/// four branches once, and three had no rule, so an even-odd boolean result lost
+/// its hole when it was given any of them. Rust's twin is `a_fill_keeps_its_rule`
+/// (painter/element_render/tests.rs).
 ///
 /// These are pixel tests because CGContext winding state is not
 /// observable from outside. They drive `drawElement`, the entry point that
@@ -172,9 +156,7 @@ private func anchorDashedStroke() -> Stroke {
 // MARK: - 4. The control: the branch that was already correct
 
 @Test func plainPathFillHonoursEvenOddRule() {
-    // No brush, no width points, no anchor dashes → the
-    // fillStrokeOrOutline branch, fixed in an earlier commit. Present so
-    // a regression there shows up in this file too.
+    // No brush, no width points, no aligned dashes.
     let evenodd = renderDonut(Path(
         d: donutCommands, fill: Fill(color: black),
         stroke: Stroke(color: black, width: 1.0), fillRule: .evenodd))

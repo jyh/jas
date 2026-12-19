@@ -91,10 +91,29 @@ private func getShape(_ name: String) -> ArrowShape? {
     }
 }
 
-/// Get the path shortening distance for an arrowhead (in canvas pixels).
-func arrowSetback(_ name: String, strokeWidth: Double, scalePct: Double) -> Double {
-    guard let shape = getShape(name) else { return 0 }
-    return shape.back * strokeWidth * scalePct / 100.0
+private extension ArrowShape {
+    /// The middle of the shape, along the path: negative, behind the tip.
+    var middle: Double {
+        let box = buildCGPath(cmds).boundingBoxOfPath
+        return Double(box.midX)
+    }
+}
+
+/// One end's arrowhead: its shape, its scale, and how far past the end of the
+/// path it is moved (0, or half its length where its middle is to be there).
+private func atEnd(_ stroke: Stroke, _ name: String, _ pct: Double) -> (shape: ArrowShape, scale: Double, past: Double)? {
+    guard let shape = getShape(name) else { return nil }
+    let scale = stroke.width * pct / 100.0
+    return scale > 0 ? (shape, scale, stroke.arrowAlign == .centerAtEnd ? -shape.middle : 0) : nil
+}
+
+/// How far before each end of the path the line ends, for its arrowhead to take
+/// over: 0 where there is none.
+func arrowSetbacks(_ stroke: Stroke) -> (start: Double, end: Double) {
+    func back(_ name: String, _ pct: Double) -> Double {
+        atEnd(stroke, name, pct).map { max(($0.shape.back - $0.past) * $0.scale, 0) } ?? 0
+    }
+    return (back(stroke.startArrow.name, stroke.startArrowScale), back(stroke.endArrow.name, stroke.endArrowScale))
 }
 
 /// Collect significant points from path commands for tangent computation.
@@ -149,45 +168,6 @@ func endTangent(_ cmds: [PathCommand]) -> (Double, Double, Double) {
     return (ex, ey, 0)
 }
 
-/// Shorten a path by moving start/end points inward along their tangent.
-func shortenPath(_ cmds: [PathCommand], startSetback: Double, endSetback: Double) -> [PathCommand] {
-    if cmds.isEmpty { return cmds }
-    var result = cmds
-
-    if startSetback > 0 {
-        let (sx, sy, angle) = startTangent(cmds)
-        let dx = -cos(angle) * startSetback
-        let dy = -sin(angle) * startSetback
-        for i in 0..<result.count {
-            if case .moveTo(let x, let y) = result[i],
-               abs(x - sx) < 1e-6 && abs(y - sy) < 1e-6 {
-                result[i] = .moveTo(x + dx, y + dy)
-                break
-            }
-        }
-    }
-
-    if endSetback > 0 {
-        let (ex, ey, angle) = endTangent(cmds)
-        let dx = -cos(angle) * endSetback
-        let dy = -sin(angle) * endSetback
-        for i in stride(from: result.count - 1, through: 0, by: -1) {
-            switch result[i] {
-            case .lineTo(let x, let y) where abs(x - ex) < 1e-6 && abs(y - ey) < 1e-6:
-                result[i] = .lineTo(x + dx, y + dy); return result
-            case .curveTo(let x1, let y1, let x2, let y2, let x, let y)
-                where abs(x - ex) < 1e-6 && abs(y - ey) < 1e-6:
-                result[i] = .curveTo(x1: x1, y1: y1, x2: x2, y2: y2, x: x + dx, y: y + dy); return result
-            case .moveTo(let x, let y) where abs(x - ex) < 1e-6 && abs(y - ey) < 1e-6:
-                result[i] = .moveTo(x + dx, y + dy); return result
-            default: break
-            }
-        }
-    }
-
-    return result
-}
-
 /// Build a CGPath from PathCommand array.
 private func buildCGPath(_ cmds: [PathCommand]) -> CGPath {
     let path = CGMutablePath()
@@ -208,87 +188,38 @@ private func buildCGPath(_ cmds: [PathCommand]) -> CGPath {
     return path
 }
 
-/// Draw a single arrowhead shape at the given position and angle.
-private func drawOne(_ ctx: CGContext, _ shape: ArrowShape,
-                     x: Double, y: Double, angle: Double, scale: Double,
-                     strokeColor: CGColor, centerAtEnd: Bool) {
-    if scale <= 0 { return }
-    ctx.saveGState()
-    ctx.translateBy(x: CGFloat(x), y: CGFloat(y))
-    ctx.rotate(by: CGFloat(angle))
-    if centerAtEnd {
-        ctx.translateBy(x: CGFloat(-2.0 * scale), y: 0)
-    }
-    ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
-
-    let path = buildCGPath(shape.cmds)
-    ctx.addPath(path)
-
-    switch shape.style {
-    case .filled:
-        ctx.setFillColor(strokeColor)
-        ctx.fillPath()
-    case .outline:
-        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
-        ctx.fillPath()
-        ctx.addPath(path)
-        ctx.setStrokeColor(strokeColor)
-        ctx.setLineWidth(CGFloat(1.0 / scale))
-        ctx.strokePath()
-    }
-
-    ctx.restoreGState()
-}
-
-/// Draw arrowheads for a path element.
+/// Draw the arrowheads of `stroke` on the path `cmds`.
 ///
 /// ORIENTATION CONTRACT (ARROWFIX2 item 1, the trim-chord law): `cmds` MUST be
-/// the ORIGINAL path commands, never the trimmed stroke path. Head POSITION is
-/// the original endpoint (startTangent / endTangent supply it). Head ANGLE is the
-/// chord over the head's own footprint — from the trim CUT-POINT (derived from
-/// `startSetback` / `endSetback`, the same values fed to `ArrowTrim.trimPath`) to
-/// the original endpoint — via `ArrowTrim.headAngles`, immune by construction to
-/// end-hooks and degenerate micro-segments.
-func drawArrowheads(_ ctx: CGContext, cmds: [PathCommand],
-                    startName: String, endName: String,
-                    startScale: Double, endScale: Double,
-                    strokeWidth: Double, strokeColor: CGColor,
-                    centerAtEnd: Bool,
-                    startSetback: Double, endSetback: Double) {
-    let (startAngle, endAngle) = ArrowTrim.headAngles(
-        cmds, startSetback: startSetback, endSetback: endSetback)
-    if let shape = getShape(startName) {
-        let (x, y, _) = startTangent(cmds)
-        let s = strokeWidth * startScale / 100.0
-        drawOne(ctx, shape, x: x, y: y, angle: startAngle, scale: s,
-                strokeColor: strokeColor, centerAtEnd: centerAtEnd)
-    }
-    if let shape = getShape(endName) {
-        let (x, y, _) = endTangent(cmds)
-        let s = strokeWidth * endScale / 100.0
-        drawOne(ctx, shape, x: x, y: y, angle: endAngle, scale: s,
-                strokeColor: strokeColor, centerAtEnd: centerAtEnd)
-    }
-}
-
-/// Draw arrowheads for a line element.
-func drawArrowheadsLine(_ ctx: CGContext,
-                        x1: Double, y1: Double, x2: Double, y2: Double,
-                        startName: String, endName: String,
-                        startScale: Double, endScale: Double,
-                        strokeWidth: Double, strokeColor: CGColor,
-                        centerAtEnd: Bool) {
-    let dx = x2 - x1, dy = y2 - y1
-    let endAngle = atan2(dy, dx)
-    let startAngle = atan2(y1 - y2, x1 - x2)
-    if let shape = getShape(startName) {
-        let s = strokeWidth * startScale / 100.0
-        drawOne(ctx, shape, x: x1, y: y1, angle: startAngle, scale: s,
-                strokeColor: strokeColor, centerAtEnd: centerAtEnd)
-    }
-    if let shape = getShape(endName) {
-        let s = strokeWidth * endScale / 100.0
-        drawOne(ctx, shape, x: x2, y: y2, angle: endAngle, scale: s,
-                strokeColor: strokeColor, centerAtEnd: centerAtEnd)
+/// the ORIGINAL path, never the trimmed one. A head STANDS at the path's own end;
+/// it is TURNED to the chord over the length it takes up, from where the line is
+/// cut to that end (`ArrowTrim.headAngles`), so that a hook in the last hair of a
+/// drawn line cannot swing it.
+func drawArrowheads(_ ctx: CGContext, _ cmds: [PathCommand], _ stroke: Stroke, ink: CGColor, ground: CGColor) {
+    let back = arrowSetbacks(stroke)
+    let (startAngle, endAngle) = ArrowTrim.headAngles(cmds, startSetback: back.start, endSetback: back.end)
+    let (sx, sy, _) = startTangent(cmds), (ex, ey, _) = endTangent(cmds)
+    for (name, pct, x, y, angle) in [(stroke.startArrow.name, stroke.startArrowScale, sx, sy, startAngle),
+                                     (stroke.endArrow.name, stroke.endArrowScale, ex, ey, endAngle)] {
+        guard let (shape, scale, past) = atEnd(stroke, name, pct) else { continue }
+        ctx.saveGState()
+        ctx.translateBy(x: x, y: y)
+        ctx.rotate(by: angle)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: past, y: 0)
+        let path = buildCGPath(shape.cmds)
+        ctx.addPath(path)
+        ctx.setFillColor(shape.style == .filled ? ink : ground)
+        ctx.fillPath()
+        if shape.style == .outline {
+            ctx.addPath(path)
+            ctx.setStrokeColor(ink)
+            ctx.setLineWidth(1.0 / scale)
+            ctx.setLineCap(.butt)
+            ctx.setLineJoin(.miter)
+            ctx.setLineDash(phase: 0, lengths: [])
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
     }
 }
