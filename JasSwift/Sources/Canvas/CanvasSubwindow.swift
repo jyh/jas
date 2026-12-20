@@ -1256,18 +1256,71 @@ private func elementOpacity(_ e: Element) -> Double {
 /// unkillable. Arms that differ only in an argument should differ only in an
 /// argument.
 ///
-/// ⚠️ WHAT THIS IS NOT: ``clipIn``'s law is a LUMINANCE soft mask
-/// (`A' = A · (0.299R + 0.587G + 0.114B)/255`, PDF §11), and this carrier
-/// composites RAW ALPHA. jas_dioxus promotes to luminance
-/// (``promote_bytes_to_luminance``) and falls back to exactly this raw-alpha
-/// composite when it cannot. So a non-white opaque mask still diverges from
-/// Rust here — measured and reported separately; this repair moves the arm
-/// from inert to Rust's own fallback, not yet to Rust's primary path.
+/// Composite the mask subtree against the element body under ``op``. When
+/// `luminance` is true (`clipIn` / `LuminanceClipIn` per ratified A6,
+/// `painter/mod.rs:116-118`), the mask is rendered into an isolated offscreen
+/// bitmap whose alpha channel is promoted to ITU-R BT.601 luminance-weighted
+/// alpha (`A' = A * (0.299R + 0.587G + 0.114B) / 255`, PDF §11 / OPACITY.md
+/// §Rendering). When `luminance` is false (`clipOut` / `revealOutsideBbox`),
+/// raw alpha is composited directly.
 private func compositeMaskArtwork(
     _ ctx: CGContext,
     _ mask: Mask,
-    op: CGBlendMode
+    op: CGBlendMode,
+    luminance: Bool
 ) {
+    if luminance {
+        let ctm = ctx.ctm
+        let det = ctm.a * ctm.d - ctm.b * ctm.c
+        let userClip = ctx.boundingBoxOfClipPath
+        if abs(det) > 1e-12, !userClip.isEmpty, !userClip.isInfinite {
+            var devRect = userClip.applying(ctm).standardized.integral
+            if ctx.width > 0 && ctx.height > 0 {
+                devRect = devRect.intersection(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height)).integral
+            }
+            let w = Int(devRect.width), h = Int(devRect.height)
+            if w > 0, h > 0, w <= 8192, h <= 8192,
+               let space = CGColorSpace(name: CGColorSpace.sRGB) ?? Optional(CGColorSpaceCreateDeviceRGB()),
+               let off = CGContext(
+                   data: nil, width: w, height: h,
+                   bitsPerComponent: 8, bytesPerRow: w * 4,
+                   space: space,
+                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+               ),
+               let buf = off.data?.assumingMemoryBound(to: UInt8.self)
+            {
+                off.translateBy(x: -devRect.minX, y: -devRect.minY)
+                off.concatenate(ctm)
+                drawElement(off, mask.subtreeElement)
+                // Premultiplied RGBA: R_pm = R*A/255, so 0.299*R_pm + 0.587*G_pm + 0.114*B_pm
+                // equals A * (0.299*R + 0.587*G + 0.114*B) / 255 directly.
+                for i in 0..<(w * h) {
+                    let o = i * 4
+                    let a = Int(buf[o + 3])
+                    if a == 0 { continue }
+                    let r = 0.299 * Double(buf[o])
+                    let g = 0.587 * Double(buf[o + 1])
+                    let b = 0.114 * Double(buf[o + 2])
+                    let l = Int((r + g + b).rounded())
+                    let clamped = min(max(l, 0), a)
+                    let lum = UInt8(clamped)
+                    buf[o] = lum
+                    buf[o + 1] = lum
+                    buf[o + 2] = lum
+                    buf[o + 3] = lum
+                }
+                if let img = off.makeImage() {
+                    ctx.saveGState()
+                    ctx.setBlendMode(op)
+                    ctx.setAlpha(1.0)
+                    ctx.concatenate(ctm.inverted())
+                    ctx.draw(img, in: devRect)
+                    ctx.restoreGState()
+                    return
+                }
+            }
+        }
+    }
     ctx.setBlendMode(op)
     beginLayer(ctx)
     ctx.setBlendMode(.normal)
@@ -1418,19 +1471,19 @@ private func applyMask(_ ctx: CGContext, _ elem: Element, _ mask: Mask, plan: Ma
     applyTransform(ctx, effectiveMaskTransform(mask, elem))
     switch plan {
     case .clipIn:
-        // `α_S ← α_S · M` over the whole layer. OPACITY.md §Rendering.
-        compositeMaskArtwork(ctx, mask, op: .destinationIn)
+        // `α_S ← α_S · (A · luma)` over the whole layer (A6 `LuminanceClipIn`).
+        compositeMaskArtwork(ctx, mask, op: .destinationIn, luminance: true)
     case .clipOut:
-        // `α_S ← α_S · (1 − M)` over the whole layer. OPACITY.md §Rendering.
-        compositeMaskArtwork(ctx, mask, op: .destinationOut)
+        // `α_S ← α_S · (1 − A)` over the whole layer (A6 `AlphaClipOut`).
+        compositeMaskArtwork(ctx, mask, op: .destinationOut, luminance: false)
     case .revealOutsideBbox:
-        // `clip: false, invert: false`: keep the element body at
-        // full alpha outside the mask subtree's bounding box; the bbox
-        // clip is already on the context (set above, BEFORE the mask
-        // transform), so only the ``.destinationIn`` composite runs
+        // `clip: false, invert: false` (A6 `AlphaRevealOutsideBbox`): keep the
+        // element body at full alpha outside the mask subtree's bounding box;
+        // the bbox clip is already on the context (set above, BEFORE the mask
+        // transform), so only the raw-alpha ``.destinationIn`` composite runs
         // here. OPACITY.md §Rendering.
         if let (_, _, bw, bh) = revealBBox, bw > 0, bh > 0 {
-            compositeMaskArtwork(ctx, mask, op: .destinationIn)
+            compositeMaskArtwork(ctx, mask, op: .destinationIn, luminance: false)
         }
         // Empty-bbox mask: no clip; element body passes through
         // unmodified (mask has nothing to composite against).

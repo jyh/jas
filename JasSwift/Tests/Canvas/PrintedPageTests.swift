@@ -26,15 +26,27 @@ import Testing
         let corpus = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         for c in try #require(corpus["cases"] as? [[String: Any]]) {
             let name = "\(file): \(c["name"] ?? "")", body = try #require(c[key] as? String)
-            var doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>\(c["defs"] as? String ?? "")</defs>\(body.hasPrefix("<g") && file == "blend" || file == "faded" ? body : "<g>\(body)</g>")</svg>")
-            if let artwork = c["mask"] as? String, let first = doc.layers[0].children.first {
+            let wrap = c["wrap"] as? String
+            let wrappedBody: String = {
+                if let wrap { return "<g>\(wrap)\(body)</g></g>" }
+                return body.hasPrefix("<g") && file == "blend" || file == "faded" ? body : "<g>\(body)</g>"
+            }()
+            var doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>\(c["defs"] as? String ?? "")</defs>\(wrappedBody)</svg>")
+            if let artwork = c["mask"] as? String {
+                let targetPath = wrap == nil ? [0, 0] : [0, 0, 0]
+                let first = doc.getElement(targetPath)
                 let art = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g>\(artwork)</g></svg>").getElement([0, 0])
                 let flags = (clip: c["clip"] as? Bool ?? true, invert: c["invert"] as? Bool ?? false)
-                doc = doc.replaceElement([0, 0], with: withMask(first, mask: Mask(subtreeElement: art, clip: flags.clip, invert: flags.invert)))
+                doc = doc.replaceElement(targetPath, with: withMask(first, mask: Mask(subtreeElement: art, clip: flags.clip, invert: flags.invert)))
             }
             // What the screen shows in another way than the page has a twin.
-            let twin = file == "printed" ? c["same_as"] as? String : nil
-            let seen = twin.map { svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><defs>\(c["same_defs"] as? String ?? "")</defs><g>\($0)</g></svg>") } ?? doc
+            // For `masks.json` (all plans: clipIn luminance, clipOut/reveal raw
+            // alpha per ratified A6), also check against `same_as`.
+            let twin = (file == "printed" || file == "masks") ? c["same_as"] as? String : nil
+            let seen = twin.map { s in
+                let b = wrap.map { "<g>\($0)\(s)</g></g>" } ?? "<g>\(s)</g>"
+                return svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><defs>\(c["same_defs"] as? String ?? "")</defs>\(b)</svg>")
+            } ?? doc
             let (page, canvas) = try withCanvasBrushRegistry {
                 let before = canvasBrushLibrariesSnapshot()
                 setCanvasBrushLibraries(corpus["brushes"] as? [String: Any] ?? [:])

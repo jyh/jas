@@ -2826,3 +2826,110 @@ private func visName(_ v: Visibility) -> String {
     #expect(reopenedLegacy.artboards[1].name == "Artboard 2")
     #expect(abs(reopenedLegacy.artboards[1].x - 120) < 1e-6)
 }
+
+/// Row 607 PR B: `svg_masks/masks_open.json` — external SVG `<mask>` import.
+@Test func svgMasksOpenCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_masks/masks_open.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["mask_cases"] as? [[String: Any]])
+    #expect(cases.count >= 12)
+
+    func elemKind(_ e: Element) -> String {
+        switch e {
+        case .rect: return "rect"
+        case .ellipse: return "ellipse"
+        case .path: return "path"
+        case .group: return "group"
+        case .layer: return "layer"
+        default: return "other"
+        }
+    }
+
+    func leafFill(_ e: Element) -> Fill? {
+        switch e {
+        case .rect(let v): return v.fill
+        case .ellipse(let v): return v.fill
+        case .path(let v): return v.fill
+        case .polygon(let v): return v.fill
+        case .polyline(let v): return v.fill
+        default: return nil
+        }
+    }
+
+    func findWithParent(_ nodes: [Element], _ id: String, parent: Element? = nil) -> (Element, Element?)? {
+        for n in nodes {
+            if n.id == id { return (n, parent) }
+            let kids: [Element]
+            switch n {
+            case .layer(let l): kids = l.children
+            case .group(let g): kids = g.children
+            default: kids = []
+            }
+            if let found = findWithParent(kids, id, parent: n) { return found }
+        }
+        return nil
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let targetId = try #require(c["target_id"] as? String)
+        let doc = svgToDocument(svg)
+        guard let (elem, parent) = findWithParent(doc.layers.map { .layer($0) }, targetId) else {
+            Issue.record("\(name): target id=\(targetId) not found"); continue
+        }
+        let mask = try #require(elem.mask, "\(name): element mask missing")
+        #expect(mask.clip && !mask.invert && !mask.disabled && mask.linked, "\(name): unexpected mask flags")
+        let sub = mask.subtreeElement
+        #expect(elemKind(sub) == (c["expect_subtree_kind"] as? String), "\(name): subtree kind")
+
+        if let wantRgb = c["expect_leaf_fill_rgb"] as? [Int] {
+            let f = try #require(leafFill(sub), "\(name): mask leaf missing fill")
+            let (r, g, b, _) = f.color.toRgba()
+            let got = [Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())]
+            #expect(got == wantRgb, "\(name): leaf fill rgb=\(got), expected \(wantRgb)")
+        }
+        if let wantA = c["expect_leaf_alpha"] as? Double {
+            let f = try #require(leafFill(sub), "\(name): mask leaf missing fill")
+            #expect(abs(f.opacity * sub.opacity - wantA) < 1e-3, "\(name): leaf alpha")
+        }
+        if let wantN = c["expect_child_count"] as? Int {
+            guard case .group(let g) = sub else { Issue.record("\(name): expected Group"); continue }
+            #expect(g.children.count == wantN, "\(name): child count")
+        }
+        if let wantTf = c["expect_subtree_transform"] as? [Double] {
+            let tf = try #require(sub.transform, "\(name): subtree transform missing")
+            let gotTf = [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f]
+            for (i, (gv, wv)) in zip(gotTf, wantTf).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): tf[\(i)]=\(gv), expected \(wv)")
+            }
+        }
+        if let wantCrop = c["expect_crop_rect"] as? [Double] {
+            let crop = try #require(sub.mask, "\(name): crop mask missing on subtree")
+            guard case .rect(let r) = crop.subtreeElement else {
+                Issue.record("\(name): crop subtree expected Rect"); continue
+            }
+            let got = [r.x, r.y, r.width, r.height]
+            for (i, (gv, wv)) in zip(got, wantCrop).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): crop[\(i)]=\(gv), expected \(wv)")
+            }
+        }
+        if (c["expect_wrapped_in_group_without_id"] as? Bool) == true {
+            let p = try #require(parent, "\(name): expected outer Group wrapper")
+            #expect(elemKind(p) == "group", "\(name): expected outer Group")
+            #expect(p.id == nil, "\(name): outer Group must have id=nil")
+            let pm = try #require(p.mask, "\(name): outer Group missing mask")
+            let psub = pm.subtreeElement
+            #expect(elemKind(psub) == (c["expect_outer_mask_kind"] as? String), "\(name): outer mask kind")
+            if let wantRgb = c["expect_outer_leaf_fill_rgb"] as? [Int] {
+                let pf = try #require(leafFill(psub), "\(name): outer mask missing fill")
+                let (r, g, b, _) = pf.color.toRgba()
+                let got = [Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())]
+                #expect(got == wantRgb, "\(name): outer fill rgb")
+            }
+        }
+    }
+}
