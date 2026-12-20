@@ -1082,7 +1082,7 @@ fn draw_element_body(
                     .unwrap_or((1.0, 0.0)),
             };
             let effective_fs = e.font_size * size_scale;
-            let font = format!("{} {} {}px {}", e.font_style, e.font_weight, effective_fs, e.font_family);
+            let font = crate::text_measure::font_string(&e.font_style, &e.font_weight, effective_fs, &e.font_family);
             ctx.set_font(&font);
             // Letter-spacing = tracking + kerning (Canvas 2D has no
             // per-pair kerning, so numeric kerning adds to the

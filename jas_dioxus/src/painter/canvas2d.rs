@@ -761,7 +761,8 @@ impl Painter for Canvas2dPainter<'_> {
         self.apply_alpha(paint_alpha);
         match run {
             TextRun::FastRun { font, size, text, letter_spacing, x, y } => {
-                self.target().set_font(&format!("{size}px {font}"));
+                let [style, weight, family] = crate::geometry::pdf_faces::parts(font);
+                self.target().set_font(&crate::text_measure::font_string(style, weight, *size, family));
                 // Node 15: the spacing is the canvas `letterSpacing`, set as the
                 // legacy renderer sets it (a Reflect set: the property is newer
                 // than the web-sys binding), and put back to 0 after the draw so
@@ -994,6 +995,19 @@ mod a6_layer_tests {
                  (a squared alpha would give {})",
                 (255.0 * group * layer * layer) as u8
             );
+        }
+    }
+
+    /// A run's font is its style, its weight and its family. CSS wants the size after
+    /// the first two: before them, the whole is a family nobody has.
+    #[wasm_bindgen_test]
+    fn a_run_is_drawn_in_its_font() {
+        let (_c, ctx) = surface(8, 8);
+        let mut p = Canvas2dPainter::new(&ctx);
+        for (font, said) in [("normal bold Arial", "bold 20px Arial"), ("italic normal Bodoni 72", "italic 20px \"Bodoni 72\"")] {
+            p.draw_text_run(&TextRun::FastRun { font: font.into(), size: 20.0, text: "a".into(), letter_spacing: 0.0, x: 0.0, y: 8.0 },
+                            &Brush::Solid(Color::rgb(0.0, 0.0, 0.0)), 1.0);
+            assert_eq!(ctx.font(), said);
         }
     }
 
