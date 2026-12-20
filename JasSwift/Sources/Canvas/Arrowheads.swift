@@ -195,30 +195,45 @@ private func buildCGPath(_ cmds: [PathCommand]) -> CGPath {
 /// it is TURNED to the chord over the length it takes up, from where the line is
 /// cut to that end (`ArrowTrim.headAngles`), so that a hook in the last hair of a
 /// drawn line cannot swing it.
-func drawArrowheads(_ ctx: CGContext, _ cmds: [PathCommand], _ stroke: Stroke, ink: CGColor, ground: CGColor) {
+func drawArrowheads(_ ctx: CGContext, _ cmds: [PathCommand], _ stroke: Stroke, ink: CGColor, ground: CGColor,
+                    paintFill: ((CGContext) -> Void)? = nil) {
     let back = arrowSetbacks(stroke)
     let (startAngle, endAngle) = ArrowTrim.headAngles(cmds, startSetback: back.start, endSetback: back.end)
     let (sx, sy, _) = startTangent(cmds), (ex, ey, _) = endTangent(cmds)
     for (name, pct, x, y, angle) in [(stroke.startArrow.name, stroke.startArrowScale, sx, sy, startAngle),
                                      (stroke.endArrow.name, stroke.endArrowScale, ex, ey, endAngle)] {
         guard let (shape, scale, past) = atEnd(stroke, name, pct) else { continue }
+        var m = CGAffineTransform.identity
+            .translatedBy(x: x, y: y)
+            .rotated(by: angle)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: past, y: 0)
+        guard let path = buildCGPath(shape.cmds).copy(using: &m) else { continue }
         ctx.saveGState()
-        ctx.translateBy(x: x, y: y)
-        ctx.rotate(by: angle)
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.translateBy(x: past, y: 0)
-        let path = buildCGPath(shape.cmds)
         ctx.addPath(path)
-        ctx.setFillColor(shape.style == .filled ? ink : ground)
-        ctx.fillPath()
-        if shape.style == .outline {
+        if shape.style == .filled {
+            if let paintFill {
+                paintFill(ctx)
+            } else {
+                ctx.setFillColor(ink)
+                ctx.fillPath()
+            }
+        } else {
+            ctx.setFillColor(ground)
+            ctx.fillPath()
             ctx.addPath(path)
-            ctx.setStrokeColor(ink)
-            ctx.setLineWidth(1.0 / scale)
+            ctx.setLineWidth(1.0)
             ctx.setLineCap(.butt)
             ctx.setLineJoin(.miter)
+            ctx.setMiterLimit(10.0)
             ctx.setLineDash(phase: 0, lengths: [])
-            ctx.strokePath()
+            if let paintFill {
+                ctx.replacePathWithStrokedPath()
+                paintFill(ctx)
+            } else {
+                ctx.setStrokeColor(ink)
+                ctx.strokePath()
+            }
         }
         ctx.restoreGState()
     }

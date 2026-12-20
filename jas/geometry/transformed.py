@@ -9,6 +9,7 @@ import dataclasses
 import math
 
 from geometry.element import (
+    ELLIPSE_KAPPA,
     ArcTo,
     BlendMode,
     ClosePath,
@@ -147,16 +148,18 @@ def rect_geometry_path(e: Rect) -> tuple[PathCommand, ...]:
         )
     rx = min(max(rx_in, 0.0), w / 2.0)
     ry = min(max(ry_in, 0.0), h / 2.0)
+    # Each corner a cubic quarter of an ellipse, as jas_dioxus draws it (row 591).
+    kx, ky = rx * ELLIPSE_KAPPA, ry * ELLIPSE_KAPPA
     return (
         MoveTo(x=x + rx, y=y),
         LineTo(x=x + w - rx, y=y),
-        QuadTo(x1=x + w, y1=y, x=x + w, y=y + ry),
+        CurveTo(x1=x + w - rx + kx, y1=y, x2=x + w, y2=y + ry - ky, x=x + w, y=y + ry),
         LineTo(x=x + w, y=y + h - ry),
-        QuadTo(x1=x + w, y1=y + h, x=x + w - rx, y=y + h),
+        CurveTo(x1=x + w, y1=y + h - ry + ky, x2=x + w - rx + kx, y2=y + h, x=x + w - rx, y=y + h),
         LineTo(x=x + rx, y=y + h),
-        QuadTo(x1=x, y1=y + h, x=x, y=y + h - ry),
+        CurveTo(x1=x + rx - kx, y1=y + h, x2=x, y2=y + h - ry + ky, x=x, y=y + h - ry),
         LineTo(x=x, y=y + ry),
-        QuadTo(x1=x, y1=y, x=x + rx, y=y),
+        CurveTo(x1=x, y1=y + ry - ky, x2=x + rx - kx, y2=y, x=x + rx, y=y),
         ClosePath(),
     )
 
