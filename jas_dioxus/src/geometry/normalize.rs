@@ -84,9 +84,15 @@ fn normalize_fill(fill: &Fill) -> Fill {
 
 fn normalize_stroke(stroke: &Stroke) -> Stroke {
     let alpha = stroke.color.alpha();
+    let dash_offset = if stroke.dash_offset.is_finite() && stroke.dash_offset != 0.0 {
+        stroke.dash_offset
+    } else {
+        0.0
+    };
     Stroke {
         color: stroke.color.with_alpha(1.0),
         opacity: stroke.opacity * alpha,
+        dash_offset,
         ..*stroke
     }
 }

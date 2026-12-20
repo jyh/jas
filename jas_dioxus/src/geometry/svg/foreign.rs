@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 /// The paint SVG hands down: what a shape does not name is its parent's.
 const PAINT: &[&str] = &[
     "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
-    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
 ];
 /// The font and layout a text takes from above it. (A decoration is not
 /// inherited, it is drawn across everything inside: the same thing here.)
@@ -536,6 +536,7 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
     let font = here.font;
     for p in ["opacity", "fill-opacity", "stroke-opacity"] { remake(node, p, |s| length(s, 1.0, 1.0)); }
     remake(node, "stroke-width", |s| length(s, diagonal, font));
+    remake(node, "stroke-dashoffset", |s| length(s, diagonal, font));
     if let Some(list) = node.attrs.get("stroke-dasharray").filter(|s| s.contains(|c: char| c == '%' || c.is_ascii_alphabetic())) {
         let each: Option<Vec<String>> = list.split(|c: char| c == ',' || c.is_ascii_whitespace())
             .filter(|t| !t.is_empty()).map(|t| length(t, diagonal, font).map(|v| v.to_string())).collect();

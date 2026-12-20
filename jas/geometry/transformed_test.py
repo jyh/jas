@@ -504,8 +504,14 @@ def test_u_svg_transform_order_common_attrs_and_multi_child_refusal():
     )
     doc = Document(layers=(Layer(name="Layer 1", children=(w,)),))
     svg = document_to_svg(doc)
-    assert f' transform="{_matrix_value(own.multiply(mat))}"' in svg
+    assert f' transform="{_matrix_value(own)}"' in svg
     assert svg_to_document(svg).layers == doc.layers
+    w_on = TransformedElem(
+        child=child, matrix=mat, scale_strokes=True,
+        transform=own, id="w", name="wrap", opacity=0.5, locked=True,
+    )
+    svg_on = document_to_svg(Document(layers=(Layer(name="Layer 1", children=(w_on,)),)))
+    assert f' transform="{_matrix_value(own.multiply(mat))}"' in svg_on
 
     two_children = (
         '<svg xmlns="http://www.w3.org/2000/svg"'
@@ -521,6 +527,37 @@ def test_u_svg_transform_order_common_attrs_and_multi_child_refusal():
     )
     elem = svg_to_document(two_children).get_element((0, 0))
     assert isinstance(elem, Group) and len(elem.children) == 2
+
+
+def test_u2_row594_scale_strokes_off_saves_drawn_geometry_and_round_trips():
+    child = Rect(
+        x=3.0, y=3.0, width=12.0, height=12.0,
+        fill=Fill(color=Color.BLACK),
+        stroke=Stroke(color=Color.BLACK, width=3.0),
+        id="c",
+    )
+    w = _off(child, Transform.scale(2.0, 3.0))
+    doc = Document(layers=(Layer(name="Layer 1", children=(w,)),))
+    svg = document_to_svg(doc)
+    open_tag = next(l for l in svg.splitlines() if 'data-jas-live="transformed"' in l)
+    assert ' transform="' not in open_tag, svg
+    assert '<rect x="8" y="12" width="32" height="48"' in svg, svg
+    assert 'data-jas-transformed-source="true"' in svg, svg
+    assert svg.count('id="c"') == 1, svg
+    assert svg_to_document(svg).layers == doc.layers
+
+    moved = _off(child, Transform.scale(2.0, 3.0), transform=Transform.translate(6.0, 9.0), id="w")
+    doc2 = Document(layers=(Layer(name="Layer 1", children=(moved,)),))
+    svg2 = document_to_svg(doc2)
+    open2 = next(l for l in svg2.splitlines() if 'data-jas-live="transformed"' in l)
+    assert f' transform="{_matrix_value(Transform.translate(6.0, 9.0))}"' in open2, svg2
+    assert svg_to_document(svg2).layers == doc2.layers
+
+    sheared = _off(child, Transform.shear(0.5, 0.0))
+    doc3 = Document(layers=(Layer(name="Layer 1", children=(sheared,)),))
+    svg3 = document_to_svg(doc3)
+    assert '<path d="' in svg3, svg3
+    assert svg_to_document(svg3).layers == doc3.layers
 
 
 def test_v_test_json_wrapper_common_fields_and_missing_matrix():

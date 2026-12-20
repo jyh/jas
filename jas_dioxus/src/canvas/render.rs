@@ -753,23 +753,32 @@ fn apply_clip_in_luminance(
     scratch_idx: usize,
     off: &WebSurface,
     target: TargetSize,
+    part: (u32, u32, u32, u32),
     mask: &Mask,
 ) -> bool {
     let luma = match get_mask_luma_scratch(scratch_idx, target.w, target.h) {
         Some(s) => s,
         None => return false,
     };
-    luma.reset();
-    if let Some((a, b, c, d, e, f)) = read_ctx_transform(off.ctx()) {
-        luma.ctx().set_transform(a, b, c, d, e, f).ok();
+    luma.reset_part(part);
+    {
+        let _luma_guard = CtxSaveGuard::new(luma.ctx());
+        let (px, py, pw, ph) = part;
+        luma.ctx().begin_path();
+        luma.ctx().rect(px as f64, py as f64, pw as f64, ph as f64);
+        luma.ctx().clip();
+        if let Some((a, b, c, d, e, f)) = read_ctx_transform(off.ctx()) {
+            luma.ctx().set_transform(a, b, c, d, e, f).ok();
+        }
+        draw_element(luma.ctx(), target, &mask.subtree, Visibility::Preview);
     }
-    draw_element(luma.ctx(), target, &mask.subtree, Visibility::Preview);
-    if crate::surface::promote_to_luminance(&luma, 0, 0, target.w, target.h).is_none() {
+    if crate::surface::promote_to_luminance(&luma, part.0, part.1, part.2, part.3).is_none() {
         return false;
     }
-    // Device-space composite; `off`'s transform and state are as they were
-    // when this returns.
-    luma.composite_onto(off.ctx(), CompositeOp::DestinationIn, 1.0);
+    // Device-space composite over `part`; `off`'s transform and state are as
+    // they were when this returns. `off` is only blitted for `part` below, so
+    // pixels outside `part` are never read.
+    luma.composite_part_onto(off.ctx(), part, CompositeOp::DestinationIn, 1.0);
     true
 }
 
@@ -809,6 +818,7 @@ fn apply_mask_artwork(
     scratch_idx: usize,
     off: &WebSurface,
     target: TargetSize,
+    part: (u32, u32, u32, u32),
     mask: &Mask,
     op: CompositeOp,
 ) -> bool {
@@ -816,17 +826,24 @@ fn apply_mask_artwork(
         Some(s) => s,
         None => return false,
     };
-    art.reset();
-    // The artwork renders in the frame the CALLER has established, which by
-    // this point carries the mask's effective transform.
-    if let Some((a, b, c, d, e, f)) = read_ctx_transform(off.ctx()) {
-        art.ctx().set_transform(a, b, c, d, e, f).ok();
+    art.reset_part(part);
+    {
+        let _art_guard = CtxSaveGuard::new(art.ctx());
+        let (px, py, pw, ph) = part;
+        art.ctx().begin_path();
+        art.ctx().rect(px as f64, py as f64, pw as f64, ph as f64);
+        art.ctx().clip();
+        // The artwork renders in the frame the CALLER has established, which by
+        // this point carries the mask's effective transform.
+        if let Some((a, b, c, d, e, f)) = read_ctx_transform(off.ctx()) {
+            art.ctx().set_transform(a, b, c, d, e, f).ok();
+        }
+        draw_element(art.ctx(), target, &mask.subtree, Visibility::Preview);
     }
-    draw_element(art.ctx(), target, &mask.subtree, Visibility::Preview);
-    // Device-space composite under `op`. Any clip the caller set survives: a
-    // clip is rasterised into device space when it is set. `off`'s transform
-    // and state are as they were when this returns.
-    art.composite_onto(off.ctx(), op, 1.0);
+    // Device-space composite over `part` under `op`. Any clip the caller set
+    // survives: a clip is rasterised into device space when it is set. `off`'s
+    // transform and state are as they were when this returns.
+    art.composite_part_onto(off.ctx(), part, op, 1.0);
     true
 }
 
@@ -836,6 +853,10 @@ fn apply_mask_artwork(
 /// the mask's subtree is then composited according to ``plan``.
 /// The scratch canvas is finally copied onto the main ctx at
 /// device coordinates.
+///
+/// Only the part of both surfaces the element can reach is cleared,
+/// luminance-promoted, and composited, so a drawing of many masked shapes does
+/// not pay for full pages.
 fn draw_element_with_mask(
     ctx: &CanvasRenderingContext2d,
     target: TargetSize,
@@ -855,6 +876,18 @@ fn draw_element_with_mask(
     if target.w == 0 || target.h == 0 {
         return;
     }
+    let effective_vis = std::cmp::min(ancestor_vis, elem.visibility());
+    if effective_vis == Visibility::Invisible {
+        return;
+    }
+    let view = read_ctx_transform(ctx);
+    let part = match (effective_vis != Visibility::Outline, view, crate::geometry::element::painted_box(elem)) {
+        (true, Some(view), Some(reached)) => match device_part(view, reached, target) {
+            Some(part) => part,
+            None => return, // all of it is off the page
+        },
+        _ => (0, 0, target.w, target.h),
+    };
     let off = match get_mask_scratch(scratch_idx, target.w, target.h) {
         Some(surface) => surface,
         None => {
@@ -865,8 +898,8 @@ fn draw_element_with_mask(
         }
     };
 
-    // Reset offscreen state and clear any prior content.
-    off.reset();
+    // Reset offscreen state and clear only the part the element can reach.
+    off.reset_part(part);
     let off_ctx = off.ctx();
 
     // Copy the main ctx's current world transform onto the offscreen
@@ -875,7 +908,7 @@ fn draw_element_with_mask(
     // ``getTransform()`` / ``DOMMatrix`` under the enabled features,
     // so read ``currentTransform`` via JS reflection — the object
     // has ``a``..``f`` number fields matching the 2D matrix.
-    if let Some((a, b, c, d, e, f)) = read_ctx_transform(ctx) {
+    if let Some((a, b, c, d, e, f)) = view {
         off_ctx.set_transform(a, b, c, d, e, f).ok();
     }
 
@@ -944,7 +977,7 @@ fn draw_element_with_mask(
                 // *something*.
                 let fell_back = !apply_clip_in_luminance(
                     scratch_idx,
-                    &off, target, mask,
+                    &off, target, part, mask,
                 );
                 if fell_back {
                     // ⚠️ CHANGED BY INSPECTION, NOT BY MEASUREMENT, and said so
@@ -956,18 +989,18 @@ fn draw_element_with_mask(
                     // that fails soft into an INERT mask is the worse of the two
                     // wrongs it is choosing between.
                     apply_mask_artwork(
-                        scratch_idx, &off, target, mask,
+                        scratch_idx, &off, target, part, mask,
                         CompositeOp::DestinationIn,
                     );
                 }
             }
             MaskPlan::ClipOut => {
-                // `destination-out` over the whole canvas — the mask
-                // shape erases the element. Through an isolated artwork
-                // surface, because the artwork's own blend modes would
-                // otherwise clobber the operation; see `apply_mask_artwork`.
+                // `destination-out` over `part` — the mask shape erases the
+                // element. Through an isolated artwork surface, because the
+                // artwork's own blend modes would otherwise clobber the
+                // operation; see `apply_mask_artwork`.
                 apply_mask_artwork(
-                    scratch_idx, &off, target, mask,
+                    scratch_idx, &off, target, part, mask,
                     CompositeOp::DestinationOut,
                 );
             }
@@ -981,7 +1014,7 @@ fn draw_element_with_mask(
                 // the element remains untouched.
                 if matches!(reveal_bbox, Some((_, _, bw, bh)) if bw > 0.0 && bh > 0.0) {
                     apply_mask_artwork(
-                        scratch_idx, &off, target, mask,
+                        scratch_idx, &off, target, part, mask,
                         CompositeOp::DestinationIn,
                     );
                 }
@@ -992,13 +1025,14 @@ fn draw_element_with_mask(
         }
     }
 
-    // Copy the composited offscreen pixels onto the main ctx at device
-    // coordinates (0, 0), under the element's own opacity and mode: the
+    // Copy the composited offscreen pixels of `part` onto the main ctx at
+    // device coordinates, under the element's own opacity and mode: the
     // parents' alpha went into the body above. `ctx`'s transform, alpha and
     // composite operation are as they were when it returns.
-    off.composite_onto(
+    off.composite_part_onto(
         ctx,
-        CompositeOp::Blend(blend_mode_at(elem, std::cmp::min(ancestor_vis, elem.visibility()))),
+        part,
+        CompositeOp::Blend(blend_mode_at(elem, effective_vis)),
         elem.opacity(),
     );
 }
@@ -4103,6 +4137,147 @@ mod laid_out_runs_pixel_tests {
         let alpha = |x: u32, y: u32| s.read_rgba(x, y, 1, 1).unwrap()[3];
         let close = |x, y, want: u8| assert!(alpha(x, y).abs_diff(want) <= 2, "{x}, {y}: {}, want {want}", alpha(x, y));
         for (x, y, want) in [(70, 60, 128), (59, 49, 128), (81, 71, 128), (56, 60, 0), (84, 60, 0), (15, 15, 0)] { close(x, y, want); }
+    }
+
+    /// Row 586: both scratch surfaces of a masked shape are bounded to its
+    /// device part — panned and zoomed, all three mask plans land where the
+    /// view puts them, and brushes/area text/text-on-path/compound shapes clip
+    /// zero pixels.
+    #[wasm_bindgen_test]
+    fn a_masked_shape_is_drawn_where_the_view_puts_it() {
+        use crate::geometry::element::{Mask, PathCommand, PathElem, RectElem, TextElem, TextPathElem};
+        use crate::geometry::live::{CompoundOperation, CompoundShape, LiveVariant};
+        use crate::geometry::tspan::Tspan;
+
+        // 1. Panned (50, 40) and zoomed (2x): rect (5,5,10,10) -> device (60..80, 50..70);
+        // mask covers left half (5,5,5,10) -> device (60..70, 50..70).
+        for (name, clip, invert, left_a, right_a) in [
+            ("clipIn", true, false, 128u8, 0u8),
+            ("clipOut", true, true, 0u8, 255u8),
+            ("revealOutsideBbox", false, false, 255u8, 255u8),
+        ] {
+            let s = WebSurface::offscreen(100, 100).expect("a DOM is present in the browser lane");
+            s.ctx().translate(50.0, 40.0).ok();
+            s.ctx().scale(2.0, 2.0).ok();
+            let art = Element::Rect(RectElem {
+                x: 5.0, y: 5.0, width: 5.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(if clip && !invert { Color::rgb(0.5, 0.5, 0.5) } else { Color::WHITE })),
+                stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps::default(),
+            });
+            let e = Element::Rect(RectElem {
+                x: 5.0, y: 5.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::BLACK)), stroke: None,
+                fill_gradient: None, stroke_gradient: None,
+                common: CommonProps {
+                    mask: Some(Box::new(Mask { subtree: Box::new(art), clip, invert, linked: true, disabled: false, unlink_transform: None })),
+                    ..Default::default()
+                },
+            });
+            draw_element(s.ctx(), TargetSize::of(&s), &e, Visibility::Preview);
+            let a = |x: u32, y: u32| s.read_rgba(x, y, 1, 1).unwrap()[3];
+            assert!(a(65, 60).abs_diff(left_a) <= 4, "{name} left: {}, want {left_a}", a(65, 60));
+            assert!(a(75, 60).abs_diff(right_a) <= 4, "{name} right: {}, want {right_a}", a(75, 60));
+            assert_eq!(a(10, 10), 0, "{name} outside must stay clear");
+        }
+
+        // 2. Off-page masked element leaves canvas untouched.
+        {
+            let s = WebSurface::offscreen(60, 60).expect("DOM");
+            let e = Element::Rect(RectElem {
+                x: 500.0, y: 500.0, width: 20.0, height: 20.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::BLACK)), stroke: None,
+                fill_gradient: None, stroke_gradient: None,
+                common: CommonProps {
+                    mask: Some(Box::new(Mask {
+                        subtree: Box::new(Element::Rect(RectElem {
+                            x: 500.0, y: 500.0, width: 20.0, height: 20.0, rx: 0.0, ry: 0.0,
+                            fill: Some(Fill::new(Color::WHITE)), stroke: None,
+                            fill_gradient: None, stroke_gradient: None, common: CommonProps::default(),
+                        })),
+                        clip: true, invert: false, linked: true, disabled: false, unlink_transform: None,
+                    })),
+                    ..Default::default()
+                },
+            });
+            draw_element(s.ctx(), TargetSize::of(&s), &e, Visibility::Preview);
+            assert!(s.read_rgba(0, 0, 60, 60).unwrap().iter().all(|&b| b == 0), "off-page masked shape drew pixels");
+        }
+
+        // 3. Covering white ClipIn mask over brush, overflowing area text, text-on-path,
+        // and compound shape must match unmasked pixels (zero clipping from painted_box).
+        let _libs = register_brush_libraries(serde_json::json!({
+            "t": { "brushes": [
+                { "slug": "cal", "type": "calligraphic", "angle": 30.0, "roundness": 60.0, "size": 16.0 }
+            ] }
+        }));
+        let cover = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 160.0, height: 160.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::WHITE)), stroke: None,
+            fill_gradient: None, stroke_gradient: None, common: CommonProps::default(),
+        });
+        let white_mask = Mask { subtree: Box::new(cover), clip: true, invert: false, linked: true, disabled: false, unlink_transform: None };
+        let brushed = Element::Path(PathElem {
+            d: vec![PathCommand::MoveTo { x: 20.0, y: 40.0 }, PathCommand::LineTo { x: 120.0, y: 70.0 }],
+            fill: None, stroke: Some(Stroke::new(Color::BLACK, 2.0)), width_points: vec![],
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+            fill_rule: FillRule::NonZero, stroke_brush: Some("t/cal".into()), stroke_brush_overrides: None,
+        });
+        let area = Element::Text(TextElem::from_string(
+            15.0, 20.0, "alpha beta gamma delta epsilon zeta", "sans-serif", 14.0,
+            "normal", "normal", "none", 45.0, 12.0, Some(Fill::new(Color::BLACK)), None, CommonProps::default(),
+        ));
+        let tp = Element::TextPath(TextPathElem {
+            d: vec![PathCommand::MoveTo { x: 20.0, y: 80.0 }, PathCommand::LineTo { x: 140.0, y: 80.0 }],
+            tspans: vec![Tspan { content: "hello".into(), ..Tspan::default_tspan() }],
+            start_offset: 0.0, font_family: "sans-serif".into(), font_size: 14.0,
+            font_weight: "normal".into(), font_style: "normal".into(),
+            text_decoration: "none".into(), text_transform: String::new(), font_variant: String::new(),
+            baseline_shift: String::new(), line_height: String::new(), letter_spacing: String::new(),
+            xml_lang: String::new(), aa_mode: String::new(), rotate: String::new(),
+            horizontal_scale: String::new(), vertical_scale: String::new(), kerning: String::new(),
+            fill: Some(Fill::new(Color::BLACK)), stroke: None, common: CommonProps::default(),
+        });
+        let compound = Element::Live(LiveVariant::CompoundShape(CompoundShape {
+            operation: CompoundOperation::Union,
+            operands: vec![
+                std::rc::Rc::new(Element::Rect(RectElem {
+                    x: 20.0, y: 20.0, width: 40.0, height: 40.0, rx: 0.0, ry: 0.0,
+                    fill: Some(Fill::new(Color::BLACK)), stroke: None,
+                    fill_gradient: None, stroke_gradient: None, common: CommonProps::default(),
+                })),
+                std::rc::Rc::new(Element::Rect(RectElem {
+                    x: 40.0, y: 40.0, width: 40.0, height: 40.0, rx: 0.0, ry: 0.0,
+                    fill: Some(Fill::new(Color::BLACK)), stroke: None,
+                    fill_gradient: None, stroke_gradient: None, common: CommonProps::default(),
+                })),
+            ],
+            fill: Some(Fill::new(Color::rgb(0.2, 0.5, 0.9))),
+            stroke: Some(Stroke::new(Color::BLACK, 4.0)),
+            common: CommonProps::default(),
+        }));
+        let grouped = Element::Group(crate::geometry::element::GroupElem {
+            children: vec![std::rc::Rc::new(brushed.clone()), std::rc::Rc::new(compound.clone())],
+            common: CommonProps::default(),
+            isolated_blending: false,
+            knockout_group: false,
+        });
+        for (label, elem) in [("brushed", brushed), ("area_text", area), ("text_path", tp), ("compound", compound), ("group", grouped)] {
+            assert!(crate::geometry::element::painted_box(&elem).is_some(), "{label}: painted_box must be Some");
+            let s_plain = WebSurface::offscreen(160, 160).expect("DOM");
+            let s_masked = WebSurface::offscreen(160, 160).expect("DOM");
+            let mut m_elem = elem.clone();
+            m_elem.common_mut().mask = Some(Box::new(white_mask.clone()));
+            let _ids = install_paint_context(crate::document::id_index::IdIndex::new(), 0.5);
+            draw_element(s_plain.ctx(), TargetSize::of(&s_plain), &elem, Visibility::Preview);
+            draw_element(s_masked.ctx(), TargetSize::of(&s_masked), &m_elem, Visibility::Preview);
+            let p1 = s_plain.read_rgba(0, 0, 160, 160).unwrap();
+            let p2 = s_masked.read_rgba(0, 0, 160, 160).unwrap();
+            let painted = p1.chunks_exact(4).filter(|c| c[3] > 0).count();
+            assert!(painted > 20, "{label}: expected painted pixels, got {painted}");
+            let max_diff = p1.iter().zip(p2.iter()).map(|(&a, &b)| a.abs_diff(b)).max().unwrap_or(0);
+            assert!(max_diff <= 2, "{label}: masked pixels clipped vs unmasked (max_diff={max_diff})");
+        }
     }
 
     /// `doc` with its first shape masked by `artwork`, a shape in SVG.

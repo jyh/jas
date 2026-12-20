@@ -1413,6 +1413,19 @@ mod tests {
         assert!(b.contains("4 M\n"), "miter limit:\n{b}");
     }
 
+    #[test]
+    fn a_stroke_prints_its_dash_offset_with_non_negative_phase() {
+        // Positive offset: 4px -> 3pt.
+        let pos = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4" stroke-dasharray="16 16" stroke-dashoffset="4"/></svg>"##);
+        assert!(pos.contains("[12 12] 3 d\n"), "positive phase:\n{pos}");
+        // Negative offset wraps modulo period (24pt): -6pt -> +18pt.
+        let neg = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4" stroke-dasharray="16 16" stroke-dashoffset="-8"/></svg>"##);
+        assert!(neg.contains("[12 12] 18 d\n"), "negative phase wrapped:\n{neg}");
+        // Odd-length dash array doubled when offset != 0: [12] -> [12 12], -6pt -> 18pt.
+        let odd = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4" stroke-dasharray="16" stroke-dashoffset="-8"/></svg>"##);
+        assert!(odd.contains("[12 12] 18 d\n"), "odd array doubled with phase:\n{odd}");
+    }
+
     /// A default stroke writes none of them, so every export made before
     /// this arm is byte-identical.
     #[test]

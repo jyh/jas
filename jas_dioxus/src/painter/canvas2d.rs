@@ -355,6 +355,7 @@ impl<'a> Canvas2dPainter<'a> {
             arr.push(&JsValue::from_f64(*d));
         }
         let _ = self.target().set_line_dash(&arr);
+        self.target().set_line_dash_offset(if s.dash.is_empty() { 0.0 } else { s.dash_offset });
     }
 
     fn build_path(&self, path: &[PathCommand]) {
@@ -1426,7 +1427,7 @@ mod primitive_pixel_laws {
         Color::rgb(0.0, 0.0, 1.0)
     }
     fn stroke(width: f64, cap: LineCap, join: LineJoin, miter: f64, dash: Vec<f64>) -> StrokeStyle {
-        StrokeStyle { width, cap, join, miter, dash }
+        StrokeStyle { width, cap, join, miter, dash, dash_offset: 0.0 }
     }
     fn line(pts: &[(f64, f64)]) -> Vec<PathCommand> {
         let mut v = vec![PathCommand::MoveTo { x: pts[0].0, y: pts[0].1 }];
@@ -1934,7 +1935,7 @@ mod partial_arc_laws {
                 &Brush::Solid(Color::WHITE),
                 &StrokeStyle {
                     width: 6.0, cap: LineCap::Butt, join: LineJoin::Miter,
-                    miter: 10.0, dash: Vec::new(),
+                    miter: 10.0, dash: Vec::new(), dash_offset: 0.0,
                 },
                 // ⚖️ CENTRE EXPLICITLY, and it matters to what this arm means.
                 // `StrokeAlign` arrived on this op with flask's #89 (exact
@@ -2044,7 +2045,7 @@ mod stroke_alignment_laws {
     const CY: f64 = 32.0;
 
     fn pen(width: f64) -> StrokeStyle {
-        StrokeStyle { width, cap: LineCap::Butt, join: LineJoin::Miter, miter: 4.0, dash: Vec::new() }
+        StrokeStyle { width, cap: LineCap::Butt, join: LineJoin::Miter, miter: 4.0, dash: Vec::new(), dash_offset: 0.0 }
     }
 
     /// ⛔ `stroke_rect` DRAWS A BORDER AND LEAVES THE INTERIOR ALONE.

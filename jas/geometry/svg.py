@@ -16,7 +16,7 @@ from geometry.normalize import dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
-    CompoundShape, CurveTo, Element,
+    CompoundShape, CurveTo, Element, clear_ids,
     Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
@@ -82,6 +82,8 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
     if stroke.dash_pattern:
         parts.append(' stroke-dasharray="'
                      + ",".join(_fmt(_px(v)) for v in stroke.dash_pattern) + '"')
+    if stroke.dash_offset != 0.0 and math.isfinite(stroke.dash_offset):
+        parts.append(f' stroke-dashoffset="{_fmt(_px(stroke.dash_offset))}"')
     parts.append(f' stroke-miterlimit="{_fmt(stroke.miter_limit)}"')
     # Workspace-private attribute — see DASH_ALIGN.md §Persistence.
     # Identity-omitted when False; round-trips through jas-authored
@@ -416,6 +418,55 @@ def _kept_live(node: ET.Element, **common) -> Element | None:
 
 
 _EXPORT_MASK_STATE: tuple[list[str], list[int]] | None = None
+_IN_DRAWN_FALLBACK: bool = False
+
+
+def _clear_ids(elem: Element) -> Element:
+    """Return a copy of ``elem`` with ``id=None`` on itself and every owned part."""
+    out = dataclasses.replace(elem, id=None) if hasattr(elem, "id") else elem
+    if isinstance(out, Group):
+        return dataclasses.replace(out, children=tuple(_clear_ids(c) for c in out.children))
+    if isinstance(out, Layer):
+        return dataclasses.replace(out, children=tuple(_clear_ids(c) for c in out.children))
+    if isinstance(out, CompoundShape):
+        return dataclasses.replace(out, operands=tuple(_clear_ids(o) for o in out.operands))
+    if isinstance(out, TransformedElem):
+        return dataclasses.replace(out, child=_clear_ids(out.child))
+    return out
+
+
+class _ExportOriginals:
+    """Resolve target ids within a document during SVG export, guarding cycles."""
+
+    def __init__(self, doc: Document):
+        self._index: dict[str, Element] = {}
+        self.inside: list[str] = []
+
+        def index_elem(e: Element):
+            eid = getattr(e, "id", None)
+            if eid and eid not in self._index:
+                self._index[eid] = e
+            if hasattr(e, "children"):
+                for c in e.children:
+                    index_elem(c)
+            if isinstance(e, TransformedElem):
+                index_elem(e.child)
+
+        for layer in doc.layers:
+            index_elem(layer)
+        for master in doc.symbols:
+            index_elem(master)
+
+    def resolve(self, target_id: str) -> Element | None:
+        if target_id in self.inside:
+            return None
+        return self._index.get(target_id)
+
+    def resolve_concept(self, _concept_id: str):
+        return None
+
+
+_EXPORT_ORIGINALS: _ExportOriginals | None = None
 
 
 def _export_mask_attr(elem: Element) -> str:
@@ -704,27 +755,33 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case ReferenceElem(target=target, opacity=opacity,
                            transform=transform, id=eid,
                            instance_transform=instance_transform):
-            # A reference is native SVG <use href="#id"> (Phase 2). Its own
-            # id/opacity/transform ride the common attrs; the target is the
-            # href. Any <use> imports back as a live reference (F-svg-use).
-            #
-            # Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance transform is
-            # distinct from the render CTM (which rides the <use transform=...>
-            # attr). It is emitted as data-jas-instance-transform in the same
-            # matrix format, and ONLY when set so existing <use> fixtures stay
-            # byte-identical.
+            # A reference is native SVG <use href="#id"> when a `<use>` draws it
+            # identically in foreign viewers: no own paint, no instance transform
+            # (row 579), and original not hidden. Otherwise emit the SYMBOLS.md §5
+            # `<g data-jas-live="reference">` group form holding the drawn child
+            # (ids cleared) for foreign viewers.
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                      f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(elem.name)}')
-            if elem.fill is not None or elem.stroke is not None:
-                # No `<use>` can say a paint of the copy's own.
+            orig = _EXPORT_ORIGINALS.resolve(target) if _EXPORT_ORIGINALS is not None else None
+            hidden_orig = (orig is not None and getattr(orig, "visibility", Visibility.PREVIEW) == Visibility.INVISIBLE)
+            if elem.fill is not None or elem.stroke is not None or instance_transform is not None or hidden_orig:
                 from geometry import test_json
                 own = "".join(
                     f' data-jas-own-{key}="{escape(value, _QUOTE)}"' for key, value in (
                         ("fill", elem.fill and test_json._fill_json(elem.fill)),
                         ("stroke", elem.stroke and test_json._stroke_json(elem.stroke))) if value)
-                return (f'{indent}<g data-jas-live="reference" data-jas-target="{escape(target)}"'
-                        f'{own}{_instance_transform_attr(instance_transform)}{attrs}></g>')
-            return f'{indent}<use href="#{escape(target)}"{attrs}{_instance_transform_attr(instance_transform)}/>'
+                head = (f'{indent}<g data-jas-live="reference" data-jas-target="{escape(target)}"'
+                        f'{own}{_instance_transform_attr(instance_transform)}{attrs}>')
+                drawn = elem.drawn(_EXPORT_ORIGINALS) if _EXPORT_ORIGINALS is not None else None
+                if drawn is not None:
+                    _EXPORT_ORIGINALS.inside.append(target)
+                    try:
+                        child_svg = _element_svg(clear_ids(drawn), indent + "  ")
+                    finally:
+                        _EXPORT_ORIGINALS.inside.pop()
+                    return f'{head}\n{child_svg}\n{indent}</g>'
+                return f'{head}</g>'
+            return f'{indent}<use href="#{escape(target)}"{attrs}/>'
 
         case RecordedElem(inputs=inputs, opacity=opacity,
                           transform=transform, id=eid):
@@ -749,7 +806,55 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case TransformedElem(child=child, matrix=matrix,
                              scale_strokes=scale_strokes, opacity=opacity,
                              transform=transform, id=eid, name=name):
-            # Mirrors Rust `element_svg`'s Transformed arm: `data-jas-matrix`
+            if not scale_strokes:
+                # Row 594: Scale Strokes OFF writes the drawn (mapped) geometry
+                # for foreign viewers with ONLY `transform` (W) on `<g>` (never
+                # M), and keeps `child` hidden in
+                # `<g display="none" data-jas-transformed-source="true">`.
+                global _IN_DRAWN_FALLBACK
+                from geometry.transformed import keeps_its_operation, map_element_geometry
+                attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
+                         f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}')
+                drawn_indent = indent + "  "
+
+                def _emit_drawn() -> str | None:
+                    global _IN_DRAWN_FALLBACK
+                    if keeps_its_operation(child):
+                        return None
+                    prev = _IN_DRAWN_FALLBACK
+                    _IN_DRAWN_FALLBACK = True
+                    try:
+                        mapped = _clear_ids(map_element_geometry(child, matrix))
+                        return _element_svg(mapped, drawn_indent)
+                    finally:
+                        _IN_DRAWN_FALLBACK = prev
+
+                if _IN_DRAWN_FALLBACK:
+                    d = _emit_drawn()
+                    if d is not None:
+                        return f'{indent}<g{attrs}>\n{d}\n{indent}</g>'
+                    return f'{indent}<g{attrs}></g>'
+
+                own_attr = (
+                    f' data-jas-own-transform="{_matrix_value(transform)}"'
+                    if transform is not None else ""
+                )
+                lines = [
+                    f'{indent}<g data-jas-live="transformed"'
+                    f' data-jas-scale-strokes="false"'
+                    f' data-jas-matrix="{_matrix_value(matrix)}"'
+                    f'{own_attr}{attrs}>'
+                ]
+                d = _emit_drawn()
+                if d is not None:
+                    lines.append(d)
+                lines.append(f'{drawn_indent}<g display="none" data-jas-transformed-source="true">')
+                lines.append(_element_svg(child, indent + "    "))
+                lines.append(f'{drawn_indent}</g>')
+                lines.append(f'{indent}</g>')
+                return "\n".join(lines)
+
+            # Mirrors Rust `element_svg`'s Transformed ON arm: `data-jas-matrix`
             # (M, always) and `data-jas-own-transform` (W, only when set),
             # beside a `transform` of W·M for foreign viewers.
             outer = transform.multiply(matrix) if transform is not None else matrix
@@ -761,7 +866,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                      f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}')
             lines = [
                 f'{indent}<g data-jas-live="transformed"'
-                f' data-jas-scale-strokes="{_bool_str(scale_strokes)}"'
+                f' data-jas-scale-strokes="true"'
                 f' data-jas-matrix="{_matrix_value(matrix)}"'
                 f'{own_attr}{attrs}>',
                 _element_svg(child, indent + "  "),
@@ -965,10 +1070,12 @@ def document_to_svg(doc: Document) -> str:
     # (the §2 deterministic-order rule). Instances ride the existing
     # <use href="#id"> path in the layer tree. On import, <defs> children
     # become doc.symbols (see svg_to_document).
-    global _EXPORT_MASK_STATE
+    global _EXPORT_MASK_STATE, _EXPORT_ORIGINALS
     prev_export_masks = _EXPORT_MASK_STATE
+    prev_originals = _EXPORT_ORIGINALS
     mask_defs: list[str] = []
     _EXPORT_MASK_STATE = (mask_defs, [0])
+    _EXPORT_ORIGINALS = _ExportOriginals(doc)
     try:
         if doc.symbols:
             sorted_masters = sorted(
@@ -984,6 +1091,7 @@ def document_to_svg(doc: Document) -> str:
             body[at:at] = ["  <defs>"] + mask_defs + ["  </defs>"]
     finally:
         _EXPORT_MASK_STATE = prev_export_masks
+        _EXPORT_ORIGINALS = prev_originals
     needs_jas_ns = needs_namedview or any(" jas:" in b for b in body)
     ns_attrs = (
         f'xmlns="http://www.w3.org/2000/svg"'
@@ -1293,6 +1401,12 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
             except ValueError:
                 dashes = []
                 break
+    dash_offset_raw = _safe_float(node.get("stroke-dashoffset"), 0.0)
+    dash_offset = (
+        dash_offset_raw * _PX_TO_PT
+        if math.isfinite(dash_offset_raw) and dash_offset_raw != 0.0
+        else 0.0
+    )
     miter_limit = _safe_float(node.get("stroke-miterlimit"), _DEFAULT_MITER_LIMIT)
     dash_align_raw = (node.get("data-jas-dash-align-anchors") or "").strip()
     dash_align_anchors = dash_align_raw in ("true", "1")
@@ -1300,7 +1414,8 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         _jas_get(node, "stroke-align"), StrokeAlign.CENTER)
     return Stroke(c, width, lc, lj, opacity, align=align,
                   miter_limit=miter_limit, dash_pattern=tuple(dashes),
-                  dash_align_anchors=dash_align_anchors)
+                  dash_align_anchors=dash_align_anchors,
+                  dash_offset=dash_offset)
 
 
 _TF_NUM_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
@@ -2945,6 +3060,36 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         live = _kept_live(node, id=eid, name=name, locked=locked, opacity=opacity, transform=transform)
         if live is not None:
             return live
+        # Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign
+        # viewers beside `<g display="none" data-jas-transformed-source="true">`
+        # holding the original child. Parse ONLY the source child so the drawn
+        # fallback is ignored and the operation reopens whole. Mirrors Rust.
+        if node.get("data-jas-live") == "transformed":
+            for child in node:
+                if _strip_ns(child.tag) == "g" and child.get("data-jas-transformed-source") == "true":
+                    src_children = [
+                        e for sc in child
+                        if _strip_ns(sc.tag) != "title"
+                        and (e := _parse_element(sc, {})) is not None
+                    ]
+                    if len(src_children) == 1:
+                        mat = _parse_matrix_attr(node, "data-jas-matrix")
+                        matrix = mat if mat is not None else (transform if transform is not None else Transform())
+                        own = _parse_matrix_attr(node, "data-jas-own-transform")
+                        if own is None:
+                            own = transform
+                        scale_strokes = node.get("data-jas-scale-strokes") == "true"
+                        return TransformedElem(
+                            child=src_children[0],
+                            matrix=matrix,
+                            scale_strokes=scale_strokes,
+                            id=eid,
+                            name=name,
+                            opacity=opacity,
+                            transform=own,
+                            locked=locked,
+                        )
+                    break
         children = []
         # What each child wears AS SAVED: a compound shape of the old schema
         # has had its own transform rewritten by the time it is a child.

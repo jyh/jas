@@ -193,6 +193,8 @@ def _stroke_json(stroke: Stroke | None) -> str:
         o.str("align", stroke.align.value)
     if stroke.dash_pattern:
         o.raw("dash_pattern", _json_array([_fmt(x) for x in stroke.dash_pattern]))
+    if stroke.dash_offset != 0.0 and math.isfinite(stroke.dash_offset):
+        o.num("dash_offset", stroke.dash_offset)
     if stroke.dash_align_anchors:
         o.bool_("dash_align_anchors", True)
     if stroke.miter_limit != 10.0:
@@ -1094,6 +1096,12 @@ def _parse_stroke(d) -> Stroke | None:
         align=_enum_or(StrokeAlign, d.get("align"), StrokeAlign.CENTER),
         dash_pattern=tuple(float(x) for x in (d.get("dash_pattern") or [])[:6]),
         dash_align_anchors=bool(d.get("dash_align_anchors", False)),
+        dash_offset=(
+            float(d["dash_offset"])
+            if "dash_offset" in d and d["dash_offset"] is not None
+            and math.isfinite(float(d["dash_offset"])) and float(d["dash_offset"]) != 0.0
+            else 0.0
+        ),
         # The five arrowhead keys, absent when default (the writer's
         # identity omission). Mirrors the Rust `parse_stroke`.
         start_arrow=_enum_or(Arrowhead, d.get("start_arrow"), Arrowhead.NONE),

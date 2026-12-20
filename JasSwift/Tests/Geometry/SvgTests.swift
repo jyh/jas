@@ -1159,6 +1159,57 @@ private func svgWithTspanMarkup(_ markup: String) -> String {
     #expect(r.stroke?.dashAlignAnchors == false)
 }
 
+@Test func dashOffsetRoundtripsThroughSvgBinaryTestJsonAndScaling() throws {
+    let stroke = Stroke(color: Color(r: 0, g: 0, b: 0), width: 2.0,
+                        dashPattern: [6.0, 3.0], dashOffset: -1.5)
+    let rect: Element = .rect(Rect(x: 0, y: 0, width: 100, height: 60, fill: nil, stroke: stroke))
+    let doc = Document(layers: [Layer(children: [rect])])
+
+    // SVG round-trip (-1.5 pt -> -2 px).
+    let svg = documentToSvg(doc)
+    #expect(svg.contains("stroke-dashoffset=\"-2\""))
+    let fromSvg = svgToDocument(svg)
+    guard case .rect(let rSvg) = fromSvg.layers[0].children[0] else { Issue.record("expected Rect"); return }
+    #expect(abs((rSvg.stroke?.dashOffset ?? 0) - (-1.5)) < 1e-9)
+
+    // Test JSON round-trip.
+    let json = documentToTestJson(doc)
+    #expect(json.contains("\"dash_offset\":-1.5"))
+    let fromJson = testJsonToDocument(json)
+    guard case .rect(let rJson) = fromJson.layers[0].children[0] else { Issue.record("expected Rect"); return }
+    #expect(abs((rJson.stroke?.dashOffset ?? 0) - (-1.5)) < 1e-9)
+
+    // Binary round-trip.
+    let bin = documentToBinary(doc, compress: false)
+    let fromBin = try binaryToDocument(bin)
+    guard case .rect(let rBin) = fromBin.layers[0].children[0] else { Issue.record("expected Rect"); return }
+    #expect(abs((rBin.stroke?.dashOffset ?? 0) - (-1.5)) < 1e-9)
+
+    // Identity omission when dashOffset == 0.0.
+    let zeroDoc = Document(layers: [Layer(children: [
+        .rect(Rect(x: 0, y: 0, width: 100, height: 60, fill: nil, stroke: Stroke(color: .black, width: 1.0)))
+    ])])
+    #expect(!documentToSvg(zeroDoc).contains("stroke-dashoffset"))
+    #expect(!documentToTestJson(zeroDoc).contains("dash_offset"))
+
+    // Foreign SVG inheritance and unit conversion (6pt == 8px -> 6pt).
+    let foreign = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><g stroke=\"#000\" stroke-dasharray=\"16\" stroke-dashoffset=\"6pt\"><line x1=\"0\" y1=\"10\" x2=\"80\" y2=\"10\"/></g></svg>"
+    let fromForeign = svgToDocument(foreign)
+    guard case .line(let l) = fromForeign.layers[0].children[0] else { Issue.record("expected Line"); return }
+    #expect(abs((l.stroke?.dashOffset ?? 0) - 6.0) < 1e-6)
+
+    // Transformed scaling: child's own transform scales dashOffset by sqrt(|det|);
+    // wrapper Scale-Strokes-OFF transform leaves dashOffset unchanged.
+    let scale2 = Transform(a: 2, b: 0, c: 0, d: 2, e: 0, f: 0)
+    let scaledRect: Element = .rect(Rect(x: 0, y: 0, width: 100, height: 60, fill: nil, stroke: stroke, transform: scale2))
+    let releasedOn = TransformedElem(child: scaledRect, matrix: .identity, scaleStrokes: false).released()
+    guard case .rect(let rOn) = releasedOn else { Issue.record("expected Rect"); return }
+    #expect(abs((rOn.stroke?.dashOffset ?? 0) - (-3.0)) < 1e-9)
+    let releasedOff = TransformedElem(child: rect, matrix: scale2, scaleStrokes: false).released()
+    guard case .rect(let rOff) = releasedOff else { Issue.record("expected Rect"); return }
+    #expect(abs((rOff.stroke?.dashOffset ?? 0) - (-1.5)) < 1e-9)
+}
+
 // MARK: - DocumentSetup + PrintPreferences SVG persistence (PRINT.md §Phase 2)
 
 @Test func defaultDocSetupAndPrefsEmitNoJasBlocks() {
@@ -2964,4 +3015,38 @@ private func visName(_ v: Visibility) -> String {
             }
         }
     }
+}
+
+@Test func liveCopyWithInstanceTransformSavesAsDrawnGroup() throws {
+    // Row 579: a live copy carrying `data-jas-instance-transform` (even with
+    // no own fill/stroke) cannot be drawn accurately by foreign viewers as a
+    // plain `<use>`, so it must serialize in the SYMBOLS.md §5 group form
+    // with the transformed drawn child inside, and round-trip cleanly.
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures/svg/originals_and_copies.svg")
+    let src = try String(contentsOf: url, encoding: .utf8)
+    let doc = svgToDocument(src)
+    let saved = documentToSvg(doc)
+
+    #expect(saved.contains("<g data-jas-live=\"reference\" data-jas-target=\"bar\" data-jas-instance-transform=\"matrix(3.0,0.0,0.0,3.0,0,0)\""),
+            "expected group form for instance-transformed live copy")
+    #expect(!saved.contains("<use href=\"#bar\" transform=\"matrix(0.0,1.0,-1.0,0.0,300,0)\" id=\"instance\""),
+            "plain <use> drops data-jas-instance-transform in foreign viewers")
+    #expect(saved.contains("<rect x=\"0\" y=\"0\" width=\"20\" height=\"12\" fill=\"rgb(255,0,0)\" stroke=\"none\" transform=\"matrix(3.0,0.0,0.0,3.0,0,0)\"/>"),
+            "expected drawn child carrying instance transform inside group")
+
+    let reopened = svgToDocument(saved)
+    guard let last = reopened.layers[0].children.last,
+          case .live(.reference(let r)) = last else {
+        Issue.record("expected live ReferenceElem on reopen"); return
+    }
+    #expect(r.target.id == "bar")
+    #expect(r.id == "instance")
+    #expect(r.fill == nil && r.stroke == nil)
+    let it = try #require(r.instanceTransform)
+    #expect(abs(it.a - 3.0) < 1e-9 && abs(it.d - 3.0) < 1e-9)
+    let ct = try #require(r.transform)
+    #expect(abs(ct.b - 1.0) < 1e-9 && abs(ct.c - (-1.0)) < 1e-9 && abs(ct.e - 225.0) < 1e-6)
 }

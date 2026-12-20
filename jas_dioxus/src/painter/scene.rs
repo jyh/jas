@@ -6,7 +6,7 @@ use super::{StrokeAlign, Brush, ColorStop, EllipseArc, LinearGradient, Mask, Pai
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, Transform};
 
 fn demo_stroke(width: f64) -> StrokeStyle {
-    StrokeStyle { width, cap: LineCap::Round, join: LineJoin::Miter, miter: 10.0, dash: vec![] }
+    StrokeStyle { width, cap: LineCap::Round, join: LineJoin::Miter, miter: 10.0, dash: vec![], dash_offset: 0.0 }
 }
 
 /// The PROOF scene — a small real slice that exercises the whole vocabulary

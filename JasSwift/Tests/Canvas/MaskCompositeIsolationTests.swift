@@ -205,3 +205,140 @@ private func halfCoveredBody(clip: Bool, invert: Bool) -> Element {
     #expect(abs(Int(minGrey) - 127) <= 15, "PDF grey clipIn mask must leave ~127 over white (raw alpha would give 0), got minChannel=\(minGrey)")
     #expect(minInvDarkGrey >= 250, "PDF inverted dark-grey clipOut mask uses raw alpha (must erase to white page), got minChannel=\(minInvDarkGrey)")
 }
+
+/// Row 586: 100 masked shapes on a 2400×1600 canvas must take bounded layers
+/// (not 100 full-page layers) across all three mask plans, and produce exact
+/// masked pixels under pan/zoom and for extended `paintedBox` kinds.
+@Test func hundredMaskedShapesStayBounded() throws {
+    let w = 2400, h = 1600
+    let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let ctx = try #require(CGContext(
+        data: nil, width: w, height: h,
+        bitsPerComponent: 8, bytesPerRow: w * 4,
+        space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    func makeShapes(clip: Bool, invert: Bool) -> [Element] {
+        (0..<100).map { i in
+            let x = Double((i * 197) % (w - 80))
+            let y = Double((i * 131) % (h - 80))
+            let art = Element.rect(Rect(x: x, y: y, width: 30, height: 60, fill: Fill(color: .white)))
+            return .rect(Rect(x: x, y: y, width: 60, height: 60,
+                              fill: Fill(color: Color(r: 0.2, g: 0.5, b: 0.9)),
+                              stroke: Stroke(color: .black, width: 2),
+                              mask: Mask(subtreeElement: art, clip: clip, invert: invert)))
+        }
+    }
+    func timeDraw(_ shapes: [Element]) -> Double {
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.flush()
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        for s in shapes { drawElement(ctx, s) }
+        ctx.flush()
+        _ = ctx.data!.load(as: UInt8.self)
+        return Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
+    }
+    for (name, clip, invert) in [("clipIn", true, false), ("clipOut", true, true), ("revealOutsideBbox", false, false)] {
+        let shapes = makeShapes(clip: clip, invert: invert)
+        let ms = timeDraw(shapes)
+        print("ROW586-BENCH mac 2400x1600 100 \(name): \(String(format: "%.1f", ms)) ms")
+        #expect(ms < 2000.0, "100 masked shapes (\(name)) took \(String(format: "%.1f", ms)) ms (page-size layer regression)")
+    }
+}
+
+/// Row 586: bounded mask layers land cleanly under pan/zoom across all three
+/// plans, skip off-canvas masked shapes cleanly, and clip zero pixels for
+/// brushes, overflowing area text, text on a path, and compound shapes.
+@Test func aMaskedShapeIsDrawnWhereTheViewPutsItAndClipsNothing() throws {
+    let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    func renderPixels(_ w: Int, _ h: Int, _ draw: (CGContext) -> Void) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = try bytes.withUnsafeMutableBytes { raw -> CGContext in
+            try #require(CGContext(
+                data: raw.baseAddress, width: w, height: h,
+                bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+        }
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+        draw(ctx)
+        return bytes
+    }
+
+    // 1. Pan + zoom across all three plans.
+    for (name, clip, invert, leftA, rightA) in [
+        ("clipIn", true, false, 128, 0),
+        ("clipOut", true, true, 0, 255),
+        ("revealOutsideBbox", false, false, 255, 255),
+    ] {
+        let px = try renderPixels(100, 100) { ctx in
+            ctx.translateBy(x: 50, y: 40)
+            ctx.scaleBy(x: 2, y: 2)
+            let art = Element.rect(Rect(
+                x: 5, y: 5, width: 5, height: 10,
+                fill: Fill(color: (clip && !invert) ? Color(r: 0.5, g: 0.5, b: 0.5) : .white)
+            ))
+            let elem = Element.rect(Rect(
+                x: 5, y: 5, width: 10, height: 10,
+                fill: Fill(color: .black),
+                mask: Mask(subtreeElement: art, clip: clip, invert: invert)
+            ))
+            drawElement(ctx, elem)
+        }
+        func a(_ x: Int, _ y: Int) -> Int { Int(px[(y * 100 + x) * 4 + 3]) }
+        #expect(abs(a(65, 60) - leftA) <= 4, "\(name) left: \(a(65, 60)), want \(leftA)")
+        #expect(abs(a(75, 60) - rightA) <= 4, "\(name) right: \(a(75, 60)), want \(rightA)")
+        #expect(a(10, 10) == 0, "\(name) outside must stay clear")
+    }
+
+    // 2. Covering white clipIn mask over brush, overflowing area text, text-on-path,
+    // and compound shape must match unmasked pixels (zero clipping from paintedBox).
+    try withCanvasBrushRegistry {
+        let saved = canvasBrushLibrariesSnapshot()
+        defer { setCanvasBrushLibraries(saved) }
+        setCanvasBrushLibraries([
+            "t": ["brushes": [
+                ["slug": "cal", "type": "calligraphic", "angle": 30.0, "roundness": 60.0, "size": 16.0],
+                ["slug": "bri", "type": "bristle", "size": 8.0, "density": 50.0, "thickness": 30.0, "opacity": 60.0],
+            ]]
+        ])
+        let cover = Element.rect(Rect(x: 0, y: 0, width: 160, height: 160, fill: Fill(color: .white)))
+        let whiteMask = Mask(subtreeElement: cover, clip: true, invert: false)
+        let calPath = Element.path(Path(
+            d: [.moveTo(20, 40), .lineTo(120, 70)], fill: nil,
+            stroke: Stroke(color: .black, width: 2), strokeBrush: "t/cal", fillRule: .nonzero
+        ))
+        let briPath = Element.path(Path(
+            d: [.moveTo(20, 50), .lineTo(80, 90), .lineTo(130, 40)], fill: nil,
+            stroke: Stroke(color: .black, width: 2), strokeBrush: "t/bri", fillRule: .nonzero
+        ))
+        let area = Element.text(Text(
+            x: 15, y: 20, tspans: [Tspan(content: "alpha beta gamma delta epsilon zeta")],
+            fontSize: 14, width: 45, height: 12, fill: Fill(color: .black)
+        ))
+        let tp = Element.textPath(TextPath(
+            d: [.moveTo(20, 80), .lineTo(140, 80)], tspans: [Tspan(content: "hello")],
+            fontSize: 14, fill: Fill(color: .black)
+        ))
+        let compound = Element.live(.compoundShape(CompoundShape(
+            operation: .union,
+            operands: [
+                .rect(Rect(x: 20, y: 20, width: 40, height: 40, fill: Fill(color: .black))),
+                .rect(Rect(x: 40, y: 40, width: 40, height: 40, fill: Fill(color: .black))),
+            ],
+            name: nil,
+            fill: Fill(color: Color(r: 0.2, g: 0.5, b: 0.9)),
+            stroke: Stroke(color: .black, width: 4)
+        )))
+        for (label, elem) in [("cal", calPath), ("bri", briPath), ("area", area), ("textPath", tp), ("compound", compound)] {
+            #expect(paintedBox(elem, NullResolver()) != nil, "\(label): paintedBox must be known")
+            let p1 = try renderPixels(160, 160) { ctx in drawElement(ctx, elem) }
+            let p2 = try renderPixels(160, 160) { ctx in drawElement(ctx, withMask(elem, mask: whiteMask)) }
+            let painted = stride(from: 3, to: p1.count, by: 4).filter { p1[$0] > 0 }.count
+            #expect(painted > 20, "\(label): expected painted pixels, got \(painted)")
+            let maxDiff = zip(p1, p2).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            #expect(maxDiff <= 2, "\(label): masked pixels clipped vs unmasked (maxDiff=\(maxDiff))")
+        }
+    }
+}

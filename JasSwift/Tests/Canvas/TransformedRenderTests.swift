@@ -307,6 +307,53 @@ private func measure(_ buf: [UInt8]) -> (vertical: [Double], horizontal: [Double
     #expect(r.x == 3 && r.width == 12)
 }
 
+/// Row 594: Scale Strokes OFF saves mapped geometry for foreign viewers
+/// (with only W on `transform`, never M) and hides the original child in
+/// `<g display="none" data-jas-transformed-source="true">`. Twin of Rust
+/// `scale_strokes_off_saves_drawn_geometry_and_round_trips_whole`.
+@Test func scaleStrokesOffSavesDrawnGeometryAndRoundTripsWhole() {
+    let child: Element = .rect(Rect(x: 3, y: 3, width: 12, height: 12,
+                                    fill: Fill(color: Color(r: 1, g: 0, b: 0)),
+                                    stroke: Stroke(color: black, width: 3), id: "c"))
+    let w = TransformedElem(child: child, matrix: .scale(2, 3), scaleStrokes: false)
+    let doc = Document(layers: [Layer(name: "Layer", children: [.live(.transformed(w))])],
+                       selectedLayer: 0, selection: [])
+    let svg = documentToSvg(doc)
+    let openTag = svg.split(separator: "\n").first { $0.contains("data-jas-live=\"transformed\"") }.map(String.init) ?? ""
+    #expect(!openTag.contains(" transform=\""), "OFF without own transform must not put M on transform: \(svg)")
+    #expect(svg.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "drawn rect must hold mapped geometry: \(svg)")
+    #expect(svg.contains("data-jas-transformed-source=\"true\""), "source child must ride hidden: \(svg)")
+    #expect(svg.components(separatedBy: "id=\"c\"").count - 1 == 1, "drawn shape must not duplicate child id: \(svg)")
+    #expect(svgToDocument(svg).layers[0].children == doc.layers[0].children, "round-trip must restore operation whole: \(svg)")
+
+    let moved = TransformedElem(child: child, matrix: .scale(2, 3), scaleStrokes: false,
+                                id: "w", transform: .translate(6, 9))
+    let doc2 = Document(layers: [Layer(name: "Layer", children: [.live(.transformed(moved))])],
+                        selectedLayer: 0, selection: [])
+    let svg2 = documentToSvg(doc2)
+    let open2 = svg2.split(separator: "\n").first { $0.contains("data-jas-live=\"transformed\"") }.map(String.init) ?? ""
+    #expect(open2.contains(" transform=\"matrix(1.0,0.0,0.0,1.0,8,12)\""), "OFF with own transform must put W alone on transform: \(svg2)")
+    #expect(svgToDocument(svg2).layers[0].children == doc2.layers[0].children)
+
+    let sheared = TransformedElem(child: child, matrix: .shear(0.5, 0), scaleStrokes: false)
+    let doc3 = Document(layers: [Layer(name: "Layer", children: [.live(.transformed(sheared))])],
+                        selectedLayer: 0, selection: [])
+    let svg3 = documentToSvg(doc3)
+    #expect(svg3.contains("<path d=\""), "sheared OFF rect draws as path: \(svg3)")
+    #expect(svgToDocument(svg3).layers[0].children == doc3.layers[0].children)
+
+    let master: Element = .rect(Rect(x: 3, y: 3, width: 12, height: 12,
+                                     fill: Fill(color: Color(r: 1, g: 0, b: 0)),
+                                     stroke: Stroke(color: black, width: 3), id: "orig"))
+    let copy: Element = .live(.reference(ReferenceElem(target: ElementRef("orig"), name: nil)))
+    let scaledCopy: Element = .live(.transformed(TransformedElem(child: copy, matrix: .scale(2, 3), scaleStrokes: false)))
+    let doc4 = Document(layers: [Layer(name: "Layer", children: [scaledCopy])],
+                        symbols: [master], selectedLayer: 0, selection: [])
+    let svg4 = documentToSvg(doc4)
+    #expect(svg4.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "OFF live copy drawn geometry: \(svg4)")
+    #expect(svgToDocument(svg4).layers[0].children == doc4.layers[0].children)
+}
+
 // MARK: - Route 4 slice 3b: editing a wrapped child through a path
 
 private func wrappedChildModel() -> Model {

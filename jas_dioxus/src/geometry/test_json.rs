@@ -365,6 +365,9 @@ pub(crate) fn stroke_json(stroke: &Option<Stroke>) -> String {
                 let items: Vec<String> = dashes.iter().map(|d| fmt(*d)).collect();
                 o.raw("dash_pattern", json_array(&items));
             }
+            if s.dash_offset != 0.0 && s.dash_offset.is_finite() {
+                o.num("dash_offset", s.dash_offset);
+            }
             if s.dash_align_anchors {
                 o.bool_val("dash_align_anchors", true);
             }
@@ -1548,6 +1551,7 @@ pub(crate) fn parse_stroke(v: &serde_json::Value) -> Option<Stroke> {
         align,
         dash_pattern,
         dash_len,
+        dash_offset: v["dash_offset"].as_f64().filter(|x| x.is_finite() && *x != 0.0).unwrap_or(0.0),
         dash_align_anchors: v["dash_align_anchors"].as_bool().unwrap_or(false),
         // The five arrowhead fields, absent when default (the writer's
         // identity omission). Measured in all three codecs by

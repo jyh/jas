@@ -315,7 +315,7 @@ fn pack_stroke(stroke: &Option<Stroke>) -> Value {
             };
             // Dash pattern: pack as array of active values
             let dash: Vec<Value> = s.dash_array().iter().map(|&v| vf64(v)).collect();
-            Value::Array(vec![
+            let mut arr = vec![
                 pack_color(&s.color), vf64(s.width), vint(cap), vint(join), vf64(s.opacity),
                 vf64(s.miter_limit), vint(align),
                 Value::Array(dash),
@@ -324,7 +324,13 @@ fn pack_stroke(stroke: &Option<Stroke>) -> Value {
                 vint(arrow_align),
                 // Element 13: dash_align_anchors (added with DASH_ALIGN.md).
                 vbool(s.dash_align_anchors),
-            ])
+            ];
+            // Element 14: dash_offset (omitted when 0.0 so existing binary
+            // wire goldens stay byte-identical and old readers stay compatible).
+            if s.dash_offset != 0.0 && s.dash_offset.is_finite() {
+                arr.push(vf64(s.dash_offset));
+            }
+            Value::Array(arr)
         }
     }
 }
@@ -1056,6 +1062,14 @@ fn unpack_stroke(v: &Value) -> Result<Option<Stroke>, String> {
     } else {
         false
     };
+    // Element 14: dash_offset (omitted when 0.0 — backward compatible
+    // with older files that had 14 elements).
+    let dash_offset = if arr.len() > 14 {
+        let v = as_f64(at(arr, 14)?)?;
+        if v.is_finite() && v != 0.0 { v } else { 0.0 }
+    } else {
+        0.0
+    };
     Ok(Some(Stroke {
         color: unpack_color(at(arr, 0)?)?,
         width: as_f64(at(arr, 1)?)?,
@@ -1065,6 +1079,7 @@ fn unpack_stroke(v: &Value) -> Result<Option<Stroke>, String> {
         align,
         dash_pattern,
         dash_len,
+        dash_offset,
         dash_align_anchors,
         start_arrow,
         end_arrow,

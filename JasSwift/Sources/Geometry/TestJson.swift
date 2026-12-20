@@ -217,6 +217,9 @@ private func strokeJson(_ stroke: Stroke?) -> String {
     if !s.dashPattern.isEmpty {
         o.raw("dash_pattern", jsonArray(s.dashPattern.map { fmt($0) }))
     }
+    if s.dashOffset != 0.0 && s.dashOffset.isFinite {
+        o.num("dash_offset", s.dashOffset)
+    }
     if s.dashAlignAnchors {
         o.bool("dash_align_anchors", true)
     }
@@ -1109,6 +1112,8 @@ private func parseStroke(_ v: Any?) -> Stroke? {
     default: align = .center
     }
     let dashes = (d["dash_pattern"] as? [Any] ?? []).prefix(6).map { parseF($0) }
+    let rawDashOffset = (d["dash_offset"] as? NSNumber)?.doubleValue ?? 0.0
+    let dashOffset = (rawDashOffset.isFinite && rawDashOffset != 0.0) ? rawDashOffset : 0.0
     // The five arrowhead fields, absent when default (the writer's identity
     // omission). Measured in all three codecs by codec_field_survival (rows
     // added 2026-10-17); binary and SVG already carried them, and this reader
@@ -1118,6 +1123,7 @@ private func parseStroke(_ v: Any?) -> Stroke? {
                   miterLimit: (d["miter_limit"] as? NSNumber)?.doubleValue ?? 10.0,
                   align: align,
                   dashPattern: Array(dashes),
+                  dashOffset: dashOffset,
                   dashAlignAnchors: d["dash_align_anchors"] as? Bool ?? false,
                   startArrow: Arrowhead(rawValue: d["start_arrow"] as? String ?? "none") ?? .none,
                   endArrow: Arrowhead(rawValue: d["end_arrow"] as? String ?? "none") ?? .none,

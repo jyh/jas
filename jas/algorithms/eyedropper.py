@@ -282,6 +282,9 @@ def _apply_stroke_with_subs(
         dash_pattern=(
             src.dash_pattern if config.stroke_dash else existing.dash_pattern
         ),
+        dash_offset=(
+            src.dash_offset if config.stroke_dash else existing.dash_offset
+        ),
         start_arrow=(
             src.start_arrow if config.stroke_arrowheads else existing.start_arrow
         ),
@@ -428,6 +431,7 @@ def _stroke_to_dict(s: Stroke) -> dict[str, Any]:
         "miter_limit": s.miter_limit,
         "align": _stroke_align_to_string(s.align),
         "dash_pattern": list(s.dash_pattern),
+        "dash_offset": s.dash_offset,
         "start_arrow": _arrowhead_to_string(s.start_arrow),
         "end_arrow": _arrowhead_to_string(s.end_arrow),
         "start_arrow_scale": s.start_arrow_scale,
@@ -451,6 +455,7 @@ def _stroke_from_dict(d: Any) -> Stroke | None:
         miter_limit=float(d.get("miter_limit", 10.0)),
         align=_stroke_align_from_string(d.get("align", "center")),
         dash_pattern=tuple(d.get("dash_pattern") or ()),
+        dash_offset=float(d.get("dash_offset", 0.0)),
         start_arrow=_arrowhead_from_string(d.get("start_arrow", "none")),
         end_arrow=_arrowhead_from_string(d.get("end_arrow", "none")),
         start_arrow_scale=float(d.get("start_arrow_scale", 100.0)),

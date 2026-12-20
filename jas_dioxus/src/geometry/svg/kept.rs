@@ -17,7 +17,7 @@
 use super::{element_svg, escape_xml, fill_attrs, matrix_value, parse_fill, parse_matrix_attr, parse_stroke, strip_ns, stroke_attrs, XmlNode};
 use crate::document::id_index::{rebuild_id_index, IdIndex};
 use crate::geometry::element::*;
-use crate::geometry::live::{ConceptDef, ElementRef, ElementResolver, GeneratedElem, LiveVariant, RecordedElem, ReferenceElem, VisitSet, DEFAULT_PRECISION};
+use crate::geometry::live::{ConceptDef, ElementRef, ElementResolver, GeneratedElem, LiveVariant, RecordedElem, ReferenceElem, TransformedElem, VisitSet, DEFAULT_PRECISION};
 use crate::geometry::test_json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -87,6 +87,134 @@ struct Originals {
 
 thread_local! {
     static ORIGINALS: RefCell<Option<Originals>> = const { RefCell::new(None) };
+    /// True while emitting the static drawn fallback of a Scale Strokes OFF
+    /// TransformedElem: inner OFF wrappers emit their drawn geometry alone
+    /// without nested hidden source groups.
+    static IN_DRAWN_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct DrawnFallbackScope(bool);
+
+impl DrawnFallbackScope {
+    fn enter() -> Self {
+        DrawnFallbackScope(IN_DRAWN_FALLBACK.with(|f| f.replace(true)))
+    }
+}
+
+impl Drop for DrawnFallbackScope {
+    fn drop(&mut self) {
+        IN_DRAWN_FALLBACK.with(|f| f.set(self.0));
+    }
+}
+
+/// The static/mapped element that `t` (with `scale_strokes == false`) draws for
+/// foreign SVG viewers, with its ids cleared so it never collides with the
+/// hidden source child. `None` when `t.child` resolves to nothing (dangling or
+/// cyclic live copy, empty evaluated rings).
+fn drawn_for_transformed_off(t: &TransformedElem) -> Option<Element> {
+    use crate::geometry::transformed::map_element_geometry;
+    let mut mapped = match &*t.child {
+        Element::Live(LiveVariant::Reference(copy)) => {
+            let original = copy.drawn(&Lookup)?;
+            let there = GroupElem {
+                children: vec![original],
+                common: copy.common.clone(),
+                isolated_blending: false,
+                knockout_group: false,
+            };
+            map_element_geometry(&Element::Group(there), &t.matrix)
+        }
+        Element::Live(LiveVariant::Recorded(rec)) => {
+            let rings = rec.evaluate_with(DEFAULT_PRECISION, &Lookup, &mut VisitSet::new());
+            let d = crate::painter::element_render::live_rings_path(&rings);
+            if d.is_empty() || (rec.fill.is_none() && rec.stroke.is_none()) {
+                return None;
+            }
+            let path = Element::Path(PathElem {
+                d,
+                fill: rec.fill,
+                stroke: rec.stroke,
+                width_points: Vec::new(),
+                common: rec.common.clone(),
+                fill_gradient: None,
+                stroke_gradient: None,
+                stroke_brush: None,
+                stroke_brush_overrides: None,
+                fill_rule: FillRule::from(crate::algorithms::boolean::RESULT_FILL_RULE),
+            });
+            map_element_geometry(&path, &t.matrix)
+        }
+        Element::Live(LiveVariant::Generated(ge)) => {
+            let rings = ge.evaluate_with(DEFAULT_PRECISION, &Lookup, &mut VisitSet::new());
+            let d = crate::painter::element_render::live_rings_path(&rings);
+            if d.is_empty() || (ge.fill.is_none() && ge.stroke.is_none()) {
+                return None;
+            }
+            let path = Element::Path(PathElem {
+                d,
+                fill: ge.fill,
+                stroke: ge.stroke,
+                width_points: Vec::new(),
+                common: ge.common.clone(),
+                fill_gradient: None,
+                stroke_gradient: None,
+                stroke_brush: None,
+                stroke_brush_overrides: None,
+                fill_rule: FillRule::from(crate::algorithms::boolean::RESULT_FILL_RULE),
+            });
+            map_element_geometry(&path, &t.matrix)
+        }
+        child => map_element_geometry(child, &t.matrix),
+    };
+    clear_ids(&mut mapped);
+    Some(mapped)
+}
+
+/// Emit a Scale Strokes OFF `TransformedElem` (Row 594): the outer `<g>` holds
+/// ONLY the wrapper's own transform `W` (never `M`, which would scale strokes
+/// in foreign viewers), the visible mapped child as drawn, and a hidden
+/// `<g display="none" data-jas-transformed-source="true">` holding `t.child`
+/// intact so opening restores the live operation whole.
+pub(super) fn transformed_off(t: &TransformedElem, common: &str, indent: &str) -> String {
+    let drawn_indent = format!("{indent}  ");
+    let emit_drawn = |inner_indent: &str| -> Option<String> {
+        let _fb = DrawnFallbackScope::enter();
+        let drawn = drawn_for_transformed_off(t)?;
+        let target_pushed = if let Element::Live(LiveVariant::Reference(copy)) = &*t.child {
+            ORIGINALS.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.inside.push(copy.target.clone()); });
+            true
+        } else {
+            false
+        };
+        let out = element_svg(&drawn, inner_indent);
+        if target_pushed {
+            ORIGINALS.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.inside.pop(); });
+        }
+        Some(out)
+    };
+    if IN_DRAWN_FALLBACK.with(|f| f.get()) {
+        return match emit_drawn(&drawn_indent) {
+            Some(d) => format!("{indent}<g{common}>\n{d}\n{indent}</g>"),
+            None => format!("{indent}<g{common}></g>"),
+        };
+    }
+    let own = match &t.common.transform {
+        Some(w) => format!(" data-jas-own-transform=\"{}\"", matrix_value(w)),
+        None => String::new(),
+    };
+    let mut lines = vec![format!(
+        "{indent}<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"{}\"{own}{common}>",
+        matrix_value(&t.matrix),
+    )];
+    if let Some(d) = emit_drawn(&drawn_indent) {
+        lines.push(d);
+    }
+    let src_indent = format!("{indent}    ");
+    lines.push(format!("{drawn_indent}<g display=\"none\" data-jas-transformed-source=\"true\">"));
+    lines.push(element_svg(&t.child, &src_indent));
+    lines.push(format!("{drawn_indent}</g>"));
+    lines.push(format!("{indent}</g>"));
+    lines.join("\n")
 }
 
 /// Looks names up in `doc` until it is dropped.
@@ -113,10 +241,14 @@ impl ElementResolver for Lookup {
 }
 
 /// Whether a `<use>` draws the copy right in every program: it has no paint of
-/// its own, and its original is not hidden (a `<use>` of a hidden element
-/// draws nothing, and a live copy of one is drawn).
+/// its own, no instance transform (a `<use>` cannot carry a second transform in
+/// foreign viewers; row 579), and its original is not hidden (a `<use>` of a
+/// hidden element draws nothing, and a live copy of one is drawn).
 fn use_says_it(r: &ReferenceElem) -> bool {
-    r.fill.is_none() && r.stroke.is_none() && Lookup.resolve(&r.target).is_none_or(|o| o.visibility() != Visibility::Invisible)
+    r.fill.is_none()
+        && r.stroke.is_none()
+        && r.transform.is_none()
+        && Lookup.resolve(&r.target).is_none_or(|o| o.visibility() != Visibility::Invisible)
 }
 
 /// A live copy no `<use>` can say. `None` for any other.

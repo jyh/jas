@@ -270,6 +270,7 @@ private func applyStrokeWithSubs(
         miterLimit: config.strokeCapJoin ? src.miterLimit : existing.miterLimit,
         align: config.strokeAlign ? src.align : existing.align,
         dashPattern: config.strokeDash ? src.dashPattern : existing.dashPattern,
+        dashOffset: config.strokeDash ? src.dashOffset : existing.dashOffset,
         startArrow: config.strokeArrowheads ? src.startArrow : existing.startArrow,
         endArrow: config.strokeArrowheads ? src.endArrow : existing.endArrow,
         startArrowScale: config.strokeArrowheads ? src.startArrowScale : existing.startArrowScale,
@@ -436,6 +437,7 @@ private func strokeToDict(_ s: Stroke) -> [String: Any] {
         "miter_limit":       s.miterLimit,
         "align":             strokeAlignToString(s.align),
         "dash_pattern":      s.dashPattern,
+        "dash_offset":       s.dashOffset,
         "start_arrow":       arrowheadToString(s.startArrow),
         "end_arrow":         arrowheadToString(s.endArrow),
         "start_arrow_scale": s.startArrowScale,
@@ -453,6 +455,7 @@ private func strokeFromDict(_ d: [String: Any]) -> Stroke? {
     let miter = (d["miter_limit"] as? Double) ?? 10.0
     let align = strokeAlignFromString(d["align"] as? String ?? "center")
     let dashPattern = (d["dash_pattern"] as? [Double]) ?? []
+    let dashOffset = (d["dash_offset"] as? Double) ?? 0.0
     let startArrow = arrowheadFromString(d["start_arrow"] as? String ?? "none")
     let endArrow = arrowheadFromString(d["end_arrow"] as? String ?? "none")
     let startScale = (d["start_arrow_scale"] as? Double) ?? 100.0
@@ -461,7 +464,7 @@ private func strokeFromDict(_ d: [String: Any]) -> Stroke? {
     let opacity = (d["opacity"] as? Double) ?? 1.0
     return Stroke(
         color: color, width: width, linecap: cap, linejoin: join,
-        miterLimit: miter, align: align, dashPattern: dashPattern,
+        miterLimit: miter, align: align, dashPattern: dashPattern, dashOffset: dashOffset,
         startArrow: startArrow, endArrow: endArrow,
         startArrowScale: startScale, endArrowScale: endScale,
         arrowAlign: arrowAlign, opacity: opacity

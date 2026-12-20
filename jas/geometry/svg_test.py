@@ -1068,6 +1068,53 @@ class SvgImportTest(absltest.TestCase):
         self.assertIsInstance(r, Rect)
         self.assertFalse(r.stroke.dash_align_anchors)
 
+    def test_dash_offset_roundtrips_through_svg_binary_test_json_and_scaling(self):
+        from geometry.binary import binary_to_document, document_to_binary
+        from geometry.element import Transform, TransformedElem
+        from geometry.test_json import document_to_test_json, test_json_to_document
+
+        stroke = Stroke(color=RgbColor(0, 0, 0), width=2.0,
+                        dash_pattern=(6.0, 3.0), dash_offset=-1.5)
+        rect = Rect(x=0, y=0, width=100, height=60, fill=None, stroke=stroke)
+        doc = Document(layers=(Layer(children=(rect,)),))
+
+        # SVG round-trip (-1.5 pt -> -2 px).
+        svg = document_to_svg(doc)
+        self.assertIn('stroke-dashoffset="-2"', svg)
+        from_svg = svg_to_document(svg)
+        self.assertAlmostEqual(from_svg.layers[0].children[0].stroke.dash_offset, -1.5, places=9)
+
+        # Test JSON round-trip.
+        tj = document_to_test_json(doc)
+        self.assertIn('"dash_offset":-1.5', tj)
+        from_tj = test_json_to_document(tj)
+        self.assertAlmostEqual(from_tj.layers[0].children[0].stroke.dash_offset, -1.5, places=9)
+
+        # Binary round-trip.
+        blob = document_to_binary(doc, compress=False)
+        from_bin = binary_to_document(blob)
+        self.assertAlmostEqual(from_bin.layers[0].children[0].stroke.dash_offset, -1.5, places=9)
+
+        # Identity omission when dash_offset == 0.0.
+        zero_doc = Document(layers=(Layer(children=(
+            Rect(x=0, y=0, width=100, height=60, fill=None,
+                 stroke=Stroke(color=RgbColor(0, 0, 0), width=1.0)),
+        )),))
+        self.assertNotIn("stroke-dashoffset", document_to_svg(zero_doc))
+        self.assertNotIn("dash_offset", document_to_test_json(zero_doc))
+
+        # Transformed scaling: child's own transform scales dash_offset by sqrt(|det|);
+        # wrapper Scale-Strokes-OFF transform leaves dash_offset unchanged.
+        scale2 = Transform(a=2.0, b=0.0, c=0.0, d=2.0, e=0.0, f=0.0)
+        scaled_rect = Rect(x=0, y=0, width=100, height=60, fill=None,
+                           stroke=stroke, transform=scale2)
+        r_on = TransformedElem(child=scaled_rect, matrix=Transform(),
+                               scale_strokes=False).released()
+        self.assertAlmostEqual(r_on.stroke.dash_offset, -3.0, places=9)
+        r_off = TransformedElem(child=rect, matrix=scale2,
+                                scale_strokes=False).released()
+        self.assertAlmostEqual(r_off.stroke.dash_offset, -1.5, places=9)
+
 
 class Phase2MetadataSvgTest(absltest.TestCase):
     """DocumentSetup + PrintPreferences SVG persistence (PRINT.md §Phase 2)."""
@@ -1546,6 +1593,42 @@ class Row610SodipodiAndTransformTest(absltest.TestCase):
             '</svg>'
         )
         self.assertIsNone(doc.layers[0].children[0].transform)
+
+
+class Row579InstanceTransformSvgTest(absltest.TestCase):
+    def test_live_copy_with_instance_transform_saves_as_drawn_group(self):
+        from pathlib import Path
+        from geometry.element import ReferenceElem
+
+        src = (Path(__file__).resolve().parents[2]
+               / "test_fixtures/svg/originals_and_copies.svg").read_text(encoding="utf-8")
+        doc = svg_to_document(src)
+        saved = document_to_svg(doc)
+
+        self.assertIn(
+            '<g data-jas-live="reference" data-jas-target="bar"'
+            ' data-jas-instance-transform="matrix(3,0,0,3,0,0)"',
+            saved,
+        )
+        self.assertIn(
+            '<rect x="0" y="0" width="20" height="12" fill="rgb(255,0,0)"'
+            ' stroke="none" transform="matrix(3,0,0,3,0,0)"/>',
+            saved,
+        )
+        self.assertNotIn('<use href="#bar" transform="matrix(0,1,-1,0,300,0)" id="instance"', saved)
+
+        reopened = svg_to_document(saved)
+        r = reopened.layers[0].children[-1]
+        self.assertIsInstance(r, ReferenceElem)
+        self.assertEqual(r.target, "bar")
+        self.assertEqual(r.id, "instance")
+        self.assertIsNone(r.fill)
+        self.assertIsNone(r.stroke)
+        self.assertIsNotNone(r.instance_transform)
+        self.assertAlmostEqual(r.instance_transform.a, 3.0, places=9)
+        self.assertAlmostEqual(r.instance_transform.d, 3.0, places=9)
+        self.assertIsNotNone(r.transform)
+        self.assertAlmostEqual(r.transform.e, 225.0, places=6)
 
 
 if __name__ == "__main__":

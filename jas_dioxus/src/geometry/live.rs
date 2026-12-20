@@ -1721,7 +1721,7 @@ pub(crate) fn apply_operation(op: CompoundOperation, operands: &[PolygonSet]) ->
 
 /// Tight bounding box of a polygon set. Returns `(0, 0, 0, 0)` for
 /// empty input.
-fn bounds_of_polygon_set(ps: &PolygonSet) -> Bounds {
+pub(crate) fn bounds_of_polygon_set(ps: &PolygonSet) -> Bounds {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;

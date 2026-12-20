@@ -143,6 +143,7 @@ public enum ColorPanel {
         return Stroke(color: color, width: b.width, linecap: b.linecap,
                       linejoin: b.linejoin, miterLimit: b.miterLimit,
                       align: b.align, dashPattern: b.dashPattern,
+                      dashOffset: b.dashOffset,
                       dashAlignAnchors: b.dashAlignAnchors,
                       startArrow: b.startArrow, endArrow: b.endArrow,
                       startArrowScale: b.startArrowScale,

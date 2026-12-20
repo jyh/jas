@@ -350,6 +350,7 @@ fn apply_stroke_with_subs(
     if config.stroke_dash {
         new_stroke.dash_pattern = src_stroke.dash_pattern;
         new_stroke.dash_len = src_stroke.dash_len;
+        new_stroke.dash_offset = src_stroke.dash_offset;
     }
     if config.stroke_arrowheads {
         new_stroke.start_arrow = src_stroke.start_arrow;

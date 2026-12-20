@@ -848,12 +848,18 @@ private func packStroke(_ stroke: Stroke?) -> MsgValue {
     let align: Int = switch s.align { case .center: 0; case .inside: 1; case .outside: 2 }
     let arrowAlign: Int = switch s.arrowAlign { case .tipAtEnd: 0; case .centerAtEnd: 1 }
     let dash: [MsgValue] = s.dashPattern.map { vf64($0) }
-    return .array([packColor(s.color), vf64(s.width), vint(cap), vint(join), vf64(s.opacity),
-                   vf64(s.miterLimit), vint(align), .array(dash),
-                   vstr(s.startArrow.name), vstr(s.endArrow.name),
-                   vf64(s.startArrowScale), vf64(s.endArrowScale), vint(arrowAlign),
-                   // Element 13: dash_align_anchors (added with DASH_ALIGN.md).
-                   vbool(s.dashAlignAnchors)])
+    var items: [MsgValue] = [packColor(s.color), vf64(s.width), vint(cap), vint(join), vf64(s.opacity),
+                             vf64(s.miterLimit), vint(align), .array(dash),
+                             vstr(s.startArrow.name), vstr(s.endArrow.name),
+                             vf64(s.startArrowScale), vf64(s.endArrowScale), vint(arrowAlign),
+                             // Element 13: dash_align_anchors (added with DASH_ALIGN.md).
+                             vbool(s.dashAlignAnchors)]
+    // Element 14: dash_offset (omitted when 0.0 so existing binary
+    // wire goldens stay byte-identical and old readers stay compatible).
+    if s.dashOffset != 0.0 && s.dashOffset.isFinite {
+        items.append(vf64(s.dashOffset))
+    }
+    return .array(items)
 }
 
 /// Pack a fill rule as its wire tag.
@@ -1308,9 +1314,14 @@ private func unpackStroke(_ v: MsgValue) throws -> Stroke? {
         // Element 13: dash_align_anchors (added later — backward
         // compatible with older files that had 13 elements).
         let dashAlignAnchors = arr.count > 13 ? try asBool(arr[13]) : false
+        // Element 14: dash_offset (omitted when 0.0 — backward compatible
+        // with older files that had 14 elements).
+        let rawDashOffset = arr.count > 14 ? try asF64(arr[14]) : 0.0
+        let dashOffset = (rawDashOffset.isFinite && rawDashOffset != 0.0) ? rawDashOffset : 0.0
         return Stroke(color: try unpackColor(at(arr, 0)), width: try asF64(at(arr, 1)),
                       linecap: cap, linejoin: join,
                       miterLimit: miterLimit, align: align, dashPattern: dashPattern,
+                      dashOffset: dashOffset,
                       dashAlignAnchors: dashAlignAnchors,
                       startArrow: startArrow, endArrow: endArrow,
                       startArrowScale: startArrowScale, endArrowScale: endArrowScale,

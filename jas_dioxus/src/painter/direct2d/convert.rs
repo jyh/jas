@@ -87,8 +87,22 @@ pub fn dash_multiples(dash: &[f64], emit_width: f64) -> Vec<f32> {
 /// `dash_cap` is set to the line cap deliberately: Canvas2D dashes inherit
 /// `lineCap`, while D2D defaults `dashCap` to FLAT independently. Leaving it
 /// default makes every round-capped dashed stroke draw square dashes.
-pub fn stroke_properties(style: &StrokeStyle) -> D2D1_STROKE_STYLE_PROPERTIES {
+///
+/// `emit_width` is the width actually passed to `DrawGeometry` / `DrawRectangle`
+/// (including any 2x inside/outside factor), because D2D's `dashOffset` is in
+/// multiples of stroke width just like `dash_multiples`.
+pub fn stroke_properties(style: &StrokeStyle, emit_width: f64) -> D2D1_STROKE_STYLE_PROPERTIES {
     let cap = line_cap(style.cap);
+    let dash_offset = if style.dash.is_empty() {
+        0.0
+    } else {
+        let divisor = if emit_width > 0.0 && emit_width.is_finite() {
+            emit_width
+        } else {
+            1.0
+        };
+        (crate::painter::normalized_dash_phase(&style.dash, style.dash_offset) / divisor) as f32
+    };
     D2D1_STROKE_STYLE_PROPERTIES {
         startCap: cap,
         endCap: cap,
@@ -101,10 +115,7 @@ pub fn stroke_properties(style: &StrokeStyle) -> D2D1_STROKE_STYLE_PROPERTIES {
         } else {
             D2D1_DASH_STYLE_CUSTOM
         },
-        // The contract carries no dash PHASE. Canvas2D has lineDashOffset and
-        // StrokeStyle does not, so there is nothing to pass here -- a contract
-        // gap named by B1, not something this backend can invent.
-        dashOffset: 0.0,
+        dashOffset: dash_offset,
     }
 }
 
@@ -174,8 +185,10 @@ mod tests {
             join: LineJoin::Miter,
             miter: 4.0,
             dash: vec![],
-        });
+            dash_offset: 5.0,
+        }, 3.0);
         assert_eq!(p.dashStyle, D2D1_DASH_STYLE_SOLID);
+        assert_eq!(p.dashOffset, 0.0_f32);
     }
 
     #[test]
@@ -188,11 +201,35 @@ mod tests {
             join: LineJoin::Round,
             miter: 10.0,
             dash: vec![6.0, 3.0],
-        });
+            dash_offset: 0.0,
+        }, 3.0);
         assert_eq!(p.dashStyle, D2D1_DASH_STYLE_CUSTOM);
         assert_eq!(p.dashCap, D2D1_CAP_STYLE_ROUND);
         assert_eq!(p.startCap, D2D1_CAP_STYLE_ROUND);
         assert_eq!(p.endCap, D2D1_CAP_STYLE_ROUND);
         assert_eq!(p.miterLimit, 10.0_f32);
+        assert_eq!(p.dashOffset, 0.0_f32);
+    }
+
+    #[test]
+    fn dash_offset_is_normalized_and_divided_by_emitted_width() {
+        let base = StrokeStyle {
+            width: 2.0,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            miter: 10.0,
+            dash: vec![16.0, 16.0],
+            dash_offset: 8.0,
+        };
+        // Normal center stroke: emit_width = 2.0 -> 8 / 2 = 4.0
+        assert!((stroke_properties(&base, 2.0).dashOffset - 4.0_f32).abs() < 1e-6);
+        // Aligned (doubled) stroke: emit_width = 4.0 -> 8 / 4 = 2.0
+        assert!((stroke_properties(&base, 4.0).dashOffset - 2.0_f32).abs() < 1e-6);
+        // Negative offset wraps modulo period 32: -8 -> +24 -> 24 / 2 = 12.0
+        let neg = StrokeStyle { dash_offset: -8.0, ..base.clone() };
+        assert!((stroke_properties(&neg, 2.0).dashOffset - 12.0_f32).abs() < 1e-6);
+        // Odd-length dash array [16] has full cycle period 32: -8 -> +24 -> 24 / 8 = 3.0
+        let odd = StrokeStyle { width: 8.0, dash: vec![16.0], dash_offset: -8.0, ..base };
+        assert!((stroke_properties(&odd, 8.0).dashOffset - 3.0_f32).abs() < 1e-6);
     }
 }
