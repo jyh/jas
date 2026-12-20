@@ -1949,7 +1949,10 @@ mod tests {
             let (a, b) = (pixels(&drawn.replace_element(&vec![0, 0, 0], elem)), pixels(&side("same_as")));
             let inked = b.chunks(4).filter(|p| p[3] > 0).count();
             let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 2)).count();
-            (inked < 50 || off > 0).then(|| format!("{}: {off} pixels differ of {inked} inked", c["name"]))
+            // `"alpha": 0` marks a mask that hides it all: its twin draws
+            // nothing, and that is the case, as the Mac's reader takes it.
+            let ink_wrong = if c["alpha"] == 0 { inked > 0 } else { inked < 50 };
+            (ink_wrong || off > 0).then(|| format!("{}: {off} pixels differ of {inked} inked", c["name"]))
         }).collect();
         assert!(wrong.is_empty(), "{} wrong of {}:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
     }
