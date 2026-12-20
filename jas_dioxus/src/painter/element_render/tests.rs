@@ -1800,7 +1800,7 @@ fn the_router_no_longer_routes_live_to_legacy_and_text_still_is() {
     underlined.text_decoration = "underline".into();
     // In a box, as this arm always was: since node 20 an underlined POINT text
     // lowers where a real measurer exists, and since 2026-10-20 decorated AREA
-    // text does too (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)). The clause narrowed again; what still refuses is
+    // text does too (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)). The clause narrowed again; what still refuses is
     // what the plan cannot read.
     (underlined.width, underlined.height) = (10.0, 12.0);
     let has_real = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some();
@@ -2086,7 +2086,7 @@ fn flat_decoration_lowers_only_where_its_length_is_measured() {
     );
     area.fill = fill(Color::BLACK);
     assert!(area.is_area_text(), "control: the fixture is area text");
-    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)): area text is laid out, so its decoration takes
+    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)): area text is laid out, so its decoration takes
     // the plan's decoration lines. Point text above is not laid out and keeps
     // node 20's rules.
     assert_eq!(crate::painter::element_render::text_needs_legacy(&area), !has_real,
@@ -2141,7 +2141,7 @@ fn tracking_that_does_not_read_stays_legacy() {
     );
     area.letter_spacing = "0.1em".into();
     assert!(area.is_area_text(), "control: the fixture is area text");
-    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)): the plan wraps by widths that carry the spacing
+    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)): the plan wraps by widths that carry the spacing
     // (`text_runs::plan`, each character's width plus the spacing).
     let has_real = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some();
     assert_eq!(crate::painter::element_render::text_needs_legacy(&area), !has_real,
@@ -3569,7 +3569,7 @@ fn text_that_needs_layout_lowers_only_with_a_real_measurer() {
     rotated.rotate = "30".into();
     assert_eq!(text_needs_legacy(&rotated), !has_real, "a laid-out rotation takes the plan where a real measurer exists");
     // jas section 432: each feature the per-line draw does not carry never
-    // drops. Until 2026-10-20 each REFUSED; since then (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)) each takes the
+    // drops. Until 2026-10-20 each REFUSED; since then (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)) each takes the
     // plan, which carries them, and only what the plan cannot read refuses.
     // Area text and an indented POINT text both.
     let indented_point = with_paragraph(flat_text(20.0), |w| w.jas_left_indent = Some(12.0));
@@ -3743,7 +3743,7 @@ fn a_readable_baseline_shift_lowers_with_a_real_measurer() {
     let mut decorated = flat_text(20.0);
     decorated.baseline_shift = "super".into();
     decorated.text_decoration = "underline".into();
-    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)), whose decoration lines sit on the shifted baseline.
+    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)), whose decoration lines sit on the shifted baseline.
     assert_eq!(text_needs_legacy(&decorated), !has_real, "a shifted decoration takes the plan where a real measurer exists");
 }
 
@@ -4188,11 +4188,12 @@ fn styled_texts_scale_is_one_frame_around_the_plan() {
 /// superscript + underline went to legacy and the Windows walk refused the
 /// WHOLE frame. What the line draw cannot carry now takes the shared plan,
 /// which draws all three; what it can carry keeps the line draw, so no frame
-/// at a single style moves. The measurer is the argument, because off
-/// Direct2D there is none and the router could not be driven here at all.
+/// at a single style moves. A host has no measurer of its own; a page lends one.
 #[test]
 fn a_flat_laid_out_text_with_what_the_line_draw_lacks_takes_the_plan() {
-    use super::{flat_layout_route, FlatLayoutRoute as R};
+    use super::{takes_the_runs, text_needs_legacy};
+    let refused = |t: &crate::geometry::element::TextElem| crate::text_measure::on_a_page(crate::text_measure::page_measurer, || text_needs_legacy(t));
+    let has_real = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some();
     let svg = std::fs::read_to_string("../test_fixtures/svg/text_basic.svg").expect("fixture");
     let doc = crate::geometry::svg::svg_to_document(&svg);
     let base = match &doc.layers[0] {
@@ -4206,8 +4207,9 @@ fn a_flat_laid_out_text_with_what_the_line_draw_lacks_takes_the_plan() {
     let sup = with(&|t| t.baseline_shift = "super".into());
     assert!(super::needs_layout(&sup) && sup.render_is_flat(), "the subject: flat text the shift lays out");
     // What the line draw carries keeps it: superscript alone, all caps under a shift.
-    assert_eq!(flat_layout_route(&sup, true), R::Lines);
-    assert_eq!(flat_layout_route(&with(&|t| { t.baseline_shift = "super".into(); t.text_transform = "uppercase".into(); }), true), R::Lines);
+    for t in [sup.clone(), with(&|t| { t.baseline_shift = "super".into(); t.text_transform = "uppercase".into(); })] {
+        assert_eq!((takes_the_runs(&t), refused(&t)), (false, false));
+    }
     // What it lacks takes the plan: a decoration, a glyph rotation, tracking.
     for (name, t) in [
         ("super + underline", with(&|t| { t.baseline_shift = "super".into(); t.text_decoration = "underline".into(); })),
@@ -4215,18 +4217,20 @@ fn a_flat_laid_out_text_with_what_the_line_draw_lacks_takes_the_plan() {
         ("shift + rotation", with(&|t| { t.baseline_shift = "4pt".into(); t.rotate = "30".into(); })),
         ("caps + underline", with(&|t| { t.text_transform = "uppercase".into(); t.text_decoration = "underline".into(); })),
         ("super + tracking", with(&|t| { t.baseline_shift = "super".into(); t.letter_spacing = "0.1em".into(); })),
+        ("a frame + underline", with(&|t| { (t.width, t.height) = (200.0, 100.0); t.text_decoration = "underline".into(); })),
     ] {
-        assert_eq!(flat_layout_route(&t, true), R::Runs, "{name}");
+        assert_eq!((takes_the_runs(&t), refused(&t)), (true, false), "{name}");
         // And without a real measurer nothing lowers: the layout breaks by widths.
-        assert_eq!(flat_layout_route(&t, false), R::Legacy, "{name}, no measurer");
+        assert_eq!(text_needs_legacy(&t), !has_real, "{name}, no measurer");
     }
     // What neither draws stays legacy: a shift that does not read.
-    assert_eq!(flat_layout_route(&with(&|t| { t.baseline_shift = "high".into(); t.text_decoration = "underline".into(); }), true), R::Legacy);
+    assert!(refused(&with(&|t| { t.baseline_shift = "high".into(); t.text_decoration = "underline".into(); })));
+    assert!(refused(&with(&|t| { t.baseline_shift = "super".into(); t.rotate = "a bit".into(); })));
     // Nor tracking the plan cannot read (`runs_plan_excludes`), which the line
     // draw lacks too.
     let unread = with(&|t| { t.baseline_shift = "super".into(); t.letter_spacing = "wide".into(); });
     assert!(super::runs_plan_excludes(&unread), "the subject: the plan refuses it");
-    assert_eq!(flat_layout_route(&unread, true), R::Legacy);
+    assert!(refused(&unread));
 }
 
 /// STATUS-jas row 195: an unmasked leaf with a non-Normal mode is emitted under

@@ -304,50 +304,11 @@ pub fn text_needs_legacy(t: &crate::geometry::element::TextElem) -> bool {
         return unmeasured(t);
     }
     if needs_layout(t) {
-        return flat_layout_route(t, flat_has_measurer(t)) == FlatLayoutRoute::Legacy;
+        return runs_plan_excludes(t) || !flat_has_measurer(t);
     }
     let Some((_, _, turn)) = text_transform(t) else { return true };
     flat_spacing(t).is_none()
         || ((t.anchor_shift(1.0) != 0.0 || turn != 0.0 || draws_decoration(t)) && !flat_has_measurer(t))
-}
-
-/// How flat text that the legacy renderer lays out (`needs_layout`) is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FlatLayoutRoute {
-    /// The per-line draw (`emit_laid_out_text`), node 25.
-    Lines,
-    /// The shared plan (`emit_laid_out_runs`), for what the line draw lacks.
-    Runs,
-    /// Neither: the legacy renderer.
-    Legacy,
-}
-
-/// ⭐ THE 10-20 FEEL SITTING, FINDING 10. The per-line draw carries no
-/// spacing, decoration or glyph rotation, so superscript + underline (a shift
-/// is what makes the text `needs_layout`, node 27) went to legacy, and the
-/// Windows walk refused the WHOLE frame: 1,223 `DOCUMENT INCOMPLETE` repaints
-/// in his sitting. What the line draw lacks now takes the shared plan, which
-/// draws all three (its decoration lines, its letter spacing, each glyph
-/// turned), provided the plan takes the element at all (`runs_plan_excludes`).
-/// What the line draw carries keeps it, so no frame at a single style moves.
-/// Stays legacy, by name: no real measurer (both draws break lines by measured
-/// widths), and a baseline shift that does not read. `has_measurer` is an
-/// argument so the decision can be driven where no real measurer exists.
-pub(crate) fn flat_layout_route(t: &crate::geometry::element::TextElem, has_measurer: bool) -> FlatLayoutRoute {
-    if !has_measurer || baseline_shift_of(t).is_none() {
-        return FlatLayoutRoute::Legacy;
-    }
-    let lines_lack = !t.letter_spacing.is_empty()
-        || !t.kerning.is_empty()
-        || !t.text_decoration.split_whitespace().all(|w| w == "none")
-        || text_transform(t).map_or(true, |(_, _, r)| r != 0.0);
-    if !lines_lack {
-        FlatLayoutRoute::Lines
-    } else if !runs_plan_excludes(t) {
-        FlatLayoutRoute::Runs
-    } else {
-        FlatLayoutRoute::Legacy
-    }
 }
 
 fn flat_has_measurer(t: &crate::geometry::element::TextElem) -> bool {
@@ -732,15 +693,16 @@ fn emit_measured_lines(
 /// line ([`emit_segmented_text`]), which knows none of these of the whole, and so is a
 /// text with a range the plan does not draw ([`nudged`]).
 ///
-/// Of plain point text, what one run does not carry: spacing beside an anchor or a
-/// line, whose lengths the spacing is part of, and a line beside a turn, which is
-/// cut and turned with the letters.
+/// Of plain text, what a line set whole does not carry: spacing, a turn or a line
+/// beside anything that lays the text out (a frame, a paragraph, a raise); spacing
+/// beside an anchor or a line, whose lengths the spacing is part of; and a line beside
+/// a turn, which is cut and turned with the letters.
 pub fn takes_the_runs(t: &crate::geometry::element::TextElem) -> bool {
     let spaced = !t.letter_spacing.is_empty() || !t.kerning.is_empty();
     let lined = draws_decoration(t);
     if t.render_is_flat() {
         let turned = text_transform(t).is_some_and(|(_, _, turn)| turn != 0.0);
-        return !needs_layout(t) && (spaced && (lined || t.anchor_shift(1.0) != 0.0) || turned && lined);
+        return needs_layout(t) && (spaced || lined || turned) || spaced && (lined || t.anchor_shift(1.0) != 0.0) || turned && lined;
     }
     !nudged(t) && (needs_layout(t) || t.tspans.iter().any(tspan_needs_legacy) || spaced || lined
         || draws_text_transform(&t.horizontal_scale, &t.vertical_scale, &t.rotate))
@@ -1134,9 +1096,6 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
         // NODE 33: non-flat text the legacy renderer lays out takes the runs
         // path; the rest keeps the single-baseline segmented lowering.
         Element::Text(e) if takes_the_runs(e) => emit_laid_out_runs(p, e, eff),
-        // Finding 10: flat laid-out text with what the line draw lacks.
-        Element::Text(e) if e.render_is_flat() && needs_layout(e)
-            && flat_layout_route(e, flat_has_measurer(e)) == FlatLayoutRoute::Runs => emit_laid_out_runs(p, e, eff),
         Element::Text(e) if !e.render_is_flat() => emit_segmented_text(p, e, eff),
         Element::Text(e) => {
             // A simplified flat FastRun — proves the text op interleaves in
