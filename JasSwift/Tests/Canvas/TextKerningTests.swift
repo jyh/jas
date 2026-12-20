@@ -89,6 +89,17 @@ private func font(_ family: String, _ size: Double, bold: Bool = false) -> NSFon
     #expect(abs(bold.last!.right - bold.first!.x - own) < 0.01, "the bold word is as wide as bold letters are")
 }
 
+/// The words of a plain justified line are drawn where the layout has them: its first
+/// line reaches the frame's right edge, as a line set whole does not.
+@Test func aPlainJustifiedLineReachesItsFrame() {
+    let of = { (align: String) in
+        Element.text(Text(x: 0, y: 0, tspans: [Tspan(id: 0, content: "", jasRole: "paragraph", textAlign: align), Tspan(id: 1, content: "HHHH HHHH HHHHHHHHHHHHHH")],
+                          fontFamily: "Helvetica", fontSize: 20, width: 220, height: 24, fill: black))
+    }
+    let (left, justified) = (inkRight(of("left")), inkRight(of("justify")))
+    #expect(left < 205 && abs(justified - 220) < 3, "left to \(left), justified to \(justified)")
+}
+
 /// The caret along a path stands where the letters are drawn: each range in its face,
 /// in its case, with the spacing.
 @Test func theWidthsOfAPathAreItsLetters() {
