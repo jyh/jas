@@ -171,3 +171,50 @@ pub(crate) fn effective_brush(
     }
     out
 }
+
+/// How far perpendicular to a path's spine the brush `slug` (with `overrides`
+/// and `stroke_weight`) can paint, for `painted_box`.
+/// - `None`: `slug` is not in the installed libraries (box unknown).
+/// - `Some(Some(reach))`: a brush type this renderer draws; no pixel reaches
+///   further than `reach` from the path geometry.
+/// - `Some(None)`: a brush type that falls back to the plain stroke.
+pub(crate) fn brush_stroke_reach(
+    slug: &str,
+    overrides: Option<&str>,
+    stroke_weight: f64,
+) -> Option<Option<f64>> {
+    let master = lookup_brush(slug)?;
+    let brush = effective_brush(&master, overrides);
+    if let Some(b) = calligraphic_from_json(&brush) {
+        return Some(Some(b.size.abs() * (b.roundness.abs() / 100.0).max(1.0) / 2.0));
+    }
+    if let Some(b) = art_from_json(&brush, stroke_weight) {
+        let h_out = ((b.scale / 100.0) * b.stroke_weight).abs();
+        let max_rel = if b.artwork_height > 0.0 {
+            b.artwork.iter().flatten()
+                .map(|&(_, ay)| ((ay - b.artwork_height / 2.0) / b.artwork_height).abs())
+                .fold(0.0_f64, f64::max)
+        } else {
+            0.0
+        };
+        return Some(Some(max_rel * h_out));
+    }
+    if let Some(b) = pattern_from_json(&brush, stroke_weight) {
+        let ribbon = ((b.scale / 100.0) * b.stroke_weight).abs();
+        let max_rel = if b.tile_height > 0.0 {
+            b.side.iter().flatten()
+                .map(|&(_, ay)| ((ay - b.tile_height / 2.0) / b.tile_height).abs())
+                .fold(0.0_f64, f64::max)
+        } else {
+            0.0
+        };
+        return Some(Some(max_rel * ribbon));
+    }
+    if let Some(b) = bristle_from_json(&brush, stroke_weight) {
+        let bw = (b.size * b.stroke_weight).abs();
+        // Each bristle polyline is offset by at most bw/2 and stroked at
+        // line_width() with miter joins (default miter limit 10).
+        return Some(Some(bw / 2.0 + b.line_width() * 10.0));
+    }
+    Some(None)
+}

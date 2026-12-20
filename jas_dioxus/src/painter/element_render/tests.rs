@@ -4407,3 +4407,106 @@ fn the_box_a_thing_paints_in() {
     outlined.common_mut().visibility = Visibility::Outline;
     assert_eq!(painted_box(&group(vec![square(None), outlined])), None, "a hairline is as wide as the view makes it");
 }
+
+/// Row 586: `painted_box` knows brushes, area text (letters in a frame),
+/// text on a path, and compound shapes.
+#[test]
+fn the_box_for_brushes_text_and_compounds() {
+    use crate::algorithms::brush_json::register_brush_libraries;
+    use crate::geometry::element::{painted_box, PathElem, TextElem, TextPathElem, Transform};
+    use crate::geometry::live::{CompoundOperation, CompoundShape, LiveVariant};
+    use crate::geometry::tspan::Tspan;
+
+    // 1. Compound shape: union of (10,20,30,40) and (25,30,30,40) => (10,20,45,50), plus stroke reach.
+    let compound = Element::Live(LiveVariant::CompoundShape(CompoundShape {
+        operation: CompoundOperation::Union,
+        operands: vec![
+            std::rc::Rc::new(rect(10.0, 20.0, 30.0, 40.0, fill(Color::BLACK), None)),
+            std::rc::Rc::new(rect(25.0, 30.0, 30.0, 40.0, fill(Color::BLACK), None)),
+        ],
+        fill: fill(Color::BLACK),
+        stroke: Some(Stroke { width: 2.0, miter_limit: 4.0, ..stroke(Color::BLACK, 1.0) }),
+        common: common(),
+    }));
+    let cb = painted_box(&compound).expect("compound shape painted_box must be known");
+    let want_c = (2.0, 12.0, 61.0, 66.0);
+    assert!([cb.0 - want_c.0, cb.1 - want_c.1, cb.2 - want_c.2, cb.3 - want_c.3].iter().all(|d| d.abs() < 1e-6),
+        "compound shape: {cb:?}, want {want_c:?}");
+    let empty_compound = Element::Live(LiveVariant::CompoundShape(CompoundShape {
+        operation: CompoundOperation::Union,
+        operands: vec![],
+        fill: fill(Color::BLACK),
+        stroke: Some(stroke(Color::BLACK, 2.0)),
+        common: common(),
+    }));
+    assert_eq!(painted_box(&empty_compound), Some((0.0, 0.0, 0.0, 0.0)), "empty compound shape paints nothing");
+
+    // 2. Area text (letters in a frame): known, and covers overflowing lines below `height`.
+    let mut area_t = TextElem::from_string(
+        10.0, 20.0, "alpha beta gamma delta epsilon zeta", "sans-serif", 16.0,
+        "normal", "normal", "none", 40.0, 10.0, fill(Color::BLACK), None, common(),
+    );
+    area_t.width = 40.0;
+    area_t.height = 10.0;
+    let area = Element::Text(area_t);
+    let ab = painted_box(&area).expect("area text painted_box must be known");
+    assert!(ab.0 <= 10.0 && ab.1 <= 20.0 && ab.0 + ab.2 >= 50.0 && ab.1 + ab.3 > 70.0,
+        "area text must cover frame and overflowing wrapped lines: {ab:?}");
+
+    // 3. Text on a path: known for straight/cubic paths, None for smooth/arc segments.
+    let tp = Element::TextPath(TextPathElem {
+        d: vec![PathCommand::MoveTo { x: 10.0, y: 50.0 }, PathCommand::LineTo { x: 110.0, y: 50.0 }],
+        tspans: vec![Tspan { content: "hello".into(), ..Tspan::default_tspan() }],
+        start_offset: 0.0, font_family: "sans-serif".into(), font_size: 14.0,
+        font_weight: "normal".into(), font_style: "normal".into(),
+        text_decoration: "none".into(), text_transform: String::new(), font_variant: String::new(),
+        baseline_shift: String::new(), line_height: String::new(), letter_spacing: String::new(),
+        xml_lang: String::new(), aa_mode: String::new(), rotate: String::new(),
+        horizontal_scale: String::new(), vertical_scale: String::new(), kerning: String::new(),
+        fill: fill(Color::BLACK), stroke: None, common: common(),
+    });
+    let tpb = painted_box(&tp).expect("text on a path painted_box must be known");
+    assert!((tpb.0 - (10.0 - 28.0)).abs() < 1e-6 && (tpb.1 - (50.0 - 28.0)).abs() < 1e-6
+        && (tpb.2 - (100.0 + 56.0)).abs() < 1e-6 && (tpb.3 - 56.0).abs() < 1e-6,
+        "text on a path: {tpb:?}");
+    let mut tp_arc = tp.clone();
+    if let Element::TextPath(e) = &mut tp_arc {
+        e.d.push(PathCommand::ArcTo { rx: 10.0, ry: 10.0, x_rotation: 0.0, large_arc: false, sweep: true, x: 130.0, y: 50.0 });
+    }
+    assert_eq!(painted_box(&tp_arc), None, "text on an arc path stays unknown");
+
+    // 4. Brushed path: known when brush is registered (calligraphic, art, pattern, bristle); None when missing.
+    let _libs = register_brush_libraries(serde_json::json!({
+        "lib": { "brushes": [
+            { "slug": "cal", "type": "calligraphic", "angle": 0.0, "roundness": 100.0, "size": 20.0 },
+            { "slug": "art", "type": "art", "scale": 200.0, "artwork": { "width": 100.0, "height": 20.0, "polygons": [[[0.0, 0.0], [100.0, 0.0], [100.0, 20.0], [0.0, 20.0]]] } },
+            { "slug": "pat", "type": "pattern", "scale": 150.0, "spacing": 0.0, "tiles": { "side": { "width": 50.0, "height": 10.0, "polygons": [[[0.0, 0.0], [50.0, 0.0], [50.0, 10.0], [0.0, 10.0]]] } } },
+            { "slug": "bri", "type": "bristle", "size": 10.0, "density": 50.0, "thickness": 30.0, "opacity": 40.0 }
+        ] }
+    }));
+    let mk_brushed = |slug: &str, width: f64| Element::Path(PathElem {
+        d: vec![PathCommand::MoveTo { x: 20.0, y: 30.0 }, PathCommand::LineTo { x: 80.0, y: 30.0 }],
+        fill: None, stroke: Some(stroke(Color::BLACK, width)), width_points: vec![],
+        common: common(), fill_gradient: None, stroke_gradient: None, fill_rule: FillRule::NonZero,
+        stroke_brush: Some(slug.into()), stroke_brush_overrides: None,
+    });
+    // Calligraphic size 20 -> reach 10 => (10, 20, 80, 20)
+    let cal_b = painted_box(&mk_brushed("lib/cal", 1.0)).expect("calligraphic brush painted_box");
+    assert!((cal_b.0 - 10.0).abs() < 1e-6 && (cal_b.1 - 20.0).abs() < 1e-6 && (cal_b.2 - 80.0).abs() < 1e-6 && (cal_b.3 - 20.0).abs() < 1e-6, "cal: {cal_b:?}");
+    // Art scale 200% * weight 5 = ribbon 10 -> half 5
+    let art_b = painted_box(&mk_brushed("lib/art", 5.0)).expect("art brush painted_box");
+    assert!((art_b.0 - 15.0).abs() < 1e-6 && (art_b.1 - 25.0).abs() < 1e-6 && (art_b.2 - 70.0).abs() < 1e-6 && (art_b.3 - 10.0).abs() < 1e-6, "art: {art_b:?}");
+    // Pattern scale 150% * weight 4 = ribbon 6 -> half 3
+    let pat_b = painted_box(&mk_brushed("lib/pat", 4.0)).expect("pattern brush painted_box");
+    assert!((pat_b.0 - 17.0).abs() < 1e-6 && (pat_b.1 - 27.0).abs() < 1e-6 && (pat_b.2 - 66.0).abs() < 1e-6 && (pat_b.3 - 6.0).abs() < 1e-6, "pat: {pat_b:?}");
+    // Bristle size 10 * weight 2 = width 20 -> half 10 + bristle line_width miter reach
+    let bri_b = painted_box(&mk_brushed("lib/bri", 2.0)).expect("bristle brush painted_box");
+    assert!(bri_b.0 <= 10.0 && bri_b.1 <= 20.0 && bri_b.0 + bri_b.2 >= 90.0 && bri_b.1 + bri_b.3 >= 40.0, "bri: {bri_b:?}");
+    // Unregistered brush slug stays None
+    assert_eq!(painted_box(&mk_brushed("lib/missing", 2.0)), None, "unregistered brush slug stays unknown");
+    // Transformed brushed path maps cleanly
+    let mut scaled_cal = mk_brushed("lib/cal", 1.0);
+    scaled_cal.common_mut().transform = Some(Transform { a: 2.0, d: 2.0, ..Default::default() });
+    let sc_b = painted_box(&scaled_cal).expect("transformed calligraphic brush");
+    assert!((sc_b.0 - 20.0).abs() < 1e-6 && (sc_b.1 - 40.0).abs() < 1e-6 && (sc_b.2 - 160.0).abs() < 1e-6 && (sc_b.3 - 40.0).abs() < 1e-6, "scaled cal: {sc_b:?}");
+}
