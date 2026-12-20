@@ -1479,7 +1479,7 @@ private enum SvgImportMiter {
 private func isOldJasSvg(_ root: XMLElement) -> Bool {
     let jasNs = "urn:jas:1"
     let inkNs = "http://www.inkscape.org/namespaces/inkscape"
-    let sodNs = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd"
+    let sodNs = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
     var hasJas = false
     var hasInkNs = false
     var hasInkLayer = false

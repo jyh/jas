@@ -1546,7 +1546,6 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
 
 _SVG_NS = "http://www.w3.org/2000/svg"
 _INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
-_SODIPODI_NS = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
 _DEFAULT_MITER_LIMIT = 4.0
 
 
@@ -1570,7 +1569,8 @@ def _is_old_jas_svg(svg: str) -> bool:
     has_ink_meta = False
     jas_clark = f"{{{_JAS_NS}}}"
     ink_clark = f"{{{_INKSCAPE_NS}}}"
-    sod_clark = f"{{{_SODIPODI_NS}}}"
+    # Inkscape's own; ours (`_SODIPODI_NS`) says 0.0.
+    sod_clark = "{http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd}"
     try:
         for event, item in ET.iterparse(io.StringIO(svg), events=("start-ns", "start")):
             if event == "start-ns":
