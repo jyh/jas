@@ -2656,3 +2656,146 @@ private func visName(_ v: Visibility) -> String {
     let defsDoc = svgToDocument(defsSvg)
     #expect(maxContainerDepth(defsDoc) <= 64)
 }
+
+/// Row 607 PR A: `svg_clips/clip_paths.json` — `<clipPath>` on opening and saved `<mask>` round-trip.
+@Test func svgClipPathsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_clips/clip_paths.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["clip_cases"] as? [[String: Any]])
+    #expect(cases.count >= 12)
+
+    func elemKind(_ e: Element) -> String {
+        switch e {
+        case .rect: return "rect"
+        case .ellipse: return "ellipse"
+        case .path: return "path"
+        case .group: return "group"
+        case .layer: return "layer"
+        default: return "other"
+        }
+    }
+
+    func findWithParent(_ nodes: [Element], _ id: String, parent: Element? = nil) -> (Element, Element?)? {
+        for n in nodes {
+            if n.id == id { return (n, parent) }
+            let kids: [Element]
+            switch n {
+            case .layer(let l): kids = l.children
+            case .group(let g): kids = g.children
+            default: kids = []
+            }
+            if let found = findWithParent(kids, id, parent: n) { return found }
+        }
+        return nil
+    }
+
+    func assertWhiteOpaqueFillOnly(_ e: Element, _ label: String) {
+        if case .group(let g) = e {
+            for c in g.children { assertWhiteOpaqueFillOnly(c, label) }
+            return
+        }
+        let fill: Fill?
+        let stroke: Stroke?
+        switch e {
+        case .rect(let v): fill = v.fill; stroke = v.stroke
+        case .ellipse(let v): fill = v.fill; stroke = v.stroke
+        case .path(let v): fill = v.fill; stroke = v.stroke
+        case .polygon(let v): fill = v.fill; stroke = v.stroke
+        case .polyline(let v): fill = v.fill; stroke = v.stroke
+        default: fill = nil; stroke = nil
+        }
+        guard let f = fill else { Issue.record("\(label): clip leaf missing fill"); return }
+        let (r, g, b, _) = f.color.toRgba()
+        let gotRgb: [Int] = [Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())]
+        #expect(gotRgb == [255, 255, 255], "\(label): clip leaf fill not white")
+        #expect(abs(f.opacity - 1.0) < 1e-6, "\(label): clip leaf fill opacity != 1")
+        #expect(stroke == nil, "\(label): clip leaf must have stroke=nil")
+        #expect(abs(e.opacity - 1.0) < 1e-6, "\(label): clip leaf opacity != 1")
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let targetId = try #require(c["target_id"] as? String)
+        let doc = svgToDocument(svg)
+        guard let (elem, parent) = findWithParent(doc.layers.map { .layer($0) }, targetId) else {
+            Issue.record("\(name): target id=\(targetId) not found"); continue
+        }
+        let mask = try #require(elem.mask, "\(name): element mask missing")
+        #expect(mask.clip && !mask.invert && !mask.disabled && mask.linked, "\(name): unexpected mask flags")
+        let sub = mask.subtreeElement
+        #expect(elemKind(sub) == (c["expect_subtree_kind"] as? String), "\(name): subtree kind")
+        assertWhiteOpaqueFillOnly(sub, name)
+
+        if let wantTf = c["expect_subtree_transform"] as? [Double] {
+            let tf = try #require(sub.transform, "\(name): subtree transform missing")
+            let gotTf = [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f]
+            for (i, (gv, wv)) in zip(gotTf, wantTf).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): tf[\(i)]=\(gv), expected \(wv)")
+            }
+        }
+        if let fr = c["expect_fill_rule"] as? String {
+            guard case .path(let p) = sub else { Issue.record("\(name): expected path for fill_rule"); continue }
+            let want: FillRule = fr == "evenodd" ? .evenodd : .nonzero
+            #expect(p.fillRule == want, "\(name): fill_rule")
+        }
+        if case .group(let g) = sub {
+            #expect(g.children.count == (c["expect_child_count"] as? Int), "\(name): group child count")
+        }
+        if (c["expect_nested_mask"] as? Bool) == true {
+            #expect(sub.mask != nil, "\(name): nested clipPath mask missing on subtree")
+        }
+        if (c["expect_wrapped_in_group_without_id"] as? Bool) == true {
+            let p = try #require(parent, "\(name): expected outer Group wrapper")
+            #expect(elemKind(p) == "group", "\(name): expected outer group")
+            #expect(p.id == nil, "\(name): outer Group must have id=nil")
+            let pm = try #require(p.mask, "\(name): outer Group missing mask")
+            let psub = pm.subtreeElement
+            #expect(elemKind(psub) == (c["expect_outer_mask_kind"] as? String), "\(name): outer mask kind")
+        }
+    }
+}
+
+@Test func svgSavedMasksRoundtrip() throws {
+    let enabledMask = Mask(
+        subtreeElement: .rect(Rect(x: 15, y: 15, width: 45, height: 45, fill: Fill(color: .white))),
+        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+    )
+    let disabledMask = Mask(
+        subtreeElement: .ellipse(Ellipse(cx: 45, cy: 45, rx: 20, ry: 20, fill: Fill(color: Color(r: 0.5, g: 0.5, b: 0.5)))),
+        clip: false, invert: true, disabled: true, linked: false,
+        unlinkTransform: Transform(a: 1, b: 0, c: 0, d: 1, e: 7.5, f: 15.0)
+    )
+    let doc = Document(layers: [Layer(children: [
+        .rect(Rect(x: 0, y: 0, width: 90, height: 90, fill: Fill(color: Color(r: 1, g: 0, b: 0)), mask: enabledMask, id: "r1")),
+        .rect(Rect(x: 0, y: 0, width: 90, height: 90, fill: Fill(color: Color(r: 0, g: 0, b: 1)), mask: disabledMask, id: "r2")),
+    ])])
+    let svg = documentToSvg(doc)
+    #expect(svg.contains("<mask id=\"jas-m1\""), "missing <mask> def")
+    #expect(svg.contains("mask=\"url(#jas-m1)\""), "missing standard mask= on enabled element")
+    #expect(svg.contains("jas:mask=\"url(#jas-m2)\""), "missing jas:mask= on disabled element")
+    #expect(!svg.replacingOccurrences(of: "jas:mask=\"url(#jas-m2)\"", with: "").contains("mask=\"url(#jas-m2)\""),
+            "disabled mask must not emit standard mask=")
+    let reopened = svgToDocument(svg)
+    let r1 = try #require(reopened.layers.first?.children.first(where: { $0.id == "r1" }))
+    let r2 = try #require(reopened.layers.first?.children.first(where: { $0.id == "r2" }))
+    let m1 = try #require(r1.mask)
+    #expect(m1.clip && !m1.invert && !m1.disabled && m1.linked)
+    if case .rect = m1.subtreeElement {} else { Issue.record("r1 mask subtree not rect") }
+    let m2 = try #require(r2.mask)
+    #expect(!m2.clip && m2.invert && m2.disabled && !m2.linked)
+    let tf = try #require(m2.unlinkTransform)
+    #expect(abs(tf.e - 7.5) < 1e-3 && abs(tf.f - 15.0) < 1e-3)
+    if case .ellipse = m2.subtreeElement {} else { Issue.record("r2 mask subtree not ellipse") }
+
+    // Old jas files without masks open unchanged and re-save with no <mask>.
+    let legacy = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\">\n  <g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(255,0,0)\" stroke=\"none\" id=\"old_r\"/>\n  </g>\n</svg>"
+    let legacyDoc = svgToDocument(legacy)
+    let oldR = try #require(legacyDoc.layers.first?.children.first(where: { $0.id == "old_r" }))
+    #expect(oldR.mask == nil)
+    let legacyOut = documentToSvg(legacyDoc)
+    #expect(!legacyOut.contains("<mask") && !legacyOut.contains("mask="))
+}

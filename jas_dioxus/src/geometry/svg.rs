@@ -1001,22 +1001,28 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
     Some(Gradient { gtype: GradientType::Radial, aspect_ratio, stops: def.stops.clone(), ..Gradient::default() })
 }
 
-thread_local! {
-    /// The standard gradient elements the export in progress has written, so
-    /// `document_to_svg` can put them in a `<defs>` (I1b-2b). `None` outside
-    /// an export, so a bare `element_svg` call writes no `url(#…)` it could
-    /// not define.
-    static EXPORT_DEFS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+struct ExportDefsState {
+    defs: Vec<String>,
+    grad_seq: usize,
+    mask_seq: usize,
 }
 
-struct ExportDefsScope(Option<Vec<String>>);
+thread_local! {
+    /// The standard gradient and `<mask>` elements the export in progress has
+    /// written, so `document_to_svg` can put them in a `<defs>` (I1b-2b, row
+    /// 607). `None` outside an export, so a bare `element_svg` call writes no
+    /// `url(#…)` it could not define.
+    static EXPORT_DEFS: std::cell::RefCell<Option<ExportDefsState>> = const { std::cell::RefCell::new(None) };
+}
+
+struct ExportDefsScope(Option<ExportDefsState>);
 
 impl ExportDefsScope {
     fn enter() -> Self {
-        ExportDefsScope(EXPORT_DEFS.with(|c| c.replace(Some(Vec::new()))))
+        ExportDefsScope(EXPORT_DEFS.with(|c| c.replace(Some(ExportDefsState { defs: Vec::new(), grad_seq: 0, mask_seq: 0 }))))
     }
     fn take(&self) -> Vec<String> {
-        EXPORT_DEFS.with(|c| c.borrow_mut().as_mut().map(std::mem::take).unwrap_or_default())
+        EXPORT_DEFS.with(|c| c.borrow_mut().as_mut().map(|s| std::mem::take(&mut s.defs)).unwrap_or_default())
     }
 }
 
@@ -1097,12 +1103,106 @@ fn add_standard_gradients(elem: &Element, out: String) -> String {
     let mut out = out;
     for (key, g) in [("fill", elem.fill_gradient()), ("stroke", elem.stroke_gradient())] {
         let Some(g) = g else { continue };
-        let id = EXPORT_DEFS.with(|c| format!("jas-g{}", c.borrow().as_ref().map_or(0, Vec::len) + 1));
+        let id = EXPORT_DEFS.with(|c| {
+            let mut b = c.borrow_mut();
+            let s = b.as_mut().unwrap();
+            s.grad_seq += 1;
+            format!("jas-g{}", s.grad_seq)
+        });
         let Some(xml) = standard_gradient_xml(&id, g, bbox) else { continue };
-        EXPORT_DEFS.with(|c| c.borrow_mut().as_mut().map(|d| d.push(xml)));
+        EXPORT_DEFS.with(|c| c.borrow_mut().as_mut().map(|d| d.defs.push(xml)));
         out = point_paint_at(&out, key, &id);
     }
     out
+}
+
+/// During an export, emit `elem.common().mask` as a `<mask id="jas-mN">` in
+/// `<defs>` and return the attribute (` mask="url(#jas-mN)"` when enabled, or
+/// ` jas:mask="url(#jas-mN)"` when disabled so other programs do not apply a
+/// disabled mask). Row 607 PR A + row 564 second half.
+fn export_mask_attr(elem: &Element) -> String {
+    let Some(mask) = elem.common().mask.as_deref() else {
+        return String::new();
+    };
+    let id = EXPORT_DEFS.with(|c| {
+        let mut b = c.borrow_mut();
+        let s = b.as_mut()?;
+        s.mask_seq += 1;
+        Some(format!("jas-m{}", s.mask_seq))
+    });
+    let Some(id) = id else {
+        return String::new();
+    };
+    let (ex, ey, ew, eh) = crate::painter::element_render::gradient_bbox(elem);
+    let (mbx, mby, mbw, mbh) = mask.subtree.bounds();
+    let (mx, my, mw, mh) = match mask.subtree.common().transform {
+        Some(t) => {
+            let corners = [
+                (mbx, mby),
+                (mbx + mbw, mby),
+                (mbx, mby + mbh),
+                (mbx + mbw, mby + mbh),
+            ];
+            let mut min_x = f64::INFINITY;
+            let mut min_y = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut max_y = f64::NEG_INFINITY;
+            for (x, y) in corners {
+                let wx = t.a * x + t.c * y + t.e;
+                let wy = t.b * x + t.d * y + t.f;
+                min_x = min_x.min(wx);
+                min_y = min_y.min(wy);
+                max_x = max_x.max(wx);
+                max_y = max_y.max(wy);
+            }
+            (min_x, min_y, (max_x - min_x).max(0.0), (max_y - min_y).max(0.0))
+        }
+        None => (mbx, mby, mbw.max(0.0), mbh.max(0.0)),
+    };
+    let (ux, uy, uw, uh) = if ew > 0.0 && eh > 0.0 && mw > 0.0 && mh > 0.0 {
+        let x0 = ex.min(mx);
+        let y0 = ey.min(my);
+        let x1 = (ex + ew).max(mx + mw);
+        let y1 = (ey + eh).max(my + mh);
+        (x0, y0, x1 - x0, y1 - y0)
+    } else if mw > 0.0 && mh > 0.0 {
+        (mx, my, mw, mh)
+    } else if ew > 0.0 && eh > 0.0 {
+        (ex, ey, ew, eh)
+    } else {
+        (0.0, 0.0, 1.0, 1.0)
+    };
+    let mut jas_attrs = String::new();
+    if !mask.clip {
+        jas_attrs.push_str(" jas:clip=\"false\"");
+    }
+    if mask.invert {
+        jas_attrs.push_str(" jas:invert=\"true\"");
+    }
+    if mask.disabled {
+        jas_attrs.push_str(" jas:disabled=\"true\"");
+    }
+    if !mask.linked {
+        jas_attrs.push_str(" jas:linked=\"false\"");
+    }
+    if let Some(t) = &mask.unlink_transform {
+        jas_attrs.push_str(&format!(" jas:unlink-transform=\"{}\"", matrix_value(t)));
+    }
+    let body = element_svg(&mask.subtree, "      ");
+    let xml = format!(
+        "    <mask id=\"{id}\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{jas_attrs}>\n{body}\n    </mask>",
+        fmt(px(ux)), fmt(px(uy)), fmt(px(uw)), fmt(px(uh)),
+    );
+    EXPORT_DEFS.with(|c| {
+        if let Some(d) = c.borrow_mut().as_mut() {
+            d.defs.push(xml);
+        }
+    });
+    if mask.disabled {
+        format!(" jas:mask=\"url(#{id})\"")
+    } else {
+        format!(" mask=\"url(#{id})\"")
+    }
 }
 
 /// An element's gradients as `jas:fill-gradient` / `jas:stroke-gradient` (I1b-1).
@@ -1180,8 +1280,9 @@ pub fn element_svg(elem: &Element, indent: &str) -> String {
     let name_end = out[open..]
         .find(|c: char| !c.is_ascii_alphanumeric())
         .map_or(out.len(), |i| open + i);
+    let mask_attr = export_mask_attr(elem);
     let out = kept::say_blend(elem, out, name_end);
-    format!("{}{}{}{}", &out[..name_end], kept::attrs(elem), gradients, &out[name_end..])
+    format!("{}{}{}{}{}", &out[..name_end], kept::attrs(elem), mask_attr, gradients, &out[name_end..])
 }
 
 fn element_svg_body(elem: &Element, indent: &str) -> String {
@@ -1671,6 +1772,7 @@ pub fn document_to_svg(doc: &Document) -> String {
     // (the §2 deterministic-order rule). Instances ride the existing
     // <use href="#id"> path in the layer tree. On import, <defs> children
     // become doc.symbols (see svg_to_document).
+    let defs = ExportDefsScope::enter();
     if !doc.symbols.is_empty() {
         let mut sorted: Vec<&Element> = doc.symbols.iter().collect();
         sorted.sort_by(|a, b| {
@@ -1683,18 +1785,17 @@ pub fn document_to_svg(doc: &Document) -> String {
         }
         lines.push("  </defs>".to_string());
     }
-    let defs = ExportDefsScope::enter();
     let at = lines.len();
     for layer in &doc.layers {
         lines.push(element_svg(layer, "  "));
     }
-    // The standard gradients the layers referred to (I1b-2b), written ahead
-    // of the layers. Empty for a document with no gradient, so its SVG is
-    // byte-identical to before.
-    let gradients = defs.take();
-    if !gradients.is_empty() {
+    // The standard gradients and <mask> defs the document referred to (I1b-2b,
+    // row 607), written ahead of the layers. Empty for a plain document, so its
+    // SVG is byte-identical to before.
+    let exported_defs = defs.take();
+    if !exported_defs.is_empty() {
         let mut block = vec!["  <defs>".to_string()];
-        block.extend(gradients);
+        block.extend(exported_defs);
         block.push("  </defs>".to_string());
         lines.splice(at..at, block);
     }
@@ -3544,6 +3645,442 @@ fn text_anchor_from_attr(v: &str) -> String {
     }
 }
 
+#[derive(Default)]
+struct SvgMaskDefs {
+    clip_paths: HashMap<String, XmlNode>,
+    saved_masks: HashMap<String, XmlNode>,
+    visiting_clips: Vec<String>,
+    visiting_masks: Vec<String>,
+}
+
+thread_local! {
+    static SVG_MASK_DEFS: std::cell::RefCell<SvgMaskDefs> = std::cell::RefCell::new(SvgMaskDefs::default());
+}
+
+struct SvgMasksScope(SvgMaskDefs);
+
+impl SvgMasksScope {
+    fn enter(root: &XmlNode) -> Self {
+        let mut defs = SvgMaskDefs::default();
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            let tag = strip_ns(&node.tag);
+            if let Some(id) = node.attrs.get("id").filter(|s| !s.is_empty()) {
+                if tag == "clipPath" {
+                    defs.clip_paths.entry(id.clone()).or_insert_with(|| node.clone());
+                } else if tag == "mask" {
+                    defs.saved_masks.entry(id.clone()).or_insert_with(|| node.clone());
+                }
+            }
+            for child in node.children.iter().rev() {
+                stack.push(child);
+            }
+        }
+        SvgMasksScope(SVG_MASK_DEFS.with(|c| c.replace(defs)))
+    }
+}
+
+impl Drop for SvgMasksScope {
+    fn drop(&mut self) {
+        let prev = std::mem::take(&mut self.0);
+        SVG_MASK_DEFS.with(|c| *c.borrow_mut() = prev);
+    }
+}
+
+fn is_jas_saved_mask(node: &XmlNode) -> bool {
+    node.attrs.get("id").is_some_and(|id| id.starts_with("jas-m"))
+        || jas_attr(&node.attrs, "clip").is_some()
+        || jas_attr(&node.attrs, "invert").is_some()
+        || jas_attr(&node.attrs, "disabled").is_some()
+        || jas_attr(&node.attrs, "linked").is_some()
+        || jas_attr(&node.attrs, "unlink-transform").is_some()
+}
+
+fn mul_svg_transform(p: &Transform, q: &Transform) -> Transform {
+    Transform {
+        a: p.a * q.a + p.c * q.b,
+        b: p.b * q.a + p.d * q.b,
+        c: p.a * q.c + p.c * q.d,
+        d: p.b * q.c + p.d * q.d,
+        e: p.a * q.e + p.c * q.f + p.e,
+        f: p.b * q.e + p.d * q.f + p.f,
+    }
+}
+
+/// Convert a parsed shape inside `<clipPath>` into white opaque fill-only
+/// mask artwork carrying `clip_rule` on `fill_rule` (converting evenodd
+/// polygons/polylines to closed paths since only PathElem carries `fill_rule`).
+fn normalize_clip_element(elem: Element, clip_rule_evenodd: bool) -> Element {
+    let white_fill = Some(Fill::new(Color::new(1.0, 1.0, 1.0, 1.0)));
+    let fill_rule = if clip_rule_evenodd { FillRule::EvenOdd } else { FillRule::NonZero };
+    let clean_common = |mut c: CommonProps| -> CommonProps {
+        c.opacity = 1.0;
+        c.mode = BlendMode::Normal;
+        c.visibility = Visibility::Preview;
+        c.id = None;
+        c
+    };
+    match elem {
+        Element::Group(g) => Element::Group(GroupElem {
+            children: g
+                .children
+                .into_iter()
+                .map(|c| Rc::new(normalize_clip_element((*c).clone(), clip_rule_evenodd)))
+                .collect(),
+            common: clean_common(g.common),
+            isolated_blending: false,
+            knockout_group: false,
+        }),
+        Element::Layer(l) => Element::Group(GroupElem {
+            children: l
+                .children
+                .into_iter()
+                .map(|c| Rc::new(normalize_clip_element((*c).clone(), clip_rule_evenodd)))
+                .collect(),
+            common: clean_common(l.common),
+            isolated_blending: false,
+            knockout_group: false,
+        }),
+        Element::Rect(mut r) => {
+            r.fill = white_fill;
+            r.stroke = None;
+            r.fill_gradient = None;
+            r.stroke_gradient = None;
+            r.common = clean_common(r.common);
+            Element::Rect(r)
+        }
+        Element::Ellipse(mut e) => {
+            e.fill = white_fill;
+            e.stroke = None;
+            e.fill_gradient = None;
+            e.stroke_gradient = None;
+            e.common = clean_common(e.common);
+            Element::Ellipse(e)
+        }
+        Element::Path(mut p) => {
+            p.fill = white_fill;
+            p.stroke = None;
+            p.fill_gradient = None;
+            p.stroke_gradient = None;
+            p.fill_rule = fill_rule;
+            p.common = clean_common(p.common);
+            Element::Path(p)
+        }
+        Element::Polygon(mut pg) => {
+            let common = clean_common(pg.common);
+            if clip_rule_evenodd {
+                let mut d = Vec::with_capacity(pg.points.len() + 1);
+                for (i, &(x, y)) in pg.points.iter().enumerate() {
+                    if i == 0 {
+                        d.push(PathCommand::MoveTo { x, y });
+                    } else {
+                        d.push(PathCommand::LineTo { x, y });
+                    }
+                }
+                if !d.is_empty() {
+                    d.push(PathCommand::ClosePath);
+                }
+                Element::Path(PathElem {
+                    d,
+                    fill: white_fill,
+                    stroke: None,
+                    width_points: Vec::new(),
+                    common,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    stroke_brush: None,
+                    stroke_brush_overrides: None,
+                    fill_rule: FillRule::EvenOdd,
+                })
+            } else {
+                pg.fill = white_fill;
+                pg.stroke = None;
+                pg.fill_gradient = None;
+                pg.stroke_gradient = None;
+                pg.common = common;
+                Element::Polygon(pg)
+            }
+        }
+        Element::Polyline(mut pl) => {
+            let common = clean_common(pl.common);
+            if clip_rule_evenodd {
+                let mut d = Vec::with_capacity(pl.points.len() + 1);
+                for (i, &(x, y)) in pl.points.iter().enumerate() {
+                    if i == 0 {
+                        d.push(PathCommand::MoveTo { x, y });
+                    } else {
+                        d.push(PathCommand::LineTo { x, y });
+                    }
+                }
+                if !d.is_empty() {
+                    d.push(PathCommand::ClosePath);
+                }
+                Element::Path(PathElem {
+                    d,
+                    fill: white_fill,
+                    stroke: None,
+                    width_points: Vec::new(),
+                    common,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    stroke_brush: None,
+                    stroke_brush_overrides: None,
+                    fill_rule: FillRule::EvenOdd,
+                })
+            } else {
+                pl.fill = white_fill;
+                pl.stroke = None;
+                pl.fill_gradient = None;
+                pl.stroke_gradient = None;
+                pl.common = common;
+                Element::Polyline(pl)
+            }
+        }
+        Element::Text(mut t) => {
+            t.fill = white_fill;
+            t.stroke = None;
+            t.common = clean_common(t.common);
+            Element::Text(t)
+        }
+        Element::TextPath(mut tp) => {
+            tp.fill = white_fill;
+            tp.stroke = None;
+            tp.common = clean_common(tp.common);
+            Element::TextPath(tp)
+        }
+        Element::Line(mut l) => {
+            l.stroke = None;
+            l.stroke_gradient = None;
+            l.common = clean_common(l.common);
+            Element::Line(l)
+        }
+        Element::Live(mut lv) => {
+            *crate::geometry::live::LiveElement::common_mut(&mut lv) =
+                clean_common(crate::geometry::live::LiveElement::common(&lv).clone());
+            Element::Live(lv)
+        }
+    }
+}
+
+fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
+    let cp_node = SVG_MASK_DEFS.with(|c| {
+        let mut d = c.borrow_mut();
+        if d.visiting_clips.iter().any(|x| x == clip_id) {
+            return None;
+        }
+        let n = d.clip_paths.get(clip_id).cloned()?;
+        d.visiting_clips.push(clip_id.to_string());
+        Some(n)
+    })?;
+
+    struct PopGuard;
+    impl Drop for PopGuard {
+        fn drop(&mut self) {
+            SVG_MASK_DEFS.with(|c| { c.borrow_mut().visiting_clips.pop(); });
+        }
+    }
+    let _pop = PopGuard;
+
+    let obb = cp_node.attrs.get("clipPathUnits").map(|s| s.trim()) == Some("objectBoundingBox");
+    let cp_tf = parse_transform(&cp_node);
+    let group_tf = if obb {
+        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        if !(bw > 0.0 && bh > 0.0) {
+            return Some(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: Vec::new(),
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true,
+                invert: false,
+                disabled: false,
+                linked: true,
+                unlink_transform: None,
+            });
+        }
+        let box_tf = Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by };
+        // Chrome verified: transform="T" on an objectBoundingBox <clipPath>
+        // applies in user space outside the OBB box map (T * B).
+        Some(match cp_tf {
+            Some(t) => mul_svg_transform(&t, &box_tf),
+            None => box_tf,
+        })
+    } else {
+        cp_tf
+    };
+
+    let parent_clip_rule = cp_node.attrs.get("clip-rule").map(|s| s.trim()).unwrap_or("nonzero");
+    let shapes: Vec<Element> = {
+        let _obb_unit = obb.then(|| UserUnitScope::enter(1.0));
+        let mut out = Vec::new();
+        for child in &cp_node.children {
+            if child.attrs.get("display").is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
+                continue;
+            }
+            if child
+                .attrs
+                .get("visibility")
+                .is_some_and(|v| matches!(v.trim(), "hidden" | "collapse"))
+            {
+                continue;
+            }
+            let c_rule = child
+                .attrs
+                .get("clip-rule")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
+                .unwrap_or(parent_clip_rule);
+            let evenodd = c_rule.eq_ignore_ascii_case("evenodd");
+            if let Some(parsed) = parse_element(child) {
+                if parsed.visibility() == Visibility::Invisible {
+                    continue;
+                }
+                out.push(normalize_clip_element(parsed, evenodd));
+            }
+        }
+        out
+    };
+
+    let mut subtree = if group_tf.is_some() || shapes.len() != 1 {
+        Element::Group(GroupElem {
+            children: shapes.into_iter().map(Rc::new).collect(),
+            common: CommonProps { transform: group_tf, ..CommonProps::default() },
+            isolated_blending: false,
+            knockout_group: false,
+        })
+    } else {
+        shapes.into_iter().next().unwrap()
+    };
+
+    // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
+    if let Some(parent_cid) = cp_node.attrs.get("clip-path").and_then(|v| paint_url_id(v)) {
+        if let Some(parent_mask) = resolve_clip_path(parent_cid, target) {
+            subtree.common_mut().mask = Some(Box::new(parent_mask));
+        }
+    }
+
+    Some(Mask {
+        subtree: Box::new(subtree),
+        clip: true,
+        invert: false,
+        disabled: false,
+        linked: true,
+        unlink_transform: None,
+    })
+}
+
+fn resolve_saved_mask(mask_id: &str, force_disabled: bool) -> Option<Mask> {
+    let m_node = SVG_MASK_DEFS.with(|c| {
+        let mut d = c.borrow_mut();
+        if d.visiting_masks.iter().any(|x| x == mask_id) {
+            return None;
+        }
+        let n = d.saved_masks.get(mask_id).cloned()?;
+        if !force_disabled && !is_jas_saved_mask(&n) {
+            return None;
+        }
+        d.visiting_masks.push(mask_id.to_string());
+        Some(n)
+    })?;
+
+    struct PopGuard;
+    impl Drop for PopGuard {
+        fn drop(&mut self) {
+            SVG_MASK_DEFS.with(|c| { c.borrow_mut().visiting_masks.pop(); });
+        }
+    }
+    let _pop = PopGuard;
+
+    let clip = jas_attr(&m_node.attrs, "clip").map(|s| s.trim()) != Some("false");
+    let invert = jas_attr(&m_node.attrs, "invert").map(|s| s.trim()) == Some("true");
+    let disabled = force_disabled || jas_attr(&m_node.attrs, "disabled").map(|s| s.trim()) == Some("true");
+    let linked = jas_attr(&m_node.attrs, "linked").map(|s| s.trim()) != Some("false");
+    let unlink_transform = parse_matrix_attr(&m_node, "jas:unlink-transform")
+        .or_else(|| parse_matrix_attr(&m_node, "urn:jas:1:unlink-transform"));
+
+    let mut children: Vec<Element> = Vec::new();
+    for child in &m_node.children {
+        if let Some(e) = parse_element(child) {
+            children.push(e);
+        }
+    }
+    let subtree = if children.len() == 1 {
+        children.into_iter().next().unwrap()
+    } else {
+        Element::Group(GroupElem {
+            children: children.into_iter().map(Rc::new).collect(),
+            common: CommonProps::default(),
+            isolated_blending: false,
+            knockout_group: false,
+        })
+    };
+
+    Some(Mask { subtree: Box::new(subtree), clip, invert, disabled, linked, unlink_transform })
+}
+
+fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
+    let clip_mask = node
+        .attrs
+        .get("clip-path")
+        .and_then(|v| paint_url_id(v))
+        .and_then(|id| resolve_clip_path(id, &elem));
+
+    let saved_mask = if let Some(id) = jas_attr(&node.attrs, "mask").and_then(|v| paint_url_id(v)) {
+        resolve_saved_mask(id, true)
+    } else if let Some(id) = node.attrs.get("mask").and_then(|v| paint_url_id(v)) {
+        resolve_saved_mask(id, false)
+    } else {
+        None
+    };
+
+    match (clip_mask, saved_mask) {
+        (Some(cm), Some(sm)) => {
+            // Both clip-path and mask on one element: inner element keeps its id
+            // and wears the clip-path; outer Group has id=None and wears the mask,
+            // transform, opacity, blend mode, and visibility (SVG §14.4 order).
+            let outer_tf = elem.common().transform;
+            let outer_op = elem.common().opacity;
+            let outer_mode = elem.common().mode;
+            let outer_vis = elem.common().visibility;
+            {
+                let c = elem.common_mut();
+                c.transform = None;
+                c.opacity = 1.0;
+                c.mode = BlendMode::Normal;
+                c.visibility = Visibility::Preview;
+                c.mask = Some(Box::new(cm));
+            }
+            Element::Group(GroupElem {
+                children: vec![Rc::new(elem)],
+                common: CommonProps {
+                    id: None,
+                    name: None,
+                    transform: outer_tf,
+                    opacity: outer_op,
+                    mode: outer_mode,
+                    visibility: outer_vis,
+                    mask: Some(Box::new(sm)),
+                    locked: false,
+                    tool_origin: None,
+                },
+                isolated_blending: false,
+                knockout_group: false,
+            })
+        }
+        (Some(cm), None) => {
+            elem.common_mut().mask = Some(Box::new(cm));
+            elem
+        }
+        (None, Some(sm)) => {
+            elem.common_mut().mask = Some(Box::new(sm));
+            elem
+        }
+        (None, None) => elem,
+    }
+}
+
 fn parse_element(node: &XmlNode) -> Option<Element> {
     let elem = if strip_ns(&node.tag) == "g" {
         parse_group_element(node)
@@ -3551,6 +4088,7 @@ fn parse_element(node: &XmlNode) -> Option<Element> {
         parse_element_body(node)
     };
     elem.map(|e| apply_gradient_attrs(node, e))
+        .map(|e| apply_clip_and_mask_attrs(node, e))
 }
 
 #[inline(never)]
@@ -4285,6 +4823,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     apply_style_sheet(&mut root);
     let _unit = UserUnitScope::enter(root_user_unit_pt(&root));
     let _gradients = StdGradientScope::enter(&root);
+    let _masks = SvgMasksScope::enter(&root);
     let artboards = parse_artboards(&root);
     let artboard_options = parse_artboard_options(&root);
     let (document_setup, print_preferences) = parse_jas_print_blocks(&root);
@@ -4325,8 +4864,10 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
             Element::Layer(_) => {
                 layers.push(elem);
             }
-            Element::Group(g) => {
-                // Promote top-level groups to layers
+            Element::Group(g) if strip_ns(&child.tag) == "g" => {
+                // Promote top-level <g> groups to layers (a synthetic Group
+                // wrapping a standalone element that carries both clip-path
+                // and mask stays a Group inside the default layer).
                 layers.push(Element::Layer(LayerElem {
                     children: g.children.clone(),
                     common: g.common.clone(),
@@ -4434,7 +4975,6 @@ fn open_pages(doc: &mut Document, svg: &str) {
 
 const UNREAD_ORDER: &[&str] = &[
     "image",
-    "clip_path",
     "mask",
     "filter",
     "pattern",
@@ -4519,11 +5059,14 @@ fn unread_scan_iterative<'a>(
             _ => {}
         }
 
-        if unread_has_url(node.attrs.get("clip-path").map(|s| s.as_str())) {
-            found.insert("clip_path");
-        }
-        if unread_has_url(node.attrs.get("mask").map(|s| s.as_str())) {
-            found.insert("mask");
+        if let Some(val) = node.attrs.get("mask") {
+            if let Some(uid) = unread_extract_url_id(val) {
+                if by_id.get(uid).is_none_or(|m| !is_jas_saved_mask(m)) {
+                    found.insert("mask");
+                }
+            } else if unread_has_url(Some(val.as_str())) {
+                found.insert("mask");
+            }
         }
         if unread_has_url(node.attrs.get("filter").map(|s| s.as_str())) {
             found.insert("filter");
@@ -9138,5 +9681,191 @@ mod damaged_path_data_tests {
             })
             .expect("spawn 1 MiB test thread");
         handle.join().expect("10,000 nested groups thread panicked");
+    }
+}
+
+#[cfg(test)]
+mod clip_path_and_mask_save_tests {
+    use super::*;
+    use crate::geometry::element::*;
+    use std::rc::Rc;
+
+    fn elem_kind(e: &Element) -> &'static str {
+        match e {
+            Element::Rect(_) => "rect",
+            Element::Ellipse(_) => "ellipse",
+            Element::Path(_) => "path",
+            Element::Group(_) => "group",
+            Element::Layer(_) => "layer",
+            _ => "other",
+        }
+    }
+
+    fn find_with_parent<'a>(nodes: &'a [Element], id: &str) -> Option<(&'a Element, Option<&'a Element>)> {
+        for n in nodes {
+            if n.common().id.as_deref() == Some(id) {
+                return Some((n, None));
+            }
+            if let Some(ch) = n.children() {
+                if let Some(found) = find_rc_with_parent(ch, id, n) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    fn find_rc_with_parent<'a>(nodes: &'a [Rc<Element>], id: &str, parent: &'a Element) -> Option<(&'a Element, Option<&'a Element>)> {
+        for n in nodes {
+            if n.common().id.as_deref() == Some(id) {
+                return Some((n.as_ref(), Some(parent)));
+            }
+            if let Some(ch) = n.children() {
+                if let Some(found) = find_rc_with_parent(ch, id, n.as_ref()) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    fn assert_white_opaque_fill_only(e: &Element, label: &str) {
+        if let Element::Group(g) = e {
+            for c in &g.children {
+                assert_white_opaque_fill_only(c, label);
+            }
+            return;
+        }
+        let fill = e.fill().unwrap_or_else(|| panic!("{label}: clip leaf missing fill"));
+        let (r, g, b, _) = fill.color.to_rgba();
+        assert_eq!(
+            ((r * 255.0).round() as i32, (g * 255.0).round() as i32, (b * 255.0).round() as i32),
+            (255, 255, 255),
+            "{label}: clip leaf fill not white"
+        );
+        assert!((fill.opacity - 1.0).abs() < 1e-6, "{label}: clip leaf fill opacity != 1");
+        assert!(e.stroke().is_none(), "{label}: clip leaf must have stroke=None");
+        assert!((e.common().opacity - 1.0).abs() < 1e-6, "{label}: clip leaf opacity != 1");
+    }
+
+    #[test]
+    fn svg_clip_paths_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_clips/clip_paths.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid clip_paths.json");
+        let cases = data["clip_cases"].as_array().expect("clip_cases array");
+        assert!(cases.len() >= 12);
+
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = c["svg"].as_str().unwrap();
+            let target_id = c["target_id"].as_str().unwrap();
+            let doc = svg_to_document(svg);
+            let (elem, parent) = find_with_parent(&doc.layers, target_id)
+                .unwrap_or_else(|| panic!("{name}: target id={target_id} not found"));
+            let mask = elem.common().mask.as_ref()
+                .unwrap_or_else(|| panic!("{name}: element mask missing"));
+            assert!(mask.clip && !mask.invert && !mask.disabled && mask.linked,
+                    "{name}: unexpected mask flags {mask:?}");
+            let sub = mask.subtree.as_ref();
+            assert_eq!(elem_kind(sub), c["expect_subtree_kind"].as_str().unwrap(), "{name}: subtree kind");
+            assert_white_opaque_fill_only(sub, name);
+
+            if let Some(want_tf) = c.get("expect_subtree_transform").and_then(|v| v.as_array()) {
+                let tf = sub.common().transform.unwrap_or_else(|| panic!("{name}: subtree transform missing"));
+                let got_tf = [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f];
+                for (i, (g_v, w_v)) in got_tf.iter().zip(want_tf.iter()).enumerate() {
+                    let w = w_v.as_f64().unwrap();
+                    assert!((g_v - w).abs() < 1e-3, "{name}: tf[{i}]={g_v}, expected {w}");
+                }
+            }
+            if let Some(fr) = c.get("expect_fill_rule").and_then(|v| v.as_str()) {
+                let Element::Path(p) = sub else { panic!("{name}: expected Path for fill_rule") };
+                let want = if fr == "evenodd" { FillRule::EvenOdd } else { FillRule::NonZero };
+                assert_eq!(p.fill_rule, want, "{name}: fill_rule");
+            }
+            if let Element::Group(g) = sub {
+                let want_n = c["expect_child_count"].as_u64().unwrap() as usize;
+                assert_eq!(g.children.len(), want_n, "{name}: group child count");
+            }
+            if c.get("expect_nested_mask").and_then(|v| v.as_bool()).unwrap_or(false) {
+                assert!(sub.common().mask.is_some(), "{name}: nested clipPath mask missing on subtree");
+            }
+            if c.get("expect_wrapped_in_group_without_id").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let p = parent.unwrap_or_else(|| panic!("{name}: expected outer Group wrapper"));
+                assert!(matches!(p, Element::Group(_)), "{name}: expected outer Group, got {}", elem_kind(p));
+                assert!(p.common().id.is_none(), "{name}: outer Group must have id=None");
+                let pm = p.common().mask.as_ref().unwrap_or_else(|| panic!("{name}: outer Group missing mask"));
+                assert_eq!(elem_kind(&pm.subtree), c["expect_outer_mask_kind"].as_str().unwrap(), "{name}: outer mask kind");
+            }
+        }
+    }
+
+    #[test]
+    fn svg_saved_masks_roundtrip() {
+        let enabled_mask = Mask {
+            subtree: Box::new(Element::Rect(RectElem {
+                x: 15.0, y: 15.0, width: 45.0, height: 45.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill { color: Color::WHITE, opacity: 1.0 }),
+                stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps::default(),
+            })),
+            clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+        };
+        let disabled_mask = Mask {
+            subtree: Box::new(Element::Ellipse(EllipseElem {
+                cx: 45.0, cy: 45.0, rx: 20.0, ry: 20.0,
+                fill: Some(Fill { color: Color::rgb(0.5, 0.5, 0.5), opacity: 1.0 }),
+                stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps::default(),
+            })),
+            clip: false, invert: true, disabled: true, linked: false,
+            unlink_transform: Some(Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 7.5, f: 15.0 }),
+        };
+        let doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![
+                    Rc::new(Element::Rect(RectElem {
+                        x: 0.0, y: 0.0, width: 90.0, height: 90.0, rx: 0.0, ry: 0.0,
+                        fill: Some(Fill { color: Color::rgb(1.0, 0.0, 0.0), opacity: 1.0 }),
+                        stroke: None, fill_gradient: None, stroke_gradient: None,
+                        common: CommonProps { id: Some("r1".into()), mask: Some(Box::new(enabled_mask)), ..CommonProps::default() },
+                    })),
+                    Rc::new(Element::Rect(RectElem {
+                        x: 0.0, y: 0.0, width: 90.0, height: 90.0, rx: 0.0, ry: 0.0,
+                        fill: Some(Fill { color: Color::rgb(0.0, 0.0, 1.0), opacity: 1.0 }),
+                        stroke: None, fill_gradient: None, stroke_gradient: None,
+                        common: CommonProps { id: Some("r2".into()), mask: Some(Box::new(disabled_mask)), ..CommonProps::default() },
+                    })),
+                ],
+                common: CommonProps::default(),
+                isolated_blending: false, knockout_group: false, color: None,
+            })],
+            ..Document::default()
+        };
+        let svg = document_to_svg(&doc);
+        assert!(svg.contains("<mask id=\"jas-m1\""), "missing <mask> def in SVG:\n{svg}");
+        assert!(svg.contains("mask=\"url(#jas-m1)\""), "missing standard mask= on enabled element:\n{svg}");
+        assert!(svg.contains("jas:mask=\"url(#jas-m2)\""), "missing jas:mask= on disabled element:\n{svg}");
+        assert!(!svg.replace("jas:mask=\"url(#jas-m2)\"", "").contains("mask=\"url(#jas-m2)\""),
+                "disabled mask must not emit standard mask=:\n{svg}");
+        let reopened = svg_to_document(&svg);
+        let (r1, _) = find_with_parent(&reopened.layers, "r1").expect("r1");
+        let (r2, _) = find_with_parent(&reopened.layers, "r2").expect("r2");
+        let m1 = r1.common().mask.as_ref().expect("r1 mask");
+        assert!(m1.clip && !m1.invert && !m1.disabled && m1.linked);
+        assert!(matches!(m1.subtree.as_ref(), Element::Rect(_)));
+        let m2 = r2.common().mask.as_ref().expect("r2 mask");
+        assert!(!m2.clip && m2.invert && m2.disabled && !m2.linked);
+        let tf = m2.unlink_transform.expect("r2 unlink_transform");
+        assert!((tf.e - 7.5).abs() < 1e-3 && (tf.f - 15.0).abs() < 1e-3);
+        assert!(matches!(m2.subtree.as_ref(), Element::Ellipse(_)));
+
+        // Old jas files without masks open unchanged and re-save with no <mask>.
+        let legacy = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\">\n  <g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(255,0,0)\" stroke=\"none\" id=\"old_r\"/>\n  </g>\n</svg>";
+        let legacy_doc = svg_to_document(legacy);
+        let (old_r, _) = find_with_parent(&legacy_doc.layers, "old_r").expect("old_r");
+        assert!(old_r.common().mask.is_none());
+        let legacy_out = document_to_svg(&legacy_doc);
+        assert!(!legacy_out.contains("<mask") && !legacy_out.contains("mask="));
     }
 }
