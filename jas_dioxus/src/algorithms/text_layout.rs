@@ -722,12 +722,11 @@ pub fn layout_with_paragraphs_widths(
         // Indent shift: each line's start x is pushed right by
         // `left_indent` (+ list marker gap when active); the first
         // line gets the additional `first_line_indent` only when no
-        // list is present. A positive `first_line_extra` also narrows
-        // the wrap width of line 0 (passed into the greedy layout
-        // helpers) so the first line breaks earlier and does not run
-        // past the right margin. Mirrors Python `_layout_inner` /
-        // `_line_max`.
-        let first_line_extra = if has_list { 0.0 } else { seg.first_line_indent.max(0.0) };
+        // list is present. Per PARAGRAPH.md, negative `first_line_indent`
+        // produces a hanging indent (first line starts left of subsequent
+        // lines); `line_max` inside `layout_inner` only narrows line 0
+        // when `first_line_extra > 0.0`, matching Python and Swift.
+        let first_line_extra = if has_list { 0.0 } else { seg.first_line_indent };
         // Phase 10: justify segments go through the every-line
         // composer instead of greedy first-fit. Falls back to the
         // greedy path when the composer can't find a feasible

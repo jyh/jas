@@ -378,8 +378,8 @@ fn decorations(
 
 /// A tspan's text with its case transform applied: the tspan's own
 /// `text_transform` / `font_variant` over the element's; uppercase and small
-/// caps upper-case, lowercase lower-cases. The text as written when the
-/// transform would change its character count.
+/// caps upper-case, lowercase lower-cases. Mirrors Swift's `applyTextTransform`
+/// and the flat renderers (including length-changing transforms like `"ß"` -> `"SS"`).
 fn cased(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tspan) -> String {
     in_case(&e.text_transform, &e.font_variant, t)
 }
@@ -387,14 +387,28 @@ fn cased(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tsp
 fn in_case(transform: &str, variant: &str, t: &crate::geometry::tspan::Tspan) -> String {
     let tt = t.text_transform.as_deref().unwrap_or(transform);
     let fv = t.font_variant.as_deref().unwrap_or(variant);
-    let out = if tt == "uppercase" || fv == "small-caps" {
+    if tt == "uppercase" || fv == "small-caps" {
         t.content.to_uppercase()
     } else if tt == "lowercase" {
         t.content.to_lowercase()
     } else {
-        return t.content.clone();
-    };
-    if out.chars().count() == t.content.chars().count() { out } else { t.content.clone() }
+        t.content.clone()
+    }
+}
+
+/// Paragraph segments aligned to the cased content of `e` (so length-changing
+/// case transforms like `"ß"` -> `"SS"` keep paragraph boundaries exact).
+pub fn build_cased_segments(
+    e: &crate::geometry::element::TextElem,
+    content: &str,
+) -> Vec<crate::algorithms::text_layout::ParagraphSegment> {
+    let shown: Vec<String> = e.tspans.iter().map(|t| cased(e, t)).collect();
+    crate::algorithms::text_layout_paragraph::build_segments_from_shown(
+        &e.tspans,
+        &shown,
+        content,
+        e.is_area_text(),
+    )
 }
 
 /// The distance from one baseline to the next, for an element drawn at `size`:
@@ -558,11 +572,29 @@ pub fn layout_as_drawn(
     e: &crate::geometry::element::TextElem,
     measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
 ) -> TextLayout {
+    layout_as_drawn_with_case(e, measurer, true)
+}
+
+/// Like [`layout_as_drawn`], but keeps each tspan's source characters uncased.
+/// Used by `svg/lines.rs` when a case transform changes the character count
+/// (e.g. `"ß"` -> `"SS"`), mirroring Swift `textAsDrawn(v, cased: false)`.
+pub fn layout_as_drawn_uncased(
+    e: &crate::geometry::element::TextElem,
+    measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
+) -> TextLayout {
+    layout_as_drawn_with_case(e, measurer, false)
+}
+
+fn layout_as_drawn_with_case(
+    e: &crate::geometry::element::TextElem,
+    measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
+    apply_case: bool,
+) -> TextLayout {
     let (scale, dy) = baseline_shift(e).unwrap_or((1.0, 0.0));
     let base = RunFace { size: e.font_size * scale, ..element_face(e) };
     let spacing = spacings(e).into_iter().flatten().sum::<f64>() * base.size / 1000.0;
     let measure = measurer(&base);
-    let shown: Vec<String> = e.tspans.iter().map(|t| cased(e, t)).collect();
+    let shown: Vec<String> = e.tspans.iter().map(|t| if apply_case { cased(e, t) } else { t.content.clone() }).collect();
     let content = shown.concat();
     let widths: Option<Vec<f64>> = (!e.render_is_flat() || spacing != 0.0).then(|| {
         e.tspans.iter().zip(&shown).filter(|(_, text)| !text.is_empty()).flat_map(|(t, text)| {
@@ -570,7 +602,7 @@ pub fn layout_as_drawn(
             letter_widths(text, &*m).into_iter().map(|w| w + spacing).collect::<Vec<_>>()
         }).collect()
     });
-    let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(&e.tspans, &content, e.is_area_text());
+    let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(&e.tspans, &shown, &content, e.is_area_text());
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
         &content, if e.is_area_text() { e.width } else { 0.0 }, leading(e, base.size), &segments, &*measure, widths.as_deref());
     settle(e, &mut layout, dy);
@@ -664,7 +696,9 @@ pub fn moved_letters_box(
     };
     let (mut left, mut right) = (0..layout.lines.len()).map(ends).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
     if has_para {
-        let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(&e.tspans, &e.content(), false);
+        let shown: Vec<String> = e.tspans.iter().map(|t| cased(e, t)).collect();
+        let content = shown.concat();
+        let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(&e.tspans, &shown, &content, false);
         for m in crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments) {
             left = left.min(m.indent);
             right = right.max(m.indent);
@@ -826,9 +860,8 @@ pub fn plan(
     let measure = measurer(&base)?;
     // Each tspan's characters as drawn: its case transform (its own over the
     // element's; small caps draws as uppercase), as Swift's per-run
-    // `applyTextTransform`. A transform that would change the character count
-    // (a German sharp s uppercases to two letters) keeps the text as written,
-    // because the layout and the tspan ranges count characters.
+    // `applyTextTransform` and the flat path (`to_uppercase` expands `"ß"` to
+    // `"SS"`). Both `ranges` and `segments` count the cased `shown` strings.
     let shown: Vec<String> = e.tspans.iter().map(|t| cased(e, t)).collect();
     let content: String = shown.concat();
     let mut widths: Vec<f64> = Vec::with_capacity(content.chars().count());
@@ -838,8 +871,8 @@ pub fn plan(
         widths.extend(letter_widths(text, &*m).into_iter().map(|w| w + spacing));
     }
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
-    let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
-        &e.tspans, &content, e.is_area_text());
+    let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(
+        &e.tspans, &shown, &content, e.is_area_text());
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
         &content, max_w, leading(e, base.size), &segments, &*measure, Some(&widths));
     settle(e, &mut layout, dy);
@@ -1271,13 +1304,13 @@ mod tests {
             ("extraordinarily patiently".to_string(), 230.0, 2),
             (" SAT".to_string(), 480.0, 3),
         ]);
-        // A transform that changes the character count keeps the text as
-        // written: "ß" uppercases to "SS".
+        // A transform that changes the character count still transforms:
+        // "ß" uppercases to "SS", matching the flat path and Swift.
         let mut sharp = styled_area(2000.0);
         sharp.text_transform = "uppercase".into();
         sharp.tspans[3].content = " straße".into();
         let q = shape(&plan(&sharp, &caps).unwrap());
-        assert_eq!(q[0].last().unwrap().0, " straße", "{q:?}");
+        assert_eq!(q[0].last().unwrap().0, " STRASSE", "{q:?}");
         assert_eq!(q[0][0].0, "ONE FINE DAY ", "and the other tspans still transform: {q:?}");
         // CONTROL: no transform, the text as written.
         let plain = plan(&styled_area(2000.0), &caps).unwrap();

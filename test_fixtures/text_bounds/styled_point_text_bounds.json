@@ -1,0 +1,82 @@
+{
+  "_doc": [
+    "Point-text bounds for tracked, kerned, scaled, shifted, styled, uppercased, and paragraph-indented text.",
+    "Every case uses monospace Courier New with standard SVG user units (px -> * 0.75 pt in all three ports):",
+    "x=16 -> 12 pt, font-size=40 -> 30 pt, y=64 (baseline 48 pt) -> top y=24 pt, super size=21 pt, tspan font-size=80 -> 60 pt.",
+    "Each port measures cw30, cw21, cw60 from its own plain single-character bounds at 30/21/60 pt so the law is platform-independent."
+  ],
+  "cases": [
+    {
+      "name": "tracked_em",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" letter-spacing=\"0.5em\">abcd</text>",
+      "left_base": 12.0, "left_cw30": 0.0,
+      "top": 24.0,
+      "width_base": 60.0, "width_cw30": 4.0, "width_cw21": 0.0, "width_cw60": 0.0,
+      "height": 30.0
+    },
+    {
+      "name": "tracked_negative_em",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" letter-spacing=\"-0.1em\">abcd</text>",
+      "left_base": 12.0, "left_cw30": 0.0,
+      "top": 24.0,
+      "width_base": -12.0, "width_cw30": 4.0, "width_cw21": 0.0, "width_cw60": 0.0,
+      "height": 30.0
+    },
+    {
+      "name": "kerned_numeric",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" jas:kerning-mode=\"0.2em\">abcd</text>",
+      "left_base": 12.0, "left_cw30": 0.0,
+      "top": 24.0,
+      "width_base": 24.0, "width_cw30": 4.0, "width_cw21": 0.0, "width_cw60": 0.0,
+      "height": 30.0
+    },
+    {
+      "name": "horizontal_scale_200_middle",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" horizontal-scale=\"200\" text-anchor=\"middle\">abcd</text>",
+      "left_base": 12.0, "left_cw30": -4.0,
+      "top": 24.0,
+      "width_base": 0.0, "width_cw30": 8.0, "width_cw21": 0.0, "width_cw60": 0.0,
+      "height": 30.0
+    },
+    {
+      "name": "vertical_scale_150",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" vertical-scale=\"150\">abcd</text>",
+      "left_base": 12.0, "left_cw30": 0.0,
+      "top": 24.0,
+      "width_base": 0.0, "width_cw30": 4.0, "width_cw21": 0.0, "width_cw60": 0.0,
+      "height": 45.0
+    },
+    {
+      "name": "superscript",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" baseline-shift=\"super\">abcd</text>",
+      "left_base": 12.0, "left_cw30": 0.0,
+      "top": 20.7,
+      "width_base": 0.0, "width_cw30": 0.0, "width_cw21": 4.0, "width_cw60": 0.0,
+      "height": 30.0
+    },
+    {
+      "name": "styled_larger_tspan",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\">ab<tspan font-size=\"80\">CD</tspan></text>",
+      "left_base": 12.0, "left_cw30": 0.0,
+      "top": 24.0,
+      "width_base": 0.0, "width_cw30": 2.0, "width_cw21": 0.0, "width_cw60": 2.0,
+      "height": 30.0
+    },
+    {
+      "name": "paragraph_hanging_indent",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" xml:space=\"preserve\"><tspan jas:role=\"paragraph\" jas:left-indent=\"30\" text-indent=\"-18\"></tspan><tspan>ab&#10;cd</tspan></text>",
+      "left_base": 24.0, "left_cw30": 0.0,
+      "top": 24.0,
+      "width_base": 18.0, "width_cw30": 2.0, "width_cw21": 0.0, "width_cw60": 0.0,
+      "height": 66.0
+    },
+    {
+      "name": "uppercase_sharp_s",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\">aß</text>",
+      "left_base": 12.0, "left_cw30": 0.0,
+      "top": 24.0,
+      "width_base": 0.0, "width_cw30": 3.0, "width_cw21": 0.0, "width_cw60": 0.0,
+      "height": 30.0
+    }
+  ]
+}

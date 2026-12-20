@@ -23,9 +23,12 @@ struct TextLine: Equatable {
 /// The lines of one laid-out line of `v`, its letters drawn at `size` and turned by
 /// `turn`. A line goes with its letters, raised and turned as they are, and over a
 /// justified line's stretched spaces; not over the space a line is broken at.
-func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double, turn: Double) -> [TextLine] {
+func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double, turn: Double, shown: [String]? = nil) -> [TextLine] {
     var owner: [Int] = []
-    for (i, t) in v.tspans.enumerated() { owner += Array(repeating: i, count: t.content.unicodeScalars.count) }
+    for (i, t) in v.tspans.enumerated() {
+        let count = (shown != nil && i < shown!.count) ? shown![i].count : t.content.count
+        owner += Array(repeating: i, count: count)
+    }
     let glyphs = layout.glyphs[line.glyphStart..<line.glyphEnd].filter { $0.idx < line.end && !$0.isTrailingSpace && $0.idx < owner.count }
     var out: [TextLine] = []
     for kind in 0..<2 {
