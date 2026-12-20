@@ -2733,6 +2733,36 @@ mod tests {
         assert!(wrong.is_empty(), "the reveal law, in a turned frame: {wrong:?}");
     }
 
+    /// Row 620: A MASK'S LIGHT IS WEIGHED AS THE LAW WEIGHS IT, BT.601:
+    /// `M = A * (0.299 R + 0.587 G + 0.114 B)` (`painter/mod.rs`), as the web
+    /// (`surface::promote_to_luminance`) and the Mac do. Grey cannot tell two
+    /// coefficient sets apart, because each sums to one; pure red, green and
+    /// blue can: BT.601 leaves 76, 150 and 29 of 255 where BT.709 leaves 54,
+    /// 182 and 18. And `A` multiplies: a white mask faded to half leaves half,
+    /// where light weighed on the un-premultiplied colour would leave all.
+    #[test]
+    fn a_mask_weighs_its_light_as_the_law_does() {
+        let mut wrong = vec![];
+        for (name, light, want) in [
+            ("red", Color::new(1.0, 0.0, 0.0, 1.0), 76),
+            ("green", Color::new(0.0, 1.0, 0.0, 1.0), 150),
+            ("blue", Color::new(0.0, 0.0, 1.0, 1.0), 29),
+            ("white faded to half", Color::new(1.0, 1.0, 1.0, 0.5), 128),
+        ] {
+            let buf = draw(8, 8, |p| {
+                p.push_isolated_layer(1.0, BlendMode::Normal);
+                p.fill_rect(Rect { x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, &red(), 1.0);
+                p.push_mask_layer(Mask::LuminanceClipIn);
+                p.fill_rect(Rect { x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, &Brush::Solid(light), 1.0);
+                p.pop_mask_layer();
+                p.pop_isolated_layer();
+            });
+            let a = px(&buf, 8, 4, 4)[3] as i32;
+            if (a - want).abs() > 2 { wrong.push(format!("{name}: alpha {a}, want {want}")); }
+        }
+        assert!(wrong.is_empty(), "a mask's light: {wrong:?}");
+    }
+
     // -----------------------------------------------------------------------
     // (b) THE ISOLATED-LAYER BLEND — closing a6_blend.json
     // -----------------------------------------------------------------------
