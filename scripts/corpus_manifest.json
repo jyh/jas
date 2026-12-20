@@ -570,7 +570,25 @@
         "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus)",
         "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus)"
       },
-      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml."
+      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations, deeply nested groups). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml."
+    },
+    "test_fixtures/svg_deep_groups": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pins the 64-level depth cap, Tier-1 priority, transform composition, inherited paint/font/visibility, opacity multiplication, <use> target id preservation, and deep_groups notice; all three readers assert against the corpus directly",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_deep_groups.py)",
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_deep_groups_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgDeepGroupsCorpus)"
+      },
+      "notes": "Row 615: deep nested SVG groups flattened past 64 levels into their parent right after XML parsing, preserving transforms, inherited attributes, <use>-findable ids, multiplied opacity, and raising the Row 552 deeply nested groups notice."
     },
     "test_fixtures/text_session": {
       "kind": "fixtures",

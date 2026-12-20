@@ -2402,3 +2402,257 @@ private func everyFieldTspan() -> Tspan {
     #expect(r3.parts.isEmpty)
     #expect(r3.visits <= r3.totalNodes * 10)
 }
+
+private func maxContainerDepth(_ doc: Document) -> Int {
+    var best = 0
+    var stack: [(Element, Int)] = doc.layers.map { (.layer($0), 1) }
+    while let (elem, depth) = stack.popLast() {
+        switch elem {
+        case .layer(let l):
+            if depth > best { best = depth }
+            for c in l.children { stack.append((c, depth + 1)) }
+        case .group(let g):
+            if depth > best { best = depth }
+            for c in g.children { stack.append((c, depth + 1)) }
+        default:
+            break
+        }
+    }
+    return best
+}
+
+private func mulTransform(_ p: Transform, _ q: Transform) -> Transform {
+    Transform(
+        a: p.a * q.a + p.c * q.b,
+        b: p.b * q.a + p.d * q.b,
+        c: p.a * q.c + p.c * q.d,
+        d: p.b * q.c + p.d * q.d,
+        e: p.a * q.e + p.c * q.f + p.e,
+        f: p.b * q.e + p.d * q.f + p.f
+    )
+}
+
+private func walkDocWithCtm(_ doc: Document) -> [(Element, Transform)] {
+    var out: [(Element, Transform)] = []
+    var stack: [(Element, Transform)] = doc.layers.reversed().map { (.layer($0), .identity) }
+    while let (elem, parentCtm) = stack.popLast() {
+        let own = elem.transform
+        let ctm = own.map { mulTransform(parentCtm, $0) } ?? parentCtm
+        out.append((elem, ctm))
+        switch elem {
+        case .layer(let l):
+            for c in l.children.reversed() { stack.append((c, ctm)) }
+        case .group(let g):
+            for c in g.children.reversed() { stack.append((c, ctm)) }
+        default:
+            break
+        }
+    }
+    return out
+}
+
+private func rectWorldBbox(_ r: Rect, _ ctm: Transform) -> (Double, Double, Double, Double) {
+    let pts = [
+        (r.x, r.y),
+        (r.x + r.width, r.y),
+        (r.x, r.y + r.height),
+        (r.x + r.width, r.y + r.height),
+    ]
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    for (x, y) in pts {
+        let wx = ctm.a * x + ctm.c * y + ctm.e
+        let wy = ctm.b * x + ctm.d * y + ctm.f
+        minX = min(minX, wx); minY = min(minY, wy)
+        maxX = max(maxX, wx); maxY = max(maxY, wy)
+    }
+    return (minX, minY, maxX - minX, maxY - minY)
+}
+
+private func colorToHex(_ c: Color) -> String {
+    let (r, g, b, _) = c.toRgba()
+    return String(
+        format: "#%02x%02x%02x",
+        Int((r * 255.0).rounded()),
+        Int((g * 255.0).rounded()),
+        Int((b * 255.0).rounded())
+    )
+}
+
+private func visName(_ v: Visibility) -> String {
+    switch v {
+    case .invisible: return "invisible"
+    case .outline: return "outline"
+    case .preview: return "preview"
+    }
+}
+
+/// Row 615: `svg_deep_groups/deep_groups.json` — 64-level depth cap, Tier-1
+/// priority, transform composition, inherited paint/font/visibility, opacity
+/// multiplication, `<use>` id preservation, and Row 552 notice.
+/// Runs `@MainActor` (8 MB main-thread stack, matching File > Open in the Mac
+/// app; Swift Testing's cooperative worker threads have a 512 KB stack that
+/// unoptimized debug `Element` recursion at depth 64 exceeds).
+@Test @MainActor func svgDeepGroupsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_deep_groups/deep_groups.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 8)
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let doc = svgToDocument(svg)
+
+        let wantDepth = try #require(c["expected_max_depth"] as? Int)
+        let gotDepth = maxContainerDepth(doc)
+        #expect(gotDepth <= wantDepth, "\(name): container depth \(gotDepth) > \(wantDepth)")
+        #expect(gotDepth == wantDepth, "\(name): container depth \(gotDepth) != \(wantDepth)")
+
+        let wantNotice = try #require(c["expected_notice_deep_groups"] as? Bool)
+        let gotNotice = svgUnreadParts(svg).contains("deep_groups")
+        #expect(gotNotice == wantNotice, "\(name): deep_groups notice mismatch")
+
+        let walked = walkDocWithCtm(doc)
+        let rects: [(Rect, Transform)] = walked.compactMap { elem, ctm in
+            if case .rect(let r) = elem { return (r, ctm) }
+            return nil
+        }
+        let texts: [Text] = walked.compactMap { elem, _ in
+            if case .text(let t) = elem { return t }
+            return nil
+        }
+
+        if let expRects = c["expected_rects"] as? [[String: Any]] {
+            #expect(rects.count == expRects.count, "\(name): rect count mismatch")
+            for (idx, ((r, ctm), exp)) in zip(rects, expRects).enumerated() {
+                if let f = exp["fill"] as? String {
+                    let got = r.fill.map { colorToHex($0.color) }
+                    #expect(got == f, "\(name)[\(idx)]: fill mismatch")
+                }
+                if let s = exp["stroke"] as? String {
+                    let got = r.stroke.map { colorToHex($0.color) }
+                    #expect(got == s, "\(name)[\(idx)]: stroke mismatch")
+                }
+                if let sw = exp["stroke_width_pt"] as? Double {
+                    let got = try #require(r.stroke?.width, "\(name)[\(idx)]: missing stroke")
+                    #expect(abs(got - sw) < 1e-3, "\(name)[\(idx)]: stroke_width=\(got), want \(sw)")
+                }
+                if let op = exp["opacity"] as? Double {
+                    #expect(abs(r.opacity - op) < 1e-4, "\(name)[\(idx)]: opacity=\(r.opacity), want \(op)")
+                }
+                if let v = exp["visibility"] as? String {
+                    #expect(visName(r.visibility) == v, "\(name)[\(idx)]: visibility mismatch")
+                }
+                if let wxWant = exp["world_x"] as? Double {
+                    let (wx, wy, ww, wh) = rectWorldBbox(r, ctm)
+                    let wyWant = try #require(exp["world_y"] as? Double)
+                    let wwWant = try #require(exp["world_w"] as? Double)
+                    let whWant = try #require(exp["world_h"] as? Double)
+                    #expect(abs(wx - wxWant) < 1e-2, "\(name)[\(idx)]: world_x=\(wx), want \(wxWant)")
+                    #expect(abs(wy - wyWant) < 1e-2, "\(name)[\(idx)]: world_y=\(wy), want \(wyWant)")
+                    #expect(abs(ww - wwWant) < 1e-2, "\(name)[\(idx)]: world_w=\(ww), want \(wwWant)")
+                    #expect(abs(wh - whWant) < 1e-2, "\(name)[\(idx)]: world_h=\(wh), want \(whWant)")
+                }
+            }
+        }
+
+        if let expTexts = c["expected_texts"] as? [[String: Any]] {
+            #expect(texts.count == expTexts.count, "\(name): text count mismatch")
+            for (idx, (t, exp)) in zip(texts, expTexts).enumerated() {
+                #expect(t.content == (exp["content"] as? String), "\(name)[\(idx)]: content")
+                #expect(t.fontFamily == (exp["font_family"] as? String), "\(name)[\(idx)]: fontFamily")
+                let fsWant = try #require(exp["font_size_pt"] as? Double)
+                #expect(abs(t.fontSize - fsWant) < 1e-2, "\(name)[\(idx)]: fontSize=\(t.fontSize)")
+                #expect(t.fontWeight == (exp["font_weight"] as? String), "\(name)[\(idx)]: fontWeight")
+                #expect(t.fontStyle == (exp["font_style"] as? String), "\(name)[\(idx)]: fontStyle")
+            }
+        }
+
+        if let ekg = c["expected_kept_group"] as? [String: Any] {
+            let wantId = try #require(ekg["id"] as? String)
+            let wantOp = try #require(ekg["opacity"] as? Double)
+            let found: [Group] = walked.compactMap { elem, _ in
+                if case .group(let g) = elem, g.id == wantId { return g }
+                return nil
+            }
+            #expect(found.count == 1, "\(name): expected kept group id=\(wantId)")
+            if let g = found.first {
+                #expect(abs(g.opacity - wantOp) < 1e-4, "\(name): kept group opacity")
+            }
+        }
+
+        if let tid = c["expected_use_target_id"] as? String {
+            let hasRef = walked.contains { elem, _ in
+                if case .live(.reference(let r)) = elem { return r.target.id == tid }
+                return false
+            }
+            let hasSym = doc.symbols.contains { $0.id == tid }
+            #expect(hasRef, "\(name): missing ReferenceElem targeting \(tid)")
+            #expect(hasSym, "\(name): target id \(tid) not found in doc.symbols")
+        }
+    }
+}
+
+/// Row 615: 10,000 nested `<g>` must open, draw, save, print (PDF), and reopen cleanly.
+@Test @MainActor func svgDeepGroups10000OpenSaveReopen() throws {
+    let n = 10_000
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\">"
+        + String(repeating: "<g transform=\"translate(0.01, 0)\">", count: n)
+        + "<rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" fill=\"#ff0000\"/>"
+        + String(repeating: "</g>", count: n)
+        + "</svg>"
+
+    #expect(svgUnreadParts(svg).contains("deep_groups"))
+    let doc = svgToDocument(svg)
+    #expect(maxContainerDepth(doc) <= 64)
+
+    let rects: [(Rect, Transform)] = walkDocWithCtm(doc).compactMap { elem, ctm in
+        if case .rect(let r) = elem { return (r, ctm) }
+        return nil
+    }
+    #expect(rects.count == 1)
+    if let (r, ctm) = rects.first {
+        let (wx, _, ww, _) = rectWorldBbox(r, ctm)
+        #expect(abs(wx - 75.0) < 0.2, "10k world_x=\(wx)")
+        #expect(abs(ww - 15.0) < 0.1, "10k world_w=\(ww)")
+    }
+
+    let saved = documentToSvg(doc)
+    #expect(!svgUnreadParts(saved).contains("deep_groups"))
+    let pdf = documentToPdf(doc)
+    #expect(pdf.starts(with: Data("%PDF-".utf8)), "10k PDF export failed")
+    let reopened = svgToDocument(saved)
+    #expect(maxContainerDepth(reopened) <= 64)
+    let rRects: [(Rect, Transform)] = walkDocWithCtm(reopened).compactMap { elem, ctm in
+        if case .rect(let r) = elem { return (r, ctm) }
+        return nil
+    }
+    #expect(rRects.count == 1)
+    if let (r, ctm) = rRects.first {
+        let (rwx, _, rww, _) = rectWorldBbox(r, ctm)
+        #expect(abs(rwx - 75.0) < 0.2, "reopened world_x=\(rwx)")
+        #expect(abs(rww - 15.0) < 0.1, "reopened world_w=\(rww)")
+    }
+
+    // Tier-2 at scale: 10,000 non-Tier-1 groups carrying opacity & fill
+    let opSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\">"
+        + String(repeating: "<g opacity=\"0.9999\" fill=\"#ff0000\">", count: n)
+        + "<rect x=\"0\" y=\"0\" width=\"20\" height=\"20\"/>"
+        + String(repeating: "</g>", count: n)
+        + "</svg>"
+    let opDoc = svgToDocument(opSvg)
+    #expect(maxContainerDepth(opDoc) <= 64)
+
+    // Deep <g> inside <defs> must also flatten safely
+    let defsSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs>"
+        + String(repeating: "<g>", count: 1_000)
+        + "<rect id=\"m\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\"/>"
+        + String(repeating: "</g>", count: 1_000)
+        + "</defs><use href=\"#m\"/></svg>"
+    let defsDoc = svgToDocument(defsSvg)
+    #expect(maxContainerDepth(defsDoc) <= 64)
+}

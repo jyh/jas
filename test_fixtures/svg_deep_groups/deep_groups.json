@@ -1,0 +1,162 @@
+{
+  "_doc": "Shared deep-nested-groups SVG flattening corpus (row 615). Pins the 64-level depth cap, Tier-1 (empty / transform-only) priority, transform 'T1 T2' composition, inherited fill/stroke/font/visibility, opacity multiplication, <use> target id preservation, and Row 552 deep_groups notice across Rust, Swift, and Python.",
+  "cases": [
+    {
+      "name": "depth_64_unchanged",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><rect x=\"10\" y=\"20\" width=\"30\" height=\"40\" fill=\"#ff0000\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": false,
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview",
+          "world_x": 7.5,
+          "world_y": 15.0,
+          "world_w": 22.5,
+          "world_h": 30.0
+        }
+      ]
+    },
+    {
+      "name": "depth_65_transform_compose",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\" transform=\"translate(10, 0)\"><g transform=\"scale(2, 1)\"><rect x=\"5\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\" transform=\"translate(3, 4)\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview",
+          "world_x": 19.5,
+          "world_y": 3.0,
+          "world_w": 15.0,
+          "world_h": 7.5
+        }
+      ]
+    },
+    {
+      "name": "depth_68_inherited_fill_stroke_override",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g fill=\"#ff0000\" stroke=\"#0000ff\" stroke-width=\"4\"><g id=\"g66\"><g id=\"g67\"><g id=\"g68\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\"/><rect x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"#00ff00\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "stroke": "#0000ff",
+          "stroke_width_pt": 3.0,
+          "opacity": 1.0,
+          "visibility": "preview"
+        },
+        {
+          "fill": "#00ff00",
+          "stroke": "#0000ff",
+          "stroke_width_pt": 3.0,
+          "opacity": 1.0,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "depth_68_inherited_font",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g font-family=\"Georgia\" font-size=\"24\" font-weight=\"bold\" font-style=\"italic\"><g id=\"g66\"><g id=\"g67\"><g id=\"g68\"><text x=\"10\" y=\"30\">Hi</text><text x=\"10\" y=\"60\" font-size=\"12\">Sm</text></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_texts": [
+        {
+          "content": "Hi",
+          "font_family": "Georgia",
+          "font_size_pt": 18.0,
+          "font_weight": "bold",
+          "font_style": "italic"
+        },
+        {
+          "content": "Sm",
+          "font_family": "Georgia",
+          "font_size_pt": 9.0,
+          "font_weight": "bold",
+          "font_style": "italic"
+        }
+      ]
+    },
+    {
+      "name": "depth_68_inherited_visibility",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g visibility=\"hidden\"><g id=\"g66\"><g id=\"g67\"><g id=\"g68\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\"/><rect x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"#00ff00\" visibility=\"visible\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "invisible"
+        },
+        {
+          "fill": "#00ff00",
+          "opacity": 1.0,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "depth_68_opacity_multiplied",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g opacity=\"0.5\"><g opacity=\"0.5\"><g id=\"g67\"><g id=\"g68\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\" opacity=\"0.8\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 0.2,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "tier1_priority_preserves_lossy_overlap_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g transform=\"translate(5, 0)\"><g transform=\"translate(5, 0)\"><g transform=\"translate(5, 0)\"><g transform=\"translate(5, 0)\"><g id=\"k5\"><g id=\"k6\"><g id=\"k7\"><g id=\"k8\"><g id=\"k9\"><g id=\"k10\"><g id=\"k11\"><g id=\"k12\"><g id=\"k13\"><g id=\"k14\"><g id=\"k15\"><g id=\"k16\"><g id=\"k17\"><g id=\"k18\"><g id=\"k19\"><g id=\"k20\"><g id=\"k21\"><g id=\"k22\"><g id=\"k23\"><g id=\"k24\"><g id=\"k25\"><g id=\"k26\"><g id=\"k27\"><g id=\"k28\"><g id=\"k29\"><g id=\"k30\"><g id=\"k31\"><g id=\"k32\"><g id=\"k33\"><g id=\"k34\"><g id=\"k35\"><g id=\"k36\"><g id=\"k37\"><g id=\"k38\"><g id=\"k39\"><g id=\"k40\"><g id=\"k41\"><g id=\"k42\"><g id=\"k43\"><g id=\"k44\"><g id=\"k45\"><g id=\"k46\"><g id=\"k47\"><g id=\"k48\"><g id=\"k49\"><g id=\"k50\"><g id=\"k51\"><g id=\"k52\"><g id=\"k53\"><g id=\"k54\"><g id=\"k55\"><g id=\"k56\"><g id=\"k57\"><g id=\"k58\"><g id=\"k59\"><g id=\"k60\"><g id=\"k61\"><g id=\"k62\"><g id=\"k63\"><g id=\"k64\"><g id=\"k65\"><g id=\"k66\"><g id=\"overlap\" opacity=\"0.5\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" fill=\"#ff0000\"/><rect x=\"10\" y=\"0\" width=\"20\" height=\"20\" fill=\"#0000ff\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_kept_group": {
+        "id": "overlap",
+        "opacity": 0.5
+      },
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview",
+          "world_x": 15.0,
+          "world_y": 0.0,
+          "world_w": 15.0,
+          "world_h": 15.0
+        },
+        {
+          "fill": "#0000ff",
+          "opacity": 1.0,
+          "visibility": "preview",
+          "world_x": 22.5,
+          "world_y": 0.0,
+          "world_w": 15.0,
+          "world_h": 15.0
+        }
+      ]
+    },
+    {
+      "name": "depth_65_use_finds_opened_group_id",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g id=\"deep_target\" transform=\"translate(10, 0)\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" fill=\"#ff0000\" stroke=\"none\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g><use href=\"#deep_target\" transform=\"translate(50, 0)\"/></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_use_target_id": "deep_target",
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview",
+          "world_x": 7.5,
+          "world_y": 0.0,
+          "world_w": 15.0,
+          "world_h": 15.0
+        }
+      ]
+    }
+  ]
+}
