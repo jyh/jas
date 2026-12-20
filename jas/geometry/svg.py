@@ -779,7 +779,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
 # and stable across viewports — they're print-domain quantities, not
 # canvas geometry.
 
-_SODIPODI_NS = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd"
+_SODIPODI_NS = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
 _JAS_NS = "urn:jas:1"
 
 
@@ -1304,6 +1304,29 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
 
 
 _TF_NUM_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_TF_SEP_RE = re.compile(r"[\s,]*")
+
+
+def _parse_svg_numbers_all(s: str) -> list[float] | None:
+    """Parse an SVG number list, rejecting any non-numeric trailing/interleaved tokens."""
+    args: list[float] = []
+    pos = 0
+    n = len(s)
+    while True:
+        pos = _TF_SEP_RE.match(s, pos).end()
+        if pos >= n:
+            return args
+        m = _TF_NUM_RE.match(s, pos)
+        if not m:
+            return None
+        try:
+            v = float(m.group(0))
+        except ValueError:
+            return None
+        if not math.isfinite(v):
+            return None
+        args.append(v)
+        pos = m.end()
 
 
 def _parse_transform_str(val: str, scale_lengths: bool = True) -> Transform | None:
@@ -1322,11 +1345,8 @@ def _parse_transform_str(val: str, scale_lengths: bool = True) -> Transform | No
             return None
         name = rest[:open_i].strip().lstrip(",").strip()
         inner = rest[open_i + 1:close_i]
-        try:
-            args = [float(tok) for tok in _TF_NUM_RE.findall(inner)]
-        except ValueError:
-            return None
-        if not all(math.isfinite(x) for x in args):
+        args = _parse_svg_numbers_all(inner)
+        if args is None:
             return None
         if name == "matrix" and len(args) == 6:
             f = Transform(a=args[0], b=args[1], c=args[2],

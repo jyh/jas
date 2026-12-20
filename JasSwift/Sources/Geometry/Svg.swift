@@ -1387,7 +1387,7 @@ private func documentSvg(_ doc: Document) -> String {
 
     var nsAttrs = " xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\""
     if needsSodipodi {
-        nsAttrs += " xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\""
+        nsAttrs += " xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\""
     }
     if needsJasNs {
         nsAttrs += " xmlns:jas=\"urn:jas:1\""

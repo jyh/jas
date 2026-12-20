@@ -1485,5 +1485,68 @@ class SvgNamedColorsTest(absltest.TestCase):
                 self.assertEqual(self._rgb_bytes(elem.stroke.color), case["stroke"], f"{cname}: stroke rgb")
 
 
+class Row610SodipodiAndTransformTest(absltest.TestCase):
+    def test_namedview_writes_real_sodipodi_namespace_and_reads_both(self):
+        from document.document_setup import DocumentSetup
+        doc = Document(
+            layers=(Layer(children=()),),
+            document_setup=DocumentSetup(bleed_top=9.0),
+        )
+        svg = document_to_svg(doc)
+        self.assertIn(
+            'xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"',
+            svg,
+        )
+        self.assertNotIn("sodipodi-0.0.dtd", svg)
+
+        two_pages_new = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<svg xmlns="http://www.w3.org/2000/svg"'
+            ' xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"'
+            ' xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"'
+            ' viewBox="0 0 300 100" width="300" height="100">\n'
+            '  <sodipodi:namedview id="namedview1">\n'
+            '    <inkscape:page x="0" y="0" width="133.3333" height="106.6667" id="page1" inkscape:label="Artboard 1"/>\n'
+            '    <inkscape:page x="160" y="0" width="133.3333" height="106.6667" id="page2" inkscape:label="Artboard 2"/>\n'
+            '  </sodipodi:namedview>\n'
+            '  <g inkscape:groupmode="layer" inkscape:label="Layer 1"/>\n'
+            '</svg>'
+        )
+        for label, payload in (
+            ("sodipodi-0.dtd", two_pages_new),
+            ("sodipodi-0.0.dtd", two_pages_new.replace("sodipodi-0.dtd", "sodipodi-0.0.dtd")),
+        ):
+            reopened = svg_to_document(payload)
+            self.assertEqual(len(reopened.artboards), 2, label)
+            self.assertEqual(reopened.artboards[0].name, "Artboard 1", label)
+            self.assertEqual(reopened.artboards[1].name, "Artboard 2", label)
+            self.assertAlmostEqual(reopened.artboards[1].x, 120.0, places=3, msg=label)
+
+    def test_parse_transform_rejects_units_and_trailing_garbage(self):
+        from geometry.svg import _parse_transform_str
+        self.assertIsNone(_parse_transform_str("translate(10px)"))
+        self.assertIsNone(_parse_transform_str("translate(10, 20px)"))
+        self.assertIsNone(_parse_transform_str("scale(2foo)"))
+        self.assertIsNone(_parse_transform_str("rotate(45deg)"))
+        self.assertIsNone(_parse_transform_str("translate(10e+)"))
+
+        t1 = _parse_transform_str("translate(10-20)")
+        self.assertIsNotNone(t1)
+        self.assertAlmostEqual(t1.e, 7.5, places=6)
+        self.assertAlmostEqual(t1.f, -15.0, places=6)
+
+        t2 = _parse_transform_str("translate(.5.5)")
+        self.assertIsNotNone(t2)
+        self.assertAlmostEqual(t2.e, 0.375, places=6)
+        self.assertAlmostEqual(t2.f, 0.375, places=6)
+
+        doc = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<rect id="r" x="0" y="0" width="20" height="20" transform="translate(10px)"/>'
+            '</svg>'
+        )
+        self.assertIsNone(doc.layers[0].children[0].transform)
+
+
 if __name__ == "__main__":
     absltest.main()

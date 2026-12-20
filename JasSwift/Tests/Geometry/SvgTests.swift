@@ -2799,3 +2799,30 @@ private func visName(_ v: Visibility) -> String {
     let legacyOut = documentToSvg(legacyDoc)
     #expect(!legacyOut.contains("<mask") && !legacyOut.contains("mask="))
 }
+
+@Test func namedviewWritesRealSodipodiNamespaceAndReadsBoth() {
+    let doc = Document(
+        layers: [Layer(children: [])],
+        artboards: [
+            Artboard(id: "page1", name: "Artboard 1", x: 0, y: 0, width: 100, height: 80),
+            Artboard(id: "page2", name: "Artboard 2", x: 120, y: 0, width: 100, height: 80),
+        ]
+    )
+    let svg = documentToSvg(doc)
+    #expect(svg.contains("xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\""),
+            "expected real Inkscape sodipodi-0.dtd namespace")
+    #expect(!svg.contains("sodipodi-0.0.dtd"), "legacy sodipodi-0.0.dtd must not be emitted")
+
+    let reopenedNew = svgToDocument(svg)
+    #expect(reopenedNew.artboards.count == 2)
+    #expect(reopenedNew.artboards[0].name == "Artboard 1")
+    #expect(reopenedNew.artboards[1].name == "Artboard 2")
+    #expect(abs(reopenedNew.artboards[1].x - 120) < 1e-6)
+
+    let legacySvg = svg.replacingOccurrences(of: "sodipodi-0.dtd", with: "sodipodi-0.0.dtd")
+    let reopenedLegacy = svgToDocument(legacySvg)
+    #expect(reopenedLegacy.artboards.count == 2)
+    #expect(reopenedLegacy.artboards[0].name == "Artboard 1")
+    #expect(reopenedLegacy.artboards[1].name == "Artboard 2")
+    #expect(abs(reopenedLegacy.artboards[1].x - 120) < 1e-6)
+}
