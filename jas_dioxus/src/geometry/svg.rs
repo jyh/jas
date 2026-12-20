@@ -1710,7 +1710,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
 }
 
 const INKSCAPE_NS: &str = "http://www.inkscape.org/namespaces/inkscape";
-const SODIPODI_NS: &str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd";
+const SODIPODI_NS: &str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd";
 const JAS_NS: &str = "urn:jas:1";
 
 /// Convert a Document to an SVG string.
@@ -10088,6 +10088,37 @@ mod clip_path_and_mask_save_tests {
         assert!(old_r.common().mask.is_none());
         let legacy_out = document_to_svg(&legacy_doc);
         assert!(!legacy_out.contains("<mask") && !legacy_out.contains("mask="));
+    }
+
+    #[test]
+    fn namedview_writes_real_sodipodi_namespace_and_reads_both() {
+        use crate::document::artboard::Artboard;
+        let doc = Document {
+            artboards: vec![
+                Artboard { name: "Artboard 1".into(), x: 0.0, y: 0.0, width: 100.0, height: 80.0, ..Artboard::default_with_id("page1".into()) },
+                Artboard { name: "Artboard 2".into(), x: 120.0, y: 0.0, width: 100.0, height: 80.0, ..Artboard::default_with_id("page2".into()) },
+            ],
+            ..Document::default()
+        };
+        let svg = document_to_svg(&doc);
+        assert!(
+            svg.contains("xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\""),
+            "expected real Inkscape sodipodi-0.dtd namespace, got:\n{svg}"
+        );
+        assert!(!svg.contains("sodipodi-0.0.dtd"), "legacy sodipodi-0.0.dtd must not be emitted:\n{svg}");
+
+        let reopened_new = svg_to_document(&svg);
+        assert_eq!(reopened_new.artboards.len(), 2);
+        assert_eq!(reopened_new.artboards[0].name, "Artboard 1");
+        assert_eq!(reopened_new.artboards[1].name, "Artboard 2");
+        assert!((reopened_new.artboards[1].x - 120.0).abs() < 1e-6);
+
+        let legacy_svg = svg.replace("sodipodi-0.dtd", "sodipodi-0.0.dtd");
+        let reopened_legacy = svg_to_document(&legacy_svg);
+        assert_eq!(reopened_legacy.artboards.len(), 2);
+        assert_eq!(reopened_legacy.artboards[0].name, "Artboard 1");
+        assert_eq!(reopened_legacy.artboards[1].name, "Artboard 2");
+        assert!((reopened_legacy.artboards[1].x - 120.0).abs() < 1e-6);
     }
 
     #[test]

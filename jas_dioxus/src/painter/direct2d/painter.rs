@@ -24,9 +24,11 @@
 use windows::core::{Interface, Result};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1BitmapRenderTarget, ID2D1DeviceContext, CLSID_D2D1Blend,
-    CLSID_D2D1LuminanceToAlpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    CLSID_D2D1ColorMatrix, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
     D2D1_BLEND_PROP_MODE, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_PROPERTY_TYPE_ENUM,
+    D2D1_COLORMATRIX_PROP_ALPHA_MODE, D2D1_COLORMATRIX_PROP_COLOR_MATRIX, D2D1_PROPERTY_TYPE_MATRIX_5X4,
 };
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_BLEND_MODE, D2D1_BLEND_MODE_COLOR, D2D1_BLEND_MODE_COLOR_BURN,
     D2D1_BLEND_MODE_COLOR_DODGE, D2D1_BLEND_MODE_DARKEN, D2D1_BLEND_MODE_DIFFERENCE,
@@ -257,24 +259,36 @@ impl<'a> Direct2DPainter<'a> {
     ///
     /// | law | graph |
     /// |---|---|
-    /// | `LuminanceClipIn` | mask -> LuminanceToAlpha, then body SOURCE_IN |
+    /// | `LuminanceClipIn` | mask -> ColorMatrix (BT.601 on the premultiplied colour, into alpha), then body SOURCE_IN |
     /// | `AlphaClipOut` | body, then mask DESTINATION_OUT |
-    /// | `AlphaRevealOutsideBbox` | body, then mask DESTINATION_OUT **clipped to the bbox** |
+    /// | `AlphaRevealOutsideBbox` | mask, then all OUTSIDE the bbox filled opaque **under `frame`**, then body SOURCE_IN |
     ///
-    /// ⭐ The third is the second with a clip, and that is the enum's own
-    /// collapse showing through: outside the bbox nothing is cut, so the body is
-    /// revealed there. Writing it as a third graph would have hidden that they
-    /// share a law.
+    /// ⛔ THE THIRD IS THE FIRST WITH RAW ALPHA, NOT THE SECOND WITH A CLIP:
+    /// `alpha * M` inside the box, so the body stays where the mask covers it.
+    /// This table called it "the second with a clip" until row 620, and the
+    /// backend drew exactly that: DESTINATION_OUT, the mask inverted inside
+    /// its box. Outside the box the filled complement makes `M` one, so
+    /// nothing changes there, whatever the mask artwork holds.
     ///
-    /// ⚠️ LUMINANCE IS THE EFFECT'S, NOT MINE. `CLSID_D2D1LuminanceToAlpha` uses
-    /// its own coefficients; the seam doc names BT.601 (browser) against BT.709
-    /// (vello) as the R8 ratification point. This backend therefore agrees with
-    /// whichever D2D uses, and that choice is RECORDED rather than reconciled:
-    /// if R8 later rules a coefficient set, this is the site that changes.
+    /// ⛔ `frame` IS THE MASKED ELEMENT'S FRAME, the parent's transform at the
+    /// layer's pop: `bbox` arrives in it (`emit_masked_element`), and the
+    /// composite runs at the identity. The complement is a GEOMETRY under that
+    /// frame, not a `PushAxisAlignedClip`, because a turned frame makes the
+    /// box a turned rectangle on the surface and an axis-aligned clip takes
+    /// its bounds (`a_reveal_mask_box_turns_with_the_element_exactly`).
+    ///
+    /// ⛔ LUMINANCE IS THE LAW'S, NOT THE EFFECT'S: `M = A * (0.299 R + 0.587 G
+    /// + 0.114 B)`, BT.601 (`painter/mod.rs`), as the web and the Mac weigh it.
+    /// `CLSID_D2D1LuminanceToAlpha`, which stood here until row 620, has
+    /// weights of its own (BT.709), so a red mask kept 54 of 255 on Windows
+    /// and 76 everywhere else. The colour matrix carries the law's weights
+    /// into alpha in STRAIGHT mode, which applies them to the premultiplied
+    /// pixel as it is: that product IS `A * lum`, so a faded mask weighs
+    /// less (`a_mask_weighs_its_light_as_the_law_does`).
     ///
     /// ⚠️ No cross-backend comparison is claimed or implied. Establishing one
     /// would be its own row with its own harness, priced first (helm, 08/29).
-    fn apply_mask(&self, body: &ID2D1Bitmap, mask: &ID2D1Bitmap, law: Mask) -> Option<ID2D1Bitmap> {
+    fn apply_mask(&self, body: &ID2D1Bitmap, mask: &ID2D1Bitmap, law: Mask, frame: &Matrix3x2) -> Option<ID2D1Bitmap> {
         let (brt, rt) = self.open_surface()?;
         // The composite runs in DEVICE space: both bitmaps are already in the
         // parent's frame, so a transform here would apply it twice.
@@ -284,8 +298,19 @@ impl<'a> Direct2DPainter<'a> {
         let ok = (|| -> Option<()> {
             match law {
                 Mask::LuminanceClipIn => {
-                    let eff = unsafe { dc.CreateEffect(&CLSID_D2D1LuminanceToAlpha) }.ok()?;
-                    unsafe { eff.SetInput(0, mask, true) };
+                    let eff = unsafe { dc.CreateEffect(&CLSID_D2D1ColorMatrix) }.ok()?;
+                    // D2D_MATRIX_5X4_F, row-major: rows are the inputs R, G, B,
+                    // A and 1, columns the outputs R, G, B, A. Only alpha out.
+                    let mut m = [0f32; 20];
+                    (m[3], m[7], m[11]) = (0.299, 0.587, 0.114);
+                    let bytes: Vec<u8> = m.iter().flat_map(|v| v.to_le_bytes()).collect();
+                    unsafe {
+                        eff.SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32,
+                                     D2D1_PROPERTY_TYPE_MATRIX_5X4, &bytes).ok()?;
+                        eff.SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM,
+                                     &D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT.0.to_le_bytes()).ok()?;
+                        eff.SetInput(0, mask, true);
+                    }
                     let out = unsafe { eff.GetOutput() }.ok()?;
                     unsafe {
                         dc.DrawImage(&out, None, None,
@@ -304,21 +329,38 @@ impl<'a> Direct2DPainter<'a> {
                         D2D1_INTERPOLATION_MODE_LINEAR,
                         D2D1_COMPOSITE_MODE_DESTINATION_OUT);
                 },
-                Mask::AlphaRevealOutsideBbox { bbox } => unsafe {
-                    dc.DrawImage(body, None, None,
-                        D2D1_INTERPOLATION_MODE_LINEAR,
-                        D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                Mask::AlphaRevealOutsideBbox { bbox } => {
+                    // Everything but the box: a huge rect grouped with the box
+                    // under ALTERNATE fill, as the outside stroke's region is.
+                    let f = unsafe { rt.GetFactory() }.ok()?;
+                    let big = D2D_RECT_F { left: -1.0e7, top: -1.0e7, right: 1.0e7, bottom: 1.0e7 };
                     let r = D2D_RECT_F {
                         left: bbox.x as f32,
                         top: bbox.y as f32,
                         right: (bbox.x + bbox.w) as f32,
                         bottom: (bbox.y + bbox.h) as f32,
                     };
-                    dc.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                    dc.DrawImage(mask, None, None,
-                        D2D1_INTERPOLATION_MODE_LINEAR,
-                        D2D1_COMPOSITE_MODE_DESTINATION_OUT);
-                    dc.PopAxisAlignedClip();
+                    let parts: [Option<ID2D1Geometry>; 2] = [
+                        Some(unsafe { f.CreateRectangleGeometry(&big) }.ok()?.into()),
+                        Some(unsafe { f.CreateRectangleGeometry(&r) }.ok()?.into()),
+                    ];
+                    let outside = unsafe {
+                        f.CreateGeometryGroup(convert::fill_mode(FillRule::EvenOdd), &parts)
+                    }.ok()?;
+                    let opaque = unsafe {
+                        rt.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, None)
+                    }.ok()?;
+                    unsafe {
+                        dc.DrawImage(mask, None, None,
+                            D2D1_INTERPOLATION_MODE_LINEAR,
+                            D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                        rt.SetTransform(frame);
+                        rt.FillGeometry(&outside, &opaque, None);
+                        rt.SetTransform(&Matrix3x2::identity());
+                        dc.DrawImage(body, None, None,
+                            D2D1_INTERPOLATION_MODE_LINEAR,
+                            D2D1_COMPOSITE_MODE_SOURCE_IN);
+                    }
                 },
             }
             Some(())
@@ -1267,13 +1309,16 @@ impl<'a> Painter for Direct2DPainter<'a> {
         self.group_alphas = layer.saved_group_alphas;
         unsafe { let _ = layer.rt.EndDraw(None, None); }
         let Ok(body) = (unsafe { layer.brt.GetBitmap() }) else { return };
+        // The frame the layer was pushed in, which is where a mask's box is.
+        let mut frame = Matrix3x2::identity();
+        unsafe { self.rt().GetTransform(&mut frame) };
 
         // THE LAW EATS INTO THE FINISHED BODY HERE. If the layer carried a mask
         // bracket, the body is re-composited through it onto a scratch surface
         // first; the blit below then treats the result as any other layer.
         let bmp = match &layer.mask {
             None => body,
-            Some((mask, law)) => match self.apply_mask(&body, mask, *law) {
+            Some((mask, law)) => match self.apply_mask(&body, mask, *law, &frame) {
                 Some(masked) => masked,
                 // ⛔ A MASK THAT CANNOT BE APPLIED MUST NOT COMPOSITE THE
                 // UNMASKED BODY. That would draw the element at full extent --
@@ -1462,7 +1507,8 @@ mod tests {
     /// ⭐ THE SECOND PRECONDITION — CAN THIS TARGET RUN AN EFFECT GRAPH AT ALL?
     ///
     /// The three A6 mask laws lower onto effects: luminance_clip_in needs
-    /// `CLSID_D2D1LuminanceToAlpha` then a SOURCE_IN composite; alpha_clip_out
+    /// `CLSID_D2D1ColorMatrix` (`CLSID_D2D1LuminanceToAlpha` until row 620)
+    /// then a SOURCE_IN composite; alpha_clip_out
     /// needs DESTINATION_OUT; alpha_reveal_outside_bbox needs an invert or its
     /// equivalent. All three constants exist in windows-rs -- I checked -- and
     /// **that is not the same as them working HERE.**
@@ -1480,17 +1526,17 @@ mod tests {
     fn the_wic_device_context_can_build_the_mask_effect_graph() {
         use windows::core::Interface;
         use windows::Win32::Graphics::Direct2D::{
-            ID2D1DeviceContext, CLSID_D2D1LuminanceToAlpha,
+            ID2D1DeviceContext, CLSID_D2D1ColorMatrix,
         };
 
         let t = HeadlessTarget::new(32, 32).expect("target");
         let dc: ID2D1DeviceContext = t.target().cast().expect("device context");
 
-        let effect = unsafe { dc.CreateEffect(&CLSID_D2D1LuminanceToAlpha) };
+        let effect = unsafe { dc.CreateEffect(&CLSID_D2D1ColorMatrix) };
         match effect {
             Ok(_) => { /* the luminance law has its route */ }
             Err(e) => panic!(
-                "CreateEffect(LuminanceToAlpha) refused on the WIC-backed device                  context: {e:?}. The luminance mask law has no effect route on                  this target -- report it, do not work around it silently."
+                "CreateEffect(ColorMatrix) refused on the WIC-backed device                  context: {e:?}. The luminance mask law has no effect route on                  this target -- report it, do not work around it silently."
             ),
         }
     }
@@ -2626,6 +2672,112 @@ mod tests {
         let right = px(&buf, 16, 12, 8);
         assert_eq!(left[3], 0, "clip_out must REMOVE the masked half, got alpha {}", left[3]);
         assert!(right[3] > 200, "and must KEEP the unmasked half, got alpha {}", right[3]);
+    }
+
+    /// Row 620: THE REVEAL LAW, `AlphaRevealOutsideBbox` -- `alpha * M` INSIDE
+    /// the box and nothing changed outside it (`painter/mod.rs`, A6; the web
+    /// composites `DestinationIn` clipped to the box, `canvas2d.rs`).
+    ///
+    /// `fill`: the body; `bbox`: the reveal box; `mask`: what the mask artwork
+    /// covers; `frame`: the transform the masked element sits under (the box
+    /// and the mask are in THAT frame, as `emit_masked_element` sends them).
+    fn revealed(w: u32, h: u32, frame: Option<Transform>, fill: Rect, bbox: Rect, mask: Rect) -> Vec<u8> {
+        draw(w, h, |p| {
+            if let Some(t) = frame { p.push_state(t); }
+            p.push_isolated_layer(1.0, BlendMode::Normal);
+            p.fill_rect(fill, &red(), 1.0);
+            p.push_mask_layer(Mask::AlphaRevealOutsideBbox { bbox });
+            p.fill_rect(mask, &red(), 1.0);
+            p.pop_mask_layer();
+            p.pop_isolated_layer();
+            if frame.is_some() { p.pop_state(); }
+        })
+    }
+
+    /// The alpha at each `(x, y, kept)`, as a list of the points that are wrong.
+    fn wrong_points(buf: &[u8], w: u32, points: &[(u32, u32, bool)]) -> Vec<String> {
+        points.iter().filter_map(|&(x, y, kept)| {
+            let a = px(buf, w, x, y)[3];
+            let right = if kept { a > 200 } else { a < 20 };
+            (!right).then(|| format!("({x},{y}) alpha {a}, want {}", if kept { "the body" } else { "nothing" }))
+        }).collect()
+    }
+
+    /// THREE POINTS, because each wrong law gets two of them right: inside
+    /// the mask the body stays; in the box and outside the mask it goes;
+    /// outside the box it stays. The law INVERTED inside its box (what this
+    /// backend did until row 620: `DESTINATION_OUT`) is wrong at the first
+    /// two, a mask that did nothing at the second, and a mask that ignored its
+    /// box at the third.
+    #[test]
+    fn a_reveal_mask_keeps_what_it_covers_in_its_box_and_all_outside_it() {
+        let buf = revealed(24, 16, None, Rect { x: 0.0, y: 0.0, w: 24.0, h: 16.0 },
+                           Rect { x: 0.0, y: 0.0, w: 16.0, h: 16.0 }, Rect { x: 0.0, y: 0.0, w: 8.0, h: 16.0 });
+        let wrong = wrong_points(&buf, 24, &[(4, 8, true), (12, 8, false), (20, 8, true)]);
+        assert!(wrong.is_empty(), "the reveal law, at the identity: {wrong:?}");
+    }
+
+    /// THE BOX IS IN THE MASKED ELEMENT'S FRAME, not the device's: a group's
+    /// move carries it. The frame moves everything 16 to the right, so the box
+    /// is 16..24 and the mask 16..20 on the surface. A box read in device space
+    /// sits at 0..8, where the mask covers nothing: there it cuts what it must
+    /// keep (8) and keeps what it must cut (22).
+    #[test]
+    fn a_reveal_mask_box_moves_with_the_element() {
+        let frame = Transform { e: 16.0, ..Transform::IDENTITY };
+        let buf = revealed(32, 16, Some(frame), Rect { x: -16.0, y: 0.0, w: 32.0, h: 16.0 },
+                           Rect { x: 0.0, y: 0.0, w: 8.0, h: 16.0 }, Rect { x: 0.0, y: 0.0, w: 4.0, h: 16.0 });
+        let wrong = wrong_points(&buf, 32, &[(18, 8, true), (22, 8, false), (8, 8, true), (28, 8, true)]);
+        assert!(wrong.is_empty(), "the reveal law, in a moved frame: {wrong:?}");
+    }
+
+    /// AND IT TURNS WITH IT, EXACTLY: under a 45-degree frame the box is a
+    /// diamond on the surface. Its mask covers the box's left half. A clip to
+    /// the diamond's AXIS-ALIGNED bounds (what `PushAxisAlignedClip` makes of
+    /// a turned rectangle) would cut the two corners of those bounds that lie
+    /// outside the diamond, (8,8) and (23,23), where the law keeps the body.
+    /// Pixel centres, carried back into the frame: (13,13) is (12.5,16) in the
+    /// mask; (18,18) is (19.5,16), in the box's right half; (8,8) is (5.4,16)
+    /// and (23,23) is (26.6,16), both outside the box (8..24).
+    #[test]
+    fn a_reveal_mask_box_turns_with_the_element_exactly() {
+        let (s, c) = (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
+        // A 45-degree turn about (16,16).
+        let frame = Transform { a: c, b: s, c: -s, d: c, e: 16.0 - 16.0 * (c - s), f: 16.0 - 16.0 * (s + c) };
+        let buf = revealed(32, 32, Some(frame), Rect { x: -10.0, y: -10.0, w: 52.0, h: 52.0 },
+                           Rect { x: 8.0, y: 8.0, w: 16.0, h: 16.0 }, Rect { x: 8.0, y: 8.0, w: 8.0, h: 16.0 });
+        let wrong = wrong_points(&buf, 32, &[(13, 13, true), (18, 18, false), (8, 8, true), (23, 23, true)]);
+        assert!(wrong.is_empty(), "the reveal law, in a turned frame: {wrong:?}");
+    }
+
+    /// Row 620: A MASK'S LIGHT IS WEIGHED AS THE LAW WEIGHS IT, BT.601:
+    /// `M = A * (0.299 R + 0.587 G + 0.114 B)` (`painter/mod.rs`), as the web
+    /// (`surface::promote_to_luminance`) and the Mac do. Grey cannot tell two
+    /// coefficient sets apart, because each sums to one; pure red, green and
+    /// blue can: BT.601 leaves 76, 150 and 29 of 255 where BT.709 leaves 54,
+    /// 182 and 18. And `A` multiplies: a white mask faded to half leaves half,
+    /// where light weighed on the un-premultiplied colour would leave all.
+    #[test]
+    fn a_mask_weighs_its_light_as_the_law_does() {
+        let mut wrong = vec![];
+        for (name, light, want) in [
+            ("red", Color::new(1.0, 0.0, 0.0, 1.0), 76),
+            ("green", Color::new(0.0, 1.0, 0.0, 1.0), 150),
+            ("blue", Color::new(0.0, 0.0, 1.0, 1.0), 29),
+            ("white faded to half", Color::new(1.0, 1.0, 1.0, 0.5), 128),
+        ] {
+            let buf = draw(8, 8, |p| {
+                p.push_isolated_layer(1.0, BlendMode::Normal);
+                p.fill_rect(Rect { x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, &red(), 1.0);
+                p.push_mask_layer(Mask::LuminanceClipIn);
+                p.fill_rect(Rect { x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, &Brush::Solid(light), 1.0);
+                p.pop_mask_layer();
+                p.pop_isolated_layer();
+            });
+            let a = px(&buf, 8, 4, 4)[3] as i32;
+            if (a - want).abs() > 2 { wrong.push(format!("{name}: alpha {a}, want {want}")); }
+        }
+        assert!(wrong.is_empty(), "a mask's light: {wrong:?}");
     }
 
     // -----------------------------------------------------------------------

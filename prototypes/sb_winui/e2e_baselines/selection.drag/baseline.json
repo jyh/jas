@@ -1,7 +1,7 @@
 {
     "item":  "selection.drag",
     "surface":  "2379x1333",
-    "frame_hash":  "da6bec4e06888be2244b692687d29e570f5bca0fa9c07d66e193e4bc0798bc19",
+    "frame_hash":  "f30adf5dfac4dfe43e3305a3bd1af68f3fd72692bb8d004102f74b726bd382c8",
     "plan_panel":  "align_panel_content",
     "plan_sha":  "e2012567f7d70481",
     "tab":  "[0,0]=on:\"complex_document.svg *\"",

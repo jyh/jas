@@ -10,7 +10,7 @@
 //! backends only draw** — with **2b (full `PlacedGlyphs`) as the endgame**.
 //!
 //! Until 2a lands, ADVANCES COME FROM DIRECTWRITE, and that is a divergence, not
-//! a detail. It is confined to `advances_from_directwrite` below so 2a has one
+//! a detail. It is confined to `placed` below so 2a has one
 //! function to delete.
 //!
 //! # Why `DrawGlyphRun` and not `DrawText`
@@ -33,7 +33,7 @@
 //! default. Named loudly rather than buried: 2a's bundled font removes this
 //! whole function.
 
-use windows::core::{implement, Interface, OutRef, Result, PCWSTR};
+use windows::core::{implement, Interface, OutRef, Ref, Result, PCWSTR};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
@@ -42,8 +42,10 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFont, IDWriteFont3, IDWriteFontCollection,
-    IDWriteFontFace, IDWriteFontFallback, IDWriteNumberSubstitution, IDWriteTextAnalysisSource,
-    IDWriteTextAnalysisSource_Impl, DWRITE_FACTORY_TYPE_SHARED,
+    IDWriteFontFace, IDWriteFontFallback, IDWriteNumberSubstitution, IDWriteTextAnalysisSink,
+    IDWriteTextAnalysisSink_Impl, IDWriteTextAnalysisSource, IDWriteTextAnalysisSource_Impl,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_GLYPH_OFFSET, DWRITE_LINE_BREAKPOINT, DWRITE_SCRIPT_ANALYSIS,
+    DWRITE_SHAPING_GLYPH_PROPERTIES, DWRITE_SHAPING_TEXT_PROPERTIES,
     DWRITE_FONT_SIMULATIONS, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_OBLIQUE,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
@@ -227,6 +229,8 @@ struct Resolved {
     style: DWRITE_FONT_STYLE,
     /// Made when a letter first needs it, as most texts never do.
     fallback: OnceCell<Option<(IDWriteFontFallback, Vec<u16>)>>,
+    /// This machine's locale, NUL-terminated, for the shaper.
+    locale: Vec<u16>,
     /// The own font first, then each other font a letter took, once.
     fonts: RefCell<Vec<(IDWriteFont, IDWriteFontFace)>>,
     /// Each letter the own face has not: the font it is drawn in and its glyph.
@@ -240,6 +244,7 @@ impl Resolved {
         Ok(Resolved {
             coll, family, weight: spec.weight, style: spec.style,
             fallback: OnceCell::new(),
+            locale: user_locale(),
             fonts: RefCell::new(vec![(font, face)]),
             others: RefCell::new(HashMap::new()),
         })
@@ -275,7 +280,7 @@ impl Resolved {
         }).as_ref()?;
         let text: Vec<u16> = c.encode_utf16(&mut [0; 2]).to_vec();
         let n = text.len() as u32;
-        let source: IDWriteTextAnalysisSource = OneLetter { text, locale: locale.clone() }.into();
+        let source: IDWriteTextAnalysisSource = Source { text, locale: locale.clone() }.into();
         let (mut length, mut font, mut scale): (u32, Option<IDWriteFont>, f32) = (0, None, 1.0);
         unsafe {
             fallback.MapCharacters(&source, 0, n, &self.coll, PCWSTR(self.family.as_ptr()),
@@ -302,8 +307,9 @@ impl Resolved {
         Some((i, g))
     }
 
-    /// A text as the runs of one face each, in order: the own face's glyphs asked for
-    /// the whole text at once, as before, and only a letter it has not one by one.
+    /// A text as the runs of one face each, in order, each with its text (UTF-16): the
+    /// own face's glyphs asked for the whole text at once, and only a letter it has not
+    /// one by one. The runs are shaped by [`placed`].
     fn runs(&self, text: &str) -> Result<Vec<(IDWriteFontFace, Vec<u16>)>> {
         let mut codepoints: Vec<u32> = text.chars().map(|c| c as u32).collect();
         let mut own = vec![0u16; codepoints.len()];
@@ -313,13 +319,15 @@ impl Resolved {
         unsafe { self.face(0).GetGlyphIndices(codepoints.as_mut_ptr(), codepoints.len() as u32, own.as_mut_ptr())? };
         let mut runs: Vec<(usize, Vec<u16>)> = vec![];
         for (c, g) in text.chars().zip(own) {
-            let (i, g) = if g == 0 { self.other(c) } else { (0, g) };
-            match runs.last_mut() {
-                Some((j, glyphs)) if *j == i => glyphs.push(g),
-                _ => runs.push((i, vec![g])),
+            let i = if g == 0 { self.other(c).0 } else { 0 };
+            if !matches!(runs.last(), Some((j, _)) if *j == i) {
+                runs.push((i, vec![]));
+            }
+            if let Some((_, units)) = runs.last_mut() {
+                units.extend(c.encode_utf16(&mut [0; 2]).iter());
             }
         }
-        Ok(runs.into_iter().map(|(i, glyphs)| (self.face(i), glyphs)).collect())
+        Ok(runs.into_iter().map(|(i, units)| (self.face(i), units)).collect())
     }
 
     #[cfg(test)]
@@ -364,15 +372,15 @@ fn user_locale() -> Vec<u16> {
     }
 }
 
-/// One letter, as the fallback asks for text: from left to right, in one locale, with
-/// no number substitution.
+/// A text as DirectWrite's analysis reads it (one letter for the fallback, a run for the
+/// shaper): from left to right, in one locale, with no number substitution.
 #[implement(IDWriteTextAnalysisSource)]
-struct OneLetter {
+struct Source {
     text: Vec<u16>,
     locale: Vec<u16>,
 }
 
-impl IDWriteTextAnalysisSource_Impl for OneLetter_Impl {
+impl IDWriteTextAnalysisSource_Impl for Source_Impl {
     fn GetTextAtPosition(&self, at: u32, text: *mut *mut u16, length: *mut u32) -> Result<()> {
         let rest = self.text.get(at as usize..).filter(|r| !r.is_empty());
         unsafe {
@@ -461,27 +469,98 @@ fn table_of(face: &IDWriteFontFace, tag: &[u8; 4]) -> Option<Vec<u8>> {
     }
 }
 
-/// **THE DIVERGENCE, in one function.** Advances come from DirectWrite's design
-/// metrics, scaled by `size / unitsPerEm`, plus the contract's letter spacing.
+/// A run's glyphs as a line sets them: which glyphs, how far each moves the pen, and
+/// where each stands off it.
+struct Placed {
+    glyphs: Vec<u16>,
+    advances: Vec<f32>,
+    offsets: Vec<DWRITE_GLYPH_OFFSET>,
+}
+
+/// **THE DIVERGENCE, in one function.** A run in one face, shaped as DirectWrite
+/// shapes a line (`IDWriteTextAnalyzer`: its scripts, then `GetGlyphs` and
+/// `GetGlyphPlacements` for each), with the contract's letter spacing after each glyph.
+/// Row 609: the face's own tables now set its pairs (a `kern` feature in `GPOS`, which
+/// Segoe UI has and `GetKerningPairAdjustments` cannot read) and its default
+/// features, as a browser's shaper and Core Text do; before, each glyph took its own
+/// advance alone, so *AVATAR* was looser here than in every other program.
+///
+/// ⚠️ FROM LEFT TO RIGHT ONLY: a script written from the right is shaped, joined, and
+/// still laid out from the left, as before it was laid out unjoined (row 612).
 ///
 /// Chrome shapes with HarfBuzz against a font it resolved; these numbers will
-/// not match it, and no gate in this project can see the difference — the
-/// conformance corpus injects a synthetic `char_width` measurer and pins the
-/// layout algorithm GIVEN a measurer, never the measurer.
+/// not match it to the last digit, and no gate in this project can see the
+/// difference — the conformance corpus injects a synthetic `char_width` measurer
+/// and pins the layout algorithm GIVEN a measurer, never the measurer.
 ///
 /// 2a replaces this whole function with the core's shared measurer.
-fn advances_from_directwrite(
-    face: &IDWriteFontFace, glyphs: &[u16], size: f64, letter_spacing: f64,
-) -> Result<Vec<f32>> {
-    unsafe {
-        let mut metrics = vec![Default::default(); glyphs.len()];
-        face.GetDesignGlyphMetrics(glyphs.as_ptr(), glyphs.len() as u32, metrics.as_mut_ptr(), false)?;
-        let mut m = Default::default();
-        face.GetMetrics(&mut m);
-        let upem = m.designUnitsPerEm as f64;
-        Ok(metrics.iter()
-            .map(|g| ((g.advanceWidth as f64) * size / upem + letter_spacing) as f32)
-            .collect())
+fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, letter_spacing: f64, locale: &[u16]) -> Result<Placed> {
+    let mut out = Placed { glyphs: vec![], advances: vec![], offsets: vec![] };
+    if text.is_empty() {
+        return Ok(out);
+    }
+    let analyzer = unsafe { factory()?.CreateTextAnalyzer()? };
+    let found = Rc::new(RefCell::new(vec![]));
+    let source: IDWriteTextAnalysisSource = Source { text: text.to_vec(), locale: locale.to_vec() }.into();
+    let sink: IDWriteTextAnalysisSink = Scripts { found: found.clone() }.into();
+    unsafe { analyzer.AnalyzeScript(&source, 0, text.len() as u32, &sink)? };
+    let mut scripts = found.take();
+    scripts.sort_by_key(|(at, _, _)| *at);
+    for (at, length, script) in scripts {
+        let part = &text[at as usize..(at + length) as usize];
+        let n = part.len();
+        // DirectWrite's own advice for the first guess; a face that makes more glyphs
+        // than that says so, and is asked again with room for four to a letter.
+        let mut room = n * 3 / 2 + 16;
+        let (mut cluster, mut props) = (vec![0u16; n], vec![DWRITE_SHAPING_TEXT_PROPERTIES::default(); n]);
+        let (glyphs, glyph_props, count) = loop {
+            let (mut glyphs, mut glyph_props, mut count) = (vec![0u16; room], vec![DWRITE_SHAPING_GLYPH_PROPERTIES::default(); room], 0u32);
+            let got = unsafe {
+                analyzer.GetGlyphs(PCWSTR(part.as_ptr()), n as u32, face, false, false, &script, PCWSTR(locale.as_ptr()),
+                    None::<&IDWriteNumberSubstitution>, None, None, 0, room as u32,
+                    cluster.as_mut_ptr(), props.as_mut_ptr(), glyphs.as_mut_ptr(), glyph_props.as_mut_ptr(), &mut count)
+            };
+            match got {
+                Err(_) if room < n * 4 + 16 => room = n * 4 + 16,
+                Err(e) => return Err(e),
+                Ok(()) => break (glyphs, glyph_props, count as usize),
+            }
+        };
+        let (mut advances, mut offsets) = (vec![0f32; count], vec![DWRITE_GLYPH_OFFSET::default(); count]);
+        unsafe {
+            analyzer.GetGlyphPlacements(PCWSTR(part.as_ptr()), cluster.as_ptr(), props.as_mut_ptr(), n as u32,
+                glyphs.as_ptr(), glyph_props.as_ptr(), count as u32, face, size as f32, false, false, &script,
+                PCWSTR(locale.as_ptr()), None, None, 0, advances.as_mut_ptr(), offsets.as_mut_ptr())?;
+        }
+        out.glyphs.extend(&glyphs[..count]);
+        out.advances.extend(advances.iter().map(|a| (*a as f64 + letter_spacing) as f32));
+        out.offsets.extend(offsets);
+    }
+    Ok(out)
+}
+
+/// What DirectWrite's script analysis says of a text: each stretch of one script.
+#[implement(IDWriteTextAnalysisSink)]
+struct Scripts {
+    found: Rc<RefCell<Vec<(u32, u32, DWRITE_SCRIPT_ANALYSIS)>>>,
+}
+
+impl IDWriteTextAnalysisSink_Impl for Scripts_Impl {
+    fn SetScriptAnalysis(&self, at: u32, length: u32, script: *const DWRITE_SCRIPT_ANALYSIS) -> Result<()> {
+        self.found.borrow_mut().push((at, length, unsafe { *script }));
+        Ok(())
+    }
+
+    fn SetLineBreakpoints(&self, _at: u32, _length: u32, _breaks: *const DWRITE_LINE_BREAKPOINT) -> Result<()> {
+        Ok(())
+    }
+
+    fn SetBidiLevel(&self, _at: u32, _length: u32, _explicit: u8, _resolved: u8) -> Result<()> {
+        Ok(())
+    }
+
+    fn SetNumberSubstitution(&self, _at: u32, _length: u32, _substitution: Ref<IDWriteNumberSubstitution>) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -499,8 +578,8 @@ pub fn draw_fast_run(
     // One glyph run for each face, each where the one before it ends: the pen the
     // measurer ([`try_advance_of`]) gives the same text.
     let mut pen = x;
-    for (face, glyphs) in runs {
-        let Ok(adv) = advances_from_directwrite(&face, &glyphs, size, letter_spacing) else {
+    for (face, units) in runs {
+        let Ok(Placed { glyphs, advances: adv, offsets }) = placed(&face, &units, size, letter_spacing, &faces.locale) else {
             return false;
         };
         let mut run = DWRITE_GLYPH_RUN {
@@ -509,7 +588,7 @@ pub fn draw_fast_run(
             glyphCount: glyphs.len() as u32,
             glyphIndices: glyphs.as_ptr(),
             glyphAdvances: adv.as_ptr(),
-            glyphOffsets: std::ptr::null(),
+            glyphOffsets: offsets.as_ptr(),
             isSideways: false.into(),
             bidiLevel: 0,
         };
@@ -615,17 +694,42 @@ mod tests {
     #[test]
     fn advances_scale_with_size_and_letter_spacing() {
         let face = font_face(&parse_font_spec("Segoe UI")).expect("face");
-        let mut cps: Vec<u32> = "AV".chars().map(|c| c as u32).collect();
-        let mut g = vec![0u16; cps.len()];
-        unsafe { face.GetGlyphIndices(cps.as_mut_ptr(), cps.len() as u32, g.as_mut_ptr()).unwrap() };
-
-        let a16 = advances_from_directwrite(&face, &g, 16.0, 0.0).unwrap();
-        let a32 = advances_from_directwrite(&face, &g, 32.0, 0.0).unwrap();
-        assert!(a16[0] > 0.0, "a glyph has a positive advance");
+        let (text, locale): (Vec<u16>, _) = ("AV".encode_utf16().collect(), user_locale());
+        let a16 = placed(&face, &text, 16.0, 0.0, &locale).unwrap().advances;
+        let a32 = placed(&face, &text, 32.0, 0.0, &locale).unwrap().advances;
+        assert!(a16.len() == 2 && a16[0] > 0.0, "a glyph has a positive advance: {a16:?}");
         assert!((a32[0] / a16[0] - 2.0).abs() < 1e-3, "advance scales linearly with em size");
 
-        let spaced = advances_from_directwrite(&face, &g, 16.0, 3.0).unwrap();
+        let spaced = placed(&face, &text, 16.0, 3.0, &locale).unwrap().advances;
         assert!((spaced[0] - a16[0] - 3.0).abs() < 1e-3, "letter spacing adds per glyph");
+    }
+
+    /// ⭐ ROW 609, THE TWIN OF THE WEB'S `a_kerned_line_is_laid_out_as_it_is_drawn`. A
+    /// line is measured whole, its pairs as close as the face sets them, as wide as
+    /// DirectWrite's own layout of it (an oracle that is not this file's code); and each
+    /// letter of it is laid out where it is drawn: the line up to it, less the letter
+    /// alone. Before, every letter took its own advance, and the line was the sum.
+    #[test]
+    fn a_kerned_line_is_laid_out_as_it_is_drawn() {
+        let words = "AVATAR Type To We";
+        for family in ["Arial", "Segoe UI"] {
+            let measure = try_advance_of(family, 24.0).expect(family);
+            let alone: f64 = words.chars().map(|c| measure(&c.to_string())).sum();
+            let (whole, theirs) = (measure(words), fallback_tests::laid_out(family, 24.0, words));
+            assert!(alone > whole + 3.0, "{family} sets its pairs closer: {alone:.3} alone, {whole:.3} whole");
+            assert!((whole - theirs).abs() < 0.01, "{family}: measured {whole:.3}, DirectWrite lays it out {theirs:.3}");
+        }
+        let mut e = crate::geometry::element::TextElem::from_string(
+            2.0, 2.0, words, "Arial", 24.0, "normal", "normal", "none", 0.0, 0.0, None, None, Default::default());
+        e.fill = Some(crate::geometry::element::Fill { color: crate::geometry::element::Color::BLACK, opacity: 1.0 });
+        let measure = try_advance_of("normal normal Arial", 24.0).expect("Arial");
+        let chars: Vec<char> = words.chars().collect();
+        let glyphs = crate::algorithms::text_runs::layout_as_drawn(&e, &crate::text_measure::face_measurer).glyphs;
+        let wrong: Vec<(char, f64)> = glyphs.iter().enumerate().filter(|(i, g)| {
+            let upto: String = chars[..=*i].iter().collect();
+            (g.x - (measure(&upto) - measure(&chars[*i].to_string()))).abs() > 0.01
+        }).map(|(i, g)| (chars[i], g.x)).collect();
+        assert!(glyphs.len() == chars.len() && wrong.is_empty(), "{} glyphs; wrong: {wrong:?}", glyphs.len());
     }
 }
 
@@ -799,7 +903,7 @@ mod pixel_tests {
 /// or `None` when the face cannot be resolved.
 ///
 /// ⭐ ROW DR: THE METRICS WERE ALWAYS HERE — this is the exposure, not new
-/// capability. `advances_from_directwrite` has computed exact per-glyph
+/// capability. `advances_from_directwrite` (now [`placed`]) has computed exact per-glyph
 /// advances from the font's design metrics since B1; nothing outside this
 /// module could reach them, so every painter-generic caller fell back to
 /// `text_measure`'s 0.55-per-character stub.
@@ -823,8 +927,8 @@ pub fn try_advance_of(font: &str, size: f64) -> Option<impl Fn(&str) -> f64 + 's
         // on legacy, so a measurer that added it would be answering about a
         // route nothing takes.
         runs.iter()
-            .map(|(face, glyphs)| advances_from_directwrite(face, glyphs, size, 0.0)
-                .map(|a| a.iter().map(|x| *x as f64).sum::<f64>())
+            .map(|(face, units)| placed(face, units, size, 0.0, &faces.locale)
+                .map(|p| p.advances.iter().map(|x| *x as f64).sum::<f64>())
                 .unwrap_or(0.0))
             .sum()
     })
@@ -878,7 +982,7 @@ mod fallback_tests {
 
     /// The width DirectWrite's own layout gives a line, its fallback and all, in this
     /// machine's locale.
-    fn laid_out(family: &str, size: f32, text: &str) -> f64 {
+    pub(super) fn laid_out(family: &str, size: f32, text: &str) -> f64 {
         let (f, name, locale) = (factory().unwrap(), utf16(family), user_locale());
         let units: Vec<u16> = text.encode_utf16().collect();
         unsafe {

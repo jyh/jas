@@ -1,7 +1,7 @@
 {
     "item":  "character.language",
     "surface":  "2379x1333",
-    "frame_hash":  "f99832beb6fc210f89b205e506cfc25e9e953902da7058c5ab5a8f2b91a7c67d",
+    "frame_hash":  "a5bc2c3f889154ba3d4908c45bc15a242b6f07cf72879fc5b5182569e8595f8f",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "af4627dec2ec6e5a",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",

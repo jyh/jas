@@ -36,9 +36,11 @@ import Testing
             buttonKeyPressHandle({ probe.record(Thread.isMainThread) })
             #expect(probe.runs == 0, "the default schedule ran the action synchronously")
         }
-        for _ in 0..<50 where probe.runs == 0 {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        // ⛔ NO TIMED POLL: one hop onto the main actor runs after the deferred
+        // action, because both wait on the main queue in order, however long
+        // something else holds it. A 1-second poll failed 41 s into the
+        // parallel suite, where other tests held the main queue (row 621).
+        await MainActor.run {}
         #expect(probe.runs == 1)
         #expect(probe.onMain == true)
     }
