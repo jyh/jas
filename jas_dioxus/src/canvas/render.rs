@@ -4930,4 +4930,96 @@ mod a7_knockout_pixel_tests {
         let (ko, ordinary) = (render_at(&doc, &xs), render_at(&plain, &xs));
         assert_eq!(ko, ordinary, "the unshapeable page must draw as the neither-flag page");
     }
+
+    /// Row 574: 10,000 nested `<g>`, 64 kept real `<g>` (transform, opacity/draw_apart,
+    /// clip-path), `<use>` expansion chains (both expanded and live), and 10,000 nested
+    /// non-container XML tags must all open, paint, click (`hit_test` + `hit_test_deep`),
+    /// and save cleanly on the real 1 MB WASM stack.
+    #[wasm_bindgen_test]
+    fn row574_deep_groups_open_paint_click_save_on_wasm_stack() {
+        use crate::document::id_index::rebuild_id_index;
+        use crate::geometry::svg::{document_to_svg, try_svg_to_document};
+        use crate::interpreter::doc_primitives::{hit_test, hit_test_deep, register_document};
+        use crate::interpreter::expr_types::Value;
+
+        let check = |label: &str, svg: &str, expect_hit: bool| {
+            let doc = try_svg_to_document(svg).unwrap_or_else(|| panic!("{label}: open returned None"));
+            let s = WebSurface::offscreen(64, 64).expect("offscreen");
+            let ctx = s.ctx().clone();
+            let idx = rebuild_id_index(&doc);
+            render(
+                &ctx, 64.0, 64.0, &doc, 1.0, &[], None, None,
+                &serde_json::json!({}), &idx, 1, 1.0,
+            );
+            if expect_hit {
+                let px = s.read_rgba(15, 15, 1, 1).expect("read_rgba");
+                assert!(px[3] > 0, "{label}: painted rect at (15,15) had alpha 0: {px:?}");
+                let (h_top, h_deep) = {
+                    let _g = register_document(doc.clone());
+                    (hit_test(15.0, 15.0), hit_test_deep(15.0, 15.0))
+                };
+                assert!(matches!(h_top, Value::Path(_)), "{label}: hit_test missed: {h_top:?}");
+                assert!(matches!(h_deep, Value::Path(_)), "{label}: hit_test_deep missed: {h_deep:?}");
+            }
+            let saved = document_to_svg(&doc);
+            assert!(!saved.is_empty(), "{label}: save empty");
+        };
+
+        let h = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64pt" height="64pt" viewBox="0 0 64 64">"#;
+        let leaf = r#"<rect x="10" y="10" width="20" height="20" fill="rgb(255,0,0)" stroke="none"/>"#;
+        let sib = r#"<rect x="50" y="50" width="1" height="1" fill="rgb(0,0,255)" stroke="none"/>"#;
+
+        // 1. 10,000 nested plain <g>
+        let svg_10k = format!("{h}{}{leaf}{}</svg>", "<g>".repeat(10_000), "</g>".repeat(10_000));
+        check("10k_plain_g", &svg_10k, true);
+
+        // 2. 64 nested real <g transform="translate(0,0)"> with 2 children each (all 64 kept)
+        let mut svg_64_tf = String::from(h);
+        for _ in 0..64 { svg_64_tf.push_str(r#"<g transform="translate(0,0)">"#); }
+        svg_64_tf.push_str(leaf);
+        for _ in 0..64 { svg_64_tf.push_str(sib); svg_64_tf.push_str("</g>"); }
+        svg_64_tf.push_str("</svg>");
+        check("64_real_tf_g", &svg_64_tf, true);
+
+        // 3. 64 nested <g opacity="0.995"> with 2 children each (64 nested draw_apart layers)
+        let mut svg_64_op = String::from(h);
+        for _ in 0..64 { svg_64_op.push_str(r#"<g opacity="0.995">"#); }
+        svg_64_op.push_str(leaf);
+        for _ in 0..64 { svg_64_op.push_str(sib); svg_64_op.push_str("</g>"); }
+        svg_64_op.push_str("</svg>");
+        check("64_real_opacity_g", &svg_64_op, true);
+
+        // 4. 64 nested clipped <g>
+        let mut svg_64_clip = format!(r#"{h}<defs><clipPath id="c"><rect x="0" y="0" width="64" height="64"/></clipPath></defs>"#);
+        for _ in 0..64 { svg_64_clip.push_str(r#"<g clip-path="url(#c)">"#); }
+        svg_64_clip.push_str(leaf);
+        for _ in 0..64 { svg_64_clip.push_str(sib); svg_64_clip.push_str("</g>"); }
+        svg_64_clip.push_str("</svg>");
+        check("64_real_clip_g", &svg_64_clip, true);
+
+        // 5. Expanded <use> chain exceeding 64 after settle (10 links x 45 groups = 450)
+        let mut defs_exp = format!(
+            r#"<g id="u0" opacity="0.999">{}{leaf}{sib}{}</g>"#,
+            r#"<g opacity="0.999">"#.repeat(45),
+            "</g>".repeat(45),
+        );
+        for i in 1..10 {
+            defs_exp.push_str(&format!(
+                r##"<g id="u{i}" opacity="0.999">{}<use href="#u{prev}"/>{sib}{}</g>"##,
+                r#"<g opacity="0.999">"#.repeat(45),
+                "</g>".repeat(45),
+                prev = i - 1,
+            ));
+        }
+        let svg_use_exp = format!(r##"{h}<defs>{defs_exp}</defs><use href="#u9"/></svg>"##);
+        check("use_chain_450_g", &svg_use_exp, true);
+
+        // 6. 10,000 nested non-container tags (<defs>, <foo>, <tspan>, <symbol>)
+        for tag in ["defs", "foo", "symbol"] {
+            let s = format!("{h}{}{leaf}{}</svg>", format!("<{tag}>").repeat(10_000), format!("</{tag}>").repeat(10_000));
+            check(&format!("10k_{tag}"), &s, false);
+        }
+        let svg_tspan = format!("{h}<text>{}hi{}</text></svg>", "<tspan>".repeat(10_000), "</tspan>".repeat(10_000));
+        check("10k_tspan", &svg_tspan, false);
+    }
 }

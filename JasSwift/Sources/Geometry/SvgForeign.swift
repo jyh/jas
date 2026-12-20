@@ -22,9 +22,17 @@ private let fontNames = ["font-family", "font-size", "font-weight", "font-style"
 private let shapeTags: Set<String> = ["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"]
 
 extension XMLElement {
-    func said(_ p: String) -> String? { attribute(forName: p)?.stringValue }
+    func said(_ p: String) -> String? {
+        guard let attrs = attributes, !attrs.isEmpty else { return nil }
+        for a in attrs where a.name == p {
+            return a.stringValue
+        }
+        return p.contains(":") ? attribute(forName: p)?.stringValue : nil
+    }
     func say(_ p: String, _ v: String?) {
-        removeAttribute(forName: p)
+        if let attrs = attributes, !attrs.isEmpty {
+            removeAttribute(forName: p)
+        }
         if let v { addAttribute(XMLNode.attribute(withName: p, stringValue: v) as! XMLNode) }
     }
     var tag: String { localName ?? name ?? "" }
@@ -321,15 +329,68 @@ private func isRead(_ n: XMLElement) -> Bool {
     shapeTags.contains(n.tag) || ["g", "a", "switch", "svg", "use", "text"].contains(n.tag)
 }
 
+/// Iteratively deep-copy an `XMLElement` tree without recursing on the call
+/// stack (Foundation's `XMLNode.copy()` can recurse on deep trees). When
+/// `stripIds` is true, drops `id` attributes from every copied element.
+private func cloneXmlElement(_ root: XMLElement, stripIds: Bool = false) -> XMLElement {
+    func copyShell(_ src: XMLElement) -> XMLElement {
+        let dst = XMLElement(name: src.name ?? src.tag)
+        if let nss = src.namespaces {
+            for ns in nss {
+                if let copyNs = ns.copy() as? XMLNode {
+                    dst.addNamespace(copyNs)
+                }
+            }
+        }
+        if let attrs = src.attributes {
+            for a in attrs {
+                let n = a.name ?? ""
+                if stripIds && n == "id" { continue }
+                if let attrNode = XMLNode.attribute(withName: n, stringValue: a.stringValue ?? "") as? XMLNode {
+                    dst.addAttribute(attrNode)
+                }
+            }
+        }
+        return dst
+    }
+    let rootCopy = copyShell(root)
+    var stack: [(XMLElement, XMLElement)] = [(root, rootCopy)]
+    while let (src, dst) = stack.popLast() {
+        guard let kids = src.children else { continue }
+        for child in kids {
+            if let el = child as? XMLElement {
+                let elCopy = copyShell(el)
+                dst.addChild(elCopy)
+                stack.append((el, elCopy))
+            } else if child.kind == .text {
+                if let t = XMLNode.text(withStringValue: child.stringValue ?? "") as? XMLNode {
+                    dst.addChild(t)
+                }
+            } else if let other = child.copy() as? XMLNode {
+                dst.addChild(other)
+            }
+        }
+    }
+    return rootCopy
+}
+
 /// A `<use>` is this app's live reference when its target will look the same
 /// there (SYMBOLS.md, F-svg-use): the document holds the target, and the target
 /// says all its own paint. Any other one is opened here, before any paint is
 /// handed down, as the shapes it draws. Mirrors Rust `open_uses`, which says
 /// why.
 private func openUses(_ root: XMLElement) {
-    func any(_ n: XMLElement) -> Bool { elements(n).contains { $0.tag == "use" || $0.tag == "textPath" || any($0) } }
-    guard any(root) else { return }
-    let source = root.copy() as! XMLElement
+    var hasUseOrTp = false
+    var scanStack = elements(root)
+    while let n = scanStack.popLast() {
+        if n.tag == "use" || n.tag == "textPath" {
+            hasUseOrTp = true
+            break
+        }
+        scanStack.append(contentsOf: elements(n))
+    }
+    guard hasUseOrTp else { return }
+    let source = cloneXmlElement(root)
     let opening = Opening()
     var masters: [XMLElement] = []
     for child in elements(source) {
@@ -372,27 +433,34 @@ private final class Opening {
     /// under this id: it is drawn, or it is in a master (a child of the root's
     /// `<defs>`, SYMBOLS.md §5).
     var named: [String: (node: XMLElement, held: Bool)] = [:]
-    /// Of a target that says all its paint, how many live copies deep it goes;
-    /// -1 for one that does not. Asked once, as uses of uses ask it again and
-    /// again.
-    var painted: [ObjectIdentifier: Int] = [:]
+    /// Of a target that says all its paint, `(liveUseHops, containerDepth)`,
+    /// or `nil` when it does not (cached as `Optional` inside dictionary).
+    var painted: [ObjectIdentifier: (Int, Int)?] = [:]
     /// The ids being opened, so one that draws itself stops.
     var inside: [String] = []
     var room = useRoom
 
-    func nameAll(_ node: XMLElement, _ above: Bool) {
-        let held = above && isRead(node)
-        if let id = node.said("id"), named[id] == nil { named[id] = (node, held) }
-        // Of a switch, one child is drawn.
-        let inside = elements(node)
-        let drawn = node.tag == "switch" ? firstDrawn(inside) : nil
-        for c in inside { nameAll(c, held && (node.tag != "switch" || c === drawn)) }
+    func nameAll(_ root: XMLElement, _ rootAbove: Bool) {
+        var stack: [(XMLElement, Bool)] = [(root, rootAbove)]
+        while let (node, above) = stack.popLast() {
+            let held = above && isRead(node)
+            if let id = node.said("id"), named[id] == nil { named[id] = (node, held) }
+            // Of a switch, one child is drawn.
+            let insideKids = elements(node)
+            let drawn = node.tag == "switch" ? firstDrawn(insideKids) : nil
+            for c in insideKids.reversed() {
+                stack.append((c, held && (node.tag != "switch" || c === drawn)))
+            }
+        }
     }
 
     /// The document will not hold `node`, nor what is in it.
-    func letGo(_ node: XMLElement) {
-        if let id = node.said("id"), named[id]?.node === node { named[id]?.held = false }
-        for c in elements(node) { letGo(c) }
+    func letGo(_ root: XMLElement) {
+        var stack: [XMLElement] = [root]
+        while let node = stack.popLast() {
+            if let id = node.said("id"), named[id]?.node === node { named[id]?.held = false }
+            stack.append(contentsOf: elements(node))
+        }
     }
 
     func target(_ node: XMLElement) -> (node: XMLElement, held: Bool)? {
@@ -400,15 +468,88 @@ private final class Opening {
         return named[String(href.dropFirst())]
     }
 
-    func walk(_ node: XMLElement) {
-        for child in elements(node) {
-            switch child.tag {
-            case "use": settleUse(child)
-            case "textPath": bringPath(child)
-            default: walk(child)
+    func walk(_ root: XMLElement) {
+        enum WFrame {
+            case children(parent: XMLElement, kids: [XMLElement], idx: Int, groups: Int)
+            case finalizeUse(useNode: XMLElement, copy: XMLElement)
+        }
+
+        func isContainerTag(_ t: String) -> Bool {
+            t == "g" || t == "a" || t == "switch" || t == "svg"
+        }
+
+        func finishUse(_ useNode: XMLElement, _ copy: XMLElement) {
+            // A copy that is still a use is a live one.
+            if elements(copy).isEmpty, !shapeTags.contains(copy.tag), copy.tag != "use",
+               copy.tag != "text" || svgOwnText(copy).isEmpty {
+                become(useNode, nil)
+                return
+            }
+            // A symbol with a box is a drawing in a drawing, as large as the use says.
+            let boxed = copy.tag == "svg" || (copy.tag == "symbol" && copy.said("viewBox") != nil)
+            if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
+            for p in ["href", "xlink:href"] { useNode.removeAttribute(forName: p) }
+            for p in ["width", "height"] {
+                if boxed, let v = useNode.said(p) { copy.say(p, v) }
+                useNode.removeAttribute(forName: p)
+            }
+            useNode.name = "g"
+            move([copy], to: useNode)
+            useNode.say(openedMark, "")
+        }
+
+        var stack: [WFrame] = [.children(parent: root, kids: elements(root), idx: 0, groups: 0)]
+        while !stack.isEmpty {
+            switch stack[stack.count - 1] {
+            case .finalizeUse(let useNode, let copy):
+                stack.removeLast()
+                inside.removeLast()
+                finishUse(useNode, copy)
+            case .children(let parent, let kids, let idx, let parentGroups):
+                if idx >= kids.count {
+                    stack.removeLast()
+                    for child in elements(parent) where child.tag == nothingTag { child.detach() }
+                    continue
+                }
+                stack[stack.count - 1] = .children(parent: parent, kids: kids, idx: idx + 1, groups: parentGroups)
+                var cur = kids[idx]
+                var curGroups = parentGroups
+                while true {
+                    switch cur.tag {
+                    case "use":
+                        guard let (target, held) = target(cur) else { break }
+                        // A use of a hidden element draws nothing; a live copy of one is drawn.
+                        if target.said("display").map(trimmed) == "none" { cur.say("display", "none") }
+                        // Its place waits for the walk, which knows what a percentage is of.
+                        if held, let (_, tg) = targetPainted(target, 0), curGroups + tg <= maxGroupDepth { break }
+                        let id = target.said("id") ?? ""
+                        guard inside.count < deepest, !inside.contains(id), takeRoom(target) else {
+                            become(cur, nil)
+                            break
+                        }
+                        let copy = cloneXmlElement(target, stripIds: true)
+                        inside.append(id)
+                        stack.append(.finalizeUse(useNode: cur, copy: copy))
+                        curGroups += 1
+                        if copy.tag == "use" {
+                            cur = copy
+                            continue
+                        }
+                        stack.append(.children(parent: copy, kids: elements(copy), idx: 0,
+                                               groups: curGroups + (isContainerTag(copy.tag) ? 1 : 0)))
+                    case "textPath":
+                        bringPath(cur)
+                    default:
+                        let sub = elements(cur)
+                        if !sub.isEmpty {
+                            stack.append(.children(parent: cur, kids: sub, idx: 0,
+                                                   groups: curGroups + (isContainerTag(cur.tag) ? 1 : 0)))
+                        }
+                    }
+                    break
+                }
             }
         }
-        for child in elements(node) where child.tag == nothingTag { child.detach() }
     }
 
     /// Text on a path may name the path instead of holding it.
@@ -418,89 +559,84 @@ private final class Opening {
     }
 
     /// Whether every shape under `node` says its own paint (and a text its
-    /// font), so that nothing it is drawn with comes from where it stands.
+    /// font), so that nothing it is drawn with comes from where it stands, AND
+    /// its effective container depth across live `<use>` hops stays within
+    /// `maxGroupDepth` (64).
     func paintsItself(_ node: XMLElement) -> Bool { targetPainted(node, 0) != nil }
 
-    private func targetPainted(_ node: XMLElement, _ depth: Int) -> Int? {
+    private func targetPainted(_ node: XMLElement, _ depth: Int) -> (Int, Int)? {
         let asked = ObjectIdentifier(node)
-        if let known = painted[asked] { return known < 0 ? nil : known }
+        if let cached = painted[asked] { return cached }
         // One that draws itself never gets to say.
-        painted[asked] = -1
+        painted[asked] = .some(nil)
         let all = allPainted(node, [], depth)
-        painted[asked] = all ?? -1
+        painted[asked] = .some(all)
         return all
     }
 
-    private func allPainted(_ node: XMLElement, _ above: Set<String>, _ depth: Int) -> Int? {
-        func says(_ p: String) -> Bool {
-            node.said(p).map {
-                !takes($0)
-                    && trimmed($0).lowercased() != "currentcolor"
-                    && (!(p == "fill" || p == "stroke") || isValidSvgPaintValue($0))
-            } ?? false
-        }
-        // One that says itself whether it is seen is opened: a live copy of a
-        // hidden thing is drawn.
-        if let v = node.said("visibility"), !takes(v) { return nil }
-        let said = above.union(paintAndFont.filter(says))
-        switch node.tag {
-        case "line": return said.contains("stroke") ? 0 : nil
-        case "text": return said.count == paintAndFont.count ? 0 : nil
-        case let t where shapeTags.contains(t): return said.isSuperset(of: ["fill", "stroke"]) ? 0 : nil
-        case "use":
-            // A live copy takes nothing from where it stands.
-            guard let t = target(node) else { return 0 }
-            guard t.held, depth < liveDepth, let deep = targetPainted(t.node, depth + 1), deep < liveDepth else { return nil }
-            return deep + 1
-        default:
-            var deep = 0
-            for c in elements(node) {
-                guard let one = allPainted(c, said, depth) else { return nil }
-                deep = max(deep, one)
+    private func allPainted(_ root: XMLElement, _ initAbove: Set<String>, _ depth: Int) -> (Int, Int)? {
+        var stack: [(XMLElement, Set<String>, Int)] = [(root, initAbove, 0)]
+        var maxHops = 0
+        var maxGroups = 0
+        while let (node, above, relGroups) = stack.popLast() {
+            func says(_ p: String) -> Bool {
+                node.said(p).map {
+                    !takes($0)
+                        && trimmed($0).lowercased() != "currentcolor"
+                        && (!(p == "fill" || p == "stroke") || isValidSvgPaintValue($0))
+                } ?? false
             }
-            return deep
+            // One that says itself whether it is seen is opened: a live copy of a
+            // hidden thing is drawn.
+            if let v = node.said("visibility"), !takes(v) { return nil }
+            let said = above.union(paintAndFont.filter(says))
+            let tag = node.tag
+            let isContainer = tag == "g" || tag == "a" || tag == "switch" || tag == "svg"
+            let g = relGroups + (isContainer ? 1 : 0)
+            if g > maxGroupDepth { return nil }
+            switch tag {
+            case "line":
+                guard said.contains("stroke") else { return nil }
+                if g > maxGroups { maxGroups = g }
+            case "text":
+                guard said.count == paintAndFont.count else { return nil }
+                if g > maxGroups { maxGroups = g }
+            case let t where shapeTags.contains(t):
+                guard said.isSuperset(of: ["fill", "stroke"]) else { return nil }
+                if g > maxGroups { maxGroups = g }
+            case "use":
+                // A live copy takes nothing from where it stands.
+                guard let t = target(node) else {
+                    if g > maxGroups { maxGroups = g }
+                    continue
+                }
+                guard t.held, depth < liveDepth, let (subHops, subG) = targetPainted(t.node, depth + 1) else {
+                    return nil
+                }
+                let totalHops = subHops + 1
+                let totalG = g + subG
+                guard totalHops <= liveDepth, totalG <= maxGroupDepth else { return nil }
+                if totalHops > maxHops { maxHops = totalHops }
+                if totalG > maxGroups { maxGroups = totalG }
+            default:
+                if g > maxGroups { maxGroups = g }
+                for c in elements(node).reversed() {
+                    stack.append((c, said, g))
+                }
+            }
         }
-    }
-
-    func settleUse(_ node: XMLElement) {
-        guard let (target, held) = target(node) else { return }
-        // A use of a hidden element draws nothing; a live copy of one is drawn.
-        if target.said("display").map(trimmed) == "none" { node.say("display", "none") }
-        // Its place waits for the walk, which knows what a percentage is of.
-        if held, paintsItself(target) { return }
-        let id = target.said("id") ?? ""
-        guard inside.count < deepest, !inside.contains(id), takeRoom(target) else { become(node, nil); return }
-        let copy = target.copy() as! XMLElement
-        dropIds(copy)
-        inside.append(id)
-        if copy.tag == "use" { settleUse(copy) } else { walk(copy) }
-        inside.removeLast()
-        // A copy that is still a use is a live one.
-        if elements(copy).isEmpty, !shapeTags.contains(copy.tag), copy.tag != "use", copy.tag != "text" || svgOwnText(copy).isEmpty { become(node, nil); return }
-        // A symbol with a box is a drawing in a drawing, as large as the use
-        // says.
-        let boxed = copy.tag == "svg" || (copy.tag == "symbol" && copy.said("viewBox") != nil)
-        if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
-        for p in ["href", "xlink:href"] { node.removeAttribute(forName: p) }
-        for p in ["width", "height"] {
-            if boxed, let v = node.said(p) { copy.say(p, v) }
-            node.removeAttribute(forName: p)
-        }
-        node.name = "g"
-        move([copy], to: node)
-        node.say(openedMark, "")
+        return (maxHops, maxGroups)
     }
 
     /// Count what a copy will hold against the room; `false` past it.
-    private func takeRoom(_ node: XMLElement) -> Bool {
-        room -= 1
-        return room >= 0 && elements(node).allSatisfy(takeRoom)
-    }
-
-    /// The target keeps its own ids.
-    private func dropIds(_ node: XMLElement) {
-        node.removeAttribute(forName: "id")
-        elements(node).forEach(dropIds)
+    private func takeRoom(_ root: XMLElement) -> Bool {
+        var stack: [XMLElement] = [root]
+        while let node = stack.popLast() {
+            room -= 1
+            if room < 0 { return false }
+            stack.append(contentsOf: elements(node))
+        }
+        return true
     }
 }
 
@@ -599,53 +735,69 @@ func viewBox(_ node: XMLElement) -> [Double]? {
     return v
 }
 
-private func settleNode(_ node: XMLElement, _ above: Above, root: Bool) {
-    var here = above
-    openFont(node)
-    takeNamed(node, &here)
-    let tag = node.tag
-    // Here it is known what a use's place is a part of, and what the shapes it
-    // opened into take.
-    let opened = node.said(openedMark)
-    if tag == "use" || opened == "" { moveToPlace(node, here) }
-    if opened != nil {
-        node.say(openedMark, "placed")
-        if foldIntoOnlyChild(node, here) { settleNode(node, above, root: root); return }
-        node.say(openedMark, nil)
+private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool) {
+    var stack: [(XMLElement, Above, Bool)] = [(root, rootAbove, isRoot)]
+    while let (node, above, nodeIsRoot) = stack.popLast() {
+        var here = above
+        var settledLeaf = false
+        while true {
+            here = above
+            openFont(node)
+            takeNamed(node, &here)
+            let tag = node.tag
+            // Here it is known what a use's place is a part of, and what the shapes it
+            // opened into take.
+            let opened = node.said(openedMark)
+            if tag == "use" || opened == "" { moveToPlace(node, here) }
+            if opened != nil {
+                node.say(openedMark, "placed")
+                if foldIntoOnlyChild(node, here) { continue }
+                node.say(openedMark, nil)
+            }
+            // A group's `visibility` is for what is in it: here, each shape is hidden
+            // or it is not.
+            if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
+            switch tag {
+            case "a": node.name = "g"
+            case "switch":
+                node.name = "g"
+                let chosen = firstDrawn((node.children ?? []).compactMap { $0 as? XMLElement })
+                for child in (node.children ?? []) where child !== chosen { child.detach() }
+            case "svg" where !nodeIsRoot: openInnerDrawing(node, &here)
+            case "text":
+                settleText(node, here)
+                settledLeaf = true
+            case _ where shapeTags.contains(tag):
+                plainLengths(node, here)
+                if tag == "rect" { bothCorners(node) }
+                if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
+                writeNamed(node, here.named, paintNames)
+                settledLeaf = true
+            default: break
+            }
+            if !settledLeaf {
+                // Inside an `objectBoundingBox` `<clipPath>` or `<mask>`, percentage
+                // lengths resolve against the [0, 1] unit square rather than the outer
+                // SVG viewport (SVG 1.1 §14.3.5 / §14.4). Mirrors Rust `foreign::settle_node`.
+                if (tag == "clipPath" && node.said("clipPathUnits") == "objectBoundingBox")
+                    || (tag == "mask" && node.said("maskContentUnits") == "objectBoundingBox")
+                {
+                    here.wide = 1.0
+                    here.tall = 1.0
+                }
+                // A live shape's paint is its wrapper's and goes no further.
+                if node.said("data-jas-live") != nil { here.named = [:] }
+            }
+            break
+        }
+        if !settledLeaf, let kids = node.children {
+            for child in kids.reversed() {
+                if let sub = child as? XMLElement {
+                    stack.append((sub, here, false))
+                }
+            }
+        }
     }
-    // A group's `visibility` is for what is in it: here, each shape is hidden
-    // or it is not.
-    if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
-    switch tag {
-    case "a": node.name = "g"
-    case "switch":
-        node.name = "g"
-        let chosen = firstDrawn((node.children ?? []).compactMap { $0 as? XMLElement })
-        for child in (node.children ?? []) where child !== chosen { child.detach() }
-    case "svg" where !root: openInnerDrawing(node, &here)
-    case "text":
-        settleText(node, here)
-        return
-    case _ where shapeTags.contains(tag):
-        plainLengths(node, here)
-        if tag == "rect" { bothCorners(node) }
-        if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
-        writeNamed(node, here.named, paintNames)
-        return
-    default: break
-    }
-    // Inside an `objectBoundingBox` `<clipPath>` or `<mask>`, percentage
-    // lengths resolve against the [0, 1] unit square rather than the outer
-    // SVG viewport (SVG 1.1 §14.3.5 / §14.4). Mirrors Rust `foreign::settle_node`.
-    if (tag == "clipPath" && node.said("clipPathUnits") == "objectBoundingBox")
-        || (tag == "mask" && node.said("maskContentUnits") == "objectBoundingBox")
-    {
-        here.wide = 1.0
-        here.tall = 1.0
-    }
-    // A live shape's paint is its wrapper's and goes no further.
-    if node.said("data-jas-live") != nil { here.named = [:] }
-    for case let child as XMLElement in node.children ?? [] { settleNode(child, here, root: false) }
 }
 
 private let black = "rgb(0,0,0)"
@@ -830,11 +982,17 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
 }
 
 /// Whether the tspans say their spacing as this app does (TSPAN.md).
-private func ourTspans(_ node: XMLElement) -> Bool {
-    elements(node).filter { $0.tag == "tspan" }.allSatisfy {
-        isNumber($0, "letter-spacing", "em") && isNumber($0, "line-height", "")
-            && (isNumber($0, "baseline-shift", "pt") || isNumber($0, "baseline-shift", "")) && ourTspans($0)
+private func ourTspans(_ root: XMLElement) -> Bool {
+    var stack = elements(root).filter { $0.tag == "tspan" }
+    while let c = stack.popLast() {
+        guard isNumber(c, "letter-spacing", "em"),
+              isNumber(c, "line-height", ""),
+              isNumber(c, "baseline-shift", "pt") || isNumber(c, "baseline-shift", "") else {
+            return false
+        }
+        stack.append(contentsOf: elements(c).filter { $0.tag == "tspan" })
     }
+    return true
 }
 
 /// Whether a node says nothing for `p`, or a number and then `unit`.
@@ -1033,22 +1191,51 @@ private func paintOf(_ named: [String: String]) -> [String: String] {
 /// Take every run of letters out of `node`, in order. `outer` is what the tspan
 /// they are in says; `nil` for the text itself. `next` is the place waiting for
 /// the next letters.
-private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run]) {
-    var pieces: [XMLNode] = []
-    // Letters a comment splits are one piece, as Rust reads them.
-    for child in node.children ?? [] {
-        if child.kind == .text {
-            child.detach()
-            if let last = pieces.last, last.kind == .text {
-                last.stringValue = (last.stringValue ?? "") + (child.stringValue ?? "")
-            } else {
+private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run]) {
+    struct GFrame {
+        let pieces: [XMLNode]
+        var idx: Int
+        let outer: [String: String]?
+        let here: Above
+        let beforeLen: Int
+        let emitEmpty: Bool
+        let saysIfEmpty: [String: String]
+    }
+    func takePieces(_ node: XMLElement) -> [XMLNode] {
+        var pieces: [XMLNode] = []
+        // Letters a comment splits are one piece, as Rust reads them.
+        for child in node.children ?? [] {
+            if child.kind == .text {
+                child.detach()
+                if let last = pieces.last, last.kind == .text {
+                    last.stringValue = (last.stringValue ?? "") + (child.stringValue ?? "")
+                } else {
+                    pieces.append(child)
+                }
+            } else if child is XMLElement {
                 pieces.append(child)
             }
-        } else if child is XMLElement {
-            pieces.append(child)
         }
+        return pieces
     }
-    for child in pieces {
+    var stack = [GFrame(
+        pieces: takePieces(root), idx: 0, outer: rootOuter, here: rootHere,
+        beforeLen: out.count, emitEmpty: false, saysIfEmpty: [:]
+    )]
+    while !stack.isEmpty {
+        let topIdx = stack.count - 1
+        if stack[topIdx].idx >= stack[topIdx].pieces.count {
+            let done = stack.removeLast()
+            // An empty tspan of the text's own: a paragraph mark.
+            if done.emitEmpty && out.count == done.beforeLen {
+                out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces))
+            }
+            continue
+        }
+        let child = stack[topIdx].pieces[stack[topIdx].idx]
+        stack[topIdx].idx += 1
+        let outer = stack[topIdx].outer
+        let here = stack[topIdx].here
         if child.kind == .text {
             let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
             if text.isEmpty { continue }
@@ -1071,12 +1258,12 @@ private func gather(_ node: XMLElement, _ outer: [String: String]?, _ here: Abov
             var says: [String: String] = [:]
             if !link { for a in e.attributes ?? [] { if let n = a.name { says[n] = a.stringValue ?? "" } } }
             for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
-            let before = out.count
-            gather(e, !link || outer != nil ? says : nil, inner, ours, &next, &out)
-            // An empty tspan of the text's own: a paragraph mark.
-            if out.count == before, outer == nil, !link {
-                out.append(Run(attrs: says, named: inner.named, text: "", bare: false, keepSpaces: inner.keepSpaces))
-            }
+            let nextOuter = (!link || outer != nil) ? says : nil
+            let emitEmpty = (outer == nil && !link)
+            stack.append(GFrame(
+                pieces: takePieces(e), idx: 0, outer: nextOuter, here: inner,
+                beforeLen: out.count, emitEmpty: emitEmpty, saysIfEmpty: emitEmpty ? says : [:]
+            ))
         }
     }
 }

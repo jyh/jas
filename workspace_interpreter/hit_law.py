@@ -266,33 +266,56 @@ def painted_hit(elem, px, py, cap, resolver) -> bool:
     """Whether `elem` is hit at (px, py), given in its PARENT's
     coordinates, under the inherited visibility `cap`. A group is hit
     when any child is, and a live copy where what it draws is."""
-    from geometry.element import Visibility
-    vis = blocks_hit(elem, cap)
-    if vis is None:
-        return False
-    if is_container(elem):
-        local = to_local(elem, px, py)
-        if local is None:
-            return False
-        return any(painted_hit(c, local[0], local[1], vis, resolver)
-                   for c in reversed(elem.children))
-    return leaf_painted_hit(elem, px, py, vis == Visibility.OUTLINE, resolver)
+    from geometry.element import ReferenceElem, Visibility, Within
+    stack = [(elem, px, py, cap, resolver, 0)]
+    while stack:
+        cur, cx, cy, cur_cap, cur_res, ref_depth = stack.pop()
+        vis = blocks_hit(cur, cur_cap)
+        if vis is None:
+            continue
+        if is_container(cur):
+            local = to_local(cur, cx, cy)
+            if local is None:
+                continue
+            for c in cur.children:
+                stack.append((c, local[0], local[1], vis, cur_res, ref_depth))
+            continue
+        if isinstance(cur, ReferenceElem):
+            if ref_depth >= 64:
+                continue
+            local = to_local(cur, cx, cy)
+            if local is None:
+                continue
+            original = cur.drawn(cur_res)
+            if original is not None:
+                stack.append((
+                    original, local[0], local[1],
+                    Visibility.OUTLINE if vis == Visibility.OUTLINE else Visibility.PREVIEW,
+                    Within(cur_res, cur.target), ref_depth + 1,
+                ))
+            continue
+        if leaf_painted_hit(cur, cx, cy, vis == Visibility.OUTLINE, cur_res):
+            return True
+    return False
 
 
 def deep_hit(elem, path, px, py, cap, resolver):
     """The deepest painted leaf under (px, py) inside `elem`, as a path,
     or None. Coordinates are in `elem`'s PARENT's space."""
     from geometry.element import Visibility
-    vis = blocks_hit(elem, cap)
-    if vis is None:
-        return None
-    if is_container(elem):
-        local = to_local(elem, px, py)
-        if local is None:
-            return None
-        for i in range(len(elem.children) - 1, -1, -1):
-            r = deep_hit(elem.children[i], path + [i], local[0], local[1], vis, resolver)
-            if r is not None:
-                return r
-        return None
-    return path if leaf_painted_hit(elem, px, py, vis == Visibility.OUTLINE, resolver) else None
+    stack = [(elem, path, px, py, cap)]
+    while stack:
+        cur, cur_path, cx, cy, cur_cap = stack.pop()
+        vis = blocks_hit(cur, cur_cap)
+        if vis is None:
+            continue
+        if is_container(cur):
+            local = to_local(cur, cx, cy)
+            if local is None:
+                continue
+            for i, c in enumerate(cur.children):
+                stack.append((c, cur_path + [i], local[0], local[1], vis))
+            continue
+        if painted_hit(cur, cx, cy, vis, resolver):
+            return cur_path
+    return None

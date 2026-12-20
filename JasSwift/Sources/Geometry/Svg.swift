@@ -703,33 +703,40 @@ private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (C
 }
 
 private func collectStdGradients(
-    _ node: XMLElement,
+    _ root: XMLElement,
     inheritedColor: (Color, Double)? = nil,
     into out: inout [String: StdGradientDef]
 ) {
-    let hereColor = nodeCurrentColor(node, inheritedColor)
-    let tag = node.localName ?? ""
-    if tag == "linearGradient" || tag == "radialGradient",
-       let id = node.attribute(forName: "id")?.stringValue {
-        var stops: [GradientStop] = []
-        for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
-            let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
-            let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
-            guard let off = parsed else { continue }
-            let stopCur = nodeCurrentColor(c, hereColor)
-            let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
-            let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
-            stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
-                                      location: min(max(off, 0), 1) * 100, midpointToNext: 50))
+    var stack: [(XMLElement, (Color, Double)?)] = [(root, inheritedColor)]
+    while let (node, parentColor) = stack.popLast() {
+        let hereColor = nodeCurrentColor(node, parentColor)
+        let tag = node.localName ?? ""
+        if tag == "linearGradient" || tag == "radialGradient",
+           let id = node.said("id") {
+            var stops: [GradientStop] = []
+            for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
+                let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
+                let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
+                guard let off = parsed else { continue }
+                let stopCur = nodeCurrentColor(c, hereColor)
+                let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
+                let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
+                stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
+                                          location: min(max(off, 0), 1) * 100, midpointToNext: 50))
+            }
+            var attrs: [String: String] = [:]
+            for a in node.attributes ?? [] { if let n = a.name, let v = a.stringValue { attrs[n] = v } }
+            out[id] = StdGradientDef(radial: tag == "radialGradient",
+                                     userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
+                                     attrs: attrs, stops: stops)
         }
-        var attrs: [String: String] = [:]
-        for a in node.attributes ?? [] { if let n = a.name, let v = a.stringValue { attrs[n] = v } }
-        out[id] = StdGradientDef(radial: tag == "radialGradient",
-                                 userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
-                                 attrs: attrs, stops: stops)
-    }
-    for case let c as XMLElement in node.children ?? [] {
-        collectStdGradients(c, inheritedColor: hereColor, into: &out)
+        if let kids = node.children {
+            for child in kids.reversed() {
+                if let c = child as? XMLElement {
+                    stack.append((c, hereColor))
+                }
+            }
+        }
     }
 }
 
@@ -1610,21 +1617,41 @@ private func isOldJasSvg(_ root: XMLElement) -> Bool {
     var hasInkLayer = false
     var hasInkMeta = false
 
-    func walk(_ el: XMLElement) {
-        if el.uri == jasNs || (el.name?.hasPrefix("jas:") ?? false) {
-            hasJas = true
-        }
-        if let namespaces = el.namespaces {
+    // Iterative walk carrying active prefix->URI bindings so we never call
+    // Foundation's O(depth) `el.uri` / `a.uri` ancestor walk on deep trees.
+    var stack: [(XMLElement, [String: String])] = [(root, [:])]
+    while let (el, parentNs) = stack.popLast() {
+        var nsMap = parentNs
+        if let namespaces = el.namespaces, !namespaces.isEmpty {
             for ns in namespaces {
-                if ns.stringValue == jasNs { hasJas = true }
-                if ns.stringValue == inkNs { hasInkNs = true }
+                let uri = ns.stringValue ?? ""
+                if uri == jasNs { hasJas = true }
+                if uri == inkNs { hasInkNs = true }
+                nsMap[ns.name ?? ""] = uri
             }
         }
+        let elName = el.name ?? ""
+        if elName.hasPrefix("jas:") {
+            hasJas = true
+        } else if let colon = elName.firstIndex(of: ":") {
+            if nsMap[String(elName[..<colon])] == jasNs { hasJas = true }
+        } else if nsMap[""] == jasNs {
+            hasJas = true
+        }
+        let isG = el.localName == "g"
         if let attrs = el.attributes {
             for a in attrs {
                 let name = a.name ?? ""
-                let local = a.localName ?? ""
-                let uri = a.uri ?? ""
+                let local: String
+                let uri: String
+                if let colon = name.firstIndex(of: ":") {
+                    let prefix = String(name[..<colon])
+                    local = String(name[name.index(after: colon)...])
+                    uri = nsMap[prefix] ?? ""
+                } else {
+                    local = name
+                    uri = ""
+                }
                 if uri == jasNs || name.hasPrefix("jas:") || name.hasPrefix("urn:jas:1:") || name.hasPrefix("data-jas-") {
                     hasJas = true
                 }
@@ -1632,7 +1659,7 @@ private func isOldJasSvg(_ root: XMLElement) -> Bool {
                     || (uri == sodNs && local == "docname") || name == "sodipodi:docname" {
                     hasInkMeta = true
                 }
-                if el.localName == "g"
+                if isG
                     && ((uri == inkNs && local == "groupmode") || name == "inkscape:groupmode")
                     && a.stringValue == "layer" {
                     hasInkLayer = true
@@ -1642,13 +1669,12 @@ private func isOldJasSvg(_ root: XMLElement) -> Bool {
         if let children = el.children {
             for child in children {
                 if let sub = child as? XMLElement {
-                    walk(sub)
+                    stack.append((sub, nsMap))
                 }
             }
         }
     }
 
-    walk(root)
     return hasJas || (hasInkNs && hasInkLayer && !hasInkMeta)
 }
 
@@ -3437,7 +3463,7 @@ func svgRootElement(_ svg: String) -> XMLElement? {
 
 // MARK: - Deep nested group flattening (Row 615)
 
-private let maxGroupDepth = 64
+let maxGroupDepth = 64
 private let flattenUseCloneLimit = 100_000
 private let flattenInheritedAttrs: [String] = [
     "fill", "fill-opacity", "fill-rule",
@@ -4069,6 +4095,10 @@ public func svgToDocument(_ svg: String) -> Document {
     flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
     settleForeignSvg(root, unit: rootUserUnitPt(root))
+    // Row 574: `<use>` expansion during `settleForeignSvg` can compose shallow
+    // definitions into >64 nested groups; flatten a second time (fast no-op
+    // when depth <= 64).
+    flattenDeepGroups(root)
     var gradients: [String: StdGradientDef] = [:]
     collectStdGradients(root, into: &gradients)
     resolveStdGradientHrefs(&gradients)
@@ -4354,8 +4384,8 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
             var pushedAbove = false
             if !rules.isEmpty {
                 let me = CssElement(
-                    tag: node.localName ?? node.name ?? "", id: node.attribute(forName: "id")?.stringValue,
-                    classes: Set((node.attribute(forName: "class")?.stringValue ?? "").split(whereSeparator: \.isWhitespace).map(String.init)))
+                    tag: node.localName ?? node.name ?? "", id: node.said("id"),
+                    classes: Set((node.said("class") ?? "").split(whereSeparator: \.isWhitespace).map(String.init)))
                 for rule in rules where cssSelects(rule.steps[...], me, above[...]) {
                     for (i, d) in rule.decls.enumerated() {
                         offer(d.prop, (d.important ? 3 : 1, rule.weight, rule.order, i), d.value)
@@ -4364,7 +4394,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                 above.append(me)
                 pushedAbove = true
             }
-            if let style = node.attribute(forName: "style")?.stringValue {
+            if let style = node.said("style") {
                 for (i, d) in parseCssDeclarations(style).enumerated() {
                     offer(d.prop, (d.important ? 4 : 2, 0, 0, i), d.value)
                 }

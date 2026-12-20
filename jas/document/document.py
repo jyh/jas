@@ -324,57 +324,94 @@ class Document:
           none occupies anything.
         - Any other element returns its own ``bounds()``.
         """
-        from geometry.element import ReferenceElem
-        if isinstance(node, ReferenceElem):
-            from geometry.element import Within
-            from geometry.live import resolver_from_document
-            if resolver_box[0] is None:
-                resolver_box[0] = resolver_from_document(self)
-            original = node.drawn(resolver_box[0])
-            own = None if original is None else self._resolved_bounds(original, [Within(resolver_box[0], node.target)])
-            return None if own is None else box_in_parent(original, own)
-        if callable(getattr(node, "evaluate_with", None)):
-            from geometry.live import DEFAULT_PRECISION, resolver_from_document
-            if resolver_box[0] is None:
-                resolver_box[0] = resolver_from_document(self)
-            rings = node.evaluate_with(DEFAULT_PRECISION, resolver_box[0], set())
-            min_x = min_y = float("inf")
-            max_x = max_y = float("-inf")
-            found = False
-            for ring in rings:
-                for x, y in ring:
-                    if x < min_x:
-                        min_x = x
-                    if y < min_y:
-                        min_y = y
-                    if x > max_x:
-                        max_x = x
-                    if y > max_y:
-                        max_y = y
-                    found = True
-            if not found:
-                return None
-            return (min_x, min_y, max_x - min_x, max_y - min_y)
-        if isinstance(node, Group):
-            acc: tuple[float, float, float, float] | None = None
-            for child in node.children:
-                cb = self._resolved_bounds(child, resolver_box)
-                if cb is None:
-                    continue
-                cx, cy, cw, ch = box_in_parent(child, cb)
-                if acc is None:
-                    acc = (cx, cy, cx + cw, cy + ch)
+        from geometry.element import ReferenceElem, Within
+        from geometry.live import DEFAULT_PRECISION, resolver_from_document
+
+        # Iterative post-order evaluation so deep group/reference chains
+        # (Row 574) never overflow Python's recursion limit.
+        stack: list = []
+        result_stack: list[tuple[float, float, float, float] | None] = []
+
+        def _push_node(cur, cur_resolver, depth: int) -> None:
+            if isinstance(cur, ReferenceElem):
+                if cur_resolver is None:
+                    if resolver_box[0] is None:
+                        resolver_box[0] = resolver_from_document(self)
+                    cur_resolver = resolver_box[0]
+                if depth >= 64:
+                    result_stack.append(None)
+                    return
+                original = cur.drawn(cur_resolver)
+                if original is None:
+                    result_stack.append(None)
+                    return
+                stack.append(("ref", original, None, None, None, depth))
+                _push_node(original, Within(cur_resolver, cur.target), depth + 1)
+                return
+            if callable(getattr(cur, "evaluate_with", None)):
+                if cur_resolver is None:
+                    if resolver_box[0] is None:
+                        resolver_box[0] = resolver_from_document(self)
+                    cur_resolver = resolver_box[0]
+                rings = cur.evaluate_with(DEFAULT_PRECISION, cur_resolver, set())
+                min_x = min_y = float("inf")
+                max_x = max_y = float("-inf")
+                found = False
+                for ring in rings:
+                    for x, y in ring:
+                        if x < min_x:
+                            min_x = x
+                        if y < min_y:
+                            min_y = y
+                        if x > max_x:
+                            max_x = x
+                        if y > max_y:
+                            max_y = y
+                        found = True
+                result_stack.append(None if not found else (min_x, min_y, max_x - min_x, max_y - min_y))
+                return
+            if isinstance(cur, Group):
+                stack.append(["group", cur, cur_resolver, list(cur.children), 0, None, depth])
+                return
+            result_stack.append(cur.bounds())
+
+        _push_node(node, resolver_box[0], 0)
+        while stack:
+            top = stack[-1]
+            if top[0] == "ref":
+                stack.pop()
+                original = top[1]
+                own = result_stack.pop()
+                result_stack.append(None if own is None else box_in_parent(original, own))
+            else:
+                children = top[3]
+                idx = top[4]
+                if idx > 0:
+                    prev_child = children[idx - 1]
+                    cb = result_stack.pop()
+                    if cb is not None:
+                        cx, cy, cw, ch = box_in_parent(prev_child, cb)
+                        acc = top[5]
+                        if acc is None:
+                            top[5] = (cx, cy, cx + cw, cy + ch)
+                        else:
+                            top[5] = (
+                                min(acc[0], cx),
+                                min(acc[1], cy),
+                                max(acc[2], cx + cw),
+                                max(acc[3], cy + ch),
+                            )
+                if idx < len(children):
+                    top[4] = idx + 1
+                    _push_node(children[idx], top[2], top[6] + 1)
                 else:
-                    acc = (
-                        min(acc[0], cx),
-                        min(acc[1], cy),
-                        max(acc[2], cx + cw),
-                        max(acc[3], cy + ch),
-                    )
-            if acc is None:
-                return None
-            return (acc[0], acc[1], acc[2] - acc[0], acc[3] - acc[1])
-        return node.bounds()
+                    stack.pop()
+                    acc = top[5]
+                    if acc is None:
+                        result_stack.append(None)
+                    else:
+                        result_stack.append((acc[0], acc[1], acc[2] - acc[0], acc[3] - acc[1]))
+        return result_stack.pop() if result_stack else None
 
     def bounds(self) -> tuple[float, float, float, float]:
         """Return the resolved bounding box of all layers combined, skipping

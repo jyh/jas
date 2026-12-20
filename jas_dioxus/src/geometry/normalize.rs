@@ -5,18 +5,24 @@
 //! transparency is expressed through opacity attributes rather than
 //! color alpha channels.
 
-use std::rc::Rc;
-
 use crate::document::document::Document;
 use crate::geometry::element::*;
 
 /// Normalize all elements in a document: extract color alpha into
 /// fill/stroke opacity and set color alpha to 1.0.
 pub fn normalize_document(doc: &Document) -> Document {
+    let mut layers = doc.layers.clone();
+    for l in layers.iter_mut() {
+        for_each_part_mut(l, &mut normalize_element_in_place);
+    }
+    // Masters get the same opacity normalization as layer content.
+    let mut symbols = doc.symbols.clone();
+    for m in symbols.iter_mut() {
+        for_each_part_mut(m, &mut normalize_element_in_place);
+    }
     Document {
-        layers: doc.layers.iter().map(|l| normalize_element(l)).collect(),
-        // Masters get the same opacity normalization as layer content.
-        symbols: doc.symbols.iter().map(|m| normalize_element(m)).collect(),
+        layers,
+        symbols,
         selected_layer: doc.selected_layer,
         selection: doc.selection.clone(),
         artboards: doc.artboards.clone(),
@@ -97,93 +103,58 @@ fn normalize_stroke(stroke: &Stroke) -> Stroke {
     }
 }
 
-fn normalize_element(elem: &Element) -> Element {
+fn normalize_element_in_place(elem: &mut Element) {
     match elem {
-        Element::Line(e) => Element::Line(LineElem {
-            stroke: e.stroke.as_ref().map(normalize_stroke),
-            ..e.clone()
-        }),
-        Element::Rect(e) => Element::Rect(RectElem {
-            fill: e.fill.as_ref().map(normalize_fill),
-            stroke: e.stroke.as_ref().map(normalize_stroke),
-            ..e.clone()
-        }),
-        Element::Ellipse(e) => Element::Ellipse(EllipseElem {
-            fill: e.fill.as_ref().map(normalize_fill),
-            stroke: e.stroke.as_ref().map(normalize_stroke),
-            ..e.clone()
-        }),
-        Element::Polyline(e) => Element::Polyline(PolylineElem {
-            fill: e.fill.as_ref().map(normalize_fill),
-            stroke: e.stroke.as_ref().map(normalize_stroke),
-            ..e.clone()
-        }),
-        Element::Polygon(e) => Element::Polygon(PolygonElem {
-            fill: e.fill.as_ref().map(normalize_fill),
-            stroke: e.stroke.as_ref().map(normalize_stroke),
-            ..e.clone()
-        }),
-        Element::Path(e) => Element::Path(PathElem {
-            fill: e.fill.as_ref().map(normalize_fill),
-            stroke: e.stroke.as_ref().map(normalize_stroke),
-            ..e.clone()
-        }),
-        Element::Text(e) => Element::Text(TextElem {
-            fill: e.fill.as_ref().map(normalize_fill),
-            stroke: e.stroke.as_ref().map(normalize_stroke),
-            ..e.clone()
-        }),
-        Element::TextPath(e) => Element::TextPath(TextPathElem {
-            fill: e.fill.as_ref().map(normalize_fill),
-            stroke: e.stroke.as_ref().map(normalize_stroke),
-            ..e.clone()
-        }),
-        Element::Group(g) => Element::Group(GroupElem {
-            children: g.children.iter().map(|c| Rc::new(normalize_element(c))).collect(),
-            ..g.clone()
-        }),
-        Element::Layer(l) => Element::Layer(LayerElem {
-            children: l.children.iter().map(|c| Rc::new(normalize_element(c))).collect(),
-            ..l.clone()
-        }),
+        Element::Line(e) => {
+            if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+        }
+        Element::Rect(e) => {
+            if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
+            if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+        }
+        Element::Ellipse(e) => {
+            if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
+            if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+        }
+        Element::Polyline(e) => {
+            if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
+            if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+        }
+        Element::Polygon(e) => {
+            if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
+            if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+        }
+        Element::Path(e) => {
+            if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
+            if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+        }
+        Element::Text(e) => {
+            if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
+            if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+        }
+        Element::TextPath(e) => {
+            if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
+            if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+        }
+        Element::Group(_) | Element::Layer(_) => {}
         Element::Live(v) => match v {
-            crate::geometry::live::LiveVariant::CompoundShape(cs) => Element::Live(
-                crate::geometry::live::LiveVariant::CompoundShape(crate::geometry::live::CompoundShape {
-                    operands: cs.operands.iter()
-                        .map(|c| Rc::new(normalize_element(c)))
-                        .collect(),
-                    fill: cs.fill.as_ref().map(normalize_fill),
-                    stroke: cs.stroke.as_ref().map(normalize_stroke),
-                    ..cs.clone()
-                }),
-            ),
-            crate::geometry::live::LiveVariant::Reference(r) => Element::Live(
-                crate::geometry::live::LiveVariant::Reference(crate::geometry::live::ReferenceElem {
-                    fill: r.fill.as_ref().map(normalize_fill),
-                    stroke: r.stroke.as_ref().map(normalize_stroke),
-                    ..r.clone()
-                }),
-            ),
-            crate::geometry::live::LiveVariant::Recorded(rec) => Element::Live(
-                crate::geometry::live::LiveVariant::Recorded(crate::geometry::live::RecordedElem {
-                    fill: rec.fill.as_ref().map(normalize_fill),
-                    stroke: rec.stroke.as_ref().map(normalize_stroke),
-                    ..rec.clone()
-                }),
-            ),
-            crate::geometry::live::LiveVariant::Generated(ge) => Element::Live(
-                crate::geometry::live::LiveVariant::Generated(crate::geometry::live::GeneratedElem {
-                    fill: ge.fill.as_ref().map(normalize_fill),
-                    stroke: ge.stroke.as_ref().map(normalize_stroke),
-                    ..ge.clone()
-                }),
-            ),
-            crate::geometry::live::LiveVariant::Transformed(t) => Element::Live(
-                crate::geometry::live::LiveVariant::Transformed(crate::geometry::live::TransformedElem {
-                    child: Rc::new(normalize_element(&t.child)),
-                    ..t.clone()
-                }),
-            ),
+            crate::geometry::live::LiveVariant::CompoundShape(cs) => {
+                if let Some(f) = &mut cs.fill { *f = normalize_fill(f); }
+                if let Some(s) = &mut cs.stroke { *s = normalize_stroke(s); }
+            }
+            crate::geometry::live::LiveVariant::Reference(r) => {
+                if let Some(f) = &mut r.fill { *f = normalize_fill(f); }
+                if let Some(s) = &mut r.stroke { *s = normalize_stroke(s); }
+            }
+            crate::geometry::live::LiveVariant::Recorded(rec) => {
+                if let Some(f) = &mut rec.fill { *f = normalize_fill(f); }
+                if let Some(s) = &mut rec.stroke { *s = normalize_stroke(s); }
+            }
+            crate::geometry::live::LiveVariant::Generated(ge) => {
+                if let Some(f) = &mut ge.fill { *f = normalize_fill(f); }
+                if let Some(s) = &mut ge.stroke { *s = normalize_stroke(s); }
+            }
+            crate::geometry::live::LiveVariant::Transformed(_) => {}
         },
     }
 }
