@@ -31,6 +31,11 @@ public func makeMeasurer(family: String, weight: String, style: String, size: Do
 /// slant to an NSFont (``faceOf(_:weight:italic:size:)``). `sans-serif`, and a family
 /// this machine does not have, is the system font.
 public func resolveFont(family: String, weight: String, italic: Bool, size: Double) -> NSFont {
+    resolveFace(family: family, weight: weight, italic: italic, size: size).font
+}
+
+/// The same with what its letters are drawn with.
+public func resolveFace(family: String, weight: String, italic: Bool, size: Double) -> DrawnFace {
     // One lookup at a time (``withFontLookup``, STATUS-jas row 140).
     withFontLookup { faceOf(family, weight: cssWeight(weight), italic: italic, size: CGFloat(size)) }
 }
@@ -91,11 +96,32 @@ struct RangeFace: Equatable {
         italic = ["italic", "oblique"].contains(t.fontStyle ?? style)
     }
 
-    var font: NSFont { resolveFont(family: family, weight: weight, italic: italic, size: size) }
+    var drawn: DrawnFace { resolveFace(family: family, weight: weight, italic: italic, size: size) }
 
     func measurer(ligatures: Bool = true) -> (String) -> Double {
         makeMeasurer(family: family, weight: weight, style: italic ? "italic" : "normal", size: size, ligatures: ligatures)
     }
+}
+
+/// A text with a bold that is made, in a fill that is seen through: how much is seen of
+/// it, and the same text in the whole of its colour. The system puts the inside of such
+/// a letter down and then its edge, so the two are one thing only if they are faded as
+/// one (``isDrawnApart``).
+func madeBoldSeenThrough(_ elem: Element) -> (alpha: Double, solid: Element)? {
+    let fill: Fill?, made: (Tspan) -> Bool, tspans: [Tspan]
+    switch elem {
+    case .text(let t):
+        (fill, tspans) = (t.fill, t.tspans)
+        made = { RangeFace($0, family: t.fontFamily, size: t.fontSize, weight: t.fontWeight, style: t.fontStyle).drawn.thicker }
+    case .textPath(let t):
+        (fill, tspans) = (t.fill, t.tspans)
+        made = { RangeFace($0, family: t.fontFamily, size: t.fontSize, weight: t.fontWeight, style: t.fontStyle).drawn.thicker }
+    default: return nil
+    }
+    guard let fill else { return nil }
+    let alpha = fill.color.toRgba().3 * fill.opacity
+    guard alpha < 1, tspans.contains(where: { !$0.content.isEmpty && made($0) }) else { return nil }
+    return (alpha, withFill(elem, fill: Fill(color: fill.color.withAlpha(1), opacity: 1)))
 }
 
 /// Apply text-transform / font-variant: uppercase or lowercase

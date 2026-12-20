@@ -48,6 +48,11 @@ When no text element is selected at all, the panel is fully disabled
   5.2): from 400 to 500 a heavier one up to 500 and then a lighter, under 400 a
   lighter one first, over 500 a heavier one first. A range without a weight has its
   text's. The dropdown shows 600 and more as Bold.
+  **What a family has not.** A slant that a family has no face for is made of its
+  upright one, leaning a quarter of its height, and a bold of the heaviest it has
+  below 600, each line a thirty-second of the size thicker; on the page too. Not a bold
+  of a face that the system counts as bold already (Impact). On Windows DirectWrite
+  makes both, in measures of its own.
 
 - `FONT_SIZE_DROPDOWN` — `numeric_combo`. Unit: pt. Range 1–1296 pt.
   Presets: 6, 8, 9, 10, 11, 12, 14, 18, 24, 36, 48, 60, 72. No Auto.

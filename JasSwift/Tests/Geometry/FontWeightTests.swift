@@ -26,13 +26,65 @@ import Testing
             // One face by its own name is that face.
             ("HelveticaNeue-Light", "normal", false, "HelveticaNeue-Light"),
             ("serif", "600", false, "TimesNewRomanPS-BoldMT"), ("monospace", "bold", true, "Menlo-BoldItalic"),
-            // Its slanted face is no bold, and the bold goes before the slant.
-            ("Futura", "bold", true, "Futura-Bold"),
+            // Its slanted face is no bold: the slant is its own, and the bold is made.
+            ("Futura", "bold", true, "Futura-MediumItalic"),
             // A family with no bold at all.
             ("Papyrus", "bold", false, "Papyrus"),
             ("Courier New", "600", false, "CourierNewPS-BoldMT"), ("Courier New", "500", false, "CourierNewPSMT"),
         ] {
             #expect(face(family, weight, italic: italic).fontName == name, "\(family) \(weight)\(italic ? " italic" : "")")
+        }
+    }
+
+    /// A bold or a slant that a family has not is made of the face it has, as a browser
+    /// makes it: each line a thirty-second of the size thicker, each letter leaning a
+    /// quarter. The letters are as far apart as before.
+    @Test func aBoldAndASlantThatAFamilyHasNotAreMade() {
+        for (family, weight, italic, thicker, leans) in [
+            ("Papyrus", "bold", false, true, 0.0), ("Papyrus", "600", true, true, 0.25), ("Papyrus", "normal", true, false, 0.25), ("Papyrus", "500", false, false, 0),
+            ("Futura", "bold", true, true, 0), ("Georgia", "bold", true, false, 0), ("Hiragino Sans", "bold", true, false, 0.25),
+            // It says it is plain, and the system counts it as bold.
+            ("Impact", "bold", false, false, 0), ("Impact", "normal", true, false, 0.25),
+            ("sans-serif", "900", true, false, 0),
+        ] {
+            let face = resolveFace(family: family, weight: weight, italic: italic, size: 20)
+            let name = "\(family) \(weight)\(italic ? " italic" : "")"
+            #expect(face.thicker == thicker, "\(name)")
+            #expect(Double(CTFontGetMatrix(face.font as CTFont).c) == -leans, "\(name)")
+        }
+        let wide = { (weight: String, style: String) in makeMeasurer(family: "Papyrus", weight: weight, style: style, size: 20)("Hamburgefons") }
+        #expect(abs(wide("bold", "italic") - wide("normal", "normal")) < 0.5)
+    }
+
+    /// A letter drawn by the canvas, 300 by 300.
+    @MainActor private func pixels(_ family: String, _ letter: String, _ attrs: String) throws -> [UInt8] {
+        let doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g><text x=\"20\" y=\"260\" font-family=\"\(family)\" font-size=\"200\" fill=\"rgb(0,0,0)\" stroke=\"none\" \(attrs)>\(letter)</text></g></svg>")
+        return try overWhite { cg in
+            cg.translateBy(x: 0, y: 300); cg.scaleBy(x: 1, y: -1)
+            for l in doc.layers { drawElement(cg, .layer(l)) }
+        }
+    }
+
+    /// And it is drawn so: the letter leans to the right, a quarter of its height.
+    @MainActor @Test func aSlantThatIsMadeLeansToTheRight() throws {
+        func left(_ p: [UInt8], _ y: Int) -> Int { (0..<300).first { p[(y * 300 + $0) * 4] < 128 } ?? -1 }
+        for (attrs, want) in [("", 0.0), ("font-style=\"italic\"", 0.25), ("font-style=\"oblique\" font-weight=\"bold\"", 0.25)] {
+            let p = try pixels("Geneva", "I", attrs)
+            #expect(abs(Double(left(p, 100) - left(p, 180)) / 80 - want) < 0.02, "\(attrs): \(left(p, 100)) \(left(p, 180))")
+        }
+    }
+
+    /// Each letter's inside and edge are one thing: faded once.
+    @MainActor @Test func aBoldThatIsMadeIsDrawnThickerAndFadedOnce() throws {
+        func pixels(_ attrs: String) throws -> [UInt8] { try self.pixels("Papyrus", "H", attrs) }
+        func ink(_ p: [UInt8]) -> Int { stride(from: 0, to: p.count, by: 4).reduce(0) { $0 + 255 - Int(p[$1]) } }
+        let plain = try pixels(""), bold = try pixels("font-weight=\"bold\"")
+        #expect(Double(ink(bold)) > 1.2 * Double(ink(plain)), "\(ink(plain)) \(ink(bold))")
+        // By its fill, by itself, and by both.
+        for (faded, want) in [("fill-opacity=\"0.5\"", 127), ("opacity=\"0.5\"", 127), ("fill-opacity=\"0.5\" opacity=\"0.5\"", 191)] {
+            let seen = try pixels("font-weight=\"bold\" \(faded)")
+            let darkest = Int(stride(from: 0, to: seen.count, by: 4).map { seen[$0] }.min() ?? 0)
+            #expect(abs(darkest - want) < 3, "\(faded): \(darkest)")
         }
     }
 
