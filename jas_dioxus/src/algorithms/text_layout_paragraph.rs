@@ -196,10 +196,12 @@ pub fn build_segments_from_text(
             cursor += body_chars;
         }
     }
-    // Close any pending wrapper.
+    // Close any pending wrapper. Keep a single empty wrapper when the whole
+    // text has no characters so an empty centred/right/indented/bulleted text
+    // still places its caret where the first letter will go.
     if let Some(mut seg) = current.take() {
         seg.char_end = cursor.min(total_chars);
-        if seg.char_end > seg.char_start {
+        if seg.char_end > seg.char_start || (segs.is_empty() && total_chars == 0) {
             segs.push(seg);
         }
     }

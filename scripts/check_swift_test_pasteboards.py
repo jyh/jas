@@ -22,8 +22,17 @@ ROOT = Path(__file__).resolve().parent.parent
 TESTS = "JasSwift/Tests"
 FLOOR = 100
 # A string (kept whole, so a `//` or `/*` inside one opens nothing): over lines,
-# raw or plain; or where a comment begins.
-TOKEN = re.compile(r'(?P<h>#*)"""(?:\\.|.)*?"""(?P=h)|(?P<r>#+)".*?"(?P=r)|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*', re.S)
+# raw or plain; or where a comment begins. Raw strings use Swift's extended
+# delimiter rule (escapes are `\###` with the matching `#` count, and single-line
+# raw strings never span a newline).
+TOKEN = re.compile(
+    r'(?P<mr>#+)\"\"\"(?:\\(?P=mr).|(?!\\(?P=mr)|\"\"\"(?P=mr)).)*\"\"\"(?P=mr)'
+    r'|\"\"\"(?:\\.|.)*?\"\"\"'
+    r'|(?P<sr>#+)\"(?:\\(?P=sr)[^\n]|(?!\\(?P=sr)|\"(?P=sr))[^\n])*\"(?P=sr)'
+    r'|\"(?:\\.|[^\"\\\n])*\"'
+    r'|//[^\n]*|/\*',
+    re.S,
+)
 CALL = re.compile(r"\breleaseGlobally\b")
 
 
@@ -65,6 +74,7 @@ def self_test() -> int:
         ("a longer name", "p.releaseGloballyLater()\n", []),
         ("a call after a string over lines holding /*", 'let s = """\n/*\n"""\np.releaseGlobally()\n/* end */\n', [4]),
         ("a call after a raw string holding /*", 'let s = #"a " /* b"#; p.releaseGlobally()\n', [1]),
+        ("a call after a raw string holding escaped quote and /*", 'let a = #"x \\#"# /* y"#\np.releaseGlobally()\n', [2]),
         ("a comment in a comment", "/* a /* b */ releaseGlobally() */\np.releaseGlobally()\n", [2]),
         ("a comment that never ends", "/* releaseGlobally()\n", []),
     ]

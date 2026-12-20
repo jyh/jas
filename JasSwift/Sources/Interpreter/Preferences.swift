@@ -47,8 +47,8 @@ public enum Preferences {
     /// (the app installs a UserDefaults write; nothing installed, nothing
     /// saved, which is what a test sees).
     public static var onChange: ((String) -> Void)? {
-        get { store.onChange }
-        set { store.onChange = newValue }
+        get { store.lock.lock(); defer { store.lock.unlock() }; return store.onChange }
+        set { store.lock.lock(); store.onChange = newValue; store.lock.unlock() }
     }
 
     /// The overrides as JSON (dotted key -> value), the form the app saves.

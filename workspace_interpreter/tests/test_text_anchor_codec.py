@@ -319,3 +319,115 @@ def test_point_text_height_is_the_lines_the_canvas_draws():
         assert abs(height - c["height"]) < 1e-6, f"{c['name']}: {height} high, not {c['height']}"
         seen += 1
     assert seen >= 21, f"only {seen} cases name a height"
+
+
+def test_moved_ranges_box_matches_same_as():
+    """Row 603: ``paint/text.json``'s moved cases (``dx`` and a range's own
+    transform) put the text's box, caret and hit-test where its letters are
+    drawn, derived from ``same_as``."""
+    from algorithms.text_layout import is_nudged, moved_caret, moved_hit_test, moved_ranges
+    fixture_path = os.path.join(
+        os.path.dirname(__file__), "..", "..", "test_fixtures", "paint", "text.json")
+    with open(fixture_path, encoding="utf-8") as f:
+        cases = {c["name"]: c for c in json.load(f)["cases"]}
+
+    def open_svg(body: str):
+        return svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 200" width="400" height="200">'
+            + body + "</svg>")
+
+    def elem_box(elem):
+        x, y, w, h = elem.bounds()
+        if elem.transform is None:
+            return (x, y, x + w, y + h)
+        pts = [elem.transform.apply_point(px, py) for px in (x, x + w) for py in (y, y + h)]
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    for name in ("moved_along", "a_range_with_its_own_transform",
+                 "moved_along_from_the_end", "moved_along_and_raised"):
+        c = cases[name]
+        drawn_doc = open_svg(c["drawn"])
+        same_doc = open_svg(c["same_as"])
+        drawn_t = drawn_doc.layers[0].children[0]
+        got = elem_box(drawn_t)
+        same_boxes = [elem_box(ch) for ch in same_doc.layers[0].children]
+        want = (
+            min(b[0] for b in same_boxes),
+            min(b[1] for b in same_boxes),
+            max(b[2] for b in same_boxes),
+            max(b[3] for b in same_boxes),
+        )
+        assert all(abs(a - b) < 1e-4 for a, b in zip(got, want)), (
+            f"{name}: box {got} != same_as {want}"
+        )
+        # Caret and hit-test for every cursor position 0..=n, derived from `same_as`.
+        ranges = moved_ranges(drawn_t, drawn_t.face_measurer)
+        same_carets = []
+        same_children = same_doc.layers[0].children
+        for k, st in enumerate(same_children):
+            sx, sy, sw, sh = st.bounds()
+            cw = sw / len(st.content)
+            limit = len(st.content) + 1 if k + 1 == len(same_children) else len(st.content)
+            for j in range(limit):
+                p0 = (sx + j * cw, sy)
+                p1 = (sx + j * cw, sy + sh)
+                if st.transform is not None:
+                    p0 = st.transform.apply_point(*p0)
+                    p1 = st.transform.apply_point(*p1)
+                same_carets.append((p0, p1))
+        assert len(same_carets) == len(drawn_t.content) + 1
+        for i, (want_top, want_bot) in enumerate(same_carets):
+            got_top, got_bot = moved_caret(drawn_t, ranges, i)
+            assert all(abs(a - b) < 1e-4 for a, b in (
+                (got_top[0], want_top[0]), (got_top[1], want_top[1]),
+                (got_bot[0], want_bot[0]), (got_bot[1], want_bot[1]),
+            )), f"{name}[{i}]: caret {(got_top, got_bot)} != {(want_top, want_bot)}"
+            mid = ((want_top[0] + want_bot[0]) * 0.5, (want_top[1] + want_bot[1]) * 0.5)
+            at = moved_hit_test(drawn_t, ranges, mid[0], mid[1])
+            assert at == i, f"{name}[{i}]: moved_hit_test({mid}) = {at}, want {i}"
+
+    # Control: area text with `dx` is NOT nudged.
+    frame_doc = open_svg(cases["a_range_moved_along_in_a_frame"]["drawn"])
+    assert not is_nudged(frame_doc.layers[0].children[0])
+
+
+def test_row575_python_text_bounds_and_layout_probes():
+    """Row 575 items (7), (8), (10), (11), (12) in the Python reference."""
+    import math
+    from geometry.element import Text, _percent
+    from algorithms.text_layout import build_paragraph_segments, layout_with_paragraphs
+
+    def open_svg(inner: str):
+        return svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>'
+            + inner + "</g></svg>")
+
+    # (7) baseline-shift moves point text's box y.
+    raised = open_svg('<text x="100" y="200" font-family="Arial" font-size="40" baseline-shift="40pt">ab</text>').layers[0].children[0]
+    assert abs(raised.bounds()[1] - 86.0) < 1e-4, f"(7) raised y={raised.bounds()[1]}, want 86.0"
+
+    # (8) Empty text with paragraph wrapper preserves alignment / indent / bullet.
+    centred = open_svg(
+        '<text x="100" y="200" font-size="40" style="inline-size: 400px; white-space: pre-wrap;" jas:box-height="200">'
+        '<tspan jas:role="paragraph" text-align="center"></tspan><tspan></tspan></text>'
+    ).layers[0].children[0]
+    segs = build_paragraph_segments(centred.tspans, centred.content, True)
+    lay = layout_with_paragraphs(centred.content, centred.width, 36.0, segs, lambda s: len(s) * 18.0)
+    assert abs(lay.lines[0].width - 150.0) < 1e-4, f"(8) empty centred width={lay.lines[0].width}, want 150.0"
+
+    # (10) Scale 0, negative, NaN, inf fall back to 1.0.
+    for bad in ("0", "-100", "nan", "inf"):
+        assert _percent(bad) == 1.0, f"(10) _percent({bad!r})={_percent(bad)}, want 1.0"
+
+    # (11) jas:box-height="nan" / "inf" fall back to finite positive height.
+    for bad in ("nan", "inf"):
+        t = open_svg(
+            f'<text x="10" y="30" font-size="16" style="inline-size: 110px; white-space: pre-wrap;" jas:box-height="{bad}">ete a Noel</text>'
+        ).layers[0].children[0]
+        assert math.isfinite(t.height) and 0 < t.height < 1e6, f"(11) box-height={bad} -> {t.height}"
+
+    # (12) line_height with trailing whitespace parses as pt, not Auto.
+    h = Text(x=0, y=0, content="ab\ncd", font_size=20.0, line_height="40pt ").bounds()[3]
+    assert abs(h - 60.0) < 1e-6, f"(12) line_height='40pt ' -> height={h}, want 60.0"

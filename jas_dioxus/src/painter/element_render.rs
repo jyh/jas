@@ -323,10 +323,17 @@ fn flat_has_measurer(t: &crate::geometry::element::TextElem) -> bool {
 /// being 1; a rotation in degrees, empty being 0. `None` when a set value does
 /// not read, which the router refuses rather than guess.
 pub fn text_transform(t: &crate::geometry::element::TextElem) -> Option<(f64, f64, f64)> {
-    let read = |v: &str, empty: f64| -> Option<f64> {
-        if v.is_empty() { Some(empty) } else { v.trim().parse::<f64>().ok() }
+    let read_scale = |v: &str| -> Option<f64> {
+        if v.is_empty() {
+            Some(100.0)
+        } else {
+            v.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0)
+        }
     };
-    Some((read(&t.horizontal_scale, 100.0)? / 100.0, read(&t.vertical_scale, 100.0)? / 100.0, read(&t.rotate, 0.0)?))
+    let read_rot = |v: &str| -> Option<f64> {
+        if v.is_empty() { Some(0.0) } else { v.trim().parse::<f64>().ok().filter(|n| n.is_finite()) }
+    };
+    Some((read_scale(&t.horizontal_scale)? / 100.0, read_scale(&t.vertical_scale)? / 100.0, read_rot(&t.rotate)?))
 }
 
 /// ⛔ A SCALE OR GLYPH ROTATION THE WALK DOES NOT DRAW (STATUS-flask section
@@ -710,7 +717,7 @@ pub fn takes_the_runs(t: &crate::geometry::element::TextElem) -> bool {
 /// Whether a range of a text on one line is moved along it or has a transform of its
 /// own. A text of several lines keeps its lines, and neither is drawn there.
 fn nudged(t: &crate::geometry::element::TextElem) -> bool {
-    !t.is_area_text() && !t.content().contains('\n') && t.tspans.iter().any(|s| s.dx.is_some() || s.transform.is_some())
+    crate::algorithms::text_runs::is_nudged(t)
 }
 
 fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {
