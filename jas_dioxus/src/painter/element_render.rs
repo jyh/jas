@@ -481,6 +481,7 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
             join: crate::geometry::element::LineJoin::Miter,
             miter: 10.0,
             dash: Vec::new(),
+            dash_offset: 0.0,
         };
         if d.rotate != 0.0 {
             // A turned glyph's piece, in its run's frame: `translate(x0,
@@ -788,7 +789,7 @@ fn emit_text_line(p: &mut dyn Painter, x0: f64, x1: f64, y: f64, width: f64, bru
     p.stroke_path(
         &[PathCommand::MoveTo { x: x0, y }, PathCommand::LineTo { x: x1, y }],
         brush,
-        &StrokeStyle { width, cap: crate::geometry::element::LineCap::Butt, join: crate::geometry::element::LineJoin::Miter, miter: 10.0, dash: vec![] },
+        &StrokeStyle { width, cap: crate::geometry::element::LineCap::Butt, join: crate::geometry::element::LineJoin::Miter, miter: 10.0, dash: vec![], dash_offset: 0.0 },
         alpha,
     );
 }
@@ -1184,6 +1185,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                             join: crate::geometry::element::LineJoin::Miter,
                             miter: 10.0,
                             dash: Vec::new(),
+                            dash_offset: 0.0,
                         };
                         for (on, y) in [(under, baseline + e.font_size * 0.12), (strike, baseline - e.font_size * 0.3)] {
                             if on {
@@ -1476,6 +1478,7 @@ fn outline_stroke_style() -> StrokeStyle {
         join: crate::painter::LineJoin::Miter,
         miter: 10.0,
         dash: Vec::new(),
+        dash_offset: 0.0,
     }
 }
 
@@ -1817,6 +1820,11 @@ fn stroke_style(s: &Stroke, width: f64) -> StrokeStyle {
             Vec::new()
         } else {
             s.dash_array().to_vec()
+        },
+        dash_offset: if s.dash_align_anchors {
+            0.0
+        } else {
+            s.dash_offset
         },
     }
 }

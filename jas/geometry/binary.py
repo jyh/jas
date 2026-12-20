@@ -8,6 +8,7 @@ Format:
 """
 
 import json
+import math
 import struct
 import zlib
 
@@ -188,7 +189,7 @@ def _pack_stroke(stroke: Stroke | None):
     if stroke is None:
         return None
     dash = list(stroke.dash_pattern)
-    return [
+    items = [
         _pack_color(stroke.color),
         stroke.width,
         _LINECAP_TO_INT[stroke.linecap],
@@ -205,6 +206,11 @@ def _pack_stroke(stroke: Stroke | None):
         # Element 13: dash_align_anchors (added with DASH_ALIGN.md).
         bool(stroke.dash_align_anchors),
     ]
+    # Element 14: dash_offset (omitted when 0.0 so existing binary wire
+    # goldens stay byte-identical and old readers stay compatible).
+    if stroke.dash_offset != 0.0 and math.isfinite(stroke.dash_offset):
+        items.append(float(stroke.dash_offset))
+    return items
 
 
 def _pack_width_points(pts: tuple[StrokeWidthPoint, ...]):
@@ -636,6 +642,11 @@ def _unpack_stroke(v) -> Stroke | None:
     # compatible with older files that had 13 elements).
     if len(v) > 13:
         base['dash_align_anchors'] = bool(v[13])
+    # Element 14: dash_offset (omitted when 0.0 — backward compatible
+    # with older files that had 14 elements).
+    if len(v) > 14:
+        val = float(v[14])
+        base['dash_offset'] = val if (math.isfinite(val) and val != 0.0) else 0.0
     return Stroke(**base)
 
 

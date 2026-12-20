@@ -82,6 +82,8 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
     if stroke.dash_pattern:
         parts.append(' stroke-dasharray="'
                      + ",".join(_fmt(_px(v)) for v in stroke.dash_pattern) + '"')
+    if stroke.dash_offset != 0.0 and math.isfinite(stroke.dash_offset):
+        parts.append(f' stroke-dashoffset="{_fmt(_px(stroke.dash_offset))}"')
     parts.append(f' stroke-miterlimit="{_fmt(stroke.miter_limit)}"')
     # Workspace-private attribute — see DASH_ALIGN.md §Persistence.
     # Identity-omitted when False; round-trips through jas-authored
@@ -1293,6 +1295,12 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
             except ValueError:
                 dashes = []
                 break
+    dash_offset_raw = _safe_float(node.get("stroke-dashoffset"), 0.0)
+    dash_offset = (
+        dash_offset_raw * _PX_TO_PT
+        if math.isfinite(dash_offset_raw) and dash_offset_raw != 0.0
+        else 0.0
+    )
     miter_limit = _safe_float(node.get("stroke-miterlimit"), _DEFAULT_MITER_LIMIT)
     dash_align_raw = (node.get("data-jas-dash-align-anchors") or "").strip()
     dash_align_anchors = dash_align_raw in ("true", "1")
@@ -1300,7 +1308,8 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         _jas_get(node, "stroke-align"), StrokeAlign.CENTER)
     return Stroke(c, width, lc, lj, opacity, align=align,
                   miter_limit=miter_limit, dash_pattern=tuple(dashes),
-                  dash_align_anchors=dash_align_anchors)
+                  dash_align_anchors=dash_align_anchors,
+                  dash_offset=dash_offset)
 
 
 _TF_NUM_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")

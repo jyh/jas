@@ -833,7 +833,7 @@ impl<'a> Direct2DPainter<'a> {
     /// `brush_on` rather than a correctness requirement — but a reader should
     /// not have to work out which of the two it is at every call site.
     fn stroke_style_on(rt: &ID2D1RenderTarget, s: &StrokeStyle, emit_width: f64) -> Option<ID2D1StrokeStyle> {
-        let props = convert::stroke_properties(s);
+        let props = convert::stroke_properties(s, emit_width);
         let dashes = convert::dash_multiples(&s.dash, emit_width);
         let factory = unsafe { rt.GetFactory() }.ok()?;
         unsafe {
@@ -2133,7 +2133,7 @@ mod tests {
         ];
         let st = StrokeStyle {
             width: 3.0, cap: LineCap::Butt, join: LineJoin::Miter,
-            miter: 10.0, dash: vec![],
+            miter: 10.0, dash: vec![], dash_offset: 0.0,
         };
         let buf = draw(16, 16, |p| p.stroke_path(&tri, &red(), &st, 1.0));
         // The two drawn edges, as a control that the path reached the sink.
@@ -2193,7 +2193,7 @@ mod tests {
             PathCommand::LineTo { x: 8.0, y: 14.0 },
         ];
         let mk = |join| StrokeStyle {
-            width: 6.0, cap: LineCap::Butt, join, miter: 10.0, dash: vec![],
+            width: 6.0, cap: LineCap::Butt, join, miter: 10.0, dash: vec![], dash_offset: 0.0,
         };
         let mitred = draw(16, 16, |p| p.stroke_path(&elbow, &red(), &mk(LineJoin::Miter), 1.0));
         let round = draw(16, 16, |p| p.stroke_path(&elbow, &red(), &mk(LineJoin::Round), 1.0));
@@ -2215,7 +2215,7 @@ mod tests {
             PathCommand::LineTo { x: 14.0, y: 13.0 },
         ];
         let mk = |miter| StrokeStyle {
-            width: 3.0, cap: LineCap::Butt, join: LineJoin::Miter, miter, dash: vec![],
+            width: 3.0, cap: LineCap::Butt, join: LineJoin::Miter, miter, dash: vec![], dash_offset: 0.0,
         };
         let kept = draw(16, 16, |p| p.stroke_path(&spike, &red(), &mk(10.0), 1.0));
         let cut = draw(16, 16, |p| p.stroke_path(&spike, &red(), &mk(1.0), 1.0));
@@ -2236,7 +2236,7 @@ mod tests {
         ];
         let st = StrokeStyle {
             width: 4.0, cap: LineCap::Butt, join: LineJoin::Miter,
-            miter: 10.0, dash: vec![4.0, 4.0],
+            miter: 10.0, dash: vec![4.0, 4.0], dash_offset: 0.0,
         };
         let buf = draw(16, 16, |p| p.stroke_path(&line, &red(), &st, 1.0));
         // 4-on/4-off at width 4 is ONE multiple on, one off: ink 0..4, gap 4..8.
@@ -2337,7 +2337,7 @@ mod tests {
         // equality assertion to mean what it says.
         let st = StrokeStyle {
             width: 4.0, cap: LineCap::Butt, join: LineJoin::Miter,
-            miter: 10.0, dash: vec![],
+            miter: 10.0, dash: vec![], dash_offset: 0.0,
         };
         let buf = draw(16, 16, |p| {
             p.stroke_ellipse_arc(&half, &red(), &st, StrokeAlign::Center, 1.0)
@@ -2509,7 +2509,7 @@ mod tests {
     fn stroke_rect_draws_a_border_and_leaves_the_interior_empty() {
         let s = StrokeStyle {
             width: 2.0, cap: LineCap::Butt, join: LineJoin::Miter,
-            miter: 10.0, dash: vec![],
+            miter: 10.0, dash: vec![], dash_offset: 0.0,
         };
         let buf = draw(16, 16, |p| {
             p.stroke_rect(Rect { x: 4.0, y: 4.0, w: 8.0, h: 8.0 }, &red(), &s, 1.0);
@@ -2531,7 +2531,7 @@ mod tests {
     fn stroke_rect_straddles_the_edge_it_is_given() {
         let s = StrokeStyle {
             width: 2.0, cap: LineCap::Butt, join: LineJoin::Miter,
-            miter: 10.0, dash: vec![],
+            miter: 10.0, dash: vec![], dash_offset: 0.0,
         };
         let buf = draw(16, 16, |p| {
             p.stroke_rect(Rect { x: 4.0, y: 4.0, w: 8.0, h: 8.0 }, &red(), &s, 1.0);
@@ -2555,7 +2555,7 @@ mod tests {
     fn a_dashed_stroke_rect_leaves_gaps() {
         let base = StrokeStyle {
             width: 2.0, cap: LineCap::Butt, join: LineJoin::Miter,
-            miter: 10.0, dash: vec![],
+            miter: 10.0, dash: vec![], dash_offset: 0.0,
         };
         let dashed = StrokeStyle { dash: vec![2.0, 2.0], ..base.clone() };
         let painted = |s: &StrokeStyle| {
@@ -3122,7 +3122,7 @@ mod tests {
     fn ring_stroke() -> StrokeStyle {
         StrokeStyle {
             width: 8.0, cap: LineCap::Butt, join: LineJoin::Miter,
-            miter: 10.0, dash: vec![],
+            miter: 10.0, dash: vec![], dash_offset: 0.0,
         }
     }
 

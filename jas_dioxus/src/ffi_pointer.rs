@@ -633,6 +633,7 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
             join: crate::geometry::element::LineJoin::Miter,
             miter: 10.0,
             dash: Vec::new(),
+            dash_offset: 0.0,
         };
         // `ARTBOARD_BORDER_COLOR`, rgb(48,48,48).
         let ink = crate::painter::Brush::Solid(crate::geometry::element::Color::rgb(48.0 / 255.0, 48.0 / 255.0, 48.0 / 255.0));

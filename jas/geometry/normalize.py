@@ -6,6 +6,7 @@ transparency is expressed through opacity attributes rather than
 color alpha channels.
 """
 
+import math
 from dataclasses import replace
 
 from document.document import Document
@@ -77,6 +78,11 @@ def _normalize_stroke(stroke: Stroke) -> Stroke:
                   align=stroke.align,
                   dash_pattern=stroke.dash_pattern,
                   dash_align_anchors=stroke.dash_align_anchors,
+                  dash_offset=(
+                      stroke.dash_offset
+                      if math.isfinite(stroke.dash_offset) and stroke.dash_offset != 0.0
+                      else 0.0
+                  ),
                   start_arrow=stroke.start_arrow,
                   end_arrow=stroke.end_arrow,
                   start_arrow_scale=stroke.start_arrow_scale,

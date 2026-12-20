@@ -1643,6 +1643,8 @@ func scaleElemStrokeWidth(_ elem: Element, _ factor: Double) -> Element {
         linecap: stroke.linecap, linejoin: stroke.linejoin,
         miterLimit: stroke.miterLimit, align: stroke.align,
         dashPattern: stroke.dashPattern,
+        dashOffset: stroke.dashOffset,
+        dashAlignAnchors: stroke.dashAlignAnchors,
         startArrow: stroke.startArrow, endArrow: stroke.endArrow,
         startArrowScale: stroke.startArrowScale, endArrowScale: stroke.endArrowScale,
         arrowAlign: stroke.arrowAlign, opacity: stroke.opacity)

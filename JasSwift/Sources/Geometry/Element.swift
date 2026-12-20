@@ -725,6 +725,9 @@ public struct Stroke: Equatable, Hashable {
     public let miterLimit: Double
     public let align: StrokeAlign
     public let dashPattern: [Double]
+    /// SVG `stroke-dashoffset` in points (0.0 = start at pattern origin).
+    /// Ignored when `dashAlignAnchors` is true (STROKE.md).
+    public let dashOffset: Double
     /// When true, per-segment dash and gap lengths flex so a dash is
     /// centered on every anchor and a full dash sits at each open path
     /// end. When false (default), the dash pattern lays out by exact
@@ -739,7 +742,7 @@ public struct Stroke: Equatable, Hashable {
 
     public init(color: Color, width: Double = 1.0, linecap: LineCap = .butt, linejoin: LineJoin = .miter,
                 miterLimit: Double = 10.0, align: StrokeAlign = .center,
-                dashPattern: [Double] = [], dashAlignAnchors: Bool = false,
+                dashPattern: [Double] = [], dashOffset: Double = 0.0, dashAlignAnchors: Bool = false,
                 startArrow: Arrowhead = .none, endArrow: Arrowhead = .none,
                 startArrowScale: Double = 100.0, endArrowScale: Double = 100.0,
                 arrowAlign: ArrowAlign = .tipAtEnd, opacity: Double = 1.0) {
@@ -750,6 +753,7 @@ public struct Stroke: Equatable, Hashable {
         self.miterLimit = miterLimit
         self.align = align
         self.dashPattern = dashPattern
+        self.dashOffset = dashOffset
         self.dashAlignAnchors = dashAlignAnchors
         self.startArrow = startArrow
         self.endArrow = endArrow
@@ -766,7 +770,7 @@ public struct Stroke: Equatable, Hashable {
     public func withWidth(_ width: Double) -> Stroke {
         Stroke(color: color, width: width, linecap: linecap, linejoin: linejoin,
                miterLimit: miterLimit, align: align,
-               dashPattern: dashPattern, dashAlignAnchors: dashAlignAnchors,
+               dashPattern: dashPattern, dashOffset: dashOffset, dashAlignAnchors: dashAlignAnchors,
                startArrow: startArrow, endArrow: endArrow,
                startArrowScale: startArrowScale, endArrowScale: endArrowScale,
                arrowAlign: arrowAlign, opacity: opacity)
@@ -778,7 +782,7 @@ public struct Stroke: Equatable, Hashable {
     public func withLinecap(_ linecap: LineCap) -> Stroke {
         Stroke(color: color, width: width, linecap: linecap, linejoin: linejoin,
                miterLimit: miterLimit, align: align,
-               dashPattern: dashPattern, dashAlignAnchors: dashAlignAnchors,
+               dashPattern: dashPattern, dashOffset: dashOffset, dashAlignAnchors: dashAlignAnchors,
                startArrow: startArrow, endArrow: endArrow,
                startArrowScale: startArrowScale, endArrowScale: endArrowScale,
                arrowAlign: arrowAlign, opacity: opacity)

@@ -96,6 +96,7 @@ fn scaled_stroke(s: &Option<Stroke>, k: f64) -> Option<Stroke> {
         for d in s.dash_pattern.iter_mut() {
             *d *= k;
         }
+        s.dash_offset *= k;
     }
     Some(s)
 }

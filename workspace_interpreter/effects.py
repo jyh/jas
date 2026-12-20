@@ -2249,7 +2249,7 @@ def _stroke_to_attrs(stroke) -> dict:
     }
 
 
-def _stroke_from_attrs(attrs: dict, color=None):
+def _stroke_from_attrs(attrs: dict, color=None, dash_offset: float = 0.0):
     """The law's flat attribute map back as a geometry ``Stroke``.
 
     ``color`` is the colour OBJECT to install, bypassing ``attrs["color"]``
@@ -2287,6 +2287,7 @@ def _stroke_from_attrs(attrs: dict, color=None):
                      if attrs["arrow_align"] == "center_at_end"
                      else ArrowAlign.TIP_AT_END),
         opacity=attrs["opacity"],
+        dash_offset=dash_offset,
     )
 
 
@@ -2545,7 +2546,8 @@ def apply_stroke_panel_to_selection(
             # the hex in base_attrs would demote its space, drop its alpha
             # and quantise it to 8 bits.
             return with_stroke(leaf, _stroke_from_attrs(
-                new_attrs, color=(base or fallback).color))
+                new_attrs, color=(base or fallback).color,
+                dash_offset=(base.dash_offset if base is not None else 0.0)))
 
         new_doc = doc
         for es in doc.selection:
@@ -2592,7 +2594,8 @@ def apply_stroke_panel_to_selection(
             _stroke_to_attrs(default_stroke) if default_stroke is not None
             else fallback_attrs,
             panel, group, committed_width),
-        color=default_base.color)
+        color=default_base.color,
+        dash_offset=(default_stroke.dash_offset if default_stroke is not None else 0.0))
 
 
 # Rendering-affecting stroke state keys. Mirrors OCaml's
@@ -3269,7 +3272,8 @@ def subscribe_active_color(store: StateStore, controller_getter) -> None:
                 attrs = recolor_stroke(
                     _stroke_to_attrs(base) if base is not None else None,
                     hex_color)
-                return with_stroke(leaf, _stroke_from_attrs(attrs))
+                return with_stroke(leaf, _stroke_from_attrs(
+                    attrs, dash_offset=(base.dash_offset if base is not None else 0.0)))
         else:
             def _edit_leaf(leaf):
                 base = element_fill(leaf)
@@ -3329,7 +3333,10 @@ def subscribe_active_color(store: StateStore, controller_getter) -> None:
                     return
                 base = (_stroke_to_attrs(model.default_stroke)
                         if model.default_stroke is not None else None)
-                stroke = _stroke_from_attrs(recolor_stroke(base, raw))
+                stroke = _stroke_from_attrs(
+                    recolor_stroke(base, raw),
+                    dash_offset=(model.default_stroke.dash_offset
+                                 if model.default_stroke is not None else 0.0))
             elif raw is None:
                 stroke = None
             else:

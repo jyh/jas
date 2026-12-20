@@ -13,7 +13,7 @@ import Foundation
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
 private let paintNames = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
-                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray"]
+                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset"]
 /// The font and layout a text takes from above it. (A decoration is not
 /// inherited, it is drawn across everything inside: the same thing here.)
 private let fontNames = ["font-family", "font-size", "font-weight", "font-style", "font-variant", "text-transform",
@@ -670,6 +670,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     let (diagonal, font) = (here.diagonal, here.font)
     for p in ["opacity", "fill-opacity", "stroke-opacity"] { remake(node, p) { length($0, 1, 1) } }
     remake(node, "stroke-width") { length($0, diagonal, font) }
+    remake(node, "stroke-dashoffset") { length($0, diagonal, font) }
     if let list = node.said("stroke-dasharray"), list.contains(where: { $0 == "%" || $0.isASCII && $0.isLetter }) {
         let words = list.split(whereSeparator: { $0 == "," || $0.isWhitespace })
         let each = words.compactMap { length(String($0), diagonal, font) }

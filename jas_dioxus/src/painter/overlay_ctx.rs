@@ -232,6 +232,7 @@ impl<'a> OverlayCtx<'a> {
             join: LineJoin::Miter,
             miter: 10.0,
             dash: self.dash.clone(),
+            dash_offset: 0.0,
         }
     }
 

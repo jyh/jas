@@ -73,6 +73,7 @@ private func normalizeStroke(_ stroke: Stroke) -> Stroke {
            linecap: stroke.linecap, linejoin: stroke.linejoin,
            miterLimit: stroke.miterLimit, align: stroke.align,
            dashPattern: stroke.dashPattern,
+           dashOffset: (stroke.dashOffset.isFinite && stroke.dashOffset != 0.0) ? stroke.dashOffset : 0.0,
            dashAlignAnchors: stroke.dashAlignAnchors,
            startArrow: stroke.startArrow, endArrow: stroke.endArrow,
            startArrowScale: stroke.startArrowScale,

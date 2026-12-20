@@ -131,6 +131,7 @@ def _scaled_stroke(s: Stroke | None, k: float) -> Stroke | None:
         s,
         width=s.width * k,
         dash_pattern=tuple(d * k for d in s.dash_pattern),
+        dash_offset=s.dash_offset * k,
     )
 
 

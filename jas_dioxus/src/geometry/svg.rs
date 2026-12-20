@@ -447,6 +447,9 @@ fn stroke_attrs(stroke: &Option<Stroke>) -> String {
                     .collect();
                 parts.push(format!(" stroke-dasharray=\"{}\"", vals.join(",")));
             }
+            if s.dash_offset != 0.0 && s.dash_offset.is_finite() {
+                parts.push(format!(" stroke-dashoffset=\"{}\"", fmt(px(s.dash_offset))));
+            }
             parts.push(format!(" stroke-miterlimit=\"{}\"", fmt(s.miter_limit)));
             // Custom workspace-private attribute — see DASH_ALIGN.md
             // §Persistence. Identity-omitted when false; round-trips
@@ -3188,6 +3191,10 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
         }
         (arr, n as u8)
     };
+    let dash_offset = match get_s(node, "stroke-dashoffset", "").trim().parse::<f64>() {
+        Ok(v) if v.is_finite() && v != 0.0 => pt(v),
+        _ => 0.0,
+    };
     let miter_limit = get_f(node, "stroke-miterlimit", default_miter_limit());
     let dash_align_anchors = matches!(
         get_s(node, "data-jas-dash-align-anchors", "").trim(),
@@ -3208,7 +3215,7 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
         "outside" => StrokeAlign::Outside,
         _ => StrokeAlign::Center,
     };
-    Some(Stroke { color, width, linecap: lc, linejoin: lj, miter_limit, align, dash_pattern, dash_len, dash_align_anchors, start_arrow, end_arrow, start_arrow_scale, end_arrow_scale, arrow_align, opacity })
+    Some(Stroke { color, width, linecap: lc, linejoin: lj, miter_limit, align, dash_pattern, dash_len, dash_offset, dash_align_anchors, start_arrow, end_arrow, start_arrow_scale, end_arrow_scale, arrow_align, opacity })
 }
 
 /// A `transform` attribute: a LIST of functions (SVG 1.1 §7.6), composed so
@@ -7292,6 +7299,75 @@ mod tests {
             !svg.contains("data-jas-dash-align-anchors"),
             "attr must be omitted when false, got: {svg}",
         );
+    }
+
+    #[test]
+    fn dash_offset_roundtrips_through_svg_binary_test_json_and_scaling() {
+        use crate::geometry::binary::{binary_to_document, document_to_binary};
+        use crate::geometry::test_json::{document_to_test_json, test_json_to_document};
+        use crate::geometry::transformed::map_element_geometry;
+
+        // Non-zero offset: emitted in SVG, test JSON, and binary (element 14).
+        let mut stroke = Stroke::new(Color::rgb(0.0, 0.0, 0.0), 2.0);
+        stroke.dash_pattern = [6.0, 3.0, 0.0, 0.0, 0.0, 0.0];
+        stroke.dash_len = 2;
+        stroke.dash_offset = -1.5;
+        let rect = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 100.0, height: 60.0, rx: 0.0, ry: 0.0,
+            fill: None,
+            stroke: Some(stroke),
+            common: CommonProps::default(),
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let doc = make_doc(vec![rect.clone()]);
+
+        // SVG round-trip (-1.5 pt -> -2 px).
+        let svg = document_to_svg(&doc);
+        assert!(svg.contains("stroke-dashoffset=\"-2\""), "expected stroke-dashoffset in SVG: {svg}");
+        let from_svg = svg_to_document(&svg);
+        let Element::Rect(r_svg) = &*from_svg.layers[0].children().unwrap()[0] else { panic!("expected Rect"); };
+        assert!((r_svg.stroke.unwrap().dash_offset - (-1.5)).abs() < 1e-9);
+
+        // Test JSON round-trip.
+        let json = document_to_test_json(&doc);
+        assert!(json.contains("\"dash_offset\":-1.5"), "expected dash_offset in test_json: {json}");
+        let from_json = test_json_to_document(&json);
+        let Element::Rect(r_json) = &*from_json.layers[0].children().unwrap()[0] else { panic!("expected Rect"); };
+        assert!((r_json.stroke.unwrap().dash_offset - (-1.5)).abs() < 1e-9);
+
+        // Binary round-trip.
+        let bin = document_to_binary(&doc, false);
+        let from_bin = binary_to_document(&bin).unwrap();
+        let Element::Rect(r_bin) = &*from_bin.layers[0].children().unwrap()[0] else { panic!("expected Rect"); };
+        assert!((r_bin.stroke.unwrap().dash_offset - (-1.5)).abs() < 1e-9);
+
+        // Identity omission when dash_offset == 0.0.
+        let zero_doc = make_doc(vec![Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 100.0, height: 60.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: Some(Stroke::new(Color::BLACK, 1.0)),
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        })]);
+        assert!(!document_to_svg(&zero_doc).contains("stroke-dashoffset"));
+        assert!(!document_to_test_json(&zero_doc).contains("dash_offset"));
+
+        // Foreign SVG: inherited from <g> and unit conversion (6pt == 8px -> 6pt).
+        let foreign = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><g stroke="#000" stroke-dasharray="16" stroke-dashoffset="6pt"><line x1="0" y1="10" x2="80" y2="10"/></g></svg>"##;
+        let from_foreign = svg_to_document(foreign);
+        let Element::Line(l) = &*from_foreign.layers[0].children().unwrap()[0] else { panic!("expected Line"); };
+        assert!((l.stroke.unwrap().dash_offset - 6.0).abs() < 1e-6);
+
+        // Transformed scaling: child's own transform scales dash_offset by sqrt(|det|);
+        // wrapper Scale-Strokes-OFF transform leaves dash_offset unchanged.
+        let scale2 = Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 };
+        let mut scaled_child = rect.clone();
+        scaled_child.common_mut().transform = Some(scale2);
+        let mapped_own = map_element_geometry(&scaled_child, &Transform::IDENTITY);
+        let Element::Rect(r_on) = mapped_own else { panic!("expected Rect"); };
+        assert!((r_on.stroke.unwrap().dash_offset - (-3.0)).abs() < 1e-9);
+        let mapped_off = map_element_geometry(&rect, &scale2);
+        let Element::Rect(r_off) = mapped_off else { panic!("expected Rect"); };
+        assert!((r_off.stroke.unwrap().dash_offset - (-1.5)).abs() < 1e-9);
     }
 
     #[test]
