@@ -319,6 +319,49 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path, box: CGRect) -> Bool {
     return false  // other brush types → plain stroke fallback
 }
 
+/// How far perpendicular to a path's spine the brush `slug` (with `overrides`
+/// and `strokeWeight`) can paint, for `paintedBox`. Mirrors Rust `brush_stroke_reach`.
+/// - `nil`: `slug` is not in the installed libraries (box unknown).
+/// - `.some(.some(reach))`: a brush type this renderer draws; no pixel reaches
+///   further than `reach` from the path geometry.
+/// - `.some(.none)`: a brush type that falls back to the plain stroke.
+internal func brushStrokeReach(_ slug: String, overrides: String?, strokeWeight: Double) -> Double?? {
+    guard let master = lookupBrush(slug) else { return nil }
+    let brush = effectiveBrush(master: master, overrides: overrides)
+    if let cal = calligraphicFromJson(brush) {
+        return .some(abs(cal.size) * max(abs(cal.roundness) / 100.0, 1.0) / 2.0)
+    }
+    if let art = artFromJson(brush, strokeWeight) {
+        let hOut = abs((art.scale / 100.0) * art.strokeWeight)
+        var maxRel = 0.0
+        if art.artworkHeight > 0 {
+            for poly in art.artwork {
+                for pt in poly {
+                    maxRel = max(maxRel, abs((pt[1] - art.artworkHeight / 2.0) / art.artworkHeight))
+                }
+            }
+        }
+        return .some(maxRel * hOut)
+    }
+    if let pat = patternFromJson(brush, strokeWeight) {
+        let ribbon = abs((pat.scale / 100.0) * pat.strokeWeight)
+        var maxRel = 0.0
+        if pat.tileHeight > 0 {
+            for poly in pat.side {
+                for pt in poly {
+                    maxRel = max(maxRel, abs((pt[1] - pat.tileHeight / 2.0) / pat.tileHeight))
+                }
+            }
+        }
+        return .some(maxRel * ribbon)
+    }
+    if let br = bristleFromJson(brush, strokeWeight) {
+        let bw = abs(br.size * br.strokeWeight)
+        return .some(bw / 2.0 + br.lineWidth() * 10.0)
+    }
+    return .some(nil)
+}
+
 // MARK: - Element drawing
 
 private func cgColor(_ c: Color, opacity: Double) -> CGColor {
@@ -1302,6 +1345,9 @@ private func compositeMaskArtwork(
                 devRect = devRect.intersection(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height)).integral
             }
             let w = Int(devRect.width), h = Int(devRect.height)
+            if ctx.width > 0 && ctx.height > 0 && (w <= 0 || h <= 0) {
+                return
+            }
             if w > 0, h > 0, w <= 8192, h <= 8192,
                let space = CGColorSpace(name: CGColorSpace.sRGB) ?? Optional(CGColorSpaceCreateDeviceRGB()),
                let off = CGContext(
@@ -1345,7 +1391,12 @@ private func compositeMaskArtwork(
         }
     }
     ctx.setBlendMode(op)
-    beginLayer(ctx)
+    let clipBox = ctx.boundingBoxOfClipPath
+    if !clipBox.isEmpty && !clipBox.isInfinite {
+        beginLayer(ctx, in: clipBox)
+    } else {
+        beginLayer(ctx)
+    }
     ctx.setBlendMode(.normal)
     ctx.setAlpha(1.0)
     drawElement(ctx, mask.subtreeElement)
@@ -1440,14 +1491,27 @@ private func drawElementWithMask(
     ancestorAlpha: Double = 1.0
 ) {
     ctx.saveGState()
+    let effectiveVis = min(ancestorVis, elem.visibility)
+    if effectiveVis == .invisible {
+        ctx.restoreGState()
+        return
+    }
     // The element's own opacity is spent once, on the finished picture, and the
     // parents' goes into each thing it paints (OPACITY.md, the masked element is
     // an isolated layer; A6 §6.2), as in Rust's two painters. Each is spent in
     // one place only: own² and a lost parent were both bugs here once
     // (NestedOpacityTests).
     ctx.setAlpha(CGFloat(elementOpacity(elem)))
-    setElementBlend(ctx, blendModeAt(elem, min(ancestorVis, elem.visibility)))
-    beginLayer(ctx)
+    setElementBlend(ctx, blendModeAt(elem, effectiveVis))
+    if effectiveVis != .outline, let (x, y, w, h) = paintedBox(elem, _currentRefResolver) {
+        if w <= 0 || h <= 0 {
+            ctx.restoreGState()
+            return
+        }
+        beginLayer(ctx, in: CGRect(x: x, y: y, width: w, height: h))
+    } else {
+        beginLayer(ctx)
+    }
     // A PDF has no such compositing: there the mask is a picture of what it
     // leaves, and the layer is drawn through it.
     clip(ctx, toAlphaOf: { cg in

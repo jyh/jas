@@ -118,6 +118,81 @@ private func drawsAsItSays(_ file: Data, atLeast floor: Int) throws {
     #expect(paintedBox(group([square(nil), square(nil, nil, .outline)]), NullResolver()) == nil, "a hairline is as wide as the view makes it")
 }
 
+/// Row 586: `paintedBox` knows brushes, area text (letters in a frame),
+/// text on a path, and compound shapes. Rust's twin is `the_box_for_brushes_text_and_compounds`.
+@Test func theBoxForBrushesTextAndCompounds() throws {
+    // 1. Compound shape: union of (10,20,30,40) and (25,30,30,40) => (10,20,45,50), plus stroke reach.
+    let compound = Element.live(.compoundShape(CompoundShape(
+        operation: .union,
+        operands: [
+            .rect(Rect(x: 10, y: 20, width: 30, height: 40, fill: Fill(color: .black))),
+            .rect(Rect(x: 25, y: 30, width: 30, height: 40, fill: Fill(color: .black))),
+        ],
+        name: nil,
+        fill: Fill(color: .black),
+        stroke: Stroke(color: .black, width: 2, miterLimit: 4)
+    )))
+    let cb = try #require(paintedBox(compound, NullResolver()), "compound shape paintedBox must be known")
+    let wantC: BBox = (2, 12, 61, 66)
+    #expect([cb.x - wantC.x, cb.y - wantC.y, cb.width - wantC.width, cb.height - wantC.height].allSatisfy { abs($0) < 1e-6 }, "compound: \(cb), want \(wantC)")
+    let emptyCompound = Element.live(.compoundShape(CompoundShape(operation: .union, operands: [], name: nil, fill: Fill(color: .black), stroke: Stroke(color: .black, width: 2))))
+    let ecb = try #require(paintedBox(emptyCompound, NullResolver()))
+    #expect(ecb == (0, 0, 0, 0), "empty compound paints nothing")
+
+    // 2. Area text (letters in a frame): known, and covers overflowing lines below `height`.
+    let area = Element.text(Text(
+        x: 10, y: 20,
+        tspans: [Tspan(content: "alpha beta gamma delta epsilon zeta")],
+        fontSize: 16, width: 40, height: 10, fill: Fill(color: .black)
+    ))
+    let ab = try #require(paintedBox(area, NullResolver()), "area text paintedBox must be known")
+    #expect(ab.x <= 10 && ab.y <= 20 && ab.x + ab.width >= 50 && ab.y + ab.height > 70, "area text box must cover frame and overflow: \(ab)")
+
+    // 3. Text on a path: known for straight/cubic paths, nil for smooth/arc segments.
+    let tp = Element.textPath(TextPath(
+        d: [.moveTo(10, 50), .lineTo(110, 50)],
+        tspans: [Tspan(content: "hello")],
+        fontSize: 14, fill: Fill(color: .black)
+    ))
+    let tpb = try #require(paintedBox(tp, NullResolver()), "text on a path paintedBox must be known")
+    #expect(abs(tpb.x - (10 - 28)) < 1e-6 && abs(tpb.y - (50 - 28)) < 1e-6 && abs(tpb.width - (100 + 56)) < 1e-6 && abs(tpb.height - 56) < 1e-6, "textPath: \(tpb)")
+    let tpArc = Element.textPath(TextPath(
+        d: [.moveTo(10, 50), .lineTo(110, 50), .arcTo(rx: 10, ry: 10, rotation: 0, largeArc: false, sweep: true, x: 130, y: 50)],
+        tspans: [Tspan(content: "hello")],
+        fontSize: 14, fill: Fill(color: .black)
+    ))
+    #expect(paintedBox(tpArc, NullResolver()) == nil, "text on an arc path stays unknown")
+
+    // 4. Brushed path: known when brush is registered (calligraphic, art, pattern, bristle); nil when missing.
+    try withCanvasBrushRegistry {
+        let saved = canvasBrushLibrariesSnapshot()
+        defer { setCanvasBrushLibraries(saved) }
+        setCanvasBrushLibraries([
+            "lib": ["brushes": [
+                ["slug": "cal", "type": "calligraphic", "angle": 0.0, "roundness": 100.0, "size": 20.0],
+                ["slug": "art", "type": "art", "scale": 200.0, "artwork": ["width": 100.0, "height": 20.0, "polygons": [[[0.0, 0.0], [100.0, 0.0], [100.0, 20.0], [0.0, 20.0]]]]],
+                ["slug": "pat", "type": "pattern", "scale": 150.0, "spacing": 0.0, "tiles": ["side": ["width": 50.0, "height": 10.0, "polygons": [[[0.0, 0.0], [50.0, 0.0], [50.0, 10.0], [0.0, 10.0]]]]]],
+                ["slug": "bri", "type": "bristle", "size": 10.0, "density": 50.0, "thickness": 30.0, "opacity": 40.0],
+            ]]
+        ])
+        func brushed(_ slug: String, _ width: Double, _ transform: Transform? = nil) -> Element {
+            .path(Path(d: [.moveTo(20, 30), .lineTo(80, 30)], fill: nil, stroke: Stroke(color: .black, width: width),
+                       transform: transform, strokeBrush: slug, fillRule: .nonzero))
+        }
+        let calB = try #require(paintedBox(brushed("lib/cal", 1), NullResolver()), "calligraphic brush paintedBox")
+        #expect(abs(calB.x - 10) < 1e-6 && abs(calB.y - 20) < 1e-6 && abs(calB.width - 80) < 1e-6 && abs(calB.height - 20) < 1e-6, "cal: \(calB)")
+        let artB = try #require(paintedBox(brushed("lib/art", 5), NullResolver()), "art brush paintedBox")
+        #expect(abs(artB.x - 15) < 1e-6 && abs(artB.y - 25) < 1e-6 && abs(artB.width - 70) < 1e-6 && abs(artB.height - 10) < 1e-6, "art: \(artB)")
+        let patB = try #require(paintedBox(brushed("lib/pat", 4), NullResolver()), "pattern brush paintedBox")
+        #expect(abs(patB.x - 17) < 1e-6 && abs(patB.y - 27) < 1e-6 && abs(patB.width - 66) < 1e-6 && abs(patB.height - 6) < 1e-6, "pat: \(patB)")
+        let briB = try #require(paintedBox(brushed("lib/bri", 2), NullResolver()), "bristle brush paintedBox")
+        #expect(briB.x <= 10 && briB.y <= 20 && briB.x + briB.width >= 90 && briB.y + briB.height >= 40, "bri: \(briB)")
+        #expect(paintedBox(brushed("lib/missing", 2), NullResolver()) == nil, "unregistered brush slug stays unknown")
+        let scB = try #require(paintedBox(brushed("lib/cal", 1, .scale(2, 2)), NullResolver()))
+        #expect(abs(scB.x - 20) < 1e-6 && abs(scB.y - 40) < 1e-6 && abs(scB.width - 160) < 1e-6 && abs(scB.height - 40) < 1e-6, "scaled cal: \(scB)")
+    }
+}
+
 /// An outline shows the shape and not its looks: a black hairline screened onto
 /// a white page would be no line. Rust's twin is in `canvas/render.rs`.
 @Test func anOutlineIsNotBlendedOnThePage() throws {

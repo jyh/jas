@@ -2399,8 +2399,8 @@ public func isDrawnApart(_ elem: Element, _ vis: Visibility, _ resolver: Element
 
 /// A box, in the frame `elem` stands in, that holds all it paints, so that its
 /// layer need be no larger: one of the whole page takes 11 ms here. Nil where
-/// that is not known: a brush, an outline's hairline, a smooth or an arc
-/// segment, letters in a frame, along a path or moved one by one, a shape worked out from others.
+/// that is not known: an unregistered brush, an outline's hairline, a smooth or
+/// an arc segment, letters moved one by one, or a recorded/generated shape.
 /// `resolver` finds a live copy's original. Rust's `painted_box`.
 public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
     func round(_ b: BBox, _ r: Double) -> BBox { (b.x - r, b.y - r, b.width + 2 * r, b.height + 2 * r) }
@@ -2408,6 +2408,18 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
         let at = [(b.x, b.y), (b.x + b.width, b.y), (b.x, b.y + b.height), (b.x + b.width, b.y + b.height)].map { t.applyPoint($0.0, $0.1) }
         let xs = at.map(\.0), ys = at.map(\.1)
         return (xs.min()!, ys.min()!, xs.max()! - xs.min()!, ys.max()! - ys.min()!)
+    }
+    func strokeReach(_ stroke: Stroke?, _ widest: Double) -> Double {
+        // A sharp corner reaches its limit's share of the width, a square end and
+        // a stroke that is all outside less than the width and a half, and no
+        // head further than five widths along and across, at its scale.
+        stroke.map { s in
+            let heads = [(s.startArrow, s.startArrowScale), (s.endArrow, s.endArrowScale)].filter { $0.0 != .none }.map { 7.5 * $0.1 / 100 }
+            return max(s.width, widest) * max(s.miterLimit, 1.5, heads.max() ?? 0)
+        } ?? 0
+    }
+    func hasSmoothOrArc(_ d: [PathCommand]) -> Bool {
+        d.contains { switch $0 { case .arcTo, .smoothCurveTo, .smoothQuadTo: return true; default: return false } }
     }
     if elem.visibility == .outline { return nil }
     let own = elem.transform ?? .identity
@@ -2442,20 +2454,70 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
             guard let b = paintedBox(child, within) else { return nil }
             inner = b
         }
+    case .live(.compoundShape(let cs)):
+        var visiting = VisitSet()
+        let rings = cs.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
+        if rings.isEmpty {
+            inner = (0, 0, 0, 0)
+        } else {
+            inner = round(boundsOfPolygonSet(rings), strokeReach(cs.stroke, 0))
+        }
+    case .live: return nil
     case .text(let t):
         func moved(_ shift: String, _ rest: [String]) -> Bool { !["", "super", "sub"].contains(shift) || rest.contains { !$0.isEmpty } }
-        if t.width > 0 || moved(t.baselineShift, [t.rotate, t.horizontalScale, t.verticalScale])
+        if moved(t.baselineShift, [t.rotate, t.horizontalScale, t.verticalScale])
             || t.tspans.contains(where: { $0.baselineShift != nil || $0.rotate != nil || $0.transform != nil || $0.dx != nil || $0.jasListStyle != nil }) {
             return nil
         }
         // A letter may lean or swing out of its line, by less than two ems.
         let em = t.tspans.compactMap(\.fontSize).reduce(t.fontSize, max)
-        inner = round(elem.withTransformSet(.identity).bounds, 2 * em)
-    case .textPath, .live: return nil
+        if t.width > 0 {
+            let sizeScale = (t.baselineShift == "super" || t.baselineShift == "sub") ? 0.7 : 1.0
+            let effectiveFs = t.fontSize * sizeScale
+            let raw = t.content
+            let content: String
+            if t.textTransform == "uppercase" || t.fontVariant == "small-caps" {
+                content = raw.uppercased()
+            } else if t.textTransform == "lowercase" {
+                content = raw.lowercased()
+            } else {
+                content = raw
+            }
+            let leadingPx = textLeading(t, effectiveFs)
+            let paragraphs = buildParagraphSegments(tspans: t.tspans, content: content, isArea: true)
+            let measure = makeMeasurer(family: t.fontFamily, weight: t.fontWeight, style: t.fontStyle, size: em * sizeScale)
+            let lsPx = letterSpacingPx(t.letterSpacing, t.kerning, fontSize: effectiveFs)
+            let widths = letterWidths(content, measure).map { $0 + lsPx }
+            let layout = layoutTextWithParagraphs(content, maxWidth: t.width, fontSize: leadingPx,
+                                                  paragraphs: paragraphs, measure: measure, perCharWidths: widths)
+            let minX = layout.glyphs.reduce(0.0) { min($0, $1.x) }
+            let maxX = layout.lines.reduce(t.width) { max($0, $1.width) }
+            let minY = layout.lines.reduce(0.0) { min($0, $1.top) }
+            let maxY = layout.lines.reduce(t.height) { max($0, $1.top + $1.height) }
+            inner = round((t.x + minX, t.y + minY, maxX - minX, maxY - minY), 2 * em)
+        } else {
+            inner = round(elem.withTransformSet(.identity).bounds, 2 * em)
+        }
+    case .textPath(let tp):
+        if tp.d.isEmpty {
+            inner = (0, 0, 0, 0)
+        } else if hasSmoothOrArc(tp.d) {
+            return nil
+        } else {
+            let em = tp.tspans.compactMap(\.fontSize).reduce(tp.fontSize, max)
+            let spacing = max(letterSpacingPx(tp.letterSpacing, tp.kerning, fontSize: tp.fontSize), 0.0)
+            inner = round(pathBounds(tp.d), 2 * em + spacing)
+        }
     // The path's own bounds take a smooth or an arc segment for less than is
     // drawn of it.
-    case .path(let p) where p.strokeBrush != nil || p.d.contains(where: {
-        switch $0 { case .arcTo, .smoothCurveTo, .smoothQuadTo: return true; default: return false } }): return nil
+    case .path(let p) where hasSmoothOrArc(p.d): return nil
+    case .path(let p) where p.strokeBrush != nil:
+        let slug = p.strokeBrush!
+        let weight = p.stroke?.width ?? 1.0
+        let widest = p.widthPoints.map { 2 * max($0.widthLeft, $0.widthRight) }.max() ?? 0
+        guard let resolved = brushStrokeReach(slug, overrides: p.strokeBrushOverrides, strokeWeight: weight) else { return nil }
+        let reach = resolved ?? strokeReach(p.stroke, widest)
+        inner = round(pathBounds(p.d), reach)
     default:
         let points: [StrokeWidthPoint]
         switch elem {
@@ -2464,13 +2526,7 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
         default: points = []
         }
         let widest = points.map { 2 * max($0.widthLeft, $0.widthRight) }.max() ?? 0
-        // A sharp corner reaches its limit's share of the width, a square end and
-        // a stroke that is all outside less than the width and a half, and no
-        // head further than five widths along and across, at its scale.
-        let reach = elem.stroke.map { s in
-            let heads = [(s.startArrow, s.startArrowScale), (s.endArrow, s.endArrowScale)].filter { $0.0 != .none }.map { 7.5 * $0.1 / 100 }
-            return max(s.width, widest) * max(s.miterLimit, 1.5, heads.max() ?? 0)
-        } ?? 0
+        let reach = strokeReach(elem.stroke, widest)
         inner = round(withStroke(elem.withTransformSet(.identity), stroke: nil).bounds, reach)
     }
     let box = mapped(inner, own)

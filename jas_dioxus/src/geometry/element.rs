@@ -3660,9 +3660,9 @@ pub fn is_drawn_apart(elem: &Element, vis: Visibility) -> bool {
 }
 
 /// A box, in the frame `elem` stands in, that holds all it paints, so that its
-/// surface need be no larger. None where that is not known: a brush, an
-/// outline's hairline, a smooth or an arc segment, letters in a frame, along a path or moved one by one, a
-/// shape worked out from others.
+/// surface need be no larger. None where that is not known: an unregistered
+/// brush, an outline's hairline, a smooth or an arc segment, letters moved one
+/// by one, or a recorded/generated shape.
 pub fn painted_box(elem: &Element) -> Option<Bounds> {
     use super::live::LiveVariant;
     const NOTHING: Bounds = (0.0, 0.0, 0.0, 0.0);
@@ -3674,6 +3674,18 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
             |(a, b, c, d), &(px, py)| (a.min(px), b.min(py), c.max(px), d.max(py)));
         (x0, y0, x1 - x0, y1 - y0)
     };
+    let stroke_reach = |stroke: Option<&Stroke>, widest: f64| -> f64 {
+        // A sharp corner reaches its limit's share of the width, a square end
+        // and a stroke that is all outside less than the width and a half, and
+        // no head further than five widths along and across, at its scale.
+        stroke.map_or(0.0, |s| {
+            let heads = [(s.start_arrow, s.start_arrow_scale), (s.end_arrow, s.end_arrow_scale)].into_iter()
+                .filter(|(head, _)| *head != Arrowhead::None).fold(0.0, |most: f64, (_, percent)| most.max(7.5 * percent / 100.0));
+            s.width.max(widest) * s.miter_limit.max(1.5).max(heads)
+        })
+    };
+    let has_smooth_or_arc = |d: &[PathCommand]| d.iter().any(|c| matches!(c,
+        PathCommand::ArcTo { .. } | PathCommand::SmoothCurveTo { .. } | PathCommand::SmoothQuadTo { .. }));
     if elem.visibility() == Visibility::Outline {
         return None;
     }
@@ -3700,37 +3712,97 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
             super::transformed::draw_kept(t, |child| drawn = painted_box(child));
             drawn?
         }
+        Element::Live(LiveVariant::CompoundShape(cs)) => {
+            let mut visiting = super::live::VisitSet::new();
+            let rings = cs.evaluate_with(
+                crate::document::id_index::installed_precision(),
+                &crate::document::id_index::InstalledResolver,
+                &mut visiting,
+            );
+            if rings.is_empty() {
+                NOTHING
+            } else {
+                round(super::live::bounds_of_polygon_set(&rings), stroke_reach(cs.stroke.as_ref(), 0.0))
+            }
+        }
+        Element::Live(_) => return None,
         Element::Text(e) => {
             let moved = |shift: &str, rest: [&str; 3]| !matches!(shift, "" | "super" | "sub") || rest.iter().any(|s| !s.is_empty());
             let spans = &e.tspans;
-            if e.width > 0.0 || moved(&e.baseline_shift, [&e.rotate, &e.horizontal_scale, &e.vertical_scale])
+            if moved(&e.baseline_shift, [&e.rotate, &e.horizontal_scale, &e.vertical_scale])
                 || spans.iter().any(|t| t.baseline_shift.is_some() || t.rotate.is_some() || t.transform.is_some() || t.dx.is_some() || t.jas_list_style.is_some())
             {
                 return None;
             }
             // A letter may lean or swing out of its line, by less than two ems.
             let em = spans.iter().filter_map(|t| t.font_size).fold(e.font_size, f64::max);
-            round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em)
+            if e.width > 0.0 {
+                let (size_scale, _) = crate::algorithms::text_runs::baseline_shift(e)?;
+                let effective_fs = e.font_size * size_scale;
+                let raw = e.content();
+                let content_str = if e.text_transform == "uppercase" || e.font_variant == "small-caps" {
+                    raw.to_uppercase()
+                } else if e.text_transform == "lowercase" {
+                    raw.to_lowercase()
+                } else {
+                    raw
+                };
+                let leading_px = crate::algorithms::text_runs::leading(e, effective_fs);
+                let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(spans, &content_str, true);
+                let face = crate::algorithms::text_runs::RunFace {
+                    family: &e.font_family, size: em * size_scale, weight: &e.font_weight, style: &e.font_style,
+                };
+                let measure = crate::text_measure::face_measurer(&face);
+                let ls_em = crate::geometry::tspan::parse_em_as_thousandths(&e.letter_spacing).unwrap_or(0.0)
+                    + crate::geometry::tspan::parse_em_as_thousandths(&e.kerning).unwrap_or(0.0);
+                let ls_px = ls_em * effective_fs / 1000.0;
+                let widths: Vec<f64> = crate::algorithms::text_layout::letter_widths(&content_str, &*measure)
+                    .into_iter().map(|w| w + ls_px).collect();
+                let layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
+                    &content_str, e.width, leading_px, &segments, measure.as_ref(), Some(&widths),
+                );
+                let min_x = layout.glyphs.iter().map(|g| g.x).fold(0.0_f64, f64::min);
+                let max_x = layout.lines.iter().map(|l| l.width).fold(e.width, f64::max);
+                let min_y = layout.lines.iter().map(|l| l.top).fold(0.0_f64, f64::min);
+                let max_y = layout.lines.iter().map(|l| l.top + l.height).fold(e.height, f64::max);
+                round((e.x + min_x, e.y + min_y, max_x - min_x, max_y - min_y), 2.0 * em)
+            } else {
+                round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em)
+            }
         }
-        Element::TextPath(_) | Element::Live(_) => return None,
+        Element::TextPath(e) => {
+            if e.d.is_empty() {
+                NOTHING
+            } else if has_smooth_or_arc(&e.d) {
+                return None;
+            } else {
+                let em = e.tspans.iter().filter_map(|t| t.font_size).fold(e.font_size, f64::max);
+                let ls_em = crate::geometry::tspan::parse_em_as_thousandths(&e.letter_spacing).unwrap_or(0.0)
+                    + crate::geometry::tspan::parse_em_as_thousandths(&e.kerning).unwrap_or(0.0);
+                let spacing = (ls_em * e.font_size / 1000.0).max(0.0);
+                round(path_bounds(&e.d), 2.0 * em + spacing)
+            }
+        }
         // The path's own bounds take a smooth or an arc segment for less than
         // each app draws of it. No opened document holds one.
-        Element::Path(e) if e.stroke_brush.is_some() || e.d.iter().any(|c| matches!(c,
-            PathCommand::ArcTo { .. } | PathCommand::SmoothCurveTo { .. } | PathCommand::SmoothQuadTo { .. })) => return None,
+        Element::Path(e) if has_smooth_or_arc(&e.d) => return None,
+        Element::Path(e) if e.stroke_brush.is_some() => {
+            let slug = e.stroke_brush.as_deref().unwrap();
+            let weight = e.stroke.as_ref().map_or(1.0, |s| s.width);
+            let widest = e.width_points.iter().fold(0.0, |w: f64, p| w.max(2.0 * p.width_left.max(p.width_right)));
+            let reach = match crate::algorithms::brush_json::brush_stroke_reach(slug, e.stroke_brush_overrides.as_deref(), weight)? {
+                Some(r) => r,
+                None => stroke_reach(e.stroke.as_ref(), widest),
+            };
+            round(path_bounds(&e.d), reach)
+        }
         _ => {
             let widest = match elem {
                 Element::Path(PathElem { width_points, .. }) | Element::Line(LineElem { width_points, .. }) =>
                     width_points.iter().fold(0.0, |w: f64, p| w.max(2.0 * p.width_left.max(p.width_right))),
                 _ => 0.0,
             };
-            // A sharp corner reaches its limit's share of the width, a square end
-            // and a stroke that is all outside less than the width and a half, and
-            // no head further than five widths along and across, at its scale.
-            let reach = elem.stroke().map_or(0.0, |s| {
-                let heads = [(s.start_arrow, s.start_arrow_scale), (s.end_arrow, s.end_arrow_scale)].into_iter()
-                    .filter(|(head, _)| *head != Arrowhead::None).fold(0.0, |most: f64, (_, percent)| most.max(7.5 * percent / 100.0));
-                s.width.max(widest) * s.miter_limit.max(1.5).max(heads)
-            });
+            let reach = stroke_reach(elem.stroke(), widest);
             let mut plain = with_stroke(elem, None);
             plain.common_mut().transform = None;
             round(plain.bounds(), reach)
