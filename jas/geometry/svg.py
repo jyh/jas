@@ -17,12 +17,12 @@ from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
     CompoundShape, CurveTo, Element,
-    Ellipse, Fill, Group, Layer, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
+    Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
     SmoothCurveTo,
     SmoothQuadTo, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
-    FillRule, Visibility,
+    FillRule, Visibility, with_fill_gradient, with_stroke_gradient,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.path_ops import plain_segments
@@ -1168,6 +1168,11 @@ def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
         val = node.get("fill")
     if val is None or val.strip().lower() == "none":
         return None
+    if _paint_url_id(val) is not None:
+        fb = _paint_fallback(val)
+        if not fb or fb.lower() == "none":
+            return None
+        val = fb
     c = _parse_color(val)
     if c is None:
         return None
@@ -1180,9 +1185,13 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         val = node.get("stroke")
     if val is None or val.strip().lower() == "none":
         return None
-    c = _parse_color(val)
-    if c is None:
-        return None
+    if _paint_url_id(val) is not None:
+        fb = _paint_fallback(val)
+        c = (_parse_color(fb) if fb and fb.lower() != "none" else None) or RgbColor(0.0, 0.0, 0.0)
+    else:
+        c = _parse_color(val)
+        if c is None:
+            return None
     width = _safe_float(node.get("stroke-width"), 1.0) * _PX_TO_PT
     lc_str = node.get("stroke-linecap", "butt")
     lj_str = node.get("stroke-linejoin", "miter")
@@ -1217,29 +1226,497 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
                   dash_align_anchors=dash_align_anchors)
 
 
+_TF_NUM_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def _parse_transform_str(val: str, scale_lengths: bool = True) -> Transform | None:
+    """Parse an SVG transform list (matrix, translate, scale, rotate, skewX, skewY)."""
+    def _len(v: float) -> float:
+        return _pt(v) if scale_lengths else v
+
+    acc: Transform | None = None
+    rest = val.strip()
+    while rest:
+        open_i = rest.find("(")
+        if open_i < 0:
+            return None
+        close_i = rest.find(")", open_i)
+        if close_i < 0:
+            return None
+        name = rest[:open_i].strip().lstrip(",").strip()
+        inner = rest[open_i + 1:close_i]
+        try:
+            args = [float(tok) for tok in _TF_NUM_RE.findall(inner)]
+        except ValueError:
+            return None
+        if not all(math.isfinite(x) for x in args):
+            return None
+        if name == "matrix" and len(args) == 6:
+            f = Transform(a=args[0], b=args[1], c=args[2],
+                          d=args[3], e=_len(args[4]), f=_len(args[5]))
+        elif name == "translate" and len(args) in (1, 2):
+            ty = args[1] if len(args) == 2 else 0.0
+            f = Transform.translate(_len(args[0]), _len(ty))
+        elif name == "scale" and len(args) in (1, 2):
+            sy = args[1] if len(args) == 2 else args[0]
+            f = Transform.scale(args[0], sy)
+        elif name == "rotate" and len(args) == 1:
+            f = Transform.rotate(args[0])
+        elif name == "rotate" and len(args) == 3:
+            f = Transform.rotate(args[0]).around_point(_len(args[1]), _len(args[2]))
+        elif name == "skewX" and len(args) == 1:
+            f = Transform.shear(math.tan(math.radians(args[0])), 0.0)
+        elif name == "skewY" and len(args) == 1:
+            f = Transform.shear(0.0, math.tan(math.radians(args[0])))
+        else:
+            return None
+        acc = f if acc is None else acc.multiply(f)
+        rest = rest[close_i + 1:].lstrip().lstrip(",").lstrip()
+    return acc
+
+
 def _parse_transform(node: ET.Element) -> Transform | None:
     val = node.get("transform")
     if val is None:
         return None
-    m = re.match(r"matrix\(([^)]+)\)", val)
-    if m:
-        parts = [float(x) for x in m.group(1).split(",")]
-        return Transform(a=parts[0], b=parts[1], c=parts[2],
-                         d=parts[3], e=_pt(parts[4]), f=_pt(parts[5]))
-    m = re.match(r"translate\(([^)]+)\)", val)
-    if m:
-        parts = [float(x) for x in m.group(1).split(",")]
-        ty = parts[1] if len(parts) > 1 else 0.0
-        return Transform.translate(_pt(parts[0]), _pt(ty))
-    m = re.match(r"rotate\(([^)]+)\)", val)
-    if m:
-        return Transform.rotate(float(m.group(1)))
-    m = re.match(r"scale\(([^)]+)\)", val)
-    if m:
-        parts = [float(x) for x in m.group(1).split(",")]
-        sy = parts[1] if len(parts) > 1 else parts[0]
-        return Transform.scale(parts[0], sy)
-    return None
+    return _parse_transform_str(val, scale_lengths=True)
+
+
+# ---------------------------------------------------------------------------
+# Standard SVG gradients (I1b-2, I1b-3, Row 606)
+# ---------------------------------------------------------------------------
+
+_STD_GRADIENT_INHERITED = (
+    "x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy",
+    "gradientUnits", "gradientTransform", "spreadMethod",
+)
+
+_ACTIVE_STD_GRADIENTS: dict[str, dict] = {}
+_ACTIVE_VIEWPORT_PT: tuple[float, float] = (300.0 * _PX_TO_PT, 150.0 * _PX_TO_PT)
+
+
+def _absolute_length_px(s: str) -> float | None:
+    s = s.strip()
+    m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z%]*)", s)
+    if not m:
+        return None
+    try:
+        v = float(m.group(1))
+    except ValueError:
+        return None
+    if not math.isfinite(v):
+        return None
+    unit = m.group(2)
+    per = {
+        "": 1.0,
+        "px": 1.0,
+        "in": 96.0,
+        "cm": 96.0 / 2.54,
+        "mm": 96.0 / 25.4,
+        "pt": 96.0 / 72.0,
+        "pc": 16.0,
+    }.get(unit)
+    if per is None:
+        return None
+    return v * per
+
+
+def _root_viewport_pt(root: ET.Element) -> tuple[float, float]:
+    vb_raw = root.get("viewBox")
+    if vb_raw:
+        parts = [tok for tok in re.split(r"[,\s]+", vb_raw.strip()) if tok]
+        try:
+            vb = [float(p) for p in parts]
+        except ValueError:
+            vb = []
+        if len(vb) == 4 and vb[2] > 0.0 and vb[3] > 0.0:
+            return (_pt(vb[2]), _pt(vb[3]))
+    w_raw = root.get("width")
+    h_raw = root.get("height")
+    w = _absolute_length_px(w_raw) if w_raw else None
+    h = _absolute_length_px(h_raw) if h_raw else None
+    vw = w if (w is not None and w > 0.0) else 300.0
+    vh = h if (h is not None and h > 0.0) else 150.0
+    return (vw * _PX_TO_PT, vh * _PX_TO_PT)
+
+
+def _paint_url_id(v: str) -> str | None:
+    t = v.strip()
+    if not t.startswith("url("):
+        return None
+    close = t.find(")")
+    if close < 0:
+        return None
+    inner = t[4:close].strip()
+    return inner[1:] if inner.startswith("#") else None
+
+
+def _paint_fallback(v: str) -> str:
+    close = v.find(")")
+    if close < 0:
+        return ""
+    return v[close + 1:].strip()
+
+
+def _inline_style_map(node: ET.Element) -> dict[str, str]:
+    out: dict[str, str] = {}
+    style = node.get("style", "")
+    if not style:
+        return out
+    for decl in style.split(";"):
+        if ":" not in decl:
+            continue
+        k, v = decl.split(":", 1)
+        out[k.strip().lower()] = re.sub(r"\s*!important\s*$", "", v.strip(), flags=re.IGNORECASE)
+    return out
+
+
+def _node_current_color_rgb(node: ET.Element, inherited: tuple[RgbColor, float] | None) -> tuple[RgbColor, float] | None:
+    styles = _inline_style_map(node)
+    raw = styles.get("color", node.get("color"))
+    if raw is None:
+        return inherited
+    t = raw.strip()
+    low = t.lower()
+    if low == "initial":
+        return None
+    if low in ("inherit", "unset", "revert", "currentcolor"):
+        return inherited
+    if low == "transparent":
+        return (RgbColor(0.0, 0.0, 0.0), 0.0)
+    c = _parse_color_opt(t)
+    if c is None:
+        return inherited
+    r, g, b, a = c.to_rgba()
+    return (RgbColor(r, g, b), min(max(a, 0.0), 1.0))
+
+
+def _resolve_stop_color(raw: str | None, current: tuple[RgbColor, float] | None) -> tuple[RgbColor, float]:
+    t = (raw if raw is not None else "black").strip()
+    low = t.lower()
+    if low == "transparent":
+        return (RgbColor(0.0, 0.0, 0.0), 0.0)
+    if low == "currentcolor":
+        return current if current is not None else (RgbColor(0.0, 0.0, 0.0), 1.0)
+    c = _parse_color_opt(t)
+    if c is None:
+        return (RgbColor(0.0, 0.0, 0.0), 1.0)
+    r, g, b, a = c.to_rgba()
+    return (RgbColor(r, g, b), min(max(a, 0.0), 1.0))
+
+
+def _rgb_to_hex(r: float, g: float, b: float) -> str:
+    ri = int(round(min(max(r, 0.0), 1.0) * 255.0))
+    gi = int(round(min(max(g, 0.0), 1.0) * 255.0))
+    bi = int(round(min(max(b, 0.0), 1.0) * 255.0))
+    return f"#{ri:02x}{gi:02x}{bi:02x}"
+
+
+def _collect_std_gradients(
+    node: ET.Element,
+    inherited_color: tuple[RgbColor, float] | None,
+    out: dict[str, dict],
+) -> None:
+    here_color = _node_current_color_rgb(node, inherited_color)
+    tag = _strip_ns(node.tag)
+    if tag in ("linearGradient", "radialGradient"):
+        gid = node.get("id")
+        if gid:
+            stops: list[GradientStop] = []
+            for c in node:
+                if _strip_ns(c.tag) != "stop":
+                    continue
+                raw_off = (c.get("offset") or "0").strip()
+                try:
+                    if raw_off.endswith("%"):
+                        off = float(raw_off[:-1].strip()) / 100.0
+                    else:
+                        off = float(raw_off)
+                except ValueError:
+                    continue
+                if not math.isfinite(off):
+                    continue
+                off = min(max(off, 0.0), 1.0)
+                stop_cur = _node_current_color_rgb(c, here_color)
+                c_style = _inline_style_map(c)
+                sc_raw = c_style.get("stop-color", c.get("stop-color"))
+                so_raw = c_style.get("stop-opacity", c.get("stop-opacity"))
+                col, col_alpha = _resolve_stop_color(sc_raw, stop_cur)
+                r, g, b, _ = col.to_rgba()
+                op = min(max(_safe_float(so_raw, 1.0), 0.0), 1.0) * col_alpha
+                stops.append(GradientStop(
+                    color=_rgb_to_hex(r, g, b),
+                    location=off * 100.0,
+                    opacity=op * 100.0,
+                    midpoint_to_next=50.0,
+                ))
+            attrs: dict[str, str] = {}
+            for k, v in node.attrib.items():
+                if k == f"{{{_XLINK_NS}}}href":
+                    attrs["xlink:href"] = v
+                else:
+                    attrs[_strip_ns(k)] = v
+            out[gid] = {
+                "radial": tag == "radialGradient",
+                "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
+                "attrs": attrs,
+                "stops": stops,
+            }
+    for child in node:
+        _collect_std_gradients(child, here_color, out)
+
+
+def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
+    def _href_of(d: dict) -> str | None:
+        h = d["attrs"].get("href") or d["attrs"].get("xlink:href")
+        if h is None:
+            return None
+        return h.strip().lstrip("#")
+
+    resolved: dict[str, dict] = {}
+    for gid, own in found.items():
+        attrs = dict(own["attrs"])
+        stops = list(own["stops"])
+        seen = {gid}
+        nxt = _href_of(own)
+        while nxt is not None:
+            if nxt in seen:
+                break
+            seen.add(nxt)
+            anc = found.get(nxt)
+            if anc is None:
+                break
+            for k in _STD_GRADIENT_INHERITED:
+                if k not in attrs and k in anc["attrs"]:
+                    attrs[k] = anc["attrs"][k]
+            if not stops:
+                stops = list(anc["stops"])
+            nxt = _href_of(anc)
+        resolved[gid] = {
+            "radial": own["radial"],
+            "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
+            "attrs": attrs,
+            "stops": stops,
+        }
+    found.clear()
+    found.update(resolved)
+
+
+def _remap_linear_stops(
+    stops: list[GradientStop],
+    angle_deg: float,
+    parent: tuple[float, float, float, float],
+    fragment: tuple[float, float, float, float],
+) -> list[GradientStop]:
+    """Mirror Rust `gradient_remap::remap_linear_stops`."""
+    if len(stops) < 2:
+        return list(stops)
+
+    def _axis_frame(bbox: tuple[float, float, float, float]) -> tuple[float, float]:
+        bx, by, bw, bh = bbox
+        rad = math.radians(angle_deg)
+        ux = math.cos(rad)
+        uy = -math.sin(rad)
+        cx = bx + bw / 2.0
+        cy = by + bh / 2.0
+        half_diag = math.hypot(bw, bh) / 2.0
+        return (cx * ux + cy * uy, half_diag)
+
+    parent_centre, parent_half = _axis_frame(parent)
+    frag_centre, frag_half = _axis_frame(fragment)
+    if frag_half <= 0.0:
+        return list(stops)
+
+    remapped: list[GradientStop] = []
+    for s in stops:
+        absolute = parent_centre + (2.0 * s.location / 100.0 - 1.0) * parent_half
+        remapped.append(GradientStop(
+            color=s.color,
+            location=50.0 * ((absolute - frag_centre) / frag_half + 1.0),
+            opacity=s.opacity,
+            midpoint_to_next=s.midpoint_to_next,
+        ))
+
+    def _sample(at: float) -> tuple[str, float]:
+        first = remapped[0]
+        last = remapped[-1]
+        if at <= first.location:
+            return (first.color, first.opacity)
+        if at >= last.location:
+            return (last.color, last.opacity)
+        for a, b in zip(remapped, remapped[1:]):
+            if a.location <= at <= b.location:
+                span = b.location - a.location
+                if span <= 0.0:
+                    return (b.color, b.opacity)
+                t = (at - a.location) / span
+                ca = _parse_color_opt(a.color) or RgbColor(0.0, 0.0, 0.0)
+                cb = _parse_color_opt(b.color) or RgbColor(0.0, 0.0, 0.0)
+                ar, ag, ab, _ = ca.to_rgba()
+                br, bg, bb, _ = cb.to_rgba()
+                col = _rgb_to_hex(
+                    ar + (br - ar) * t,
+                    ag + (bg - ag) * t,
+                    ab + (bb - ab) * t,
+                )
+                return (col, a.opacity + (b.opacity - a.opacity) * t)
+        return (last.color, last.opacity)
+
+    out: list[GradientStop] = []
+    c0, o0 = _sample(0.0)
+    out.append(GradientStop(color=c0, location=0.0, opacity=o0, midpoint_to_next=remapped[0].midpoint_to_next))
+    for s in remapped:
+        if 0.0 < s.location < 100.0:
+            out.append(s)
+    c1, o1 = _sample(100.0)
+    out.append(GradientStop(color=c1, location=100.0, opacity=o1, midpoint_to_next=remapped[-1].midpoint_to_next))
+    return out
+
+
+def _gradient_bbox(elem: Element) -> tuple[float, float, float, float]:
+    if isinstance(elem, Rect):
+        return (elem.x, elem.y, elem.width, elem.height)
+    if isinstance(elem, Ellipse):
+        return (elem.cx - elem.rx, elem.cy - elem.ry, elem.rx * 2.0, elem.ry * 2.0)
+    if isinstance(elem, (Polyline, Polygon)):
+        if not elem.points:
+            return (0.0, 0.0, 0.0, 0.0)
+        xs = [p[0] for p in elem.points]
+        ys = [p[1] for p in elem.points]
+        return (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+    return elem.bounds()
+
+
+def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) -> Gradient | None:
+    """Mirror Rust `std_gradient_to_jas` and Swift `stdGradientToJas` (Row 606)."""
+    stops = defn["stops"]
+    if len(stops) < 2:
+        return None
+    attrs = defn["attrs"]
+    user_space = defn["user_space"]
+    bx, by, bw, bh = bbox
+    vp_w, vp_h = _ACTIVE_VIEWPORT_PT
+
+    def _num_obb(k: str, d: float) -> float:
+        raw = attrs.get(k)
+        if raw is None:
+            return d
+        v = raw.strip()
+        try:
+            if v.endswith("%"):
+                return float(v[:-1].strip()) / 100.0
+            return float(v)
+        except ValueError:
+            return d
+
+    def _len_usu(k: str, default_frac: float, ref_pt: float) -> float:
+        raw = attrs.get(k)
+        if raw is None:
+            return default_frac * ref_pt
+        v = raw.strip()
+        if v.endswith("%"):
+            try:
+                return (float(v[:-1].strip()) / 100.0) * ref_pt
+            except ValueError:
+                return default_frac * ref_pt
+        px = _absolute_length_px(v)
+        return _pt(px) if px is not None else default_frac * ref_pt
+
+    if not defn["radial"]:
+        if user_space:
+            gx0 = _len_usu("x1", 0.0, vp_w)
+            gy0 = _len_usu("y1", 0.0, vp_h)
+            gx1 = _len_usu("x2", 1.0, vp_w)
+            gy1 = _len_usu("y2", 0.0, vp_h)
+        else:
+            gx0 = _num_obb("x1", 0.0)
+            gy0 = _num_obb("y1", 0.0)
+            gx1 = _num_obb("x2", 1.0)
+            gy1 = _num_obb("y2", 0.0)
+        vx = gx1 - gx0
+        vy = gy1 - gy0
+        if vx * vx + vy * vy <= 0.0:
+            return None
+        tf_raw = attrs.get("gradientTransform")
+        m = _parse_transform_str(tf_raw, scale_lengths=user_space) if tf_raw else None
+        if m is None:
+            m = Transform()
+        det_m = m.a * m.d - m.b * m.c
+        if abs(det_m) <= 1e-12:
+            return None
+        a = m if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(m)
+        q0 = a.apply_point(gx0, gy0)
+        q1 = a.apply_point(gx1, gy1)
+        det = a.a * a.d - a.b * a.c
+        if abs(det) > 1e-12:
+            tx = -a.a * vy + a.c * vx
+            ty = -a.b * vy + a.d * vx
+            tlen = math.hypot(tx, ty)
+            if tlen <= 1e-12:
+                return None
+            sign = -1.0 if det < 0.0 else 1.0
+            ux = sign * ty / tlen
+            uy = sign * -tx / tlen
+        else:
+            dx = q1[0] - q0[0]
+            dy = q1[1] - q0[1]
+            d = math.hypot(dx, dy)
+            if d <= 0.0:
+                return None
+            ux = dx / d
+            uy = dy / d
+        s0 = q0[0] * ux + q0[1] * uy
+        s1 = q1[0] * ux + q1[1] * uy
+        span = s1 - s0
+        if not (span > 0.0 and math.isfinite(span)):
+            return None
+        angle = math.degrees(math.atan2(-uy + 0.0, ux)) + 0.0
+        side = span / math.sqrt(2.0)
+        mid_x = (q0[0] + q1[0]) / 2.0
+        mid_y = (q0[1] + q1[1]) / 2.0
+        parent = (mid_x - side / 2.0, mid_y - side / 2.0, side, side)
+        remapped = [
+            GradientStop(
+                color=s.color,
+                location=round(s.location * 1e9) / 1e9,
+                opacity=s.opacity,
+                midpoint_to_next=s.midpoint_to_next,
+            )
+            for s in _remap_linear_stops(stops, angle, parent, bbox)
+        ]
+        return Gradient(type=GradientType.LINEAR, angle=angle, stops=tuple(remapped))
+
+    half = max(bw, bh) / 2.0
+    if user_space:
+        vp_diag = math.hypot(vp_w, vp_h) / math.sqrt(2.0)
+        r = _len_usu("r", 0.5, vp_diag)
+    else:
+        r = _num_obb("r", 0.5) * max(bw, bh)
+    aspect_ratio = min(max(100.0 * r / half, 1.0), 1000.0) if half > 0.0 else 100.0
+    return Gradient(type=GradientType.RADIAL, angle=0.0, aspect_ratio=aspect_ratio, stops=tuple(stops))
+
+
+def _attach_std_gradients(here: dict[str, str], elem: Element) -> Element:
+    if not _ACTIVE_STD_GRADIENTS:
+        return elem
+    if not hasattr(elem, "fill_gradient") and not hasattr(elem, "stroke_gradient"):
+        return elem
+    bbox = _gradient_bbox(elem)
+    fill_raw = here.get("fill")
+    if fill_raw and hasattr(elem, "fill_gradient"):
+        gid = _paint_url_id(fill_raw)
+        if gid and gid in _ACTIVE_STD_GRADIENTS:
+            g = _std_gradient_to_jas(_ACTIVE_STD_GRADIENTS[gid], bbox)
+            if g is not None:
+                elem = with_fill_gradient(elem, g)
+    stroke_raw = here.get("stroke")
+    if stroke_raw and hasattr(elem, "stroke_gradient"):
+        gid = _paint_url_id(stroke_raw)
+        if gid and gid in _ACTIVE_STD_GRADIENTS:
+            g = _std_gradient_to_jas(_ACTIVE_STD_GRADIENTS[gid], bbox)
+            if g is not None:
+                elem = with_stroke_gradient(elem, g)
+    return elem
 
 
 def _says_current_compound_schema(node: ET.Element) -> bool:
@@ -1812,9 +2289,11 @@ def _text_anchor_from_attr(v: str | None) -> str:
 def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
     """Parse an SVG XML element into a document Element, blending and hidden as
     the node says (`_kept_attrs`)."""
-    elem = _parse_element_body(node, inherited or {})
+    inh = inherited or {}
+    elem = _parse_element_body(node, inh)
     if elem is None:
         return None
+    elem = _attach_std_gradients(_resolve_node_paint(node, inh), elem)
     mode, visibility = _blend_mode(node), _visibility(node)
     if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
         elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
@@ -2486,8 +2965,15 @@ def svg_to_document(svg: str) -> Document:
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(children=()),))
-    global _DEFAULT_MITER_LIMIT
+    global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
+    prev_grads = _ACTIVE_STD_GRADIENTS
+    prev_vp = _ACTIVE_VIEWPORT_PT
     prev_miter = _DEFAULT_MITER_LIMIT
+    found_grads: dict[str, dict] = {}
+    _collect_std_gradients(root, None, found_grads)
+    _resolve_std_gradient_hrefs(found_grads)
+    _ACTIVE_STD_GRADIENTS = found_grads
+    _ACTIVE_VIEWPORT_PT = _root_viewport_pt(root)
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
     try:
         parsed_setup, parsed_prefs = _parse_jas_print_blocks(root)
@@ -2542,4 +3028,6 @@ def svg_to_document(svg: str) -> Document:
             document_setup=parsed_setup,
             print_preferences=parsed_prefs)))
     finally:
+        _ACTIVE_STD_GRADIENTS = prev_grads
+        _ACTIVE_VIEWPORT_PT = prev_vp
         _DEFAULT_MITER_LIMIT = prev_miter
