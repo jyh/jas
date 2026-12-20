@@ -39,7 +39,8 @@ pick() {
   # shapes apart in the message. That use is driven by the message arms.
   if [ -n "$_b" ] \
      && [ "$_b" != "0000000000000000000000000000000000000000" ] \
-     && git merge-base --is-ancestor "$_b" HEAD 2>/dev/null; then
+     && git merge-base --is-ancestor "$_b" HEAD 2>/dev/null \
+     && [ "$_b" != "$(git rev-parse HEAD)" ]; then
     # ⛔ A PUSH THAT MERGES THE DEFAULT BRANCH IN (row 280's siblings; found on saltbench #270, 2026-12-20): BEFORE..HEAD
     #   then holds the mainline's own commits, scanned when they landed, and saltbench's delta gate re-flagged lines its
     #   ratchets accept (1,132 commits, three accepted lines). When the merge-base with origin/main is NOT under BEFORE, this
@@ -130,6 +131,9 @@ self_test() {
   arm "empty BEFORE falls to the branch delta"      ""      "$BASE..HEAD" 2
   arm "all-zero BEFORE (new branch)"                "0000000000000000000000000000000000000000" "$BASE..HEAD" 2
   arm "unreachable BEFORE (orphaning rewrite)"      "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" "$BASE..HEAD" 2
+  # A NO-OP PUSH (BEFORE IS HEAD: a re-run, or a push of nothing new) must not scan HEAD..HEAD, an empty range the gates
+  # read as a false red; it takes the branch delta, as salt's inline copy does with its `!= HEAD` clause.
+  arm "a no-op push (BEFORE IS HEAD) takes the branch delta, not an empty range" "$TWO" "$BASE..HEAD" 2
 
   # ⛔ THE ARM THIS FILE WAS WRITTEN FOR. Keep the removed commit alive on
   # another ref -- a split stacked PR -- then rewind this branch. cat-file still
@@ -177,6 +181,7 @@ self_test() {
   arm "merge-base IS HEAD -> tip-only, not empty"   ""      "HEAD~1..HEAD" 1
   # An ordinary push to main itself: origin/main IS HEAD, so the merge-in test must not fire (its range would be EMPTY).
   arm "an ordinary push to main keeps BEFORE (origin/main IS HEAD)" "$(git rev-parse HEAD~1)" "$(git rev-parse HEAD~1)..HEAD" 1
+  arm "a no-op push to main (BEFORE IS HEAD) scans the tip, not nothing" "$(git rev-parse HEAD)" "HEAD~1..HEAD" 1
 
   # nothing usable at all: one commit, no origin/main
   r3="$tmp/r3"; git init -q -b main "$r3"; cd "$r3" || return 1
@@ -223,7 +228,7 @@ self_test() {
     echo "pick_scan_range SELF-TEST: $fails failure(s)" >&2
     return 1
   fi
-  echo "pick_scan_range SELF-TEST: OK (17 arms; the ancestry arm keeps the removed"
+  echo "pick_scan_range SELF-TEST: OK (19 arms; the ancestry arm keeps the removed"
   echo "  commit alive on another ref, which is the case cat-file cannot see;"
   echo "  every arm asserts its range names at least one commit)"
   return 0
