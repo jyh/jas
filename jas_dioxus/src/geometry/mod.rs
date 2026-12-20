@@ -5,6 +5,7 @@ pub mod measure;
 pub mod normalize;
 pub mod path_ops;
 pub mod pdf;
+pub mod font_file;
 pub(crate) mod pdf_faces;
 mod pdf_painter;
 pub mod regular_shapes;
