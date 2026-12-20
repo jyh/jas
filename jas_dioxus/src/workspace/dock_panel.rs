@@ -860,25 +860,17 @@ pub(crate) struct DragState {
     pub layout_revision: Signal<u64>,
 }
 
-/// The document view a panel reads: all of it but the keys that hold every
-/// element of the document, which only a panel whose spec names them gets. An
-/// action builds its own scope (`build_appstate_ctx`) and has them always.
+/// Whether a panel with this spec reads `key` of the document view: it names
+/// the key, or (for `top_level_layers`) it calls `element_at(...)`, which reads
+/// that key without the spec spelling it (row 577).
 fn panel_needs_document_key(spec: &str, key: &str) -> bool {
     spec.contains(key) || (key == "top_level_layers" && spec.contains("element_at("))
 }
 
-#[cfg(test)]
-fn document_view_for_spec(spec: &str, view: &serde_json::Value) -> serde_json::Value {
-    const OF_EVERY_ELEMENT: &[&str] = &["element_tree", "top_level_layers", "element_selection"];
-    let Some(keys) = view.as_object() else { return view.clone() };
-    let left_out: Vec<&'static str> = OF_EVERY_ELEMENT
-        .iter()
-        .copied()
-        .filter(|k| !panel_needs_document_key(spec, k))
-        .collect();
-    keys.iter().filter(|(k, _)| !left_out.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
-}
-
+/// The document view a panel reads: all of it but the keys that hold every
+/// element of the document, which only a panel whose spec needs them gets
+/// (`panel_needs_document_key`). An action builds its own scope
+/// (`build_appstate_ctx`) and has them always.
 fn document_view_for(content_id: &str, ws: &Workspace, view: &serde_json::Value) -> serde_json::Value {
     const OF_EVERY_ELEMENT: &[&str] = &["element_tree", "top_level_layers", "element_selection"];
     thread_local! {
@@ -2864,18 +2856,29 @@ mod scope_size_tests {
     /// without the spec literally spelling `top_level_layers`.
     #[test]
     fn element_at_in_a_panel_spec_receives_top_level_layers() {
+        // The panels are the test's own, so `document_view_for` itself reads
+        // them: the filter under test is the one the app runs.
+        let data: &'static serde_json::Value = Box::leak(Box::new(serde_json::json!({"panels": {
+            "row577_calls_element_at": {"bind": {"label": "{{element_at(path(0)).name}}"}},
+            "row577_names_nothing": {"bind": {"label": "{{active_document.title}}"}},
+        }})));
+        let ws = Workspace::from_static(data);
         let view = serde_json::json!({
             "element_tree": [],
             "top_level_layers": [{"name": "L1"}],
             "element_selection": [],
             "title": "Doc"
         });
-        let filtered = document_view_for_spec(r#"{"bind": {"label": "{{element_at(path(0)).name}}"}}"#, &view);
+        let filtered = document_view_for("row577_calls_element_at", &ws, &view);
         assert!(
             filtered.get("top_level_layers").is_some(),
             "a panel spec calling element_at(...) must receive top_level_layers, got: {filtered}"
         );
-        assert!(filtered.get("element_tree").is_none());
-        assert!(filtered.get("element_selection").is_none());
+        assert!(filtered.get("element_tree").is_none(), "{filtered}");
+        assert!(filtered.get("element_selection").is_none(), "{filtered}");
+        // The control: a spec that neither names the key nor calls element_at
+        // does not get it, so the arm above is not a filter that keeps all.
+        let plain = document_view_for("row577_names_nothing", &ws, &view);
+        assert_eq!(plain, serde_json::json!({"title": "Doc"}), "a spec that needs none of them gets none");
     }
 }

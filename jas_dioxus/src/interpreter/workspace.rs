@@ -29,6 +29,14 @@ impl Workspace {
         Some(Workspace { data })
     }
 
+    /// A workspace over the data a test gives it, for a test that drives a
+    /// function reading a panel's spec with a spec of its own (row 577). Its
+    /// one reader, `dock_panel`, is built with `web` alone.
+    #[cfg(all(test, feature = "web"))]
+    pub(crate) fn from_static(data: &'static serde_json::Value) -> Self {
+        Workspace { data }
+    }
+
     /// Get the full workspace data.
     pub fn data(&self) -> &serde_json::Value {
         &self.data
