@@ -3050,3 +3050,86 @@ private func visName(_ v: Visibility) -> String {
     let ct = try #require(r.transform)
     #expect(abs(ct.b - 1.0) < 1e-9 && abs(ct.c - (-1.0)) < 1e-9 && abs(ct.e - 225.0) < 1e-6)
 }
+
+/// Row 564 PR B: `svg_masks/masks_save_chrome.json` — saved opacity mask lowering
+/// (white ground, black/white filter, unlink transform undo, disabled, master)
+/// and lossless round-trip.
+@Test func svgMasksSaveChromeCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_masks/masks_save_chrome.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 8)
+
+    func findById(_ nodes: [Element], _ id: String) -> Element? {
+        for n in nodes {
+            if n.id == id { return n }
+            switch n {
+            case .layer(let l): if let f = findById(l.children, id) { return f }
+            case .group(let g): if let f = findById(g.children, id) { return f }
+            default: break
+            }
+        }
+        return nil
+    }
+    func elemKind(_ e: Element) -> String {
+        switch e {
+        case .rect: return "rect"
+        case .path: return "path"
+        case .group: return "group"
+        default: return "other"
+        }
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let src = try #require(c["svg"] as? String)
+        let targetId = try #require(c["target_id"] as? String)
+        let inSymbols = (c["in_symbols"] as? Bool) ?? false
+
+        let doc = svgToDocument(src)
+        let saved = documentToSvg(doc)
+        #expect(svgUnreadParts(saved).isEmpty, "\(name): saved SVG produced unread parts: \(svgUnreadParts(saved))")
+
+        for needle in (c["expect_must_contain"] as? [String] ?? []) {
+            #expect(saved.contains(needle), "\(name): saved SVG missing `\(needle)`:\n\(saved)")
+        }
+        for needle in (c["expect_must_not_contain"] as? [String] ?? []) {
+            #expect(!saved.contains(needle), "\(name): saved SVG unexpectedly contains `\(needle)`:\n\(saved)")
+        }
+
+        let reopened = svgToDocument(saved)
+        let elemOpt: Element? = inSymbols
+            ? reopened.symbols.first { $0.id == targetId }
+            : findById(reopened.layers.map { .layer($0) }, targetId)
+        let elem = try #require(elemOpt, "\(name): target id=\(targetId) not found after round-trip")
+        let mask = try #require(elem.mask, "\(name): mask missing after round-trip")
+        #expect(mask.clip == (c["expect_clip"] as? Bool), "\(name): clip")
+        #expect(mask.invert == (c["expect_invert"] as? Bool), "\(name): invert")
+        #expect(mask.disabled == (c["expect_disabled"] as? Bool), "\(name): disabled")
+        #expect(mask.linked == (c["expect_linked"] as? Bool), "\(name): linked")
+        if let wantUt = c["expect_unlink_transform"] as? [Double] {
+            let ut = try #require(mask.unlinkTransform, "\(name): unlinkTransform missing")
+            let got = [ut.a, ut.b, ut.c, ut.d, ut.e, ut.f]
+            for (i, (gv, wv)) in zip(got, wantUt).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): unlinkTransform[\(i)]=\(gv), expected \(wv)")
+            }
+        } else {
+            #expect(mask.unlinkTransform == nil, "\(name): expected nil unlinkTransform")
+        }
+        let sub = mask.subtreeElement
+        #expect(elemKind(sub) == (c["expect_subtree_kind"] as? String), "\(name): subtree kind")
+        if let wantR = c["expect_subtree_rect"] as? [Double] {
+            guard case .rect(let r) = sub else { Issue.record("\(name): expected Rect subtree"); continue }
+            let gotR = [r.x, r.y, r.width, r.height]
+            for (i, (gv, wv)) in zip(gotR, wantR).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): rect[\(i)]=\(gv), expected \(wv)")
+            }
+        }
+        if (c["expect_subtree_has_no_transform"] as? Bool) == true {
+            #expect(sub.transform == nil, "\(name): subtree must not absorb undo transform")
+        }
+    }
+}

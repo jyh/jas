@@ -12,9 +12,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 sys.path.insert(0, os.path.join(REPO_ROOT, "jas"))
 
 from geometry.element import Ellipse, Group, Layer, Path, Rect
-from geometry.svg import svg_to_document
+from geometry.svg import document_to_svg, svg_to_document, svg_unread_parts
 
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_masks", "masks_open.json")
+SAVE_CHROME_FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_masks", "masks_save_chrome.json")
 
 
 def _find_with_parent(nodes, target_id, parent=None):
@@ -115,3 +116,52 @@ def test_svg_masks_open_corpus():
                 assert got == c["expect_outer_leaf_fill_rgb"], (
                     f"{name}: outer fill={got}, expected {c['expect_outer_leaf_fill_rgb']}"
                 )
+
+
+def test_svg_masks_save_chrome_corpus():
+    with open(SAVE_CHROME_FIXTURE_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) >= 8
+
+    for c in cases:
+        name = c["name"]
+        doc = svg_to_document(c["svg"])
+        saved = document_to_svg(doc)
+        assert svg_unread_parts(saved) == [], (
+            f"{name}: saved SVG produced unread parts {svg_unread_parts(saved)}\n{saved}"
+        )
+        for needle in c["expect_must_contain"]:
+            assert needle in saved, f"{name}: saved SVG missing `{needle}`:\n{saved}"
+        for needle in c["expect_must_not_contain"]:
+            assert needle not in saved, f"{name}: saved SVG unexpectedly contains `{needle}`:\n{saved}"
+
+        reopened = svg_to_document(saved)
+        if c.get("in_symbols"):
+            elem = next((m for m in reopened.symbols if getattr(m, "id", None) == c["target_id"]), None)
+        else:
+            elem, _ = _find_with_parent(reopened.layers, c["target_id"])
+        assert elem is not None, f"{name}: target id={c['target_id']} not found after round-trip"
+        mask = getattr(elem, "mask", None)
+        assert mask is not None, f"{name}: mask missing after round-trip"
+        assert mask.clip is c["expect_clip"], f"{name}: clip={mask.clip}"
+        assert mask.invert is c["expect_invert"], f"{name}: invert={mask.invert}"
+        assert mask.disabled is c["expect_disabled"], f"{name}: disabled={mask.disabled}"
+        assert mask.linked is c["expect_linked"], f"{name}: linked={mask.linked}"
+        if "expect_unlink_transform" in c:
+            ut = mask.unlink_transform
+            assert ut is not None, f"{name}: unlink_transform missing"
+            got_ut = [ut.a, ut.b, ut.c, ut.d, ut.e, ut.f]
+            for i, (gv, wv) in enumerate(zip(got_ut, c["expect_unlink_transform"])):
+                assert abs(gv - wv) < 1e-3, f"{name}: unlink_transform[{i}]={gv}, expected {wv}"
+        else:
+            assert mask.unlink_transform is None, f"{name}: expected no unlink_transform"
+        sub = mask.subtree
+        assert _kind(sub) == c["expect_subtree_kind"], f"{name}: subtree kind={_kind(sub)}"
+        if "expect_subtree_rect" in c:
+            assert isinstance(sub, Rect), f"{name}: expected Rect subtree"
+            got_r = [sub.x, sub.y, sub.width, sub.height]
+            for i, (gv, wv) in enumerate(zip(got_r, c["expect_subtree_rect"])):
+                assert abs(gv - wv) < 1e-3, f"{name}: rect[{i}]={gv}, expected {wv}"
+        if c.get("expect_subtree_has_no_transform"):
+            assert sub.transform is None, f"{name}: subtree must not absorb undo transform"

@@ -474,42 +474,209 @@ class _ExportOriginals:
 _EXPORT_ORIGINALS: _ExportOriginals | None = None
 
 
+def _is_identity_transform(t: Transform) -> bool:
+    return (
+        abs(t.a - 1.0) < 1e-9
+        and abs(t.b) < 1e-9
+        and abs(t.c) < 1e-9
+        and abs(t.d - 1.0) < 1e-9
+        and abs(t.e) < 1e-9
+        and abs(t.f) < 1e-9
+    )
+
+
+def _invert_svg_transform(t: Transform) -> Transform | None:
+    det = t.a * t.d - t.b * t.c
+    if abs(det) <= 1e-12:
+        return None
+    return Transform(
+        a=t.d / det,
+        b=-t.b / det,
+        c=-t.c / det,
+        d=t.a / det,
+        e=(t.c * t.f - t.d * t.e) / det,
+        f=(t.b * t.e - t.a * t.f) / det,
+    )
+
+
+def _transform_aabb(b: tuple[float, float, float, float], tf: Transform | None) -> tuple[float, float, float, float]:
+    bx, by, bw, bh = b
+    if tf is None:
+        return (bx, by, max(bw, 0.0), max(bh, 0.0))
+    corners = ((bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh))
+    xs = [tf.a * x + tf.c * y + tf.e for x, y in corners]
+    ys = [tf.b * x + tf.d * y + tf.f for x, y in corners]
+    x0, y0 = min(xs), min(ys)
+    return (x0, y0, max(max(xs) - x0, 0.0), max(max(ys) - y0, 0.0))
+
+
+def _union_bbox(
+    acc: tuple[float, float, float, float] | None,
+    b: tuple[float, float, float, float],
+) -> tuple[float, float, float, float] | None:
+    if not (b[2] > 0.0 and b[3] > 0.0):
+        return acc
+    if acc is None:
+        return b
+    x0 = min(acc[0], b[0])
+    y0 = min(acc[1], b[1])
+    x1 = max(acc[0] + acc[2], b[0] + b[2])
+    y1 = max(acc[1] + acc[3], b[1] + b[3])
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def _mask_stroke_pad(elem: Element) -> float:
+    if isinstance(elem, (Rect, Ellipse, Polygon, Polyline)):
+        st = getattr(elem, "stroke", None)
+        return (st.width * 2.0) if st is not None else 0.0
+    if isinstance(elem, (Group, Layer)):
+        return max((_mask_stroke_pad(c) for c in elem.children), default=0.0)
+    return 0.0
+
+
 def _export_mask_attr(elem: Element) -> str:
     """Serialize ``elem.mask`` as ``<mask id="jas-mN" ...>`` in ``<defs>``
     during ``document_to_svg`` and return `` mask="url(#jas-mN)"`` (enabled)
-    or `` jas:mask="url(#jas-mN)"`` (disabled). Mirrors Rust ``export_mask_attr``."""
+    or `` jas:mask="url(#jas-mN)"`` (disabled). Row 607 PR A + row 564 PR B.
+    Mirrors Rust ``export_mask_attr``."""
     mask = getattr(elem, "mask", None)
     if mask is None or _EXPORT_MASK_STATE is None:
         return ""
     defs_list, seq_box = _EXPORT_MASK_STATE
     seq_box[0] += 1
-    mid = f"jas-m{seq_box[0]}"
-    sub_xml = _element_svg(mask.subtree, "      ")
+    seq = seq_box[0]
+    mid = f"jas-m{seq}"
+
+    elem_tf = getattr(elem, "transform", None)
+    if mask.linked:
+        undo_tf: Transform | None = None
+    else:
+        if elem_tf is not None:
+            e_inv = _invert_svg_transform(elem_tf)
+            if e_inv is None:
+                raw: Transform | None = None
+            elif mask.unlink_transform is not None:
+                raw = e_inv.multiply(mask.unlink_transform)
+            else:
+                raw = e_inv
+        else:
+            raw = mask.unlink_transform
+        undo_tf = None if (raw is None or _is_identity_transform(raw)) else raw
+
     ex, ey, ew, eh = _gradient_bbox(elem)
-    mbx, mby, mbw, mbh = mask.subtree.bounds()
+    pad = _mask_stroke_pad(elem)
+    if pad > 0.0 and ew >= 0.0 and eh >= 0.0:
+        ex -= pad
+        ey -= pad
+        ew += pad * 2.0
+        eh += pad * 2.0
+
     sub_tf = getattr(mask.subtree, "transform", None)
-    if sub_tf is not None:
-        corners = (
-            (mbx, mby),
-            (mbx + mbw, mby),
-            (mbx, mby + mbh),
-            (mbx + mbw, mby + mbh),
+    if undo_tf is not None and sub_tf is not None:
+        sub_local_tf: Transform | None = undo_tf.multiply(sub_tf)
+    else:
+        sub_local_tf = undo_tf or sub_tf
+    sub_bounds = mask.subtree.bounds()
+    mask_local_box = _transform_aabb(sub_bounds, sub_local_tf)
+
+    reveal_box_local: tuple[float, float, float, float] | None = None
+    reveal_hole_xml: str | None = None
+    if not mask.clip and not mask.invert:
+        mask_xf = elem_tf if mask.linked else mask.unlink_transform
+        if mask_xf is not None and sub_tf is not None:
+            parent_tf: Transform | None = mask_xf.multiply(sub_tf)
+        else:
+            parent_tf = mask_xf or sub_tf
+        pbx, pby, pbw, pbh = _transform_aabb(sub_bounds, parent_tf)
+        if pbw > 0.0 and pbh > 0.0:
+            if elem_tf is not None:
+                e_inv = _invert_svg_transform(elem_tf)
+                if e_inv is not None:
+                    corners = (
+                        (pbx, pby),
+                        (pbx + pbw, pby),
+                        (pbx + pbw, pby + pbh),
+                        (pbx, pby + pbh),
+                    )
+                    mapped = [
+                        (e_inv.a * x + e_inv.c * y + e_inv.e, e_inv.b * x + e_inv.d * y + e_inv.f)
+                        for x, y in corners
+                    ]
+                    min_x = min(p[0] for p in mapped)
+                    min_y = min(p[1] for p in mapped)
+                    max_x = max(p[0] for p in mapped)
+                    max_y = max(p[1] for p in mapped)
+                    reveal_box_local = (min_x, min_y, max(max_x - min_x, 0.0), max(max_y - min_y, 0.0))
+                    if abs(elem_tf.b) < 1e-9 and abs(elem_tf.c) < 1e-9:
+                        reveal_hole_xml = (
+                            f'      <rect x="{_fmt(_px(min_x))}" y="{_fmt(_px(min_y))}"'
+                            f' width="{_fmt(_px(max(max_x - min_x, 0.0)))}" height="{_fmt(_px(max(max_y - min_y, 0.0)))}"'
+                            f' fill="rgb(0,0,0)" stroke="none" data-jas-mask-helper="bbox"/>'
+                        )
+                    else:
+                        pts = " ".join(f"{_fmt(_px(x))},{_fmt(_px(y))}" for x, y in mapped)
+                        reveal_hole_xml = (
+                            f'      <polygon points="{pts}" fill="rgb(0,0,0)" stroke="none" data-jas-mask-helper="bbox"/>'
+                        )
+            else:
+                reveal_box_local = (pbx, pby, pbw, pbh)
+                reveal_hole_xml = (
+                    f'      <rect x="{_fmt(_px(pbx))}" y="{_fmt(_px(pby))}"'
+                    f' width="{_fmt(_px(pbw))}" height="{_fmt(_px(pbh))}"'
+                    f' fill="rgb(0,0,0)" stroke="none" data-jas-mask-helper="bbox"/>'
+                )
+
+    acc = _union_bbox(None, (ex, ey, ew, eh))
+    acc = _union_bbox(acc, mask_local_box)
+    if reveal_box_local is not None:
+        acc = _union_bbox(acc, reveal_box_local)
+    ux, uy, uw, uh = acc if acc is not None else (0.0, 0.0, 1.0, 1.0)
+
+    needs_filter = mask.invert or (not mask.clip)
+    if not needs_filter and undo_tf is None:
+        sub_indent = "      "
+    elif needs_filter and undo_tf is not None:
+        sub_indent = "          "
+    else:
+        sub_indent = "        "
+    inner = _element_svg(mask.subtree, sub_indent)
+    if undo_tf is not None:
+        g_indent = "        " if needs_filter else "      "
+        inner = (
+            f'{g_indent}<g transform="{_matrix_value(undo_tf)}" data-jas-mask-helper="unlink">\n'
+            f'{inner}\n'
+            f'{g_indent}</g>'
         )
-        xs = [sub_tf.a * x + sub_tf.c * y + sub_tf.e for x, y in corners]
-        ys = [sub_tf.b * x + sub_tf.d * y + sub_tf.f for x, y in corners]
-        mx, my = min(xs), min(ys)
-        mw, mh = max(max(xs) - mx, 0.0), max(max(ys) - my, 0.0)
+
+    filter_xml: str | None = None
+    if needs_filter:
+        fid = f"jas-mf{seq}"
+        values = (
+            "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"
+            if mask.invert
+            else "0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"
+        )
+        filter_xml = (
+            f'    <filter id="{fid}" filterUnits="userSpaceOnUse"'
+            f' x="{_fmt(_px(ux))}" y="{_fmt(_px(uy))}"'
+            f' width="{_fmt(_px(uw))}" height="{_fmt(_px(uh))}"'
+            f' color-interpolation-filters="sRGB">'
+            f'<feColorMatrix type="matrix" values="{values}"/></filter>'
+        )
+        ground = (
+            f'      <rect x="{_fmt(_px(ux))}" y="{_fmt(_px(uy))}"'
+            f' width="{_fmt(_px(uw))}" height="{_fmt(_px(uh))}"'
+            f' fill="rgb(255,255,255)" stroke="none" data-jas-mask-helper="ground"/>'
+        )
+        wrapped = (
+            f'      <g filter="url(#{fid})" data-jas-mask-helper="subtree">\n'
+            f'{inner}\n'
+            f'      </g>'
+        )
+        body = f"{ground}\n{reveal_hole_xml}\n{wrapped}" if reveal_hole_xml else f"{ground}\n{wrapped}"
     else:
-        mx, my, mw, mh = mbx, mby, max(mbw, 0.0), max(mbh, 0.0)
-    if ew > 0.0 and eh > 0.0 and mw > 0.0 and mh > 0.0:
-        ux, uy = min(ex, mx), min(ey, my)
-        uw, uh = max(ex + ew, mx + mw) - ux, max(ey + eh, my + mh) - uy
-    elif mw > 0.0 and mh > 0.0:
-        ux, uy, uw, uh = mx, my, mw, mh
-    elif ew > 0.0 and eh > 0.0:
-        ux, uy, uw, uh = ex, ey, ew, eh
-    else:
-        ux, uy, uw, uh = 0.0, 0.0, 1.0, 1.0
+        body = inner
+
     flags = ""
     if not mask.clip:
         flags += ' jas:clip="false"'
@@ -525,9 +692,11 @@ def _export_mask_attr(elem: Element) -> str:
         f'    <mask id="{mid}" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"'
         f' x="{_fmt(_px(ux))}" y="{_fmt(_px(uy))}"'
         f' width="{_fmt(_px(uw))}" height="{_fmt(_px(uh))}"{flags}>\n'
-        f'{sub_xml}\n'
+        f'{body}\n'
         f'    </mask>'
     )
+    if filter_xml is not None:
+        defs_list.append(filter_xml)
     defs_list.append(mask_xml)
     return f' jas:mask="url(#{mid})"' if mask.disabled else f' mask="url(#{mid})"'
 
@@ -2768,11 +2937,20 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
     prev_scale = _USER_UNIT_SCALE
     try:
         if force_disabled or _is_jas_saved_mask(m_node):
+            def _collect_jas_mask_children(node: ET.Element, out: list[Element]) -> None:
+                for ch in node:
+                    helper = (ch.get("data-jas-mask-helper") or "").strip()
+                    if helper in ("ground", "bbox"):
+                        continue
+                    if helper in ("subtree", "unlink"):
+                        _collect_jas_mask_children(ch, out)
+                    else:
+                        parsed = _parse_element(ch, {})
+                        if parsed is not None:
+                            out.append(parsed)
+
             children: list[Element] = []
-            for child in m_node:
-                parsed = _parse_element(child, {})
-                if parsed is not None:
-                    children.append(parsed)
+            _collect_jas_mask_children(m_node, children)
             subtree: Element = children[0] if len(children) == 1 else Group(children=tuple(children))
             clip = _jas_get(m_node, "clip") != "false"
             invert = _jas_get(m_node, "invert") == "true"

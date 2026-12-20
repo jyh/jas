@@ -9692,7 +9692,7 @@ pub(crate) mod tests {
                 visibility: Visibility::Outline,
                 mask: Some(Box::new(Mask {
                     subtree: Box::new(Element::Rect(RectElem {
-                        x: 1.0, y: 2.0, width: 3.0, height: 4.0, rx: 0.0, ry: 0.0,
+                        x: 1.5, y: 3.0, width: 4.5, height: 6.0, rx: 0.0, ry: 0.0,
                         fill: Some(Fill::new(Color::Rgb { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })),
                         stroke: None,
                         common: CommonProps::default(),

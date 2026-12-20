@@ -977,49 +977,178 @@ private func addStandardGradients(_ elem: Element, _ out: String) -> String {
     return out
 }
 
+private func isIdentityTransform(_ t: Transform) -> Bool {
+    abs(t.a - 1) < 1e-9 && abs(t.b) < 1e-9 && abs(t.c) < 1e-9
+        && abs(t.d - 1) < 1e-9 && abs(t.e) < 1e-9 && abs(t.f) < 1e-9
+}
+
+private func invertSvgTransform(_ t: Transform) -> Transform? {
+    let det = t.a * t.d - t.b * t.c
+    guard abs(det) > 1e-12 else { return nil }
+    return Transform(
+        a: t.d / det, b: -t.b / det, c: -t.c / det, d: t.a / det,
+        e: (t.c * t.f - t.d * t.e) / det, f: (t.b * t.e - t.a * t.f) / det
+    )
+}
+
+private func transformAABB(_ b: (Double, Double, Double, Double), _ tf: Transform?) -> (Double, Double, Double, Double) {
+    let (bx, by, bw, bh) = b
+    guard let t = tf else { return (bx, by, max(bw, 0), max(bh, 0)) }
+    let corners = [(bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh)]
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    for (x, y) in corners {
+        let wx = t.a * x + t.c * y + t.e
+        let wy = t.b * x + t.d * y + t.f
+        minX = min(minX, wx); minY = min(minY, wy)
+        maxX = max(maxX, wx); maxY = max(maxY, wy)
+    }
+    return (minX, minY, max(maxX - minX, 0), max(maxY - minY, 0))
+}
+
+private func unionBBox(_ acc: (Double, Double, Double, Double)?, _ b: (Double, Double, Double, Double)) -> (Double, Double, Double, Double)? {
+    guard b.2 > 0 && b.3 > 0 else { return acc }
+    guard let a = acc else { return b }
+    let x0 = min(a.0, b.0), y0 = min(a.1, b.1)
+    let x1 = max(a.0 + a.2, b.0 + b.2), y1 = max(a.1 + a.3, b.1 + b.3)
+    return (x0, y0, x1 - x0, y1 - y0)
+}
+
+/// Extra stroke padding needed when `gradientBBox` returns unstroked bounds.
+private func maskStrokePad(_ elem: Element) -> Double {
+    switch elem {
+    case .rect(let r): return (r.stroke?.width ?? 0) * 2
+    case .ellipse(let e): return (e.stroke?.width ?? 0) * 2
+    case .polygon(let p): return (p.stroke?.width ?? 0) * 2
+    case .polyline(let p): return (p.stroke?.width ?? 0) * 2
+    case .group(let g): return g.children.reduce(0.0) { max($0, maskStrokePad($1)) }
+    case .layer(let l): return l.children.reduce(0.0) { max($0, maskStrokePad($1)) }
+    case .line, .path, .text, .textPath, .live: return 0
+    }
+}
+
 /// During an export, serialize `elem.mask` as `<mask id="jas-mN" ...>` in
 /// `<defs>` and return ` mask="url(#jas-mN)"` (enabled) or
 /// ` jas:mask="url(#jas-mN)"` (disabled, so other SVG viewers do not apply
-/// a disabled mask). Mirrors Rust `export_mask_attr`.
+/// a disabled mask). Row 607 PR A + row 564 PR B. Mirrors Rust `export_mask_attr`.
 private func exportMaskAttr(_ elem: Element) -> String {
     guard let mask = elem.mask, let box = SvgExportDefs.box else { return "" }
     box.maskSeq += 1
-    let id = "jas-m\(box.maskSeq)"
-    let subtreeXml = elementSvg(mask.subtreeElement, indent: "      ")
-    let (ex, ey, ew, eh) = gradientBBox(elem)
-    let mb = mask.subtreeElement.bounds
-    let (mx, my, mw, mh): (Double, Double, Double, Double)
-    if let t = mask.subtreeElement.transform {
-        let corners = [
-            (mb.x, mb.y),
-            (mb.x + mb.width, mb.y),
-            (mb.x, mb.y + mb.height),
-            (mb.x + mb.width, mb.y + mb.height),
-        ]
-        var minX = Double.infinity, minY = Double.infinity
-        var maxX = -Double.infinity, maxY = -Double.infinity
-        for (x, y) in corners {
-            let wx = t.a * x + t.c * y + t.e
-            let wy = t.b * x + t.d * y + t.f
-            minX = min(minX, wx); minY = min(minY, wy)
-            maxX = max(maxX, wx); maxY = max(maxY, wy)
+    let seq = box.maskSeq
+    let id = "jas-m\(seq)"
+
+    let elemTf = elem.transform
+    let undoTf: Transform?
+    if mask.linked {
+        undoTf = nil
+    } else {
+        let raw: Transform?
+        if let e = elemTf {
+            raw = invertSvgTransform(e).map { eInv in
+                mask.unlinkTransform.map { eInv.multiply($0) } ?? eInv
+            }
+        } else {
+            raw = mask.unlinkTransform
         }
-        (mx, my, mw, mh) = (minX, minY, max(maxX - minX, 0), max(maxY - minY, 0))
-    } else {
-        (mx, my, mw, mh) = (mb.x, mb.y, max(mb.width, 0), max(mb.height, 0))
+        undoTf = raw.flatMap { isIdentityTransform($0) ? nil : $0 }
     }
-    let (ux, uy, uw, uh): (Double, Double, Double, Double)
-    if ew > 0 && eh > 0 && mw > 0 && mh > 0 {
-        let x0 = min(ex, mx), y0 = min(ey, my)
-        let x1 = max(ex + ew, mx + mw), y1 = max(ey + eh, my + mh)
-        (ux, uy, uw, uh) = (x0, y0, x1 - x0, y1 - y0)
-    } else if mw > 0 && mh > 0 {
-        (ux, uy, uw, uh) = (mx, my, mw, mh)
-    } else if ew > 0 && eh > 0 {
-        (ux, uy, uw, uh) = (ex, ey, ew, eh)
-    } else {
-        (ux, uy, uw, uh) = (0, 0, 1, 1)
+
+    var (ex, ey, ew, eh) = gradientBBox(elem)
+    let pad = maskStrokePad(elem)
+    if pad > 0 && ew >= 0 && eh >= 0 {
+        ex -= pad; ey -= pad; ew += pad * 2; eh += pad * 2
     }
+
+    let subTf = mask.subtreeElement.transform
+    let subLocalTf: Transform?
+    switch (undoTf, subTf) {
+    case (let u?, let s?): subLocalTf = u.multiply(s)
+    case (let u?, nil): subLocalTf = u
+    case (nil, let s?): subLocalTf = s
+    case (nil, nil): subLocalTf = nil
+    }
+    let mb = mask.subtreeElement.bounds
+    let subBounds = (mb.x, mb.y, mb.width, mb.height)
+    let maskLocalBox = transformAABB(subBounds, subLocalTf)
+
+    var revealBoxLocal: (Double, Double, Double, Double)? = nil
+    var revealHoleXml: String? = nil
+    if !mask.clip && !mask.invert {
+        let maskXf = mask.linked ? elemTf : mask.unlinkTransform
+        let parentTf: Transform?
+        switch (maskXf, subTf) {
+        case (let m?, let s?): parentTf = m.multiply(s)
+        case (let m?, nil): parentTf = m
+        case (nil, let s?): parentTf = s
+        case (nil, nil): parentTf = nil
+        }
+        let (pbx, pby, pbw, pbh) = transformAABB(subBounds, parentTf)
+        if pbw > 0 && pbh > 0 {
+            if let e = elemTf {
+                if let eInv = invertSvgTransform(e) {
+                    let corners = [
+                        (pbx, pby), (pbx + pbw, pby),
+                        (pbx + pbw, pby + pbh), (pbx, pby + pbh),
+                    ]
+                    let mapped = corners.map { (x, y) in
+                        (eInv.a * x + eInv.c * y + eInv.e, eInv.b * x + eInv.d * y + eInv.f)
+                    }
+                    let minX = mapped.map { $0.0 }.min()!
+                    let minY = mapped.map { $0.1 }.min()!
+                    let maxX = mapped.map { $0.0 }.max()!
+                    let maxY = mapped.map { $0.1 }.max()!
+                    revealBoxLocal = (minX, minY, max(maxX - minX, 0), max(maxY - minY, 0))
+                    if abs(e.b) < 1e-9 && abs(e.c) < 1e-9 {
+                        revealHoleXml = "      <rect x=\"\(fmt(px(minX)))\" y=\"\(fmt(px(minY)))\" width=\"\(fmt(px(max(maxX - minX, 0))))\" height=\"\(fmt(px(max(maxY - minY, 0))))\" fill=\"rgb(0,0,0)\" stroke=\"none\" data-jas-mask-helper=\"bbox\"/>"
+                    } else {
+                        let pts = mapped.map { "\(fmt(px($0.0))),\(fmt(px($0.1)))" }.joined(separator: " ")
+                        revealHoleXml = "      <polygon points=\"\(pts)\" fill=\"rgb(0,0,0)\" stroke=\"none\" data-jas-mask-helper=\"bbox\"/>"
+                    }
+                }
+            } else {
+                revealBoxLocal = (pbx, pby, pbw, pbh)
+                revealHoleXml = "      <rect x=\"\(fmt(px(pbx)))\" y=\"\(fmt(px(pby)))\" width=\"\(fmt(px(pbw)))\" height=\"\(fmt(px(pbh)))\" fill=\"rgb(0,0,0)\" stroke=\"none\" data-jas-mask-helper=\"bbox\"/>"
+            }
+        }
+    }
+
+    var acc = unionBBox(nil, (ex, ey, ew, eh))
+    acc = unionBBox(acc, maskLocalBox)
+    if let rb = revealBoxLocal { acc = unionBBox(acc, rb) }
+    let (ux, uy, uw, uh) = acc ?? (0, 0, 1, 1)
+
+    let needsFilter = mask.invert || !mask.clip
+    let subIndent: String
+    switch (needsFilter, undoTf != nil) {
+    case (false, false): subIndent = "      "
+    case (true, false), (false, true): subIndent = "        "
+    case (true, true): subIndent = "          "
+    }
+    var inner = elementSvg(mask.subtreeElement, indent: subIndent)
+    if let u = undoTf {
+        let gIndent = needsFilter ? "        " : "      "
+        inner = "\(gIndent)<g transform=\"\(matrixValue(u))\" data-jas-mask-helper=\"unlink\">\n\(inner)\n\(gIndent)</g>"
+    }
+
+    var filterXml: String? = nil
+    let body: String
+    if needsFilter {
+        let fid = "jas-mf\(seq)"
+        let values = mask.invert
+            ? "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"
+            : "0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"
+        filterXml = "    <filter id=\"\(fid)\" filterUnits=\"userSpaceOnUse\" x=\"\(fmt(px(ux)))\" y=\"\(fmt(px(uy)))\" width=\"\(fmt(px(uw)))\" height=\"\(fmt(px(uh)))\" color-interpolation-filters=\"sRGB\"><feColorMatrix type=\"matrix\" values=\"\(values)\"/></filter>"
+        let ground = "      <rect x=\"\(fmt(px(ux)))\" y=\"\(fmt(px(uy)))\" width=\"\(fmt(px(uw)))\" height=\"\(fmt(px(uh)))\" fill=\"rgb(255,255,255)\" stroke=\"none\" data-jas-mask-helper=\"ground\"/>"
+        let wrapped = "      <g filter=\"url(#\(fid))\" data-jas-mask-helper=\"subtree\">\n\(inner)\n      </g>"
+        if let hole = revealHoleXml {
+            body = "\(ground)\n\(hole)\n\(wrapped)"
+        } else {
+            body = "\(ground)\n\(wrapped)"
+        }
+    } else {
+        body = inner
+    }
+
     var flags = ""
     if !mask.clip { flags += " jas:clip=\"false\"" }
     if mask.invert { flags += " jas:invert=\"true\"" }
@@ -1031,8 +1160,9 @@ private func exportMaskAttr(_ elem: Element) -> String {
     let maskXml =
         "    <mask id=\"\(id)\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\"" +
         " x=\"\(fmt(px(ux)))\" y=\"\(fmt(px(uy)))\" width=\"\(fmt(px(uw)))\" height=\"\(fmt(px(uh)))\"\(flags)>\n" +
-        "\(subtreeXml)\n" +
+        "\(body)\n" +
         "    </mask>"
+    if let fx = filterXml { box.defs.append(fx) }
     box.defs.append(maskXml)
     return mask.disabled ? " jas:mask=\"url(#\(id))\"" : " mask=\"url(#\(id))\""
 }
@@ -2917,10 +3047,18 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     defer { state.visitingMasks.remove(maskId) }
 
     if forceDisabled || isJasSavedMask(mNode) {
-        var children: [Element] = []
-        for case let child as XMLElement in mNode.children ?? [] {
-            if let parsed = parseElement(child) { children.append(parsed) }
+        func collectJasMaskChildren(_ node: XMLElement, into out: inout [Element]) {
+            for case let child as XMLElement in node.children ?? [] {
+                switch child.attribute(forName: "data-jas-mask-helper")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                case "ground", "bbox": continue
+                case "subtree", "unlink": collectJasMaskChildren(child, into: &out)
+                default:
+                    if let parsed = parseElement(child) { out.append(parsed) }
+                }
+            }
         }
+        var children: [Element] = []
+        collectJasMaskChildren(mNode, into: &children)
         let subtree: Element = children.count == 1 ? children[0] : .group(Group(children: children))
         let clip = mNode.attribute(forName: "jas:clip")?.stringValue != "false"
         let invert = mNode.attribute(forName: "jas:invert")?.stringValue == "true"
