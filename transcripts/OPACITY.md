@@ -271,12 +271,11 @@ subtree's bounding box, and the mask only modulates opacity within `B`.
 black-opaque shape acts as a fully-transparent mask (element hidden), a
 white-opaque shape as a fully-opaque mask (element revealed), and gray
 shapes modulate partially. This matches the PDF §11 soft-mask convention.
-The jas_dioxus renderer applies this for the `clip: true, invert: false`
-path (the `ClipOut` / `RevealOutsideBbox` branches still use raw alpha in
-jas_dioxus and PDF); JasSwift applies BT.601 luminance weighting across all
-three compositing plans (`clipIn`, `clipOut`, `revealOutsideBbox`) for both
-screen rendering and printed PDF. The frozen OCaml / Python Qt renderers
-are not updated.
+The jas_dioxus and JasSwift renderers apply this for the
+`clip: true, invert: false` (`LuminanceClipIn`) path, matching PDF soft-mask
+compositing and ratified A6 (`painter/mod.rs:116-118`); the `ClipOut` /
+`RevealOutsideBbox` branches use raw alpha across all ports. The frozen
+OCaml / Python Qt renderers are not updated.
 
 #### The masked element is an ISOLATED layer (A6 §6.2, 2026-08-30)
 
@@ -445,10 +444,11 @@ then leaves mask-editing mode.
   `<mask>` import. `CanvasSubwindow.swift` now promotes the rendered mask
   artwork to ITU-R BT.601 luminance-weighted alpha (`0.299*R + 0.587*G +
   0.114*B`) via offscreen `CGContext` pixel readback in `compositeMaskArtwork`
-  for all three compositing plans (`clipIn`, `clipOut`, `revealOutsideBbox`),
-  on both screen and printed PDF. The frozen `jas_ocaml` and Python Qt
-  renderers remain unchanged. On the Rust side, `crate::surface::
-  promote_to_luminance` runs over any `PixelSurface`.
+  for the `clipIn` (`LuminanceClipIn`) plan on both screen and printed PDF,
+  while `clipOut` and `revealOutsideBbox` keep raw alpha per ratified A6
+  (`painter/mod.rs:116-118`). The frozen `jas_ocaml` and Python Qt renderers
+  remain unchanged. On the Rust side, `crate::surface::promote_to_luminance`
+  runs over any `PixelSurface`.
 
 - **MASK_PREVIEW thumbnail and "empty-mask glyph"** — currently the
   previews render as `[Mask preview]` placeholder text. The spec calls
