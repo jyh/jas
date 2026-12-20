@@ -58,19 +58,27 @@
       "expected_overwrite_visible": true
     },
     {
-      "name": "image_and_mask",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask></defs><image x=\"0\" y=\"0\" width=\"20\" height=\"20\" href=\"a.png\"/><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"red\" mask=\"url(#m)\"/></svg>",
+      "name": "external_mask_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"red\" mask=\"url(#m)\"/></svg>",
       "can_overwrite": true,
-      "expected_kinds": ["image", "mask"],
-      "expected_sentence": "This file has things that were left out: images and masks.",
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "image_and_filter",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter></defs><image x=\"0\" y=\"0\" width=\"20\" height=\"20\" href=\"a.png\"/><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"red\" filter=\"url(#f)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["image", "filter"],
+      "expected_sentence": "This file has things that were left out: images and filters.",
       "expected_overwrite_visible": true
     },
     {
-      "name": "image_mask_and_filter",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask><filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter></defs><image x=\"0\" y=\"0\" width=\"20\" height=\"20\" href=\"a.png\"/><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"red\" mask=\"url(#m)\" filter=\"url(#f)\"/></svg>",
+      "name": "image_filter_and_pattern",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter><pattern id=\"p\" width=\"8\" height=\"8\" patternUnits=\"userSpaceOnUse\"><rect width=\"4\" height=\"4\" fill=\"black\"/></pattern></defs><image x=\"0\" y=\"0\" width=\"20\" height=\"20\" href=\"a.png\"/><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"url(#p)\" filter=\"url(#f)\"/></svg>",
       "can_overwrite": false,
-      "expected_kinds": ["image", "mask", "filter"],
-      "expected_sentence": "This file has things that were left out: images, masks and filters.",
+      "expected_kinds": ["image", "filter", "pattern"],
+      "expected_sentence": "This file has things that were left out: images, filters and patterns.",
       "expected_overwrite_visible": false
     },
     {
