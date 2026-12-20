@@ -36,7 +36,11 @@
 use windows::core::{implement, Interface, OutRef, Ref, Result, PCWSTR};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN, D2D1_FIGURE_END,
+    D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE, D2D1_PATH_SEGMENT, ID2D1SimplifiedGeometrySink,
+    ID2D1SimplifiedGeometrySink_Impl,
+};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_NONE,
 };
@@ -611,6 +615,112 @@ pub fn draw_fast_run(
     let _ = D2D1_COLOR_F::default();
     let _ = D2D1_DRAW_TEXT_OPTIONS_NONE;
     true
+}
+
+/// Sink collecting DirectWrite glyph outlines into our `PathCommand` vector,
+/// translated by `(ox, oy)` (the baseline origin of the glyph run).
+#[implement(ID2D1SimplifiedGeometrySink)]
+struct OutlineSink {
+    cmds: Rc<RefCell<Vec<crate::geometry::element::PathCommand>>>,
+    ox: f64,
+    oy: f64,
+}
+
+impl ID2D1SimplifiedGeometrySink_Impl for OutlineSink_Impl {
+    fn SetFillMode(&self, _fillmode: D2D1_FILL_MODE) {}
+    fn SetSegmentFlags(&self, _vertexflags: D2D1_PATH_SEGMENT) {}
+    fn BeginFigure(&self, startpoint: &Vector2, _figurebegin: D2D1_FIGURE_BEGIN) {
+        self.cmds.borrow_mut().push(crate::geometry::element::PathCommand::MoveTo {
+            x: self.ox + startpoint.X as f64,
+            y: self.oy + startpoint.Y as f64,
+        });
+    }
+    fn AddLines(&self, points: *const Vector2, pointscount: u32) {
+        if points.is_null() || pointscount == 0 {
+            return;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(points, pointscount as usize) };
+        let mut cmds = self.cmds.borrow_mut();
+        for p in slice {
+            cmds.push(crate::geometry::element::PathCommand::LineTo {
+                x: self.ox + p.X as f64,
+                y: self.oy + p.Y as f64,
+            });
+        }
+    }
+    fn AddBeziers(&self, beziers: *const D2D1_BEZIER_SEGMENT, bezierscount: u32) {
+        if beziers.is_null() || bezierscount == 0 {
+            return;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(beziers, bezierscount as usize) };
+        let mut cmds = self.cmds.borrow_mut();
+        for b in slice {
+            cmds.push(crate::geometry::element::PathCommand::CurveTo {
+                x1: self.ox + b.point1.X as f64,
+                y1: self.oy + b.point1.Y as f64,
+                x2: self.ox + b.point2.X as f64,
+                y2: self.oy + b.point2.Y as f64,
+                x: self.ox + b.point3.X as f64,
+                y: self.oy + b.point3.Y as f64,
+            });
+        }
+    }
+    fn EndFigure(&self, figureend: D2D1_FIGURE_END) {
+        if figureend == D2D1_FIGURE_END_CLOSED {
+            self.cmds.borrow_mut().push(crate::geometry::element::PathCommand::ClosePath);
+        }
+    }
+    fn Close(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Extract the vector outline of one `FastRun` at its baseline origin `(x, y)`
+/// via DirectWrite `IDWriteFontFace::GetGlyphRunOutline`, so stroked text on
+/// Windows draws through the frozen `Painter` seam (`fill_path` + `stroke_path`,
+/// row 578). Returns `None` if the family cannot be resolved or outlined.
+pub fn glyph_run_outline(
+    font: &str,
+    size: f64,
+    text: &str,
+    letter_spacing: f64,
+    x: f64,
+    y: f64,
+) -> Option<Vec<crate::geometry::element::PathCommand>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let faces = Resolved::new(&parse_font_spec(font)).ok()?;
+    let runs = faces.runs(text).ok()?;
+    let cmds = Rc::new(RefCell::new(Vec::new()));
+    let mut pen = x;
+    for (face, units) in runs {
+        let Placed { glyphs, advances: adv, offsets } =
+            placed(&face, &units, size, letter_spacing, &faces.locale).ok()?;
+        if !glyphs.is_empty() {
+            let sink: ID2D1SimplifiedGeometrySink = OutlineSink {
+                cmds: cmds.clone(),
+                ox: pen,
+                oy: y,
+            }
+            .into();
+            unsafe {
+                face.GetGlyphRunOutline(
+                    size as f32,
+                    glyphs.as_ptr(),
+                    Some(adv.as_ptr()),
+                    Some(offsets.as_ptr()),
+                    glyphs.len() as u32,
+                    false,
+                    false,
+                    &sink,
+                )
+                .ok()?;
+            }
+        }
+        pen += adv.iter().map(|a| *a as f64).sum::<f64>();
+    }
+    Some(cmds.take())
 }
 
 #[cfg(test)]

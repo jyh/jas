@@ -351,8 +351,17 @@ private func mapShape(_ elem: Element, _ mIn: Transform, _ kIn: Double) -> Eleme
         return .live(.compoundShape(c))
     case _ where keepsItsOperation(elem):
         return .live(.transformed(kept(elem, mIn, kIn)))
+    case .text(var t):
+        let u = uniformScale(m)
+        if u > 0 { t.stroke = scaledStroke(t.stroke, k / u) }
+        t.transform = m
+        return .text(t)
+    case .textPath(var tp):
+        let u = uniformScale(m)
+        if u > 0 { tp.stroke = scaledStroke(tp.stroke, k / u) }
+        tp.transform = m
+        return .textPath(tp)
     default:
-        // Text keeps its glyphs, which have no stroke.
         return elem.withTransformSet(m)
     }
 }

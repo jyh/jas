@@ -331,8 +331,27 @@ fn map_shape(elem: &Element, m_in: &Transform, k_in: f64) -> Element {
             Element::Live(LiveVariant::CompoundShape(out))
         }
         _ if keeps_its_operation(elem) => Element::Live(LiveVariant::Transformed(kept(elem, m_in, k_in))),
-        // Text keeps its glyphs, which have no stroke, and takes the matrix on
-        // its transform.
+        // Text keeps its glyphs and takes the matrix on its transform; divide
+        // any stroke by the matrix's uniform scale so the rendered width stays
+        // `k` times the authored width (Scale Strokes OFF).
+        Element::Text(e) => {
+            let mut out = e.clone();
+            let u = uniform_scale(&m);
+            if u > 0.0 {
+                out.stroke = scaled_stroke(&e.stroke, k / u);
+            }
+            out.common.transform = Some(m);
+            Element::Text(out)
+        }
+        Element::TextPath(e) => {
+            let mut out = e.clone();
+            let u = uniform_scale(&m);
+            if u > 0.0 {
+                out.stroke = scaled_stroke(&e.stroke, k / u);
+            }
+            out.common.transform = Some(m);
+            Element::TextPath(out)
+        }
         _ => {
             let mut out = elem.clone();
             out.common_mut().transform = Some(m);

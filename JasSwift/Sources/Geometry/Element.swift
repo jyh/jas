@@ -2533,9 +2533,9 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
             let maxX = layout.lines.reduce(t.width) { max($0, $1.width) }
             let minY = layout.lines.reduce(0.0) { min($0, $1.top) }
             let maxY = layout.lines.reduce(t.height) { max($0, $1.top + $1.height) }
-            inner = round((t.x + minX, t.y + minY, maxX - minX, maxY - minY), 2 * em)
+            inner = round((t.x + minX, t.y + minY, maxX - minX, maxY - minY), 2 * em + strokeReach(t.stroke, 0))
         } else {
-            inner = round(elem.withTransformSet(.identity).bounds, 2 * em)
+            inner = round(elem.withTransformSet(.identity).bounds, 2 * em + strokeReach(t.stroke, 0))
         }
     case .textPath(let tp):
         if tp.d.isEmpty {
@@ -2545,7 +2545,7 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
         } else {
             let em = tp.tspans.compactMap(\.fontSize).reduce(tp.fontSize, max)
             let spacing = max(letterSpacingPx(tp.letterSpacing, tp.kerning, fontSize: tp.fontSize), 0.0)
-            inner = round(pathBounds(tp.d), 2 * em + spacing)
+            inner = round(pathBounds(tp.d), 2 * em + spacing + strokeReach(tp.stroke, 0))
         }
     // The path's own bounds take a smooth or an arc segment for less than is
     // drawn of it.
