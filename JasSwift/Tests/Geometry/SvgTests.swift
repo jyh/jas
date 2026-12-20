@@ -2288,3 +2288,31 @@ private func everyFieldTspan() -> Tspan {
         #expect(line2 == "If you save over it, they will be gone.")
     }
 }
+
+/// Row 552 (#1411 review): a 20,000-use chain must not overflow the stack,
+/// and 2-node / self-use cycles must terminate with bounded visits.
+@Test func svgUnreadPartsDeepUseChainAndCycles() {
+    let n = 20_000
+    var parts: [String] = [
+        #"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="u0" width="10" height="10" href="x.png"/>"#,
+    ]
+    parts.reserveCapacity(n + 2)
+    for i in 1...n {
+        parts.append("<use id=\"u\(i)\" href=\"#u\(i - 1)\"/>")
+    }
+    parts.append("</defs><use href=\"#u\(n)\"/></svg>")
+    let chainSvg = parts.joined()
+    let r1 = svgUnreadPartsCounted(chainSvg)
+    #expect(r1.parts == ["image"])
+    #expect(r1.visits <= r1.totalNodes * 10)
+
+    let twoCycle = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="a" href="#b"/><use id="b" href="#a"/></defs><use href="#a"/></svg>"##
+    let r2 = svgUnreadPartsCounted(twoCycle)
+    #expect(r2.parts.isEmpty)
+    #expect(r2.visits <= r2.totalNodes * 10)
+
+    let selfCycle = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="s" href="#s"/></defs><use href="#s"/></svg>"##
+    let r3 = svgUnreadPartsCounted(selfCycle)
+    #expect(r3.parts.isEmpty)
+    #expect(r3.visits <= r3.totalNodes * 10)
+}

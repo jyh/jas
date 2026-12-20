@@ -3583,93 +3583,113 @@ private func unreadHasUrl(_ val: String?) -> Bool {
 }
 
 private func unreadCollectDefs(
-    _ node: XMLElement,
+    _ root: XMLElement,
     patternIds: inout Set<String>,
     byId: inout [String: XMLElement]
-) {
-    if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty {
-        byId[id] = node
-        if (node.localName ?? node.name ?? "") == "pattern" {
-            patternIds.insert(id)
+) -> Int {
+    var stack: [XMLElement] = [root]
+    var count = 0
+    while let node = stack.popLast() {
+        count += 1
+        if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty {
+            byId[id] = node
+            if (node.localName ?? node.name ?? "") == "pattern" {
+                patternIds.insert(id)
+            }
         }
-    }
-    for child in node.children ?? [] {
-        if let el = child as? XMLElement {
-            unreadCollectDefs(el, patternIds: &patternIds, byId: &byId)
-        }
-    }
-}
-
-private func unreadScanNode(
-    _ node: XMLElement,
-    inUseTarget: Bool,
-    patternIds: Set<String>,
-    byId: [String: XMLElement],
-    visitedRefs: inout Set<String>,
-    found: inout Set<String>
-) {
-    let tag = node.localName ?? node.name ?? ""
-    if !inUseTarget && unreadNonRenderedContainers.contains(tag) { return }
-    if tag == "image" {
-        found.insert("image")
-    } else if unreadEmbeddedTags.contains(tag) {
-        found.insert("foreign_object")
-    } else if unreadAnimationTags.contains(tag) {
-        found.insert("animation")
-    }
-
-    func attr(_ name: String) -> String? {
-        node.attribute(forName: name)?.stringValue
-    }
-
-    if unreadHasUrl(attr("clip-path")) { found.insert("clip_path") }
-    if unreadHasUrl(attr("mask")) { found.insert("mask") }
-    if unreadHasUrl(attr("filter")) { found.insert("filter") }
-    for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
-        if unreadHasUrl(attr(mk)) { found.insert("marker") }
-    }
-    for pk in ["fill", "stroke"] {
-        if let v = attr(pk), let uid = unreadExtractUrlId(v), patternIds.contains(uid) {
-            found.insert("pattern")
-        }
-    }
-
-    if tag == "use" {
-        let href = (attr("href") ?? attr("xlink:href") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if href.hasPrefix("#") {
-            let tid = String(href.dropFirst())
-            if let target = byId[tid], !visitedRefs.contains(tid) {
-                visitedRefs.insert(tid)
-                unreadScanNode(target, inUseTarget: true, patternIds: patternIds, byId: byId, visitedRefs: &visitedRefs, found: &found)
+        if let children = node.children {
+            for child in children.reversed() {
+                if let el = child as? XMLElement {
+                    stack.append(el)
+                }
             }
         }
     }
-
-    for child in node.children ?? [] {
-        if let el = child as? XMLElement {
-            unreadScanNode(el, inUseTarget: false, patternIds: patternIds, byId: byId, visitedRefs: &visitedRefs, found: &found)
-        }
-    }
+    return count
 }
 
-/// Return canonical unread feature keys actually used in the SVG drawing
-/// (row 552, first half). Unused definitions inside `<defs>` are ignored.
-/// Mirrors Rust `svg_unread_parts` and Python `svg_unread_parts`.
-public func svgUnreadParts(_ svg: String) -> [String] {
-    guard let root = svgRootElement(svg) else { return [] }
+private func unreadScanIterative(
+    _ root: XMLElement,
+    totalNodes: Int,
+    patternIds: Set<String>,
+    byId: [String: XMLElement],
+    found: inout Set<String>
+) -> Int {
+    let maxVisits = max(totalNodes * 10, 64)
+    var visitedRefs: Set<String> = []
+    var worklist: [(XMLElement, Bool)] = [(root, false)]
+    var visits = 0
+
+    while let (node, inUseTarget) = worklist.popLast() {
+        visits += 1
+        if visits > maxVisits { break }
+        let tag = node.localName ?? node.name ?? ""
+        if !inUseTarget && unreadNonRenderedContainers.contains(tag) { continue }
+        if tag == "image" {
+            found.insert("image")
+        } else if unreadEmbeddedTags.contains(tag) {
+            found.insert("foreign_object")
+        } else if unreadAnimationTags.contains(tag) {
+            found.insert("animation")
+        }
+
+        func attr(_ name: String) -> String? {
+            node.attribute(forName: name)?.stringValue
+        }
+
+        if unreadHasUrl(attr("clip-path")) { found.insert("clip_path") }
+        if unreadHasUrl(attr("mask")) { found.insert("mask") }
+        if unreadHasUrl(attr("filter")) { found.insert("filter") }
+        for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
+            if unreadHasUrl(attr(mk)) { found.insert("marker") }
+        }
+        for pk in ["fill", "stroke"] {
+            if let v = attr(pk), let uid = unreadExtractUrlId(v), patternIds.contains(uid) {
+                found.insert("pattern")
+            }
+        }
+
+        if let children = node.children {
+            for child in children.reversed() {
+                if let el = child as? XMLElement {
+                    worklist.append((el, false))
+                }
+            }
+        }
+        if tag == "use" {
+            let href = (attr("href") ?? attr("xlink:href") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if href.hasPrefix("#") {
+                let tid = String(href.dropFirst())
+                if let target = byId[tid], visitedRefs.insert(tid).inserted {
+                    worklist.append((target, true))
+                }
+            }
+        }
+    }
+    return visits
+}
+
+internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: Int, totalNodes: Int) {
+    guard let root = svgRootElement(svg) else { return ([], 0, 0) }
     var sheet = ""
     collectStyleText(root, into: &sheet)
     applyCss(root, parseStyleSheet(sheet), [])
 
     var patternIds: Set<String> = []
     var byId: [String: XMLElement] = [:]
-    unreadCollectDefs(root, patternIds: &patternIds, byId: &byId)
+    let totalNodes = unreadCollectDefs(root, patternIds: &patternIds, byId: &byId)
 
-    var visitedRefs: Set<String> = []
     var found: Set<String> = []
-    unreadScanNode(root, inUseTarget: false, patternIds: patternIds, byId: byId, visitedRefs: &visitedRefs, found: &found)
+    let visits = unreadScanIterative(root, totalNodes: totalNodes, patternIds: patternIds, byId: byId, found: &found)
 
-    return unreadFeatureOrder.filter { found.contains($0) }
+    return (unreadFeatureOrder.filter { found.contains($0) }, visits, totalNodes)
+}
+
+/// Return canonical unread feature keys actually used in the SVG drawing
+/// (row 552, first half). Unused definitions inside `<defs>` are ignored.
+/// Mirrors Rust `svg_unread_parts` and Python `svg_unread_parts`.
+public func svgUnreadParts(_ svg: String) -> [String] {
+    svgUnreadPartsCounted(svg).parts
 }
 
 /// Parameters for `workspace/dialogs/open_unread_notice.yaml` when opening

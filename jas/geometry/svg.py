@@ -2630,19 +2630,18 @@ def _unread_selector_matches(sel: str, tag: str, elem_id: str, classes: set[str]
     return sel == tag
 
 
-def svg_unread_parts(svg: str) -> list[str]:
-    """Return canonical unread feature keys actually used in the SVG drawing
-    (row 552, first half). Unused definitions inside ``<defs>`` are ignored.
-    Mirrors Rust ``svg_unread_parts`` and Swift ``svgUnreadParts``."""
+def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     try:
         root = ET.fromstring(svg)
     except ET.ParseError:
-        return []
+        return ([], 0, 0)
 
     css_rules = _unread_collect_css_rules(root)
     pattern_ids: set[str] = set()
     by_id: dict[str, ET.Element] = {}
+    total_nodes = 0
     for node in root.iter():
+        total_nodes += 1
         nid = node.attrib.get("id")
         if nid:
             by_id[nid] = node
@@ -2651,11 +2650,18 @@ def svg_unread_parts(svg: str) -> list[str]:
 
     found: set[str] = set()
     visited_refs: set[str] = set()
+    max_visits = max(total_nodes * 10, 64)
+    worklist: list[tuple[ET.Element, bool]] = [(root, False)]
+    visits = 0
 
-    def scan(node: ET.Element, in_use_target: bool = False) -> None:
+    while worklist:
+        node, in_use_target = worklist.pop()
+        visits += 1
+        if visits > max_visits:
+            break
         tag = _strip_ns(node.tag)
         if not in_use_target and tag in _UNREAD_NON_RENDERED_CONTAINERS:
-            return
+            continue
         if tag == "image":
             found.add("image")
         elif tag in _UNREAD_EMBEDDED_TAGS:
@@ -2690,16 +2696,22 @@ def svg_unread_parts(svg: str) -> list[str]:
                 if uid and uid in pattern_ids:
                     found.add("pattern")
 
+        children = list(node)
+        for child in reversed(children):
+            worklist.append((child, False))
         if tag == "use":
             href = attrs.get("href", "").strip()
             if href.startswith("#"):
                 tid = href[1:]
                 if tid in by_id and tid not in visited_refs:
                     visited_refs.add(tid)
-                    scan(by_id[tid], in_use_target=True)
+                    worklist.append((by_id[tid], True))
 
-        for child in node:
-            scan(child, in_use_target=False)
+    return ([k for k in _UNREAD_ORDER if k in found], visits, total_nodes)
 
-    scan(root, in_use_target=False)
-    return [k for k in _UNREAD_ORDER if k in found]
+
+def svg_unread_parts(svg: str) -> list[str]:
+    """Return canonical unread feature keys actually used in the SVG drawing
+    (row 552, first half). Unused definitions inside ``<defs>`` are ignored.
+    Mirrors Rust ``svg_unread_parts`` and Swift ``svgUnreadParts``."""
+    return _svg_unread_parts_counted(svg)[0]
