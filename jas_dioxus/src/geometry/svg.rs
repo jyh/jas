@@ -3928,97 +3928,110 @@ fn unread_has_url(val: Option<&str>) -> bool {
 }
 
 fn unread_collect_defs<'a>(
-    node: &'a XmlNode,
+    root: &'a XmlNode,
     pattern_ids: &mut std::collections::HashSet<&'a str>,
     by_id: &mut std::collections::HashMap<&'a str, &'a XmlNode>,
-) {
-    if let Some(id) = node.attrs.get("id").map(|s| s.as_str()).filter(|s| !s.is_empty()) {
-        by_id.insert(id, node);
-        if strip_ns(&node.tag) == "pattern" {
-            pattern_ids.insert(id);
+) -> usize {
+    let mut stack = vec![root];
+    let mut count = 0usize;
+    while let Some(node) = stack.pop() {
+        count += 1;
+        if let Some(id) = node.attrs.get("id").map(|s| s.as_str()).filter(|s| !s.is_empty()) {
+            by_id.insert(id, node);
+            if strip_ns(&node.tag) == "pattern" {
+                pattern_ids.insert(id);
+            }
+        }
+        for child in node.children.iter().rev() {
+            stack.push(child);
         }
     }
-    for child in &node.children {
-        unread_collect_defs(child, pattern_ids, by_id);
-    }
+    count
 }
 
-fn unread_scan_node<'a>(
-    node: &'a XmlNode,
-    in_use_target: bool,
+fn unread_scan_iterative<'a>(
+    root: &'a XmlNode,
+    total_nodes: usize,
     pattern_ids: &std::collections::HashSet<&'a str>,
     by_id: &std::collections::HashMap<&'a str, &'a XmlNode>,
-    visited_refs: &mut std::collections::HashSet<&'a str>,
     found: &mut std::collections::HashSet<&'static str>,
-) {
-    let tag = strip_ns(&node.tag);
-    if !in_use_target
-        && matches!(
-            tag,
-            "defs" | "clipPath" | "mask" | "filter" | "pattern" | "marker"
-                | "metadata" | "title" | "desc" | "style" | "script" | "namedview" | "symbol"
-        )
-    {
-        return;
-    }
-    match tag {
-        "image" => { found.insert("image"); }
-        "foreignObject" | "video" | "audio" => { found.insert("foreign_object"); }
-        "animate" | "animateTransform" | "animateMotion" | "set" => { found.insert("animation"); }
-        _ => {}
-    }
+) -> usize {
+    let max_visits = total_nodes.saturating_mul(10).max(64);
+    let mut visited_refs = std::collections::HashSet::new();
+    let mut worklist: Vec<(&'a XmlNode, bool)> = vec![(root, false)];
+    let mut visits = 0usize;
 
-    if unread_has_url(node.attrs.get("clip-path").map(|s| s.as_str())) {
-        found.insert("clip_path");
-    }
-    if unread_has_url(node.attrs.get("mask").map(|s| s.as_str())) {
-        found.insert("mask");
-    }
-    if unread_has_url(node.attrs.get("filter").map(|s| s.as_str())) {
-        found.insert("filter");
-    }
-    for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
-        if unread_has_url(node.attrs.get(mk).map(|s| s.as_str())) {
-            found.insert("marker");
+    while let Some((node, in_use_target)) = worklist.pop() {
+        visits += 1;
+        if visits > max_visits {
+            break;
         }
-    }
-    for pk in ["fill", "stroke"] {
-        if let Some(val) = node.attrs.get(pk) {
-            if let Some(uid) = unread_extract_url_id(val) {
-                if pattern_ids.contains(uid) {
-                    found.insert("pattern");
+        let tag = strip_ns(&node.tag);
+        if !in_use_target
+            && matches!(
+                tag,
+                "defs" | "clipPath" | "mask" | "filter" | "pattern" | "marker"
+                    | "metadata" | "title" | "desc" | "style" | "script" | "namedview" | "symbol"
+            )
+        {
+            continue;
+        }
+        match tag {
+            "image" => { found.insert("image"); }
+            "foreignObject" | "video" | "audio" => { found.insert("foreign_object"); }
+            "animate" | "animateTransform" | "animateMotion" | "set" => { found.insert("animation"); }
+            _ => {}
+        }
+
+        if unread_has_url(node.attrs.get("clip-path").map(|s| s.as_str())) {
+            found.insert("clip_path");
+        }
+        if unread_has_url(node.attrs.get("mask").map(|s| s.as_str())) {
+            found.insert("mask");
+        }
+        if unread_has_url(node.attrs.get("filter").map(|s| s.as_str())) {
+            found.insert("filter");
+        }
+        for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
+            if unread_has_url(node.attrs.get(mk).map(|s| s.as_str())) {
+                found.insert("marker");
+            }
+        }
+        for pk in ["fill", "stroke"] {
+            if let Some(val) = node.attrs.get(pk) {
+                if let Some(uid) = unread_extract_url_id(val) {
+                    if pattern_ids.contains(uid) {
+                        found.insert("pattern");
+                    }
+                }
+            }
+        }
+
+        for child in node.children.iter().rev() {
+            worklist.push((child, false));
+        }
+        if tag == "use" {
+            let href = node
+                .attrs
+                .get("href")
+                .or_else(|| node.attrs.get("xlink:href"))
+                .map(|s| s.trim())
+                .unwrap_or("");
+            if let Some(tid) = href.strip_prefix('#') {
+                if let Some(&target) = by_id.get(tid) {
+                    if visited_refs.insert(tid) {
+                        worklist.push((target, true));
+                    }
                 }
             }
         }
     }
-
-    if tag == "use" {
-        let href = node
-            .attrs
-            .get("href")
-            .or_else(|| node.attrs.get("xlink:href"))
-            .map(|s| s.trim())
-            .unwrap_or("");
-        if let Some(tid) = href.strip_prefix('#') {
-            if let Some(&target) = by_id.get(tid) {
-                if visited_refs.insert(tid) {
-                    unread_scan_node(target, true, pattern_ids, by_id, visited_refs, found);
-                }
-            }
-        }
-    }
-
-    for child in &node.children {
-        unread_scan_node(child, false, pattern_ids, by_id, visited_refs, found);
-    }
+    visits
 }
 
-/// Return canonical unread feature keys actually used in the SVG drawing
-/// (row 552, first half). Unused definitions inside `<defs>` are ignored.
-/// Mirrors Swift `svgUnreadParts` and Python `svg_unread_parts`.
-pub fn svg_unread_parts(svg: &str) -> Vec<&'static str> {
+fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
     let Some(mut root) = parse_xml(svg) else {
-        return Vec::new();
+        return (Vec::new(), 0, 0);
     };
     let mut sheet = String::new();
     collect_style_text(&root, &mut sheet);
@@ -4027,13 +4040,20 @@ pub fn svg_unread_parts(svg: &str) -> Vec<&'static str> {
 
     let mut pattern_ids = std::collections::HashSet::new();
     let mut by_id = std::collections::HashMap::new();
-    unread_collect_defs(&root, &mut pattern_ids, &mut by_id);
+    let total_nodes = unread_collect_defs(&root, &mut pattern_ids, &mut by_id);
 
-    let mut visited_refs = std::collections::HashSet::new();
     let mut found = std::collections::HashSet::new();
-    unread_scan_node(&root, false, &pattern_ids, &by_id, &mut visited_refs, &mut found);
+    let visits = unread_scan_iterative(&root, total_nodes, &pattern_ids, &by_id, &mut found);
 
-    UNREAD_ORDER.iter().copied().filter(|k| found.contains(k)).collect()
+    let parts = UNREAD_ORDER.iter().copied().filter(|k| found.contains(k)).collect();
+    (parts, visits, total_nodes)
+}
+
+/// Return canonical unread feature keys actually used in the SVG drawing
+/// (row 552, first half). Unused definitions inside `<defs>` are ignored.
+/// Mirrors Swift `svgUnreadParts` and Python `svg_unread_parts`.
+pub fn svg_unread_parts(svg: &str) -> Vec<&'static str> {
+    svg_unread_parts_counted(svg).0
 }
 
 /// Parameters for `workspace/dialogs/open_unread_notice.yaml` when opening
@@ -8240,5 +8260,39 @@ mod damaged_path_data_tests {
             );
             assert_eq!(line2, "If you save over it, they will be gone.");
         }
+    }
+
+    #[test]
+    fn svg_unread_parts_deep_use_chain_and_cycles() {
+        // Row 552 (#1411 review): 20,000-use chain must not overflow the stack
+        // (tested on a 2 MB thread matching WASM/worker stack constraints), and
+        // 2-node / self-use cycles must terminate cleanly under a visit bound.
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let n = 20_000usize;
+                let mut chain = String::with_capacity(n * 36 + 128);
+                chain.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="u0" width="10" height="10" href="x.png"/>"#);
+                for i in 1..=n {
+                    use std::fmt::Write;
+                    let _ = write!(&mut chain, r##"<use id="u{i}" href="#u{}"/>"##, i - 1);
+                }
+                chain.push_str(&format!(r##"</defs><use href="#u{n}"/></svg>"##));
+                let (parts, visits, total) = svg_unread_parts_counted(&chain);
+                assert_eq!(parts, vec!["image"]);
+                assert!(visits <= total * 10, "chain visits={visits} exceeded 10x total={total}");
+
+                let two_cycle = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="a" href="#b"/><use id="b" href="#a"/></defs><use href="#a"/></svg>"##;
+                let (parts2, visits2, total2) = svg_unread_parts_counted(two_cycle);
+                assert!(parts2.is_empty());
+                assert!(visits2 <= total2 * 10, "two-cycle visits={visits2} exceeded 10x total={total2}");
+
+                let self_cycle = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="s" href="#s"/></defs><use href="#s"/></svg>"##;
+                let (parts3, visits3, total3) = svg_unread_parts_counted(self_cycle);
+                assert!(parts3.is_empty());
+                assert!(visits3 <= total3 * 10, "self-cycle visits={visits3} exceeded 10x total={total3}");
+            })
+            .expect("spawn test thread");
+        handle.join().expect("deep use chain / cycle test panicked");
     }
 }

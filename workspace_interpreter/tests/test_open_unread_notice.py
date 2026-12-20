@@ -84,3 +84,37 @@ def test_open_unread_notice_corpus():
         assert vis2 == case["expected_overwrite_visible"], f"{name}: overwrite visible={vis2}"
         line2 = evaluate_text(text_nodes[1]["content"], ctx)
         assert line2 == "If you save over it, they will be gone."
+
+
+def test_open_unread_notice_deep_use_chain_and_cycles():
+    # Row 552 (#1411 review): a 20,000-use chain must not overflow the stack,
+    # and <use> cycles (2-node and self-use) must terminate with bounded visits.
+    n = 20000
+    defs = ['<image id="u0" width="10" height="10" href="x.png"/>']
+    defs.extend(f'<use id="u{i}" href="#u{i - 1}"/>' for i in range(1, n + 1))
+    chain_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs>'
+        + "".join(defs)
+        + f'</defs><use href="#u{n}"/></svg>'
+    )
+    parts1, visits1, total1 = svg_mod._svg_unread_parts_counted(chain_svg)
+    assert parts1 == ["image"]
+    assert visits1 <= total1 * 10
+
+    two_cycle_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<defs><use id="a" href="#b"/><use id="b" href="#a"/></defs>'
+        '<use href="#a"/></svg>'
+    )
+    parts2, visits2, total2 = svg_mod._svg_unread_parts_counted(two_cycle_svg)
+    assert parts2 == []
+    assert visits2 <= total2 * 10
+
+    self_cycle_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<defs><use id="s" href="#s"/></defs>'
+        '<use href="#s"/></svg>'
+    )
+    parts3, visits3, total3 = svg_mod._svg_unread_parts_counted(self_cycle_svg)
+    assert parts3 == []
+    assert visits3 <= total3 * 10
