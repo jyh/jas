@@ -29,7 +29,7 @@ public struct TextGlyph {
     public var x: Double
     public var right: Double
     public var baselineY: Double
-    public let top: Double
+    public var top: Double
     public let height: Double
     public var isTrailingSpace: Bool
 }
@@ -38,7 +38,7 @@ public struct LineInfo {
     public let start: Int
     public let end: Int
     public let hardBreak: Bool
-    public let top: Double
+    public var top: Double
     public var baselineY: Double
     public let height: Double
     public var width: Double
@@ -782,7 +782,9 @@ public func layoutTextWithParagraphs(_ content: String,
         segs.append(ParagraphSegment(charStart: cursor, charEnd: n))
     }
     if segs.isEmpty {
-        segs.append(ParagraphSegment(charStart: 0, charEnd: n))
+        var seg = paragraphs.first ?? ParagraphSegment()
+        seg.charStart = 0; seg.charEnd = n
+        segs.append(seg)
     }
 
     var allGlyphs: [TextGlyph] = []
