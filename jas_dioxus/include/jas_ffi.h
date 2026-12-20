@@ -1354,6 +1354,21 @@ uintptr_t jas_tool_count(void);
 const uint8_t *jas_tool_name(uintptr_t index, uintptr_t *out_len);
 
 /**
+ * Row 528: the active tool's canonical cursor token, as static UTF-8 bytes
+ * plus a length.
+ *
+ * ⛔ NO ALLOCATION AND NO `jas_free`. The token is `&'static str` from
+ * `canonical_cursor_token` (same ownership rule as [`jas_tool_name`]), so the
+ * shell copies what it needs and frees nothing. Returns NULL and writes 0 when
+ * `e` is NULL (fail-closed).
+ *
+ * # Safety
+ * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+ * `out_len` must be NULL or valid for one `usize` write.
+ */
+const uint8_t *jas_canvas_cursor(struct JasEngine *e, uintptr_t *out_len);
+
+/**
  * Select the tool the pointer drives, by index into [`TOOL_IDS`].
  *
  * # Safety

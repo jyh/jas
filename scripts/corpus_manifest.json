@@ -253,6 +253,23 @@
       },
       "notes": "conformance.json compiled from workspace/concepts/*.yaml + workspace/tests/concepts.yaml."
     },
+    "test_fixtures/cursor_states": {
+      "kind": "source",
+      "required_consumers": [
+        "rust",
+        "swift",
+        "reference"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "state-to-cursor vocabulary and per-shell cursor mapping table; Rust, Swift, Python, and Windows C# (sb_winui_tests) each pin their rule and shell mapping table directly to cursor_states.json",
+      "claim_style": {
+        "rust": "include_str! path literal (yaml_tool.rs row528_cursor_states_table_and_web_shell_mapping)",
+        "swift": "appendingPathComponent path literal (CursorStatesTests.swift)",
+        "reference": "os.path.join segments (test_cursor_states.py)"
+      },
+      "notes": "Row 528: shared table of dynamic tool state -> canonical cursor token (Hand, Zoom, Artboard, static tools) and canonical token -> shell cursor for Web (CSS), macOS (CanvasCursorKind), and Windows (WinUI 3 InputSystemCursorShape)."
+    },
     "test_fixtures/expected": {
       "kind": "compiled",
       "required_consumers": [

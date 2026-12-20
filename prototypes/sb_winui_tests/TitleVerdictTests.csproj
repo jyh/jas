@@ -35,6 +35,7 @@
     <Compile Include="../sb_winui/PanelWire.cs" Link="PanelWire.cs" />
     <Compile Include="../sb_winui/McpWire.cs" Link="McpWire.cs" />
     <Compile Include="../sb_winui/PointerWire.cs" Link="PointerWire.cs" />
+    <Compile Include="../sb_winui/CursorWire.cs" Link="CursorWire.cs" />
   </ItemGroup>
 
 </Project>

@@ -1499,9 +1499,49 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
+    private CanvasCursorHost? _canvasCursorHost;
+    private CanvasCursorHost? _hitShieldCursorHost;
+
+    /// <summary>
+    /// Row 528: wrap <c>Canvas</c> and <c>HitShield</c> in thin
+    /// <see cref="CanvasCursorHost"/> grids at their exact positions in the
+    /// root grid so the shell can set <c>ProtectedCursor</c> for the active
+    /// tool without changing layout or z-order.
+    /// </summary>
+    private void InstallCanvasCursorHosts()
+    {
+        _canvasCursorHost = WrapInCursorHost(Canvas);
+        _hitShieldCursorHost = WrapInCursorHost(HitShield);
+    }
+
+    private static CanvasCursorHost? WrapInCursorHost(FrameworkElement child)
+    {
+        if (child.Parent is not Grid parent) { return null; }
+        var index = parent.Children.IndexOf(child);
+        if (index < 0) { return null; }
+        var row = Grid.GetRow(child);
+        var col = Grid.GetColumn(child);
+        var host = new CanvasCursorHost();
+        Grid.SetRow(host, row);
+        Grid.SetColumn(host, col);
+        parent.Children.RemoveAt(index);
+        Grid.SetRow(child, 0);
+        Grid.SetColumn(child, 0);
+        host.Children.Add(child);
+        parent.Children.Insert(index, host);
+        return host;
+    }
+
+    private void OnCursorChanged(string cursor)
+    {
+        _canvasCursorHost?.SetCursorName(cursor);
+        _hitShieldCursorHost?.SetCursorName(cursor);
+    }
+
     public MainWindow()
     {
         InitializeComponent();
+        InstallCanvasCursorHosts();
         _dock = new PaneView(this, PaneHost, PaneScroll, PaneAvailW, PaneFirstPanelId);
         _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true);
         _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0);
@@ -1515,6 +1555,7 @@ public sealed partial class MainWindow : Window
         _canvas.SceneCompleted = AfterScene;
         _canvas.MenuChanged = OnMenuChanged;
         _canvas.DocumentDirtyChanged = OnDocumentDirtyChanged;
+        _canvas.CursorChanged = OnCursorChanged;
         _canvas.MenuKeyChord = InvokeByKey;
         _canvas.TabLeftCanvas = OnTabLeftCanvas;
         _canvas.HashTaken = OnHashTaken;
