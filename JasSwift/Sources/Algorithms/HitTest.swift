@@ -230,25 +230,13 @@ public func segmentsOfElementWith(_ elem: Element,
         return (0..<pts.count-1).map { i in
             (pts[i].0, pts[i].1, pts[i+1].0, pts[i+1].1)
         }
-    // A compound shape's segments are the edges of EVERY evaluated ring,
-    // each ring closed — so a hole's boundary is a boundary and the hole's
-    // interior is not part of the shape. Mirrors Rust's `Element::Live`
-    // arm (algorithms/hit_test.rs). The other live variants contribute no
-    // segments there either.
     case .live(let v):
         switch v {
-        case .compoundShape(let cs):
-            var segs: [(Double, Double, Double, Double)] = []
-            for ring in cs.evaluate(precision: DEFAULT_PRECISION) {
-                pushRingSegments(ring, &segs)
-            }
-            return segs
-        // Unreachable from `segmentsOfElementWith`: `resolvedRings` takes
-        // these three first, whatever the resolver. Reached only through the
-        // resolver-less verb, where empty is the right answer — and left as an
-        // explicit case rather than folded into `default` so a sixth live kind
-        // has to state which side of that line it falls on.
-        case .reference, .recorded, .generated, .transformed:
+        // Unreachable from `segmentsOfElementWith`: `resolvedRings` takes all
+        // five live kinds first, whatever the resolver. Left as an explicit
+        // case rather than folded into `default` so a sixth live kind has to
+        // state which side of that line it falls on.
+        case .compoundShape, .reference, .recorded, .generated, .transformed:
             return []
         }
     default:

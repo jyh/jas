@@ -2194,6 +2194,49 @@ class GroupMoveTest(absltest.TestCase):
         moved = move_control_points(compound, selection_all(), 5.0, 7.0)
         self.assertEqual((moved.operands[0].x, moved.operands[0].y), (5.0, 7.0))
 
+    def test_moving_many_selected_shapes_is_linear(self):
+        """Row 569: moving N selected shapes rebuilds each touched container
+        O(1) times (O(N) child slots), not O(N) times (O(N^2) slots)."""
+        from document import document as doc_mod
+        from document.document import ElementSelection, selection_all
+
+        def run_layer(n: int) -> tuple[int, int]:
+            children = tuple(
+                Rect(x=float((i % 50) * 10), y=float((i // 50) * 10), width=6.0, height=6.0)
+                for i in range(n)
+            )
+            sel = tuple(ElementSelection((0, i), selection_all()) for i in range(n))
+            doc = Document(layers=(Layer(name="L0", children=children),), selection=sel)
+            model = Model(doc)
+            ctrl = Controller(model)
+            calls = 0
+            elements = 0
+            orig_replace = doc_mod.dataclasses.replace
+
+            def counting_replace(obj, /, **changes):
+                nonlocal calls, elements
+                if isinstance(obj, (Layer, Group)) and "children" in changes:
+                    calls += 1
+                    elements += len(changes["children"])
+                return orig_replace(obj, **changes)
+
+            doc_mod.dataclasses.replace = counting_replace
+            try:
+                ctrl.move_selection(10.0, 5.0)
+            finally:
+                doc_mod.dataclasses.replace = orig_replace
+
+            for i in range(n):
+                r = model.document.get_element((0, i))
+                self.assertEqual((r.x, r.y), (float((i % 50) * 10) + 10.0, float((i // 50) * 10) + 5.0))
+            return calls, elements
+
+        s_calls, s_elems = run_layer(200)
+        l_calls, l_elems = run_layer(400)
+        self.assertLessEqual(s_calls, 2, f"expected O(1) container rebuilds, got {s_calls} ({s_elems} slots)")
+        self.assertEqual(l_calls, s_calls, f"container rebuilds grew from {s_calls} to {l_calls}")
+        self.assertLessEqual(l_elems, 2 * 400, f"expected O(N) copied slots, got {l_elems}")
+
 
 if __name__ == "__main__":
     absltest.main()

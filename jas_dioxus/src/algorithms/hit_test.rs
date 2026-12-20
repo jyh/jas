@@ -28,7 +28,7 @@
 
 use crate::geometry::element::{flatten_path_commands, resolved_bounds_with, Element};
 use crate::geometry::live::{
-    resolved_rings, ElementResolver, LiveVariant, NullResolver, Within, DEFAULT_PRECISION,
+    resolved_rings, ElementResolver, LiveVariant, NullResolver, Within,
 };
 
 // ---------------------------------------------------------------------------
@@ -475,21 +475,12 @@ pub fn segments_of_element_with(
             }
         }
         Element::Live(v) => match v {
-            LiveVariant::CompoundShape(cs) => {
-                let ps = cs.evaluate(DEFAULT_PRECISION);
-                let mut segs = Vec::new();
-                for ring in &ps {
-                    push_ring_segments(ring, &mut segs);
-                }
-                segs
-            }
             // Unreachable from `segments_of_element_with`: `resolved_rings`
-            // takes these four first, whatever the resolver. Reached only
-            // through the resolver-less verb, where empty is the right answer
-            // (see the module header) — and left as an explicit arm rather
-            // than folded into the catch-all so adding a sixth live kind has
-            // to state which side of that line it falls on.
-            LiveVariant::Reference(_)
+            // takes all five live kinds first, whatever the resolver. Left as
+            // an explicit arm rather than folded into the catch-all so adding a
+            // sixth live kind has to state which side of that line it falls on.
+            LiveVariant::CompoundShape(_)
+            | LiveVariant::Reference(_)
             | LiveVariant::Recorded(_)
             | LiveVariant::Generated(_)
             | LiveVariant::Transformed(_) => vec![],

@@ -164,10 +164,7 @@ def _outline(elem, resolver):
         return [(list(elem.points), True)]
     if isinstance(elem, Path):
         return path_subpaths(elem.d)
-    if isinstance(elem, CompoundShape):
-        from geometry.live import DEFAULT_PRECISION
-        return [(list(r), True) for r in elem.evaluate(DEFAULT_PRECISION)]
-    if isinstance(elem, (RecordedElem, GeneratedElem)):
+    if isinstance(elem, (CompoundShape, RecordedElem, GeneratedElem)):
         from geometry.live import DEFAULT_PRECISION
         return [(list(r), True) for r in elem.evaluate_with(DEFAULT_PRECISION, resolver, set())]
     return None
