@@ -1,0 +1,116 @@
+//! The fonts in an exported PDF (PRINT.md, Letters): which faces the runs of the
+//! drawing are printed in, the letters each page uses of them, and the objects that
+//! hold them, written once for the whole file.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
+
+use crate::geometry::font_file::FontFile;
+use crate::geometry::pdf::PdfBuilder;
+
+/// A face of the drawing, as a page prints in it. A platform that has no bold or no
+/// slanted letters of a family makes them of the plain ones, and so does the page.
+#[derive(Clone, Debug)]
+pub struct PrintedFace {
+    pub file: Rc<FontFile>,
+    /// How much wider each line of a letter is made, as a part of the size.
+    pub thicker: f64,
+    /// How far a letter leans for each unit up.
+    pub slant: f64,
+}
+
+/// The faces of a run's font, `<style> <weight> <family>`: each letter is printed in
+/// the first that has it, and one that none has in a face every reader has.
+pub type Faces = Rc<dyn Fn(&str) -> Vec<PrintedFace>>;
+
+/// A font of the file: its object, and what has been written in it.
+struct Held {
+    object: usize,
+    file: Rc<FontFile>,
+    letters: BTreeMap<u16, char>,
+}
+
+#[derive(Default)]
+pub(super) struct Letters {
+    /// Where the faces come from; without one the file holds no font.
+    pub faces: Option<Faces>,
+    /// Each font is held whole.
+    pub whole: bool,
+    /// What each font of the drawing was asked to write.
+    pub asked: BTreeMap<String, BTreeSet<char>>,
+    given: HashMap<String, Vec<PrintedFace>>,
+    held: Vec<Held>,
+}
+
+impl Letters {
+    /// The faces a run is printed in.
+    pub fn of(&mut self, font: &str, text: &str) -> Vec<PrintedFace> {
+        self.asked.entry(font.to_string()).or_default().extend(text.chars());
+        let Some(faces) = &self.faces else { return vec![] };
+        self.given.entry(font.to_string()).or_insert_with(|| faces(font)).clone()
+    }
+}
+
+/// Whether a letter is drawn as its neighbours and the way of its line have it, which
+/// is more than a font's list of letters says: from right to left (Hebrew, Arabic and
+/// those beside them), or joined and put in another order (the scripts of India,
+/// Tibet, Burma, Cambodia and Mongolia).
+pub(super) fn needs_its_neighbours(c: char) -> bool {
+    matches!(c as u32, 0x590..=0xdff | 0xf00..=0x109f | 0x1780..=0x18af | 0xfb1d..=0xfdff | 0xfe70..=0xfefe | 0x10800..=0x11fff)
+}
+
+impl PdfBuilder {
+    /// The font's object and the number by which it calls the glyph of `c`.
+    pub(super) fn letter(&mut self, file: &Rc<FontFile>, glyph: u16, c: char) -> (usize, u16) {
+        let held = &mut self.letters.held;
+        let i = held.iter().position(|h| Rc::ptr_eq(&h.file, file) || h.file == *file).unwrap_or(held.len());
+        if i == self.letters.held.len() {
+            let object = self.next_id();
+            self.letters.held.push(Held { object, file: file.clone(), letters: BTreeMap::new() });
+        }
+        let held = &mut self.letters.held[i];
+        // One glyph may draw several letters, a space and one that does not break: the first is the plain one.
+        held.letters.entry(glyph).and_modify(|was| *was = c.min(*was)).or_insert(c);
+        (held.object, file.code(glyph))
+    }
+
+    /// The fonts' own objects, once every page is written.
+    pub(super) fn write_fonts(&mut self) {
+        for Held { object, file, letters } in std::mem::take(&mut self.letters.held) {
+            let used: BTreeSet<u16> = letters.keys().copied().collect();
+            let whole = self.letters.whole;
+            // A font that is a part of one says so, by six letters that tell two parts apart.
+            let mut part = used.iter().fold(0xcbf29ce484222325u64, |h, g| (h ^ *g as u64).wrapping_mul(0x100000001b3));
+            let tag: String = (0..6).map(|_| { let c = b'A' + (part % 26) as u8; part /= 26; c as char }).collect();
+            let name = if whole { file.name() } else { format!("{tag}+{}", file.name()) };
+            let bytes = file.cut((!whole).then_some(&used));
+            let (kind, key, of) = if file.is_cff() { (0, "FontFile3", "/Subtype /CIDFontType0C".to_string()) } else { (2, "FontFile2", format!("/Length1 {}", bytes.len())) };
+            let held = self.write_packed(&of, &bytes);
+            let says = self.write_dict(&format!("<< /Type /FontDescriptor /FontName /{name} {} /{key} {held} 0 R >>", file.description()));
+            let mut codes: Vec<(u16, u16, char)> = letters.iter().map(|(g, c)| (file.code(*g), *g, *c)).collect();
+            codes.sort();
+            let widths: String = codes.iter().map(|(code, g, _)| format!("{code} [{:.0}] ", file.advance(*g))).collect();
+            let map = if kind == 2 { " /CIDToGIDMap /Identity" } else { "" };
+            let glyphs = self.write_dict(&format!("<< /Type /Font /Subtype /CIDFontType{kind} /BaseFont /{name} /CIDSystemInfo << /Registry (jas) /Ordering (Identity) /Supplement 0 >> \
+                /FontDescriptor {says} 0 R /DW 0 /W [{}]{map} >>", widths.trim_end()));
+            let reads = self.write_packed("", as_text(&codes).as_bytes());
+            self.write_dict_as(object, &format!("<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{glyphs} 0 R] /ToUnicode {reads} 0 R >>"));
+        }
+    }
+}
+
+/// What each number says, so that a reader can search the page and copy from it.
+fn as_text(codes: &[(u16, u16, char)]) -> String {
+    let mut out = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /jas-letters def\n/CMapType 2 def\n\
+        1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+    // A hundred at a time, as the format has it.
+    for some in codes.chunks(100) {
+        out += &format!("{} beginbfchar\n", some.len());
+        for (code, _, c) in some {
+            let text: String = c.encode_utf16(&mut [0; 2]).iter().map(|u| format!("{u:04X}")).collect();
+            out += &format!("<{code:04X}> <{text}>\n");
+        }
+        out += "endbfchar\n";
+    }
+    out + "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+}

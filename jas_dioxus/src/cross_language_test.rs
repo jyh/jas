@@ -2377,32 +2377,112 @@ pub(crate) mod tests {
     /// width and its colours, the top line first. None where this machine has no
     /// `pdftoppm`; CI says it must (`JAS_PRINTED_PAGES=required`).
     fn printed_page(doc: &crate::document::document::Document) -> Option<(usize, Vec<u8>)> {
-        use std::io::Write;
-        let run = std::process::Command::new("pdftoppm").args(["-r", "72", "-f", "1", "-l", "1", "-"])
-            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn();
-        let mut run = match run {
-            Ok(run) => run,
-            Err(e) if std::env::var("JAS_PRINTED_PAGES").as_deref() != Ok("required") => {
-                eprintln!("NOT RUN: no pdftoppm here ({e})");
-                return None;
-            }
-            Err(e) => panic!("JAS_PRINTED_PAGES is required, and pdftoppm does not start: {e}"),
-        };
-        run.stdin.take().unwrap().write_all(&crate::geometry::pdf::document_to_pdf(doc)).unwrap();
-        let out = run.wait_with_output().unwrap();
-        assert!(out.status.success() && out.stderr.is_empty(), "the reader says: {}", String::from_utf8_lossy(&out.stderr));
+        drawn_page(&crate::geometry::pdf::document_to_pdf(doc))
+    }
+
+    fn drawn_page(pdf: &[u8]) -> Option<(usize, Vec<u8>)> {
+        let out = of_a_reader("pdftoppm", &["-r", "72", "-f", "1", "-l", "1", "-"], pdf)?;
         // P6, width, height, 255, then three bytes a pixel.
         let mut at = 0;
         let mut word = || {
-            let end = at + out.stdout[at..].iter().position(u8::is_ascii_whitespace).expect("a header");
-            let w = String::from_utf8_lossy(&out.stdout[at..end]).into_owned();
+            let end = at + out[at..].iter().position(u8::is_ascii_whitespace).expect("a header");
+            let w = String::from_utf8_lossy(&out[at..end]).into_owned();
             at = end + 1;
             w
         };
         assert_eq!(word(), "P6");
         let width = word().parse().unwrap();
         (word(), word());
-        Some((width, out.stdout[at..].to_vec()))
+        Some((width, out[at..].to_vec()))
+    }
+
+    /// What a program that reads PDF says of one, and that it has nothing to complain of.
+    fn of_a_reader(program: &str, args: &[&str], pdf: &[u8]) -> Option<Vec<u8>> {
+        use std::io::Write;
+        let run = std::process::Command::new(program).args(args)
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn();
+        let mut run = match run {
+            Ok(run) => run,
+            Err(e) if std::env::var("JAS_PRINTED_PAGES").as_deref() != Ok("required") => {
+                eprintln!("NOT RUN: no {program} here ({e})");
+                return None;
+            }
+            Err(e) => panic!("JAS_PRINTED_PAGES is required, and {program} does not start: {e}"),
+        };
+        run.stdin.take().unwrap().write_all(pdf).unwrap();
+        let out = run.wait_with_output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{program} says: {}", String::from_utf8_lossy(&out.stderr));
+        Some(out.stdout)
+    }
+
+    /// A page holds the letters of its drawing (PRINT.md, Letters): a text in a face
+    /// whose letters are boxes is printed as those boxes, each where the drawing has
+    /// the letter, and can be read and searched as text.
+    ///
+    /// The drawing's measures are Helvetica's here, and not the face's own: at 40 an A
+    /// is 26.68 wide, a B too, a space 11.12, and what Helvetica has not 22.24, and here
+    /// 10 more for each.
+    #[test]
+    fn a_page_is_printed_in_its_own_letters() {
+        use crate::geometry::{font_file::boxes, pdf::{document_to_pdf_in, PrintedFace}};
+        use crate::painter::corpus::apart;
+        let faces = |tables: std::collections::BTreeMap<[u8; 4], Vec<u8>>, thicker: f64, slant: f64| -> crate::geometry::pdf::Faces {
+            let file = std::rc::Rc::new(boxes::font(&tables).expect("a font"));
+            std::rc::Rc::new(move |font: &str| {
+                if font.ends_with("Boxes") { vec![PrintedFace { file: file.clone(), thicker, slant }] } else { vec![] }
+            })
+        };
+        let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><g transform=\"translate(0.4583 0)\">{body}</g></svg>"));
+        let text = |attrs: &str, words: &str| format!("<text x=\"20\" y=\"60\" font-family=\"Boxes\" font-size=\"40\" stroke=\"none\" {attrs}>{words}</text>");
+        // The boxes of letters whose pens are at these places, each `more` larger all round.
+        let boxed = |fill: &str, letters: &[(char, f64)], more: f64| letters.iter().map(|(c, pen)| {
+            let (x, w, h) = match c { 'A' => (4.0, 16.0, 28.0), 'B' => (16.0, 16.0, 28.0), _ => (4.0, 32.0, 32.0) };
+            format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" stroke=\"none\" {fill}/>", 20.0 + pen + x - more, 60.0 - h - more, w + 2.0 * more, h + 2.0 * more)
+        }).collect::<String>();
+        let blue = "fill=\"rgb(30,60,90)\"";
+        let spaced = format!("letter-spacing=\"0.25em\" {blue}");
+        let (line, at) = ("A日 B", [('A', 0.0), ('日', 36.68), ('B', 90.04)]);
+        let glyf = boxes::tables;
+        let mut cases = vec![
+            ("cut", faces(glyf(), 0.0, 0.0), text(&spaced, line), boxed(blue, &at, 0.0), line),
+            ("compact", faces(boxes::compact(false), 0.0, 0.0), text(&spaced, line), boxed(blue, &at, 0.0), line),
+            ("of a collection", faces(boxes::compact(true), 0.0, 0.0), text(&spaced, line), boxed(blue, &at, 0.0), line),
+            ("as close as it is drawn", faces(glyf(), 0.0, 0.0), text(blue, "ABA"), boxed(blue, &[('A', 0.0), ('B', 26.68), ('A', 53.36)], 0.0), "ABA"),
+            ("thicker", faces(glyf(), 0.1, 0.0), text(blue, "A B"), boxed(blue, &[('A', 0.0), ('B', 37.8)], 2.0), "A B"),
+            // Its edge and its inside are one thing, faded once.
+            ("thicker, faded", faces(glyf(), 0.1, 0.0), text("fill=\"rgb(30,60,90)\" fill-opacity=\"0.5\"", "A B"),
+                boxed("fill=\"rgb(30,60,90)\" fill-opacity=\"0.5\"", &[('A', 0.0), ('B', 37.8)], 2.0), "A B"),
+            ("slanted", faces(glyf(), 0.0, 0.25), text(blue, "A"), format!("<path d=\"M24,60 L31,32 L47,32 L40,60 Z\" stroke=\"none\" {blue}/>"), "A"),
+        ];
+        // A letter the face has not is in the nearest of the standard ones, in its place.
+        let alone = format!("{}<text x=\"46.68\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" stroke=\"none\" {blue}>€</text>", boxed(blue, &[('A', 0.0), ('B', 48.92)], 0.0));
+        cases.push(("one it has not", faces(glyf(), 0.0, 0.0), text(blue, "A€B"), alone, "A€B"));
+        let mut wrong = vec![];
+        for (name, faces, drawn, same_as, reads) in &cases {
+            let (pdf, twin) = (document_to_pdf_in(&open(drawn), faces), crate::geometry::pdf::document_to_pdf(&open(same_as)));
+            let (Some((width, a)), Some((_, b))) = (drawn_page(&pdf), drawn_page(&twin)) else { return };
+            let inked = b.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
+            let off = apart(width, 3, &a, &b);
+            if inked < 50 || off > 0 { wrong.push(format!("{name}: {off} pixels differ of {inked} inked")); }
+            let Some(said) = of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf) else { return };
+            // Letters set far apart read as words of their own.
+            let said = String::from_utf8_lossy(&said).trim().replace("A 日 B", "A日 B");
+            if said != *reads { wrong.push(format!("{name}: reads {said:?}, not {reads:?}")); }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+
+        // The Print dialog's word on fonts: none, the letters used, or all of them.
+        let mut doc = open(&text(&spaced, line));
+        let lent = faces(glyf(), 0.0, 0.0);
+        let mut held = |how: &str| {
+            doc.print_preferences.graphics.font_download = crate::document::print_preferences::font_download_from(how).unwrap();
+            // How long each font of the file is, unpacked.
+            String::from_utf8_lossy(&document_to_pdf_in(&doc, &lent)).split("/Length1 ").skip(1)
+                .map(|rest| rest.split(' ').next().unwrap().parse().unwrap()).collect::<Vec<usize>>()
+        };
+        let (none, cut, whole) = (held("none"), held("subset"), held("complete"));
+        assert!(none.is_empty() && cut.len() == 1 && whole.len() == 1 && cut < whole, "{none:?} {cut:?} {whole:?}");
     }
 
     /// THE PRINTED PAGE IS THE DRAWING (PRINT.md, What is printed): the corpora

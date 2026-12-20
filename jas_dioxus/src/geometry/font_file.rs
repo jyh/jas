@@ -366,7 +366,7 @@ pub(crate) mod boxes {
     }
 
     /// 1000 units to the size. `A` fills 100 to 500 across and 0 to 700 up, and is 600
-    /// wide; `B` is an `A`, 300 further along, and 900 wide; a space is 300; `日` fills
+    /// wide; `B` is an `A`, 300 further along, and 700 wide; a space is 300; `日` fills
     /// 100 to 900 and is 1000, as is the glyph of no letter, which is empty. A glyph no
     /// letter has, large, is the last.
     pub fn tables() -> BTreeMap<Tag, Vec<u8>> {
@@ -406,7 +406,7 @@ pub(crate) mod boxes {
         let mut post = be(&[3, 0]);
         post.resize(32, 0);
         BTreeMap::from([(*b"glyf", glyf), (*b"loca", loca), (*b"cmap", cmap), (*b"head", head), (*b"hhea", hhea),
-                        (*b"hmtx", be(&[1000, 0, 600, 100, 900, 400, 300, 0, 1000, 100, 0])), (*b"maxp", maxp), (*b"name", name), (*b"OS/2", os2), (*b"post", post)])
+                        (*b"hmtx", be(&[1000, 0, 600, 100, 700, 400, 300, 0, 1000, 100, 0])), (*b"maxp", maxp), (*b"name", name), (*b"OS/2", os2), (*b"post", post)])
     }
 
     pub fn font(of: &BTreeMap<Tag, Vec<u8>>) -> Option<FontFile> {
@@ -429,7 +429,7 @@ pub(crate) mod boxes {
         let n = |v: i32| { let [a, b] = (v as i16).to_be_bytes(); vec![28, a, b] };
         // A width, a move and three sides: the last closes itself.
         let boxed = |w: i32, x0: i32, x1: i32, y1: i32| [n(w), n(x0), n(0), vec![21], n(x1 - x0), n(y1), n(x0 - x1), vec![6, 14]].concat();
-        let programs = list(&[vec![14], boxed(600, 100, 500, 700), boxed(900, 400, 800, 700), [n(300), vec![14]].concat(),
+        let programs = list(&[vec![14], boxed(600, 100, 500, 700), boxed(700, 400, 800, 700), [n(300), vec![14]].concat(),
                               boxed(1000, 100, 900, 800), boxed(1000, 0, 999, 999)]);
         let five = |v: usize| { let mut o = vec![29]; o.extend((v as u32).to_be_bytes()); o };
         let names = list(&[b"Boxes".to_vec()]);
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn a_font_says_its_letters() {
         let f = boxes();
-        for (c, glyph, wide) in [('A', 1, 600.0), ('B', 2, 900.0), (' ', 3, 300.0), ('日', 4, 1000.0)] {
+        for (c, glyph, wide) in [('A', 1, 600.0), ('B', 2, 700.0), (' ', 3, 300.0), ('日', 4, 1000.0)] {
             assert_eq!((f.glyph(c), f.advance(glyph)), (Some(glyph), wide), "{c}");
         }
         for c in ['C', '@', '本', '\u{1f600}', '\u{ffff}', '\0'] { assert_eq!(f.glyph(c), None, "{c:?}"); }

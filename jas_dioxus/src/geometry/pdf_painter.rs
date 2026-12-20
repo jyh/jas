@@ -11,6 +11,7 @@
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
 use crate::geometry::pdf::{push_cm, push_num, push_path, PdfBuilder};
 use crate::geometry::pdf_faces;
+use crate::geometry::pdf_letters::{needs_its_neighbours, PrintedFace};
 use crate::painter::capability::Capability;
 use crate::painter::{Brush, ColorStop, EllipseArc, Mask, Painter, Rect, StrokeStyle, TextRun};
 
@@ -59,6 +60,11 @@ impl Stream {
         out + " >>"
     }
 }
+
+/// What a colour is put on: the inside of a path or a letter, its edge, or both as
+/// one thing.
+#[derive(Clone, Copy, PartialEq)]
+enum On { Inside, Edge, Both }
 
 /// What is being bracketed, innermost last.
 enum Open {
@@ -176,14 +182,17 @@ impl<'a> PdfPainter<'a> {
 
     /// Paint in the space in hand, between a save and a restore: `paint` writes
     /// the path and how it is painted, once the colour and the state are set.
-    fn paint(&mut self, brush: &Brush, alpha: f64, stroke: bool, paint: impl FnOnce(&mut String)) {
+    fn paint(&mut self, brush: &Brush, alpha: f64, on: On, paint: impl FnOnce(&mut String)) {
         let (group, mode) = *self.top().groups.last().expect("the page's own");
         let mut alpha = alpha * group;
+        let (inside, edge) = (on != On::Edge, on != On::Inside);
         let (mut colour, mut mask) = (String::new(), None);
         match brush {
             Brush::Solid(c) => {
-                alpha *= push_rgb(&mut colour, c);
-                colour += if stroke { "RG\n" } else { "rg\n" };
+                let mut rgb = String::new();
+                alpha *= push_rgb(&mut rgb, c);
+                if inside { colour += &format!("{rgb}rg\n"); }
+                if edge { colour += &format!("{rgb}RG\n"); }
             }
             Brush::Linear(_) | Brush::Radial(_) => {
                 let Some((stops, shading, whole)) = shading_of(brush) else { return };
@@ -203,7 +212,8 @@ impl<'a> PdfPainter<'a> {
                             ramp(&stops, |c| { let (r, g, b, _) = c.to_rgba(); vec![r, g, b] }));
                 let id = self.file.write_dict(&d);
                 let name = self.top().name("Pattern", id);
-                colour = if stroke { format!("/Pattern CS /{name} SCN\n") } else { format!("/Pattern cs /{name} scn\n") };
+                if inside { colour += &format!("/Pattern cs /{name} scn\n"); }
+                if edge { colour += &format!("/Pattern CS /{name} SCN\n"); }
             }
         }
         let state = self.state(alpha, mode, mask);
@@ -216,7 +226,7 @@ impl<'a> PdfPainter<'a> {
     }
 
     fn fill(&mut self, winding: FillRule, brush: &Brush, alpha: f64, path: impl FnOnce(&mut String)) {
-        self.paint(brush, alpha, false, |out| {
+        self.paint(brush, alpha, On::Inside, |out| {
             path(out);
             out.push_str(if winding == FillRule::EvenOdd { "f*\n" } else { "f\n" });
         });
@@ -225,7 +235,7 @@ impl<'a> PdfPainter<'a> {
     fn stroke(&mut self, style: &StrokeStyle, brush: &Brush, alpha: f64, path: impl FnOnce(&mut String)) {
         // A width of 0 is the thinnest line a reader can draw, and not none.
         if !(style.width > 0.0 && style.width.is_finite()) { return; }
-        self.paint(brush, alpha, true, |out| {
+        self.paint(brush, alpha, On::Edge, |out| {
             push_style(out, style);
             path(out);
             out.push_str("S\n");
@@ -404,36 +414,107 @@ impl Painter for PdfPainter<'_> {
 
     fn draw_text_run(&mut self, run: &TextRun, brush: &Brush, paint_alpha: f64) {
         let TextRun::FastRun { font, size, text, letter_spacing, x, y } = run else { return };
+        let faces = self.file.letters.of(font, text);
+        let drawn = |c: char| faces.iter().enumerate().filter(|_| !needs_its_neighbours(c)).find_map(|(i, f)| Some((i, f.file.glyph(c)?)));
+        let letters: Vec<(char, Option<(usize, u16)>)> = text.chars().map(|c| (c, drawn(c))).collect();
+        let measure = crate::text_measure::try_make_measurer(font, *size);
+        if *size <= 0.0 || letters.iter().all(|l| l.1.is_none()) {
+            return self.standard(font, *size, text, *letter_spacing, measure.map(|m| m(text)), (*x, *y), brush, paint_alpha);
+        }
+        let measure = measure.unwrap_or_else(|| crate::text_measure::page_measurer(font, *size));
+        // Each letter where the drawing has it, and not where its face would.
+        let widths = crate::algorithms::text_layout::letter_widths(text, &*measure);
+        let (mut at, mut x) = (0, *x);
+        for piece in letters.chunk_by(|a, b| a.1.map(|l| l.0) == b.1.map(|l| l.0)) {
+            let widths = &widths[at..at + piece.len()];
+            let wide: f64 = widths.iter().sum();
+            match piece[0].1 {
+                None => {
+                    let text: String = piece.iter().map(|l| l.0).collect();
+                    self.standard(font, *size, &text, *letter_spacing, Some(wide), (x, *y), brush, paint_alpha);
+                }
+                Some((face, _)) => {
+                    let letters = piece.iter().zip(widths).map(|((c, l), w)| (*c, l.expect("of this face").1, w + letter_spacing));
+                    self.own(&faces[face], *size, letters, (x, *y), brush, paint_alpha);
+                }
+            }
+            (at, x) = (at + piece.len(), x + wide + letter_spacing * piece.len() as f64);
+        }
+    }
+}
+
+impl PdfPainter<'_> {
+    /// Letters in a face of the file: each a letter, its glyph, and how far on the
+    /// next one is.
+    fn own(&mut self, face: &PrintedFace, size: f64, letters: impl Iterator<Item = (char, u16, f64)>, (x, y): (f64, f64), brush: &Brush, alpha: f64) {
+        let whole = alpha * self.top().groups.last().expect("the page's own").0;
+        if let (true, Brush::Solid(c)) = (face.thicker > 0.0, brush) && whole * c.alpha() < 1.0 {
+            // Its edge and its inside are one thing, faded once; a reader may fade each.
+            let mode = self.top().groups.last().expect("the page's own").1;
+            self.begin();
+            self.own(face, size, letters, (x, y), &Brush::Solid(c.with_alpha(1.0)), 1.0);
+            let (form, _) = self.end(ISOLATED);
+            return self.put(form, whole * c.alpha(), mode, None);
+        }
+        let (mut show, mut object, mut owed) = (String::from("[<"), 0, 0.0);
+        for (c, glyph, wide) in letters {
+            // What the face's own width is past the drawing's is taken back, in thousandths of the size.
+            if f64::abs(owed) >= 0.5 {
+                show += ">";
+                push_num(&mut show, owed);
+                show += "<";
+                owed = 0.0;
+            }
+            let code;
+            (object, code) = self.file.letter(&face.file, glyph, c);
+            show += &format!("{code:04X}");
+            owed += face.file.advance(glyph).round() - wide * 1000.0 / size;
+        }
+        let name = self.top().name("Font", object);
+        self.paint(brush, alpha, if face.thicker > 0.0 { On::Both } else { On::Inside }, |out| {
+            out.push_str(&format!("BT\n/{name} "));
+            push_num(out, size);
+            out.push_str("Tf\n");
+            if face.thicker > 0.0 {
+                push_num(out, face.thicker * size);
+                out.push_str("w 2 Tr\n");
+            }
+            // The space is down the page; a letter stands up it.
+            out.push_str("1 0 ");
+            for n in [face.slant, -1.0, x, y] { push_num(out, n); }
+            out.push_str(&format!("Tm\n{show}>] TJ\nET\n"));
+        });
+    }
+
+    /// Text in the nearest of the faces every reader has, as wide as the drawing has it.
+    #[allow(clippy::too_many_arguments)] // a run's parts, each once
+    fn standard(&mut self, font: &str, size: f64, text: &str, letter_spacing: f64, drawn: Option<f64>, (x, y): (f64, f64), brush: &Brush, alpha: f64) {
         let face = pdf_faces::nearest(font);
         let id = self.file.font(face.name);
-        // As wide as the drawing has it, whatever the face it is printed in.
-        let printed = face.width(text, *size);
-        let drawn = crate::text_measure::try_make_measurer(font, *size).map_or(printed, |measure| measure(text));
+        let printed = face.width(text, size);
+        let drawn = drawn.unwrap_or(printed);
         let fit = if printed > 0.0 && drawn > 0.0 { drawn / printed } else { 1.0 };
         let name = self.top().name("Font", id);
-        self.paint(brush, paint_alpha, false, |out| {
+        self.paint(brush, alpha, On::Inside, |out| {
             out.push_str(&format!("BT\n/{name} "));
-            push_num(out, *size);
+            push_num(out, size);
             out.push_str("Tf\n");
             if (fit - 1.0).abs() > 1e-4 {
                 push_num(out, fit * 100.0);
                 out.push_str("Tz\n");
             }
-            if *letter_spacing != 0.0 {
+            if letter_spacing != 0.0 {
                 // The fit is of the spacing too.
-                push_num(out, *letter_spacing / fit);
+                push_num(out, letter_spacing / fit);
                 out.push_str("Tc\n");
             }
-            // The space is down the page; a letter stands up it.
             out.push_str("1 0 0 -1 ");
-            push_num(out, *x);
-            push_num(out, *y);
+            push_num(out, x);
+            push_num(out, y);
             out.push_str(&format!("Tm\n({}) Tj\nET\n", pdf_faces::string(text)));
         });
     }
-}
 
-impl PdfPainter<'_> {
     /// A mask that is white, less what `artwork` covers; or, with a box, white
     /// outside it and what the artwork covers inside.
     fn white_less(&mut self, artwork: usize, inside: Option<Rect>) -> usize {
