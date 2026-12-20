@@ -280,17 +280,18 @@ func strokeAttrs(_ stroke: Stroke?) -> String {
     case .bevel: s += " stroke-linejoin=\"bevel\""
     }
     if stroke.opacity < 1.0 { s += " stroke-opacity=\"\(fmt(stroke.opacity))\"" }
-    // STANDARD SVG presentation attributes, both identity-omitted so a plain
-    // stroke stays byte-clean. Lengths ride the same pt→px conversion as
-    // `stroke-width`; `stroke-miterlimit` is a ratio and is unitless. Until
-    // CODECSAT neither was written and neither was read, so a dashed stroke
-    // saved to SVG came back SOLID in both ports — while the jas-private
-    // attribute that says HOW to lay the dashes out (below) was carried
-    // faithfully. Mirrors `stroke_attrs` in jas_dioxus/src/geometry/svg.rs.
+    // STANDARD SVG presentation attributes. Dash lengths ride the same pt→px
+    // conversion as `stroke-width`; `stroke-miterlimit` is a ratio and is
+    // unitless. SVG defaults an omitted `stroke-miterlimit` to 4 while this app
+    // defaults strokes to 10, so `stroke-miterlimit` is always emitted
+    // explicitly (row 589): Chrome and other viewers then keep our sharp
+    // corners (10), and a 4 imported from another program round-trips as 4
+    // rather than hitting the old-jas default (10). Mirrors `stroke_attrs` in
+    // jas_dioxus/src/geometry/svg.rs.
     if !stroke.dashPattern.isEmpty {
         s += " stroke-dasharray=\"" + stroke.dashPattern.map { fmt(px($0)) }.joined(separator: ",") + "\""
     }
-    if stroke.miterLimit != 10.0 { s += " stroke-miterlimit=\"\(fmt(stroke.miterLimit))\"" }
+    s += " stroke-miterlimit=\"\(fmt(stroke.miterLimit))\""
     // Workspace-private attribute — see DASH_ALIGN.md §Persistence.
     // Identity-omitted when false; round-trips through jas-authored
     // files; ignored on import from non-jas SVG.
@@ -1457,6 +1458,75 @@ private enum SvgImportUnit {
     @TaskLocal static var ptPerUnit: Double = pxToPt
 }
 
+/// Default `stroke-miterlimit` when an imported stroke omits the attribute
+/// (row 589): 4.0 per SVG 1.1 §11.4 / SVG 2 §13.5 for foreign files, 10.0 for
+/// old files saved by this app before `stroke-miterlimit` was always emitted.
+/// Bound only for the duration of one `svgToDocument` call. Mirrors Rust's
+/// `DEFAULT_MITER_LIMIT` + `DefaultMiterScope`.
+private enum SvgImportMiter {
+    @TaskLocal static var defaultLimit: Double = 4.0
+}
+
+/// Whether `root` was written by an older version of this app, where an
+/// omitted `stroke-miterlimit` meant 10 rather than SVG's 4 (row 589).
+/// Inspects the XML DOM (namespaces, tags, attributes) so comments and text
+/// nodes cannot trigger a false match:
+///   1. Declares or uses `urn:jas:1` (`xmlns:jas`, `jas:*`, `urn:jas:1:*`)
+///      or any `data-jas-*` attribute; OR
+///   2. Uses Inkscape layer markup (`xmlns:inkscape` + `<g inkscape:groupmode="layer">`)
+///      with NONE of Inkscape's own generator attributes (`inkscape:version`,
+///      `sodipodi:docname`).
+private func isOldJasSvg(_ root: XMLElement) -> Bool {
+    let jasNs = "urn:jas:1"
+    let inkNs = "http://www.inkscape.org/namespaces/inkscape"
+    let sodNs = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd"
+    var hasJas = false
+    var hasInkNs = false
+    var hasInkLayer = false
+    var hasInkMeta = false
+
+    func walk(_ el: XMLElement) {
+        if el.uri == jasNs || (el.name?.hasPrefix("jas:") ?? false) {
+            hasJas = true
+        }
+        if let namespaces = el.namespaces {
+            for ns in namespaces {
+                if ns.stringValue == jasNs { hasJas = true }
+                if ns.stringValue == inkNs { hasInkNs = true }
+            }
+        }
+        if let attrs = el.attributes {
+            for a in attrs {
+                let name = a.name ?? ""
+                let local = a.localName ?? ""
+                let uri = a.uri ?? ""
+                if uri == jasNs || name.hasPrefix("jas:") || name.hasPrefix("urn:jas:1:") || name.hasPrefix("data-jas-") {
+                    hasJas = true
+                }
+                if (uri == inkNs && local == "version") || name == "inkscape:version"
+                    || (uri == sodNs && local == "docname") || name == "sodipodi:docname" {
+                    hasInkMeta = true
+                }
+                if el.localName == "g"
+                    && ((uri == inkNs && local == "groupmode") || name == "inkscape:groupmode")
+                    && a.stringValue == "layer" {
+                    hasInkLayer = true
+                }
+            }
+        }
+        if let children = el.children {
+            for child in children {
+                if let sub = child as? XMLElement {
+                    walk(sub)
+                }
+            }
+        }
+    }
+
+    walk(root)
+    return hasJas || (hasInkNs && hasInkLayer && !hasInkMeta)
+}
+
 /// A user-unit length from the file, in pt. Every length the importer reads
 /// goes through here, so the root's unit reaches all of them at once.
 private func toPt(_ v: Double) -> Double { v * SvgImportUnit.ptPerUnit }
@@ -2007,7 +2077,7 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
             dashPattern.append(toPt(v))
         }
     }
-    let miterLimit = Double(node.attribute(forName: "stroke-miterlimit")?.stringValue ?? "10") ?? 10.0
+    let miterLimit = Double(node.attribute(forName: "stroke-miterlimit")?.stringValue ?? "") ?? SvgImportMiter.defaultLimit
     let dashAlign = (node.attribute(forName: "data-jas-dash-align-anchors")?.stringValue ?? "")
         .trimmingCharacters(in: .whitespaces)
     let dashAlignAnchors = (dashAlign == "true" || dashAlign == "1")
@@ -2750,13 +2820,16 @@ public func svgToDocument(_ svg: String) -> Document {
         return Document(layers: [Layer(children: [])], artboards: [])
     }
 
+    let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
     applyStyleSheet(root)
     var gradients: [String: StdGradientDef] = [:]
     collectStdGradients(root, into: &gradients)
     resolveStdGradientHrefs(&gradients)
     return SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root)) {
-        SvgStdGradients.$defs.withValue(gradients) {
-            svgRootToDocument(root)
+        SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
+            SvgStdGradients.$defs.withValue(gradients) {
+                svgRootToDocument(root)
+            }
         }
     }
 }
@@ -3132,20 +3205,11 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
                     layers.append(Layer(children: [elem]))
                     wrappedAt = layers.count
                 } else {
-                    // Clone-then-mutate, mirroring Rust's `le.children.push`.
-                    // The remove/rebuild this replaced named 4 of Layer's 11
-                    // stored properties, dropping id, locked, visibility,
-                    // blendMode, mask, isolatedBlending and knockoutGroup.
-                    //
-                    // It was harmless in practice ONLY because this branch is
-                    // reached solely for a wrapper THIS loop just built with
-                    // defaults -- a property nobody was watching, and not one
-                    // the code states. `scripts/check_swift_copy_sites.py`
-                    // watches it now, which is how it was caught: the gate went
-                    // red at 4/11 and named every missing field.
-                    let lastIdx = layers.count - 1
-                    layers[lastIdx] = layers[lastIdx]
-                        .withChildren(layers[lastIdx].children + [elem])
+                    // Mutate `children` in place, mirroring Rust's
+                    // `le.children.push`: preserves every property on `Layer`
+                    // without rebuilding `children + [elem]` on every bare
+                    // shape (which made opening N top-level shapes O(n²)).
+                    layers[layers.count - 1].children.append(elem)
                 }
             }
         }

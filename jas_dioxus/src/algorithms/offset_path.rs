@@ -42,11 +42,42 @@ struct PathSample {
     t: f64,  // fractional offset along path [0, 1]
 }
 
+/// Minimum number of steps along a sampled path so straight segments (e.g. a
+/// two-point Pen line) sample a width profile at the same resolution as a Line
+/// element (`sample_line_with_normals`, 32 steps). No segment exceeds
+/// `total / MIN_PATH_STEPS`.
+const MIN_PATH_STEPS: usize = 32;
+
 /// Sample a path at regular intervals, computing position and unit normal.
 fn sample_path_with_normals(cmds: &[PathCommand]) -> Vec<PathSample> {
-    let pts = flatten_path_commands(cmds);
-    if pts.len() < 2 {
+    let raw = flatten_path_commands(cmds);
+    if raw.len() < 2 {
         return vec![];
+    }
+    let raw_lengths = arc_lengths(&raw);
+    let raw_total = *raw_lengths.last().unwrap();
+    if raw_total == 0.0 {
+        return vec![];
+    }
+    let max_step = raw_total / MIN_PATH_STEPS as f64;
+    let mut pts = Vec::with_capacity(raw.len() + MIN_PATH_STEPS);
+    pts.push(raw[0]);
+    for i in 1..raw.len() {
+        let (x0, y0) = raw[i - 1];
+        let (x1, y1) = raw[i];
+        let seg_len = raw_lengths[i] - raw_lengths[i - 1];
+        if seg_len > max_step {
+            let steps = ((seg_len * MIN_PATH_STEPS as f64 / raw_total) - 1e-12)
+                .ceil()
+                .max(1.0) as usize;
+            let dx = x1 - x0;
+            let dy = y1 - y0;
+            for s in 1..steps {
+                let f = s as f64 / steps as f64;
+                pts.push((x0 + dx * f, y0 + dy * f));
+            }
+        }
+        pts.push((x1, y1));
     }
     let lengths = arc_lengths(&pts);
     let total = *lengths.last().unwrap();
@@ -582,5 +613,58 @@ mod tests {
         // Flipped taper_start should look like taper_end
         assert_eq!(flipped[0].width_left, pts.last().unwrap().width_left);
         assert_eq!(flipped.last().unwrap().width_left, pts[0].width_left);
+    }
+
+    /// Row 597: a two-point Pen line (`M x1 y1 L x2 y2`) must produce the same
+    /// variable-width outline as a Line element for every built-in profile, and
+    /// a bent path of straight segments must sample the profile along each leg
+    /// rather than jumping straight from corner to corner.
+    #[test]
+    fn a_pen_line_matches_a_line_element_for_every_profile() {
+        use crate::geometry::element::{profile_to_width_points, PathCommand};
+        for profile in ["taper_both", "taper_start", "taper_end", "bulge", "pinch"] {
+            for flipped in [false, true] {
+                let w = profile_to_width_points(profile, 10.0, flipped);
+                for cap in [LineCap::Butt, LineCap::Round, LineCap::Square] {
+                    for (x1, y1, x2, y2) in [(0.0, 0.0, 100.0, 0.0), (10.0, 20.0, 70.0, 100.0)] {
+                        let pen = variable_width_outline_path(
+                            &[PathCommand::MoveTo { x: x1, y: y1 }, PathCommand::LineTo { x: x2, y: y2 }],
+                            &w,
+                            cap,
+                        );
+                        let line = variable_width_outline_line(x1, y1, x2, y2, &w, cap);
+                        assert_eq!(
+                            pen.left.len(), line.left.len(),
+                            "profile={profile} flipped={flipped} cap={cap:?}: pen left len {} != line {}",
+                            pen.left.len(), line.left.len()
+                        );
+                        for (i, (a, b)) in pen.left.iter().zip(line.left.iter()).enumerate() {
+                            assert!(
+                                (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9,
+                                "profile={profile} left[{i}]: pen={a:?} line={b:?}"
+                            );
+                        }
+                        for (i, (a, b)) in pen.right.iter().zip(line.right.iter()).enumerate() {
+                            assert!(
+                                (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9,
+                                "profile={profile} right[{i}]: pen={a:?} line={b:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Bent straight path: taper_both must sample along each leg (not just 3 corners).
+        let w = profile_to_width_points("taper_both", 10.0, false);
+        let bent = variable_width_outline_path(
+            &[
+                PathCommand::MoveTo { x: 0.0, y: 0.0 },
+                PathCommand::LineTo { x: 100.0, y: 0.0 },
+                PathCommand::LineTo { x: 100.0, y: 100.0 },
+            ],
+            &w,
+            LineCap::Butt,
+        );
+        assert!(bent.left.len() >= 33, "bent path sampled only {} points", bent.left.len());
     }
 }

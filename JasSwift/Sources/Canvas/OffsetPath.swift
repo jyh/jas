@@ -34,9 +34,38 @@ private struct PathSample {
     let t: Double  // fractional offset along path [0, 1]
 }
 
+/// Minimum number of steps along a sampled path so straight segments (e.g. a
+/// two-point Pen line) sample a width profile at the same resolution as a Line
+/// element (`sampleLineWithNormals`, 32 steps). No segment exceeds
+/// `total / minPathSteps`. Mirrors Rust `MIN_PATH_STEPS`.
+private let minPathSteps = 32
+
 private func samplePathWithNormals(_ cmds: [PathCommand]) -> [PathSample] {
-    let pts = flattenPathCommands(cmds)
-    if pts.count < 2 { return [] }
+    let raw = flattenPathCommands(cmds)
+    if raw.count < 2 { return [] }
+    let rawLengths = offsetArcLengths(raw)
+    let rawTotal = rawLengths.last!
+    if rawTotal == 0 { return [] }
+    let maxStep = rawTotal / Double(minPathSteps)
+    var pts: [(Double, Double)] = []
+    pts.reserveCapacity(raw.count + minPathSteps)
+    pts.append(raw[0])
+    for i in 1..<raw.count {
+        let (x0, y0) = raw[i - 1]
+        let (x1, y1) = raw[i]
+        let segLen = rawLengths[i] - rawLengths[i - 1]
+        if segLen > maxStep {
+            let steps = max(1, Int(ceil((segLen * Double(minPathSteps) / rawTotal) - 1e-12)))
+            let dx = x1 - x0, dy = y1 - y0
+            if steps > 1 {
+                for s in 1..<steps {
+                    let f = Double(s) / Double(steps)
+                    pts.append((x0 + dx * f, y0 + dy * f))
+                }
+            }
+        }
+        pts.append((x1, y1))
+    }
     let lengths = offsetArcLengths(pts)
     let total = lengths.last!
     if total == 0 { return [] }

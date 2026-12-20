@@ -41,7 +41,7 @@ private func expectStyled(_ elem: String) {
 }
 
 private func expectDefault(_ elem: String) {
-    let s = strokeOps("", elem)
+    let s = strokeOps(#"stroke-miterlimit="10""#, elem)
     #expect(!s.isEmpty, "a stroked content stream")
     for op in [#"(^|\s)[12] J(\s|$)"#, #"(^|\s)[12] j(\s|$)"#, #"(^|\s)[0-9.]+ M(\s|$)"#, #"\[[^\]]+\] [0-9.]+ d"#] {
         #expect(!has(s, op), "default stroke wrote /\(op)/: \(s)")
