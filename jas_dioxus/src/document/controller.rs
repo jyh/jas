@@ -1261,54 +1261,58 @@ impl Controller {
     /// `remap_cp_selection_after_move`.
     pub fn move_selection(model: &mut Model, dx: f64, dy: f64) {
         use crate::geometry::element::remap_cp_selection_after_move;
-        let doc = model.document().clone();
-        let mut new_doc = doc.clone();
-        let mut new_selection: Selection = Vec::new();
-        // What moves whole, so a live copy that goes with its original goes no
-        // further than it. (An entry an ancestor covers goes as far, so naming
-        // it as well says the same.)
-        let whole = |es: &&ElementSelection| doc.get_element(&es.path).is_some_and(|e| es.kind.is_all(crate::geometry::element::control_point_count(e)));
-        let moves = crate::document::together::Moves::on_page(
-            &doc, doc.selection.iter().filter(whole).map(|es| (&es.path, (dx, dy))));
-        for es in &doc.selection {
-            // AN ANCESTOR IN THE SELECTION COVERS ITS DESCENDANTS (§16.4).
-            //
-            // Every element below is read from the PRISTINE `doc` and written
-            // back absolutely. For disjoint entries that is exactly right; for
-            // an ancestor and its descendant it is not, because the
-            // descendant's write lands on top of the ancestor's and discards
-            // the ancestor's contribution to it. A group dragged with one
-            // member's control point also selected left that member STRANDED at
-            // its pristine coordinates with a single corner displaced.
-            //
-            // §16.4 rules such a selection out, but the ruling is not yet
-            // enforced at the extend/add seams or at `doc.set_selection`'s
-            // still-live container expansion (§20). Applying the rule HERE
-            // makes the operation correct whatever produced the selection.
-            //
-            // The entry is skipped entirely, including its post-move selection
-            // rewrite, so the ancestor's own entry carries the whole move.
-            if doc.selection.iter().any(|other| {
-                other.path.len() < es.path.len() && es.path.starts_with(&other.path)
-            }) {
-                new_selection.push(es.clone());
-                continue;
+        use std::collections::HashSet;
+        let new_doc = {
+            let doc = model.document();
+            let mut new_doc = doc.clone();
+            let mut new_selection: Selection = Vec::with_capacity(doc.selection.len());
+            // What moves whole, so a live copy that goes with its original goes no
+            // further than it. (An entry an ancestor covers goes as far, so naming
+            // it as well says the same.)
+            let whole = |es: &&ElementSelection| doc.get_element(&es.path).is_some_and(|e| es.kind.is_all(crate::geometry::element::control_point_count(e)));
+            let moves = crate::document::together::Moves::on_page(
+                doc, doc.selection.iter().filter(whole).map(|es| (&es.path, (dx, dy))));
+            let selected_paths: HashSet<&[usize]> =
+                doc.selection.iter().map(|s| s.path.as_slice()).collect();
+            for es in &doc.selection {
+                // AN ANCESTOR IN THE SELECTION COVERS ITS DESCENDANTS (§16.4).
+                //
+                // Every element below is read from the PRISTINE `doc` and written
+                // back absolutely. For disjoint entries that is exactly right; for
+                // an ancestor and its descendant it is not, because the
+                // descendant's write lands on top of the ancestor's and discards
+                // the ancestor's contribution to it. A group dragged with one
+                // member's control point also selected left that member STRANDED at
+                // its pristine coordinates with a single corner displaced.
+                //
+                // §16.4 rules such a selection out, but the ruling is not yet
+                // enforced at the extend/add seams or at `doc.set_selection`'s
+                // still-live container expansion (§20). Applying the rule HERE
+                // makes the operation correct whatever produced the selection.
+                //
+                // The entry is skipped entirely, including its post-move selection
+                // rewrite, so the ancestor's own entry carries the whole move.
+                if (0..es.path.len()).any(|k| selected_paths.contains(&es.path[..k])) {
+                    new_selection.push(es.clone());
+                    continue;
+                }
+                if let Some(elem) = doc.get_element(&es.path) {
+                    // S-3: the delta arrives in DOCUMENT space; control points
+                    // live in the element's LOCAL space.
+                    let (ldx, ldy) =
+                        Self::document_delta_to_local(doc, &es.path, dx, dy, elem, &es.kind);
+                    let mut new_elem = move_control_points(elem, &es.kind, ldx, ldy);
+                    moves.settle(&mut new_elem);
+                    let kind = remap_cp_selection_after_move(elem, &new_elem, &es.kind);
+                    new_doc.replace_element_mut(&es.path, new_elem);
+                    new_selection.push(ElementSelection { path: es.path.clone(), kind });
+                } else {
+                    new_selection.push(es.clone());
+                }
             }
-            if let Some(elem) = doc.get_element(&es.path) {
-                // S-3: the delta arrives in DOCUMENT space; control points
-                // live in the element's LOCAL space.
-                let (ldx, ldy) =
-                    Self::document_delta_to_local(&doc, &es.path, dx, dy, elem, &es.kind);
-                let mut new_elem = move_control_points(elem, &es.kind, ldx, ldy);
-                moves.settle(&mut new_elem);
-                let kind = remap_cp_selection_after_move(elem, &new_elem, &es.kind);
-                new_doc = new_doc.replace_element(&es.path, new_elem);
-                new_selection.push(ElementSelection { path: es.path.clone(), kind });
-            } else {
-                new_selection.push(es.clone());
-            }
-        }
-        new_doc.selection = new_selection;
+            new_doc.selection = new_selection;
+            new_doc
+        };
         model.edit_document(new_doc);
     }
 
@@ -10419,5 +10423,116 @@ mod ungroup_all_preservation_tests {
             &*out.layers[0].children().unwrap()[0],
             Element::Group(_)
         ));
+    }
+
+    /// Row 569: dragging N selected shapes must be O(N), not O(N^2) from
+    /// cloning the document/layer on every element. Counted by container
+    /// child-slot clones, not a wall clock.
+    #[test]
+    fn moving_many_selected_shapes_is_linear() {
+        use crate::geometry::element::count_container_clones;
+
+        let make_rect = |i: usize| {
+            Rc::new(Element::Rect(RectElem {
+                x: (i % 50) as f64 * 10.0,
+                y: (i / 50) as f64 * 10.0,
+                width: 6.0,
+                height: 6.0,
+                rx: 0.0,
+                ry: 0.0,
+                fill: Some(Fill::new(Color::BLACK)),
+                stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None,
+                stroke_gradient: None,
+            }))
+        };
+
+        let run_layer = |n: usize| {
+            let children: Vec<Rc<Element>> = (0..n).map(make_rect).collect();
+            let selection: Selection = (0..n).map(|i| ElementSelection::all(vec![0, i])).collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children,
+                    ..LayerElem::default()
+                })],
+                selection,
+                ..Document::default()
+            };
+            let mut model = Model::new(doc, None);
+            let (_, calls, elements) = count_container_clones(|| {
+                let op = serde_json::json!({ "op": "move_selection", "dx": 10.0, "dy": 5.0 });
+                crate::document::op_apply::op_apply(&mut model, &op).unwrap();
+            });
+            for i in 0..n {
+                let Element::Rect(r) = model.document().get_element(&vec![0, i]).unwrap() else {
+                    panic!("expected rect at [0, {i}]");
+                };
+                assert_eq!(r.x, (i % 50) as f64 * 10.0 + 10.0);
+                assert_eq!(r.y, (i / 50) as f64 * 10.0 + 5.0);
+            }
+            (calls, elements)
+        };
+
+        let small = run_layer(200);
+        let large = run_layer(400);
+        assert!(
+            small.0 <= 4,
+            "expected O(1) container clones for 200 shapes, got {} calls ({} elements)",
+            small.0,
+            small.1
+        );
+        assert_eq!(
+            large.0, small.0,
+            "container clone calls grew from {} (n=200) to {} (n=400)",
+            small.0, large.0
+        );
+        assert!(
+            large.1 <= 4 * 400,
+            "expected O(N) copied child slots for 400 shapes, got {}",
+            large.1
+        );
+
+        // Same law when N children inside a Group are selected directly.
+        let run_group = |n: usize| {
+            let group = Rc::new(Element::Group(GroupElem {
+                children: (0..n).map(make_rect).collect(),
+                ..GroupElem::default()
+            }));
+            let selection: Selection = (0..n).map(|i| ElementSelection::all(vec![0, 0, i])).collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![group],
+                    ..LayerElem::default()
+                })],
+                selection,
+                ..Document::default()
+            };
+            let mut model = Model::new(doc, None);
+            let (_, calls, elements) = count_container_clones(|| {
+                Controller::move_selection(&mut model, 7.0, -3.0);
+            });
+            for i in 0..n {
+                let Element::Rect(r) = model.document().get_element(&vec![0, 0, i]).unwrap() else {
+                    panic!("expected rect at [0, 0, {i}]");
+                };
+                assert_eq!(r.x, (i % 50) as f64 * 10.0 + 7.0);
+                assert_eq!(r.y, (i / 50) as f64 * 10.0 - 3.0);
+            }
+            (calls, elements)
+        };
+
+        let g_small = run_group(200);
+        let g_large = run_group(400);
+        assert_eq!(
+            g_large.0, g_small.0,
+            "group clone calls grew from {} (n=200) to {} (n=400)",
+            g_small.0, g_large.0
+        );
+        assert!(
+            g_large.1 <= 4 * 400 + 4,
+            "expected O(N) copied child slots in group for 400 shapes, got {}",
+            g_large.1
+        );
     }
 }
