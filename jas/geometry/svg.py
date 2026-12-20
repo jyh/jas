@@ -2382,7 +2382,7 @@ def _is_jas_saved_mask(node: ET.Element) -> bool:
 
 def _collect_mask_defs(root: ET.Element) -> tuple[dict[str, ET.Element], dict[str, ET.Element]]:
     clip_paths: dict[str, ET.Element] = {}
-    saved_masks: dict[str, ET.Element] = {}
+    masks: dict[str, ET.Element] = {}
     for node in root.iter():
         nid = node.get("id")
         if not nid:
@@ -2390,9 +2390,9 @@ def _collect_mask_defs(root: ET.Element) -> tuple[dict[str, ET.Element], dict[st
         tag = _strip_ns(node.tag)
         if tag == "clipPath":
             clip_paths.setdefault(nid, node)
-        elif _is_jas_saved_mask(node):
-            saved_masks.setdefault(nid, node)
-    return clip_paths, saved_masks
+        elif tag == "mask":
+            masks.setdefault(nid, node)
+    return clip_paths, masks
 
 
 def _is_clip_child_hidden(node: ET.Element) -> bool:
@@ -2511,26 +2511,158 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
         _VISITING_CLIPS.discard(clip_id)
 
 
-def _resolve_saved_mask(mask_id: str) -> Mask | None:
+def _recolor_alpha_mask_element(elem: Element) -> Element:
+    def wf(f: Fill | None) -> Fill | None:
+        if f is None:
+            return None
+        _, _, _, a = f.color.to_rgba()
+        return Fill(color=RgbColor(1.0, 1.0, 1.0, a), opacity=f.opacity)
+
+    def ws(s: Stroke | None) -> Stroke | None:
+        if s is None:
+            return None
+        _, _, _, a = s.color.to_rgba()
+        return dataclasses.replace(s, color=RgbColor(1.0, 1.0, 1.0, a))
+
+    if isinstance(elem, (Group, Layer)):
+        return dataclasses.replace(
+            elem, children=tuple(_recolor_alpha_mask_element(c) for c in elem.children))
+    if isinstance(elem, (Rect, Ellipse, Path, Polygon, Polyline)):
+        return dataclasses.replace(
+            elem, fill=wf(elem.fill), stroke=ws(elem.stroke),
+            fill_gradient=None, stroke_gradient=None)
+    if isinstance(elem, Line):
+        return dataclasses.replace(elem, stroke=ws(elem.stroke), stroke_gradient=None)
+    if isinstance(elem, (Text, TextPath)):
+        return dataclasses.replace(elem, fill=wf(elem.fill), stroke=ws(elem.stroke))
+    return elem
+
+
+def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float, float, float, float] | None:
+    if not any(m_node.get(k) is not None for k in ("x", "y", "width", "height")):
+        return None
+    usu = (m_node.get("maskUnits") or "").strip() == "userSpaceOnUse"
+    vp_w, vp_h = _ACTIVE_VIEWPORT_PT
+
+    def num_frac(k: str, default: float) -> float:
+        raw = m_node.get(k)
+        if raw is None:
+            return default
+        s = raw.strip()
+        if s.endswith("%"):
+            return _safe_float(s[:-1].strip(), default * 100.0) / 100.0
+        return _safe_float(s, default)
+
+    def len_usu(k: str, default_frac: float, ref_pt: float) -> float:
+        raw = m_node.get(k)
+        if raw is None:
+            return default_frac * ref_pt
+        s = raw.strip()
+        if s.endswith("%"):
+            return (_safe_float(s[:-1].strip(), default_frac * 100.0) / 100.0) * ref_pt
+        return _pt(_safe_float(s, default_frac * ref_pt / _PX_TO_PT))
+
+    if usu:
+        rx = len_usu("x", -0.1, vp_w)
+        ry = len_usu("y", -0.1, vp_h)
+        rw = len_usu("width", 1.2, vp_w)
+        rh = len_usu("height", 1.2, vp_h)
+    else:
+        bx, by, bw, bh = _gradient_bbox(target)
+        rx = bx + num_frac("x", -0.1) * bw
+        ry = by + num_frac("y", -0.1) * bh
+        rw = num_frac("width", 1.2) * bw
+        rh = num_frac("height", 1.2) * bh
+    return (rx, ry, rw, rh) if (rw >= 0.0 and rh >= 0.0) else None
+
+
+def _transformed_element_bounds(elem: Element) -> tuple[float, float, float, float]:
+    bx, by, bw, bh = elem.bounds()
+    tf = getattr(elem, "transform", None)
+    if tf is None:
+        return (bx, by, max(bw, 0.0), max(bh, 0.0))
+    corners = ((bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh))
+    xs = [tf.a * x + tf.c * y + tf.e for x, y in corners]
+    ys = [tf.b * x + tf.d * y + tf.f for x, y in corners]
+    x0, y0 = min(xs), min(ys)
+    return (x0, y0, max(max(xs) - x0, 0.0), max(max(ys) - y0, 0.0))
+
+
+def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = False) -> Mask | None:
     m_node = _ACTIVE_SAVED_MASKS.get(mask_id)
     if m_node is None or mask_id in _VISITING_MASKS:
         return None
     _VISITING_MASKS.add(mask_id)
+    global _USER_UNIT_SCALE
+    prev_scale = _USER_UNIT_SCALE
     try:
-        children: list[Element] = []
+        if force_disabled or _is_jas_saved_mask(m_node):
+            children: list[Element] = []
+            for child in m_node:
+                parsed = _parse_element(child, {})
+                if parsed is not None:
+                    children.append(parsed)
+            subtree: Element = children[0] if len(children) == 1 else Group(children=tuple(children))
+            clip = _jas_get(m_node, "clip") != "false"
+            invert = _jas_get(m_node, "invert") == "true"
+            disabled = force_disabled or (_jas_get(m_node, "disabled") == "true")
+            linked = _jas_get(m_node, "linked") != "false"
+            unlink_tf = _parse_matrix_attr(m_node, f"{{{_JAS_NS}}}unlink-transform") or _parse_matrix_attr(m_node, "jas:unlink-transform")
+            return Mask(subtree=subtree, clip=clip, invert=invert, disabled=disabled,
+                        linked=linked, unlink_transform=unlink_tf)
+
+        # External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified
+        # in Chrome), `<mask>` itself does not take a `transform` attribute;
+        # child elements inside `<mask>` carry their own transforms.
+        is_obb = (m_node.get("maskContentUnits") or "").strip() == "objectBoundingBox"
+        if is_obb:
+            bx, by, bw, bh = _gradient_bbox(target)
+            if not (bw > 0.0 and bh > 0.0):
+                return Mask(subtree=Group(children=()), clip=True, invert=False,
+                            disabled=False, linked=True, unlink_transform=None)
+            combined_tf: Transform | None = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by)
+        else:
+            combined_tf = None
+
+        m_styles = _inline_style_map(m_node)
+        alpha_type = (m_styles.get("mask-type") or m_node.get("mask-type") or "").strip().lower() == "alpha"
+
+        if is_obb:
+            _USER_UNIT_SCALE = 1.0
+        children = []
         for child in m_node:
+            if _is_clip_child_hidden(child):
+                continue
             parsed = _parse_element(child, {})
             if parsed is not None:
-                children.append(parsed)
-        subtree: Element = children[0] if len(children) == 1 else Group(children=tuple(children))
-        clip = _jas_get(m_node, "clip") != "false"
-        invert = _jas_get(m_node, "invert") == "true"
-        disabled = _jas_get(m_node, "disabled") == "true"
-        linked = _jas_get(m_node, "linked") != "false"
-        unlink_tf = _parse_matrix_attr(m_node, f"{{{_JAS_NS}}}unlink-transform") or _parse_matrix_attr(m_node, "jas:unlink-transform")
-        return Mask(subtree=subtree, clip=clip, invert=invert, disabled=disabled,
-                    linked=linked, unlink_transform=unlink_tf)
+                children.append(_recolor_alpha_mask_element(parsed) if alpha_type else parsed)
+        _USER_UNIT_SCALE = prev_scale
+
+        if not children:
+            subtree = Group(children=(), transform=combined_tf)
+        elif len(children) == 1 and combined_tf is None:
+            subtree = children[0]
+        else:
+            subtree = Group(children=tuple(children), transform=combined_tf)
+
+        crop = _resolve_mask_crop_rect(m_node, target)
+        if crop is not None:
+            rx, ry, rw, rh = crop
+            sx, sy, sw, sh = _transformed_element_bounds(subtree)
+            if rx > sx + 1e-3 or ry > sy + 1e-3 or rx + rw < sx + sw - 1e-3 or ry + rh < sy + sh - 1e-3:
+                crop_mask = Mask(
+                    subtree=Rect(x=rx, y=ry, width=rw, height=rh,
+                                 fill=Fill(color=RgbColor(1.0, 1.0, 1.0, 1.0), opacity=1.0)),
+                    clip=True, invert=False, disabled=False, linked=True, unlink_transform=None)
+                if getattr(subtree, "mask", None) is not None:
+                    subtree = Group(children=(subtree,), mask=crop_mask)
+                else:
+                    subtree = with_mask(subtree, crop_mask)
+
+        return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
+                    linked=True, unlink_transform=None)
     finally:
+        _USER_UNIT_SCALE = prev_scale
         _VISITING_MASKS.discard(mask_id)
 
 
@@ -2542,12 +2674,17 @@ def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
         cid = _paint_url_id(clip_val)
         if cid:
             clip_mask = _resolve_clip_path(cid, elem)
-    mask_val = styles.get("mask") or node.get("mask") or _jas_get(node, "mask")
+    jas_mask_val = _jas_get(node, "mask")
+    std_mask_val = styles.get("mask") or node.get("mask")
     saved_mask: Mask | None = None
-    if mask_val:
-        mid = _paint_url_id(mask_val)
+    if jas_mask_val:
+        mid = _paint_url_id(jas_mask_val)
         if mid:
-            saved_mask = _resolve_saved_mask(mid)
+            saved_mask = _resolve_mask_node(mid, elem, force_disabled=True)
+    elif std_mask_val:
+        mid = _paint_url_id(std_mask_val)
+        if mid:
+            saved_mask = _resolve_mask_node(mid, elem, force_disabled=False)
     if clip_mask is None and saved_mask is None:
         return elem
     if clip_mask is not None and saved_mask is None:
@@ -3671,7 +3808,6 @@ def svg_to_document(svg: str) -> Document:
 
 _UNREAD_ORDER = (
     "image",
-    "mask",
     "filter",
     "pattern",
     "marker",
@@ -3807,15 +3943,6 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         if "style" in attrs:
             attrs.update(_unread_parse_css_decls(attrs["style"]))
 
-        mask_attr_val = attrs.get("mask")
-        if mask_attr_val:
-            uid = _unread_extract_url_id(mask_attr_val)
-            if uid is not None:
-                m_node = by_id.get(uid)
-                if m_node is None or not _is_jas_saved_mask(m_node):
-                    found.add("mask")
-            elif _unread_has_url(mask_attr_val):
-                found.add("mask")
         if _unread_has_url(attrs.get("filter")):
             found.add("filter")
         for mk in ("marker", "marker-start", "marker-mid", "marker-end"):

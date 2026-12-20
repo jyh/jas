@@ -608,6 +608,24 @@
       },
       "notes": "Row 607 PR A: SVG <clipPath> import (userSpaceOnUse, objectBoundingBox, clip-rule, multi-shape union, transforms, nested clipPath, hidden children) and clip+mask ordering alongside saved <mask id='jas-mN'> round-trip."
     },
+    "test_fixtures/svg_masks": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pins the exact imported Mask subtree kind, preserved leaf fill/alpha, maskContentUnits=objectBoundingBox transform composition, maskUnits explicit crop region, mask-type=alpha recoloring, and clip+external-mask wrapper id placement across all three ports",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_masks_open.py)",
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_masks_open_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgMasksOpenCorpus)"
+      },
+      "notes": "Row 607 PR B: external SVG <mask> import (userSpaceOnUse, objectBoundingBox, maskUnits crop region, mask-type=alpha, inline style, group/layer, clip+mask ordering)."
+    },
     "test_fixtures/text_session": {
       "kind": "fixtures",
       "required_consumers": [
