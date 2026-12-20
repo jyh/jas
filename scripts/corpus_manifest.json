@@ -608,6 +608,24 @@
       },
       "notes": "Row 607 PR A: SVG <clipPath> import (userSpaceOnUse, objectBoundingBox, clip-rule, multi-shape union, transforms, nested clipPath, hidden children) and clip+mask ordering alongside saved <mask id='jas-mN'> round-trip."
     },
+    "test_fixtures/svg_css": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pairs a <style> sheet SVG with an attribute-only twin and asserts identical canonical test JSON in Rust, Swift, and Python",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_css_cascade.py)",
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_css_cascade_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgCssCascadeCorpus)"
+      },
+      "notes": "Row 619: SVG <style> CSS cascade parity (selectors, descendant/child combinators, specificity, five tiers including !important, PRESENTATION_PROPERTIES filtering, at-rule block skipping) across Rust, Swift, and Python."
+    },
     "test_fixtures/svg_masks": {
       "kind": "fixtures",
       "required_consumers": [

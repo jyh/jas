@@ -2883,6 +2883,23 @@ private func visName(_ v: Visibility) -> String {
     #expect(!legacyOut.contains("<mask") && !legacyOut.contains("mask="))
 }
 
+/// Row 619: `svg_css/css_cascade.json` — `<style>` cascade parity across ports.
+@Test func svgCssCascadeCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 15)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
+    }
+}
+
 @Test func namedviewWritesRealSodipodiNamespaceAndReadsBoth() {
     let doc = Document(
         layers: [Layer(children: [])],
