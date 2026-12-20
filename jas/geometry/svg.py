@@ -2484,3 +2484,163 @@ def svg_to_document(svg: str) -> Document:
         artboard_options=_parse_artboard_options(root),
         document_setup=parsed_setup,
         print_preferences=parsed_prefs)))
+
+
+_UNREAD_ORDER = (
+    "image",
+    "clip_path",
+    "mask",
+    "filter",
+    "pattern",
+    "marker",
+    "foreign_object",
+    "animation",
+)
+_UNREAD_NON_RENDERED_CONTAINERS = frozenset({
+    "defs", "clipPath", "mask", "filter", "pattern", "marker",
+    "metadata", "title", "desc", "style", "script", "namedview", "symbol",
+})
+_UNREAD_ANIMATION_TAGS = frozenset({"animate", "animateTransform", "animateMotion", "set"})
+_UNREAD_EMBEDDED_TAGS = frozenset({"foreignObject", "video", "audio"})
+
+
+def _unread_extract_url_id(val: str) -> str | None:
+    low = val.strip()
+    if not low or low.lower() == "none":
+        return None
+    idx = low.lower().find("url(")
+    if idx < 0:
+        return None
+    rest = low[idx + 4:]
+    end = rest.find(")")
+    if end < 0:
+        return None
+    inner = rest[:end].strip().strip("\"'").strip()
+    if inner.startswith("#"):
+        return inner[1:]
+    return None
+
+
+def _unread_has_url(val: str | None) -> bool:
+    if not val:
+        return False
+    low = val.strip().lower()
+    return bool(low) and low != "none" and "url(" in low
+
+
+def _unread_parse_css_decls(text: str) -> dict[str, str]:
+    decls: dict[str, str] = {}
+    for item in text.split(";"):
+        if ":" not in item:
+            continue
+        k, v = item.split(":", 1)
+        k = k.strip().lower()
+        v = v.strip()
+        if k and v:
+            decls[k] = v
+    return decls
+
+
+def _unread_collect_css_rules(root: ET.Element) -> list[tuple[str, dict[str, str]]]:
+    rules: list[tuple[str, dict[str, str]]] = []
+    for node in root.iter():
+        if _strip_ns(node.tag) != "style":
+            continue
+        css = "".join(node.itertext())
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        for m in re.finditer(r"([^{}@]+)\{([^{}]*)\}", css):
+            sels, body = m.group(1), m.group(2)
+            decls = _unread_parse_css_decls(body)
+            if not decls:
+                continue
+            for sel in sels.split(","):
+                sel = sel.strip()
+                if sel:
+                    rules.append((sel, decls))
+    return rules
+
+
+def _unread_selector_matches(sel: str, tag: str, elem_id: str, classes: set[str]) -> bool:
+    if sel.startswith("."):
+        return sel[1:] in classes
+    if sel.startswith("#"):
+        return sel[1:] == elem_id
+    if "." in sel:
+        t, c = sel.split(".", 1)
+        return t == tag and c in classes
+    return sel == tag
+
+
+def svg_unread_parts(svg: str) -> list[str]:
+    """Return canonical unread feature keys actually used in the SVG drawing
+    (row 552, first half). Unused definitions inside ``<defs>`` are ignored.
+    Mirrors Rust ``svg_unread_parts`` and Swift ``svgUnreadParts``."""
+    try:
+        root = ET.fromstring(svg)
+    except ET.ParseError:
+        return []
+
+    css_rules = _unread_collect_css_rules(root)
+    pattern_ids: set[str] = set()
+    by_id: dict[str, ET.Element] = {}
+    for node in root.iter():
+        nid = node.attrib.get("id")
+        if nid:
+            by_id[nid] = node
+            if _strip_ns(node.tag) == "pattern":
+                pattern_ids.add(nid)
+
+    found: set[str] = set()
+    visited_refs: set[str] = set()
+
+    def scan(node: ET.Element, in_use_target: bool = False) -> None:
+        tag = _strip_ns(node.tag)
+        if not in_use_target and tag in _UNREAD_NON_RENDERED_CONTAINERS:
+            return
+        if tag == "image":
+            found.add("image")
+        elif tag in _UNREAD_EMBEDDED_TAGS:
+            found.add("foreign_object")
+        elif tag in _UNREAD_ANIMATION_TAGS:
+            found.add("animation")
+
+        attrs: dict[str, str] = {}
+        elem_id = node.attrib.get("id", "")
+        classes = set((node.attrib.get("class") or "").split())
+        for sel, decls in css_rules:
+            if _unread_selector_matches(sel, tag, elem_id, classes):
+                attrs.update(decls)
+        for k, v in node.attrib.items():
+            attrs[_strip_ns(k).lower()] = v
+        if "style" in attrs:
+            attrs.update(_unread_parse_css_decls(attrs["style"]))
+
+        if _unread_has_url(attrs.get("clip-path")):
+            found.add("clip_path")
+        if _unread_has_url(attrs.get("mask")):
+            found.add("mask")
+        if _unread_has_url(attrs.get("filter")):
+            found.add("filter")
+        for mk in ("marker", "marker-start", "marker-mid", "marker-end"):
+            if _unread_has_url(attrs.get(mk)):
+                found.add("marker")
+        for pk in ("fill", "stroke"):
+            val = attrs.get(pk)
+            if val:
+                uid = _unread_extract_url_id(val)
+                if uid and uid in pattern_ids:
+                    found.add("pattern")
+
+        if tag == "use":
+            href = attrs.get("href", "").strip()
+            if href.startswith("#"):
+                tid = href[1:]
+                if tid in by_id and tid not in visited_refs:
+                    visited_refs.add(tid)
+                    scan(by_id[tid], in_use_target=True)
+
+        for child in node:
+            scan(child, in_use_target=False)
+
+    scan(root, in_use_target=False)
+    return [k for k in _UNREAD_ORDER if k in found]

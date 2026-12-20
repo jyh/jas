@@ -794,7 +794,11 @@ fn download_bytes_in_browser(filename: &str, content: &[u8], mime_type: &str) {
 }
 
 /// Trigger a file open dialog and load the file into a new tab.
-pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>) {
+pub(crate) fn open_file_dialog(
+    app: Rc<RefCell<AppState>>,
+    revision: Signal<u64>,
+    dialog_sig: Signal<Option<crate::interpreter::dialog_view::DialogState>>,
+) {
     let window = match web_sys::window() {
         Some(w) => w,
         None => return,
@@ -812,6 +816,7 @@ pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>
 
     let app2 = app.clone();
     let revision2 = revision;
+    let dialog_sig2 = dialog_sig;
     let input2 = input.clone();
     let onchange = Closure::wrap(Box::new(move |_evt: web_sys::Event| {
         let files = match input2.files() {
@@ -830,6 +835,7 @@ pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>
         let reader2 = reader.clone();
         let app3 = app2.clone();
         let mut revision3 = revision2;
+        let mut dialog_sig3 = dialog_sig2;
         let onload = Closure::wrap(Box::new(move |_evt: web_sys::Event| {
             let result = match reader2.result() {
                 Ok(r) => r,
@@ -853,6 +859,18 @@ pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>
             // returns to, standing in for the file JasSwift re-reads by path.
             st.add_tab(TabState::with_model_and_saved(model, Some(text.clone())));
             drop(st);
+            // Row 552: notify once on open when the file holds unread features.
+            // Saving on the web downloads a new file rather than overwriting,
+            // so `can_overwrite` is false.
+            if let Some(params) = crate::geometry::svg::svg_unread_notice_params(&text, false) {
+                let live_state = serde_json::Map::new();
+                crate::interpreter::dialog_view::open_dialog(
+                    &mut dialog_sig3,
+                    "open_unread_notice",
+                    &params,
+                    &live_state,
+                );
+            }
             revision3 += 1;
         }) as Box<dyn FnMut(web_sys::Event)>);
         reader.set_onload(Some(onload.as_ref().unchecked_ref()));

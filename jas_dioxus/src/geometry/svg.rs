@@ -3709,6 +3709,165 @@ fn open_pages(doc: &mut Document, svg: &str) {
     crate::document::artboard::ensure_artboards_invariant(&mut doc.artboards, None);
 }
 
+const UNREAD_ORDER: &[&str] = &[
+    "image",
+    "clip_path",
+    "mask",
+    "filter",
+    "pattern",
+    "marker",
+    "foreign_object",
+    "animation",
+];
+
+fn unread_extract_url_id(val: &str) -> Option<&str> {
+    let trimmed = val.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let start = lower.find("url(")? + 4;
+    let rest = &trimmed[start..];
+    let end = rest.find(')')?;
+    let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    inner.strip_prefix('#')
+}
+
+fn unread_has_url(val: Option<&str>) -> bool {
+    let Some(v) = val else { return false };
+    let low = v.trim().to_ascii_lowercase();
+    !low.is_empty() && low != "none" && low.contains("url(")
+}
+
+fn unread_collect_defs<'a>(
+    node: &'a XmlNode,
+    pattern_ids: &mut std::collections::HashSet<&'a str>,
+    by_id: &mut std::collections::HashMap<&'a str, &'a XmlNode>,
+) {
+    if let Some(id) = node.attrs.get("id").map(|s| s.as_str()).filter(|s| !s.is_empty()) {
+        by_id.insert(id, node);
+        if strip_ns(&node.tag) == "pattern" {
+            pattern_ids.insert(id);
+        }
+    }
+    for child in &node.children {
+        unread_collect_defs(child, pattern_ids, by_id);
+    }
+}
+
+fn unread_scan_node<'a>(
+    node: &'a XmlNode,
+    in_use_target: bool,
+    pattern_ids: &std::collections::HashSet<&'a str>,
+    by_id: &std::collections::HashMap<&'a str, &'a XmlNode>,
+    visited_refs: &mut std::collections::HashSet<&'a str>,
+    found: &mut std::collections::HashSet<&'static str>,
+) {
+    let tag = strip_ns(&node.tag);
+    if !in_use_target
+        && matches!(
+            tag,
+            "defs" | "clipPath" | "mask" | "filter" | "pattern" | "marker"
+                | "metadata" | "title" | "desc" | "style" | "script" | "namedview" | "symbol"
+        )
+    {
+        return;
+    }
+    match tag {
+        "image" => { found.insert("image"); }
+        "foreignObject" | "video" | "audio" => { found.insert("foreign_object"); }
+        "animate" | "animateTransform" | "animateMotion" | "set" => { found.insert("animation"); }
+        _ => {}
+    }
+
+    if unread_has_url(node.attrs.get("clip-path").map(|s| s.as_str())) {
+        found.insert("clip_path");
+    }
+    if unread_has_url(node.attrs.get("mask").map(|s| s.as_str())) {
+        found.insert("mask");
+    }
+    if unread_has_url(node.attrs.get("filter").map(|s| s.as_str())) {
+        found.insert("filter");
+    }
+    for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
+        if unread_has_url(node.attrs.get(mk).map(|s| s.as_str())) {
+            found.insert("marker");
+        }
+    }
+    for pk in ["fill", "stroke"] {
+        if let Some(val) = node.attrs.get(pk) {
+            if let Some(uid) = unread_extract_url_id(val) {
+                if pattern_ids.contains(uid) {
+                    found.insert("pattern");
+                }
+            }
+        }
+    }
+
+    if tag == "use" {
+        let href = node
+            .attrs
+            .get("href")
+            .or_else(|| node.attrs.get("xlink:href"))
+            .map(|s| s.trim())
+            .unwrap_or("");
+        if let Some(tid) = href.strip_prefix('#') {
+            if let Some(&target) = by_id.get(tid) {
+                if visited_refs.insert(tid) {
+                    unread_scan_node(target, true, pattern_ids, by_id, visited_refs, found);
+                }
+            }
+        }
+    }
+
+    for child in &node.children {
+        unread_scan_node(child, false, pattern_ids, by_id, visited_refs, found);
+    }
+}
+
+/// Return canonical unread feature keys actually used in the SVG drawing
+/// (row 552, first half). Unused definitions inside `<defs>` are ignored.
+/// Mirrors Swift `svgUnreadParts` and Python `svg_unread_parts`.
+pub fn svg_unread_parts(svg: &str) -> Vec<&'static str> {
+    let Some(mut root) = parse_xml(svg) else {
+        return Vec::new();
+    };
+    let mut sheet = String::new();
+    collect_style_text(&root, &mut sheet);
+    let rules = parse_stylesheet(&sheet);
+    apply_css(&mut root, &rules, &mut Vec::new());
+
+    let mut pattern_ids = std::collections::HashSet::new();
+    let mut by_id = std::collections::HashMap::new();
+    unread_collect_defs(&root, &mut pattern_ids, &mut by_id);
+
+    let mut visited_refs = std::collections::HashSet::new();
+    let mut found = std::collections::HashSet::new();
+    unread_scan_node(&root, false, &pattern_ids, &by_id, &mut visited_refs, &mut found);
+
+    UNREAD_ORDER.iter().copied().filter(|k| found.contains(k)).collect()
+}
+
+/// Parameters for `workspace/dialogs/open_unread_notice.yaml` when opening
+/// `svg`, or `None` when nothing in the drawing was left out. `can_overwrite`
+/// is true where File > Save overwrites the opened file on disk, and false
+/// where saving makes a new file (the web downloads one).
+pub fn svg_unread_notice_params(
+    svg: &str,
+    can_overwrite: bool,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let parts = svg_unread_parts(svg);
+    if parts.is_empty() {
+        return None;
+    }
+    let mut params = serde_json::Map::new();
+    for &k in UNREAD_ORDER {
+        params.insert(k.to_string(), serde_json::Value::Bool(parts.contains(&k)));
+    }
+    params.insert("can_overwrite".to_string(), serde_json::Value::Bool(can_overwrite));
+    Some(params)
+}
+
 /// The page a file states on its root when it declares none of its own: the
 /// `viewBox` window when there is one (at paper size, since [`pt`] already
 /// carries the root's unit), else the root's absolute `width`/`height` at the
@@ -7713,7 +7872,85 @@ mod damaged_path_data_tests {
         assert!(parse_path_d(&"1 ".repeat(20000)).is_empty());
         assert!(parse_path_d(&",,".repeat(20000)).is_empty());
         let long_cut = format!("M10 10 {}X {}", "L20 20 ".repeat(2000), "L30 30 ".repeat(2000));
-        assert_eq!(parse_path_d(&long_cut).len(), 2001);
+        assert_eq!(path_kinds(&parse_path_d(&long_cut)).len(), 2001);
         assert!(start.elapsed().as_secs_f64() < 2.0, "path parser exceeded 2s budget");
+    }
+
+    #[test]
+    fn svg_open_unread_notice_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/unread_parts.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 14);
+
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
+        let dlg_spec = ws.dialog("open_unread_notice").expect("open_unread_notice dialog exists");
+        assert_eq!(dlg_spec["summary"].as_str(), Some("Some Parts Were Left Out"));
+        let children = dlg_spec["content"]["children"].as_array().expect("dialog children");
+        let text_nodes: Vec<&serde_json::Value> = children
+            .iter()
+            .filter(|c| c.get("type").and_then(|t| t.as_str()) == Some("text"))
+            .collect();
+        assert_eq!(text_nodes.len(), 2);
+
+        let empty_state = serde_json::Map::new();
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = c["svg"].as_str().unwrap();
+            let can_overwrite = c["can_overwrite"].as_bool().unwrap();
+            let expected_kinds: Vec<&str> = c["expected_kinds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+
+            let got = svg_unread_parts(svg);
+            assert_eq!(got, expected_kinds, "{name}: unread kinds mismatch");
+
+            let params = svg_unread_notice_params(svg, can_overwrite);
+            if expected_kinds.is_empty() {
+                assert!(params.is_none(), "{name}: expected no dialog params");
+                continue;
+            }
+            let params = params.unwrap_or_else(|| panic!("{name}: expected dialog params"));
+            let ds = crate::interpreter::dialog_state::build_dialog_state(
+                "open_unread_notice",
+                &params,
+                &empty_state,
+                &serde_json::Value::Null,
+            )
+            .unwrap_or_else(|| panic!("{name}: dialog failed to open"));
+
+            let ctx = serde_json::json!({
+                "state": {},
+                "dialog": ds.state,
+                "param": ds.params,
+            });
+            let line1 = crate::interpreter::expr::eval_text(
+                text_nodes[0]["content"].as_str().unwrap(),
+                &ctx,
+            );
+            assert_eq!(
+                line1,
+                c["expected_sentence"].as_str().unwrap(),
+                "{name}: rendered sentence mismatch"
+            );
+            let vis2 = crate::interpreter::expr::eval(
+                text_nodes[1]["bind"]["visible"].as_str().unwrap(),
+                &ctx,
+            )
+            .to_bool();
+            assert_eq!(
+                vis2,
+                c["expected_overwrite_visible"].as_bool().unwrap(),
+                "{name}: overwrite line visibility mismatch"
+            );
+            let line2 = crate::interpreter::expr::eval_text(
+                text_nodes[1]["content"].as_str().unwrap(),
+                &ctx,
+            );
+            assert_eq!(line2, "If you save over it, they will be gone.");
+        }
     }
 }
