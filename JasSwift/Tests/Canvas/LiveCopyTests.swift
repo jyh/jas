@@ -44,7 +44,6 @@ import Testing
         let d = zip(try pixels(model.document), b).filter { abs(Int($0) - Int($1)) > 2 }.count
         #expect(d == 0, "\(name), detached: \(d) bytes differ")
 
-        if c["drawn_only"] != nil { continue }
         let box = { (d: Document) in resolvedBoundsWith(.layer(d.layers[0]), DocResolver(d)) { $0.bounds } }
         let p = try #require(box(copy), "\(name): no box"), q = try #require(box(twin))
         let far = max(abs(p.x - q.x), abs(p.y - q.y), abs(p.width - q.width), abs(p.height - q.height))
@@ -99,6 +98,29 @@ import Testing
     }
     let count = wrong.withLock { $0 }
     #expect(count == 0, "\(count) of 64 paints took another's original, or none")
+}
+
+@Test func aCompoundShapeHoldingALiveCopyResolvesBoxHitAndMarquee() throws {
+    let doc = svgToDocument("""
+        <svg xmlns="http://www.w3.org/2000/svg" width="200pt" height="200pt" viewBox="0 0 200 200">
+          <defs><rect id="p" x="80" y="10" width="40" height="30" fill="rgb(255,0,0)" stroke="none"/></defs>
+          <g>
+            <g data-jas-live="compound_shape" data-jas-operation="union" fill="rgb(255,0,0)" stroke="none">
+              <use href="#p"/>
+              <rect x="10" y="10" width="20" height="20" fill="rgb(255,0,0)" stroke="none"/>
+            </g>
+          </g>
+        </svg>
+        """)
+    let cs = try #require(doc.layers[0].children.first)
+    let resolver = DocResolver(doc)
+    let b = try #require(resolvedBoundsWith(cs, resolver) { $0.bounds })
+    #expect(abs(b.x - 10) < 1e-6 && abs(b.y - 10) < 1e-6 && abs(b.width - 110) < 1e-6 && abs(b.height - 30) < 1e-6, "got \(b)")
+    let registration = registerDocument(doc)
+    defer { _ = registration }
+    #expect(docHitTest(100, 25) == .path([0, 0]))
+    #expect(docHitTest(55, 25) == .null)
+    #expect(elementIntersectsRectWith(cs, 95, 20, 10, 10, resolver))
 }
 
 private func pixels(_ doc: Document) throws -> [UInt8] {
