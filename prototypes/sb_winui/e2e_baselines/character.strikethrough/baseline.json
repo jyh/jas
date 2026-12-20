@@ -1,7 +1,7 @@
 {
     "item":  "character.strikethrough",
     "surface":  "2379x1333",
-    "frame_hash":  "71a64f1869ae94c387c4069490f55020c4cb9f1b720fb06e50aceff4ae5bde4b",
+    "frame_hash":  "975a514d5a7a5e7a1dee0bce195f68ae4a6dc877e7610719df30b42cb64fcd39",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "8e78263cccf4c1c2",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",
