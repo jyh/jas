@@ -2302,8 +2302,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// `paint/live_copies.json`: (name, drawn only, the drawing with a live copy, the same without one).
-    fn live_copy_twins() -> Vec<(String, bool, crate::document::document::Document, crate::document::document::Document)> {
+    /// `paint/live_copies.json`: (name, the drawing with a live copy, the same without one).
+    fn live_copy_twins() -> Vec<(String, crate::document::document::Document, crate::document::document::Document)> {
         let corpus: serde_json::Value = serde_json::from_str(&read_fixture("paint/live_copies.json")).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
         assert!(cases.len() >= 27, "the live-copy corpus lost cases: {}", cases.len());
@@ -2331,7 +2331,7 @@ pub(crate) mod tests {
             assert!(matches!(&*copy.layers[0].children().unwrap()[0], crate::geometry::element::Element::Live(crate::geometry::live::LiveVariant::Reference(_))),
                 "{}: the reader kept no live copy, so this case tests nothing", c["name"]);
             assert!(!matches!(&*twin.layers[0].children().unwrap()[0], crate::geometry::element::Element::Live(_)), "{}: the twin holds one too", c["name"]);
-            (c["name"].as_str().unwrap().to_string(), c["drawn_only"].is_string(), copy, twin)
+            (c["name"].as_str().unwrap().to_string(), copy, twin)
         }).collect()
     }
 
@@ -2347,11 +2347,10 @@ pub(crate) mod tests {
             format!("{:?}", rec.commands())
         };
         let mut wrong = Vec::new();
-        for (name, drawn_only, copy, twin) in live_copy_twins() {
+        for (name, copy, twin) in live_copy_twins() {
             let (a, b) = (drawn(&copy), drawn(&twin));
             assert!(b.len() > 60, "{name}: the twin draws nothing: {b}");
             if a != b { wrong.push(format!("{name}: drawn\n  copy {a}\n  twin {b}")); }
-            if drawn_only { continue }
             let measured = |d: &crate::document::document::Document| {
                 let index = rebuild_id_index(d);
                 crate::geometry::element::resolved_bounds_with(&d.layers[0], &IndexResolver(&index), crate::geometry::element::Element::bounds)

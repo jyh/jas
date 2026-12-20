@@ -51,9 +51,9 @@ pub struct ConceptDef {
     pub closed: bool,
 }
 
-/// The evaluated rings of a live kind whose geometry lives behind a resolver
-/// (`Reference` / `Recorded` / `Generated`), or `None` for every other element
-/// — including `CompoundShape`, which owns its operands and needs no resolver.
+/// The evaluated rings of any live kind (`Reference` / `Recorded` / `Generated`
+/// / `Transformed` / `CompoundShape`, since a compound shape's operands may
+/// hold a live copy), or `None` for non-live elements.
 ///
 /// `Some(empty)` and `None` mean DIFFERENT things and callers must not conflate
 /// them: `None` is "this kind carries its own coordinates, ask it"; `Some([])`
@@ -83,7 +83,9 @@ pub fn resolved_rings(
         LiveVariant::Transformed(t) => {
             Some(t.evaluate_with(DEFAULT_PRECISION, resolver, &mut visiting))
         }
-        LiveVariant::CompoundShape(_) => None,
+        LiveVariant::CompoundShape(cs) => {
+            Some(cs.evaluate_with(DEFAULT_PRECISION, resolver, &mut visiting))
+        }
     }
 }
 

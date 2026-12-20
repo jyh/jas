@@ -98,9 +98,9 @@ struct Within: ElementResolver {
     func resolveConcept(_ conceptId: String) -> ConceptDef? { outside.resolveConcept(conceptId) }
 }
 
-/// The evaluated rings of a live kind whose geometry lives behind a resolver
-/// (`reference` / `recorded` / `generated`), or `nil` for every other element —
-/// including `compoundShape`, which owns its operands and needs no resolver.
+/// The evaluated rings of any live kind (`reference` / `recorded` / `generated`
+/// / `transformed` / `compoundShape`, since a compound shape's operands may
+/// hold a live copy), or `nil` for non-live elements.
 ///
 /// `[]` and `nil` mean DIFFERENT things and callers must not conflate them:
 /// `nil` is "this kind carries its own coordinates, ask it"; `[]` is "this
@@ -123,8 +123,8 @@ public func resolvedRings(_ elem: Element, _ resolver: ElementResolver) -> BoolP
         return g.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
     case .transformed(let t):
         return t.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
-    case .compoundShape:
-        return nil
+    case .compoundShape(let cs):
+        return cs.evaluateWith(precision: DEFAULT_PRECISION, resolver: resolver, visiting: &visiting)
     }
 }
 

@@ -1044,7 +1044,7 @@ class CrossLanguageTest(absltest.TestCase):
         cases = json.loads(_read_fixture("paint/live_copies.json"))["cases"]
         self.assertGreaterEqual(len(cases), 19)
         for c in cases:
-            if "<text" in c["defs"] or "<linearGradient" in c["defs"] or "drawn_only" in c:
+            if "<text" in c["defs"] or "<linearGradient" in c["defs"]:
                 continue
 
             def opened(body):
@@ -1065,6 +1065,30 @@ class CrossLanguageTest(absltest.TestCase):
                             if doc_primitives.hit_test(x, y) is not None]
             self.assertGreater(len(hits(twin)), 1, c["name"])
             self.assertEqual(hits(copy), hits(twin), c["name"])
+
+    def test_compound_shape_holding_live_copy_resolves_box_and_hit(self):
+        from workspace_interpreter import doc_primitives, effects
+        doc = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+            '<defs><rect id="p" x="80" y="10" width="40" height="30" fill="rgb(255,0,0)" stroke="none"/></defs>'
+            '<g><g data-jas-live="compound_shape" data-jas-operation="union" fill="rgb(255,0,0)" stroke="none">'
+            '<use href="#p"/><rect x="10" y="10" width="20" height="20" fill="rgb(255,0,0)" stroke="none"/>'
+            '</g></g></svg>')
+        twin = svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+            '<g><g data-jas-live="compound_shape" data-jas-operation="union" fill="rgb(255,0,0)" stroke="none">'
+            '<rect x="80" y="10" width="40" height="30" fill="rgb(255,0,0)" stroke="none"/>'
+            '<rect x="10" y="10" width="20" height="20" fill="rgb(255,0,0)" stroke="none"/>'
+            '</g></g></svg>')
+        for a, b in zip(doc.bounds(), twin.bounds()):
+            self.assertAlmostEqual(a, b, 6)
+        cs = doc.layers[0].children[0]
+        eff_b = effects._resolved_bounds_with(cs, doc, [None], "bounds")
+        for a, b in zip(eff_b, twin.bounds()):
+            self.assertAlmostEqual(a, b, 6)
+        with doc_primitives.with_doc(doc):
+            self.assertEqual(doc_primitives.hit_test(75, 18.75), [0, 0])
+            self.assertIsNone(doc_primitives.hit_test(41.25, 18.75))
 
     def test_a_word_styled_inside_a_placed_line_keeps_its_style(self):
         # Another program made one word of a line this app placed bold.
