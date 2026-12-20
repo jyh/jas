@@ -259,12 +259,21 @@ impl<'a> Direct2DPainter<'a> {
     /// |---|---|
     /// | `LuminanceClipIn` | mask -> LuminanceToAlpha, then body SOURCE_IN |
     /// | `AlphaClipOut` | body, then mask DESTINATION_OUT |
-    /// | `AlphaRevealOutsideBbox` | body, then mask DESTINATION_OUT **clipped to the bbox** |
+    /// | `AlphaRevealOutsideBbox` | mask, then all OUTSIDE the bbox filled opaque **under `frame`**, then body SOURCE_IN |
     ///
-    /// ⭐ The third is the second with a clip, and that is the enum's own
-    /// collapse showing through: outside the bbox nothing is cut, so the body is
-    /// revealed there. Writing it as a third graph would have hidden that they
-    /// share a law.
+    /// ⛔ THE THIRD IS THE FIRST WITH RAW ALPHA, NOT THE SECOND WITH A CLIP:
+    /// `alpha * M` inside the box, so the body stays where the mask covers it.
+    /// This table called it "the second with a clip" until row 620, and the
+    /// backend drew exactly that: DESTINATION_OUT, the mask inverted inside
+    /// its box. Outside the box the filled complement makes `M` one, so
+    /// nothing changes there, whatever the mask artwork holds.
+    ///
+    /// ⛔ `frame` IS THE MASKED ELEMENT'S FRAME, the parent's transform at the
+    /// layer's pop: `bbox` arrives in it (`emit_masked_element`), and the
+    /// composite runs at the identity. The complement is a GEOMETRY under that
+    /// frame, not a `PushAxisAlignedClip`, because a turned frame makes the
+    /// box a turned rectangle on the surface and an axis-aligned clip takes
+    /// its bounds (`a_reveal_mask_box_turns_with_the_element_exactly`).
     ///
     /// ⚠️ LUMINANCE IS THE EFFECT'S, NOT MINE. `CLSID_D2D1LuminanceToAlpha` uses
     /// its own coefficients; the seam doc names BT.601 (browser) against BT.709
@@ -274,7 +283,7 @@ impl<'a> Direct2DPainter<'a> {
     ///
     /// ⚠️ No cross-backend comparison is claimed or implied. Establishing one
     /// would be its own row with its own harness, priced first (helm, 08/29).
-    fn apply_mask(&self, body: &ID2D1Bitmap, mask: &ID2D1Bitmap, law: Mask) -> Option<ID2D1Bitmap> {
+    fn apply_mask(&self, body: &ID2D1Bitmap, mask: &ID2D1Bitmap, law: Mask, frame: &Matrix3x2) -> Option<ID2D1Bitmap> {
         let (brt, rt) = self.open_surface()?;
         // The composite runs in DEVICE space: both bitmaps are already in the
         // parent's frame, so a transform here would apply it twice.
@@ -304,21 +313,38 @@ impl<'a> Direct2DPainter<'a> {
                         D2D1_INTERPOLATION_MODE_LINEAR,
                         D2D1_COMPOSITE_MODE_DESTINATION_OUT);
                 },
-                Mask::AlphaRevealOutsideBbox { bbox } => unsafe {
-                    dc.DrawImage(body, None, None,
-                        D2D1_INTERPOLATION_MODE_LINEAR,
-                        D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                Mask::AlphaRevealOutsideBbox { bbox } => {
+                    // Everything but the box: a huge rect grouped with the box
+                    // under ALTERNATE fill, as the outside stroke's region is.
+                    let f = unsafe { rt.GetFactory() }.ok()?;
+                    let big = D2D_RECT_F { left: -1.0e7, top: -1.0e7, right: 1.0e7, bottom: 1.0e7 };
                     let r = D2D_RECT_F {
                         left: bbox.x as f32,
                         top: bbox.y as f32,
                         right: (bbox.x + bbox.w) as f32,
                         bottom: (bbox.y + bbox.h) as f32,
                     };
-                    dc.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                    dc.DrawImage(mask, None, None,
-                        D2D1_INTERPOLATION_MODE_LINEAR,
-                        D2D1_COMPOSITE_MODE_DESTINATION_OUT);
-                    dc.PopAxisAlignedClip();
+                    let parts: [Option<ID2D1Geometry>; 2] = [
+                        Some(unsafe { f.CreateRectangleGeometry(&big) }.ok()?.into()),
+                        Some(unsafe { f.CreateRectangleGeometry(&r) }.ok()?.into()),
+                    ];
+                    let outside = unsafe {
+                        f.CreateGeometryGroup(convert::fill_mode(FillRule::EvenOdd), &parts)
+                    }.ok()?;
+                    let opaque = unsafe {
+                        rt.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, None)
+                    }.ok()?;
+                    unsafe {
+                        dc.DrawImage(mask, None, None,
+                            D2D1_INTERPOLATION_MODE_LINEAR,
+                            D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                        rt.SetTransform(frame);
+                        rt.FillGeometry(&outside, &opaque, None);
+                        rt.SetTransform(&Matrix3x2::identity());
+                        dc.DrawImage(body, None, None,
+                            D2D1_INTERPOLATION_MODE_LINEAR,
+                            D2D1_COMPOSITE_MODE_SOURCE_IN);
+                    }
                 },
             }
             Some(())
@@ -1267,13 +1293,16 @@ impl<'a> Painter for Direct2DPainter<'a> {
         self.group_alphas = layer.saved_group_alphas;
         unsafe { let _ = layer.rt.EndDraw(None, None); }
         let Ok(body) = (unsafe { layer.brt.GetBitmap() }) else { return };
+        // The frame the layer was pushed in, which is where a mask's box is.
+        let mut frame = Matrix3x2::identity();
+        unsafe { self.rt().GetTransform(&mut frame) };
 
         // THE LAW EATS INTO THE FINISHED BODY HERE. If the layer carried a mask
         // bracket, the body is re-composited through it onto a scratch surface
         // first; the blit below then treats the result as any other layer.
         let bmp = match &layer.mask {
             None => body,
-            Some((mask, law)) => match self.apply_mask(&body, mask, *law) {
+            Some((mask, law)) => match self.apply_mask(&body, mask, *law, &frame) {
                 Some(masked) => masked,
                 // ⛔ A MASK THAT CANNOT BE APPLIED MUST NOT COMPOSITE THE
                 // UNMASKED BODY. That would draw the element at full extent --
