@@ -40,6 +40,17 @@ pick() {
   if [ -n "$_b" ] \
      && [ "$_b" != "0000000000000000000000000000000000000000" ] \
      && git merge-base --is-ancestor "$_b" HEAD 2>/dev/null; then
+    # ⛔ A PUSH THAT MERGES THE DEFAULT BRANCH IN (row 280's siblings; found on saltbench #270, 2026-12-20): BEFORE..HEAD
+    #   then holds the mainline's own commits, scanned when they landed, and saltbench's delta gate re-flagged lines its
+    #   ratchets accept (1,132 commits, three accepted lines). When the merge-base with origin/main is NOT under BEFORE, this
+    #   push brought the mainline in, and what is new is what the branch adds over it. The self-test's r4 arms drive it.
+    _mb=$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null || true)
+    if [ -n "$_mb" ] && [ "$_mb" != "$(git rev-parse HEAD)" ] \
+       && ! git merge-base --is-ancestor "$_mb" "$_b" 2>/dev/null; then
+      echo "this push brought origin/main in ($_mb is not under BEFORE): scanning what the branch adds over it" >&2
+      printf '%s..HEAD\n' "$_mb"
+      return 0
+    fi
     printf '%s..HEAD\n' "$_b"
     return 0
   fi
@@ -52,8 +63,9 @@ pick() {
       echo "BEFORE names commits not in this checkout (history rewritten)." >&2
     fi
   fi
-  if git rev-parse --verify origin/main >/dev/null 2>&1; then
-    _mb=$(git merge-base origin/main HEAD 2>/dev/null || true)
+  # The remote-tracking ref by its FULL name (saltbench #532, #533): a tag or local head named origin/main outranks it.
+  if git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1; then
+    _mb=$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null || true)
     if [ -n "$_mb" ] && [ "$_mb" != "$(git rev-parse HEAD)" ]; then
       echo "scanning this branch's own delta against origin/main" >&2
       printf '%s..HEAD\n' "$_mb"
@@ -163,6 +175,8 @@ self_test() {
   echo b > f; git add -A; git commit -qm c2
   git update-ref refs/remotes/origin/main "$(git rev-parse HEAD)"
   arm "merge-base IS HEAD -> tip-only, not empty"   ""      "HEAD~1..HEAD" 1
+  # An ordinary push to main itself: origin/main IS HEAD, so the merge-in test must not fire (its range would be EMPTY).
+  arm "an ordinary push to main keeps BEFORE (origin/main IS HEAD)" "$(git rev-parse HEAD~1)" "$(git rev-parse HEAD~1)..HEAD" 1
 
   # nothing usable at all: one commit, no origin/main
   r3="$tmp/r3"; git init -q -b main "$r3"; cd "$r3" || return 1
@@ -209,7 +223,7 @@ self_test() {
     echo "pick_scan_range SELF-TEST: $fails failure(s)" >&2
     return 1
   fi
-  echo "pick_scan_range SELF-TEST: OK (16 arms; the ancestry arm keeps the removed"
+  echo "pick_scan_range SELF-TEST: OK (17 arms; the ancestry arm keeps the removed"
   echo "  commit alive on another ref, which is the case cat-file cannot see;"
   echo "  every arm asserts its range names at least one commit)"
   return 0
