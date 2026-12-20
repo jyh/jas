@@ -24,9 +24,11 @@
 use windows::core::{Interface, Result};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1BitmapRenderTarget, ID2D1DeviceContext, CLSID_D2D1Blend,
-    CLSID_D2D1LuminanceToAlpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    CLSID_D2D1ColorMatrix, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
     D2D1_BLEND_PROP_MODE, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_PROPERTY_TYPE_ENUM,
+    D2D1_COLORMATRIX_PROP_ALPHA_MODE, D2D1_COLORMATRIX_PROP_COLOR_MATRIX, D2D1_PROPERTY_TYPE_MATRIX_5X4,
 };
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_BLEND_MODE, D2D1_BLEND_MODE_COLOR, D2D1_BLEND_MODE_COLOR_BURN,
     D2D1_BLEND_MODE_COLOR_DODGE, D2D1_BLEND_MODE_DARKEN, D2D1_BLEND_MODE_DIFFERENCE,
@@ -257,7 +259,7 @@ impl<'a> Direct2DPainter<'a> {
     ///
     /// | law | graph |
     /// |---|---|
-    /// | `LuminanceClipIn` | mask -> LuminanceToAlpha, then body SOURCE_IN |
+    /// | `LuminanceClipIn` | mask -> ColorMatrix (BT.601 on the premultiplied colour, into alpha), then body SOURCE_IN |
     /// | `AlphaClipOut` | body, then mask DESTINATION_OUT |
     /// | `AlphaRevealOutsideBbox` | mask, then all OUTSIDE the bbox filled opaque **under `frame`**, then body SOURCE_IN |
     ///
@@ -275,11 +277,14 @@ impl<'a> Direct2DPainter<'a> {
     /// box a turned rectangle on the surface and an axis-aligned clip takes
     /// its bounds (`a_reveal_mask_box_turns_with_the_element_exactly`).
     ///
-    /// ⚠️ LUMINANCE IS THE EFFECT'S, NOT MINE. `CLSID_D2D1LuminanceToAlpha` uses
-    /// its own coefficients; the seam doc names BT.601 (browser) against BT.709
-    /// (vello) as the R8 ratification point. This backend therefore agrees with
-    /// whichever D2D uses, and that choice is RECORDED rather than reconciled:
-    /// if R8 later rules a coefficient set, this is the site that changes.
+    /// ⛔ LUMINANCE IS THE LAW'S, NOT THE EFFECT'S: `M = A * (0.299 R + 0.587 G
+    /// + 0.114 B)`, BT.601 (`painter/mod.rs`), as the web and the Mac weigh it.
+    /// `CLSID_D2D1LuminanceToAlpha`, which stood here until row 620, has
+    /// weights of its own (BT.709), so a red mask kept 54 of 255 on Windows
+    /// and 76 everywhere else. The colour matrix carries the law's weights
+    /// into alpha in STRAIGHT mode, which applies them to the premultiplied
+    /// pixel as it is: that product IS `A * lum`, so a faded mask weighs
+    /// less (`a_mask_weighs_its_light_as_the_law_does`).
     ///
     /// ⚠️ No cross-backend comparison is claimed or implied. Establishing one
     /// would be its own row with its own harness, priced first (helm, 08/29).
@@ -293,8 +298,19 @@ impl<'a> Direct2DPainter<'a> {
         let ok = (|| -> Option<()> {
             match law {
                 Mask::LuminanceClipIn => {
-                    let eff = unsafe { dc.CreateEffect(&CLSID_D2D1LuminanceToAlpha) }.ok()?;
-                    unsafe { eff.SetInput(0, mask, true) };
+                    let eff = unsafe { dc.CreateEffect(&CLSID_D2D1ColorMatrix) }.ok()?;
+                    // D2D_MATRIX_5X4_F, row-major: rows are the inputs R, G, B,
+                    // A and 1, columns the outputs R, G, B, A. Only alpha out.
+                    let mut m = [0f32; 20];
+                    (m[3], m[7], m[11]) = (0.299, 0.587, 0.114);
+                    let bytes: Vec<u8> = m.iter().flat_map(|v| v.to_le_bytes()).collect();
+                    unsafe {
+                        eff.SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32,
+                                     D2D1_PROPERTY_TYPE_MATRIX_5X4, &bytes).ok()?;
+                        eff.SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM,
+                                     &D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT.0.to_le_bytes()).ok()?;
+                        eff.SetInput(0, mask, true);
+                    }
                     let out = unsafe { eff.GetOutput() }.ok()?;
                     unsafe {
                         dc.DrawImage(&out, None, None,
@@ -1491,7 +1507,8 @@ mod tests {
     /// ⭐ THE SECOND PRECONDITION — CAN THIS TARGET RUN AN EFFECT GRAPH AT ALL?
     ///
     /// The three A6 mask laws lower onto effects: luminance_clip_in needs
-    /// `CLSID_D2D1LuminanceToAlpha` then a SOURCE_IN composite; alpha_clip_out
+    /// `CLSID_D2D1ColorMatrix` (`CLSID_D2D1LuminanceToAlpha` until row 620)
+    /// then a SOURCE_IN composite; alpha_clip_out
     /// needs DESTINATION_OUT; alpha_reveal_outside_bbox needs an invert or its
     /// equivalent. All three constants exist in windows-rs -- I checked -- and
     /// **that is not the same as them working HERE.**
@@ -1509,17 +1526,17 @@ mod tests {
     fn the_wic_device_context_can_build_the_mask_effect_graph() {
         use windows::core::Interface;
         use windows::Win32::Graphics::Direct2D::{
-            ID2D1DeviceContext, CLSID_D2D1LuminanceToAlpha,
+            ID2D1DeviceContext, CLSID_D2D1ColorMatrix,
         };
 
         let t = HeadlessTarget::new(32, 32).expect("target");
         let dc: ID2D1DeviceContext = t.target().cast().expect("device context");
 
-        let effect = unsafe { dc.CreateEffect(&CLSID_D2D1LuminanceToAlpha) };
+        let effect = unsafe { dc.CreateEffect(&CLSID_D2D1ColorMatrix) };
         match effect {
             Ok(_) => { /* the luminance law has its route */ }
             Err(e) => panic!(
-                "CreateEffect(LuminanceToAlpha) refused on the WIC-backed device                  context: {e:?}. The luminance mask law has no effect route on                  this target -- report it, do not work around it silently."
+                "CreateEffect(ColorMatrix) refused on the WIC-backed device                  context: {e:?}. The luminance mask law has no effect route on                  this target -- report it, do not work around it silently."
             ),
         }
     }
