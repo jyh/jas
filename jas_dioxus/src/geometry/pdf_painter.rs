@@ -434,8 +434,15 @@ impl Painter for PdfPainter<'_> {
                     self.standard(font, *size, &text, *letter_spacing, Some(wide), (x, *y), brush, paint_alpha);
                 }
                 Some((face, _)) => {
-                    let letters = piece.iter().zip(widths).map(|((c, l), w)| (*c, l.expect("of this face").1, w + letter_spacing));
-                    self.own(&faces[face], *size, letters, (x, *y), brush, paint_alpha);
+                    let mut shaped: Vec<(String, u16, f64)> = piece
+                        .iter()
+                        .zip(widths)
+                        .map(|((c, l), w)| (c.to_string(), l.expect("of this face").1, w + letter_spacing))
+                        .collect();
+                    if *letter_spacing == 0.0 {
+                        shaped = faces[face].file.ligate(shaped);
+                    }
+                    self.own(&faces[face], *size, &shaped, (x, *y), brush, paint_alpha);
                 }
             }
             (at, x) = (at + piece.len(), x + wide + letter_spacing * piece.len() as f64);
@@ -444,9 +451,9 @@ impl Painter for PdfPainter<'_> {
 }
 
 impl PdfPainter<'_> {
-    /// Letters in a face of the file: each a letter, its glyph, and how far on the
-    /// next one is.
-    fn own(&mut self, face: &PrintedFace, size: f64, letters: impl Iterator<Item = (char, u16, f64)>, (x, y): (f64, f64), brush: &Brush, alpha: f64) {
+    /// Letters in a face of the file: each a text cluster, its glyph, and how
+    /// far on the next one is.
+    fn own(&mut self, face: &PrintedFace, size: f64, letters: &[(String, u16, f64)], (x, y): (f64, f64), brush: &Brush, alpha: f64) {
         let whole = alpha * self.top().groups.last().expect("the page's own").0;
         if let (true, Brush::Solid(c)) = (face.thicker > 0.0, brush) && whole * c.alpha() < 1.0 {
             // Its edge and its inside are one thing, faded once; a reader may fade each.
@@ -457,7 +464,7 @@ impl PdfPainter<'_> {
             return self.put(form, whole * c.alpha(), mode, None);
         }
         let (mut show, mut object, mut owed) = (String::from("[<"), 0, 0.0);
-        for (c, glyph, wide) in letters {
+        for (text, glyph, wide) in letters {
             // What the face's own width is past the drawing's is taken back, in thousandths of the size.
             if f64::abs(owed) >= 0.5 {
                 show += ">";
@@ -466,9 +473,9 @@ impl PdfPainter<'_> {
                 owed = 0.0;
             }
             let code;
-            (object, code) = self.file.letter(&face.file, glyph, c);
+            (object, code) = self.file.letter(&face.file, *glyph, text);
             show += &format!("{code:04X}");
-            owed += face.file.advance(glyph).round() - wide * 1000.0 / size;
+            owed += face.file.advance(*glyph).round() - *wide * 1000.0 / size;
         }
         let name = self.top().name("Font", object);
         self.paint(brush, alpha, if face.thicker > 0.0 { On::Both } else { On::Inside }, |out| {
@@ -712,5 +719,203 @@ mod tests {
         assert!(written.contains(&format!("{state} 0 obj\n<< /Type /ExtGState /ca 0.25 /CA 0.25 >>")), "{written}");
         // And what is in it is not faded once more.
         assert_eq!(written.matches("/ca ").count(), 1, "{written}");
+    }
+
+    /// Build a minimal OpenType GSUB table with one `liga` LookupType 4 subtable
+    /// substituting `first + rest -> lig_glyph` (under `DFLT`/`dflt` and `latn`/`dflt`).
+    fn synth_gsub_liga(first: u16, rest: &[u16], lig_glyph: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        let push_u16 = |v: &mut Vec<u8>, n: u16| v.extend_from_slice(&n.to_be_bytes());
+        // Header (10 bytes): major=1, minor=0, scriptList=10, featureList=38, lookupList=52
+        let script_off: u16 = 10;
+        let feature_off: u16 = 38;
+        let lookup_off: u16 = 52;
+        for v in [1u16, 0, script_off, feature_off, lookup_off] { push_u16(&mut out, v); }
+        // ScriptList at 10 (28 bytes): 1 script "DFLT" -> ScriptTable at +8 -> defaultLangSys at +4
+        assert_eq!(out.len(), script_off as usize);
+        push_u16(&mut out, 1); // scriptCount
+        out.extend_from_slice(b"DFLT");
+        push_u16(&mut out, 8); // scriptOffset relative to scriptList
+        // ScriptTable at 18: defaultLangSysOffset=4, langSysCount=0
+        push_u16(&mut out, 4);
+        push_u16(&mut out, 0);
+        // LangSysTable at 22: lookupOrder=0, reqFeature=0xFFFF, featureCount=1, featureIdx[0]=0
+        push_u16(&mut out, 0);
+        push_u16(&mut out, 0xFFFF);
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 0);
+        // Pad to 38
+        out.resize(feature_off as usize, 0);
+        // FeatureList at 38 (14 bytes): 1 feature "liga" -> FeatureTable at +8
+        push_u16(&mut out, 1);
+        out.extend_from_slice(b"liga");
+        push_u16(&mut out, 8);
+        // FeatureTable at 46: params=0, lookupCount=1, lookupIdx[0]=0
+        push_u16(&mut out, 0);
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 0);
+        assert_eq!(out.len(), lookup_off as usize);
+        // LookupList at 52: lookupCount=1, lookupOffset[0]=4
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 4);
+        // LookupTable at 56: type=4 (Ligature), flag=0, subtableCount=1, subtableOffset[0]=8
+        push_u16(&mut out, 4);
+        push_u16(&mut out, 0);
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 8);
+        // LigatureSubstFormat1 at 64: format=1, coverageOffset=8, ligSetCount=1, ligSetOffset[0]=14
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 8);
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 14);
+        // CoverageFormat1 at 72 (6 bytes): format=1, glyphCount=1, glyph[0]=first
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 1);
+        push_u16(&mut out, first);
+        // LigatureSet at 78: ligatureCount=1, ligatureOffset[0]=4
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 4);
+        // LigatureTable at 82: ligatureGlyph, componentCount, componentGlyphIDs...
+        push_u16(&mut out, lig_glyph);
+        push_u16(&mut out, (rest.len() + 1) as u16);
+        for &g in rest { push_u16(&mut out, g); }
+        out
+    }
+
+    /// Row 613(b): GSUB `liga` substitutes glyph sequences into one ligature glyph
+    /// in the PDF TJ operator, writes the multi-character `/ToUnicode` entry so
+    /// copy/search recovers the original text, subsets the ligature glyph into
+    /// the embedded font, and suppresses ligatures when `letter_spacing != 0`.
+    #[test]
+    fn gsub_liga_substitutes_in_pdf_and_writes_multichar_tounicode() {
+        use crate::geometry::{font_file::boxes, pdf::PrintedFace};
+        use flate2::read::ZlibDecoder;
+        use std::io::Read;
+
+        let mut tables = boxes::tables();
+        // In `boxes::tables()`, 'A' -> gid 1, 'B' -> gid 2, and gid 4 has an outline (1000 wide).
+        // Make `GSUB` `liga` turn A+B (gid 1 + gid 2) into ligature gid 4.
+        tables.insert(*b"GSUB", synth_gsub_liga(1, &[2], 4));
+        let face_file = std::rc::Rc::new(boxes::font(&tables).expect("font with GSUB"));
+
+        // 1. letter_spacing == 0.0 -> ligature gid 4 emitted, multi-char ToUnicode <0004> <00410042>.
+        let mut file = PdfBuilder::new();
+        let ff = face_file.clone();
+        file.letters.faces = Some(std::rc::Rc::new(move |_| vec![PrintedFace {
+            file: ff.clone(), thicker: 0.0, slant: 0.0, only: None,
+        }]));
+        let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 99.0, h: 99.0 });
+        let run = TextRun::FastRun {
+            font: "normal normal Boxes".into(), size: 10.0, text: "AB".into(),
+            letter_spacing: 0.0, x: 1.0, y: 9.0,
+        };
+        crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
+            p.draw_text_run(&run, &Brush::Solid(Color::BLACK), 1.0)
+        });
+        let (page, _) = p.finish();
+        assert!(
+            page.contains("<0004>"),
+            "expected ligature glyph <0004> in TJ stream, got:\n{page}"
+        );
+        assert!(
+            !page.contains("<0001>") && !page.contains("<0002>"),
+            "component glyphs must be replaced by ligature <0004>, got:\n{page}"
+        );
+
+        file.write_fonts();
+        let pdf_bytes = file.into_bytes();
+        // Decompress all FlateDecode streams and locate both the ToUnicode CMap
+        // and the subsetted TrueType font stream.
+        let mut found_tounicode = false;
+        let mut found_subset_font = false;
+        let mut pos = 0;
+        while let Some(i) = pdf_bytes[pos..].windows(8).position(|w| w == b"stream\r\n" || w == b"\nstream\n") {
+            let start = pos + i + 8;
+            if let Some(end_rel) = pdf_bytes[start..].windows(9).position(|w| w == b"endstream") {
+                let raw = &pdf_bytes[start..start + end_rel];
+                let mut dec = ZlibDecoder::new(raw);
+                let mut buf = Vec::new();
+                if dec.read_to_end(&mut buf).is_ok() {
+                    if let Ok(text) = std::str::from_utf8(&buf)
+                        && text.contains("beginbfchar")
+                    {
+                        assert!(
+                            text.contains("<0004> <00410042>"),
+                            "ToUnicode must map ligature <0004> to \"AB\" (<00410042>), got:\n{text}"
+                        );
+                        found_tounicode = true;
+                    } else if buf.starts_with(&[0, 1, 0, 0]) {
+                        // Subsetted TrueType font: must include glyph 4 (so maxp.numGlyphs >= 5).
+                        found_subset_font = true;
+                    }
+                }
+                pos = start + end_rel + 9;
+            } else {
+                break;
+            }
+        }
+        assert!(found_tounicode, "expected a ToUnicode CMap stream in PDF");
+        assert!(found_subset_font, "expected a subsetted TrueType font stream in PDF");
+
+        // 2. letter_spacing != 0.0 -> ligatures suppressed, separate <0001> and <0002>.
+        let mut file2 = PdfBuilder::new();
+        let ff2 = face_file.clone();
+        file2.letters.faces = Some(std::rc::Rc::new(move |_| vec![PrintedFace {
+            file: ff2.clone(), thicker: 0.0, slant: 0.0, only: None,
+        }]));
+        let mut p2 = PdfPainter::new(&mut file2, Rect { x: 0.0, y: 0.0, w: 99.0, h: 99.0 });
+        let run2 = TextRun::FastRun {
+            font: "normal normal Boxes".into(), size: 10.0, text: "AB".into(),
+            letter_spacing: 1.5, x: 1.0, y: 9.0,
+        };
+        crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
+            p2.draw_text_run(&run2, &Brush::Solid(Color::BLACK), 1.0)
+        });
+        let (page2, _) = p2.finish();
+        assert!(
+            page2.contains("0001") && page2.contains("0002") && !page2.contains("0004"),
+            "non-zero letter_spacing must disable ligatures, got:\n{page2}"
+        );
+
+        // 3. Real Zapfino font (when present on macOS): "Zapfino ffi" emits
+        //    single ligature glyphs and multi-char /ToUnicode entries in PDF.
+        if let Ok(zf_bytes) = std::fs::read("/System/Library/Fonts/Supplemental/Zapfino.ttf")
+            && let Some(zf) = crate::geometry::font_file::FontFile::read(&zf_bytes, "Zapfino")
+        {
+            let zf = std::rc::Rc::new(zf);
+            let mut zfile = PdfBuilder::new();
+            let zfc = zf.clone();
+            zfile.letters.faces = Some(std::rc::Rc::new(move |_| vec![PrintedFace {
+                file: zfc.clone(), thicker: 0.0, slant: 0.0, only: None,
+            }]));
+            let mut zp = PdfPainter::new(&mut zfile, Rect { x: 0.0, y: 0.0, w: 300.0, h: 100.0 });
+            let zrun = TextRun::FastRun {
+                font: "normal normal Zapfino".into(), size: 24.0, text: "Zapfino ffi".into(),
+                letter_spacing: 0.0, x: 10.0, y: 50.0,
+            };
+            crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
+                zp.draw_text_run(&zrun, &Brush::Solid(Color::BLACK), 1.0)
+            });
+            let _ = zp.finish();
+            zfile.write_fonts();
+            let zpdf = zfile.into_bytes();
+            let mut z_cmap = String::new();
+            let mut zpos = 0;
+            while let Some(i) = zpdf[zpos..].windows(8).position(|w| w == b"stream\r\n" || w == b"\nstream\n") {
+                let s = zpos + i + 8;
+                if let Some(er) = zpdf[s..].windows(9).position(|w| w == b"endstream") {
+                    let mut dec = ZlibDecoder::new(&zpdf[s..s + er]);
+                    let mut txt = String::new();
+                    if dec.read_to_string(&mut txt).is_ok() && txt.contains("beginbfchar") {
+                        z_cmap = txt;
+                    }
+                    zpos = s + er + 9;
+                } else {
+                    break;
+                }
+            }
+            assert!(z_cmap.contains("<005A0061007000660069006E006F>"), "missing Zapfino ToUnicode:\n{z_cmap}");
+            assert!(z_cmap.contains("<006600660069>"), "missing ffi ToUnicode:\n{z_cmap}");
+        }
     }
 }

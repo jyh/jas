@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 type Tag = [u8; 4];
 
 /// The tables a page needs of a font.
-pub const TABLES: [&Tag; 16] = [b"head", b"hhea", b"maxp", b"hmtx", b"cmap", b"OS/2", b"post", b"name",
-                                b"loca", b"glyf", b"cvt ", b"fpgm", b"prep", b"CFF ", b"fvar", b"sbix"];
+pub const TABLES: [&Tag; 18] = [b"head", b"hhea", b"maxp", b"hmtx", b"cmap", b"OS/2", b"post", b"name",
+                                b"loca", b"glyf", b"cvt ", b"fpgm", b"prep", b"CFF ", b"fvar", b"sbix",
+                                b"GSUB", b"morx"];
 
 fn u16_at(t: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(t.get(at..at.checked_add(2)?)?.try_into().ok()?))
@@ -121,6 +122,16 @@ impl FontFile {
         let g = of(c as u32).or_else(|| of(0xf000 + c as u32).filter(|_| symbols && (c as u32) < 0x100))?;
         let blank = self.cff.is_none() && self.outline(g).is_none_or(<[u8]>::is_empty);
         (!blank || c.is_whitespace() || self.advance(g) == 0.0).then_some(g)
+    }
+
+    /// Apply standard ligatures (`GSUB` `liga`, or AAT `morx` Type-2) to a
+    /// glyph run `(text, glyph_id, width_pt)` before emitting PDF TJ operators.
+    pub fn ligate(&self, items: Vec<(String, u16, f64)>) -> Vec<(String, u16, f64)> {
+        super::font_liga::ligate_run(self.table(b"GSUB"), self.table(b"morx"), items, |g| {
+            g != 0
+                && g < self.glyphs
+                && (self.cff.is_some() || !self.outline(g).is_none_or(<[u8]>::is_empty))
+        })
     }
 
     /// How far a glyph moves the pen, in thousandths of the size.
