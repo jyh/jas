@@ -136,6 +136,30 @@
       "expected_kinds": ["foreign_object", "animation"],
       "expected_sentence": "This file has things that were left out: embedded objects and animations.",
       "expected_overwrite_visible": true
+    },
+    {
+      "name": "depth_64_groups_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"red\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "depth_65_deep_groups_notice",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"red\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "can_overwrite": false,
+      "expected_kinds": ["deep_groups"],
+      "expected_sentence": "This file has things that were left out: deeply nested groups.",
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "image_and_deep_groups",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><image x=\"0\" y=\"0\" width=\"20\" height=\"20\" href=\"a.png\"/><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"red\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["image", "deep_groups"],
+      "expected_sentence": "This file has things that were left out: images and deeply nested groups.",
+      "expected_overwrite_visible": true
     }
   ]
 }

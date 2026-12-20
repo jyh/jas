@@ -379,8 +379,12 @@ def _blend_mode(node: ET.Element) -> BlendMode:
 
 
 def _visibility(node: ET.Element) -> Visibility:
-    if node.get("display", "").strip() == "none":
+    if node.get("display", "").strip().lower() == "none":
         return Visibility.INVISIBLE
+    tag = _strip_ns(node.tag)
+    if tag in ("rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "use"):
+        if node.get("visibility", "").strip().lower() in ("hidden", "collapse"):
+            return Visibility.INVISIBLE
     return Visibility.OUTLINE if _jas_get(node, "visibility") == "outline" else Visibility.PREVIEW
 
 
@@ -3232,6 +3236,344 @@ def _parse_artboard_options(root: ET.Element):
     return ArtboardOptions(**on)
 
 
+_MAX_GROUP_DEPTH = 64
+_FLATTEN_USE_CLONE_LIMIT = 100_000
+_FLATTEN_INHERITED_ATTRS = (
+    "fill", "fill-opacity", "fill-rule",
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+    "color",
+    "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+    "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
+    "dominant-baseline",
+    "visibility",
+)
+_FLATTEN_NON_VISUAL_TAGS = frozenset({
+    "defs", "style", "title", "desc", "metadata", "script", "namedview",
+    "linearGradient", "radialGradient", "stop",
+    "clipPath", "mask", "filter", "pattern", "marker",
+})
+
+
+def _flatten_parse_style_map(style: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in style.split(";"):
+        if ":" not in item:
+            continue
+        k, v = item.split(":", 1)
+        k = k.strip().lower()
+        v = v.strip()
+        if "!" in v:
+            head, tail = v.rsplit("!", 1)
+            if tail.strip().lower() == "important":
+                v = head.strip()
+        if k and v:
+            out[k] = v
+    return out
+
+
+def _flatten_strip_style_prop(style: str, prop: str) -> str:
+    kept: list[str] = []
+    prop_low = prop.lower()
+    for item in style.split(";"):
+        trimmed = item.strip()
+        if not trimmed:
+            continue
+        if ":" in trimmed:
+            k, _ = trimmed.split(":", 1)
+            if k.strip().lower() == prop_low:
+                continue
+        kept.append(trimmed)
+    return "; ".join(kept)
+
+
+def _flatten_parse_opacity(raw: str) -> float | None:
+    t = raw.strip()
+    try:
+        v = float(t[:-1].strip()) / 100.0 if t.endswith("%") else float(t)
+    except ValueError:
+        return None
+    if not math.isfinite(v):
+        return None
+    return max(0.0, min(1.0, v))
+
+
+def _has_deep_group(root: ET.Element) -> bool:
+    stack: list[tuple[ET.Element, int]] = [(root, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > _MAX_GROUP_DEPTH and _strip_ns(node.tag) == "g":
+            return True
+        for child in node:
+            stack.append((child, depth + 1))
+    return False
+
+
+def _flatten_deep_groups(root: ET.Element) -> bool:
+    """Flatten ``<g>`` elements nested deeper than 64 levels right after XML
+    parsing (row 615). Mirrors Rust ``flatten_deep_groups`` and Swift
+    ``flattenDeepGroups``.
+
+    Priority: first open lossless ``<g>`` elements (no attrs, or ``transform``
+    alone) anywhere in a deep branch; only then open remaining ``<g>`` elements
+    from depth 65 downward.
+    """
+    if not _has_deep_group(root):
+        return False
+
+    elems: list[ET.Element] = []
+    children_idx: list[list[int]] = []
+    depths: list[int] = []
+    is_g_list: list[bool] = []
+    is_tier1_list: list[bool] = []
+    use_targets: set[str] = set()
+
+    extract_stack: list[tuple[int | None, ET.Element, int]] = [(None, root, 0)]
+    while extract_stack:
+        parent_idx, node, depth = extract_stack.pop()
+        idx = len(elems)
+        if parent_idx is not None:
+            children_idx[parent_idx].append(idx)
+        local = _strip_ns(node.tag)
+        is_g = local == "g"
+        is_tier1 = is_g and all(
+            k == "transform" or k == "xmlns" or k.startswith("xmlns:")
+            for k in node.attrib
+        )
+        if local == "use":
+            href = (
+                node.attrib.get("href")
+                or node.attrib.get(f"{{{_XLINK_NS}}}href")
+                or node.attrib.get("xlink:href")
+                or ""
+            ).strip()
+            if href.startswith("#") and len(href) > 1:
+                use_targets.add(href[1:])
+        elems.append(node)
+        children_idx.append([])
+        depths.append(depth)
+        is_g_list.append(is_g)
+        is_tier1_list.append(is_tier1)
+        kids = list(node)
+        for child in reversed(kids):
+            extract_stack.append((idx, child, depth + 1))
+
+    n = len(elems)
+    open_flag = [False] * n
+
+    # Tier 1 (bottom-up): open lossless groups anywhere in a deep branch first.
+    subtree_max_g = [0] * n
+    for i in range(n - 1, -1, -1):
+        max_child_g = 0
+        for c in children_idx[i]:
+            if subtree_max_g[c] > max_child_g:
+                max_child_g = subtree_max_g[c]
+        m = max(max_child_g, depths[i]) if is_g_list[i] else max_child_g
+        if is_tier1_list[i] and m > _MAX_GROUP_DEPTH:
+            open_flag[i] = True
+            subtree_max_g[i] = max(0, max_child_g - 1)
+        else:
+            subtree_max_g[i] = m
+
+    # Tier 2 (top-down): open remaining <g> from depth 65 downward.
+    kept_depth = [0] * n
+    for i in range(n):
+        if not open_flag[i] and is_g_list[i] and kept_depth[i] > _MAX_GROUP_DEPTH:
+            open_flag[i] = True
+        child_depth = kept_depth[i] if open_flag[i] else kept_depth[i] + 1
+        for c in children_idx[i]:
+            kept_depth[c] = child_depth
+
+    class _Carry:
+        __slots__ = ("transforms", "inherited", "opacity", "display_none_depth")
+
+        def __init__(self) -> None:
+            self.transforms: list[str] = []
+            self.inherited: dict[str, list[str]] = {}
+            self.opacity: float = 1.0
+            self.display_none_depth: int = 0
+
+        def is_empty(self) -> bool:
+            return (
+                not self.transforms
+                and self.opacity >= 1.0
+                and self.display_none_depth == 0
+                and all(not v for v in self.inherited.values())
+            )
+
+        def push_group(self, attrib: dict[str, str]):
+            style_map = _flatten_parse_style_map(attrib["style"]) if "style" in attrib else None
+
+            def get_prop(name: str) -> str | None:
+                if style_map is not None and name in style_map:
+                    return style_map[name]
+                return attrib.get(name)
+
+            had_transform = False
+            t = (attrib.get("transform") or "").strip()
+            if t:
+                self.transforms.append(t)
+                had_transform = True
+
+            pushed_attrs: list[str] = []
+            for attr in _FLATTEN_INHERITED_ATTRS:
+                v = get_prop(attr)
+                if v is not None:
+                    vs = v.strip()
+                    if vs and vs.lower() != "inherit":
+                        self.inherited.setdefault(attr, []).append(vs)
+                        pushed_attrs.append(attr)
+
+            prev_opacity = self.opacity
+            op_s = get_prop("opacity")
+            if op_s is not None:
+                op = _flatten_parse_opacity(op_s)
+                if op is not None:
+                    # Multiplying opacity when opening a group is exact for a single child
+                    # and not for siblings that lie over one another; the Row 552 notice covers it.
+                    self.opacity *= op
+
+            had_display_none = False
+            disp = get_prop("display")
+            if disp is not None and disp.strip().lower() == "none":
+                self.display_none_depth += 1
+                had_display_none = True
+
+            return (had_transform, pushed_attrs, prev_opacity, had_display_none)
+
+        def pop_group(self, undo) -> None:
+            had_transform, pushed_attrs, prev_opacity, had_display_none = undo
+            if had_transform:
+                self.transforms.pop()
+            for attr in pushed_attrs:
+                self.inherited[attr].pop()
+            self.opacity = prev_opacity
+            if had_display_none and self.display_none_depth > 0:
+                self.display_none_depth -= 1
+
+        def apply_to(self, attrib: dict[str, str]) -> None:
+            if self.is_empty():
+                return
+            if self.transforms:
+                combined = " ".join(self.transforms)
+                own = (attrib.get("transform") or "").strip()
+                if own:
+                    combined = f"{combined} {own}"
+                attrib["transform"] = combined
+            for attr, stack in self.inherited.items():
+                if stack:
+                    cur = attrib.get(attr)
+                    if cur is None or not cur.strip() or cur.strip().lower() == "inherit":
+                        attrib[attr] = stack[-1]
+            if self.display_none_depth > 0:
+                attrib["display"] = "none"
+            if self.opacity < 1.0:
+                own_op = 1.0
+                from_style = False
+                if "style" in attrib:
+                    sm = _flatten_parse_style_map(attrib["style"])
+                    if "opacity" in sm:
+                        v = _flatten_parse_opacity(sm["opacity"])
+                        if v is not None:
+                            own_op = v
+                            from_style = True
+                if not from_style:
+                    op_s = attrib.get("opacity")
+                    if op_s is not None:
+                        v = _flatten_parse_opacity(op_s)
+                        if v is not None:
+                            own_op = v
+                else:
+                    cleaned = _flatten_strip_style_prop(attrib["style"], "opacity")
+                    if cleaned:
+                        attrib["style"] = cleaned
+                    else:
+                        attrib.pop("style", None)
+                # Multiplying opacity when opening a group is exact for a single child
+                # and not for siblings that lie over one another; the Row 552 notice covers it.
+                combined_op = max(0.0, min(1.0, self.opacity * own_op))
+                attrib["opacity"] = repr(combined_op)
+
+    def build_subtree(start_idx: int, clone: bool, strip_descendant_ids: bool, budget: list[int]) -> ET.Element | None:
+        carry = _Carry()
+        out_stack: list[ET.Element] = []
+        out_children: list[list[ET.Element]] = []
+        work: list[tuple[str, object]] = [("enter", start_idx)]
+
+        while work:
+            kind, payload = work.pop()
+            if kind == "enter":
+                idx = payload  # type: ignore[assignment]
+                is_root = idx == start_idx
+                if not is_root and open_flag[idx]:
+                    undo = carry.push_group(elems[idx].attrib)
+                    work.append(("exit_open", undo))
+                    for c in reversed(children_idx[idx]):
+                        work.append(("enter", c))
+                else:
+                    if budget[0] <= 0:
+                        return None
+                    budget[0] -= 1
+                    orig = elems[idx]
+                    if clone:
+                        node = ET.Element(orig.tag, dict(orig.attrib))
+                        node.text = orig.text
+                        node.tail = orig.tail
+                    else:
+                        node = orig
+                    if not is_root:
+                        if strip_descendant_ids:
+                            node.attrib.pop("id", None)
+                        if _strip_ns(node.tag) not in _FLATTEN_NON_VISUAL_TAGS:
+                            carry.apply_to(node.attrib)
+                    prev_carry = carry
+                    carry = _Carry()
+                    out_stack.append(node)
+                    out_children.append([])
+                    work.append(("exit_kept", prev_carry))
+                    for c in reversed(children_idx[idx]):
+                        work.append(("enter", c))
+            elif kind == "exit_open":
+                carry.pop_group(payload)
+            else:
+                carry = payload  # type: ignore[assignment]
+                finished = out_stack.pop()
+                finished[:] = out_children.pop()
+                if out_children:
+                    out_children[-1].append(finished)
+                else:
+                    return finished
+        return None
+
+    # Stash opened <g> elements whose id is referenced by any <use> before
+    # mutating live nodes.
+    stashed_defs: list[ET.Element] = []
+    clone_budget = [_FLATTEN_USE_CLONE_LIMIT]
+    if use_targets:
+        for i in range(1, n):
+            if open_flag[i]:
+                nid = elems[i].attrib.get("id")
+                if nid and nid in use_targets:
+                    cloned = build_subtree(i, clone=True, strip_descendant_ids=True, budget=clone_budget)
+                    if cloned is not None:
+                        stashed_defs.append(cloned)
+
+    # Rebuild the live tree in place.
+    build_subtree(0, clone=False, strip_descendant_ids=False, budget=[n + 1])
+
+    if stashed_defs:
+        defs_node = next((c for c in root if _strip_ns(c.tag) == "defs"), None)
+        if defs_node is not None:
+            defs_node.extend(stashed_defs)
+        else:
+            defs_tag = f"{{{_SVG_NS}}}defs" if root.tag.startswith(f"{{{_SVG_NS}}}") else "defs"
+            defs_node = ET.Element(defs_tag)
+            defs_node.extend(stashed_defs)
+            root.insert(0, defs_node)
+
+    return True
+
+
 def svg_to_document(svg: str) -> Document:
     """Parse an SVG string and return a Document.
 
@@ -3243,6 +3585,7 @@ def svg_to_document(svg: str) -> Document:
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(children=()),))
+    _flatten_deep_groups(root)
     global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
     global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
     prev_grads = _ACTIVE_STD_GRADIENTS
@@ -3334,6 +3677,7 @@ _UNREAD_ORDER = (
     "marker",
     "foreign_object",
     "animation",
+    "deep_groups",
 )
 _UNREAD_NON_RENDERED_CONTAINERS = frozenset({
     "defs", "clipPath", "mask", "filter", "pattern", "marker",
@@ -3416,6 +3760,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     except ET.ParseError:
         return ([], 0, 0)
 
+    flattened_deep_groups = _flatten_deep_groups(root)
     css_rules = _unread_collect_css_rules(root)
     pattern_ids: set[str] = set()
     by_id: dict[str, ET.Element] = {}
@@ -3429,6 +3774,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
                 pattern_ids.add(nid)
 
     found: set[str] = set()
+    if flattened_deep_groups:
+        found.add("deep_groups")
     visited_refs: set[str] = set()
     max_visits = max(total_nodes * 10, 64)
     worklist: list[tuple[ET.Element, bool]] = [(root, False)]

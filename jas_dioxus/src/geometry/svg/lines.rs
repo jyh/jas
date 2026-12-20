@@ -117,11 +117,11 @@ pub(super) fn take_away(node: &mut XmlNode) {
     for mut c in std::mem::take(&mut node.children) {
         if is_place(&c) {
             take_away(&mut c);
-            for inside in c.children {
-                if inside.tag == TEXT { put(&mut kept, inside.text) } else { kept.push(inside) }
+            for mut inside in std::mem::take(&mut c.children) {
+                if inside.tag == TEXT { put(&mut kept, std::mem::take(&mut inside.text)) } else { kept.push(inside) }
             }
         } else if c.tag == TEXT {
-            if placed || !(c.text.contains('\n') && c.text.trim().is_empty()) { put(&mut kept, c.text); }
+            if placed || !(c.text.contains('\n') && c.text.trim().is_empty()) { put(&mut kept, std::mem::take(&mut c.text)); }
         } else {
             if matches!(strip_ns(&c.tag), "tspan" | "a") {
                 for p in ["x", "y"] { c.attrs.remove(p); }

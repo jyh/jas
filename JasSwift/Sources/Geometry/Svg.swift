@@ -2835,15 +2835,109 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
 }
 
 private func parseElement(_ node: XMLNode) -> Element? {
-    guard let parsed = parseElementBody(node) else { return nil }
-    guard let elem = node as? XMLElement else { return parsed }
+    guard let elem = node as? XMLElement else { return nil }
+    let parsed: Element?
+    if elem.localName == "g" {
+        parsed = parseGroupElement(elem)
+    } else {
+        parsed = parseElementBody(elem)
+    }
+    guard let parsed else { return nil }
     let locked = elem.attribute(forName: "jas:locked")?.stringValue == "true"
     let base = applyGradientAttrs(elem, wearKept(elem, parsed.withLocked(locked)))
     return applyClipAndMaskAttrs(elem, base)
 }
 
-private func parseElementBody(_ node: XMLNode) -> Element? {
-    guard let elem = node as? XMLElement, let tag = elem.localName else { return nil }
+@inline(never)
+private func parseGroupElement(_ elem: XMLElement) -> Element? {
+    let opacity = parseOpacity(elem)
+    let transform = parseTransform(elem)
+    let name = parseName(elem)
+    let id = parseId(elem)
+    if let live = keptLive(elem, name: name, id: id, transform: transform, opacity: opacity,
+                           fill: parseFill(elem), stroke: parseStroke(elem)) { return live }
+    var children: [Element] = []
+    // What each child wears AS SAVED: a compound shape of the old schema
+    // has had its own transform rewritten by the time it is a child.
+    var wornAsSaved: [Transform?] = []
+    if let childNodes = elem.children {
+        for child in childNodes {
+            if let parsed = parseElement(child) {
+                children.append(parsed)
+                if case .live(.compoundShape) = parsed, let node = child as? XMLElement {
+                    wornAsSaved.append(parseTransform(node))
+                } else {
+                    wornAsSaved.append(parsed.transform)
+                }
+            }
+        }
+    }
+    // A live compound shape is <g data-jas-live="compound_shape">
+    // (REFERENCE_GRAPH.md Phase 2a): rebuild it instead of demoting
+    // to a plain Group. The operation comes from data-jas-operation
+    // (default union when absent / unrecognized).
+    let liveKind = elem.attribute(forName: "data-jas-live")?.stringValue
+    if liveKind == "compound_shape" {
+        let opStr = elem.attribute(forName: "data-jas-operation")?.stringValue ?? ""
+        let operation = CompoundOperation(rawValue: opStr) ?? .union
+        let worn = saysCurrentCompoundSchema(elem)
+            ? transform : withoutCarriedTransform(transform, operandsWorn: wornAsSaved)
+        // `name` came off inkscape:label in the common read above, the
+        // same attribute that names a rect or a group. It used to be
+        // discarded here for want of a slot.
+        return .live(.compoundShape(CompoundShape(
+            operation: operation, operands: children, name: name, id: id,
+            fill: parseFill(elem), stroke: parseStroke(elem),
+            opacity: opacity, transform: worn)))
+    }
+    // A Transformed wrapper is <g data-jas-live="transformed"> around
+    // exactly ONE child (route 4). Its `transform` is W·M; the split rides
+    // `data-jas-matrix` (M) and `data-jas-own-transform` (W). Without the
+    // split (a hand-written file) the whole `transform` is the matrix and
+    // there is no wrapper transform: the same picture. Any other child
+    // count falls through to a plain group. Mirrors Rust's reader.
+    if liveKind == "transformed", children.count == 1 {
+        let matrix: Transform
+        let own: Transform?
+        if let m = parseMatrixAttr(elem, "data-jas-matrix") {
+            matrix = m
+            own = parseMatrixAttr(elem, "data-jas-own-transform")
+        } else {
+            matrix = transform ?? .identity
+            own = nil
+        }
+        let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
+        return .live(.transformed(TransformedElem(
+            child: children[0], matrix: matrix, scaleStrokes: scaleStrokes,
+            name: name, id: id, transform: own, opacity: opacity)))
+    }
+    // Layer detection: only explicit inkscape:groupmode="layer"
+    // marks a Layer. Plain naming (inkscape:label) on a <g> means
+    // a named Group, not a Layer.
+    let groupMode = elem.attribute(forName: "groupmode")?.stringValue
+                  ?? elem.attribute(forName: "inkscape:groupmode")?.stringValue
+    // The two container-only flags ride workspace-private attributes (see
+    // `containerBlendAttrs`); absent means false, so every pre-existing
+    // file still reads exactly as it was authored.
+    let iso = elem.attribute(forName: "jas:isolated-blending")?.stringValue == "true"
+    let ko = elem.attribute(forName: "jas:knockout-group")?.stringValue == "true"
+    if groupMode == "layer" {
+        return .layer(Layer(name: name ?? "", children: children,
+                                opacity: opacity, transform: transform,
+                                isolatedBlending: iso, knockoutGroup: ko,
+                                id: id,
+                                color: normalizeLayerColor(
+                                    elem.attribute(forName: "jas:layer-color")?.stringValue)))
+    }
+    return .group(Group(children: children,
+                            opacity: opacity, transform: transform,
+                            isolatedBlending: iso, knockoutGroup: ko,
+                            name: name, id: id))
+}
+
+@inline(never)
+private func parseElementBody(_ elem: XMLElement) -> Element? {
+    guard let tag = elem.localName else { return nil }
 
     let fill = parseFill(elem)
     let stroke = parseStroke(elem)
@@ -3066,85 +3160,7 @@ private func parseElementBody(_ node: XMLNode) -> Element? {
             name: name, id: id))
 
     case "g":
-        if let live = keptLive(elem, name: name, id: id, transform: transform, opacity: opacity,
-                               fill: parseFill(elem), stroke: parseStroke(elem)) { return live }
-        var children: [Element] = []
-        // What each child wears AS SAVED: a compound shape of the old schema
-        // has had its own transform rewritten by the time it is a child.
-        var wornAsSaved: [Transform?] = []
-        if let childNodes = elem.children {
-            for child in childNodes {
-                if let parsed = parseElement(child) {
-                    children.append(parsed)
-                    if case .live(.compoundShape) = parsed, let node = child as? XMLElement {
-                        wornAsSaved.append(parseTransform(node))
-                    } else {
-                        wornAsSaved.append(parsed.transform)
-                    }
-                }
-            }
-        }
-        // A live compound shape is <g data-jas-live="compound_shape">
-        // (REFERENCE_GRAPH.md Phase 2a): rebuild it instead of demoting
-        // to a plain Group. The operation comes from data-jas-operation
-        // (default union when absent / unrecognized).
-        let liveKind = elem.attribute(forName: "data-jas-live")?.stringValue
-        if liveKind == "compound_shape" {
-            let opStr = elem.attribute(forName: "data-jas-operation")?.stringValue ?? ""
-            let operation = CompoundOperation(rawValue: opStr) ?? .union
-            let worn = saysCurrentCompoundSchema(elem)
-                ? transform : withoutCarriedTransform(transform, operandsWorn: wornAsSaved)
-            // `name` came off inkscape:label in the common read above, the
-            // same attribute that names a rect or a group. It used to be
-            // discarded here for want of a slot.
-            return .live(.compoundShape(CompoundShape(
-                operation: operation, operands: children, name: name, id: id,
-                fill: parseFill(elem), stroke: parseStroke(elem),
-                opacity: opacity, transform: worn)))
-        }
-        // A Transformed wrapper is <g data-jas-live="transformed"> around
-        // exactly ONE child (route 4). Its `transform` is W·M; the split rides
-        // `data-jas-matrix` (M) and `data-jas-own-transform` (W). Without the
-        // split (a hand-written file) the whole `transform` is the matrix and
-        // there is no wrapper transform: the same picture. Any other child
-        // count falls through to a plain group. Mirrors Rust's reader.
-        if liveKind == "transformed", children.count == 1 {
-            let matrix: Transform
-            let own: Transform?
-            if let m = parseMatrixAttr(elem, "data-jas-matrix") {
-                matrix = m
-                own = parseMatrixAttr(elem, "data-jas-own-transform")
-            } else {
-                matrix = transform ?? .identity
-                own = nil
-            }
-            let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
-            return .live(.transformed(TransformedElem(
-                child: children[0], matrix: matrix, scaleStrokes: scaleStrokes,
-                name: name, id: id, transform: own, opacity: opacity)))
-        }
-        // Layer detection: only explicit inkscape:groupmode="layer"
-        // marks a Layer. Plain naming (inkscape:label) on a <g> means
-        // a named Group, not a Layer.
-        let groupMode = elem.attribute(forName: "groupmode")?.stringValue
-                      ?? elem.attribute(forName: "inkscape:groupmode")?.stringValue
-        // The two container-only flags ride workspace-private attributes (see
-        // `containerBlendAttrs`); absent means false, so every pre-existing
-        // file still reads exactly as it was authored.
-        let iso = elem.attribute(forName: "jas:isolated-blending")?.stringValue == "true"
-        let ko = elem.attribute(forName: "jas:knockout-group")?.stringValue == "true"
-        if groupMode == "layer" {
-            return .layer(Layer(name: name ?? "", children: children,
-                                    opacity: opacity, transform: transform,
-                                    isolatedBlending: iso, knockoutGroup: ko,
-                                    id: id,
-                                    color: normalizeLayerColor(
-                                        elem.attribute(forName: "jas:layer-color")?.stringValue)))
-        }
-        return .group(Group(children: children,
-                                opacity: opacity, transform: transform,
-                                isolatedBlending: iso, knockoutGroup: ko,
-                                name: name, id: id))
+        return parseGroupElement(elem)
 
     case "use":
         // Native SVG <use href="#id"> imports as a live reference
@@ -3194,6 +3210,421 @@ func svgRootElement(_ svg: String) -> XMLElement? {
     return (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement()
 }
 
+// MARK: - Deep nested group flattening (Row 615)
+
+private let maxGroupDepth = 64
+private let flattenUseCloneLimit = 100_000
+private let flattenInheritedAttrs: [String] = [
+    "fill", "fill-opacity", "fill-rule",
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+    "color",
+    "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+    "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
+    "dominant-baseline",
+    "visibility",
+]
+private let flattenNonVisualTags: Set<String> = [
+    "defs", "style", "title", "desc", "metadata", "script", "namedview",
+    "linearGradient", "radialGradient", "stop",
+    "clipPath", "mask", "filter", "pattern", "marker",
+]
+
+private func flattenParseStyleMap(_ style: String) -> [String: String] {
+    var map: [String: String] = [:]
+    for item in style.split(separator: ";", omittingEmptySubsequences: false) {
+        guard let colon = item.firstIndex(of: ":") else { continue }
+        let k = item[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var v = item[item.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        if let bang = v.lastIndex(of: "!") {
+            let tail = v[v.index(after: bang)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if tail == "important" {
+                v = v[..<bang].trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        if !k.isEmpty && !v.isEmpty {
+            map[k] = v
+        }
+    }
+    return map
+}
+
+private func flattenStripStyleProp(_ style: String, _ prop: String) -> String {
+    let propLow = prop.lowercased()
+    var kept: [String] = []
+    for item in style.split(separator: ";", omittingEmptySubsequences: false) {
+        let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { continue }
+        if let colon = trimmed.firstIndex(of: ":") {
+            let k = trimmed[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if k == propLow { continue }
+        }
+        kept.append(trimmed)
+    }
+    return kept.joined(separator: "; ")
+}
+
+private func flattenParseOpacity(_ raw: String) -> Double? {
+    let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let val: Double?
+    if t.hasSuffix("%") {
+        val = Double(t.dropLast().trimmingCharacters(in: .whitespacesAndNewlines)).map { $0 / 100.0 }
+    } else {
+        val = Double(t)
+    }
+    guard let v = val, v.isFinite else { return nil }
+    return min(1.0, max(0.0, v))
+}
+
+private func hasDeepGroup(_ root: XMLElement) -> Bool {
+    var stack: [(XMLElement, Int)] = [(root, 0)]
+    while let (node, depth) = stack.popLast() {
+        if depth > maxGroupDepth && node.tag == "g" {
+            return true
+        }
+        if let kids = node.children {
+            for child in kids {
+                if let el = child as? XMLElement {
+                    stack.append((el, depth + 1))
+                }
+            }
+        }
+    }
+    return false
+}
+
+/// Flatten `<g>` elements nested deeper than 64 levels right after XML parsing
+/// (row 615). Mirrors Rust `flatten_deep_groups` and Python `_flatten_deep_groups`.
+@discardableResult
+private func flattenDeepGroups(_ root: XMLElement) -> Bool {
+    guard hasDeepGroup(root) else { return false }
+
+    enum RawChild {
+        case elem(Int)
+        case other(XMLNode)
+    }
+
+    struct FlatNode {
+        let elem: XMLElement
+        var elemChildren: [Int]
+        var rawChildren: [RawChild]
+        let depth: Int
+        let isG: Bool
+        let isTier1: Bool
+        var open: Bool
+    }
+
+    struct FlattenCarry {
+        var transforms: [String] = []
+        var inherited: [String: [String]] = [:]
+        var opacity: Double = 1.0
+        var displayNoneDepth: Int = 0
+
+        var isEmpty: Bool {
+            transforms.isEmpty && opacity >= 1.0 && displayNoneDepth == 0
+                && inherited.values.allSatisfy(\.isEmpty)
+        }
+
+        mutating func pushGroup(_ elem: XMLElement) -> (Bool, [String], Double, Bool) {
+            let styleMap = elem.said("style").map(flattenParseStyleMap)
+            func getProp(_ name: String) -> String? {
+                if let sm = styleMap, let v = sm[name] { return v }
+                return elem.said(name)
+            }
+
+            var hadTransform = false
+            if let t = elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+                transforms.append(t)
+                hadTransform = true
+            }
+
+            var pushedAttrs: [String] = []
+            for attr in flattenInheritedAttrs {
+                if let raw = getProp(attr)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !raw.isEmpty && raw.lowercased() != "inherit" {
+                    inherited[attr, default: []].append(raw)
+                    pushedAttrs.append(attr)
+                }
+            }
+
+            let prevOpacity = opacity
+            if let opS = getProp("opacity"), let op = flattenParseOpacity(opS) {
+                // Multiplying opacity when opening a group is exact for a single child
+                // and not for siblings that lie over one another; the Row 552 notice covers it.
+                opacity *= op
+            }
+
+            var hadDisplayNone = false
+            if let disp = getProp("display"),
+               disp.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "none" {
+                displayNoneDepth += 1
+                hadDisplayNone = true
+            }
+
+            return (hadTransform, pushedAttrs, prevOpacity, hadDisplayNone)
+        }
+
+        mutating func popGroup(_ undo: (Bool, [String], Double, Bool)) {
+            let (hadTransform, pushedAttrs, prevOpacity, hadDisplayNone) = undo
+            if hadTransform { _ = transforms.popLast() }
+            for attr in pushedAttrs {
+                _ = inherited[attr]?.popLast()
+            }
+            opacity = prevOpacity
+            if hadDisplayNone && displayNoneDepth > 0 {
+                displayNoneDepth -= 1
+            }
+        }
+
+        func applyTo(_ elem: XMLElement) {
+            guard !isEmpty else { return }
+            if !transforms.isEmpty {
+                var combined = transforms.joined(separator: " ")
+                if let own = elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
+                    combined += " " + own
+                }
+                elem.say("transform", combined)
+            }
+            for (attr, stack) in inherited {
+                if let val = stack.last {
+                    let cur = elem.said(attr)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if cur.isEmpty || cur.lowercased() == "inherit" {
+                        elem.say(attr, val)
+                    }
+                }
+            }
+            if displayNoneDepth > 0 {
+                elem.say("display", "none")
+            }
+            if opacity < 1.0 {
+                var ownOp = 1.0
+                var fromStyle = false
+                if let style = elem.said("style") {
+                    let sm = flattenParseStyleMap(style)
+                    if let opS = sm["opacity"], let v = flattenParseOpacity(opS) {
+                        ownOp = v
+                        fromStyle = true
+                    }
+                }
+                if !fromStyle {
+                    if let opS = elem.said("opacity"), let v = flattenParseOpacity(opS) {
+                        ownOp = v
+                    }
+                } else if let style = elem.said("style") {
+                    let cleaned = flattenStripStyleProp(style, "opacity")
+                    elem.say("style", cleaned.isEmpty ? nil : cleaned)
+                }
+                // Multiplying opacity when opening a group is exact for a single child
+                // and not for siblings that lie over one another; the Row 552 notice covers it.
+                let combined = min(1.0, max(0.0, opacity * ownOp))
+                elem.say("opacity", String(combined))
+            }
+        }
+    }
+
+    // 1. Extract pre-order flat arena and detach children so re-parenting is O(N).
+    var nodes: [FlatNode] = []
+    var useTargets: Set<String> = []
+    var extractStack: [(parent: Int?, slot: Int?, elem: XMLElement, depth: Int)] = [(nil, nil, root, 0)]
+    while let (parentIdx, slotIdx, elem, depth) = extractStack.popLast() {
+        let idx = nodes.count
+        if let p = parentIdx {
+            nodes[p].elemChildren.append(idx)
+            if let s = slotIdx {
+                nodes[p].rawChildren[s] = .elem(idx)
+            }
+        }
+        let local = elem.tag
+        let isG = local == "g"
+        let isTier1 = isG && (elem.attributes ?? []).allSatisfy { attr in
+            let n = attr.name ?? ""
+            return n == "transform" || n == "xmlns" || n.hasPrefix("xmlns:")
+        }
+        if local == "use" {
+            let href = (elem.said("href") ?? elem.said("xlink:href") ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if href.hasPrefix("#"), href.count > 1 {
+                useTargets.insert(String(href.dropFirst()))
+            }
+        }
+        let rawKids = elem.children ?? []
+        elem.setChildren(nil)
+        var rawSlots: [RawChild] = []
+        rawSlots.reserveCapacity(rawKids.count)
+        var pendingElems: [(Int, XMLElement)] = []
+        for child in rawKids {
+            if let childEl = child as? XMLElement {
+                let s = rawSlots.count
+                rawSlots.append(.elem(-1))
+                pendingElems.append((s, childEl))
+            } else {
+                rawSlots.append(.other(child))
+            }
+        }
+        nodes.append(FlatNode(
+            elem: elem,
+            elemChildren: [],
+            rawChildren: rawSlots,
+            depth: depth,
+            isG: isG,
+            isTier1: isTier1,
+            open: false
+        ))
+        for (s, childEl) in pendingElems.reversed() {
+            extractStack.append((idx, s, childEl, depth + 1))
+        }
+    }
+
+    let n = nodes.count
+
+    // 2. Tier 1 (bottom-up): open lossless (<g> or transform-only <g>) anywhere
+    //    in a deep branch first.
+    var subtreeMaxG = Array(repeating: 0, count: n)
+    for i in stride(from: n - 1, through: 0, by: -1) {
+        var maxChildG = 0
+        for c in nodes[i].elemChildren {
+            if subtreeMaxG[c] > maxChildG { maxChildG = subtreeMaxG[c] }
+        }
+        let m = nodes[i].isG ? max(maxChildG, nodes[i].depth) : maxChildG
+        if nodes[i].isTier1 && m > maxGroupDepth {
+            nodes[i].open = true
+            subtreeMaxG[i] = max(0, maxChildG - 1)
+        } else {
+            subtreeMaxG[i] = m
+        }
+    }
+
+    // 3. Tier 2 (top-down): open remaining <g> from depth 65 downward.
+    var keptDepth = Array(repeating: 0, count: n)
+    for i in 0..<n {
+        if !nodes[i].open && nodes[i].isG && keptDepth[i] > maxGroupDepth {
+            nodes[i].open = true
+        }
+        let childDepth = nodes[i].open ? keptDepth[i] : keptDepth[i] + 1
+        for c in nodes[i].elemChildren {
+            keptDepth[c] = childDepth
+        }
+    }
+
+    func shallowCopyElement(_ orig: XMLElement) -> XMLElement {
+        let copy = XMLElement(name: orig.name ?? orig.tag)
+        for attr in orig.attributes ?? [] {
+            if let name = attr.name, let val = attr.stringValue {
+                copy.addAttribute(XMLNode.attribute(withName: name, stringValue: val) as! XMLNode)
+            }
+        }
+        return copy
+    }
+
+    enum Step {
+        case enter(Int)
+        case literal(XMLNode)
+        case exitOpened((Bool, [String], Double, Bool))
+        case exitKept(FlattenCarry)
+    }
+
+    func buildSubtree(
+        startIdx: Int,
+        clone: Bool,
+        stripDescendantIds: Bool,
+        budget: inout Int
+    ) -> XMLElement? {
+        var carry = FlattenCarry()
+        var outStack: [XMLElement] = []
+        var outChildren: [[XMLNode]] = []
+        var work: [Step] = [.enter(startIdx)]
+
+        while let step = work.popLast() {
+            switch step {
+            case .literal(let raw):
+                if !outChildren.isEmpty {
+                    let node = clone ? (raw.copy() as! XMLNode) : raw
+                    outChildren[outChildren.count - 1].append(node)
+                }
+            case .enter(let idx):
+                let isRoot = idx == startIdx
+                if !isRoot && nodes[idx].open {
+                    let undo = carry.pushGroup(nodes[idx].elem)
+                    work.append(.exitOpened(undo))
+                    for rc in nodes[idx].rawChildren.reversed() {
+                        if case .elem(let c) = rc {
+                            work.append(.enter(c))
+                        }
+                    }
+                } else {
+                    if budget <= 0 { return nil }
+                    budget -= 1
+                    let node = clone ? shallowCopyElement(nodes[idx].elem) : nodes[idx].elem
+                    if !isRoot {
+                        if stripDescendantIds {
+                            node.removeAttribute(forName: "id")
+                        }
+                        if !flattenNonVisualTags.contains(node.tag) {
+                            carry.applyTo(node)
+                        }
+                    }
+                    let prevCarry = carry
+                    carry = FlattenCarry()
+                    outStack.append(node)
+                    outChildren.append([])
+                    work.append(.exitKept(prevCarry))
+                    for rc in nodes[idx].rawChildren.reversed() {
+                        switch rc {
+                        case .elem(let c): work.append(.enter(c))
+                        case .other(let raw): work.append(.literal(raw))
+                        }
+                    }
+                }
+            case .exitOpened(let undo):
+                carry.popGroup(undo)
+            case .exitKept(let prevCarry):
+                carry = prevCarry
+                let finished = outStack.removeLast()
+                let kids = outChildren.removeLast()
+                if !kids.isEmpty {
+                    finished.setChildren(kids)
+                }
+                if !outChildren.isEmpty {
+                    outChildren[outChildren.count - 1].append(finished)
+                } else {
+                    return finished
+                }
+            }
+        }
+        return nil
+    }
+
+    // 4. Stash opened <g> elements whose id is referenced by any <use>.
+    var stashedDefs: [XMLElement] = []
+    var cloneBudget = flattenUseCloneLimit
+    if !useTargets.isEmpty {
+        for i in 1..<n {
+            if nodes[i].open, let id = nodes[i].elem.said("id"), useTargets.contains(id) {
+                if let cloned = buildSubtree(startIdx: i, clone: true, stripDescendantIds: true, budget: &cloneBudget) {
+                    stashedDefs.append(cloned)
+                }
+            }
+        }
+    }
+
+    // 5. Rebuild live tree in place.
+    var liveBudget = n + 1
+    _ = buildSubtree(startIdx: 0, clone: false, stripDescendantIds: false, budget: &liveBudget)
+
+    // 6. Attach stashed <use> targets to root <defs> at depth 2.
+    if !stashedDefs.isEmpty {
+        if let defs = (root.children ?? []).compactMap({ $0 as? XMLElement }).first(where: { $0.tag == "defs" }) {
+            for s in stashedDefs { defs.addChild(s) }
+        } else {
+            let defs = XMLElement(name: "defs")
+            for s in stashedDefs { defs.addChild(s) }
+            root.insertChild(defs, at: 0)
+        }
+    }
+
+    return true
+}
+
 public func svgToDocument(_ svg: String) -> Document {
     guard let root = svgRootElement(svg) else {
         print("Warning: Failed to parse SVG XML")
@@ -3203,6 +3634,7 @@ public func svgToDocument(_ svg: String) -> Document {
         return Document(layers: [Layer(children: [])], artboards: [])
     }
 
+    flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
     applyStyleSheet(root)
     var gradients: [String: StdGradientDef] = [:]
@@ -3938,6 +4370,7 @@ private let unreadFeatureOrder: [String] = [
     "marker",
     "foreign_object",
     "animation",
+    "deep_groups",
 ]
 
 private let unreadNonRenderedContainers: Set<String> = [
@@ -4066,6 +4499,7 @@ private func unreadScanIterative(
 
 internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: Int, totalNodes: Int) {
     guard let root = svgRootElement(svg) else { return ([], 0, 0) }
+    let flattenedDeepGroups = flattenDeepGroups(root)
     var sheet = ""
     collectStyleText(root, into: &sheet)
     applyCss(root, parseStyleSheet(sheet), [])
@@ -4075,6 +4509,9 @@ internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: 
     let totalNodes = unreadCollectDefs(root, patternIds: &patternIds, byId: &byId)
 
     var found: Set<String> = []
+    if flattenedDeepGroups {
+        found.insert("deep_groups")
+    }
     let visits = unreadScanIterative(root, totalNodes: totalNodes, patternIds: patternIds, byId: byId, found: &found)
 
     return (unreadFeatureOrder.filter { found.contains($0) }, visits, totalNodes)
