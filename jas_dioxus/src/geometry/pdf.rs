@@ -43,10 +43,15 @@ pub fn pdf_filename_for(filename: &str) -> String {
 }
 
 /// The document as a PDF, its letters in the platform's faces: Windows has them to
-/// give; in the browser they are asked for first (`workspace::local_fonts`).
+/// give, and for a letter a font has not the face its drawing takes, so the letters
+/// are read first, as the browser reads them first to ask for its faces
+/// (`workspace::local_fonts`).
 pub fn document_to_pdf(doc: &Document) -> Vec<u8> {
     #[cfg(all(feature = "d2d", windows))]
-    let faces: Faces = Rc::new(crate::painter::direct2d::text::printed_faces);
+    let faces: Faces = {
+        let asked = letters_printed(doc);
+        Rc::new(move |font| crate::painter::direct2d::text::printed_faces_of(font, asked.get(font).unwrap_or(&BTreeSet::new())))
+    };
     #[cfg(not(all(feature = "d2d", windows)))]
     let faces: Faces = Rc::new(|_| vec![]);
     document_to_pdf_in(doc, &faces)

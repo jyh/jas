@@ -33,24 +33,30 @@
 //! default. Named loudly rather than buried: 2a's bundled font removes this
 //! whole function.
 
-use windows::core::{Result, PCWSTR};
+use windows::core::{implement, Interface, OutRef, Result, PCWSTR};
 use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_NONE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteFont, IDWriteFontFace, DWRITE_FACTORY_TYPE_SHARED,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFont, IDWriteFont3, IDWriteFontCollection,
+    IDWriteFontFace, IDWriteFontFallback, IDWriteNumberSubstitution, IDWriteTextAnalysisSource,
+    IDWriteTextAnalysisSource_Impl, DWRITE_FACTORY_TYPE_SHARED,
     DWRITE_FONT_SIMULATIONS, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_OBLIQUE,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_GLYPH_RUN, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_GLYPH_RUN, DWRITE_MEASURING_MODE_NATURAL, DWRITE_READING_DIRECTION,
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
 };
 use windows_numerics::Vector2;
 
 use crate::geometry::font_file::FontFile;
 use crate::geometry::pdf::PrintedFace;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// The three parts of a `TextRun::FastRun`'s `font` field.
@@ -153,8 +159,16 @@ fn families(css: &str) -> impl Iterator<Item = &str> {
     css.split(',').map(|f| resolve_family(f.trim().trim_matches(['"', '\'']).trim())).filter(|f| !f.is_empty())
 }
 
-/// Resolve a `font-family` to a font face via the system collection: the first
-/// of its families this machine has, else the default one.
+/// The own face of a spec (the tests' door; the app's is [`Resolved`]).
+#[cfg(test)]
+fn font_face(spec: &FontSpec) -> Result<IDWriteFontFace> {
+    unsafe { found(spec)?.2.CreateFontFace() }
+}
+
+/// Resolve a `font-family` to a font via the system collection: the first
+/// of its families this machine has, else the default one. With it, the collection
+/// and the name of the family it was found under (NUL-terminated): the base a letter
+/// it has not is asked of the fallback for ([`Resolved`]).
 ///
 /// ⚖️ THE DEFAULT IS ROW 548'S, AND IT REVERSES A RULE THIS FILE KEPT. A family
 /// the machine lacks was an error here, so that no document would be drawn in
@@ -163,11 +177,7 @@ fn families(css: &str) -> impl Iterator<Item = &str> {
 /// so refusing WAS the difference, and what it cost was the text, or the whole
 /// page where the text is measured: a file from a Mac that names Helvetica
 /// opened as a blank window. The document keeps the name it was given.
-fn font_face(spec: &FontSpec) -> Result<IDWriteFontFace> {
-    unsafe { font_of(spec)?.CreateFontFace() }
-}
-
-fn font_of(spec: &FontSpec) -> Result<IDWriteFont> {
+fn found(spec: &FontSpec) -> Result<(IDWriteFontCollection, Vec<u16>, IDWriteFont)> {
     let f = factory()?;
     unsafe {
         // windows-rs 0.62 uses the out-param form here, not a return value.
@@ -181,16 +191,221 @@ fn font_of(spec: &FontSpec) -> Result<IDWriteFont> {
             let name = utf16(family);
             coll.FindFamilyName(PCWSTR(name.as_ptr()), &mut idx, &mut exists)?;
             if exists.as_bool() {
-                found = Some(idx);
+                found = Some((idx, name));
                 break;
             }
         }
-        let idx = found.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+        let (idx, name) = found.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
         let fam = coll.GetFontFamily(idx)?;
         // ⇒ THE PARSED WEIGHT AND STYLE, not three hardcoded NORMALs. Dropping
         // them is why `<text font-weight="bold">` rendered regular here while
         // rendering bold everywhere else -- a wrong picture, not a missing one.
-        fam.GetFirstMatchingFont(spec.weight, DWRITE_FONT_STRETCH_NORMAL, spec.style)
+        let font = fam.GetFirstMatchingFont(spec.weight, DWRITE_FONT_STRETCH_NORMAL, spec.style)?;
+        Ok((coll, name, font))
+    }
+}
+
+/// The faces a text in one font is drawn in: the font's own, and for a letter it has
+/// not, the face DirectWrite's own fallback gives that letter
+/// (`IDWriteFontFallback::MapCharacters`, for the text's weight and slant and this
+/// machine's locale), as a browser on Windows does and as the Mac does with Core
+/// Text's. Row 611: before, the own face's glyph 0 was drawn, a box, and the page
+/// printed a question mark. A letter that no face has is still the own face's box.
+///
+/// ⚖️ ONE ANSWER FOR THE DRAWING, THE MEASURING AND THE PAGE: all three ask
+/// [`Resolved::glyph`], so a letter cannot be drawn in one face and measured in
+/// another. A letter is asked of the fallback BY ITSELF, never with its neighbours,
+/// so that the answer is the letter's and the same in every run it is in.
+///
+/// ⚠️ THE FALLBACK'S SCALE IS READ AND NOT APPLIED: the system's mappings carry none
+/// (a scale comes only from a fallback built by `IDWriteFontFallbackBuilder`), and a
+/// page could not carry one. `fallback_tests` asserts it is 1 for its letters.
+struct Resolved {
+    coll: IDWriteFontCollection,
+    family: Vec<u16>,
+    weight: DWRITE_FONT_WEIGHT,
+    style: DWRITE_FONT_STYLE,
+    /// Made when a letter first needs it, as most texts never do.
+    fallback: OnceCell<Option<(IDWriteFontFallback, Vec<u16>)>>,
+    /// The own font first, then each other font a letter took, once.
+    fonts: RefCell<Vec<(IDWriteFont, IDWriteFontFace)>>,
+    /// Each letter the own face has not: the font it is drawn in and its glyph.
+    others: RefCell<HashMap<char, (usize, u16)>>,
+}
+
+impl Resolved {
+    fn new(spec: &FontSpec) -> Result<Resolved> {
+        let (coll, family, font) = found(spec)?;
+        let face = unsafe { font.CreateFontFace()? };
+        Ok(Resolved {
+            coll, family, weight: spec.weight, style: spec.style,
+            fallback: OnceCell::new(),
+            fonts: RefCell::new(vec![(font, face)]),
+            others: RefCell::new(HashMap::new()),
+        })
+    }
+
+    fn face(&self, i: usize) -> IDWriteFontFace {
+        self.fonts.borrow()[i].1.clone()
+    }
+
+    /// The font a letter is drawn in, 0 for the own one, and its glyph there.
+    fn glyph(&self, c: char) -> (usize, u16) {
+        match glyph_in(&self.face(0), c) {
+            0 => self.other(c),
+            g => (0, g),
+        }
+    }
+
+    /// A letter the own face has not, asked of the fallback once.
+    fn other(&self, c: char) -> (usize, u16) {
+        if let Some(at) = self.others.borrow().get(&c) {
+            return *at;
+        }
+        let at = self.mapped(c).unwrap_or((0, 0));
+        self.others.borrow_mut().insert(c, at);
+        at
+    }
+
+    /// The font the fallback gives a letter, and the scale it gives with it.
+    fn map(&self, c: char) -> Option<(IDWriteFont, f32)> {
+        let (fallback, locale) = self.fallback.get_or_init(|| {
+            let fallback = factory().and_then(|f| f.cast::<IDWriteFactory2>()).and_then(|f| unsafe { f.GetSystemFontFallback() });
+            fallback.ok().map(|f| (f, user_locale()))
+        }).as_ref()?;
+        let text: Vec<u16> = c.encode_utf16(&mut [0; 2]).to_vec();
+        let n = text.len() as u32;
+        let source: IDWriteTextAnalysisSource = OneLetter { text, locale: locale.clone() }.into();
+        let (mut length, mut font, mut scale): (u32, Option<IDWriteFont>, f32) = (0, None, 1.0);
+        unsafe {
+            fallback.MapCharacters(&source, 0, n, &self.coll, PCWSTR(self.family.as_ptr()),
+                self.weight, self.style, DWRITE_FONT_STRETCH_NORMAL, &mut length, &mut font, &mut scale).ok()?;
+        }
+        font.filter(|_| length == n).map(|font| (font, scale))
+    }
+
+    fn mapped(&self, c: char) -> Option<(usize, u16)> {
+        let (font, _scale) = self.map(c)?;
+        let face = unsafe { font.CreateFontFace().ok()? };
+        let g = glyph_in(&face, c);
+        if g == 0 {
+            return None;
+        }
+        let mut fonts = self.fonts.borrow_mut();
+        let i = match fonts.iter().position(|(f, _)| same_font(f, &font)) {
+            Some(i) => i,
+            None => {
+                fonts.push((font, face));
+                fonts.len() - 1
+            }
+        };
+        Some((i, g))
+    }
+
+    /// A text as the runs of one face each, in order: the own face's glyphs asked for
+    /// the whole text at once, as before, and only a letter it has not one by one.
+    fn runs(&self, text: &str) -> Result<Vec<(IDWriteFontFace, Vec<u16>)>> {
+        let mut codepoints: Vec<u32> = text.chars().map(|c| c as u32).collect();
+        let mut own = vec![0u16; codepoints.len()];
+        // GetGlyphIndices IS the cmap lookup, so no Rust shaping crate is
+        // needed for a FastRun -- B1's finding, and it is why 2b's shaper only
+        // has to produce glyph ids, not do font resolution.
+        unsafe { self.face(0).GetGlyphIndices(codepoints.as_mut_ptr(), codepoints.len() as u32, own.as_mut_ptr())? };
+        let mut runs: Vec<(usize, Vec<u16>)> = vec![];
+        for (c, g) in text.chars().zip(own) {
+            let (i, g) = if g == 0 { self.other(c) } else { (0, g) };
+            match runs.last_mut() {
+                Some((j, glyphs)) if *j == i => glyphs.push(g),
+                _ => runs.push((i, vec![g])),
+            }
+        }
+        Ok(runs.into_iter().map(|(i, glyphs)| (self.face(i), glyphs)).collect())
+    }
+
+    #[cfg(test)]
+    fn family_of(&self, c: char) -> Option<String> {
+        let (i, g) = self.glyph(c);
+        if g == 0 {
+            return None;
+        }
+        let font = self.fonts.borrow()[i].0.clone();
+        unsafe {
+            let names = font.GetFontFamily().ok()?.GetFamilyNames().ok()?;
+            let mut name = vec![0u16; names.GetStringLength(0).ok()? as usize + 1];
+            names.GetString(0, &mut name).ok()?;
+            Some(String::from_utf16_lossy(&name[..name.len() - 1]))
+        }
+    }
+}
+
+/// A letter's glyph in a face, 0 where it has none.
+fn glyph_in(face: &IDWriteFontFace, c: char) -> u16 {
+    let mut glyph = [0u16];
+    match unsafe { face.GetGlyphIndices([c as u32].as_ptr(), 1, glyph.as_mut_ptr()) } {
+        Ok(()) => glyph[0],
+        Err(_) => 0,
+    }
+}
+
+/// Whether two fonts are one (`IDWriteFont3::Equals`, Windows 10 on). Where it cannot
+/// be asked each letter's font is kept apart: a page then holds one face twice, and
+/// the drawing does not change.
+fn same_font(a: &IDWriteFont, b: &IDWriteFont) -> bool {
+    a.cast::<IDWriteFont3>().is_ok_and(|a| unsafe { a.Equals(b) }.as_bool())
+}
+
+/// This machine's locale, NUL-terminated: what the fallback chooses among Han faces
+/// by, as the browser and the Mac do by the person's language.
+fn user_locale() -> Vec<u16> {
+    let mut name = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+    match unsafe { GetUserDefaultLocaleName(&mut name) } {
+        n if n > 0 => name[..n as usize].to_vec(),
+        _ => utf16("en-us"),
+    }
+}
+
+/// One letter, as the fallback asks for text: from left to right, in one locale, with
+/// no number substitution.
+#[implement(IDWriteTextAnalysisSource)]
+struct OneLetter {
+    text: Vec<u16>,
+    locale: Vec<u16>,
+}
+
+impl IDWriteTextAnalysisSource_Impl for OneLetter_Impl {
+    fn GetTextAtPosition(&self, at: u32, text: *mut *mut u16, length: *mut u32) -> Result<()> {
+        let rest = self.text.get(at as usize..).filter(|r| !r.is_empty());
+        unsafe {
+            *text = rest.map_or(std::ptr::null_mut(), |r| r.as_ptr() as *mut u16);
+            *length = rest.map_or(0, |r| r.len() as u32);
+        }
+        Ok(())
+    }
+
+    fn GetTextBeforePosition(&self, at: u32, text: *mut *mut u16, length: *mut u32) -> Result<()> {
+        let before = self.text.get(..at as usize).filter(|b| !b.is_empty());
+        unsafe {
+            *text = before.map_or(std::ptr::null_mut(), |b| b.as_ptr() as *mut u16);
+            *length = before.map_or(0, |b| b.len() as u32);
+        }
+        Ok(())
+    }
+
+    fn GetParagraphReadingDirection(&self) -> DWRITE_READING_DIRECTION {
+        DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+    }
+
+    fn GetLocaleName(&self, at: u32, length: *mut u32, locale: *mut *mut u16) -> Result<()> {
+        unsafe {
+            *length = (self.text.len() as u32).saturating_sub(at);
+            *locale = self.locale.as_ptr() as *mut u16;
+        }
+        Ok(())
+    }
+
+    fn GetNumberSubstitution(&self, at: u32, length: *mut u32, substitution: OutRef<IDWriteNumberSubstitution>) -> Result<()> {
+        unsafe { *length = (self.text.len() as u32).saturating_sub(at) };
+        substitution.write(None)
     }
 }
 
@@ -199,8 +414,27 @@ fn font_of(spec: &FontSpec) -> Result<IDWriteFont> {
 /// no slanted ones. None for a face that may not be embedded, and for a weight that a
 /// face which can be any is not stored in.
 pub fn printed_faces(font: &str) -> Vec<PrintedFace> {
-    let of = || unsafe {
-        let font = font_of(&parse_font_spec(font)).ok()?;
+    printed_faces_of(font, &BTreeSet::new())
+}
+
+/// [`printed_faces`], and after the own face the face of each of `letters` that it has
+/// not, as the drawing has it, printing only those letters.
+pub fn printed_faces_of(font: &str, letters: &BTreeSet<char>) -> Vec<PrintedFace> {
+    let Ok(resolved) = Resolved::new(&parse_font_spec(font)) else { return vec![] };
+    let mut others: BTreeMap<usize, BTreeSet<char>> = BTreeMap::new();
+    for c in letters.iter().copied().filter(|c| !c.is_whitespace()) {
+        match resolved.glyph(c) {
+            (0, _) => {}
+            (i, _) => { others.entry(i).or_default().insert(c); }
+        }
+    }
+    let fonts = resolved.fonts.borrow();
+    let own = printed_face(&fonts[0].0, None);
+    own.into_iter().chain(others.into_iter().filter_map(|(i, only)| printed_face(&fonts[i].0, Some(only)))).collect()
+}
+
+fn printed_face(font: &IDWriteFont, only: Option<BTreeSet<char>>) -> Option<PrintedFace> {
+    unsafe {
         let face = font.CreateFontFace().ok()?;
         let file = FontFile::from_tables(|tag| table_of(&face, tag))?;
         let made = face.GetSimulations();
@@ -210,10 +444,9 @@ pub fn printed_faces(font: &str) -> Vec<PrintedFace> {
             file: Rc::new(file),
             thicker: if has(DWRITE_FONT_SIMULATIONS_BOLD) { 1.0 / 32.0 } else { 0.0 },
             slant: if has(DWRITE_FONT_SIMULATIONS_OBLIQUE) { 1.0 / 3.0 } else { 0.0 },
-            only: None,
+            only,
         })
-    };
-    of().into_iter().collect()
+    }
 }
 
 /// A table of the face's file.
@@ -261,37 +494,36 @@ pub fn draw_fast_run(
     if text.is_empty() {
         return true;
     }
-    let Ok(face) = font_face(&parse_font_spec(font)) else { return false };
-    let units = utf16(text);
-    let mut codepoints: Vec<u32> = text.chars().map(|c| c as u32).collect();
-    let mut glyphs = vec![0u16; codepoints.len()];
-    unsafe {
-        // GetGlyphIndices IS the cmap lookup, so no Rust shaping crate is
-        // needed for a FastRun -- B1's finding, and it is why 2b's shaper only
-        // has to produce glyph ids, not do font resolution.
-        if face.GetGlyphIndices(codepoints.as_mut_ptr(), codepoints.len() as u32, glyphs.as_mut_ptr()).is_err() {
+    let Ok(faces) = Resolved::new(&parse_font_spec(font)) else { return false };
+    let Ok(runs) = faces.runs(text) else { return false };
+    // One glyph run for each face, each where the one before it ends: the pen the
+    // measurer ([`try_advance_of`]) gives the same text.
+    let mut pen = x;
+    for (face, glyphs) in runs {
+        let Ok(adv) = advances_from_directwrite(&face, &glyphs, size, letter_spacing) else {
             return false;
+        };
+        let mut run = DWRITE_GLYPH_RUN {
+            fontFace: std::mem::ManuallyDrop::new(Some(face)),
+            fontEmSize: size as f32,
+            glyphCount: glyphs.len() as u32,
+            glyphIndices: glyphs.as_ptr(),
+            glyphAdvances: adv.as_ptr(),
+            glyphOffsets: std::ptr::null(),
+            isSideways: false.into(),
+            bidiLevel: 0,
+        };
+        unsafe {
+            rt.DrawGlyphRun(
+                Vector2 { X: pen as f32, Y: y as f32 },
+                &run, brush, DWRITE_MEASURING_MODE_NATURAL,
+            );
+            // The run holds its face by a reference it does not give back itself.
+            std::mem::ManuallyDrop::drop(&mut run.fontFace);
         }
+        pen += adv.iter().map(|a| *a as f64).sum::<f64>();
     }
-    let Ok(adv) = advances_from_directwrite(&face, &glyphs, size, letter_spacing) else {
-        return false;
-    };
-    let run = DWRITE_GLYPH_RUN {
-        fontFace: std::mem::ManuallyDrop::new(Some(face)),
-        fontEmSize: size as f32,
-        glyphCount: glyphs.len() as u32,
-        glyphIndices: glyphs.as_ptr(),
-        glyphAdvances: adv.as_ptr(),
-        glyphOffsets: std::ptr::null(),
-        isSideways: false.into(),
-        bidiLevel: 0,
-    };
-    unsafe {
-        rt.DrawGlyphRun(
-            Vector2 { X: x as f32, Y: y as f32 },
-            &run, brush, DWRITE_MEASURING_MODE_NATURAL,
-        );
-    }
+    let units = utf16(text);
     let _ = units;
     let _ = D2D1_COLOR_F::default();
     let _ = D2D1_DRAW_TEXT_OPTIONS_NONE;
@@ -577,29 +809,172 @@ mod pixel_tests {
 /// closure would put a system-font-collection lookup in that loop. It also
 /// makes the failure happen at the right moment: a face that cannot be made is
 /// `None` HERE, before a caller has committed to laying anything out.
+///
+/// A letter the face has not is measured in the face it is drawn in ([`Resolved`]),
+/// asked once for each letter while the measurer lives.
 pub fn try_advance_of(font: &str, size: f64) -> Option<impl Fn(&str) -> f64 + 'static> {
-    let face = font_face(&parse_font_spec(font)).ok()?;
+    let faces = Resolved::new(&parse_font_spec(font)).ok()?;
     Some(move |text: &str| {
         if text.is_empty() {
             return 0.0;
         }
-        let mut cps: Vec<u32> = text.chars().map(|c| c as u32).collect();
-        let mut glyphs = vec![0u16; cps.len()];
-        unsafe {
-            if face
-                .GetGlyphIndices(cps.as_mut_ptr(), cps.len() as u32, glyphs.as_mut_ptr())
-                .is_err()
-            {
-                return 0.0;
-            }
-        }
+        let Ok(runs) = faces.runs(text) else { return 0.0 };
         // letter_spacing 0.0: tracking is one of the four features row DA left
         // on legacy, so a measurer that added it would be answering about a
         // route nothing takes.
-        advances_from_directwrite(&face, &glyphs, size, 0.0)
-            .map(|a| a.iter().map(|x| *x as f64).sum())
-            .unwrap_or(0.0)
+        runs.iter()
+            .map(|(face, glyphs)| advances_from_directwrite(face, glyphs, size, 0.0)
+                .map(|a| a.iter().map(|x| *x as f64).sum::<f64>())
+                .unwrap_or(0.0))
+            .sum()
     })
+}
+
+/// ⭐ ROW 611: A LETTER THE TEXT'S OWN FACE HAS NOT IS DRAWN, MEASURED AND PRINTED IN
+/// THE FACE THAT HAS IT, never as the own face's box and never as a page's question
+/// mark. Georgia has no Han letters; the face DirectWrite gives them depends on the
+/// machine's locale, so no arm names it: each asks the face [`Resolved`] found, and
+/// the measuring arm asks DirectWrite's own text layout, which is not this file's code.
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+    use crate::geometry::element::Color;
+    use crate::painter::direct2d::device::HeadlessTarget;
+    use crate::painter::direct2d::painter::Direct2DPainter;
+    use crate::painter::{Brush, Painter, TextRun};
+    use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS;
+
+    const HAN: &str = "日本語";
+    /// A letter no face has: the last of the private planes.
+    const NONE: &str = "\u{10FFFD}\u{10FFFD}\u{10FFFD}";
+    const W: u32 = 260;
+    const H: u32 = 60;
+
+    fn render(font: &str, text: &str) -> Vec<u8> {
+        let t = HeadlessTarget::new(W, H).expect("target");
+        unsafe {
+            t.target().BeginDraw();
+            t.target().Clear(None);
+            let mut p = Direct2DPainter::new(t.target());
+            p.draw_text_run(
+                &TextRun::FastRun { font: font.into(), size: 32.0, text: text.into(), letter_spacing: 0.0, x: 4.0, y: 44.0 },
+                &Brush::Solid(Color::new(0.0, 0.0, 0.0, 1.0)),
+                1.0,
+            );
+            let _ = t.target().EndDraw(None, None);
+        }
+        t.read_bgra().expect("readback")
+    }
+
+    fn ink(px: &[u8]) -> usize {
+        px.chunks_exact(4).filter(|px| px[3] > 32).count()
+    }
+
+    /// The family the fallback gives a letter of Georgia's.
+    fn fallback(c: char) -> String {
+        let r = Resolved::new(&parse_font_spec("Georgia")).expect("Georgia");
+        r.family_of(c).unwrap_or_else(|| panic!("no face of this machine draws {c:?} for Georgia"))
+    }
+
+    /// The width DirectWrite's own layout gives a line, its fallback and all, in this
+    /// machine's locale.
+    fn laid_out(family: &str, size: f32, text: &str) -> f64 {
+        let (f, name, locale) = (factory().unwrap(), utf16(family), user_locale());
+        let units: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let mut coll = None;
+            f.GetSystemFontCollection(&mut coll, false).unwrap();
+            let format = f.CreateTextFormat(PCWSTR(name.as_ptr()), coll.as_ref(), DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, PCWSTR(locale.as_ptr())).unwrap();
+            let layout = f.CreateTextLayout(&units, &format, 10_000.0, 1_000.0).unwrap();
+            let mut m = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut m).unwrap();
+            m.widthIncludingTrailingWhitespace as f64
+        }
+    }
+
+    /// The line is as wide as DirectWrite lays it out. ⛔ NOT IN GEORGIA ALONE: its box
+    /// is one em, as wide as a Han letter, so three boxes measured 300.000 and passed
+    /// for the letters (CI, 12-19, the first red of this arm was its control). Consolas'
+    /// box is narrower, and there the boxes cannot pass.
+    #[test]
+    fn a_letter_its_face_has_not_is_measured_as_directwrite_lays_it_out() {
+        for family in ["Georgia", "Consolas"] {
+            let m = try_advance_of(family, 100.0).expect(family);
+            let (ours, theirs) = (m(HAN), laid_out(family, 100.0, HAN));
+            assert!((ours - theirs).abs() < 0.01, "{HAN} in {family} measures {ours:.3}; DirectWrite lays it out {theirs:.3} wide");
+        }
+        let (boxes, theirs) = (try_advance_of("Consolas", 100.0).expect("Consolas")(NONE), laid_out("Consolas", 100.0, HAN));
+        assert!((boxes - theirs).abs() > 1.0, "three boxes of Consolas ({boxes:.3}) must not already be {theirs:.3}, or this cannot tell");
+    }
+
+    /// A line of both is the sum of its parts: the second face starts where the first ends.
+    #[test]
+    fn a_line_of_two_faces_is_measured_by_its_parts() {
+        let m = try_advance_of("Georgia", 100.0).expect("Georgia");
+        let (latin, han, both) = (m("Ab"), m(HAN), m("Ab日本語"));
+        assert!((both - (latin + han)).abs() < 1e-3, "Ab {latin:.3} + {HAN} {han:.3} != {both:.3}");
+    }
+
+    /// The letters are the very pixels of the face that has them, and not the boxes.
+    #[test]
+    fn a_letter_its_face_has_not_is_drawn_in_the_face_that_has_it() {
+        let family = fallback('日');
+        assert_ne!(family, "Georgia");
+        let (in_georgia, in_its_own) = (render("Georgia", HAN), render(&family, HAN));
+        assert!(ink(&in_georgia) > 100, "{HAN} in Georgia inked {}", ink(&in_georgia));
+        assert!(in_georgia == in_its_own, "{HAN} in Georgia is not as {family} draws it");
+        assert!(in_georgia != render("Georgia", NONE), "{HAN} in Georgia is three boxes");
+        assert!(render("Georgia", "Ab") != render(&family, "Ab"), "Georgia and {family} must differ for this to tell");
+    }
+
+    /// The fallback's scale is not applied ([`Resolved`]), so it had better be 1.
+    #[test]
+    fn the_systems_fallback_scales_no_letter() {
+        let r = Resolved::new(&parse_font_spec("Georgia")).expect("Georgia");
+        for c in HAN.chars().chain(['ж', 'é']) {
+            if let Some((_, scale)) = r.map(c) {
+                assert_eq!(scale, 1.0, "{c:?}");
+            }
+        }
+        assert!(r.map('日').is_some(), "the fallback was asked for nothing");
+    }
+
+    /// A page holds the own face for its letters and the other for its own, printing
+    /// only those, with the glyphs and widths the drawing has.
+    #[test]
+    fn a_page_is_given_the_face_of_each_letter() {
+        let letters: BTreeSet<char> = "Ab 日本語".chars().collect();
+        let faces = printed_faces_of("Georgia", &letters);
+        let [own, other] = &faces[..] else { panic!("{} faces", faces.len()) };
+        assert!(own.only.is_none());
+        assert_eq!(other.only, Some(HAN.chars().collect()));
+        let r = Resolved::new(&parse_font_spec("Georgia")).expect("Georgia");
+        let wide = try_advance_of(&fallback('日'), 1000.0).expect("a measurer");
+        for c in HAN.chars() {
+            let (i, g) = r.glyph(c);
+            assert!(i > 0 && g != 0, "{c}: font {i}, glyph {g}");
+            assert_eq!((own.glyph(c), other.glyph(c)), (None, Some(g)), "{c}");
+            let (of_file, of_screen) = (other.file.advance(g), wide(&c.to_string()));
+            assert!((of_file - of_screen).abs() < 0.01, "{c} is {of_file}, drawn {of_screen}");
+        }
+        for c in ['A', 'b'] {
+            assert!(own.glyph(c).is_some() && other.glyph(c).is_none(), "{c}");
+        }
+        assert_eq!(printed_faces("Georgia").len(), 1, "with no letters asked, the own face alone");
+    }
+
+    /// So the exported page holds both faces, each cut to its letters.
+    #[test]
+    fn an_exported_page_holds_the_face_of_each_letter() {
+        let doc = crate::geometry::svg::svg_to_document(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><text x=\"20\" y=\"60\" font-family=\"Georgia\" font-size=\"40\">Жук 日本語</text></svg>");
+        let said = String::from_utf8_lossy(&crate::geometry::pdf::document_to_pdf(&doc)).into_owned();
+        let other = printed_faces_of("Georgia", &HAN.chars().collect())[1].file.name();
+        assert_eq!(
+            (said.matches("/FontFile").count(), said.matches("+Georgia /Encoding").count(), said.matches(&format!("+{other} /Encoding")).count()),
+            (2, 1, 1), "{other}: {said}");
+    }
 }
 
 #[cfg(test)]
