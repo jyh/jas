@@ -29,3 +29,38 @@ import Testing
     }
     #expect(wrong.isEmpty, "\(wrong.count) wrong:\n\(wrong.joined(separator: "\n"))")
 }
+
+/// A variable face's named bold instance (Skia on macOS) is chosen by its own
+/// weight rather than faked with a thicker stroke, and prints as the canvas draws it.
+@MainActor @Test func aVariableFacePicksItsNamedBoldAndPrintsAsDrawn() throws {
+    let regular = resolveFace(family: "Skia", weight: "normal", italic: false, size: 20)
+    let bold = resolveFace(family: "Skia", weight: "bold", italic: false, size: 20)
+    #expect(regular.font.fontName == "Skia-Regular", "regular got \(regular.font.fontName)")
+    #expect(bold.font.fontName == "Skia-Regular_Bold", "bold got \(bold.font.fontName) (thicker=\(bold.thicker))")
+    #expect(!bold.thicker, "Skia Bold has its own weight and should not fake bold with a thicker stroke")
+    let doc = svgToDocument(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\"><g><text x=\"20\" y=\"60\" font-family=\"Skia\" font-size=\"20\" font-weight=\"bold\" fill=\"rgb(30,60,90)\" stroke=\"none\">Skia, its own bold</text></g></svg>"
+    )
+    let regularDoc = svgToDocument(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\"><g><text x=\"20\" y=\"60\" font-family=\"Skia\" font-size=\"20\" fill=\"rgb(30,60,90)\" stroke=\"none\">Skia, its own bold</text></g></svg>"
+    )
+    let page = try overWhite { cg in
+        let data = try #require(CGDataProvider(data: documentToPdf(doc) as CFData))
+        let pdf = try #require(CGPDFDocument(data)?.page(at: 1))
+        cg.translateBy(x: 0, y: 300 - pdf.getBoxRect(.mediaBox).height)
+        cg.drawPDFPage(pdf)
+    }
+    let canvas = try overWhite { cg in
+        cg.translateBy(x: 0, y: 300); cg.scaleBy(x: 1, y: -1)
+        withCanvasRefResolver(DocResolver(doc)) { for l in doc.layers { drawElement(cg, .layer(l)) } }
+    }
+    let regularCanvas = try overWhite { cg in
+        cg.translateBy(x: 0, y: 300); cg.scaleBy(x: 1, y: -1)
+        withCanvasRefResolver(DocResolver(regularDoc)) { for l in regularDoc.layers { drawElement(cg, .layer(l)) } }
+    }
+    let inked = stride(from: 0, to: canvas.count, by: 4).filter { canvas[$0] < 250 }.count
+    let off = strays(page, canvas, 32) + strays(canvas, page, 32)
+    let offFromRegular = strays(page, regularCanvas, 32) + strays(regularCanvas, page, 32)
+    #expect(inked >= 50 && off <= 4, "Skia bold page vs canvas: \(off) pixels differ of \(inked) inked")
+    #expect(offFromRegular > 100, "Skia bold page should differ markedly from regular (\(offFromRegular) pixels)")
+}

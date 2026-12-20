@@ -447,7 +447,11 @@ fn printed_face(font: &IDWriteFont, only: Option<BTreeSet<char>>) -> Option<Prin
         let file = FontFile::from_tables(|tag| table_of(&face, tag))?;
         let made = face.GetSimulations();
         let has = |what: DWRITE_FONT_SIMULATIONS| made.0 & what.0 != 0;
-        if !has(DWRITE_FONT_SIMULATIONS_BOLD) && file.varies() && file.weight() as i32 != font.GetWeight().0 { return None; }
+        let file = if !has(DWRITE_FONT_SIMULATIONS_BOLD) && file.varies() && file.weight() as i32 != font.GetWeight().0 {
+            file.at_weight(font.GetWeight().0 as u16)?
+        } else {
+            file
+        };
         Some(PrintedFace {
             file: Rc::new(file),
             thicker: if has(DWRITE_FONT_SIMULATIONS_BOLD) { 1.0 / 32.0 } else { 0.0 },

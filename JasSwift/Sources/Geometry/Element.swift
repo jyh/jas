@@ -108,17 +108,52 @@ public struct DrawnFace {
 nonisolated(unsafe) private var facesOfFamily: [String: [FamilyFace]] = [:]
 nonisolated(unsafe) private var facesFound: [String: (face: CTFontDescriptor, thicker: Bool, leans: Bool)] = [:]
 
+/// Infer CSS weight from a style name (e.g. `"Bold"` -> 700, `"Black"` -> 900)
+/// for variable fonts whose single `OS/2` table holds one stored weight across
+/// all named instances (such as Skia on macOS). Mirrors Rust `local_fonts::style_of`.
+private func styleNameWeight(_ style: String) -> Int {
+    let low = String(style.lowercased().filter { $0.isLetter || $0.isNumber })
+    let has = { (words: [String]) in words.contains { low.contains($0) } }
+    if has(["thin", "hairline"]) { return 100 }
+    if has(["extralight", "ultralight"]) { return 200 }
+    if has(["light"]) { return 300 }
+    if has(["medium"]) { return 500 }
+    if has(["semibold", "demi"]) { return 600 }
+    if has(["extrabold", "ultrabold", "heavy"]) { return 800 }
+    if has(["black"]) { return 900 }
+    if has(["bold"]) { return 700 }
+    if low.hasPrefix("w"), let n = Int(low.dropFirst()) { return min(max(n * 100, 100), 900) }
+    return 400
+}
+
 /// The faces of `family`. A face's weight is the one its file says (`OS/2`), as browsers
 /// have it: the system has a scale of its own, on which the plain face of Hiragino Sans
-/// is its W3, and its W3 is 300 in CSS.
+/// is its W3, and its W3 is 300 in CSS. For variable fonts (`fvar`) or legacy 1..9
+/// `OS/2` weights, the named instance's style name gives each instance its own weight.
 private func faces(of family: String) -> [FamilyFace] {
     if let known = facesOfFamily[family] { return known }
     let asked = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: family] as CFDictionary)
     let all = (CTFontDescriptorCreateMatchingFontDescriptors(asked, nil) as? [CTFontDescriptor]) ?? []
     let faces = all.map { descriptor -> FamilyFace in
-        let face = CTFontCreateWithFontDescriptor(descriptor, 12, nil), symbols = CTFontGetSymbolicTraits(face)
+        let face = CTFontCreateWithFontDescriptor(descriptor, 12, nil)
+        var symbols = CTFontGetSymbolicTraits(face)
         let says = CTFontCopyTable(face, CTFontTableTag(kCTFontTableOS2), []).map { [UInt8]($0 as Data) } ?? []
-        return FamilyFace(weight: says.count > 5 ? Int(says[4]) << 8 | Int(says[5]) : 400, traits: symbols, descriptor: descriptor)
+        let os2 = says.count > 5 ? Int(says[4]) << 8 | Int(says[5]) : 400
+        let varies = CTFontCopyTable(face, CTFontTableTag(kCTFontTableFvar), []) != nil
+        let styleName = CTFontDescriptorCopyAttribute(descriptor, kCTFontStyleNameAttribute) as? String ?? ""
+        let weight = (varies || os2 < 50) && !styleName.isEmpty ? styleNameWeight(styleName) : os2
+        if varies && !styleName.isEmpty {
+            // CoreText reports `.traitCondensed` on every non-default Skia named
+            // instance (including Bold and Extended); read width from the style name.
+            symbols.remove([.traitCondensed, .traitExpanded])
+            let low = styleName.lowercased()
+            if low.contains("cond") || low.contains("compress") || low.contains("narrow") {
+                symbols.insert(.traitCondensed)
+            } else if low.contains("extend") || low.contains("expand") || low.contains("wide") {
+                symbols.insert(.traitExpanded)
+            }
+        }
+        return FamilyFace(weight: weight, traits: symbols, descriptor: descriptor)
     }
     facesOfFamily[family] = faces
     return faces
