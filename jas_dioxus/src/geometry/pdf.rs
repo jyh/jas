@@ -5,15 +5,17 @@
 //! Written by hand, to keep the web build light: PDF 1.4, which has everything
 //! the canvas does.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::document::artboard::{Artboard, ArtboardFill};
 use crate::document::document::Document;
 use crate::document::print_preferences::{
-    MarksAndBleed, OutputMode, PrintLayers, ScalingMode,
+    FontDownload, MarksAndBleed, OutputMode, PrintLayers, ScalingMode,
 };
 use crate::geometry::element::*;
+pub use crate::geometry::pdf_letters::{Faces, PrintedFace};
+use crate::geometry::pdf_letters::Letters;
 use crate::geometry::pdf_painter::PdfPainter;
 use crate::painter::{Brush, Painter, Rect};
 
@@ -40,11 +42,37 @@ pub fn pdf_filename_for(filename: &str) -> String {
     format!("{}.pdf", trimmed)
 }
 
-/// Convert a document to PDF bytes. The returned Vec<u8> is a valid
-/// PDF 1.4 file: catalog → pages → page objects → content streams,
-/// xref, trailer.
+/// The document as a PDF, its letters in the platform's faces: Windows has them to
+/// give; in the browser they are asked for first (`workspace::local_fonts`).
 pub fn document_to_pdf(doc: &Document) -> Vec<u8> {
+    #[cfg(all(feature = "d2d", windows))]
+    let faces: Faces = Rc::new(crate::painter::direct2d::text::printed_faces);
+    #[cfg(not(all(feature = "d2d", windows)))]
+    let faces: Faces = Rc::new(|_| vec![]);
+    document_to_pdf_in(doc, &faces)
+}
+
+/// What a page is printed in: each font of the drawing, with the letters it draws.
+pub fn letters_printed(doc: &Document) -> BTreeMap<String, BTreeSet<char>> {
     let mut b = PdfBuilder::new();
+    write_document(&mut b, doc);
+    b.letters.asked
+}
+
+/// The document as a PDF: catalog, pages, page objects, content streams, the fonts,
+/// xref, trailer.
+pub fn document_to_pdf_in(doc: &Document, faces: &Faces) -> Vec<u8> {
+    let mut b = PdfBuilder::new();
+    match doc.print_preferences.graphics.font_download {
+        FontDownload::None => {}
+        FontDownload::Subset => b.letters.faces = Some(faces.clone()),
+        FontDownload::Complete => (b.letters.faces, b.letters.whole) = (Some(faces.clone()), true),
+    }
+    write_document(&mut b, doc);
+    b.into_bytes()
+}
+
+fn write_document(b: &mut PdfBuilder, doc: &Document) {
     let pages = collect_pages(doc);
     let printed = as_printed(doc);
     let page_obj_ids = b.reserve_page_objs(pages.len());
@@ -56,16 +84,16 @@ pub fn document_to_pdf(doc: &Document) -> Vec<u8> {
     let mut page_refs: Vec<usize> = Vec::with_capacity(pages.len());
     for (i, page) in pages.iter().enumerate() {
         let page_id = page_obj_ids[i];
-        let (content, resources) = build_page(&mut b, &printed, page);
+        let (content, resources) = build_page(b, &printed, page);
         let content_id = b.write_stream("", &content);
         b.write_page_obj(page_id, pages_obj_id, &page.media_box, content_id, &resources);
         page_refs.push(page_id);
     }
 
+    b.write_fonts();
     b.write_pages_obj(pages_obj_id, &page_refs);
     b.write_catalog_obj(catalog_obj_id, pages_obj_id);
     b.write_xref_and_trailer(catalog_obj_id);
-    b.into_bytes()
 }
 
 // ── Page collection ───────────────────────────────────────────
@@ -743,6 +771,7 @@ pub(super) struct PdfBuilder {
     next: usize, // next free obj id
     /// The dictionaries written, by what they say: one is enough of each.
     written: HashMap<String, usize>,
+    pub(super) letters: Letters,
 }
 
 impl PdfBuilder {
@@ -752,10 +781,11 @@ impl PdfBuilder {
             offsets: Vec::new(),
             next: 1,
             written: HashMap::new(),
+            letters: Letters::default(),
         }
     }
 
-    fn next_id(&mut self) -> usize {
+    pub(super) fn next_id(&mut self) -> usize {
         let id = self.next;
         self.next += 1;
         self.offsets.push(None);
@@ -779,10 +809,22 @@ impl PdfBuilder {
 
     /// Write a stream whose dictionary begins with `dict`, as an object.
     pub(super) fn write_stream(&mut self, dict: &str, content: &str) -> usize {
+        self.write_bytes(dict, content.as_bytes())
+    }
+
+    /// Write a stream as [`PdfBuilder::write_stream`] does, packed.
+    pub(super) fn write_packed(&mut self, dict: &str, content: &[u8]) -> usize {
+        use std::io::Write;
+        let mut packs = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let packed = packs.write_all(content).and_then(|()| packs.finish()).expect("memory takes what is written");
+        self.write_bytes(&format!("{dict} /Filter /FlateDecode"), &packed)
+    }
+
+    fn write_bytes(&mut self, dict: &str, content: &[u8]) -> usize {
         let id = self.next_id();
         self.record_offset(id);
         self.bytes.extend_from_slice(format!("{id} 0 obj\n<< {dict} /Length {} >>\nstream\n", content.len()).as_bytes());
-        self.bytes.extend_from_slice(content.as_bytes());
+        self.bytes.extend_from_slice(content);
         self.bytes.extend_from_slice(b"\nendstream\nendobj\n");
         id
     }
@@ -791,10 +833,15 @@ impl PdfBuilder {
     pub(super) fn write_dict(&mut self, dict: &str) -> usize {
         if let Some(id) = self.written.get(dict) { return *id; }
         let id = self.next_id();
-        self.record_offset(id);
-        self.bytes.extend_from_slice(format!("{id} 0 obj\n{dict}\nendobj\n").as_bytes());
+        self.write_dict_as(id, dict);
         self.written.insert(dict.to_string(), id);
         id
+    }
+
+    /// Write a dictionary as the object kept for it.
+    pub(super) fn write_dict_as(&mut self, id: usize, dict: &str) {
+        self.record_offset(id);
+        self.bytes.extend_from_slice(format!("{id} 0 obj\n{dict}\nendobj\n").as_bytes());
     }
 
     /// One of the faces every reader has.
@@ -1236,6 +1283,11 @@ mod tests {
                 "the endpoint must survive even though the curvature does not: {out:?}");
     }
 
+    /// Printed as where the platform has no face to give, so that its letters can be read here.
+    fn in_standard_faces(doc: &Document) -> Vec<u8> {
+        document_to_pdf_in(doc, &(Rc::new(|_: &str| vec![]) as Faces))
+    }
+
     /// The effective text matrix at the `Tj` that shows `needle`, computed
     /// by applying each `Td`/`Tm` in its BT…ET block the way a PDF reader
     /// does (PDF 1.7 §9.4.2: `Td` translates the line matrix, `Tm` REPLACES
@@ -1282,7 +1334,7 @@ mod tests {
         // own `x`/`y` (the SVG baseline, px -> pt), never from the model.
         let (bx, by) = (120.0 * 72.0 / 96.0, 260.0 * 72.0 / 96.0);
         assert!((t.y - by).abs() > 1.0, "fixture must separate the line top from the baseline");
-        let bytes = document_to_pdf(&doc);
+        let bytes = in_standard_faces(&doc);
         let s = String::from_utf8_lossy(&bytes);
         let m = text_matrix_at(&s, "HELLO");
         assert!((m[4] - bx).abs() < 1e-3 && (m[5] - by).abs() < 1e-3,
@@ -1304,7 +1356,7 @@ mod tests {
             (r#"font-family="Courier New, monospace" font-weight="bold""#, "Courier-Bold"),
         ] {
             let svg = format!(r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><text x="10" y="20" font-size="12" {attrs}>FACE</text></svg>"#);
-            let s = String::from_utf8_lossy(&document_to_pdf(&crate::geometry::svg::svg_to_document(&svg))).to_string();
+            let s = String::from_utf8_lossy(&in_standard_faces(&crate::geometry::svg::svg_to_document(&svg))).to_string();
             let tj = s.find("(FACE) Tj").expect("shown");
             let bt = s[..tj].rfind("BT\n/F").expect("its BT");
             let font = s[bt + 5..].split_whitespace().next().unwrap();
@@ -1320,7 +1372,7 @@ mod tests {
         let Element::Text(mut t) = doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("a text") };
         t.tspans[0].content = "one\ntwo".into();
         doc = doc.replace_element(&vec![0, 0], Element::Text(t));
-        let s = String::from_utf8_lossy(&document_to_pdf(&doc)).into_owned();
+        let s = String::from_utf8_lossy(&in_standard_faces(&doc)).into_owned();
         let (one, two) = (text_matrix_at(&s, "one"), text_matrix_at(&s, "two"));
         // 12 px is 9 pt, and a line is 1.2 sizes from the next.
         assert!(one[4] == two[4] && (two[5] - one[5] - 10.8).abs() < 1e-3, "{one:?} {two:?}");
@@ -1383,7 +1435,7 @@ mod tests {
             }).expect("one text");
             let w = crate::text_measure::on_a_page(crate::text_measure::page_measurer,
                 || crate::text_measure::try_make_measurer("normal normal sans-serif", t.font_size).expect("a page has one"))("HELLO");
-            let s = String::from_utf8_lossy(&document_to_pdf(&doc)).to_string();
+            let s = String::from_utf8_lossy(&in_standard_faces(&doc)).to_string();
             let m = text_matrix_at(&s, "HELLO");
             let want = 120.0 * 72.0 / 96.0 - k * w;
             assert!((m[4] - want).abs() < 1e-3, "{anchor}: origin x {} != {want}", m[4]);

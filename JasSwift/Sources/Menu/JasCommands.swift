@@ -39,6 +39,12 @@ public struct FocusedOpenYamlDialogKey: FocusedValueKey {
     public typealias Value = (String) -> Void
 }
 
+/// Closure that opens a YAML dialog by id with explicit params (e.g.
+/// `open_unread_notice` on File > Open).
+public struct FocusedOpenYamlDialogWithParamsKey: FocusedValueKey {
+    public typealias Value = (String, [String: Any]) -> Void
+}
+
 public extension FocusedValues {
     var workspace: WorkspaceState? {
         get { self[FocusedWorkspaceKey.self] }
@@ -72,6 +78,10 @@ public extension FocusedValues {
         get { self[FocusedOpenYamlDialogKey.self] }
         set { self[FocusedOpenYamlDialogKey.self] = newValue }
     }
+    var openYamlDialogWithParams: ((String, [String: Any]) -> Void)? {
+        get { self[FocusedOpenYamlDialogWithParamsKey.self] }
+        set { self[FocusedOpenYamlDialogWithParamsKey.self] = newValue }
+    }
 }
 
 /// Custom menu commands for Jas app (File, Edit, View menus).
@@ -84,6 +94,7 @@ public struct JasCommands: Commands {
     @FocusedValue(\.workspace) private var workspace
     @FocusedValue(\.activeAppearance) private var activeAppearanceName
     @FocusedValue(\.openYamlDialog) private var openYamlDialog
+    @FocusedValue(\.openYamlDialogWithParams) private var openYamlDialogWithParams
 
     public init() {}
 
@@ -481,6 +492,12 @@ public struct JasCommands: Commands {
             let svg = try String(contentsOf: url, encoding: .utf8)
             let newModel = Model(document: documentForOpen(svg), filename: url.path)
             addCanvas?(newModel)
+            // Row 552: notify once on open when the file holds unread features.
+            // File > Save on the Mac overwrites the opened file on disk, so
+            // `canOverwrite` is true.
+            if let noticeParams = svgUnreadNoticeParams(svg, canOverwrite: true) {
+                openYamlDialogWithParams?("open_unread_notice", noticeParams)
+            }
         } catch {
             let alert = NSAlert(error: error)
             alert.runModal()

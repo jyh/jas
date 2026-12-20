@@ -9,7 +9,7 @@ import AppKit
 
 @Test func aFamilyListIsTheFirstTheMachineHasElseTheDefault() {
     func widths(_ family: String) -> [Double] {
-        let font = resolveFont(family: family, bold: false, italic: false, size: 100)
+        let font = resolveFont(family: family, weight: "normal", italic: false, size: 100)
         return [renderedTextWidth("Hamburgefons", family: family, weight: "normal", style: "normal", size: 100),
                 withFontLookup { Double(NSAttributedString(string: "Hamburgefons", attributes: [.font: font]).size().width) }]
     }

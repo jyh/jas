@@ -240,14 +240,44 @@ the page, and what that one did not know was left out with no word said.
   page. `auto_rotate`, `transverse` and `tile_*` are stored and not used yet.
 
 **Letters.** Every text is printed as it is drawn: its styles, its lines and frame,
-its spacing and underlines, along its path. On the Mac the letters are the
-drawing's, with its fonts in the file. On the web and Windows the file holds no
-font yet, so each run is printed in the nearest of the faces every reader has
-(Helvetica, Times, Courier), with the letters of Western languages, and is made as
-wide as the drawing has it: lines end where they end on the screen, and the next
-run stands where it stands there.
+its spacing and underlines, along its path. The letters are the drawing's, each where
+the drawing has it, and the file holds the fonts, so that the page is the same on a
+machine that has none of them, and can be searched and copied from.
 
-`the_printed_page_is_the_drawing` (Rust) draws 244 pages with a PDF reader and holds
+- **On the Mac** the system's PDF does this.
+- **On Windows** the file takes each face from the one that draws the window
+  (`direct2d/text.rs`, `printed_faces`).
+- **On the web** the browser gives the faces of this computer after the person's yes,
+  which it asks for at the first export and then keeps. Its first list of them in a
+  session can take from some seconds to some minutes, so a notice at the foot of the
+  window says what is waited for, with a button that exports without them. A browser
+  does not say which face it draws a text in; a face is taken where its family and
+  style are those asked for, and its letters are as wide as the canvas's
+  (`workspace/local_fonts.rs`). Chrome and Edge give faces; Firefox and Safari do not.
+- **What the file holds** of a font is the dialog's *Font Download*: **None** (nothing),
+  **Subset** (the letters the document uses; the default) or **Complete** (all of it). A
+  font whose maker lets it be embedded and not cut is held whole; one that may not be
+  embedded is not held. Apple's PDF always holds a subset.
+- **A bold or a slant** that the platform makes itself, of a family with no such face,
+  is made on the page in the same way.
+- **A letter the text's own face has not** is printed in another face of this computer
+  (the web), as on the canvas, though not always in the one the canvas takes.
+- **Where there is no font to hold** (None, no yes, another browser, a face that may not
+  be embedded, a weight of a face that can be any and is not stored in it), a run is
+  printed in the nearest of the faces every reader has (Helvetica, Times, Courier), with
+  the letters of Western languages, and is made as wide as the drawing has it.
+
+What a page does not print yet, on the web and Windows: writing whose letters are drawn
+as their neighbours have them (Hebrew, Arabic, the scripts of India, Tibet, Burma,
+Cambodia and Mongolia) and colour emoji are question marks; letters that a face joins in
+one sign (ffi, and Zapfino's swashes) are printed apart. On Windows a letter that the
+text's own face has not is a box in the window and a question mark on the page.
+
+The code: `geometry/font_file.rs` reads and cuts a font, `geometry/pdf_letters.rs` holds
+the fonts of a file, `geometry/pdf_painter.rs` writes a run. `a_page_is_printed_in_its_own_letters`
+(Rust) prints a font whose letters are boxes and compares the page with the boxes drawn.
+
+`the_printed_page_is_the_drawing` (Rust) draws 249 pages with a PDF reader and holds
 them to the painting corpora of `test_fixtures/paint`; `thePrintedPageIsTheDrawing`
 (Swift) holds each to the Mac's own canvas.
 

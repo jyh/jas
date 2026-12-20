@@ -107,8 +107,8 @@ pub fn element_face(e: &crate::geometry::element::TextElem) -> RunFace<'_> {
 }
 
 /// A tspan's face: its own family, size, weight and style over the
-/// element's, the element's weight read as bold or normal and its style as
-/// italic (or oblique) or normal. The one rule every multi-tspan path uses.
+/// element's, whose style is read as italic (or oblique) or normal. The one
+/// rule every multi-tspan path uses.
 pub fn tspan_face<'a>(
     e: &'a crate::geometry::element::TextElem,
     t: &'a crate::geometry::tspan::Tspan,
@@ -121,7 +121,7 @@ fn over<'a>(base: RunFace<'a>, t: &'a crate::geometry::tspan::Tspan) -> RunFace<
     RunFace {
         family: t.font_family.as_deref().unwrap_or(base.family),
         size: t.font_size.unwrap_or(base.size),
-        weight: t.font_weight.as_deref().unwrap_or(if base.weight == "bold" { "bold" } else { "normal" }),
+        weight: t.font_weight.as_deref().unwrap_or(base.weight),
         style: t.font_style.as_deref().unwrap_or(if matches!(base.style, "italic" | "oblique") { "italic" } else { "normal" }),
     }
 }

@@ -7208,6 +7208,88 @@
     ]
   },
   {
+    "name": "open_unread_notice",
+    "function": "widget_tree",
+    "args": {
+      "dialog": "open_unread_notice",
+      "ctx": {}
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "text",
+        "id": "open_unread_notice_parts",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "text",
+        "id": "open_unread_notice_overwrite",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "justify"
+        ]
+      },
+      {
+        "path": [
+          2,
+          0
+        ],
+        "type": "button",
+        "id": "open_unread_notice_ok_btn",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      }
+    ]
+  },
+  {
     "name": "paintbrush_tool_options",
     "function": "widget_tree",
     "args": {

@@ -335,9 +335,9 @@ private func cgColor(_ stroke: Stroke) -> CGColor { cgColor(stroke.color, opacit
 private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
     let ranges = v.tspans.filter { !$0.content.isEmpty }.map { t in
         let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
-        let font = resolveFont(family: t.fontFamily ?? v.fontFamily, bold: (t.fontWeight ?? v.fontWeight) == "bold",
+        let face = resolveFace(family: t.fontFamily ?? v.fontFamily, weight: t.fontWeight ?? v.fontWeight,
                                italic: style == "italic" || style == "oblique", size: size)
-        let letters = CTLineCreateWithAttributedString(NSAttributedString(string: t.content, attributes: [.font: font, .foregroundColor: color]))
+        let letters = CTLineCreateWithAttributedString(NSAttributedString(string: t.content, attributes: face.attributes(color)))
         return (t, size, letters, CTLineGetTypographicBounds(letters, nil, nil, nil))
     }
     var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.3 })
@@ -411,7 +411,8 @@ private func setElementBlend(_ ctx: CGContext, _ m: BlendMode) {
 /// thousand faded shapes do not pay for a thousand pages. Rust's `draw_apart`.
 private func drawApart(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibility, ancestorAlpha: Double) {
     ctx.saveGState()
-    ctx.setAlpha(CGFloat(ancestorAlpha * elementOpacity(elem)))
+    let seen = madeBoldSeenThrough(elem)
+    ctx.setAlpha(CGFloat(ancestorAlpha * elementOpacity(elem) * (seen?.alpha ?? 1)))
     setElementBlend(ctx, elem.blendMode)
     if let (x, y, w, h) = paintedBox(elem, _currentRefResolver) {
         beginLayer(ctx, in: CGRect(x: x, y: y, width: w, height: h))
@@ -420,7 +421,7 @@ private func drawApart(_ ctx: CGContext, _ elem: Element, ancestorVis: Visibilit
     }
     ctx.setAlpha(1)
     ctx.setBlendMode(.normal)
-    drawElementBody(ctx, elem.withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis, ancestorAlpha: 1)
+    drawElementBody(ctx, (seen?.solid ?? elem).withCommon(opacity: 1, blendMode: .normal), ancestorVis: ancestorVis, ancestorAlpha: 1)
     ctx.endTransparencyLayer()
     ctx.restoreGState()
 }
@@ -1534,15 +1535,9 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // / OCaml canvas.
         let (sizeScale, _) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
         let effectiveFs = v.fontSize * sizeScale
-        let font = resolveFont(family: v.fontFamily,
-                               bold: v.fontWeight == "bold",
-                               italic: v.fontStyle == "italic" || v.fontStyle == "oblique",
-                               size: effectiveFs)
         let color = letterColor(v.fill)
-        var attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color,
-        ]
+        var attrs = resolveFace(family: v.fontFamily, weight: v.fontWeight,
+                                italic: v.fontStyle == "italic" || v.fontStyle == "oblique", size: effectiveFs).attributes(color)
         // letter_spacing (+ numeric kerning): CoreText takes absolute
         // px via NSAttributedString.Key.kern. Both fields are ``Nem``;
         // accumulate into a single advance (matches Rust / Python).
@@ -1582,7 +1577,6 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let (measure, drawContent, perCharW) = (drawn.measure, drawn.content, drawn.widths)
         let (pSegs, lay) = (drawn.paragraphs, drawn.layout)
         let chars = Array(drawContent)
-        let parentBoldFlag = v.fontWeight == "bold"
         let parentItalicFlag = v.fontStyle == "italic" || v.fontStyle == "oblique"
         for line in lay.lines {
             let segChars = chars[line.start..<line.end]
@@ -1630,16 +1624,9 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     let portion = applyTextTransform(effTT, effFV, raw)
                     let effFamily = t.fontFamily ?? v.fontFamily
                     let effSize = t.fontSize ?? effectiveFs
-                    let effBold = t.fontWeight.map { $0 == "bold" } ?? parentBoldFlag
                     let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
                         ?? parentItalicFlag
-                    let tFont = resolveFont(family: effFamily,
-                                            bold: effBold, italic: effItalic,
-                                            size: effSize)
-                    var pAttrs: [NSAttributedString.Key: Any] = [
-                        .font: tFont,
-                        .foregroundColor: color,
-                    ]
+                    var pAttrs = resolveFace(family: effFamily, weight: t.fontWeight ?? v.fontWeight, italic: effItalic, size: effSize).attributes(color)
                     if let bs = t.baselineShift, bs != 0 {
                         // + is UP (CHARACTER.md). CoreText's offset is in TEXT
                         // space, which `textMatrix` (d = -1) flips against
@@ -1893,10 +1880,10 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
         letters: for t in v.tspans {
             let face = RangeFace(t, family: v.fontFamily, size: v.fontSize, weight: v.fontWeight, style: v.fontStyle)
-            let font = face.font, lines = linesWorn(v.textDecoration, t, face.size)
+            let letters = face.drawn.attributes(color), lines = linesWorn(v.textDecoration, t, face.size)
             let shown = applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content)
             for (ch, width) in zip(shown, letterWidths(shown, face.measurer())) {
-                let letter = CTLineCreateWithAttributedString(NSAttributedString(string: String(ch), attributes: [.font: font, .foregroundColor: color]))
+                let letter = CTLineCreateWithAttributedString(NSAttributedString(string: String(ch), attributes: letters))
                 let middle = (at + width / 2) / total
                 if middle > 1 { break letters }
                 if middle >= 0 {

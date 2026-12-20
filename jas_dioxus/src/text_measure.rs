@@ -17,7 +17,23 @@ use wasm_bindgen::JsCast;
 
 /// Build the CSS font shorthand used by canvas `set_font`.
 pub fn font_string(style: &str, weight: &str, size: f64, family: &str) -> String {
-    format!("{style} {weight} {size}px {family}")
+    let families: Vec<_> = family.split(',').map(css_family).collect();
+    format!("{style} {weight} {size}px {}", families.join(","))
+}
+
+/// A family as CSS reads it: as it is where each of its words may stand bare, which one
+/// that begins with a digit may not, and else quoted. None at all is the plain one.
+fn css_family(family: &str) -> std::borrow::Cow<'_, str> {
+    let name = family.trim();
+    if name.is_empty() { return "sans-serif".into(); }
+    let quoted = ['"', '\''].iter().any(|q| name.len() > 1 && name.starts_with(*q) && name.ends_with(*q) && name.matches(*q).count() == 2);
+    let bare = |word: &str| {
+        let letter = |c: char| c.is_alphabetic() || c == '_' || !c.is_ascii();
+        word.strip_prefix('-').unwrap_or(word).starts_with(letter) && word.chars().all(|c| letter(c) || c.is_ascii_digit() || c == '-')
+    };
+    if quoted || name.split_whitespace().all(bare) { return family.into(); }
+    let space = if family.starts_with(' ') { " " } else { "" };
+    format!("{space}\"{}\"", name.replace(['"', '\\'], "")).into()
 }
 
 /// Approximate fallback when no DOM is available (cargo test on the host).
@@ -185,6 +201,18 @@ mod tests {
             font_string("italic", "bold", 16.0, "sans-serif"),
             "italic bold 16px sans-serif"
         );
+    }
+
+    /// A canvas passes over a font it cannot read and goes on with the one before, so a
+    /// name that CSS does not read bare is quoted: `Bodoni 72` drew at the size and in
+    /// the face of whatever came before it.
+    #[test]
+    fn a_family_is_written_so_that_css_reads_it() {
+        for (family, want) in [
+            ("Bodoni 72", "\"Bodoni 72\""), ("Zapf Dingbats, sans-serif", "Zapf Dingbats, sans-serif"), ("'Open Sans',Arial", "'Open Sans',Arial"),
+            ("Arial, 3270 Nerd", "Arial, \"3270 Nerd\""), ("游ゴシック", "游ゴシック"), ("-apple-system", "-apple-system"), ("B&H \"Lucida\"", "\"B&H Lucida\""),
+            ("-9", "\"-9\""), ("", "sans-serif"),
+        ] { assert_eq!(font_string("normal", "bold", 20.0, family), format!("normal bold 20px {want}"), "{family}"); }
     }
 
     #[test]

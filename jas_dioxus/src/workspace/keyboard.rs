@@ -413,7 +413,7 @@ pub(crate) fn make_keydown_handler(
             }
             Key::Character(ref c) if (c == "o" || c == "O") && cmd => {
                 evt.prevent_default();
-                open_file_dialog(app_for_keys.clone(), revision_for_keys);
+                open_file_dialog(app_for_keys.clone(), revision_for_keys, dialog_sig);
             }
             Key::Character(ref c) if (c == "n" || c == "N") && cmd => {
                 evt.prevent_default();

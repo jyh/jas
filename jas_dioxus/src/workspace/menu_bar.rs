@@ -50,7 +50,7 @@ pub(crate) fn MenuBarView(
                     }));
                 }
                 "open" => {
-                    open_file_dialog(app_for_menu.clone(), revision_for_menu);
+                    open_file_dialog(app_for_menu.clone(), revision_for_menu, yaml_dialog_sig);
                 }
                 "save" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
@@ -291,12 +291,9 @@ pub(crate) fn MenuBarView(
                 }
                 "export_to_pdf" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {
-                        let _brushes = crate::algorithms::brush_json::register_brush_libraries(st.brush_libraries.clone());
-                        if let Some(tab) = st.tab_mut() {
-                            let bytes = crate::geometry::pdf::document_to_pdf(tab.model.document());
-                            let stem = filename_stem(&tab.model.filename);
-                            let filename = format!("{}.pdf", stem);
-                            download_bytes(&filename, &bytes, "application/pdf");
+                        if let Some(tab) = st.tabs.get(st.active_tab) {
+                            let filename = format!("{}.pdf", filename_stem(&tab.model.filename));
+                            crate::workspace::clipboard::export_pdf(tab.model.document(), &st.brush_libraries, filename);
                         }
                     }));
                 }

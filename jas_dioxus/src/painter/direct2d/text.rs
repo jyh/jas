@@ -40,13 +40,18 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1RenderTarget, D2D1_DRAW_TEXT_OPTIONS_NONE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteFontFace, DWRITE_FACTORY_TYPE_SHARED,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFont, IDWriteFontFace, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_SIMULATIONS, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_OBLIQUE,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_GLYPH_RUN, DWRITE_MEASURING_MODE_NATURAL,
 };
 use windows_numerics::Vector2;
+
+use crate::geometry::font_file::FontFile;
+use crate::geometry::pdf::PrintedFace;
+use std::rc::Rc;
 
 /// The three parts of a `TextRun::FastRun`'s `font` field.
 ///
@@ -159,6 +164,10 @@ fn families(css: &str) -> impl Iterator<Item = &str> {
 /// page where the text is measured: a file from a Mac that names Helvetica
 /// opened as a blank window. The document keeps the name it was given.
 fn font_face(spec: &FontSpec) -> Result<IDWriteFontFace> {
+    unsafe { font_of(spec)?.CreateFontFace() }
+}
+
+fn font_of(spec: &FontSpec) -> Result<IDWriteFont> {
     let f = factory()?;
     unsafe {
         // windows-rs 0.62 uses the out-param form here, not a return value.
@@ -181,8 +190,41 @@ fn font_face(spec: &FontSpec) -> Result<IDWriteFontFace> {
         // ⇒ THE PARSED WEIGHT AND STYLE, not three hardcoded NORMALs. Dropping
         // them is why `<text font-weight="bold">` rendered regular here while
         // rendering bold everywhere else -- a wrong picture, not a missing one.
-        let font = fam.GetFirstMatchingFont(spec.weight, DWRITE_FONT_STRETCH_NORMAL, spec.style)?;
-        font.CreateFontFace()
+        fam.GetFirstMatchingFont(spec.weight, DWRITE_FONT_STRETCH_NORMAL, spec.style)
+    }
+}
+
+/// The face that draws a run, as an exported page holds it (`geometry::pdf`): its own
+/// tables, and what DirectWrite makes of its letters where the family has no bold or
+/// no slanted ones. None for a face that may not be embedded, and for a weight that a
+/// face which can be any is not stored in.
+pub fn printed_faces(font: &str) -> Vec<PrintedFace> {
+    let of = || unsafe {
+        let font = font_of(&parse_font_spec(font)).ok()?;
+        let face = font.CreateFontFace().ok()?;
+        let file = FontFile::from_tables(|tag| table_of(&face, tag))?;
+        let made = face.GetSimulations();
+        let has = |what: DWRITE_FONT_SIMULATIONS| made.0 & what.0 != 0;
+        if !has(DWRITE_FONT_SIMULATIONS_BOLD) && file.varies() && file.weight() as i32 != font.GetWeight().0 { return None; }
+        Some(PrintedFace {
+            file: Rc::new(file),
+            thicker: if has(DWRITE_FONT_SIMULATIONS_BOLD) { 1.0 / 32.0 } else { 0.0 },
+            slant: if has(DWRITE_FONT_SIMULATIONS_OBLIQUE) { 1.0 / 3.0 } else { 0.0 },
+            only: None,
+        })
+    };
+    of().into_iter().collect()
+}
+
+/// A table of the face's file.
+fn table_of(face: &IDWriteFontFace, tag: &[u8; 4]) -> Option<Vec<u8>> {
+    let (mut at, mut len, mut held, mut there) = (std::ptr::null_mut(), 0u32, std::ptr::null_mut(), windows::core::BOOL(0));
+    unsafe {
+        face.TryGetFontTable(u32::from_le_bytes(*tag), &mut at, &mut len, &mut held, &mut there).ok()?;
+        if !there.as_bool() { return None; }
+        let table = std::slice::from_raw_parts(at as *const u8, len as usize).to_vec();
+        face.ReleaseFontTable(held);
+        Some(table)
     }
 }
 
@@ -295,6 +337,44 @@ mod tests {
             ("NoSuchFamily-jas-b1", default),
             ("normal bold NoSuchFamily-jas-b1, AlsoNone", width("normal bold sans-serif")),
         ] { assert_eq!(width(font), want, "{font}"); }
+    }
+
+    /// A page is given the very face that draws: the same glyph for each letter, as
+    /// wide, and what DirectWrite makes itself said beside it (Lucida Console has no
+    /// bold and no italic file).
+    #[test]
+    fn a_page_is_given_the_face_that_draws() {
+        for font in ["Georgia", "normal bold Segoe UI", "italic normal Times New Roman", "Consolas", "NoSuchFamily-jas-b1"] {
+            let faces = printed_faces(font);
+            let [face] = &faces[..] else { panic!("{font}: {} faces", faces.len()) };
+            assert_eq!((face.thicker, face.slant), (0.0, 0.0), "{font}");
+            let drawn = font_face(&parse_font_spec(font)).expect("a face");
+            let wide = try_advance_of(font, 1000.0).expect("a measurer");
+            for c in "Hamburgefons 12,5 é—ж".chars() {
+                let mut glyph = [0u16];
+                unsafe { drawn.GetGlyphIndices([c as u32].as_mut_ptr(), 1, glyph.as_mut_ptr()).unwrap() };
+                assert_eq!(face.file.glyph(c), Some(glyph[0]), "{font}: {c}");
+                let (of_file, of_screen) = (face.file.advance(glyph[0]), wide(&c.to_string()));
+                assert!((of_file - of_screen).abs() < 0.01, "{font}: {c} is {of_file}, drawn {of_screen}");
+            }
+        }
+        for (font, thicker, leans) in [("Lucida Console", false, false), ("normal bold Lucida Console", true, false), ("italic normal Lucida Console", false, true)] {
+            let face = &printed_faces(font)[0];
+            assert_eq!((face.thicker > 0.0, face.slant > 0.0), (thicker, leans), "{font}");
+        }
+    }
+
+    /// So the exported page holds it, cut to its letters, and none of the faces every
+    /// reader has but the one the marks are in.
+    #[test]
+    fn an_exported_page_holds_the_face_that_draws() {
+        let doc = crate::geometry::svg::svg_to_document(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><text x=\"20\" y=\"60\" font-family=\"Georgia\" font-size=\"40\">Жук é</text></svg>");
+        let pdf = crate::geometry::pdf::document_to_pdf(&doc);
+        let said = String::from_utf8_lossy(&pdf);
+        assert_eq!((said.matches("/FontFile2").count(), said.matches("+Georgia /Encoding").count(), said.matches("/Type1").count()), (1, 1, 1), "{said}");
+        let whole = font_face(&parse_font_spec("Georgia")).map(|f| table_of(&f, b"glyf").unwrap().len()).unwrap();
+        assert!(pdf.len() < whole / 4, "{} bytes, of a face of {whole}", pdf.len());
     }
 
     /// Advances must scale with size and respond to letter spacing. This does

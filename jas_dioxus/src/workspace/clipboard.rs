@@ -793,8 +793,86 @@ fn download_bytes_in_browser(filename: &str, content: &[u8], mime_type: &str) {
     let _ = web_sys::Url::revoke_object_url(&url);
 }
 
+/// Export the document as a PDF, a download. Its letters are in this machine's faces
+/// where the browser gives them. It asks the person the first time, and its first list
+/// of them took from 5 to 154 seconds on one Mac (2026-12-19), so a notice says what is
+/// waited for and has a way out. The page is the drawing as it was when asked for.
+pub(crate) fn export_pdf(doc: &crate::document::document::Document, brushes: &serde_json::Value, filename: String) {
+    use crate::geometry::pdf;
+    let asked = {
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(brushes.clone());
+        let held = doc.print_preferences.graphics.font_download != crate::document::print_preferences::FontDownload::None;
+        if held && super::local_fonts::offered() { pdf::letters_printed(doc) } else { Default::default() }
+    };
+    if asked.is_empty() {
+        let _brushes = crate::algorithms::brush_json::register_brush_libraries(brushes.clone());
+        return download_bytes(&filename, &pdf::document_to_pdf(doc), "application/pdf");
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (doc, brushes) = (doc.clone(), brushes.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            let given = Rc::new(RefCell::new(super::local_fonts::Given::new()));
+            let found = given.clone();
+            let work = wasm_bindgen_futures::future_to_promise(async move {
+                let faces = super::local_fonts::faces_for(asked).await;
+                *found.borrow_mut() = faces;
+                Ok(wasm_bindgen::JsValue::NULL)
+            });
+            {
+                let notice = FontsNotice::new();
+                let first = notice.as_ref().map_or(work.clone(), |n| js_sys::Promise::race(&js_sys::Array::of2(&work, &n.without)));
+                let _ = wasm_bindgen_futures::JsFuture::from(first).await;
+            }
+            let given = given.take();
+            let faces: pdf::Faces = Rc::new(move |font| given.get(font).cloned().unwrap_or_default());
+            let _brushes = crate::algorithms::brush_json::register_brush_libraries(brushes);
+            download_bytes(&filename, &pdf::document_to_pdf_in(&doc, &faces), "application/pdf");
+        });
+    }
+}
+
+/// What is waited for, at the foot of the window while it lives.
+#[cfg(target_arch = "wasm32")]
+struct FontsNotice {
+    shown: web_sys::Element,
+    /// Kept when its button is pressed.
+    without: js_sys::Promise,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl FontsNotice {
+    fn new() -> Option<Self> {
+        let doc = web_sys::window()?.document()?;
+        let shown = doc.create_element("div").ok()?;
+        shown.set_id("jas-fonts-wait");
+        shown.set_attribute("role", "status").ok()?;
+        shown.set_attribute("style", "position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:100000;display:flex;gap:12px;align-items:center;\
+            padding:10px 14px;border-radius:6px;font:13px sans-serif;box-shadow:0 2px 12px rgba(0,0,0,0.4);\
+            background-color:var(--jas-pane-bg,#333);color:var(--jas-text,#eee)").ok()?;
+        shown.set_text_content(Some("Reading this computer's fonts for the PDF. The first time can take a minute or more."));
+        let button = doc.create_element("button").ok()?.dyn_into::<web_sys::HtmlElement>().ok()?;
+        button.set_text_content(Some("Export without them"));
+        shown.append_child(&button).ok()?;
+        doc.body()?.append_child(&shown).ok()?;
+        let without = js_sys::Promise::new(&mut |pressed, _| button.set_onclick(Some(&pressed)));
+        Some(Self { shown, without })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for FontsNotice {
+    fn drop(&mut self) {
+        self.shown.remove();
+    }
+}
+
 /// Trigger a file open dialog and load the file into a new tab.
-pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>) {
+pub(crate) fn open_file_dialog(
+    app: Rc<RefCell<AppState>>,
+    revision: Signal<u64>,
+    dialog_sig: Signal<Option<crate::interpreter::dialog_view::DialogState>>,
+) {
     let window = match web_sys::window() {
         Some(w) => w,
         None => return,
@@ -812,6 +890,7 @@ pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>
 
     let app2 = app.clone();
     let revision2 = revision;
+    let dialog_sig2 = dialog_sig;
     let input2 = input.clone();
     let onchange = Closure::wrap(Box::new(move |_evt: web_sys::Event| {
         let files = match input2.files() {
@@ -830,6 +909,7 @@ pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>
         let reader2 = reader.clone();
         let app3 = app2.clone();
         let mut revision3 = revision2;
+        let mut dialog_sig3 = dialog_sig2;
         let onload = Closure::wrap(Box::new(move |_evt: web_sys::Event| {
             let result = match reader2.result() {
                 Ok(r) => r,
@@ -853,6 +933,18 @@ pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>
             // returns to, standing in for the file JasSwift re-reads by path.
             st.add_tab(TabState::with_model_and_saved(model, Some(text.clone())));
             drop(st);
+            // Row 552: notify once on open when the file holds unread features.
+            // Saving on the web downloads a new file rather than overwriting,
+            // so `can_overwrite` is false.
+            if let Some(params) = crate::geometry::svg::svg_unread_notice_params(&text, false) {
+                let live_state = serde_json::Map::new();
+                crate::interpreter::dialog_view::open_dialog(
+                    &mut dialog_sig3,
+                    "open_unread_notice",
+                    &params,
+                    &live_state,
+                );
+            }
             revision3 += 1;
         }) as Box<dyn FnMut(web_sys::Event)>);
         reader.set_onload(Some(onload.as_ref().unchecked_ref()));

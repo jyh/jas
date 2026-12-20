@@ -554,6 +554,24 @@
       },
       "notes": "SVG 2 section 9.3.9 damaged path data (row 592c): curated syntax-fault shapes plus seeded random damaged paths, each verified against headless Chrome (getTotalLength, getBBox, getPointAtLength). A reader must start with M/m, stop at the first syntax fault without dropping earlier complete segments or fabricating coordinates, and finish in linear time on pathological input."
     },
+    "test_fixtures/svg_open_notice": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pins the unread SVG feature keys and the exact YAML-rendered notice sentence and overwrite-line visibility from workspace/dialogs/open_unread_notice.yaml; all three consumers assert against the corpus directly",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_open_unread_notice.py)",
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus)"
+      },
+      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml."
+    },
     "test_fixtures/text_session": {
       "kind": "fixtures",
       "required_consumers": [
@@ -920,6 +938,24 @@
         "swift": "path reference (preference_actions/toggle_brush_library_persistent.json)"
       },
       "notes": "STATUS-jas item 7: actions that write the user's preference overrides. Run inside each runner's preference suite (Swift's PreferenceWriteTests is .serialized), never the shared action corpus, because Swift's overrides are one process-wide store."
+    },
+    "test_fixtures/svg_gradients": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "None needed: every linear case's angle and remapped stops are verified directly against Chrome pixel renders, and each of the three readers imports the SVG and checks angle, stops, and radial aspect ratio against the shared fixture.",
+      "claim_style": {
+        "reference": "path reference (svg_gradients/linear_gradients.json)",
+        "rust": "path reference (svg_gradients/linear_gradients.json, include_str!)",
+        "swift": "path reference (svg_gradients/linear_gradients.json)"
+      },
+      "notes": "Row 606: standard SVG linear/radial gradient import — linear gradientTransform (rotate, translate, scale, skewX, reflection, OBB unit-space translate, href inheritance), userSpaceOnUse percentage coordinates and omitted defaults, and OBB diagonal linear gradients on non-square shapes."
     }
   },
   "known_gaps": [],

@@ -1,0 +1,117 @@
+{
+  "_doc": "Shared open-unread-notice parity corpus (row 552, first half). Pins which unread SVG features are reported when opening a file (only when used in the drawing, never dead <defs>) and the exact YAML-driven sentence and overwrite-warning visibility rendered by workspace/dialogs/open_unread_notice.yaml.",
+  "cases": [
+    {
+      "name": "clean_rect_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"red\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "clean_gradient_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"url(#g)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "clean_text_on_path_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><path id=\"p\" d=\"M10 50 L90 50\"/></defs><text><textPath href=\"#p\">Hello</textPath></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "unused_defs_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><clipPath id=\"c\"><rect width=\"10\" height=\"10\"/></clipPath><mask id=\"m\"><rect width=\"10\" height=\"10\" fill=\"white\"/></mask><filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter><pattern id=\"p\" width=\"4\" height=\"4\"><rect width=\"2\" height=\"2\"/></pattern><marker id=\"mk\"><path d=\"M0 0 L4 2 L0 4 Z\"/></marker><image id=\"im\" width=\"10\" height=\"10\" href=\"x.png\"/></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"green\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "none_attributes_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"blue\" clip-path=\"none\" mask=\"none\" filter=\"none\" marker-end=\"none\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "image_only_no_overwrite",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><image x=\"10\" y=\"10\" width=\"40\" height=\"40\" href=\"photo.png\"/></svg>",
+      "can_overwrite": false,
+      "expected_kinds": ["image"],
+      "expected_sentence": "This file has things that were left out: images.",
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "image_only_can_overwrite",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><image x=\"10\" y=\"10\" width=\"40\" height=\"40\" href=\"photo.png\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["image"],
+      "expected_sentence": "This file has things that were left out: images.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "image_and_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask></defs><image x=\"0\" y=\"0\" width=\"20\" height=\"20\" href=\"a.png\"/><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"red\" mask=\"url(#m)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["image", "mask"],
+      "expected_sentence": "This file has things that were left out: images and masks.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "image_mask_and_filter",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask><filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter></defs><image x=\"0\" y=\"0\" width=\"20\" height=\"20\" href=\"a.png\"/><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"red\" mask=\"url(#m)\" filter=\"url(#f)\"/></svg>",
+      "can_overwrite": false,
+      "expected_kinds": ["image", "mask", "filter"],
+      "expected_sentence": "This file has things that were left out: images, masks and filters.",
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "clip_path_via_style_attr",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><clipPath id=\"c\"><circle cx=\"50\" cy=\"50\" r=\"20\"/></clipPath></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" style=\"fill:red;clip-path:url(#c)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["clip_path"],
+      "expected_sentence": "This file has things that were left out: clipping paths.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "clip_path_via_css_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><style>.clipped { clip-path: url(#c); }</style><clipPath id=\"c\"><circle cx=\"50\" cy=\"50\" r=\"20\"/></clipPath></defs><rect class=\"clipped\" x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"red\"/></svg>",
+      "can_overwrite": false,
+      "expected_kinds": ["clip_path"],
+      "expected_sentence": "This file has things that were left out: clipping paths.",
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "pattern_fill_referenced",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><pattern id=\"p\" width=\"8\" height=\"8\" patternUnits=\"userSpaceOnUse\"><rect width=\"4\" height=\"4\" fill=\"black\"/></pattern></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#p)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["pattern"],
+      "expected_sentence": "This file has things that were left out: patterns.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "marker_end_referenced",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><marker id=\"arr\" markerWidth=\"6\" markerHeight=\"6\"><path d=\"M0 0 L6 3 L0 6 Z\"/></marker></defs><path d=\"M10 10 L90 10\" stroke=\"black\" marker-end=\"url(#arr)\"/></svg>",
+      "can_overwrite": false,
+      "expected_kinds": ["marker"],
+      "expected_sentence": "This file has things that were left out: markers.",
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "foreign_object_and_animation",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><foreignObject x=\"0\" y=\"0\" width=\"50\" height=\"50\"><div xmlns=\"http://www.w3.org/1999/xhtml\">hi</div></foreignObject><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"red\"><animate attributeName=\"opacity\" from=\"1\" to=\"0\" dur=\"2s\"/></rect></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["foreign_object", "animation"],
+      "expected_sentence": "This file has things that were left out: embedded objects and animations.",
+      "expected_overwrite_visible": true
+    }
+  ]
+}

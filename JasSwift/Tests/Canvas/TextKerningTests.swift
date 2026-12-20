@@ -27,7 +27,7 @@ private func places(_ parts: [(String, NSFont)], spacing: Double = 0) -> [Double
 }
 
 private func font(_ family: String, _ size: Double, bold: Bool = false) -> NSFont {
-    resolveFont(family: family, bold: bold, italic: false, size: size)
+    resolveFont(family: family, weight: bold ? "bold" : "normal", italic: false, size: size)
 }
 
 @Test func aLetterIsLaidOutWhereItIsDrawn() {

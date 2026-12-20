@@ -444,6 +444,9 @@ public struct ContentView: View {
                     .focusedSceneValue(\.openYamlDialog, { dialogId in
                         openYamlDialogFromMenu(dialogId)
                     })
+                    .focusedSceneValue(\.openYamlDialogWithParams, { dialogId, params in
+                        openYamlDialogFromMenu(dialogId, rawParams: params)
+                    })
                     .allowsHitTesting(false)
             }
             .overlay {
@@ -797,7 +800,7 @@ public struct ContentView: View {
     /// from workspace defaults and threads `active_document` into the
     /// outer scope so init: expressions can read persisted document
     /// fields (PRINT.md §Phase 1B; matches the Rust dispatch path).
-    private func openYamlDialogFromMenu(_ dialogId: String) {
+    private func openYamlDialogFromMenu(_ dialogId: String, rawParams: [String: Any] = [:]) {
         guard let model = workspace.activeModel else { return }
         let liveState = dialogStateScope(model: model)
         let outer: [String: Any] = [
@@ -805,7 +808,7 @@ public struct ContentView: View {
         ]
         yamlDialogState = openYamlDialogWithOuter(
             dialogId: dialogId,
-            rawParams: [:],
+            rawParams: rawParams,
             liveState: liveState,
             outerScope: outer
         )

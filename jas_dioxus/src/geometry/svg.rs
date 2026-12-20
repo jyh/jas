@@ -176,6 +176,29 @@ fn root_user_unit_pt(root: &XmlNode) -> f64 {
     if px_per_unit.is_finite() && px_per_unit > 0.0 { px_per_unit * PX_TO_PT } else { PX_TO_PT }
 }
 
+/// Viewport size `(vw, vh)` in pt for resolving `%` lengths in
+/// `gradientUnits="userSpaceOnUse"` (SVG 1.1 §7.10, §13.2.2): `viewBox`
+/// width/height when valid, else root `width`/`height` (falling back to the
+/// SVG default viewport `300x150` px). Uses [`pt`] so it inherits the root's
+/// user-unit scale.
+fn root_viewport_pt(root: &XmlNode) -> (f64, f64) {
+    let vb: Vec<f64> = root.attrs.get("viewBox")
+        .map(|v| v.split([',', ' ', '\t', '\n']).filter(|t| !t.is_empty()).filter_map(|t| t.parse().ok()).collect())
+        .unwrap_or_default();
+    if vb.len() == 4 && vb[2] > 0.0 && vb[3] > 0.0 {
+        return (pt(vb[2]), pt(vb[3]));
+    }
+    let w = root.attrs.get("width")
+        .and_then(|s| absolute_length_px(s))
+        .filter(|&v| v > 0.0)
+        .unwrap_or(300.0);
+    let h = root.attrs.get("height")
+        .and_then(|s| absolute_length_px(s))
+        .filter(|&v| v > 0.0)
+        .unwrap_or(150.0);
+    (w * PX_TO_PT, h * PX_TO_PT)
+}
+
 /// The workspace-private stroke PROFILE attributes: the brush slug, its
 /// per-instance overrides, and the variable-width points.
 ///
@@ -686,22 +709,29 @@ thread_local! {
     /// as [`USER_UNIT_PT`] is, so one import cannot leak into the next.
     static STD_GRADIENTS: std::cell::RefCell<HashMap<String, StdGradientDef>> =
         std::cell::RefCell::new(HashMap::new());
+    /// Root SVG viewport `(vw, vh)` in pt for `%` lengths in `userSpaceOnUse`
+    /// gradients; bound alongside [`STD_GRADIENTS`] by [`StdGradientScope`].
+    static SVG_VIEWPORT_PT: std::cell::Cell<(f64, f64)> =
+        const { std::cell::Cell::new((300.0 * PX_TO_PT, 150.0 * PX_TO_PT)) };
 }
 
-struct StdGradientScope(HashMap<String, StdGradientDef>);
+struct StdGradientScope(HashMap<String, StdGradientDef>, (f64, f64));
 
 impl StdGradientScope {
     fn enter(root: &XmlNode) -> Self {
         let mut found = HashMap::new();
         collect_std_gradients(root, None, &mut found);
         resolve_std_gradient_hrefs(&mut found);
-        StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)))
+        let prev_defs = STD_GRADIENTS.with(|c| c.replace(found));
+        let prev_vp = SVG_VIEWPORT_PT.with(|c| c.replace(root_viewport_pt(root)));
+        StdGradientScope(prev_defs, prev_vp)
     }
 }
 
 impl Drop for StdGradientScope {
     fn drop(&mut self) {
         STD_GRADIENTS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.0));
+        SVG_VIEWPORT_PT.with(|c| c.set(self.1));
     }
 }
 
@@ -839,45 +869,117 @@ fn paint_url_id(v: &str) -> Option<&str> {
 }
 
 /// A standard gradient as the jas gradient that PAINTS THE SAME RAMP on
-/// `bbox` (I1b-2). The painter resolves a jas linear gradient as a ramp from
-/// `centre - hd*u` to `centre + hd*u` (hd = half the bbox diagonal), and the
-/// file's vector `P0 -> P1` is in general shorter and offset. That vector is
-/// exactly the ramp of a square box of side `|P1-P0|/sqrt(2)` centred on its
-/// midpoint, so `gradient_remap::remap_linear_stops` re-expresses the stops
-/// on the element's own box, clipping with interpolated end colours.
+/// `bbox` (I1b-2, Row 606). The painter resolves a jas linear gradient as a
+/// ramp from `centre - hd*u` to `centre + hd*u` (hd = half the bbox diagonal).
+/// For linear gradients, both `gradientUnits="objectBoundingBox"` (whose box
+/// mapping `B` stretches a diagonal non-uniformly on non-square shapes) and
+/// `gradientTransform` compose into one 2D affine map `A` from gradient space
+/// into user pt space. Iso-colour bands perpendicular to `v = P1 - P0` map to
+/// `t = A_lin * (-v_y, v_x)`; the user-space ramp direction `u` is the unit
+/// normal to `t` oriented so `(A(P1) - A(P0)) · u > 0`, and the ramp spans
+/// `[A(P0)·u, A(P1)·u]`. That span is the ramp of a square box of side
+/// `span/sqrt(2)` centred on `(A(P0) + A(P1))/2`, so
+/// `gradient_remap::remap_linear_stops` re-expresses the stops on the element's
+/// own box, clipping with interpolated end colours.
+/// In `userSpaceOnUse`, `%` lengths (including omitted SVG defaults `x1=0%`,
+/// `y1=0%`, `x2=100%`, `y2=0%`, `r=50%`) resolve against the SVG viewport.
 /// RADIAL is re-centred on the bbox (JYH 2026-07-26: the model has no anchor),
 /// and its radius maps to `aspect_ratio`. `href` inheritance is resolved before
-/// this runs (I1b-3, `resolve_std_gradient_hrefs`). `gradientTransform`,
-/// `spreadMethod` and `fx`/`fy` are not read: the jas model has no spread mode
-/// and no focal point, so those two wait on a model ruling.
+/// this runs (I1b-3, `resolve_std_gradient_hrefs`). `spreadMethod` and
+/// `fx`/`fy` wait on a model ruling.
 fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Option<Gradient> {
     if def.stops.len() < 2 {
         return None;
     }
     let (bx, by, bw, bh) = bbox;
-    let num = |k: &str, d: f64| -> f64 {
+    let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
+    let num_obb = |k: &str, d: f64| -> f64 {
         match def.attrs.get(k).map(|v| v.trim()) {
             Some(v) => match v.strip_suffix('%') {
-                Some(p) => p.parse::<f64>().map(|x| x / 100.0).unwrap_or(d),
+                Some(p) => p.trim().parse::<f64>().map(|x| x / 100.0).unwrap_or(d),
                 None => v.parse::<f64>().unwrap_or(d),
             },
             None => d,
         }
     };
-    let px_or_frac = |v: f64, origin: f64, extent: f64| {
-        if def.user_space { pt(v) } else { origin + v * extent }
+    let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
+        match def.attrs.get(k).map(|v| v.trim()) {
+            Some(v) => match v.strip_suffix('%') {
+                Some(p) => p.trim().parse::<f64>()
+                    .map(|x| (x / 100.0) * ref_pt)
+                    .unwrap_or(default_frac * ref_pt),
+                None => absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt),
+            },
+            None => default_frac * ref_pt,
+        }
     };
     if !def.radial {
-        let (x0, y0) = (px_or_frac(num("x1", 0.0), bx, bw), px_or_frac(num("y1", 0.0), by, bh));
-        let (x1, y1) = (px_or_frac(num("x2", 1.0), bx, bw), px_or_frac(num("y2", 0.0), by, bh));
-        let d = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
-        if d <= 0.0 {
+        let (gx0, gy0, gx1, gy1) = if def.user_space {
+            (
+                len_usu("x1", 0.0, vp_w),
+                len_usu("y1", 0.0, vp_h),
+                len_usu("x2", 1.0, vp_w),
+                len_usu("y2", 0.0, vp_h),
+            )
+        } else {
+            (
+                num_obb("x1", 0.0),
+                num_obb("y1", 0.0),
+                num_obb("x2", 1.0),
+                num_obb("y2", 0.0),
+            )
+        };
+        let vx = gx1 - gx0;
+        let vy = gy1 - gy0;
+        if vx * vx + vy * vy <= 0.0 {
             return None;
         }
-        // `+ 0.0` turns the -0.0 a horizontal vector yields into 0.0.
-        let angle = (-(y1 - y0)).atan2(x1 - x0).to_degrees() + 0.0;
-        let side = d / std::f64::consts::SQRT_2;
-        let parent = ((x0 + x1) / 2.0 - side / 2.0, (y0 + y1) / 2.0 - side / 2.0, side, side);
+        let m = def.attrs.get("gradientTransform")
+            .and_then(|v| parse_transform_str(v, def.user_space))
+            .unwrap_or(Transform::IDENTITY);
+        let det_m = m.a * m.d - m.b * m.c;
+        if det_m.abs() <= 1e-12 {
+            return None;
+        }
+        let a = if def.user_space {
+            m
+        } else {
+            Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by }.multiply(&m)
+        };
+        let q0 = a.apply_point(gx0, gy0);
+        let q1 = a.apply_point(gx1, gy1);
+        let det = a.a * a.d - a.b * a.c;
+        let (ux, uy) = if det.abs() > 1e-12 {
+            let tx = -a.a * vy + a.c * vx;
+            let ty = -a.b * vy + a.d * vx;
+            let tlen = tx.hypot(ty);
+            if tlen <= 1e-12 {
+                return None;
+            }
+            let sign = if det < 0.0 { -1.0 } else { 1.0 };
+            (sign * ty / tlen, sign * -tx / tlen)
+        } else {
+            let dx = q1.0 - q0.0;
+            let dy = q1.1 - q0.1;
+            let d = dx.hypot(dy);
+            if d <= 0.0 {
+                return None;
+            }
+            (dx / d, dy / d)
+        };
+        let s0 = q0.0 * ux + q0.1 * uy;
+        let s1 = q1.0 * ux + q1.1 * uy;
+        let span = s1 - s0;
+        if !(span > 0.0 && span.is_finite()) {
+            return None;
+        }
+        // `+ 0.0` normalizes -0.0 to +0.0 before atan2 so horizontal gradients
+        // yield 0.0 (right) or +180.0 (left) deterministically across ports.
+        let angle = (-uy + 0.0).atan2(ux).to_degrees() + 0.0;
+        let side = span / std::f64::consts::SQRT_2;
+        let mid_x = (q0.0 + q1.0) / 2.0;
+        let mid_y = (q0.1 + q1.1) / 2.0;
+        let parent = (mid_x - side / 2.0, mid_y - side / 2.0, side, side);
         // The remap's arithmetic depends on where the shape sits, so one
         // gradient on same-sized shapes came back with locations differing in
         // the last bits (flask STATUS §530) and read as a mixed selection.
@@ -889,7 +991,12 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         return Some(Gradient { gtype: GradientType::Linear, angle, stops, ..Gradient::default() });
     }
     let half = bw.max(bh) / 2.0;
-    let r = if def.user_space { pt(num("r", 0.5)) } else { num("r", 0.5) * bw.max(bh) };
+    let r = if def.user_space {
+        let vp_diag = vp_w.hypot(vp_h) / std::f64::consts::SQRT_2;
+        len_usu("r", 0.5, vp_diag)
+    } else {
+        num_obb("r", 0.5) * bw.max(bh)
+    };
     let aspect_ratio = if half > 0.0 { (100.0 * r / half).clamp(1.0, 1000.0) } else { 100.0 };
     Some(Gradient { gtype: GradientType::Radial, aspect_ratio, stops: def.stops.clone(), ..Gradient::default() })
 }
@@ -2491,10 +2598,14 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
 /// than as the part it could read, which would place the element somewhere
 /// the file never put it.
 fn parse_transform(node: &XmlNode) -> Option<Transform> {
-    let val = node.attrs.get("transform")?;
+    parse_transform_str(node.attrs.get("transform")?, true)
+}
+
+fn parse_transform_str(val: &str, scale_lengths: bool) -> Option<Transform> {
     // `None` until the first function, which is then taken AS IS: composing
     // it onto the identity would compute `1*(-0) + 0*1 = +0` and lose the
     // sign of a zero entry, and a saved matrix must reopen bit-exactly.
+    let len = |v: f64| if scale_lengths { pt(v) } else { v };
     let mut acc: Option<Transform> = None;
     let mut rest = val.trim();
     while !rest.is_empty() {
@@ -2503,13 +2614,13 @@ fn parse_transform(node: &XmlNode) -> Option<Transform> {
         let close = rest[open..].find(')')? + open;
         let args = foreign::Numbers::new(&rest[open + 1..close]).all()?;
         let f = match (name, args.as_slice()) {
-            ("matrix", [a, b, c, d, e, f]) => Transform { a: *a, b: *b, c: *c, d: *d, e: pt(*e), f: pt(*f) },
-            ("translate", [tx]) => Transform::translate(pt(*tx), 0.0),
-            ("translate", [tx, ty]) => Transform::translate(pt(*tx), pt(*ty)),
+            ("matrix", [a, b, c, d, e, f]) => Transform { a: *a, b: *b, c: *c, d: *d, e: len(*e), f: len(*f) },
+            ("translate", [tx]) => Transform::translate(len(*tx), 0.0),
+            ("translate", [tx, ty]) => Transform::translate(len(*tx), len(*ty)),
             ("scale", [sx]) => Transform::scale(*sx, *sx),
             ("scale", [sx, sy]) => Transform::scale(*sx, *sy),
             ("rotate", [a]) => Transform::rotate(*a),
-            ("rotate", [a, cx, cy]) => Transform::rotate(*a).around_point(pt(*cx), pt(*cy)),
+            ("rotate", [a, cx, cy]) => Transform::rotate(*a).around_point(len(*cx), len(*cy)),
             ("skewX", [a]) => Transform::shear(a.to_radians().tan(), 0.0),
             ("skewY", [a]) => Transform::shear(0.0, a.to_radians().tan()),
             _ => return None,
@@ -3784,6 +3895,185 @@ fn open_pages(doc: &mut Document, svg: &str) {
         }
     }
     crate::document::artboard::ensure_artboards_invariant(&mut doc.artboards, None);
+}
+
+const UNREAD_ORDER: &[&str] = &[
+    "image",
+    "clip_path",
+    "mask",
+    "filter",
+    "pattern",
+    "marker",
+    "foreign_object",
+    "animation",
+];
+
+fn unread_extract_url_id(val: &str) -> Option<&str> {
+    let trimmed = val.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let start = lower.find("url(")? + 4;
+    let rest = &trimmed[start..];
+    let end = rest.find(')')?;
+    let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    inner.strip_prefix('#')
+}
+
+fn unread_has_url(val: Option<&str>) -> bool {
+    let Some(v) = val else { return false };
+    let low = v.trim().to_ascii_lowercase();
+    !low.is_empty() && low != "none" && low.contains("url(")
+}
+
+fn unread_collect_defs<'a>(
+    root: &'a XmlNode,
+    pattern_ids: &mut std::collections::HashSet<&'a str>,
+    by_id: &mut std::collections::HashMap<&'a str, &'a XmlNode>,
+) -> usize {
+    let mut stack = vec![root];
+    let mut count = 0usize;
+    while let Some(node) = stack.pop() {
+        count += 1;
+        if let Some(id) = node.attrs.get("id").map(|s| s.as_str()).filter(|s| !s.is_empty()) {
+            by_id.insert(id, node);
+            if strip_ns(&node.tag) == "pattern" {
+                pattern_ids.insert(id);
+            }
+        }
+        for child in node.children.iter().rev() {
+            stack.push(child);
+        }
+    }
+    count
+}
+
+fn unread_scan_iterative<'a>(
+    root: &'a XmlNode,
+    total_nodes: usize,
+    pattern_ids: &std::collections::HashSet<&'a str>,
+    by_id: &std::collections::HashMap<&'a str, &'a XmlNode>,
+    found: &mut std::collections::HashSet<&'static str>,
+) -> usize {
+    let max_visits = total_nodes.saturating_mul(10).max(64);
+    let mut visited_refs = std::collections::HashSet::new();
+    let mut worklist: Vec<(&'a XmlNode, bool)> = vec![(root, false)];
+    let mut visits = 0usize;
+
+    while let Some((node, in_use_target)) = worklist.pop() {
+        visits += 1;
+        if visits > max_visits {
+            break;
+        }
+        let tag = strip_ns(&node.tag);
+        if !in_use_target
+            && matches!(
+                tag,
+                "defs" | "clipPath" | "mask" | "filter" | "pattern" | "marker"
+                    | "metadata" | "title" | "desc" | "style" | "script" | "namedview" | "symbol"
+            )
+        {
+            continue;
+        }
+        match tag {
+            "image" => { found.insert("image"); }
+            "foreignObject" | "video" | "audio" => { found.insert("foreign_object"); }
+            "animate" | "animateTransform" | "animateMotion" | "set" => { found.insert("animation"); }
+            _ => {}
+        }
+
+        if unread_has_url(node.attrs.get("clip-path").map(|s| s.as_str())) {
+            found.insert("clip_path");
+        }
+        if unread_has_url(node.attrs.get("mask").map(|s| s.as_str())) {
+            found.insert("mask");
+        }
+        if unread_has_url(node.attrs.get("filter").map(|s| s.as_str())) {
+            found.insert("filter");
+        }
+        for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
+            if unread_has_url(node.attrs.get(mk).map(|s| s.as_str())) {
+                found.insert("marker");
+            }
+        }
+        for pk in ["fill", "stroke"] {
+            if let Some(val) = node.attrs.get(pk) {
+                if let Some(uid) = unread_extract_url_id(val) {
+                    if pattern_ids.contains(uid) {
+                        found.insert("pattern");
+                    }
+                }
+            }
+        }
+
+        for child in node.children.iter().rev() {
+            worklist.push((child, false));
+        }
+        if tag == "use" {
+            let href = node
+                .attrs
+                .get("href")
+                .or_else(|| node.attrs.get("xlink:href"))
+                .map(|s| s.trim())
+                .unwrap_or("");
+            if let Some(tid) = href.strip_prefix('#') {
+                if let Some(&target) = by_id.get(tid) {
+                    if visited_refs.insert(tid) {
+                        worklist.push((target, true));
+                    }
+                }
+            }
+        }
+    }
+    visits
+}
+
+fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
+    let Some(mut root) = parse_xml(svg) else {
+        return (Vec::new(), 0, 0);
+    };
+    let mut sheet = String::new();
+    collect_style_text(&root, &mut sheet);
+    let rules = parse_stylesheet(&sheet);
+    apply_css(&mut root, &rules, &mut Vec::new());
+
+    let mut pattern_ids = std::collections::HashSet::new();
+    let mut by_id = std::collections::HashMap::new();
+    let total_nodes = unread_collect_defs(&root, &mut pattern_ids, &mut by_id);
+
+    let mut found = std::collections::HashSet::new();
+    let visits = unread_scan_iterative(&root, total_nodes, &pattern_ids, &by_id, &mut found);
+
+    let parts = UNREAD_ORDER.iter().copied().filter(|k| found.contains(k)).collect();
+    (parts, visits, total_nodes)
+}
+
+/// Return canonical unread feature keys actually used in the SVG drawing
+/// (row 552, first half). Unused definitions inside `<defs>` are ignored.
+/// Mirrors Swift `svgUnreadParts` and Python `svg_unread_parts`.
+pub fn svg_unread_parts(svg: &str) -> Vec<&'static str> {
+    svg_unread_parts_counted(svg).0
+}
+
+/// Parameters for `workspace/dialogs/open_unread_notice.yaml` when opening
+/// `svg`, or `None` when nothing in the drawing was left out. `can_overwrite`
+/// is true where File > Save overwrites the opened file on disk, and false
+/// where saving makes a new file (the web downloads one).
+pub fn svg_unread_notice_params(
+    svg: &str,
+    can_overwrite: bool,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let parts = svg_unread_parts(svg);
+    if parts.is_empty() {
+        return None;
+    }
+    let mut params = serde_json::Map::new();
+    for &k in UNREAD_ORDER {
+        params.insert(k.to_string(), serde_json::Value::Bool(parts.contains(&k)));
+    }
+    params.insert("can_overwrite".to_string(), serde_json::Value::Bool(can_overwrite));
+    Some(params)
 }
 
 /// The page a file states on its root when it declares none of its own: the
@@ -7826,7 +8116,183 @@ mod damaged_path_data_tests {
         assert!(parse_path_d(&"1 ".repeat(20000)).is_empty());
         assert!(parse_path_d(&",,".repeat(20000)).is_empty());
         let long_cut = format!("M10 10 {}X {}", "L20 20 ".repeat(2000), "L30 30 ".repeat(2000));
-        assert_eq!(parse_path_d(&long_cut).len(), 2001);
+        assert_eq!(path_kinds(&parse_path_d(&long_cut)).len(), 2001);
         assert!(start.elapsed().as_secs_f64() < 2.0, "path parser exceeded 2s budget");
+    }
+
+    #[test]
+    fn svg_linear_gradients_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_gradients/linear_gradients.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 14);
+
+        let angle_diff = |a: f64, b: f64| -> f64 {
+            let mut d = (a - b) % 360.0;
+            if d > 180.0 { d -= 360.0; }
+            if d < -180.0 { d += 360.0; }
+            d.abs()
+        };
+
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = c["svg"].as_str().unwrap();
+            let doc = svg_to_document(svg);
+            let Element::Rect(r) = doc.layers[0].children().unwrap()[0].as_ref() else {
+                panic!("{name}: expected Rect");
+            };
+            let g = r.fill_gradient.as_ref().unwrap_or_else(|| panic!("{name}: fill_gradient missing"));
+            if c["expected_type"].as_str().unwrap() == "linear" {
+                assert_eq!(g.gtype, GradientType::Linear, "{name}: expected linear");
+                let want_angle = c["expected_angle"].as_f64().unwrap();
+                assert!(
+                    angle_diff(g.angle, want_angle) < 1e-2,
+                    "{name}: angle={:.4}, expected {:.4}",
+                    g.angle,
+                    want_angle
+                );
+                let want_stops = c["expected_stops"].as_array().unwrap();
+                assert_eq!(g.stops.len(), want_stops.len(), "{name}: stop count");
+                for (idx, (got, want)) in g.stops.iter().zip(want_stops.iter()).enumerate() {
+                    let wloc = want["location"].as_f64().unwrap();
+                    assert!(
+                        (got.location - wloc).abs() < 1e-2,
+                        "{name}[{idx}]: location={:.4}, expected {:.4}",
+                        got.location,
+                        wloc
+                    );
+                    let (cr, cg, cb, _) = got.color.to_rgba();
+                    let got_rgb = [(cr * 255.0).round() as i32, (cg * 255.0).round() as i32, (cb * 255.0).round() as i32];
+                    let wrgb: Vec<i32> = want["rgb"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap() as i32).collect();
+                    for ch in 0..3 {
+                        assert!(
+                            (got_rgb[ch] - wrgb[ch]).abs() <= 1,
+                            "{name}[{idx}]: rgb={got_rgb:?}, expected {wrgb:?}"
+                        );
+                    }
+                }
+            } else {
+                assert_eq!(g.gtype, GradientType::Radial, "{name}: expected radial");
+                let want_ar = c["expected_aspect_ratio"].as_f64().unwrap();
+                assert!(
+                    (g.aspect_ratio - want_ar).abs() < 1e-1,
+                    "{name}: aspect_ratio={:.4}, expected {:.4}",
+                    g.aspect_ratio,
+                    want_ar
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn svg_open_unread_notice_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/unread_parts.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 14);
+
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
+        let dlg_spec = ws.dialog("open_unread_notice").expect("open_unread_notice dialog exists");
+        assert_eq!(dlg_spec["summary"].as_str(), Some("Some Parts Were Left Out"));
+        let children = dlg_spec["content"]["children"].as_array().expect("dialog children");
+        let text_nodes: Vec<&serde_json::Value> = children
+            .iter()
+            .filter(|c| c.get("type").and_then(|t| t.as_str()) == Some("text"))
+            .collect();
+        assert_eq!(text_nodes.len(), 2);
+
+        let empty_state = serde_json::Map::new();
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = c["svg"].as_str().unwrap();
+            let can_overwrite = c["can_overwrite"].as_bool().unwrap();
+            let expected_kinds: Vec<&str> = c["expected_kinds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+
+            let got = svg_unread_parts(svg);
+            assert_eq!(got, expected_kinds, "{name}: unread kinds mismatch");
+
+            let params = svg_unread_notice_params(svg, can_overwrite);
+            if expected_kinds.is_empty() {
+                assert!(params.is_none(), "{name}: expected no dialog params");
+                continue;
+            }
+            let params = params.unwrap_or_else(|| panic!("{name}: expected dialog params"));
+            let ds = crate::interpreter::dialog_state::build_dialog_state(
+                "open_unread_notice",
+                &params,
+                &empty_state,
+                &serde_json::Value::Null,
+            )
+            .unwrap_or_else(|| panic!("{name}: dialog failed to open"));
+
+            let ctx = serde_json::json!({
+                "state": {},
+                "dialog": ds.state,
+                "param": ds.params,
+            });
+            let line1 = crate::interpreter::expr::eval_text(
+                text_nodes[0]["content"].as_str().unwrap(),
+                &ctx,
+            );
+            assert_eq!(
+                line1,
+                c["expected_sentence"].as_str().unwrap(),
+                "{name}: rendered sentence mismatch"
+            );
+            let vis2 = crate::interpreter::expr::eval(
+                text_nodes[1]["bind"]["visible"].as_str().unwrap(),
+                &ctx,
+            )
+            .to_bool();
+            assert_eq!(
+                vis2,
+                c["expected_overwrite_visible"].as_bool().unwrap(),
+                "{name}: overwrite line visibility mismatch"
+            );
+            let line2 = crate::interpreter::expr::eval_text(
+                text_nodes[1]["content"].as_str().unwrap(),
+                &ctx,
+            );
+            assert_eq!(line2, "If you save over it, they will be gone.");
+        }
+    }
+
+    #[test]
+    fn svg_unread_parts_deep_use_chain_and_cycles() {
+        // Row 552 (#1411 review): 20,000-use chain must not overflow the stack
+        // (tested on a 2 MB thread matching WASM/worker stack constraints), and
+        // 2-node / self-use cycles must terminate cleanly under a visit bound.
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let n = 20_000usize;
+                let mut chain = String::with_capacity(n * 36 + 128);
+                chain.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="u0" width="10" height="10" href="x.png"/>"#);
+                for i in 1..=n {
+                    use std::fmt::Write;
+                    let _ = write!(&mut chain, r##"<use id="u{i}" href="#u{}"/>"##, i - 1);
+                }
+                chain.push_str(&format!(r##"</defs><use href="#u{n}"/></svg>"##));
+                let (parts, visits, total) = svg_unread_parts_counted(&chain);
+                assert_eq!(parts, vec!["image"]);
+                assert!(visits <= total * 10, "chain visits={visits} exceeded 10x total={total}");
+
+                let two_cycle = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="a" href="#b"/><use id="b" href="#a"/></defs><use href="#a"/></svg>"##;
+                let (parts2, visits2, total2) = svg_unread_parts_counted(two_cycle);
+                assert!(parts2.is_empty());
+                assert!(visits2 <= total2 * 10, "two-cycle visits={visits2} exceeded 10x total={total2}");
+
+                let self_cycle = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="s" href="#s"/></defs><use href="#s"/></svg>"##;
+                let (parts3, visits3, total3) = svg_unread_parts_counted(self_cycle);
+                assert!(parts3.is_empty());
+                assert!(visits3 <= total3 * 10, "self-cycle visits={visits3} exceeded 10x total={total3}");
+            })
+            .expect("spawn test thread");
+        handle.join().expect("deep use chain / cycle test panicked");
     }
 }

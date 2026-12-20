@@ -2228,3 +2228,177 @@ private func everyFieldTspan() -> Tspan {
         }
     }
 }
+
+/// Row 606: `svg_gradients/linear_gradients.json` — linear `gradientTransform`,
+/// `userSpaceOnUse` % coords and omitted defaults, and OBB diagonal on non-square shapes.
+@Test func svgLinearGradientsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_gradients/linear_gradients.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+
+    func angleDiff(_ a: Double, _ b: Double) -> Double {
+        var d = (a - b).truncatingRemainder(dividingBy: 360.0)
+        if d > 180.0 { d -= 360.0 }
+        if d < -180.0 { d += 360.0 }
+        return abs(d)
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let doc = svgToDocument(svg)
+        guard case .rect(let r) = doc.layers[0].children[0] else {
+            Issue.record("\(name): expected rect"); continue
+        }
+        let g = try #require(r.fillGradient, "\(name): fillGradient missing")
+        let expectedType = try #require(c["expected_type"] as? String)
+        if expectedType == "linear" {
+            #expect(g.type == .linear, "\(name): expected linear")
+            let wantAngle = try #require(c["expected_angle"] as? Double)
+            #expect(angleDiff(g.angle, wantAngle) < 1e-2,
+                    "\(name): angle=\(g.angle), expected \(wantAngle)")
+            let wantStops = try #require(c["expected_stops"] as? [[String: Any]])
+            #expect(g.stops.count == wantStops.count, "\(name): stop count")
+            for (idx, (got, want)) in zip(g.stops, wantStops).enumerated() {
+                let wloc = try #require(want["location"] as? Double)
+                #expect(abs(got.location - wloc) < 1e-2,
+                        "\(name)[\(idx)]: location=\(got.location), expected \(wloc)")
+                let col = Color.fromHex(got.color) ?? .black
+                let (cr, cg, cb, _) = col.toRgba()
+                let gotRgb = [Int((cr * 255).rounded()), Int((cg * 255).rounded()), Int((cb * 255).rounded())]
+                let wrgb = try #require(want["rgb"] as? [Int])
+                for ch in 0..<3 {
+                    #expect(abs(gotRgb[ch] - wrgb[ch]) <= 1,
+                            "\(name)[\(idx)]: rgb=\(gotRgb), expected \(wrgb)")
+                }
+            }
+        } else {
+            #expect(g.type == .radial, "\(name): expected radial")
+            let wantAr = try #require(c["expected_aspect_ratio"] as? Double)
+            #expect(abs(g.aspectRatio - wantAr) < 1e-1,
+                    "\(name): aspectRatio=\(g.aspectRatio), expected \(wantAr)")
+        }
+    }
+}
+
+/// Row 606: bare `url(#id)` on fill or stroke has an empty fallback and must not
+/// print an "unrecognized SVG color value" warning to stdout.
+@Test func svgUrlPaintEmitsNoStdoutWarning() throws {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+      <defs>
+        <linearGradient id="g">
+          <stop offset="0%" stop-color="#ff0000"/>
+          <stop offset="100%" stop-color="#0000ff"/>
+        </linearGradient>
+      </defs>
+      <rect x="0" y="0" width="100" height="100" fill="url(#g)" stroke="url(#g)" stroke-width="2"/>
+    </svg>
+    """
+    let pipe = Pipe()
+    fflush(stdout)
+    let savedStdout = dup(STDOUT_FILENO)
+    dup2(pipe.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
+    let doc = svgToDocument(svg)
+    fflush(stdout)
+    dup2(savedStdout, STDOUT_FILENO)
+    close(savedStdout)
+    try pipe.fileHandleForWriting.close()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    let captured = String(data: data, encoding: .utf8) ?? ""
+    #expect(!doc.layers.isEmpty)
+    #expect(!captured.contains("unrecognized SVG color"),
+            "unexpected stdout warning: \(captured)")
+}
+
+/// Row 552: `svg_open_notice/unread_parts.json` — unread SVG feature detection
+/// and YAML-driven open-unread-notice dialog rendering (words + overwrite line).
+@Test func svgOpenUnreadNoticeCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/unread_parts.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+
+    let ws = try #require(WorkspaceData.load())
+    let dlgSpec = try #require(ws.dialog("open_unread_notice"))
+    #expect(dlgSpec["summary"] as? String == "Some Parts Were Left Out")
+    let content = try #require(dlgSpec["content"] as? [String: Any])
+    let children = try #require(content["children"] as? [[String: Any]])
+    let textNodes = children.filter { ($0["type"] as? String) == "text" }
+    #expect(textNodes.count == 2)
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let canOverwrite = try #require(c["can_overwrite"] as? Bool)
+        let expectedKinds = try #require(c["expected_kinds"] as? [String])
+
+        let got = svgUnreadParts(svg)
+        #expect(got == expectedKinds, "\(name): unread kinds mismatch")
+
+        let params = svgUnreadNoticeParams(svg, canOverwrite: canOverwrite)
+        if expectedKinds.isEmpty {
+            #expect(params == nil, "\(name): expected no dialog params")
+            continue
+        }
+        let nonNilParams = try #require(params, "\(name): expected dialog params")
+        let ds = try #require(
+            openYamlDialog(dialogId: "open_unread_notice", rawParams: nonNilParams, liveState: [:]),
+            "\(name): dialog failed to open"
+        )
+        let ctx: [String: Any] = [
+            "state": [:] as [String: Any],
+            "dialog": ds.state,
+            "param": ds.params,
+        ]
+        let line1Template = try #require(textNodes[0]["content"] as? String)
+        let line1 = evaluateText(line1Template, context: ctx)
+        let wantSentence = try #require(c["expected_sentence"] as? String)
+        #expect(line1 == wantSentence, "\(name): rendered sentence mismatch")
+
+        let bind = try #require(textNodes[1]["bind"] as? [String: Any])
+        let visExpr = try #require(bind["visible"] as? String)
+        let vis2 = evaluate(visExpr, context: ctx).toBool()
+        let wantVis = try #require(c["expected_overwrite_visible"] as? Bool)
+        #expect(vis2 == wantVis, "\(name): overwrite visibility mismatch")
+
+        let line2Template = try #require(textNodes[1]["content"] as? String)
+        let line2 = evaluateText(line2Template, context: ctx)
+        #expect(line2 == "If you save over it, they will be gone.")
+    }
+}
+
+/// Row 552 (#1411 review): a 20,000-use chain must not overflow the stack,
+/// and 2-node / self-use cycles must terminate with bounded visits.
+@Test func svgUnreadPartsDeepUseChainAndCycles() {
+    let n = 20_000
+    var parts: [String] = [
+        #"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="u0" width="10" height="10" href="x.png"/>"#,
+    ]
+    parts.reserveCapacity(n + 2)
+    for i in 1...n {
+        parts.append("<use id=\"u\(i)\" href=\"#u\(i - 1)\"/>")
+    }
+    parts.append("</defs><use href=\"#u\(n)\"/></svg>")
+    let chainSvg = parts.joined()
+    let r1 = svgUnreadPartsCounted(chainSvg)
+    #expect(r1.parts == ["image"])
+    #expect(r1.visits <= r1.totalNodes * 10)
+
+    let twoCycle = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="a" href="#b"/><use id="b" href="#a"/></defs><use href="#a"/></svg>"##
+    let r2 = svgUnreadPartsCounted(twoCycle)
+    #expect(r2.parts.isEmpty)
+    #expect(r2.visits <= r2.totalNodes * 10)
+
+    let selfCycle = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><use id="s" href="#s"/></defs><use href="#s"/></svg>"##
+    let r3 = svgUnreadPartsCounted(selfCycle)
+    #expect(r3.parts.isEmpty)
+    #expect(r3.visits <= r3.totalNodes * 10)
+}

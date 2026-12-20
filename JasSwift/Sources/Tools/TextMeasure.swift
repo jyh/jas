@@ -12,7 +12,7 @@ import Foundation
 /// Without `ligatures` each letter is a sign of its own, as in a tracked line: the
 /// spacing goes after every letter.
 public func makeMeasurer(family: String, weight: String, style: String, size: Double, ligatures: Bool = true) -> (String) -> Double {
-    let font = resolveFont(family: family, bold: weight == "bold",
+    let font = resolveFont(family: family, weight: weight,
                            italic: style == "italic" || style == "oblique",
                            size: size)
     let attrs: [NSAttributedString.Key: Any] = ligatures ? [.font: font] : [.font: font, .ligature: 0]
@@ -27,23 +27,17 @@ public func makeMeasurer(family: String, weight: String, style: String, size: Do
     }
 }
 
-/// Resolve a CSS `font-family` to an NSFont (``baseFace(_:size:)``), applying
-/// bold / italic symbolic traits. `sans-serif`, and a family this machine does
-/// not have, is the system font, whose descriptor resolves the traits to
-/// actual bold / italic SF variants.
-public func resolveFont(family: String, bold: Bool, italic: Bool,
-                        size: Double) -> NSFont {
-    // One lookup at a time (``withFontLookup``, STATUS-jas row 140).
-    withFontLookup { resolveFontUnlocked(family: family, bold: bold, italic: italic, size: size) }
+/// Resolve a CSS `font-family`, a weight as the document says it (`bold`, `700`) and a
+/// slant to an NSFont (``faceOf(_:weight:italic:size:)``). `sans-serif`, and a family
+/// this machine does not have, is the system font.
+public func resolveFont(family: String, weight: String, italic: Bool, size: Double) -> NSFont {
+    resolveFace(family: family, weight: weight, italic: italic, size: size).font
 }
 
-private func resolveFontUnlocked(family: String, bold: Bool, italic: Bool,
-                                 size: Double) -> NSFont {
-    var traits: NSFontDescriptor.SymbolicTraits = []
-    if bold { traits.insert(.bold) }
-    if italic { traits.insert(.italic) }
-    let base = baseFace(family, size: CGFloat(size))
-    return faceWithTraits(base, traits, size: CGFloat(size))
+/// The same with what its letters are drawn with.
+public func resolveFace(family: String, weight: String, italic: Bool, size: Double) -> DrawnFace {
+    // One lookup at a time (``withFontLookup``, STATUS-jas row 140).
+    withFontLookup { faceOf(family, weight: cssWeight(weight), italic: italic, size: CGFloat(size)) }
 }
 
 /// Deterministic stub measurer used by host-side tests.
@@ -93,20 +87,41 @@ public func textPerCharWidths(_ tspans: [Tspan], element: TextPath) -> [Double] 
 
 /// The face a range is drawn in: its own, over its element's.
 struct RangeFace: Equatable {
-    let family: String, size: Double, bold: Bool, italic: Bool
+    let family: String, size: Double, weight: String, italic: Bool
 
     init(_ t: Tspan, family: String, size: Double, weight: String, style: String) {
         self.family = t.fontFamily ?? family
         self.size = t.fontSize ?? size
-        bold = (t.fontWeight ?? weight) == "bold"
+        self.weight = String(cssWeight(t.fontWeight ?? weight))
         italic = ["italic", "oblique"].contains(t.fontStyle ?? style)
     }
 
-    var font: NSFont { resolveFont(family: family, bold: bold, italic: italic, size: size) }
+    var drawn: DrawnFace { resolveFace(family: family, weight: weight, italic: italic, size: size) }
 
     func measurer(ligatures: Bool = true) -> (String) -> Double {
-        makeMeasurer(family: family, weight: bold ? "bold" : "normal", style: italic ? "italic" : "normal", size: size, ligatures: ligatures)
+        makeMeasurer(family: family, weight: weight, style: italic ? "italic" : "normal", size: size, ligatures: ligatures)
     }
+}
+
+/// A text with a bold that is made, in a fill that is seen through: how much is seen of
+/// it, and the same text in the whole of its colour. The system puts the inside of such
+/// a letter down and then its edge, so the two are one thing only if they are faded as
+/// one (``isDrawnApart``).
+func madeBoldSeenThrough(_ elem: Element) -> (alpha: Double, solid: Element)? {
+    let fill: Fill?, made: (Tspan) -> Bool, tspans: [Tspan]
+    switch elem {
+    case .text(let t):
+        (fill, tspans) = (t.fill, t.tspans)
+        made = { RangeFace($0, family: t.fontFamily, size: t.fontSize, weight: t.fontWeight, style: t.fontStyle).drawn.thicker }
+    case .textPath(let t):
+        (fill, tspans) = (t.fill, t.tspans)
+        made = { RangeFace($0, family: t.fontFamily, size: t.fontSize, weight: t.fontWeight, style: t.fontStyle).drawn.thicker }
+    default: return nil
+    }
+    guard let fill else { return nil }
+    let alpha = fill.color.toRgba().3 * fill.opacity
+    guard alpha < 1, tspans.contains(where: { !$0.content.isEmpty && made($0) }) else { return nil }
+    return (alpha, withFill(elem, fill: Fill(color: fill.color.withAlpha(1), opacity: 1)))
 }
 
 /// Apply text-transform / font-variant: uppercase or lowercase
