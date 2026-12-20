@@ -365,5 +365,10 @@ def _map_shape(elem: Element, m_in: Transform, k_in: float) -> Element:
         )
     if keeps_its_operation(elem):
         return _kept(elem, m_in, k_in)
-    # Text keeps its glyphs, which have no stroke.
+    # Text / TextPath keep their glyphs and take the matrix on their transform;
+    # divide any stroke by the matrix's uniform scale so the rendered width
+    # stays k times the authored width (Scale Strokes OFF).
+    u = uniform_scale(m)
+    if u > 0.0 and getattr(elem, "stroke", None) is not None:
+        return dataclasses.replace(elem, stroke=_scaled_stroke(elem.stroke, k / u), transform=m)
     return dataclasses.replace(elem, transform=m)

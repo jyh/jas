@@ -375,6 +375,35 @@ private func cgColor(_ c: Color, opacity: Double) -> CGColor {
 private func cgColor(_ fill: Fill) -> CGColor { cgColor(fill.color, opacity: fill.opacity) }
 private func cgColor(_ stroke: Stroke) -> CGColor { cgColor(stroke.color, opacity: stroke.opacity) }
 
+/// Fill then stroke one piece of CoreText text: stroke over fill, centred on
+/// each letter's edge (row 578). Keeping fill and stroke as two passes ensures
+/// fill and stroke opacities stay independent, neighbor strokes never draw
+/// under neighbor fills, and CoreText honours the context stroke via
+/// `kCTForegroundColorFromContextAttributeName`.
+private func drawTextLine(_ ctx: CGContext, _ attrStr: NSAttributedString, at pos: CGPoint,
+                          fill: Fill?, stroke: Stroke?) {
+    if fill != nil {
+        ctx.setTextDrawingMode(.fill)
+        ctx.textPosition = pos
+        CTLineDraw(CTLineCreateWithAttributedString(attrStr), ctx)
+    }
+    if let stroke = stroke {
+        let m = NSMutableAttributedString(attributedString: attrStr)
+        let full = NSRange(location: 0, length: m.length)
+        m.removeAttribute(.foregroundColor, range: full)
+        m.removeAttribute(.strokeWidth, range: full)
+        m.removeAttribute(.strokeColor, range: full)
+        m.addAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String),
+                       value: true, range: full)
+        ctx.saveGState()
+        setStroke(ctx, stroke, width: stroke.width, cap: stroke.linecap)
+        ctx.setTextDrawingMode(.stroke)
+        ctx.textPosition = pos
+        CTLineDraw(CTLineCreateWithAttributedString(m), ctx)
+        ctx.restoreGState()
+    }
+}
+
 /// A line of text with a range moved along it or with a transform of its own, range
 /// by range: each after the one before, raised and turned as it says, the
 /// lines it wears in its frame. Mirrors Rust `emit_segmented_text`.
@@ -383,18 +412,18 @@ private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
         let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
         let face = resolveFace(family: t.fontFamily ?? v.fontFamily, weight: t.fontWeight ?? v.fontWeight,
                                italic: style == "italic" || style == "oblique", size: size)
-        let letters = CTLineCreateWithAttributedString(NSAttributedString(string: t.content, attributes: face.attributes(color)))
-        return (t, size, letters, CTLineGetTypographicBounds(letters, nil, nil, nil))
+        let attrStr = NSAttributedString(string: t.content, attributes: face.attributes(color))
+        let letters = CTLineCreateWithAttributedString(attrStr)
+        return (t, size, attrStr, CTLineGetTypographicBounds(letters, nil, nil, nil))
     }
     var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.3 })
-    for (t, size, letters, width) in ranges {
+    for (t, size, attrStr, width) in ranges {
         x += (t.dx ?? 0) * size
         ctx.saveGState()
         ctx.translateBy(x: x, y: v.y + 0.8 * v.fontSize - (t.baselineShift ?? 0))
         applyTransform(ctx, t.transform)
         ctx.rotate(by: (t.rotate ?? 0) * (Double.pi / 180))
-        ctx.textPosition = .zero
-        CTLineDraw(letters, ctx)
+        drawTextLine(ctx, attrStr, at: .zero, fill: v.fill, stroke: v.stroke)
         ctx.setFillColor(color.cgColor)
         for l in linesWorn(v.textDecoration, t, size) { ctx.fill(CGRect(x: 0, y: l.below - l.thick / 2, width: width, height: l.thick)) }
         ctx.restoreGState()
@@ -1890,8 +1919,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                             guard let x = glyphX(first.idx) else { continue }
                             let span = NSRange(location: first.r.location,
                                                length: last.r.location + last.r.length - first.r.location)
-                            ctx.textPosition = CGPoint(x: x, y: portionY)
-                            CTLineDraw(CTLineCreateWithAttributedString(piece.attributedSubstring(from: span)), ctx)
+                            drawTextLine(ctx, piece.attributedSubstring(from: span), at: CGPoint(x: x, y: portionY), fill: v.fill, stroke: v.stroke)
                             continue
                         }
                         for g in p {
@@ -1899,16 +1927,13 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                             ctx.saveGState()
                             ctx.translateBy(x: x, y: portionY)
                             ctx.rotate(by: angle)
-                            ctx.textPosition = .zero
-                            CTLineDraw(CTLineCreateWithAttributedString(piece.attributedSubstring(from: g.r)), ctx)
+                            drawTextLine(ctx, piece.attributedSubstring(from: g.r), at: .zero, fill: v.fill, stroke: v.stroke)
                             ctx.restoreGState()
                         }
                     }
                 }
             } else if styled || (rotRad == 0.0 && !stretched) {
-                let ctLine = CTLineCreateWithAttributedString(lineStr)
-                ctx.textPosition = CGPoint(x: lineX, y: baselineY)
-                CTLineDraw(ctLine, ctx)
+                drawTextLine(ctx, lineStr, at: CGPoint(x: lineX, y: baselineY), fill: v.fill, stroke: v.stroke)
             } else if rotRad == 0.0 {
                 // Justified line: render word-by-word so each word
                 // lands at the x the composer computed (with stretched
@@ -1929,28 +1954,22 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         if let c = ch { wordBuf.append(c) }
                     } else if inWord {
                         let str = NSAttributedString(string: wordBuf, attributes: attrs)
-                        let ctLine = CTLineCreateWithAttributedString(str)
-                        ctx.textPosition = CGPoint(x: wordX, y: baselineY)
-                        CTLineDraw(ctLine, ctx)
+                        drawTextLine(ctx, str, at: CGPoint(x: wordX, y: baselineY), fill: v.fill, stroke: v.stroke)
                         inWord = false
                     }
                 }
                 if inWord {
                     let str = NSAttributedString(string: wordBuf, attributes: attrs)
-                    let ctLine = CTLineCreateWithAttributedString(str)
-                    ctx.textPosition = CGPoint(x: wordX, y: baselineY)
-                    CTLineDraw(ctLine, ctx)
+                    drawTextLine(ctx, str, at: CGPoint(x: wordX, y: baselineY), fill: v.fill, stroke: v.stroke)
                 }
             } else {
                 // Each letter turns about its own place on the line.
                 for (ch, g) in zip(segChars, lineGlyphs) {
                     let chStr = NSAttributedString(string: String(ch), attributes: attrs)
-                    let ctLine = CTLineCreateWithAttributedString(chStr)
                     ctx.saveGState()
                     ctx.translateBy(x: v.x + anchorDx + g.x, y: baselineY)
                     ctx.rotate(by: rotRad)
-                    ctx.textPosition = .zero
-                    CTLineDraw(ctLine, ctx)
+                    drawTextLine(ctx, chStr, at: .zero, fill: v.fill, stroke: v.stroke)
                     ctx.restoreGState()
                 }
             }
@@ -1991,12 +2010,10 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     }
                 }
                 let str = NSAttributedString(string: "-", attributes: hAttrs)
-                let ctLine = CTLineCreateWithAttributedString(str)
                 ctx.saveGState()
                 ctx.translateBy(x: hyphenX, y: baselineY)
                 ctx.rotate(by: hAngle)
-                ctx.textPosition = .zero
-                CTLineDraw(ctLine, ctx)
+                drawTextLine(ctx, str, at: .zero, fill: v.fill, stroke: v.stroke)
                 ctx.restoreGState()
             }
         }
@@ -2012,9 +2029,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 let baselineY = v.y + line.baselineY
                 let markerX = v.x + sp.leftIndent
                 let str = NSAttributedString(string: marker, attributes: attrs)
-                let ctLine = CTLineCreateWithAttributedString(str)
-                ctx.textPosition = CGPoint(x: markerX, y: baselineY)
-                CTLineDraw(ctLine, ctx)
+                drawTextLine(ctx, str, at: CGPoint(x: markerX, y: baselineY), fill: v.fill, stroke: v.stroke)
             }
         }
         ctx.restoreGState()
@@ -2038,7 +2053,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             let letters = face.drawn.attributes(color), lines = linesWorn(v.textDecoration, t, face.size)
             let shown = applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content)
             for (ch, width) in zip(shown, letterWidths(shown, face.measurer())) {
-                let letter = CTLineCreateWithAttributedString(NSAttributedString(string: String(ch), attributes: letters))
+                let letterStr = NSAttributedString(string: String(ch), attributes: letters)
                 let middle = (at + width / 2) / total
                 if middle > 1 { break letters }
                 if middle >= 0 {
@@ -2046,8 +2061,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     ctx.saveGState()
                     ctx.translateBy(x: x, y: y)
                     ctx.rotate(by: atan2(y2 - y, x2 - x))
-                    ctx.textPosition = CGPoint(x: -width / 2, y: 0)
-                    CTLineDraw(letter, ctx)
+                    drawTextLine(ctx, letterStr, at: CGPoint(x: -width / 2, y: 0), fill: v.fill, stroke: v.stroke)
                     ctx.setFillColor(color.cgColor)
                     for l in lines { ctx.fill(CGRect(x: -width / 2, y: l.below - l.thick / 2, width: width + spacing, height: l.thick)) }
                     ctx.restoreGState()

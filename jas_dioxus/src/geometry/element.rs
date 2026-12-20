@@ -3770,9 +3770,9 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
                 let max_x = layout.lines.iter().map(|l| l.width).fold(e.width, f64::max);
                 let min_y = layout.lines.iter().map(|l| l.top).fold(0.0_f64, f64::min);
                 let max_y = layout.lines.iter().map(|l| l.top + l.height).fold(e.height, f64::max);
-                round((e.x + min_x, e.y + min_y, max_x - min_x, max_y - min_y), 2.0 * em)
+                round((e.x + min_x, e.y + min_y, max_x - min_x, max_y - min_y), 2.0 * em + stroke_reach(e.stroke.as_ref(), 0.0))
             } else {
-                round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em)
+                round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em + stroke_reach(e.stroke.as_ref(), 0.0))
             }
         }
         Element::TextPath(e) => {
@@ -3785,7 +3785,7 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
                 let ls_em = crate::geometry::tspan::parse_em_as_thousandths(&e.letter_spacing).unwrap_or(0.0)
                     + crate::geometry::tspan::parse_em_as_thousandths(&e.kerning).unwrap_or(0.0);
                 let spacing = (ls_em * e.font_size / 1000.0).max(0.0);
-                round(path_bounds(&e.d), 2.0 * em + spacing)
+                round(path_bounds(&e.d), 2.0 * em + spacing + stroke_reach(e.stroke.as_ref(), 0.0))
             }
         }
         // The path's own bounds take a smooth or an arc segment for less than

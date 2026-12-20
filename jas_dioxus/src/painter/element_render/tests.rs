@@ -3541,11 +3541,11 @@ fn flat_lines_are_drawn_on_the_layouts_baselines() {
     use crate::geometry::element::{CommonProps, TextElem};
     use crate::painter::element_render::emit_measured_lines;
     let text = |leading: &str, shift: &str| {
-        let mut t = TextElem::from_string(1.0, 2.0, "ab\ncd", "Arial", 20.0, "normal", "normal", "none", 0.0, 0.0, None, None, CommonProps::default());
+        let mut t = TextElem::from_string(1.0, 2.0, "ab\ncd", "Arial", 20.0, "normal", "normal", "none", 0.0, 0.0, Some(crate::geometry::element::Fill::new(crate::geometry::element::Color::BLACK)), None, CommonProps::default());
         t.line_height = leading.into();
         t.baseline_shift = shift.into();
         let mut rec = RecordingPainter::new();
-        emit_measured_lines(&mut rec, &t, "Arial", &crate::painter::Brush::Solid(crate::geometry::element::Color::BLACK), 1.0, &|s| s.len() as f64);
+        emit_measured_lines(&mut rec, &t, "Arial", 1.0, &|s| s.len() as f64);
         text_runs(rec.commands()).into_iter().map(|(_, _, y)| y).collect::<Vec<_>>()
     };
     for (leading, shift, want) in [("", "", [18.0, 42.0]), ("50pt", "", [18.0, 68.0]), ("10pt", "", [18.0, 28.0]), ("50pt", "super", [11.0, 61.0])] {
@@ -3560,11 +3560,10 @@ fn flat_lines_are_drawn_on_the_layouts_baselines() {
 fn a_kerned_line_is_one_run() {
     use crate::painter::element_render::emit_measured_lines;
     use crate::text_measure::{kerning_measurer, on_a_page};
-    let black = crate::painter::Brush::Solid(crate::geometry::element::Color::BLACK);
     let words = |align: Option<&str>| {
         let t = with_paragraph(area_text("ab cd ef", 70.0), |w| w.text_align = align.map(String::from));
         let mut rec = RecordingPainter::new();
-        emit_measured_lines(&mut rec, &t, "Arial", &black, 1.0, &*kerning_measurer("", t.font_size));
+        emit_measured_lines(&mut rec, &t, "Arial", 1.0, &*kerning_measurer("", t.font_size));
         text_runs(rec.commands()).into_iter().map(|(text, _, _)| text).collect::<Vec<_>>()
     };
     let (plain, justified) = (words(None), words(Some("justify")));
@@ -4669,4 +4668,94 @@ fn stroke_gradient_survives_width_profile_brush_and_arrowheads() {
         "bristle brush dropped stroke gradient or bristle alpha: {bri_cmds:?}");
     assert!(!bri_cmds.iter().any(|c| matches!(c, Command::StrokePath { brush: Brush::Solid(_), .. })),
         "bristle brush fell back to solid stroke color: {bri_cmds:?}");
+}
+
+/// Row 578: stroked text lowers through glyph outlines on the frozen `Painter`
+/// seam (fill then stroke, stroke over fill; stroke-only without fill; unstroked
+/// stays on `draw_text_run`; without an outliner `text_needs_legacy` refuses it).
+#[test]
+fn stroked_text_emits_fill_then_stroke_outlines() {
+    use crate::geometry::element::{Color, CommonProps, Element, Fill, PathCommand, Stroke, TextElem, TextPathElem};
+    use crate::painter::recording::{Command, RecordingPainter};
+    use crate::painter::element_render::{emit_element, text_needs_legacy};
+    use crate::text_measure::{on_a_page, page_measurer, with_test_outliner};
+
+    fn fake_outline(_font: &str, size: f64, text: &str, _ls: f64, x: f64, y: f64) -> Option<Vec<PathCommand>> {
+        if text.is_empty() { return Some(vec![]); }
+        let w = text.chars().count() as f64 * size * 0.5;
+        Some(vec![
+            PathCommand::MoveTo { x, y: y - size * 0.7 },
+            PathCommand::LineTo { x: x + w, y: y - size * 0.7 },
+            PathCommand::LineTo { x: x + w, y },
+            PathCommand::LineTo { x, y },
+            PathCommand::ClosePath,
+        ])
+    }
+
+    let yellow = Color::new(1.0, 210.0 / 255.0, 60.0 / 255.0, 1.0);
+    let blue = Color::new(0.0, 70.0 / 255.0, 200.0 / 255.0, 1.0);
+    let stroked_flat = TextElem::from_string(
+        40.0, 10.0, "HI", "Arial", 100.0, "bold", "normal", "none", 0.0, 0.0,
+        Some(Fill::new(yellow)), Some(Stroke::new(blue, 12.0)), CommonProps::default(),
+    );
+    #[cfg(not(all(feature = "d2d", windows)))]
+    assert!(text_needs_legacy(&stroked_flat), "without an outliner, stroked text must fall back to legacy");
+
+    with_test_outliner(fake_outline, || {
+        on_a_page(page_measurer, || {
+            // 1. Filled + stroked flat text -> FillPath then StrokePath (no DrawTextRun)
+            assert!(!text_needs_legacy(&stroked_flat));
+            let mut rec = RecordingPainter::new();
+            emit_element(&mut rec, &Element::Text(stroked_flat.clone()), 1.0);
+            let kinds: Vec<&str> = rec.commands().iter().filter_map(|c| match c {
+                Command::FillPath { .. } => Some("fill"),
+                Command::StrokePath { .. } => Some("stroke"),
+                Command::DrawTextRun { .. } => Some("run"),
+                _ => None,
+            }).collect();
+            assert_eq!(kinds, vec!["fill", "stroke"], "filled+stroked flat text must fill then stroke: {:?}", rec.commands());
+
+            // 2. Stroke-only (no fill) -> StrokePath only
+            let mut stroke_only = stroked_flat.clone();
+            stroke_only.fill = None;
+            let mut rec = RecordingPainter::new();
+            emit_element(&mut rec, &Element::Text(stroke_only), 1.0);
+            let kinds: Vec<&str> = rec.commands().iter().filter_map(|c| match c {
+                Command::FillPath { .. } => Some("fill"),
+                Command::StrokePath { .. } => Some("stroke"),
+                Command::DrawTextRun { .. } => Some("run"),
+                _ => None,
+            }).collect();
+            assert_eq!(kinds, vec!["stroke"], "stroke-only text must emit StrokePath without FillPath");
+
+            // 3. Unstroked control -> stays on DrawTextRun
+            let mut unstroked = stroked_flat.clone();
+            unstroked.stroke = None;
+            let mut rec = RecordingPainter::new();
+            emit_element(&mut rec, &Element::Text(unstroked), 1.0);
+            let kinds: Vec<&str> = rec.commands().iter().filter_map(|c| match c {
+                Command::FillPath { .. } => Some("fill"),
+                Command::StrokePath { .. } => Some("stroke"),
+                Command::DrawTextRun { .. } => Some("run"),
+                _ => None,
+            }).collect();
+            assert_eq!(kinds, vec!["run"], "unstroked text stays on DrawTextRun");
+
+            // 4. Stroked TextPath -> FillPath then StrokePath per glyph
+            let tp = Element::TextPath(TextPathElem::from_string(
+                vec![PathCommand::MoveTo { x: 20.0, y: 100.0 }, PathCommand::LineTo { x: 220.0, y: 100.0 }],
+                "I", 0.0, "Arial", 100.0, "bold", "normal", "none",
+                Some(Fill::new(yellow)), Some(Stroke::new(blue, 12.0)), CommonProps::default(),
+            ));
+            let mut rec = RecordingPainter::new();
+            emit_element(&mut rec, &tp, 1.0);
+            let kinds: Vec<&str> = rec.commands().iter().filter_map(|c| match c {
+                Command::FillPath { .. } => Some("fill"),
+                Command::StrokePath { .. } => Some("stroke"),
+                Command::DrawTextRun { .. } => Some("run"),
+                _ => None,
+            }).collect();
+            assert_eq!(kinds, vec!["fill", "stroke"], "stroked TextPath must fill then stroke");
+        });
+    });
 }

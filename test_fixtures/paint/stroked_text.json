@@ -1,0 +1,70 @@
+{
+ "description": [
+  "Text is filled and then stroked, the stroke over the fill and centred on each letter's edge (row 578).",
+  "Every RGB triple was read from headless Chrome at the given SVG coordinates (multiples of 4 so `* 3 / 4` is exact in points) on a 240x200 viewBox.",
+  "Arial bold 'I' at 200px with a 16px stroke leaves a 14px stroke band on each side and a 10px fill band in the middle."
+ ],
+ "cases": [
+  {
+   "name": "filled_and_stroked",
+   "_doc": "A headline with both fill and thick stroke: stroke over fill, centred on the edge.",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\">I</text></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [84, 100, [0, 70, 200]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "stroke_only",
+   "_doc": "A text with a stroke and no fill is hollow inside, not invisible.",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"none\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\">I</text></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 70, 200]], [68, 100, [255, 255, 255]], [84, 100, [0, 70, 200]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "faded_filled_and_stroked",
+   "_doc": "A faded stroked text is composited once as a whole (stroke over fill, then faded).",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(240,200,80)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\" opacity=\"0.5\">I</text></g>",
+   "at": [[20, 100, [240, 200, 80]], [52, 100, [119, 134, 140]], [68, 100, [247, 205, 69]], [84, 100, [119, 134, 140]], [120, 100, [240, 200, 80]]]
+  },
+  {
+   "name": "stroke_half_opacity",
+   "_doc": "Half-opaque stroke over opaque fill: outer half blends over white, inner half blends over yellow fill.",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\" stroke-opacity=\"0.5\">I</text></g>",
+   "at": [[20, 100, [255, 255, 255]], [48, 100, [127, 162, 227]], [56, 100, [127, 140, 130]], [68, 100, [255, 210, 60]], [80, 100, [127, 140, 130]], [88, 100, [127, 162, 227]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "scaled_up",
+   "_doc": "A plain scale above the text scales its stroke with it, as for shapes.",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><g transform=\"scale(2)\"><text x=\"20\" y=\"86\" font-family=\"Arial\" font-size=\"100\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"8\">I</text></g></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [84, 100, [0, 70, 200]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "scaled_kept_stroke",
+   "_doc": "Under Scale Strokes OFF, the text's stroke width is divided by the scale above so it stays 16px.",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" transform=\"matrix(2,0,0,2,0,0)\"><text x=\"20\" y=\"86\" font-family=\"Arial\" font-size=\"100\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\">I</text></g></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [84, 100, [0, 70, 200]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "text_path",
+   "_doc": "Type on a path is filled and stroked the same way.",
+   "defs": "<path id=\"p\" d=\"M40,172 L220,172\"/>",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\"><textPath href=\"#p\" path=\"M40,172 L220,172\">I</textPath></text></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [84, 100, [0, 70, 200]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "styled_tspan",
+   "_doc": "A styled tspan (segmented path) is filled and stroked.",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"100\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\"><tspan font-size=\"200\" font-weight=\"bold\">I</tspan></text></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [84, 100, [0, 70, 200]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "laid_out_area_tspan",
+   "_doc": "Laid-out area text with a styled tspan is filled and stroked.",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" style=\"inline-size: 200px; white-space: pre-wrap;\" jas:box-height=\"220\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\"><tspan font-weight=\"bold\">I</tspan></text></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [84, 100, [0, 70, 200]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "moved_tspan",
+   "_doc": "A moved tspan (range-by-range path) is filled and stroked.",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\"><tspan dx=\"0.2em\">I</tspan></text></g>",
+   "at": [[40, 100, [255, 255, 255]], [92, 100, [0, 70, 200]], [108, 100, [255, 210, 60]], [124, 100, [0, 70, 200]], [156, 100, [255, 255, 255]]]
+  }
+ ]
+}
