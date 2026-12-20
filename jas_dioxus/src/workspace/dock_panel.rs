@@ -863,6 +863,22 @@ pub(crate) struct DragState {
 /// The document view a panel reads: all of it but the keys that hold every
 /// element of the document, which only a panel whose spec names them gets. An
 /// action builds its own scope (`build_appstate_ctx`) and has them always.
+fn panel_needs_document_key(spec: &str, key: &str) -> bool {
+    spec.contains(key) || (key == "top_level_layers" && spec.contains("element_at("))
+}
+
+#[cfg(test)]
+fn document_view_for_spec(spec: &str, view: &serde_json::Value) -> serde_json::Value {
+    const OF_EVERY_ELEMENT: &[&str] = &["element_tree", "top_level_layers", "element_selection"];
+    let Some(keys) = view.as_object() else { return view.clone() };
+    let left_out: Vec<&'static str> = OF_EVERY_ELEMENT
+        .iter()
+        .copied()
+        .filter(|k| !panel_needs_document_key(spec, k))
+        .collect();
+    keys.iter().filter(|(k, _)| !left_out.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
 fn document_view_for(content_id: &str, ws: &Workspace, view: &serde_json::Value) -> serde_json::Value {
     const OF_EVERY_ELEMENT: &[&str] = &["element_tree", "top_level_layers", "element_selection"];
     thread_local! {
@@ -873,7 +889,11 @@ fn document_view_for(content_id: &str, ws: &Workspace, view: &serde_json::Value)
         let mut u = u.borrow_mut();
         let left_out = u.entry(content_id.to_string()).or_insert_with(|| {
             let spec = ws.panel(content_id).map(|p| p.to_string()).unwrap_or_default();
-            OF_EVERY_ELEMENT.iter().copied().filter(|k| !spec.contains(k)).collect()
+            OF_EVERY_ELEMENT
+                .iter()
+                .copied()
+                .filter(|k| !panel_needs_document_key(&spec, k))
+                .collect()
         });
         keys.iter().filter(|(k, _)| !left_out.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
     })
@@ -2605,10 +2625,257 @@ mod scope_size_tests {
             let id = panel_kind_to_content_id(*kind);
             if size(&many, id) > size(&few, id) + 400 { grown.push(id); }
             for key in ["element_tree", "top_level_layers", "element_selection"] {
-                let named = ws.panel(id).is_some_and(|p| p.to_string().contains(key));
+                let named = ws.panel(id).is_some_and(|p| panel_needs_document_key(&p.to_string(), key));
                 assert_eq!(panel_body_eval_ctx_for(&many, id).unwrap()["active_document"].get(key).is_some(), named, "{id} {key}");
             }
         }
         assert_eq!(grown, ["layers_panel_content"]);
+    }
+
+    /// Row 577: driving the web's real `DockGroupsView -> MemoYamlElement ->
+    /// render_tree_view` pipeline in a Dioxus `VirtualDom`. Changing a layer's
+    /// opacity, a shape's opacity, or a shape's fill must redraw the Layers
+    /// panel thumbnails (both the edited element's row and its parent layer's
+    /// row), even when the edited element is not selected.
+    #[test]
+    fn layers_thumbnails_redraw_when_layer_or_shape_look_changes() {
+        use dioxus::dioxus_core::{AttributeValue, ElementId, Template, VirtualDom, WriteMutations};
+        use crate::geometry::element::{Color, Fill};
+        use crate::workspace::workspace::PanelKind;
+
+        #[derive(Default)]
+        struct HtmlCollector {
+            svg_updates: Vec<String>,
+        }
+        impl WriteMutations for HtmlCollector {
+            fn append_children(&mut self, _: ElementId, _: usize) {}
+            fn assign_node_id(&mut self, _: &'static [u8], _: ElementId) {}
+            fn create_placeholder(&mut self, _: ElementId) {}
+            fn create_text_node(&mut self, _: &str, _: ElementId) {}
+            fn load_template(&mut self, _: Template, _: usize, _: ElementId) {}
+            fn replace_node_with(&mut self, _: ElementId, _: usize) {}
+            fn replace_placeholder_with_nodes(&mut self, _: &'static [u8], _: usize) {}
+            fn insert_nodes_after(&mut self, _: ElementId, _: usize) {}
+            fn insert_nodes_before(&mut self, _: ElementId, _: usize) {}
+            fn set_attribute(&mut self, name: &'static str, _: Option<&'static str>, value: &AttributeValue, _: ElementId) {
+                if name == "dangerous_inner_html" {
+                    if let AttributeValue::Text(s) = value {
+                        if s.contains("xmlns:jas=") {
+                            self.svg_updates.push(s.clone());
+                        }
+                    }
+                }
+            }
+            fn set_node_text(&mut self, _: &str, _: ElementId) {}
+            fn create_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_node(&mut self, _: ElementId) {}
+            fn push_root(&mut self, _: ElementId) {}
+        }
+
+        let doc = crate::geometry::svg::open_svg_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g inkscape:groupmode="layer" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" inkscape:label="L1"><rect x="10" y="10" width="40" height="40" fill="#ff0000" stroke="none"/></g></svg>"##,
+        );
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.add_tab(crate::workspace::app_state::TabState::with_model(
+            crate::document::model::Model::new(doc, None),
+        ));
+        // Keep only the Layers panel active on the right dock so DockGroupsView
+        // renders layers_panel_content through MemoYamlElement.
+        st.workspace_layout.show_panel(PanelKind::Layers);
+        let app: Rc<RefCell<AppState>> = Rc::new(RefCell::new(st));
+        let rev_holder: Rc<RefCell<Option<Signal<u64>>>> = Rc::new(RefCell::new(None));
+
+        #[derive(Clone, Props)]
+        struct HarnessProps {
+            app: Rc<RefCell<AppState>>,
+            rev_holder: Rc<RefCell<Option<Signal<u64>>>>,
+        }
+        impl PartialEq for HarnessProps {
+            fn eq(&self, other: &Self) -> bool {
+                Rc::ptr_eq(&self.app, &other.app)
+            }
+        }
+
+        #[component]
+        fn Harness(props: HarnessProps) -> Element {
+            let revision = use_signal(|| 0u64);
+            *props.rev_holder.borrow_mut() = Some(revision);
+            let act_fn: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>> =
+                Rc::new(RefCell::new(|_: Box<dyn FnOnce(&mut AppState)>| {}));
+            use_context_provider(|| Act(act_fn));
+            use_context_provider(|| props.app.clone());
+            use_context_provider(|| revision);
+            let drag_source = use_signal(|| None);
+            let drop_target = use_signal(|| None);
+            let was_dropped = use_signal(|| false);
+            let last_drag_pos = use_signal(|| (0.0f64, 0.0f64));
+            let title_drag = use_signal(|| None);
+            let layout_revision = use_signal(|| 0u64);
+            use_context_provider(|| DragState {
+                drag_source, drop_target, was_dropped, last_drag_pos, title_drag, layout_revision,
+            });
+            let yaml_dialog = use_signal(|| None);
+            use_context_provider(|| crate::interpreter::dialog_view::DialogCtx(yaml_dialog));
+            use_context_provider(|| crate::interpreter::timer::TimerCtx(
+                Rc::new(RefCell::new(std::collections::HashMap::new())),
+            ));
+            let panel_menu = use_signal(|| None);
+            use_context_provider(|| PanelMenuState { open: panel_menu });
+            let open_menu = use_signal(|| None);
+            use_context_provider(|| MenuBarState { open_menu });
+            rsx! {
+                DockGroupsView { edge: DockEdge::Right }
+            }
+        }
+
+        let mut vdom = VirtualDom::new_with_props(
+            Harness,
+            HarnessProps { app: app.clone(), rev_holder: rev_holder.clone() },
+        );
+        let mut col = HtmlCollector::default();
+        vdom.rebuild(&mut col);
+        assert!(
+            col.svg_updates.len() >= 2,
+            "initial render must emit both layer and shape thumbnails, got {}",
+            col.svg_updates.len()
+        );
+        assert!(
+            col.svg_updates.iter().any(|s| s.contains("#ff0000") || s.contains("rgb(255,0,0)")),
+            "initial thumbnails show the red rect, got: {:?}",
+            col.svg_updates
+        );
+
+        let bump = |vdom: &VirtualDom| {
+            let mut sig = rev_holder.borrow().expect("revision signal");
+            vdom.in_runtime(|| {
+                sig += 1;
+            });
+        };
+
+        // Warm up once so is_modified is already true before testing
+        // look-only changes (as in any already-edited document).
+        {
+            let mut st = app.borrow_mut();
+            let model = &mut st.tab_mut().unwrap().model;
+            let mut next = model.document().clone();
+            next.layers[0].common_mut().opacity = 0.9;
+            model.edit_document(next);
+        }
+        bump(&vdom);
+        vdom.render_immediate(&mut col);
+        // 1. Change layer opacity (unselected) — layer thumbnail must redraw.
+        {
+            let mut st = app.borrow_mut();
+            let model = &mut st.tab_mut().unwrap().model;
+            let mut next = model.document().clone();
+            next.layers[0].common_mut().opacity = 0.5;
+            model.edit_document(next);
+        }
+        col.svg_updates.clear();
+        bump(&vdom);
+        vdom.render_immediate(&mut col);
+        assert!(
+            col.svg_updates.iter().any(|s| s.contains("opacity=\"0.5\"")),
+            "layer thumbnail must redraw with opacity=\"0.5\" when layer opacity changes; updates={:?}",
+            col.svg_updates
+        );
+
+        // 2. Change shape opacity (unselected) — both shape and parent layer thumbnails redraw.
+        {
+            let mut st = app.borrow_mut();
+            let model = &mut st.tab_mut().unwrap().model;
+            let mut next = model.document().clone();
+            if let crate::geometry::element::Element::Layer(l) = &mut next.layers[0] {
+                let mut child = (*l.children[0]).clone();
+                child.common_mut().opacity = 0.25;
+                l.children[0] = Rc::new(child);
+            }
+            model.edit_document(next);
+        }
+        col.svg_updates.clear();
+        bump(&vdom);
+        vdom.render_immediate(&mut col);
+        let with_shape_op = col.svg_updates.iter().filter(|s| s.contains("opacity=\"0.25\"")).count();
+        assert!(
+            with_shape_op >= 2,
+            "shape and parent layer thumbnails must redraw with opacity=\"0.25\"; got {with_shape_op} in {:?}",
+            col.svg_updates
+        );
+
+        // 3. Change shape fill (unselected) — both shape and parent layer thumbnails redraw.
+        {
+            let mut st = app.borrow_mut();
+            let model = &mut st.tab_mut().unwrap().model;
+            let mut next = model.document().clone();
+            if let crate::geometry::element::Element::Layer(l) = &mut next.layers[0] {
+                let mut child = (*l.children[0]).clone();
+                if let crate::geometry::element::Element::Rect(r) = &mut child {
+                    r.fill = Some(Fill::new(Color::rgb(0.0, 1.0, 0.0)));
+                }
+                l.children[0] = Rc::new(child);
+            }
+            model.edit_document(next);
+        }
+        col.svg_updates.clear();
+        bump(&vdom);
+        vdom.render_immediate(&mut col);
+        let with_green = col.svg_updates.iter().filter(|s| s.contains("#00ff00") || s.contains("rgb(0,255,0)")).count();
+        assert!(
+            with_green >= 2,
+            "shape and parent layer thumbnails must redraw with green fill; got {with_green} in {:?}",
+            col.svg_updates
+        );
+
+        // 4. Preview a layer opacity change inside a transaction and abort it —
+        // abort_txn must bump generation so MemoYamlElement redraws the thumbnail
+        // back to the pre-transaction look instead of leaving it stuck at 0.1.
+        {
+            let mut st = app.borrow_mut();
+            let model = &mut st.tab_mut().unwrap().model;
+            model.begin_txn();
+            let mut next = model.document().clone();
+            next.layers[0].common_mut().opacity = 0.1;
+            model.set_document(next);
+        }
+        col.svg_updates.clear();
+        bump(&vdom);
+        vdom.render_immediate(&mut col);
+        assert!(
+            col.svg_updates.iter().any(|s| s.contains("opacity=\"0.1\"")),
+            "preview inside txn draws opacity=\"0.1\""
+        );
+        {
+            let mut st = app.borrow_mut();
+            st.tab_mut().unwrap().model.abort_txn();
+        }
+        col.svg_updates.clear();
+        bump(&vdom);
+        vdom.render_immediate(&mut col);
+        assert!(
+            col.svg_updates.iter().any(|s| s.contains("opacity=\"0.5\"") && !s.contains("opacity=\"0.1\"")),
+            "abort_txn must redraw the layer thumbnail back to opacity=\"0.5\"; updates={:?}",
+            col.svg_updates
+        );
+    }
+
+    /// Row 577: `element_at(...)` reads `active_document.top_level_layers`
+    /// without the spec literally spelling `top_level_layers`.
+    #[test]
+    fn element_at_in_a_panel_spec_receives_top_level_layers() {
+        let view = serde_json::json!({
+            "element_tree": [],
+            "top_level_layers": [{"name": "L1"}],
+            "element_selection": [],
+            "title": "Doc"
+        });
+        let filtered = document_view_for_spec(r#"{"bind": {"label": "{{element_at(path(0)).name}}"}}"#, &view);
+        assert!(
+            filtered.get("top_level_layers").is_some(),
+            "a panel spec calling element_at(...) must receive top_level_layers, got: {filtered}"
+        );
+        assert!(filtered.get("element_tree").is_none());
+        assert!(filtered.get("element_selection").is_none());
     }
 }

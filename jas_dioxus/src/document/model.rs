@@ -1625,9 +1625,17 @@ impl Model {
     /// rejects after edits were applied through the bracket).
     pub fn abort_txn(&mut self) {
         if self.in_txn {
+            let mutated = self.has_open_edits();
             if let Some(chk) = self.undo_stack.pop() {
                 let old = std::mem::replace(&mut self.document, chk.doc);
                 self.id_index = chk.index;
+                if mutated {
+                    // Rolling back a mutated document changes the visible
+                    // document; bump generation just like `undo`/`redo` so
+                    // panel memos (e.g. Layers thumbnails) and live caches
+                    // do not stay stuck on the aborted preview (row 577).
+                    self.generation += 1;
+                }
                 self.watch_across(&old);
                 // An abort rolls the paste run back with the document: the
                 // aborted transaction's paste, if any, never happened.
@@ -2623,9 +2631,11 @@ mod tests {
 
         model.begin_txn();
         model.set_document(empty_doc()); // edit
+        let gen_after_edit = model.generation();
         model.abort_txn();
 
         assert!(!model.in_txn);
+        assert!(model.generation() > gen_after_edit, "abort rolling back an edit bumps generation");
         assert_eq!(model.document().layers.len(), 1, "abort restored the pre-edit document");
         assert_eq!(model.undo_stack.len(), undo_before, "abort discarded the checkpoint");
         assert_eq!(model.id_index(), &rebuild_id_index(model.document()));
