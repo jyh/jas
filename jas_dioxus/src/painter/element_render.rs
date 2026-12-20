@@ -627,8 +627,9 @@ fn emit_measured_lines(
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
         &e.tspans, &content, e.is_area_text());
-    let mut layout = crate::algorithms::text_layout::layout_with_paragraphs(
-        &content, max_w, leading, &segments, measure);
+    let widths = crate::algorithms::text_layout::letter_widths(&content, measure);
+    let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
+        &content, max_w, leading, &segments, measure, Some(&widths));
     crate::algorithms::text_runs::settle(e, &mut layout, y_shift);
     let chars: Vec<char> = content.chars().collect();
     let run = |p: &mut dyn Painter, text: &str, x: f64, y: f64| {
@@ -648,10 +649,7 @@ fn emit_measured_lines(
         let baseline = e.y + line.baseline_y;
         let glyphs = &layout.glyphs[line.glyph_start..line.glyph_end];
         let line_x = x0 + glyphs.first().map_or(0.0, |g| g.x);
-        let visible = || glyphs.iter().filter(|g| !g.is_trailing_space);
-        let right = visible().map(|g| g.right).fold(0.0f64, f64::max);
-        let left = visible().map(|g| g.x).fold(f64::INFINITY, f64::min);
-        if (right - left).max(0.0) <= measure(s) + 0.5 {
+        if !crate::algorithms::text_runs::stretched(glyphs, line, &chars, &widths) {
             run(p, s, line_x, baseline);
         } else {
             // A justified line: each word at the x the composer gave it.
@@ -674,7 +672,7 @@ fn emit_measured_lines(
             if !word.is_empty() { run(p, &word, word_x, baseline); }
         }
         if line.trailing_hyphen {
-            let x = visible().last().map_or(line_x, |g| x0 + g.x);
+            let x = glyphs.iter().rfind(|g| !g.is_trailing_space).map_or(line_x, |g| x0 + g.x);
             run(p, "-", x, baseline);
         }
     }
@@ -1140,19 +1138,19 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                     if let Some(measure) = crate::text_measure::try_make_measurer(&font, e.font_size) {
                         let (sin, cos) = rotate.to_radians().sin_cos();
                         let mut cx = e.x + dx;
-                        for ch in e.content().chars() {
-                            let glyph = ch.to_string();
+                        let content = e.content();
+                        for (ch, width) in content.chars().zip(crate::algorithms::text_layout::letter_widths(&content, &*measure)) {
                             p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: cx, f: baseline });
                             p.draw_text_run(
                                 &TextRun::FastRun {
-                                    font: font.clone(), size: e.font_size, text: glyph.clone(),
+                                    font: font.clone(), size: e.font_size, text: ch.to_string(),
                                     letter_spacing: 0.0, x: 0.0, y: 0.0,
                                 },
                                 &Brush::Solid(f.color),
                                 eff * f.opacity,
                             );
                             p.pop_state();
-                            cx += measure(&glyph) + spacing;
+                            cx += width + spacing;
                         }
                     }
                 } else {

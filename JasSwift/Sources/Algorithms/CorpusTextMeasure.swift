@@ -24,7 +24,12 @@ import Foundation
 // three call sites without the guard in
 // `scripts/cross_language_algorithms.py` naming the line.
 
-/// The corpus `measure` closure: `charWidth` units per Unicode scalar.
-public func fixedCharWidthMeasure(_ charWidth: Double) -> (String) -> Double {
-    { s in Double(s.unicodeScalars.count) * charWidth }
+/// The corpus `measure` closure: `charWidth` units per Unicode scalar, and for each
+/// pair of neighbours that a vector's `pairs` names, the units it says more: a face
+/// sets some letters closer, and some as one sign.
+public func fixedCharWidthMeasure(_ charWidth: Double, _ pairs: [String: Double] = [:]) -> (String) -> Double {
+    { s in
+        let letters = s.unicodeScalars.map(String.init)
+        return Double(letters.count) * charWidth + zip(letters, letters.dropFirst()).reduce(0) { $0 + (pairs[$1.0 + $1.1] ?? 0) }
+    }
 }

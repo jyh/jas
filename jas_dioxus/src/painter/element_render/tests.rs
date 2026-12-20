@@ -3545,6 +3545,36 @@ fn flat_lines_are_drawn_on_the_layouts_baselines() {
     }
 }
 
+/// A line whose letters a face sets closer is one run, as a justified line alone is
+/// cut at its words; and turned letters stand where the line has them.
+#[test]
+fn a_kerned_line_is_one_run() {
+    use crate::painter::element_render::emit_measured_lines;
+    use crate::text_measure::{kerning_measurer, on_a_page};
+    let black = crate::painter::Brush::Solid(crate::geometry::element::Color::BLACK);
+    let words = |align: Option<&str>| {
+        let t = with_paragraph(area_text("ab cd ef", 70.0), |w| w.text_align = align.map(String::from));
+        let mut rec = RecordingPainter::new();
+        emit_measured_lines(&mut rec, &t, "Arial", &black, 1.0, &*kerning_measurer("", t.font_size));
+        text_runs(rec.commands()).into_iter().map(|(text, _, _)| text).collect::<Vec<_>>()
+    };
+    let (plain, justified) = (words(None), words(Some("justify")));
+    assert!(plain.len() < justified.len() && plain.iter().any(|t| t.contains(' ')) && !justified[0].contains(' '), "{plain:?} {justified:?}");
+    if crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some() { return; } // A host with faces of its own lends none.
+    let mut turned = flat_text(20.0);
+    turned.rotate = "30".into();
+    let mut rec = RecordingPainter::new();
+    on_a_page(kerning_measurer, || emit_element(&mut rec, &Element::Text(turned.clone()), 1.0));
+    let at: Vec<f64> = rec.commands().iter().filter_map(|c| match c { Command::PushState { transform } => Some(transform.e), _ => None }).collect();
+    let content = turned.content();
+    let want: Vec<f64> = (0..content.chars().count()).map(|i| {
+        let upto: String = content.chars().take(i + 1).collect();
+        let face = kerning_measurer("", 20.0);
+        turned.x + face(&upto) - face(&upto[i..])
+    }).collect();
+    assert!(at.len() == want.len() && at.len() > 3 && at.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-9), "{at:?} {want:?}");
+}
+
 /// ⛔ THE DEFECT: `render_is_flat` counts an empty paragraph wrapper as flat
 /// whatever it carries, and the flat arm drew ONE line at `y + 0.8 x size`, so
 /// ten area-text scripts with ten paragraph settings drew ONE frame on the box,

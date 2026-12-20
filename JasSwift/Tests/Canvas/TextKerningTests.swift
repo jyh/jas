@@ -1,0 +1,114 @@
+import AppKit
+import Testing
+@testable import JasLib
+
+/// A face sets some letters closer (AV), and a line is drawn so. Each letter is laid
+/// out where it is drawn (TYPE_TOOL.md, "Where the lines and the caret are"). The
+/// judge is the platform's own setting of the line. Rust's readers are
+/// `a_kerned_line_is_laid_out_as_it_is_drawn` and `the_caret_stands_by_a_kerned_letter`.
+
+private let black = Fill(color: .black)
+
+/// Where the platform draws each letter of a line set whole, and where the line ends.
+/// (Its caret offsets are another thing: they stand halfway into a closer pair.)
+private func places(_ parts: [(String, NSFont)], spacing: Double = 0) -> [Double] {
+    let line = NSMutableAttributedString()
+    for (s, f) in parts {
+        line.append(NSAttributedString(string: s, attributes: spacing == 0 ? [.font: f] : [.font: f, .kern: spacing, .ligature: 0]))
+    }
+    let set = CTLineCreateWithAttributedString(line)
+    let glyphs = (CTLineGetGlyphRuns(set) as! [CTRun]).flatMap { run in
+        let n = CTRunGetGlyphCount(run)
+        var at = [CGPoint](repeating: .zero, count: n)
+        CTRunGetPositions(run, CFRange(location: 0, length: 0), &at)
+        return at.map { Double($0.x) }
+    }
+    return glyphs + [Double(CTLineGetTypographicBounds(set, nil, nil, nil))]
+}
+
+private func font(_ family: String, _ size: Double, bold: Bool = false) -> NSFont {
+    resolveFont(family: family, bold: bold, italic: false, size: size)
+}
+
+@Test func aLetterIsLaidOutWhereItIsDrawn() {
+    let words = "AVATAR Type To We"
+    var kerned = 0
+    for family in ["Arial", "Helvetica Neue", "Times New Roman", "sans-serif"] {
+        let f = font(family, 24), b = font(family, 24, bold: true)
+        if words.reduce(0, { $0 + places([(String($1), f)]).last! }) > places([(words, f)]).last! + 3 { kerned += 1 }
+        let styled = [Tspan(id: 0, content: "AV"), Tspan(id: 1, content: "AT", textDecoration: ["underline"]), Tspan(id: 2, content: "AV To", fontWeight: "bold"), Tspan(id: 3, content: " We")]
+        for (name, tspans, spacing, want) in [
+            ("plain", [Tspan(id: 0, content: words)], "", places([(words, f)])),
+            ("tracked", [Tspan(id: 0, content: words)], "0.1em", places([(words, f)], spacing: 2.4)),
+            ("styled", styled, "", places([("AVAT", f), ("AV To", b), (" We", f)])),
+        ] {
+            let got = textAsDrawn(Text(x: 0, y: 0, tspans: tspans, fontFamily: family, fontSize: 24, letterSpacing: spacing, fill: black)).layout.glyphs
+            let edges = got.map(\.x) + [got.last!.right]
+            #expect(edges.count == want.count && zip(edges, want).allSatisfy { abs($0 - $1) < 0.01 }, "\(family), \(name): \(edges)\nthe line: \(want)")
+        }
+    }
+    #expect(kerned >= 3, "control: the faces kern")
+}
+
+/// Every letter of a tracked line has its space, also where the face has one sign for
+/// several.
+@Test func aTrackedLineHasNoSignForTwoLetters() {
+    let of = { (ligatures: Bool) in makeMeasurer(family: "Helvetica Neue", weight: "normal", style: "normal", size: 24, ligatures: ligatures) }
+    let text = Text(x: 0, y: 0, content: "offices", fontFamily: "Helvetica Neue", fontSize: 24, letterSpacing: "0.5em", fill: black)
+    let end = textAsDrawn(text).layout.glyphs.last!.right
+    #expect(abs(end - (of(false)("offices") + 7 * 12)) < 0.01)
+    let ink = inkRight(.text(text))
+    #expect(abs(ink - (end - 12)) < 3, "the last letter ends at \(ink), and its line at \(end) with 12 after it")
+}
+
+/// A kerned line is drawn whole, on a line and in a frame; a justified one ends where
+/// its frame does, its bold word in its own widths.
+@MainActor @Test func aKernedLineIsDrawnAsThePlatformSetsIt() throws {
+    let words = "AVATAR Type To We"
+    let whole = try overWhite { cg in
+        cg.translateBy(x: 0, y: 300); cg.scaleBy(x: 1, y: -1)
+        cg.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+        cg.textPosition = CGPoint(x: 10, y: 10 + 0.8 * 24)
+        CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: words, attributes: [.font: font("Arial", 24), .foregroundColor: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)])), cg)
+    }
+    for width in [0.0, 280.0] {
+        let got = try overWhite { cg in
+            cg.translateBy(x: 0, y: 300); cg.scaleBy(x: 1, y: -1)
+            drawElement(cg, .text(Text(x: 10, y: 10, content: words, fontFamily: "Arial", fontSize: 24, width: width, height: width, fill: black)))
+        }
+        #expect(zip(got, whole).filter { abs(Int($0) - Int($1)) > 2 }.isEmpty, "\(width) wide")
+    }
+    #expect(whole.contains { $0 < 50 }, "control: the line is there")
+    let justified = Text(x: 10, y: 10, tspans: [
+        Tspan(id: 0, content: "", jasRole: "paragraph", textAlign: "justify"),
+        Tspan(id: 1, content: "AVATAR To "), Tspan(id: 2, content: "Wonderful", fontWeight: "bold"), Tspan(id: 3, content: " Type AVATAR Type We"),
+    ], fontFamily: "Arial", fontSize: 24, width: 260, height: 120, fill: black)
+    let layout = textAsDrawn(justified).layout, first = layout.glyphs.filter { $0.line == 0 }
+    #expect(layout.lines.count > 1 && abs((first.map(\.right).max() ?? 0) - 260) < 0.01)
+    let bold = layout.glyphs[10...18], own = places([("Wonderful", font("Arial", 24, bold: true))]).last!
+    #expect(abs(bold.last!.right - bold.first!.x - own) < 0.01, "the bold word is as wide as bold letters are")
+}
+
+/// The caret along a path stands where the letters are drawn: each range in its face,
+/// in its case, with the spacing.
+@Test func theWidthsOfAPathAreItsLetters() {
+    let path = TextPath(d: [.moveTo(0, 50), .lineTo(400, 50)], tspans: [Tspan(id: 0, content: "av"), Tspan(id: 1, content: "to", fontSize: 30)],
+                        fontFamily: "Arial", fontSize: 20, textTransform: "uppercase", letterSpacing: "0.1em", fill: black)
+    let widths = textPerCharWidths(path.tspans, element: path)
+    let small = places([("AV", font("Arial", 20))]), large = places([("TO", font("Arial", 30))])
+    let want = [small[1], small[2] - small[1], large[1], large[2] - large[1]].map { $0 + 2 }
+    #expect(zip(widths, want).allSatisfy { abs($0 - $1) < 0.01 }, "\(widths) \(want)")
+}
+
+/// The right end of an element's ink, drawn at four pixels a point.
+private func inkRight(_ elem: Element) -> Double {
+    let (w, h) = (1200, 200)
+    var buf = [UInt8](repeating: 0, count: w * h * 4)
+    buf.withUnsafeMutableBytes { raw in
+        let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 4, y: -4)
+        drawElement(ctx, elem)
+    }
+    return Double((0..<w).last { x in (0..<h).contains { y in buf[(y * w + x) * 4 + 3] > 0 } } ?? 0) / 4
+}

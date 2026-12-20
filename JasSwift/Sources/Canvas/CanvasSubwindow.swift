@@ -1041,7 +1041,7 @@ private func parseBaselineShift(_ s: String, fontSize: Double) -> (Double, Doubl
 /// Both `letterSpacing` and numeric `kerning` are `Nem`; accumulate
 /// into one advance (Canvas lacks per-pair kerning; matches Rust's
 /// approximation).
-private func letterSpacingPx(_ letterSpacing: String, _ kerning: String, fontSize: Double) -> Double {
+func letterSpacingPx(_ letterSpacing: String, _ kerning: String, fontSize: Double) -> Double {
     let ls = parseEm(letterSpacing) ?? 0.0
     let k  = parseEm(kerning) ?? 0.0
     return (ls + k) * fontSize
@@ -1549,6 +1549,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let kernPx = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: effectiveFs)
         if kernPx != 0 {
             attrs[.kern] = kernPx as NSNumber
+            attrs[.ligature] = 0
         }
         ctx.saveGState()
         // H/V scale wraps the whole text draw around the element's
@@ -1648,6 +1649,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     }
                     if kernPx != 0 {
                         pAttrs[.kern] = kernPx as NSNumber
+                        pAttrs[.ligature] = 0
                     }
                     mutable.append(NSAttributedString(string: portion, attributes: pAttrs))
                 }
@@ -1667,45 +1669,17 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 return v.anchorShift(Double(w))
             }()
             let lineX = layoutLineX + anchorDx
-            // When the layout stretched glue widths (justify), the
-            // single CTLine path would render the line with the
-            // canvas's *natural* inter-word advance and the result
-            // would look left-flush. Detect that by comparing the
-            // line's last visible glyph's right against the natural
-            // width of the line text — any non-trivial gap means a
-            // glue was stretched and we must position words
-            // individually using the layout's per-glyph x.
+            // A justified line is drawn word by word, as a line set whole has the
+            // face's own space between them: a glue laid out wider or narrower than
+            // its character. Mirrors Rust `text_runs::stretched`.
             let lineGlyphs = Array(lay.glyphs[line.glyphStart..<line.glyphEnd])
-            let lastVisibleRight = lineGlyphs
-                .filter { !$0.isTrailingSpace }
-                .map { $0.right }
-                .reduce(0.0, max)
-            let firstVisibleX = lineGlyphs
-                .filter { !$0.isTrailingSpace }
-                .map { $0.x }
-                .reduce(Double.infinity, min)
-            let naturalW = measure(segStr)
-            let layoutW = max(0.0, lastVisibleRight - firstVisibleX)
-            let gluesStretched = layoutW > naturalW + 0.5
-            // STYLED text asks the shared plan's question instead
-            // (`text_runs::stretched`): was a glue glyph laid out wider or
-            // narrower than its own character's width? `naturalW` above is
-            // measured in the ELEMENT's face, so a styled line holding a
-            // wider run (a bold word) read as stretched and drew word by
-            // word in the element's attributes. ⚠️ A mutant restoring that
-            // test SURVIVES the arms (StyledJustifiedRotationRenderTests): the
-            // branch below draws a falsely "stretched" styled line at the
-            // layout's x in each tspan's attributes, the same pixels. Only glue
-            // that justification SHRINKS differs (the `+ 0.5` test sees growth
-            // alone), and a 46-54 pt width sweep found no line that shrinks.
-            // The plan's test is kept because it is the plan's.
-            let styled = !v.renderIsFlat
-            let planStretched = styled && lineGlyphs.contains { g in
+            let stretched = lineGlyphs.contains { g in
                 g.idx < line.end && !g.isTrailingSpace
                     && g.idx < chars.count && chars[g.idx].isWhitespace
                     && g.idx < perCharW.count
                     && abs((g.right - g.x) - perCharW[g.idx]) > 1e-6
             }
+            let styled = !v.renderIsFlat, planStretched = styled && stretched
             // A TSPAN's own rotation, or the element's on STYLED text (TSPAN.md
             // "Rotation"): each glyph turns about its own baseline origin and
             // the pen advances un-rotated. Such a line, or a stretched styled
@@ -1789,7 +1763,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         }
                     }
                 }
-            } else if styled || (rotRad == 0.0 && !gluesStretched) {
+            } else if styled || (rotRad == 0.0 && !stretched) {
                 let ctLine = CTLineCreateWithAttributedString(lineStr)
                 ctx.textPosition = CGPoint(x: lineX, y: baselineY)
                 CTLineDraw(ctLine, ctx)
@@ -1826,21 +1800,16 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     CTLineDraw(ctLine, ctx)
                 }
             } else {
-                // Per-glyph rotation: draw each char with its own
-                // save / translate / rotate / restore. letter_spacing
-                // is folded into the manual advance since individual
-                // CTLines don't contribute to each other's kern.
-                var cx = lineX
-                for ch in segChars {
+                // Each letter turns about its own place on the line.
+                for (ch, g) in zip(segChars, lineGlyphs) {
                     let chStr = NSAttributedString(string: String(ch), attributes: attrs)
                     let ctLine = CTLineCreateWithAttributedString(chStr)
                     ctx.saveGState()
-                    ctx.translateBy(x: cx, y: baselineY)
+                    ctx.translateBy(x: v.x + anchorDx + g.x, y: baselineY)
                     ctx.rotate(by: rotRad)
                     ctx.textPosition = .zero
                     CTLineDraw(ctLine, ctx)
                     ctx.restoreGState()
-                    cx += measure(String(ch)) + kernPx
                 }
             }
             for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad) {
@@ -1923,13 +1892,11 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
         letters: for t in v.tspans {
-            let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
-            let font = resolveFont(family: t.fontFamily ?? v.fontFamily, bold: (t.fontWeight ?? v.fontWeight) == "bold",
-                                   italic: style == "italic" || style == "oblique", size: size)
-            let lines = linesWorn(v.textDecoration, t, size)
-            for ch in applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content) {
+            let face = RangeFace(t, family: v.fontFamily, size: v.fontSize, weight: v.fontWeight, style: v.fontStyle)
+            let font = face.font, lines = linesWorn(v.textDecoration, t, face.size)
+            let shown = applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content)
+            for (ch, width) in zip(shown, letterWidths(shown, face.measurer())) {
                 let letter = CTLineCreateWithAttributedString(NSAttributedString(string: String(ch), attributes: [.font: font, .foregroundColor: color]))
-                let width = CTLineGetTypographicBounds(letter, nil, nil, nil)
                 let middle = (at + width / 2) / total
                 if middle > 1 { break letters }
                 if middle >= 0 {

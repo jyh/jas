@@ -68,6 +68,25 @@ private func isSpaceChar(_ c: Character) -> Bool {
     c != "\n" && c.unicodeScalars.allSatisfy { $0.properties.isWhitespace }
 }
 
+/// How much a line grows by each letter of `text`: a letter with the one after it,
+/// less that one alone, as a face sets some pairs closer and some as one sign
+/// (TYPE_TOOL.md, "Where the lines and the caret are"). The last one, and one before a
+/// line break, is as wide as it is alone. Mirrors Rust `letter_widths`.
+public func letterWidths(_ text: String, _ measure: (String) -> Double) -> [Double] {
+    var said: [String: Double] = [:]
+    func of(_ s: String) -> Double {
+        if let w = said[s] { return w }
+        let w = measure(s)
+        said[s] = w
+        return w
+    }
+    let chars = Array(text)
+    return chars.indices.map { i in
+        guard i + 1 < chars.count, chars[i + 1] != "\n" else { return of(String(chars[i])) }
+        return of(String([chars[i], chars[i + 1]])) - of(String(chars[i + 1]))
+    }
+}
+
 /// Run word-wrap layout on `content`. `maxWidth <= 0` disables wrapping.
 ///
 /// `perCharWidths`, when provided, is a width-per-character array
@@ -75,8 +94,8 @@ private func isSpaceChar(_ c: Character) -> Bool {
 /// glyph and token widths. This is what lets the layout track tspan-
 /// override fonts (e.g. a bold range produces wider glyphs) so that
 /// downstream selection-highlight rectangles still align with the
-/// rendered text. `measure` stays in the signature for the no-override
-/// fast path and as the fallback when `perCharWidths` is `nil`.
+/// rendered text. `measure` stays in the signature for the synthetic hyphen
+/// and as the fallback when `perCharWidths` is `nil` (`letterWidths`).
 public func layoutText(_ content: String,
                        maxWidth: Double,
                        fontSize: Double,
@@ -108,7 +127,7 @@ public func layoutText(_ content: String,
     // changed the char count) fall back to the measure closure.
     let widths: [Double] = {
         if let w = perCharWidths, w.count == n { return w }
-        return chars.map { measure(String($0)) }
+        return letterWidths(content, measure)
     }()
     func tokenWidth(_ start: Int, _ end: Int) -> Double {
         var sum = 0.0
@@ -268,7 +287,7 @@ public func layoutTextWithHyphen(_ content: String,
     // measured by the closure (the element's face) either way.
     let widths: [Double] = {
         if let w = perCharWidths, w.count == n { return w }
-        return chars.map { measure(String($0)) }
+        return letterWidths(content, measure)
     }()
     func spanWidth(_ start: Int, _ end: Int) -> Double {
         var sum = 0.0
@@ -809,7 +828,8 @@ public func layoutTextWithParagraphs(_ content: String,
             if let kp = justifyLayoutSegment(slice, maxWidth: effectiveMax,
                                               fontSize: fontSize, seg: seg,
                                               measure: measure,
-                                              firstLineExtra: firstLineExtra) {
+                                              firstLineExtra: firstLineExtra,
+                                              perCharWidths: segWidths) {
                 para = kp
             } else {
                 para = layoutText(slice, maxWidth: effectiveMax,
@@ -968,7 +988,8 @@ private func hyphenPenaltyFromBias(_ bias: Int) -> Double {
 func justifyLayoutSegment(_ content: String, maxWidth: Double,
                           fontSize: Double, seg: ParagraphSegment,
                           measure: (String) -> Double,
-                          firstLineExtra: Double = 0.0) -> TextLayout? {
+                          firstLineExtra: Double = 0.0,
+                          perCharWidths: [Double]? = nil) -> TextLayout? {
     let lineHeight = fontSize
     let ascent = fontSize * 0.8
     let chars = Array(content)
@@ -982,6 +1003,10 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                           fontSize: fontSize, charCount: 0)
     }
 
+    // Each letter in its own tspan's face; the glue and the synthetic hyphen are
+    // the element's.
+    let widths = perCharWidths.flatMap { $0.count == n ? $0 : nil } ?? letterWidths(content, measure)
+    func span(_ a: Int, _ b: Int) -> Double { widths[a..<b].reduce(0, +) }
     let spaceW = measure(" ")
     let desiredW = spaceW * seg.wordSpacingDesired / 100
     let stretchW = spaceW * (seg.wordSpacingMax - seg.wordSpacingDesired) / 100
@@ -1019,7 +1044,7 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
             let wordStart = i
             while i < sliceChars.count && !sliceChars[i].isWhitespace { i += 1 }
             let word = String(sliceChars[wordStart..<i])
-            let wordW = measure(word)
+            let wordW = span(paraStart + wordStart, paraStart + i)
             // Hyphenation candidates inside the word. Capitalized
             // words (proper nouns) are excluded unless explicitly
             // allowed — without this, "Trump" hyphenates to
@@ -1033,8 +1058,7 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                 var cur = 0
                 for bi in 0..<breaks.count {
                     if !breaks[bi] || bi == 0 || bi >= breaks.count - 1 { continue }
-                    let pre = String(word.dropFirst(cur).prefix(bi - cur))
-                    let preW = measure(pre)
+                    let preW = span(paraStart + wordStart + cur, paraStart + wordStart + bi)
                     items.append(.box(width: preW,
                                        charIdx: paraStart + wordStart + cur))
                     items.append(.penalty(width: hyphenW, value: hyphenPen,
@@ -1042,8 +1066,7 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                                            charIdx: paraStart + wordStart + bi))
                     cur = bi
                 }
-                let tail = String(word.dropFirst(cur))
-                items.append(.box(width: measure(tail),
+                items.append(.box(width: span(paraStart + wordStart + cur, paraStart + i),
                                    charIdx: paraStart + wordStart + cur))
             } else {
                 items.append(.box(width: wordW, charIdx: paraStart + wordStart))
@@ -1104,8 +1127,7 @@ func justifyLayoutSegment(_ content: String, maxWidth: Double,
                         ? items[ii + 1].charIdx : (n + paraStart)
                     var ci = charIdx
                     while ci < min(chunkEnd, paraStart + sliceChars.count) {
-                        let ch = chars[ci]
-                        let cw = measure(String(ch))
+                        let cw = widths[ci]
                         allGlyphs.append(TextGlyph(
                             idx: ci, line: nextLineNo,
                             x: x, right: x + cw,

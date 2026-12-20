@@ -165,6 +165,16 @@ pub fn face_measurer(f: &crate::algorithms::text_runs::RunFace) -> Box<dyn Fn(&s
         .unwrap_or_else(|| make_measurer(&font_string(f.style, f.weight, f.size, f.family), f.size))
 }
 
+/// A face of wider capitals that sets every two letters of the alphabet closer, for a
+/// test to lend ([`on_a_page`]): a host has none of its own.
+#[cfg(test)]
+pub fn kerning_measurer(_font: &str, size: f64) -> Box<dyn Fn(&str) -> f64> {
+    Box::new(move |s| {
+        let letters: Vec<bool> = s.chars().map(char::is_alphabetic).collect();
+        (letters.len() as f64 * 0.55 + s.chars().filter(|c| c.is_uppercase()).count() as f64 * 0.1) * size - letters.windows(2).filter(|w| w[0] && w[1]).count() as f64 * 0.05 * size
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1159,17 +1159,16 @@ fn draw_element_body(
             // Tracking and kerning are IN the layout: each character's width
             // carries the advance `letterSpacing` draws with, so a tracked line
             // wraps and aligns at the width it is drawn at (the shared plan's
-            // law, `text_runs::plan`). Untracked text lays out exactly as before.
-            let spaced_widths: Option<Vec<f64>> = (ls_px != 0.0).then(|| {
-                content_str.chars().map(|c| measure(&c.to_string()) + ls_px).collect()
-            });
+            // law, `text_runs::plan`).
+            let widths: Vec<f64> = crate::algorithms::text_layout::letter_widths(&content_str, &*measure)
+                .into_iter().map(|w| w + ls_px).collect();
             let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
                 &content_str,
                 max_w,
                 leading_px,
                 &segments,
                 measure.as_ref(),
-                spaced_widths.as_deref(),
+                Some(&widths),
             );
             crate::algorithms::text_runs::settle(e, &mut layout, y_shift);
             // A line's drawn width: measured, plus the advance after each
@@ -1195,26 +1194,10 @@ fn draw_element_body(
                     .map(|g| g.x)
                     .unwrap_or(0.0);
                 let line_x = x0 + line_x_shift;
-                // When the layout stretched glue widths (justify), the
-                // single fill_text path would render each line with the
-                // canvas's *natural* inter-word advance and the result
-                // would look left-flush. Detect that by comparing the
-                // line's last visible glyph's right against the natural
-                // width of the line text — any non-trivial gap means a
-                // glue was stretched and we must position words
-                // individually using the layout's per-glyph x.
+                // A justified line is drawn word by word, as a single
+                // fill_text has the canvas's own space between them.
                 let line_glyphs = &layout.glyphs[line.glyph_start..line.glyph_end];
-                let last_visible_right = line_glyphs.iter()
-                    .filter(|g| !g.is_trailing_space)
-                    .map(|g| g.right)
-                    .fold(0.0f64, f64::max);
-                let first_visible_x = line_glyphs.iter()
-                    .filter(|g| !g.is_trailing_space)
-                    .map(|g| g.x)
-                    .fold(f64::INFINITY, f64::min);
-                let natural_w = natural(s);
-                let layout_w = (last_visible_right - first_visible_x).max(0.0);
-                let glues_stretched = layout_w > natural_w + 0.5;
+                let glues_stretched = crate::algorithms::text_runs::stretched(line_glyphs, line, &chars, &widths);
                 if rotate_rad == 0.0 && !glues_stretched {
                     // Fast path: single fill_text per line. The CSS
                     // letterSpacing property set earlier handles the
@@ -1263,26 +1246,14 @@ fn draw_element_body(
                     ctx.fill_text("-", hyph_x, baseline).ok();
                 }
                 if rotate_rad != 0.0 {
-                    // Per-glyph rotation: each glyph rotates around
-                    // its own (cx, baseline). fill_text takes only a
-                    // whole string, so draw one char at a time and
-                    // advance cx manually. letter_spacing is folded
-                    // into the advance the same way the fast path
-                    // relies on CSS letterSpacing.
-                    let mut cx = line_x;
-                    for ch in s.chars() {
-                        let ch_str = ch.to_string();
-                        // The glyph's own frame: the block ends the guarded
-                        // span exactly where the manual restore() stood, so
-                        // the advance below is measured in the parent frame
-                        // (see CtxSaveGuard).
-                        {
-                            let _ctx_guard = CtxSaveGuard::new(ctx);
-                            ctx.translate(cx, baseline).ok();
-                            ctx.rotate(rotate_rad).ok();
-                            ctx.fill_text(&ch_str, 0.0, 0.0).ok();
-                        }
-                        cx += measure(&ch_str) + ls_px;
+                    // Per-glyph rotation: each glyph turns about its own
+                    // place on the line. fill_text takes only a whole
+                    // string, so one character at a time.
+                    for (ch, g) in s.chars().zip(line_glyphs) {
+                        let _ctx_guard = CtxSaveGuard::new(ctx);
+                        ctx.translate(x0 + g.x, baseline).ok();
+                        ctx.rotate(rotate_rad).ok();
+                        ctx.fill_text(&ch.to_string(), 0.0, 0.0).ok();
                     }
                 }
                 if has_underline || has_strike {
@@ -4340,6 +4311,57 @@ mod laid_out_runs_pixel_tests {
         assert!(inks_in(&e, 10, 70, 34, 40), "the capitals reach up from the curve");
         assert!(!inks_in(&e, 10, 70, 62, 100), "nothing hangs below it");
         assert!(!inks_in(&e, 100, 290, 0, 100), "and no line where there are no letters");
+    }
+
+    /// A line is drawn whole, its pairs as close as the face sets them, and each letter
+    /// of it is laid out where it is drawn: the line up to it, less the letter alone.
+    #[wasm_bindgen_test]
+    fn a_kerned_line_is_laid_out_as_it_is_drawn() {
+        let words = "AVATAR Type To We";
+        let mut e = TextElem::from_string(
+            2.0, 2.0, words, "Arial, sans-serif", 24.0, "normal", "normal", "none", 0.0, 0.0, None, None, CommonProps::default());
+        e.fill = Some(Fill { color: Color::BLACK, opacity: 1.0 });
+        let measure = crate::tools::text_measure::make_measurer("normal normal 24px Arial, sans-serif", 24.0);
+        let alone: f64 = words.chars().map(|c| measure(&c.to_string())).sum();
+        assert!(alone > measure(words) + 3.0, "control: the face kerns, {alone} against {}", measure(words));
+
+        let chars: Vec<char> = words.chars().collect();
+        let wrong = |glyphs: &[crate::algorithms::text_layout::Glyph]| glyphs.iter().enumerate().filter(|(i, g)| {
+            let upto: String = chars[..=*i].iter().collect();
+            (g.x - (measure(&upto) - measure(&chars[*i].to_string()))).abs() > 0.01
+        }).map(|(i, g)| (chars[i], g.x)).collect::<Vec<_>>();
+        let face = crate::text_measure::face_measurer;
+        assert_eq!(wrong(&crate::algorithms::text_runs::layout_as_drawn(&e, &face).glyphs), vec![]);
+
+        let pixels = |draw: &dyn Fn(&CanvasRenderingContext2d, TargetSize)| {
+            let s = WebSurface::offscreen(300, 100).expect("a DOM is present in the browser lane");
+            draw(s.ctx(), TargetSize::of(&s));
+            s.read_rgba(0, 0, 300, 100).expect("in bounds")
+        };
+        let whole = pixels(&|ctx, _| {
+            ctx.set_font("normal normal 24px Arial, sans-serif");
+            ctx.fill_text(words, 2.0, 2.0 + 0.8 * 24.0).unwrap();
+        });
+        assert!(whole.chunks(4).filter(|p| p[3] > 0).count() > 500, "control: the line is there");
+        // On a line, and in a frame with room for it.
+        for width in [0.0, 280.0] {
+            let mut e = e.clone();
+            (e.width, e.height) = (width, width);
+            let got = pixels(&|ctx, size| draw_element(ctx, size, &Element::Text(e.clone()), Visibility::Preview));
+            assert_eq!(got.chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count(), 0, "{width} wide");
+        }
+        // A justified line ends where its frame does, not past it.
+        let mut e = e.clone();
+        let mut w = Tspan::default();
+        (w.jas_role, w.text_align) = (Some("paragraph".into()), Some("justify".into()));
+        let mut t = Tspan::default_tspan();
+        t.content = "AVATAR To We Type AVATAR Type".into();
+        (e.width, e.height, e.tspans) = (230.0, 90.0, vec![w, t]);
+        let layout = crate::algorithms::text_runs::layout_as_drawn(&e, &face);
+        let right = layout.glyphs.iter().filter(|g| g.line == 0).map(|g| g.right).fold(0.0, f64::max);
+        assert!(layout.lines.len() > 1 && (right - 230.0).abs() < 0.01, "{} lines, the first to {right}", layout.lines.len());
+        let (_, last) = ink_extent(&Element::Text(e)).unwrap();
+        assert!((225..=232).contains(&last), "the ink of the justified line ends at {last}");
     }
 
     /// Every measurer reads one hidden canvas, and a styled text has several in hand at

@@ -69,11 +69,16 @@ public func layoutPathText(_ d: [PathCommand],
                            startOffset: Double,
                            fontSize: Double,
                            measure: (String) -> Double) -> PathTextLayout {
+    layoutPathLetters(d, startOffset: startOffset, fontSize: fontSize, widths: letterWidths(content, measure))
+}
+
+/// `layoutPathText` with how far on each letter stands from the one before it: in its
+/// own range's face, as it is drawn. Mirrors Rust `layout_path_letters`.
+public func layoutPathLetters(_ d: [PathCommand], startOffset: Double, fontSize: Double, widths: [Double]) -> PathTextLayout {
     let pts = flattenPathCommands(d)
     let lens = arcLengths(pts)
     let total = lens.last ?? 0.0
-    let chars = Array(content)
-    let n = chars.count
+    let n = widths.count
     if total <= 0 || pts.isEmpty {
         return PathTextLayout(glyphs: [], totalLength: total, fontSize: fontSize, charCount: n,
                               start: nil)
@@ -82,8 +87,7 @@ public func layoutPathText(_ d: [PathCommand],
     let start = sampleAtArc(pts, lens, startArc)
     var curArc = startArc
     var glyphs: [PathGlyph] = []
-    for i in 0..<n {
-        let cw = measure(String(chars[i]))
+    for (i, cw) in widths.enumerated() {
         let centerArc = curArc + cw / 2
         let overflow = centerArc > total
         let (cx, cy, angle) = sampleAtArc(pts, lens, min(centerArc, total))

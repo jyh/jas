@@ -4,6 +4,7 @@
 //! along an arc-length parameterised path. Returned data supports both
 //! rendering and hit-testing (mouse → cursor index).
 
+use crate::algorithms::text_layout::letter_widths;
 use crate::geometry::element::PathCommand;
 use crate::geometry::measure::arc_lengths;
 use crate::geometry::element::flatten_path_commands;
@@ -39,7 +40,7 @@ pub struct PathTextLayout {
 /// Compute glyph positions for `content` flowing along `d`.
 ///
 /// `start_offset` is in [0, 1] (fraction of total path length).
-/// `measure` returns pixel widths for each character substring.
+/// `measure` says how wide a string is set ([`letter_widths`]).
 pub fn layout_path_text(
     d: &[PathCommand],
     content: &str,
@@ -47,8 +48,7 @@ pub fn layout_path_text(
     font_size: f64,
     measure: &dyn Fn(&str) -> f64,
 ) -> PathTextLayout {
-    let widths: Vec<f64> = content.chars().map(|c| measure(&c.to_string())).collect();
-    layout_path_letters(d, start_offset, font_size, &widths)
+    layout_path_letters(d, start_offset, font_size, &letter_widths(content, measure))
 }
 
 /// [`layout_path_text`] with each letter's own width: in its tspan's face, as

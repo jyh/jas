@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass, field
 from collections.abc import Callable
 
+from algorithms.text_layout import letter_widths
 from geometry.element import flatten_path_commands, _arc_lengths
 
 
@@ -79,8 +80,7 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
                               font_size=font_size, char_count=n)
     start_arc = max(0.0, min(1.0, start_offset)) * total
     cur_arc = start_arc
-    for i, ch in enumerate(content):
-        cw = measure(ch)
+    for i, cw in enumerate(letter_widths(content, measure)):
         center_arc = cur_arc + cw / 2.0
         overflow = center_arc > total
         cx, cy, angle = _sample_at_arc(pts, lengths, min(center_arc, total))
