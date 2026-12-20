@@ -2314,3 +2314,63 @@ private func everyFieldTspan() -> Tspan {
     #expect(!captured.contains("unrecognized SVG color"),
             "unexpected stdout warning: \(captured)")
 }
+
+/// Row 552: `svg_open_notice/unread_parts.json` — unread SVG feature detection
+/// and YAML-driven open-unread-notice dialog rendering (words + overwrite line).
+@Test func svgOpenUnreadNoticeCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/unread_parts.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+
+    let ws = try #require(WorkspaceData.load())
+    let dlgSpec = try #require(ws.dialog("open_unread_notice"))
+    #expect(dlgSpec["summary"] as? String == "Some Parts Were Left Out")
+    let content = try #require(dlgSpec["content"] as? [String: Any])
+    let children = try #require(content["children"] as? [[String: Any]])
+    let textNodes = children.filter { ($0["type"] as? String) == "text" }
+    #expect(textNodes.count == 2)
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let canOverwrite = try #require(c["can_overwrite"] as? Bool)
+        let expectedKinds = try #require(c["expected_kinds"] as? [String])
+
+        let got = svgUnreadParts(svg)
+        #expect(got == expectedKinds, "\(name): unread kinds mismatch")
+
+        let params = svgUnreadNoticeParams(svg, canOverwrite: canOverwrite)
+        if expectedKinds.isEmpty {
+            #expect(params == nil, "\(name): expected no dialog params")
+            continue
+        }
+        let nonNilParams = try #require(params, "\(name): expected dialog params")
+        let ds = try #require(
+            openYamlDialog(dialogId: "open_unread_notice", rawParams: nonNilParams, liveState: [:]),
+            "\(name): dialog failed to open"
+        )
+        let ctx: [String: Any] = [
+            "state": [:] as [String: Any],
+            "dialog": ds.state,
+            "param": ds.params,
+        ]
+        let line1Template = try #require(textNodes[0]["content"] as? String)
+        let line1 = evaluateText(line1Template, context: ctx)
+        let wantSentence = try #require(c["expected_sentence"] as? String)
+        #expect(line1 == wantSentence, "\(name): rendered sentence mismatch")
+
+        let bind = try #require(textNodes[1]["bind"] as? [String: Any])
+        let visExpr = try #require(bind["visible"] as? String)
+        let vis2 = evaluate(visExpr, context: ctx).toBool()
+        let wantVis = try #require(c["expected_overwrite_visible"] as? Bool)
+        #expect(vis2 == wantVis, "\(name): overwrite visibility mismatch")
+
+        let line2Template = try #require(textNodes[1]["content"] as? String)
+        let line2 = evaluateText(line2Template, context: ctx)
+        #expect(line2 == "If you save over it, they will be gone.")
+    }
+}

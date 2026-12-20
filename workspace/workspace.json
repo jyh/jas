@@ -33851,6 +33851,108 @@
         ]
       }
     },
+    "open_unread_notice": {
+      "summary": "Some Parts Were Left Out",
+      "description": "One-shot notice shown once on File > Open when an opened SVG holds features the reader does not read yet (row 552, first half). Silent when nothing in the drawing was left out, and never shown on Revert, Paste, or session restore.\nAll visible words and the natural list join (\"images\", \"images and masks\", \"images, masks and filters\") live here in workspace YAML; the app passes only boolean kind flags plus `can_overwrite` (true where File > Save overwrites the opened file, false where saving downloads a new file).\n",
+      "modal": true,
+      "width": 420,
+      "params": {
+        "image": {
+          "type": "bool",
+          "default": false
+        },
+        "clip_path": {
+          "type": "bool",
+          "default": false
+        },
+        "mask": {
+          "type": "bool",
+          "default": false
+        },
+        "filter": {
+          "type": "bool",
+          "default": false
+        },
+        "pattern": {
+          "type": "bool",
+          "default": false
+        },
+        "marker": {
+          "type": "bool",
+          "default": false
+        },
+        "foreign_object": {
+          "type": "bool",
+          "default": false
+        },
+        "animation": {
+          "type": "bool",
+          "default": false
+        },
+        "can_overwrite": {
+          "type": "bool",
+          "default": false
+        }
+      },
+      "state": {
+        "can_overwrite": {
+          "type": "bool",
+          "default": false
+        },
+        "items": {
+          "type": "list",
+          "default": []
+        },
+        "parts": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "init": {
+        "can_overwrite": "param.can_overwrite == true",
+        "items": "filter([\n  if param.image == true then \"images\" else \"\",\n  if param.clip_path == true then \"clipping paths\" else \"\",\n  if param.mask == true then \"masks\" else \"\",\n  if param.filter == true then \"filters\" else \"\",\n  if param.pattern == true then \"patterns\" else \"\",\n  if param.marker == true then \"markers\" else \"\",\n  if param.foreign_object == true then \"embedded objects\" else \"\",\n  if param.animation == true then \"animations\" else \"\"\n], fun x -> x != \"\")\n",
+        "parts": "(if dialog.items.length >= 1 then dialog.items[0] else \"\") + (if dialog.items.length >= 2 then (if dialog.items.length == 2 then \" and \" else \", \") + dialog.items[1] else \"\") + (if dialog.items.length >= 3 then (if dialog.items.length == 3 then \" and \" else \", \") + dialog.items[2] else \"\") + (if dialog.items.length >= 4 then (if dialog.items.length == 4 then \" and \" else \", \") + dialog.items[3] else \"\") + (if dialog.items.length >= 5 then (if dialog.items.length == 5 then \" and \" else \", \") + dialog.items[4] else \"\") + (if dialog.items.length >= 6 then (if dialog.items.length == 6 then \" and \" else \", \") + dialog.items[5] else \"\") + (if dialog.items.length >= 7 then (if dialog.items.length == 7 then \" and \" else \", \") + dialog.items[6] else \"\") + (if dialog.items.length >= 8 then \" and \" + dialog.items[7] else \"\")\n"
+      },
+      "content": {
+        "type": "container",
+        "layout": "column",
+        "style": {
+          "gap": 12,
+          "padding": 16
+        },
+        "children": [
+          {
+            "id": "open_unread_notice_parts",
+            "type": "text",
+            "content": "This file has things that were left out: {{dialog.parts}}."
+          },
+          {
+            "id": "open_unread_notice_overwrite",
+            "type": "text",
+            "bind": {
+              "visible": "dialog.can_overwrite"
+            },
+            "content": "If you save over it, they will be gone."
+          },
+          {
+            "type": "row",
+            "style": {
+              "justify": "end",
+              "gap": 8
+            },
+            "children": [
+              {
+                "id": "open_unread_notice_ok_btn",
+                "type": "button",
+                "label": "OK",
+                "variant": "primary",
+                "action": "dismiss_dialog"
+              }
+            ]
+          }
+        ]
+      }
+    },
     "paintbrush_tool_options": {
       "summary": "Paintbrush Tool Options",
       "description": "Modal dialog opened by double-clicking the Paintbrush icon in the toolbar. Edits five per-document options that drive the Paintbrush tool's drawing and edit gestures:\n- Fidelity: 5-stop slider (Accurate \u2194 Smooth) that maps to the\n  fit_curve tolerance (pt) used on release. Tick 1 = 0.5,\n  tick 3 (default) = 5.0, tick 5 = 10.0. See\n  PAINTBRUSH_TOOL.md \u00a7Tool options.\n- Fill new brush strokes: when on, new paths get fill =\n  state.fill_color. When off, fill = none. Does not affect\n  edit-gesture commits.\n- Keep Selected: when on, the new path becomes the canvas\n  selection after commit.\n- Edit Selected Paths: when on, Option/Alt-drag within\n  `edit_within` px of a selected path rewrites the nearest\n  sub-segment of that path instead of starting a new stroke.\n- Within: proximity threshold (px) for the edit gesture;\n  dual-bound slider + number input.\n\nReset restores defaults without committing. Cancel discards edits. OK writes all five values to state.paintbrush_*. See PAINTBRUSH_TOOL.md.\n",

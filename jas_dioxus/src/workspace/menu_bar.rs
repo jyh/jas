@@ -50,7 +50,7 @@ pub(crate) fn MenuBarView(
                     }));
                 }
                 "open" => {
-                    open_file_dialog(app_for_menu.clone(), revision_for_menu);
+                    open_file_dialog(app_for_menu.clone(), revision_for_menu, yaml_dialog_sig);
                 }
                 "save" => {
                     (act.0.borrow_mut())(Box::new(|st: &mut AppState| {

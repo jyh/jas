@@ -1,0 +1,68 @@
+open_unread_notice:
+  summary: "Some Parts Were Left Out"
+  description: >
+    One-shot notice shown once on File > Open when an opened SVG holds
+    features the reader does not read yet (row 552, first half). Silent
+    when nothing in the drawing was left out, and never shown on Revert,
+    Paste, or session restore.
+
+    All visible words and the natural list join ("images", "images and
+    masks", "images, masks and filters") live here in workspace YAML;
+    the app passes only boolean kind flags plus `can_overwrite` (true
+    where File > Save overwrites the opened file, false where saving
+    downloads a new file).
+  modal: true
+  width: 420
+  params:
+    image:          { type: bool, default: false }
+    clip_path:      { type: bool, default: false }
+    mask:           { type: bool, default: false }
+    filter:         { type: bool, default: false }
+    pattern:        { type: bool, default: false }
+    marker:         { type: bool, default: false }
+    foreign_object: { type: bool, default: false }
+    animation:      { type: bool, default: false }
+    can_overwrite:  { type: bool, default: false }
+  state:
+    can_overwrite:  { type: bool, default: false }
+    items:          { type: list, default: [] }
+    parts:          { type: string, default: "" }
+  init:
+    can_overwrite: "param.can_overwrite == true"
+    items: >
+      filter([
+        if param.image == true then "images" else "",
+        if param.clip_path == true then "clipping paths" else "",
+        if param.mask == true then "masks" else "",
+        if param.filter == true then "filters" else "",
+        if param.pattern == true then "patterns" else "",
+        if param.marker == true then "markers" else "",
+        if param.foreign_object == true then "embedded objects" else "",
+        if param.animation == true then "animations" else ""
+      ], fun x -> x != "")
+    parts: >
+      (if dialog.items.length >= 1 then dialog.items[0] else "")
+      + (if dialog.items.length >= 2 then (if dialog.items.length == 2 then " and " else ", ") + dialog.items[1] else "")
+      + (if dialog.items.length >= 3 then (if dialog.items.length == 3 then " and " else ", ") + dialog.items[2] else "")
+      + (if dialog.items.length >= 4 then (if dialog.items.length == 4 then " and " else ", ") + dialog.items[3] else "")
+      + (if dialog.items.length >= 5 then (if dialog.items.length == 5 then " and " else ", ") + dialog.items[4] else "")
+      + (if dialog.items.length >= 6 then (if dialog.items.length == 6 then " and " else ", ") + dialog.items[5] else "")
+      + (if dialog.items.length >= 7 then (if dialog.items.length == 7 then " and " else ", ") + dialog.items[6] else "")
+      + (if dialog.items.length >= 8 then " and " + dialog.items[7] else "")
+  content:
+    type: container
+    layout: column
+    style: { gap: 12, padding: 16 }
+    children:
+      - id: open_unread_notice_parts
+        type: text
+        content: "This file has things that were left out: {{dialog.parts}}."
+      - id: open_unread_notice_overwrite
+        type: text
+        bind:
+          visible: "dialog.can_overwrite"
+        content: "If you save over it, they will be gone."
+      - type: row
+        style: { justify: end, gap: 8 }
+        children:
+          - { id: open_unread_notice_ok_btn, type: button, label: "OK", variant: primary, action: dismiss_dialog }

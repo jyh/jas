@@ -3618,3 +3618,149 @@ func documentForOpen(_ svgText: String) -> Document {
     // cannot eat a field the way a field-by-field rebuild did in Session.swift.
     return doc.replacing(artboards: repaired)
 }
+
+private let unreadFeatureOrder: [String] = [
+    "image",
+    "clip_path",
+    "mask",
+    "filter",
+    "pattern",
+    "marker",
+    "foreign_object",
+    "animation",
+]
+
+private let unreadNonRenderedContainers: Set<String> = [
+    "defs", "clipPath", "mask", "filter", "pattern", "marker",
+    "metadata", "title", "desc", "style", "script", "namedview", "symbol",
+]
+
+private let unreadEmbeddedTags: Set<String> = ["foreignObject", "video", "audio"]
+private let unreadAnimationTags: Set<String> = ["animate", "animateTransform", "animateMotion", "set"]
+
+private func unreadExtractUrlId(_ val: String) -> String? {
+    let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty || trimmed.lowercased() == "none" { return nil }
+    let lower = trimmed.lowercased()
+    guard let r = lower.range(of: "url(") else { return nil }
+    let startIdx = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.upperBound))
+    let rest = trimmed[startIdx...]
+    guard let closeIdx = rest.firstIndex(of: ")") else { return nil }
+    let inner = rest[..<closeIdx]
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard inner.hasPrefix("#") else { return nil }
+    return String(inner.dropFirst())
+}
+
+private func unreadHasUrl(_ val: String?) -> Bool {
+    guard let v = val else { return false }
+    let low = v.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return !low.isEmpty && low != "none" && low.contains("url(")
+}
+
+private func unreadCollectDefs(
+    _ node: XMLElement,
+    patternIds: inout Set<String>,
+    byId: inout [String: XMLElement]
+) {
+    if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty {
+        byId[id] = node
+        if (node.localName ?? node.name ?? "") == "pattern" {
+            patternIds.insert(id)
+        }
+    }
+    for child in node.children ?? [] {
+        if let el = child as? XMLElement {
+            unreadCollectDefs(el, patternIds: &patternIds, byId: &byId)
+        }
+    }
+}
+
+private func unreadScanNode(
+    _ node: XMLElement,
+    inUseTarget: Bool,
+    patternIds: Set<String>,
+    byId: [String: XMLElement],
+    visitedRefs: inout Set<String>,
+    found: inout Set<String>
+) {
+    let tag = node.localName ?? node.name ?? ""
+    if !inUseTarget && unreadNonRenderedContainers.contains(tag) { return }
+    if tag == "image" {
+        found.insert("image")
+    } else if unreadEmbeddedTags.contains(tag) {
+        found.insert("foreign_object")
+    } else if unreadAnimationTags.contains(tag) {
+        found.insert("animation")
+    }
+
+    func attr(_ name: String) -> String? {
+        node.attribute(forName: name)?.stringValue
+    }
+
+    if unreadHasUrl(attr("clip-path")) { found.insert("clip_path") }
+    if unreadHasUrl(attr("mask")) { found.insert("mask") }
+    if unreadHasUrl(attr("filter")) { found.insert("filter") }
+    for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
+        if unreadHasUrl(attr(mk)) { found.insert("marker") }
+    }
+    for pk in ["fill", "stroke"] {
+        if let v = attr(pk), let uid = unreadExtractUrlId(v), patternIds.contains(uid) {
+            found.insert("pattern")
+        }
+    }
+
+    if tag == "use" {
+        let href = (attr("href") ?? attr("xlink:href") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if href.hasPrefix("#") {
+            let tid = String(href.dropFirst())
+            if let target = byId[tid], !visitedRefs.contains(tid) {
+                visitedRefs.insert(tid)
+                unreadScanNode(target, inUseTarget: true, patternIds: patternIds, byId: byId, visitedRefs: &visitedRefs, found: &found)
+            }
+        }
+    }
+
+    for child in node.children ?? [] {
+        if let el = child as? XMLElement {
+            unreadScanNode(el, inUseTarget: false, patternIds: patternIds, byId: byId, visitedRefs: &visitedRefs, found: &found)
+        }
+    }
+}
+
+/// Return canonical unread feature keys actually used in the SVG drawing
+/// (row 552, first half). Unused definitions inside `<defs>` are ignored.
+/// Mirrors Rust `svg_unread_parts` and Python `svg_unread_parts`.
+public func svgUnreadParts(_ svg: String) -> [String] {
+    guard let root = svgRootElement(svg) else { return [] }
+    var sheet = ""
+    collectStyleText(root, into: &sheet)
+    applyCss(root, parseStyleSheet(sheet), [])
+
+    var patternIds: Set<String> = []
+    var byId: [String: XMLElement] = [:]
+    unreadCollectDefs(root, patternIds: &patternIds, byId: &byId)
+
+    var visitedRefs: Set<String> = []
+    var found: Set<String> = []
+    unreadScanNode(root, inUseTarget: false, patternIds: patternIds, byId: byId, visitedRefs: &visitedRefs, found: &found)
+
+    return unreadFeatureOrder.filter { found.contains($0) }
+}
+
+/// Parameters for `workspace/dialogs/open_unread_notice.yaml` when opening
+/// `svg`, or `nil` when nothing in the drawing was left out. `canOverwrite`
+/// is true where File > Save overwrites the opened file on disk.
+public func svgUnreadNoticeParams(_ svg: String, canOverwrite: Bool) -> [String: Any]? {
+    let parts = svgUnreadParts(svg)
+    guard !parts.isEmpty else { return nil }
+    let present = Set(parts)
+    var params: [String: Any] = [:]
+    for k in unreadFeatureOrder {
+        params[k] = present.contains(k)
+    }
+    params["can_overwrite"] = canOverwrite
+    return params
+}

@@ -554,6 +554,24 @@
       },
       "notes": "SVG 2 section 9.3.9 damaged path data (row 592c): curated syntax-fault shapes plus seeded random damaged paths, each verified against headless Chrome (getTotalLength, getBBox, getPointAtLength). A reader must start with M/m, stop at the first syntax fault without dropping earlier complete segments or fabricating coordinates, and finish in linear time on pathological input."
     },
+    "test_fixtures/svg_open_notice": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pins the unread SVG feature keys and the exact YAML-rendered notice sentence and overwrite-line visibility from workspace/dialogs/open_unread_notice.yaml; all three consumers assert against the corpus directly",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_open_unread_notice.py)",
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus)"
+      },
+      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml."
+    },
     "test_fixtures/text_session": {
       "kind": "fixtures",
       "required_consumers": [
