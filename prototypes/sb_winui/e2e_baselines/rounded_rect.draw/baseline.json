@@ -1,7 +1,7 @@
 {
     "item":  "rounded_rect.draw",
     "surface":  "2379x1333",
-    "frame_hash":  "2b1bcaa6ac8ac8675bbd6ac81c334099a3b2d8a2d5cc51999b9522690d8098e3",
+    "frame_hash":  "b218d1509bd11971eccb89238f486f2fa06927f18c2d4bd588f16275fd99bcc8",
     "plan_panel":  "align_panel_content",
     "plan_sha":  "e2012567f7d70481",
     "tab":  "[0,0]=on:\"circle_basic.svg *\"",

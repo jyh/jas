@@ -16,6 +16,10 @@ from enum import Enum
 
 # Geometry constants
 FLATTEN_STEPS = 20  # line segments per Bezier curve when flattening paths
+
+# The four-cubic circle's control distance, 4/3 * (sqrt(2) - 1): jas_dioxus's
+# `ELLIPSE_KAPPA`, the same literal so the three ports make the same floats.
+ELLIPSE_KAPPA = 0.5522847498307933
 APPROX_CHAR_WIDTH_FACTOR = 0.6  # average character width as a fraction of font size
 
 # SVG presentation attributes
@@ -2385,7 +2389,7 @@ def rounded_rect_corner_runs(x: float, y: float, w: float, h: float,
 
     A SQUARE rect (both radii <= 0, or a clamp that lands there) gives four
     single-point runs, i.e. exactly the four corners. A ROUNDED rect gives
-    four arc runs: each corner's quadratic sampled at t = 0 .. FLATTEN_STEPS,
+    four arc runs: each corner's cubic quarter of an ellipse sampled at t = 0 .. FLATTEN_STEPS,
     clamped as the renderer clamps (rx to w/2, ry to h/2).
 
     Mirrors the Rust ``rounded_rect_corner_runs`` (ratified answer (3),
@@ -2398,21 +2402,24 @@ def rounded_rect_corner_runs(x: float, y: float, w: float, h: float,
         rx, ry = min(max(rx_in, 0.0), w / 2), min(max(ry_in, 0.0), h / 2)
     if rx <= 0 and ry <= 0:
         return [[(x, y)], [(x + w, y)], [(x + w, y + h)], [(x, y + h)]]
-    # (start, control, end) of each corner's quadratic, walked clockwise.
+    # (start, control, control, end) of each corner's cubic quarter of an
+    # ellipse, walked clockwise (row 591), in the Rust operation order.
+    kx, ky = rx * ELLIPSE_KAPPA, ry * ELLIPSE_KAPPA
     corners = [
-        ((x, y + ry), (x, y), (x + rx, y)),
-        ((x + w - rx, y), (x + w, y), (x + w, y + ry)),
-        ((x + w, y + h - ry), (x + w, y + h), (x + w - rx, y + h)),
-        ((x + rx, y + h), (x, y + h), (x, y + h - ry)),
+        ((x, y + ry), (x, y + ry - ky), (x + rx - kx, y), (x + rx, y)),
+        ((x + w - rx, y), (x + w - rx + kx, y), (x + w, y + ry - ky), (x + w, y + ry)),
+        ((x + w, y + h - ry), (x + w, y + h - ry + ky), (x + w - rx + kx, y + h), (x + w - rx, y + h)),
+        ((x + rx, y + h), (x + rx - kx, y + h), (x, y + h - ry + ky), (x, y + h - ry)),
     ]
     runs = []
-    for p0, p1, p2 in corners:
+    for p0, p1, p2, p3 in corners:
         run = []
         for i in range(FLATTEN_STEPS + 1):
             t = i / FLATTEN_STEPS
             mt = 1.0 - t
-            run.append((mt * mt * p0[0] + 2.0 * mt * t * p1[0] + t * t * p2[0],
-                        mt * mt * p0[1] + 2.0 * mt * t * p1[1] + t * t * p2[1]))
+            a, b, c, d = mt * mt * mt, 3.0 * mt * mt * t, 3.0 * mt * t * t, t * t * t
+            run.append((a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0],
+                        a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]))
         runs.append(run)
     return runs
 

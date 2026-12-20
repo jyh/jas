@@ -1577,22 +1577,8 @@ fn trace_element_path(ctx: &CanvasRenderingContext2d, elem: &Element) {
         }
         Element::Rect(e) => {
             if e.rx > 0.0 || e.ry > 0.0 {
-                let rx = e.rx.max(0.0).min(e.width / 2.0);
-                let ry = e.ry.max(0.0).min(e.height / 2.0);
-                let x = e.x;
-                let y = e.y;
-                let w = e.width;
-                let h = e.height;
-                ctx.move_to(x + rx, y);
-                ctx.line_to(x + w - rx, y);
-                ctx.quadratic_curve_to(x + w, y, x + w, y + ry);
-                ctx.line_to(x + w, y + h - ry);
-                ctx.quadratic_curve_to(x + w, y + h, x + w - rx, y + h);
-                ctx.line_to(x + rx, y + h);
-                ctx.quadratic_curve_to(x, y + h, x, y + h - ry);
-                ctx.line_to(x, y + ry);
-                ctx.quadratic_curve_to(x, y, x + rx, y);
-                ctx.close_path();
+                // The outline the seam draws, each corner a quarter of an ellipse (row 591).
+                build_path(ctx, &crate::painter::element_render::rect_geometry_path(e));
             } else {
                 ctx.rect(e.x, e.y, e.width, e.height);
             }
