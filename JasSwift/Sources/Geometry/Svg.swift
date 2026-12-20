@@ -3276,16 +3276,63 @@ private func flattenParseOpacity(_ raw: String) -> Double? {
     return min(1.0, max(0.0, v))
 }
 
+private struct FlattenOutcome {
+    var flattened: Bool = false
+    var droppedClip: Bool = false
+    var droppedMask: Bool = false
+    var droppedFilter: Bool = false
+}
+
+private func isDeepContainer(_ local: String, depth: Int, inText: Bool) -> Bool {
+    local == "g" || (!inText && local == "a") || local == "switch" || (local == "svg" && depth > 0)
+}
+
+private func isTier1ContainerAttrs(_ local: String, _ elem: XMLElement) -> Bool {
+    switch local {
+    case "g", "switch":
+        return (elem.attributes ?? []).allSatisfy { attr in
+            let n = attr.name ?? ""
+            return n == "transform" || n == "xmlns" || n.hasPrefix("xmlns:")
+        }
+    case "a":
+        return (elem.attributes ?? []).allSatisfy { attr in
+            let n = attr.name ?? ""
+            return n == "transform" || n == "href" || n == "xlink:href" || n == "target"
+                || n == "xmlns" || n.hasPrefix("xmlns:")
+        }
+    default:
+        return false
+    }
+}
+
+private func flattenAttrOrStyle(_ elem: XMLElement, _ styleMap: [String: String]?, _ name: String) -> String? {
+    if let sm = styleMap, let v = sm[name] { return v }
+    return elem.said(name)
+}
+
+private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]?, _ name: String) -> String? {
+    guard let raw = flattenAttrOrStyle(elem, styleMap, name)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty, raw.lowercased() != "none" else { return nil }
+    return raw
+}
+
+private func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
+    let ov = flattenAttrOrStyle(elem, styleMap, "overflow")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return ov != "visible"
+}
+
 private func hasDeepGroup(_ root: XMLElement) -> Bool {
-    var stack: [(XMLElement, Int)] = [(root, 0)]
-    while let (node, depth) = stack.popLast() {
-        if depth > maxGroupDepth && node.tag == "g" {
+    var stack: [(XMLElement, Int, Bool)] = [(root, 0, false)]
+    while let (node, depth, inText) = stack.popLast() {
+        let local = node.tag
+        if depth > maxGroupDepth && isDeepContainer(local, depth: depth, inText: inText) {
             return true
         }
+        let childInText = inText || local == "text"
         if let kids = node.children {
             for child in kids {
                 if let el = child as? XMLElement {
-                    stack.append((el, depth + 1))
+                    stack.append((el, depth + 1, childInText))
                 }
             }
         }
@@ -3293,11 +3340,12 @@ private func hasDeepGroup(_ root: XMLElement) -> Bool {
     return false
 }
 
-/// Flatten `<g>` elements nested deeper than 64 levels right after XML parsing
-/// (row 615). Mirrors Rust `flatten_deep_groups` and Python `_flatten_deep_groups`.
+/// Flatten container elements (`<g>`, `<a>`, `<switch>`, nested `<svg>`) nested
+/// deeper than 64 levels (rows 615, 617, 618). Mirrors Rust `flatten_deep_groups`
+/// and Python `_flatten_deep_groups`.
 @discardableResult
-private func flattenDeepGroups(_ root: XMLElement) -> Bool {
-    guard hasDeepGroup(root) else { return false }
+private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
+    guard hasDeepGroup(root) else { return FlattenOutcome() }
 
     enum RawChild {
         case elem(Int)
@@ -3306,12 +3354,24 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
 
     struct FlatNode {
         let elem: XMLElement
+        let local: String
         var elemChildren: [Int]
         var rawChildren: [RawChild]
         let depth: Int
-        let isG: Bool
+        let isContainer: Bool
         let isTier1: Bool
+        let hasProtected: Bool
+        let svgVpTf: String?
+        let svgClips: Bool
         var open: Bool
+    }
+
+    struct UndoOpened {
+        let transformCount: Int
+        let pushedAttrs: [String]
+        let prevOpacity: Double
+        let hadDisplayNone: Bool
+        let prevClipPath: String?
     }
 
     struct FlattenCarry {
@@ -3319,28 +3379,35 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
         var inherited: [String: [String]] = [:]
         var opacity: Double = 1.0
         var displayNoneDepth: Int = 0
+        var clipPath: String? = nil
 
         var isEmpty: Bool {
             transforms.isEmpty && opacity >= 1.0 && displayNoneDepth == 0
+                && clipPath == nil
                 && inherited.values.allSatisfy(\.isEmpty)
         }
 
-        mutating func pushGroup(_ elem: XMLElement) -> (Bool, [String], Double, Bool) {
+        mutating func pushOpened(
+            _ node: FlatNode,
+            _ nodes: [FlatNode],
+            _ outcome: inout FlattenOutcome
+        ) -> UndoOpened {
+            let elem = node.elem
             let styleMap = elem.said("style").map(flattenParseStyleMap)
-            func getProp(_ name: String) -> String? {
-                if let sm = styleMap, let v = sm[name] { return v }
-                return elem.said(name)
-            }
 
-            var hadTransform = false
+            var transformCount = 0
             if let t = elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
                 transforms.append(t)
-                hadTransform = true
+                transformCount += 1
+            }
+            if let vpTf = node.svgVpTf {
+                transforms.append(vpTf)
+                transformCount += 1
             }
 
             var pushedAttrs: [String] = []
             for attr in flattenInheritedAttrs {
-                if let raw = getProp(attr)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                if let raw = flattenAttrOrStyle(elem, styleMap, attr)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !raw.isEmpty && raw.lowercased() != "inherit" {
                     inherited[attr, default: []].append(raw)
                     pushedAttrs.append(attr)
@@ -3348,36 +3415,77 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
             }
 
             let prevOpacity = opacity
-            if let opS = getProp("opacity"), let op = flattenParseOpacity(opS) {
+            if let opS = flattenAttrOrStyle(elem, styleMap, "opacity"), let op = flattenParseOpacity(opS) {
                 // Multiplying opacity when opening a group is exact for a single child
                 // and not for siblings that lie over one another; the Row 552 notice covers it.
                 opacity *= op
             }
 
             var hadDisplayNone = false
-            if let disp = getProp("display"),
+            if let disp = flattenAttrOrStyle(elem, styleMap, "display"),
                disp.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "none" {
                 displayNoneDepth += 1
                 hadDisplayNone = true
             }
 
-            return (hadTransform, pushedAttrs, prevOpacity, hadDisplayNone)
+            if node.svgClips { outcome.droppedClip = true }
+            if flattenNonNoneProp(elem, styleMap, "mask") != nil { outcome.droppedMask = true }
+            if flattenNonNoneProp(elem, styleMap, "filter") != nil { outcome.droppedFilter = true }
+
+            let prevClipPath = clipPath
+            let myClip = flattenNonNoneProp(elem, styleMap, "clip-path")
+            let visualChildren = node.elemChildren.filter { !flattenNonVisualTags.contains(nodes[$0].local) }
+            let hasOwnTf = transformCount > 0
+
+            if let outerCp = prevClipPath {
+                if hasOwnTf || visualChildren.count != 1 {
+                    outcome.droppedClip = true
+                    clipPath = nil
+                } else if let mc = myClip, mc != outerCp {
+                    outcome.droppedClip = true
+                    clipPath = nil
+                }
+            }
+
+            if let mc = myClip {
+                if visualChildren.count == 1 {
+                    let lone = nodes[visualChildren[0]]
+                    let loneHasTf = !(lone.elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                        || lone.svgVpTf != nil
+                    if loneHasTf {
+                        outcome.droppedClip = true
+                    } else if clipPath == nil {
+                        clipPath = mc
+                    }
+                } else if !visualChildren.isEmpty {
+                    outcome.droppedClip = true
+                }
+            }
+
+            return UndoOpened(
+                transformCount: transformCount,
+                pushedAttrs: pushedAttrs,
+                prevOpacity: prevOpacity,
+                hadDisplayNone: hadDisplayNone,
+                prevClipPath: prevClipPath
+            )
         }
 
-        mutating func popGroup(_ undo: (Bool, [String], Double, Bool)) {
-            let (hadTransform, pushedAttrs, prevOpacity, hadDisplayNone) = undo
-            if hadTransform { _ = transforms.popLast() }
-            for attr in pushedAttrs {
+        mutating func popOpened(_ undo: UndoOpened) {
+            for _ in 0..<undo.transformCount { _ = transforms.popLast() }
+            for attr in undo.pushedAttrs {
                 _ = inherited[attr]?.popLast()
             }
-            opacity = prevOpacity
-            if hadDisplayNone && displayNoneDepth > 0 {
+            opacity = undo.prevOpacity
+            if undo.hadDisplayNone && displayNoneDepth > 0 {
                 displayNoneDepth -= 1
             }
+            clipPath = undo.prevClipPath
         }
 
-        func applyTo(_ elem: XMLElement) {
+        func applyTo(_ elem: XMLElement, _ outcome: inout FlattenOutcome) {
             guard !isEmpty else { return }
+            let hadOwnTf = !(elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             if !transforms.isEmpty {
                 var combined = transforms.joined(separator: " ")
                 if let own = elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
@@ -3419,14 +3527,33 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
                 let combined = min(1.0, max(0.0, opacity * ownOp))
                 elem.say("opacity", String(combined))
             }
+            if let cp = clipPath {
+                let styleMap = elem.said("style").map(flattenParseStyleMap)
+                let existing = flattenNonNoneProp(elem, styleMap, "clip-path")
+                if hadOwnTf {
+                    outcome.droppedClip = true
+                } else if let ex = existing {
+                    if ex != cp { outcome.droppedClip = true }
+                } else {
+                    elem.say("clip-path", cp)
+                }
+            }
         }
     }
 
     // 1. Extract pre-order flat arena and detach children so re-parenting is O(N).
+    let rootVp: (Double, Double) = {
+        if let vb = viewBox(root) { return (vb[2], vb[3]) }
+        let w = root.said("width").flatMap { length($0, 300, 16) } ?? 300
+        let h = root.said("height").flatMap { length($0, 150, 16) } ?? 150
+        return (w, h)
+    }()
     var nodes: [FlatNode] = []
     var useTargets: Set<String> = []
-    var extractStack: [(parent: Int?, slot: Int?, elem: XMLElement, depth: Int)] = [(nil, nil, root, 0)]
-    while let (parentIdx, slotIdx, elem, depth) = extractStack.popLast() {
+    var extractStack: [(parent: Int?, slot: Int?, elem: XMLElement, depth: Int, inText: Bool, vpW: Double, vpH: Double)] = [
+        (nil, nil, root, 0, false, rootVp.0, rootVp.1)
+    ]
+    while let (parentIdx, slotIdx, elem, depth, inText, vpW, vpH) = extractStack.popLast() {
         let idx = nodes.count
         if let p = parentIdx {
             nodes[p].elemChildren.append(idx)
@@ -3435,11 +3562,36 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
             }
         }
         let local = elem.tag
-        let isG = local == "g"
-        let isTier1 = isG && (elem.attributes ?? []).allSatisfy { attr in
-            let n = attr.name ?? ""
-            return n == "transform" || n == "xmlns" || n.hasPrefix("xmlns:")
+        let isContainer = isDeepContainer(local, depth: depth, inText: inText)
+        let styleMap = elem.said("style").map(flattenParseStyleMap)
+
+        let svgVpTf: String?
+        let childVpW: Double
+        let childVpH: Double
+        let svgClips: Bool
+        if local == "svg" && depth > 0 {
+            let vp = innerSvgViewport(elem, parentW: vpW, parentH: vpH, font: 16)
+            svgVpTf = vp.tf
+            childVpW = vp.childW
+            childVpH = vp.childH
+            svgClips = nestedSvgClips(elem, styleMap)
+        } else {
+            svgVpTf = nil
+            childVpW = vpW
+            childVpH = vpH
+            svgClips = false
         }
+
+        let isTier1 = isContainer && isTier1ContainerAttrs(local, elem)
+        let hasClass = !(elem.said("class")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasProtected = isContainer && (
+            flattenNonNoneProp(elem, styleMap, "clip-path") != nil
+                || flattenNonNoneProp(elem, styleMap, "mask") != nil
+                || flattenNonNoneProp(elem, styleMap, "filter") != nil
+                || hasClass
+                || svgClips
+        )
+
         if local == "use" {
             let href = (elem.said("href") ?? elem.said("xlink:href") ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3447,8 +3599,18 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
                 useTargets.insert(String(href.dropFirst()))
             }
         }
-        let rawKids = elem.children ?? []
+        let origKids = elem.children ?? []
         elem.setChildren(nil)
+        let rawKids: [XMLNode]
+        if local == "switch" {
+            if let chosen = firstDrawn(origKids.compactMap { $0 as? XMLElement }) {
+                rawKids = [chosen]
+            } else {
+                rawKids = []
+            }
+        } else {
+            rawKids = origKids
+        }
         var rawSlots: [RawChild] = []
         rawSlots.reserveCapacity(rawKids.count)
         var pendingElems: [(Int, XMLElement)] = []
@@ -3461,43 +3623,74 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
                 rawSlots.append(.other(child))
             }
         }
+        let childInText = inText || local == "text"
         nodes.append(FlatNode(
             elem: elem,
+            local: local,
             elemChildren: [],
             rawChildren: rawSlots,
             depth: depth,
-            isG: isG,
+            isContainer: isContainer,
             isTier1: isTier1,
+            hasProtected: hasProtected,
+            svgVpTf: svgVpTf,
+            svgClips: svgClips,
             open: false
         ))
         for (s, childEl) in pendingElems.reversed() {
-            extractStack.append((idx, s, childEl, depth + 1))
+            extractStack.append((idx, s, childEl, depth + 1, childInText, childVpW, childVpH))
         }
     }
 
     let n = nodes.count
 
-    // 2. Tier 1 (bottom-up): open lossless (<g> or transform-only <g>) anywhere
-    //    in a deep branch first.
-    var subtreeMaxG = Array(repeating: 0, count: n)
+    // 2. Pass 1 (Tier 1, bottom-up): open lossless containers anywhere in a deep branch first.
+    var subtreeMax = Array(repeating: 0, count: n)
     for i in stride(from: n - 1, through: 0, by: -1) {
-        var maxChildG = 0
+        var maxChild = 0
         for c in nodes[i].elemChildren {
-            if subtreeMaxG[c] > maxChildG { maxChildG = subtreeMaxG[c] }
+            if subtreeMax[c] > maxChild { maxChild = subtreeMax[c] }
         }
-        let m = nodes[i].isG ? max(maxChildG, nodes[i].depth) : maxChildG
+        let m = nodes[i].isContainer ? max(maxChild, nodes[i].depth) : maxChild
         if nodes[i].isTier1 && m > maxGroupDepth {
             nodes[i].open = true
-            subtreeMaxG[i] = max(0, maxChildG - 1)
+            subtreeMax[i] = max(0, maxChild - 1)
         } else {
-            subtreeMaxG[i] = m
+            subtreeMax[i] = m
         }
     }
 
-    // 3. Tier 2 (top-down): open remaining <g> from depth 65 downward.
+    // 3. Pass 2 (Tier 2, bottom-up): open unprotected containers anywhere in a deep branch.
     var keptDepth = Array(repeating: 0, count: n)
     for i in 0..<n {
-        if !nodes[i].open && nodes[i].isG && keptDepth[i] > maxGroupDepth {
+        let childDepth = nodes[i].open ? keptDepth[i] : keptDepth[i] + 1
+        for c in nodes[i].elemChildren {
+            keptDepth[c] = childDepth
+        }
+    }
+    var subtreeMax2 = Array(repeating: 0, count: n)
+    for i in stride(from: n - 1, through: 0, by: -1) {
+        var maxChild = 0
+        for c in nodes[i].elemChildren {
+            if subtreeMax2[c] > maxChild { maxChild = subtreeMax2[c] }
+        }
+        if nodes[i].open {
+            subtreeMax2[i] = maxChild
+        } else {
+            let m = nodes[i].isContainer ? max(maxChild, keptDepth[i]) : maxChild
+            if nodes[i].isContainer && !nodes[i].hasProtected && m > maxGroupDepth {
+                nodes[i].open = true
+                subtreeMax2[i] = max(0, maxChild - 1)
+            } else {
+                subtreeMax2[i] = m
+            }
+        }
+    }
+
+    // 4. Pass 3 (Tier 3, top-down): open remaining containers from depth 65 downward.
+    for i in 0..<n { keptDepth[i] = 0 }
+    for i in 0..<n {
+        if !nodes[i].open && nodes[i].isContainer && keptDepth[i] > maxGroupDepth {
             nodes[i].open = true
         }
         let childDepth = nodes[i].open ? keptDepth[i] : keptDepth[i] + 1
@@ -3506,8 +3699,10 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
         }
     }
 
-    func shallowCopyElement(_ orig: XMLElement) -> XMLElement {
-        let copy = XMLElement(name: orig.name ?? orig.tag)
+    let anyOpened = nodes.contains(where: \.open)
+
+    func shallowCopyElement(_ orig: XMLElement, forceGroupTag: Bool = false) -> XMLElement {
+        let copy = XMLElement(name: forceGroupTag ? "g" : (orig.name ?? orig.tag))
         for attr in orig.attributes ?? [] {
             if let name = attr.name, let val = attr.stringValue {
                 copy.addAttribute(XMLNode.attribute(withName: name, stringValue: val) as! XMLNode)
@@ -3519,7 +3714,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
     enum Step {
         case enter(Int)
         case literal(XMLNode)
-        case exitOpened((Bool, [String], Double, Bool))
+        case exitOpened(UndoOpened)
         case exitKept(FlattenCarry)
     }
 
@@ -3527,7 +3722,8 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
         startIdx: Int,
         clone: Bool,
         stripDescendantIds: Bool,
-        budget: inout Int
+        budget: inout Int,
+        outcome: inout FlattenOutcome
     ) -> XMLElement? {
         var carry = FlattenCarry()
         var outStack: [XMLElement] = []
@@ -3544,7 +3740,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
             case .enter(let idx):
                 let isRoot = idx == startIdx
                 if !isRoot && nodes[idx].open {
-                    let undo = carry.pushGroup(nodes[idx].elem)
+                    let undo = carry.pushOpened(nodes[idx], nodes, &outcome)
                     work.append(.exitOpened(undo))
                     for rc in nodes[idx].rawChildren.reversed() {
                         if case .elem(let c) = rc {
@@ -3554,13 +3750,21 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
                 } else {
                     if budget <= 0 { return nil }
                     budget -= 1
-                    let node = clone ? shallowCopyElement(nodes[idx].elem) : nodes[idx].elem
+                    let forceG = isRoot && startIdx > 0 && nodes[idx].isContainer
+                    let node = clone ? shallowCopyElement(nodes[idx].elem, forceGroupTag: forceG) : nodes[idx].elem
+                    if forceG {
+                        if !clone { node.name = "g" }
+                        if let vpTf = nodes[idx].svgVpTf {
+                            let outer = node.said("transform").map { $0 + " " } ?? ""
+                            node.say("transform", "\(outer)\(vpTf)")
+                        }
+                    }
                     if !isRoot {
                         if stripDescendantIds {
                             node.removeAttribute(forName: "id")
                         }
-                        if !flattenNonVisualTags.contains(node.tag) {
-                            carry.applyTo(node)
+                        if !flattenNonVisualTags.contains(nodes[idx].local) {
+                            carry.applyTo(node, &outcome)
                         }
                     }
                     let prevCarry = carry
@@ -3576,7 +3780,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
                     }
                 }
             case .exitOpened(let undo):
-                carry.popGroup(undo)
+                carry.popOpened(undo)
             case .exitKept(let prevCarry):
                 carry = prevCarry
                 let finished = outStack.removeLast()
@@ -3594,24 +3798,26 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
         return nil
     }
 
-    // 4. Stash opened <g> elements whose id is referenced by any <use>.
+    // 5. Stash opened containers whose id is referenced by any <use>.
     var stashedDefs: [XMLElement] = []
     var cloneBudget = flattenUseCloneLimit
+    var dummyOutcome = FlattenOutcome()
     if !useTargets.isEmpty {
         for i in 1..<n {
             if nodes[i].open, let id = nodes[i].elem.said("id"), useTargets.contains(id) {
-                if let cloned = buildSubtree(startIdx: i, clone: true, stripDescendantIds: true, budget: &cloneBudget) {
+                if let cloned = buildSubtree(startIdx: i, clone: true, stripDescendantIds: true, budget: &cloneBudget, outcome: &dummyOutcome) {
                     stashedDefs.append(cloned)
                 }
             }
         }
     }
 
-    // 5. Rebuild live tree in place.
+    // 6. Rebuild live tree in place.
+    var outcome = FlattenOutcome(flattened: anyOpened)
     var liveBudget = n + 1
-    _ = buildSubtree(startIdx: 0, clone: false, stripDescendantIds: false, budget: &liveBudget)
+    _ = buildSubtree(startIdx: 0, clone: false, stripDescendantIds: false, budget: &liveBudget, outcome: &outcome)
 
-    // 6. Attach stashed <use> targets to root <defs> at depth 2.
+    // 7. Attach stashed <use> targets to root <defs> at depth 2.
     if !stashedDefs.isEmpty {
         if let defs = (root.children ?? []).compactMap({ $0 as? XMLElement }).first(where: { $0.tag == "defs" }) {
             for s in stashedDefs { defs.addChild(s) }
@@ -3622,7 +3828,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> Bool {
         }
     }
 
-    return true
+    return outcome
 }
 
 public func svgToDocument(_ svg: String) -> Document {
@@ -3634,9 +3840,10 @@ public func svgToDocument(_ svg: String) -> Document {
         return Document(layers: [Layer(children: [])], artboards: [])
     }
 
+    applyCssOnly(root)
     flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
-    applyStyleSheet(root)
+    settleForeignSvg(root, unit: rootUserUnitPt(root))
     var gradients: [String: StdGradientDef] = [:]
     collectStdGradients(root, into: &gradients)
     resolveStdGradientHrefs(&gradients)
@@ -3875,13 +4082,18 @@ private func parseStyleSheet(_ text: String) -> [CssRule] {
     return rules
 }
 
-private func collectStyleText(_ node: XMLElement, into out: inout String) {
-    if node.localName == "style" {
-        out += node.stringValue ?? ""
-        out += "\n"
-    }
-    for child in node.children ?? [] {
-        if let e = child as? XMLElement { collectStyleText(e, into: &out) }
+private func collectStyleText(_ root: XMLElement, into out: inout String) {
+    var stack: [XMLElement] = [root]
+    while let node = stack.popLast() {
+        if node.localName == "style" {
+            out += node.stringValue ?? ""
+            out += "\n"
+        }
+        if let kids = node.children {
+            for child in kids.reversed() {
+                if let e = child as? XMLElement { stack.append(e) }
+            }
+        }
     }
 }
 
@@ -3895,47 +4107,67 @@ private func cssKeyGreater(_ a: CssKey, _ b: CssKey) -> Bool {
     return a.3 > b.3
 }
 
-private func applyCss(_ node: XMLElement, _ rules: [CssRule], _ above: [CssElement]) {
-    var winners: [String: (CssKey, String)] = [:]
-    func offer(_ prop: String, _ key: CssKey, _ value: String) {
-        if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
-        if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
-        if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
-        winners[prop] = (key, value)
+private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
+    enum Step {
+        case enter(XMLElement)
+        case exit(Bool)
     }
-    let me = CssElement(
-        tag: node.localName ?? node.name ?? "", id: node.attribute(forName: "id")?.stringValue,
-        classes: Set((node.attribute(forName: "class")?.stringValue ?? "").split(whereSeparator: \.isWhitespace).map(String.init)))
-    for rule in rules where cssSelects(rule.steps[...], me, above[...]) {
-        for (i, d) in rule.decls.enumerated() {
-            offer(d.prop, (d.important ? 3 : 1, rule.weight, rule.order, i), d.value)
+    var above: [CssElement] = []
+    var work: [Step] = [.enter(root)]
+    while let step = work.popLast() {
+        switch step {
+        case .exit(let pushed):
+            if pushed { _ = above.popLast() }
+        case .enter(let node):
+            var winners: [String: (CssKey, String)] = [:]
+            func offer(_ prop: String, _ key: CssKey, _ value: String) {
+                if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
+                if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
+                if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
+                winners[prop] = (key, value)
+            }
+            var pushedAbove = false
+            if !rules.isEmpty {
+                let me = CssElement(
+                    tag: node.localName ?? node.name ?? "", id: node.attribute(forName: "id")?.stringValue,
+                    classes: Set((node.attribute(forName: "class")?.stringValue ?? "").split(whereSeparator: \.isWhitespace).map(String.init)))
+                for rule in rules where cssSelects(rule.steps[...], me, above[...]) {
+                    for (i, d) in rule.decls.enumerated() {
+                        offer(d.prop, (d.important ? 3 : 1, rule.weight, rule.order, i), d.value)
+                    }
+                }
+                above.append(me)
+                pushedAbove = true
+            }
+            if let style = node.attribute(forName: "style")?.stringValue {
+                for (i, d) in parseCssDeclarations(style).enumerated() {
+                    offer(d.prop, (d.important ? 4 : 2, 0, 0, i), d.value)
+                }
+            }
+            for (prop, (_, value)) in winners {
+                node.removeAttribute(forName: prop)
+                node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
+            }
+            // A word of CSS is the same word in capitals.
+            for p in ["display", "visibility", "mix-blend-mode"] {
+                if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
+            }
+            work.append(.exit(pushedAbove))
+            if let kids = node.children {
+                for child in kids.reversed() {
+                    if let e = child as? XMLElement { work.append(.enter(e)) }
+                }
+            }
         }
-    }
-    if let style = node.attribute(forName: "style")?.stringValue {
-        for (i, d) in parseCssDeclarations(style).enumerated() {
-            offer(d.prop, (d.important ? 4 : 2, 0, 0, i), d.value)
-        }
-    }
-    for (prop, (_, value)) in winners {
-        node.removeAttribute(forName: prop)
-        node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
-    }
-    // A word of CSS is the same word in capitals.
-    for p in ["display", "visibility", "mix-blend-mode"] {
-        if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
-    }
-    for child in node.children ?? [] {
-        if let e = child as? XMLElement { applyCss(e, rules, above + [me]) }
     }
 }
 
-/// Run the cascade over the whole tree (see the MARK block above), then settle
-/// what is another program's way of saying it (SvgForeign.swift).
-private func applyStyleSheet(_ root: XMLElement) {
+/// Run the CSS cascade iteratively over the whole tree before flattening so
+/// `class` rules are materialized before any deep container is opened.
+private func applyCssOnly(_ root: XMLElement) {
     var sheet = ""
     collectStyleText(root, into: &sheet)
-    applyCss(root, parseStyleSheet(sheet), [])
-    settleForeignSvg(root, unit: rootUserUnitPt(root))
+    applyCss(root, parseStyleSheet(sheet))
 }
 
 /// The import proper, run with the root's user unit bound (`svgToDocument`).
@@ -4364,6 +4596,7 @@ func documentForOpen(_ svgText: String) -> Document {
 
 private let unreadFeatureOrder: [String] = [
     "image",
+    "clip_path",
     "mask",
     "filter",
     "pattern",
@@ -4499,19 +4732,18 @@ private func unreadScanIterative(
 
 internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: Int, totalNodes: Int) {
     guard let root = svgRootElement(svg) else { return ([], 0, 0) }
-    let flattenedDeepGroups = flattenDeepGroups(root)
-    var sheet = ""
-    collectStyleText(root, into: &sheet)
-    applyCss(root, parseStyleSheet(sheet), [])
+    applyCssOnly(root)
+    let flat = flattenDeepGroups(root)
 
     var patternIds: Set<String> = []
     var byId: [String: XMLElement] = [:]
     let totalNodes = unreadCollectDefs(root, patternIds: &patternIds, byId: &byId)
 
     var found: Set<String> = []
-    if flattenedDeepGroups {
-        found.insert("deep_groups")
-    }
+    if flat.flattened { found.insert("deep_groups") }
+    if flat.droppedClip { found.insert("clip_path") }
+    if flat.droppedMask { found.insert("mask") }
+    if flat.droppedFilter { found.insert("filter") }
     let visits = unreadScanIterative(root, totalNodes: totalNodes, patternIds: patternIds, byId: byId, found: &found)
 
     return (unreadFeatureOrder.filter { found.contains($0) }, visits, totalNodes)

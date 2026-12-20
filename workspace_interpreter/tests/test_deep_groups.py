@@ -86,7 +86,7 @@ def test_deep_groups_corpus():
     with open(FIXTURE_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) >= 8
+    assert len(cases) >= 19
 
     for case in cases:
         name = case["name"]
@@ -106,6 +106,10 @@ def test_deep_groups_corpus():
         assert has_deep == case["expected_notice_deep_groups"], (
             f"{name}: deep_groups notice={has_deep}, expected {case['expected_notice_deep_groups']}"
         )
+        if "expected_notice_kinds" in case:
+            assert notice == case["expected_notice_kinds"], (
+                f"{name}: notice kinds {notice} != expected {case['expected_notice_kinds']}"
+            )
 
         walked = _walk_with_ctm(doc)
         rects = [(e, ctm) for (e, ctm) in walked if isinstance(e, Rect)]
@@ -131,6 +135,10 @@ def test_deep_groups_corpus():
                 if "visibility" in exp:
                     assert r.visibility.name.lower() == exp["visibility"], (
                         f"{name}[{idx}]: visibility={r.visibility}"
+                    )
+                if "has_mask" in exp:
+                    assert (r.mask is not None) == exp["has_mask"], (
+                        f"{name}[{idx}]: has_mask={r.mask is not None}, expected {exp['has_mask']}"
                     )
                 if "world_x" in exp:
                     wx, wy, ww, wh = _world_rect_bbox(r, ctm)
@@ -158,6 +166,10 @@ def test_deep_groups_corpus():
             assert math.isclose(groups[0].opacity, ekg["opacity"], abs_tol=1e-4), (
                 f"{name}: kept group opacity={groups[0].opacity}"
             )
+            if "has_mask" in ekg:
+                assert (groups[0].mask is not None) == ekg["has_mask"], (
+                    f"{name}: kept group has_mask={groups[0].mask is not None}, expected {ekg['has_mask']}"
+                )
 
         if "expected_use_target_id" in case:
             tid = case["expected_use_target_id"]
@@ -220,3 +232,23 @@ def test_deep_groups_10000_open_save_reopen():
     )
     defs_doc = svg_mod.svg_to_document(defs_svg)
     assert _max_container_depth(defs_doc) <= 64
+
+    # Row 617: 10,000 nested <a>, <switch>, and <svg> must open, save, and reopen cleanly.
+    for tag in ("a", "switch", "svg"):
+        c_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+            + f"<{tag}>" * n
+            + '<rect x="1" y="1" width="5" height="5" fill="#ff0000"/>'
+            + f"</{tag}>" * n
+            + "</svg>"
+        )
+        c_doc = svg_mod.svg_to_document(c_svg)
+        assert _max_container_depth(c_doc) <= 64, f"10k <{tag}> depth > 64"
+        assert "deep_groups" in svg_mod.svg_unread_parts(c_svg), f"10k <{tag}> missing deep_groups notice"
+        c_rects = [e for (e, _) in _walk_with_ctm(c_doc) if isinstance(e, Rect)]
+        assert len(c_rects) == 1, f"10k <{tag}> rect count={len(c_rects)}"
+        c_saved = svg_mod.document_to_svg(c_doc)
+        assert "deep_groups" not in svg_mod.svg_unread_parts(c_saved), f"10k <{tag}> saved still deep"
+        c_reopened = svg_mod.svg_to_document(c_saved)
+        assert _max_container_depth(c_reopened) <= 64
+        assert len([e for (e, _) in _walk_with_ctm(c_reopened) if isinstance(e, Rect)]) == 1

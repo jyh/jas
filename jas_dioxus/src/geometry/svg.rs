@@ -2103,10 +2103,64 @@ fn is_non_visual_tag(tag: &str) -> bool {
     )
 }
 
-fn is_tier1_group_attrs(attrs: &HashMap<String, String>) -> bool {
-    attrs
-        .keys()
-        .all(|k| k == "transform" || k == "xmlns" || k.starts_with("xmlns:"))
+#[derive(Clone, Copy, Debug, Default)]
+struct FlattenOutcome {
+    flattened: bool,
+    dropped_clip: bool,
+    dropped_mask: bool,
+    dropped_filter: bool,
+}
+
+fn is_deep_container(local: &str, depth: usize, in_text: bool) -> bool {
+    local == "g" || (!in_text && local == "a") || local == "switch" || (local == "svg" && depth > 0)
+}
+
+fn is_tier1_container_attrs(local: &str, attrs: &HashMap<String, String>) -> bool {
+    match local {
+        "g" | "switch" => attrs
+            .keys()
+            .all(|k| k == "transform" || k == "xmlns" || k.starts_with("xmlns:")),
+        "a" => attrs.keys().all(|k| {
+            k == "transform"
+                || k == "href"
+                || k == "xlink:href"
+                || k == "target"
+                || k == "xmlns"
+                || k.starts_with("xmlns:")
+        }),
+        _ => false,
+    }
+}
+
+fn attr_or_style_prop<'a>(
+    attrs: &'a HashMap<String, String>,
+    style_map: &'a Option<HashMap<String, String>>,
+    name: &str,
+) -> Option<&'a str> {
+    if let Some(sm) = style_map {
+        if let Some(v) = sm.get(name) {
+            return Some(v.as_str());
+        }
+    }
+    attrs.get(name).map(|s| s.as_str())
+}
+
+fn has_non_none_prop(
+    attrs: &HashMap<String, String>,
+    style_map: &Option<HashMap<String, String>>,
+    name: &str,
+) -> Option<String> {
+    let raw = attr_or_style_prop(attrs, style_map, name)?.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
+        None
+    } else {
+        Some(raw.to_string())
+    }
+}
+
+fn nested_svg_clips(attrs: &HashMap<String, String>, style_map: &Option<HashMap<String, String>>) -> bool {
+    let ov = attr_or_style_prop(attrs, style_map, "overflow").map(|s| s.trim());
+    !ov.is_some_and(|v| v.eq_ignore_ascii_case("visible"))
 }
 
 fn parse_inline_style_map(style: &str) -> HashMap<String, String> {
@@ -2159,52 +2213,58 @@ fn parse_flatten_opacity(s: &str) -> Option<f64> {
 }
 
 fn has_deep_group(root: &XmlNode) -> bool {
-    let mut stack: Vec<(&XmlNode, usize)> = vec![(root, 0)];
-    while let Some((node, depth)) = stack.pop() {
-        if depth > MAX_GROUP_DEPTH && strip_ns(&node.tag) == "g" {
+    let mut stack: Vec<(&XmlNode, usize, bool)> = vec![(root, 0, false)];
+    while let Some((node, depth, in_text)) = stack.pop() {
+        let local = strip_ns(&node.tag);
+        if depth > MAX_GROUP_DEPTH && is_deep_container(local, depth, in_text) {
             return true;
         }
+        let child_in_text = in_text || local == "text";
         for child in &node.children {
-            stack.push((child, depth + 1));
+            stack.push((child, depth + 1, child_in_text));
         }
     }
     false
 }
 
-/// Flatten `<g>` elements nested deeper than [`MAX_GROUP_DEPTH`] (64) right
-/// after `parse_xml` (row 615). Returns `true` when at least one group was
-/// opened.
+/// Flatten container elements (`<g>`, `<a>`, `<switch>`, nested `<svg>`) nested
+/// deeper than [`MAX_GROUP_DEPTH`] (64) (rows 615, 617, 618). Runs after
+/// iterative CSS application so `class` rules are already materialized.
 ///
 /// Priority:
-/// 1. First open `<g>` elements anywhere in a deep branch that say nothing or
-///    only carry `transform`, as opening them is lossless.
-/// 2. Only if the branch is still deeper than 64, open remaining `<g>` elements
-///    from depth 65 downward into their depth-64 parent.
-///
-/// Preservation:
-/// - `transform`: group transform prepended as `"T1 T2"`.
-/// - Inherited attributes (`fill`, `stroke`, `font`, `visibility`, ...): copied
-///   to kept children that do not specify them (or specify `inherit`).
-/// - `display="none"`: propagated to kept children.
-/// - `id`: when referenced by any `<use>`, a flattened copy of the opened group
-///   is stashed in root `<defs>` so `<use>` still resolves it.
-/// - `opacity`: multiplied into kept children. Multiplying opacity when opening
-///   a group is exact for a single child, and approximate for overlapping
-///   siblings; the Row 552 `"deeply nested groups"` notice covers that case.
-fn flatten_deep_groups(root: &mut XmlNode) -> bool {
+/// 1. Open lossless Tier-1 containers (`<g>`/`<switch>` with `transform` alone,
+///    `<a>` with hyperlink/`transform` alone) anywhere in a deep branch.
+/// 2. Open unprotected containers (no `clip-path`, `mask`, `filter`, `class`,
+///    and not a clipping nested `<svg>`) anywhere in a deep branch.
+/// 3. Only if a branch still exceeds 64, open remaining containers from depth
+///    65 downward (carrying `clip-path` onto a lone un-transformed child when
+///    possible, otherwise flagging the dropped clip/mask/filter in the outcome).
+fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     if !has_deep_group(root) {
-        return false;
+        return FlattenOutcome::default();
     }
 
     struct FlatNode {
         tag: String,
+        local: String,
         attrs: HashMap<String, String>,
         text: String,
         children: Vec<usize>,
         depth: usize,
-        is_g: bool,
+        is_container: bool,
         is_tier1: bool,
+        has_protected: bool,
+        svg_vp_tf: Option<String>,
+        svg_clips: bool,
         open: bool,
+    }
+
+    struct UndoOpened {
+        transform_count: usize,
+        pushed_attrs: Vec<&'static str>,
+        prev_opacity: f64,
+        had_display_none: bool,
+        prev_clip_path: Option<String>,
     }
 
     struct Carry {
@@ -2212,6 +2272,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
         inherited: HashMap<&'static str, Vec<String>>,
         opacity: f64,
         display_none_depth: usize,
+        clip_path: Option<String>,
     }
 
     impl Carry {
@@ -2221,6 +2282,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
                 inherited: HashMap::new(),
                 opacity: 1.0,
                 display_none_depth: 0,
+                clip_path: None,
             }
         }
 
@@ -2229,35 +2291,41 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
                 && self.inherited.values().all(|v| v.is_empty())
                 && self.opacity >= 1.0
                 && self.display_none_depth == 0
+                && self.clip_path.is_none()
         }
 
-        fn push_group(&mut self, attrs: &HashMap<String, String>) -> (bool, Vec<&'static str>, f64, bool) {
+        fn push_opened(
+            &mut self,
+            node: &FlatNode,
+            nodes: &[FlatNode],
+            outcome: &mut FlattenOutcome,
+        ) -> UndoOpened {
+            let attrs = &node.attrs;
             let style_map = attrs.get("style").map(|s| parse_inline_style_map(s));
-            let get_prop = |name: &str| -> Option<&str> {
-                if let Some(sm) = &style_map {
-                    if let Some(v) = sm.get(name) {
-                        return Some(v.as_str());
-                    }
-                }
-                attrs.get(name).map(|s| s.as_str())
-            };
 
-            let mut had_transform = false;
+            let mut transform_count = 0usize;
             if let Some(t) = attrs.get("transform").map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 self.transforms.push(t.to_string());
-                had_transform = true;
+                transform_count += 1;
+            }
+            if let Some(vp_tf) = &node.svg_vp_tf {
+                self.transforms.push(vp_tf.clone());
+                transform_count += 1;
             }
 
             let mut pushed_attrs = Vec::new();
             for &attr in FLATTEN_INHERITED_ATTRS {
-                if let Some(v) = get_prop(attr).map(|s| s.trim()).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit")) {
+                if let Some(v) = attr_or_style_prop(attrs, &style_map, attr)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
+                {
                     self.inherited.entry(attr).or_default().push(v.to_string());
                     pushed_attrs.push(attr);
                 }
             }
 
             let prev_opacity = self.opacity;
-            if let Some(op_s) = get_prop("opacity") {
+            if let Some(op_s) = attr_or_style_prop(attrs, &style_map, "opacity") {
                 if let Some(op) = parse_flatten_opacity(op_s) {
                     // Multiplying opacity when opening a group is exact for a single child
                     // and not for siblings that lie over one another; the Row 552 notice covers it.
@@ -2266,34 +2334,95 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
             }
 
             let mut had_display_none = false;
-            if get_prop("display").is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
+            if attr_or_style_prop(attrs, &style_map, "display")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
+            {
                 self.display_none_depth += 1;
                 had_display_none = true;
             }
 
-            (had_transform, pushed_attrs, prev_opacity, had_display_none)
+            if node.svg_clips {
+                outcome.dropped_clip = true;
+            }
+            if has_non_none_prop(attrs, &style_map, "mask").is_some() {
+                outcome.dropped_mask = true;
+            }
+            if has_non_none_prop(attrs, &style_map, "filter").is_some() {
+                outcome.dropped_filter = true;
+            }
+
+            let prev_clip_path = self.clip_path.clone();
+            let my_clip = has_non_none_prop(attrs, &style_map, "clip-path");
+            let visual_children: Vec<usize> = node
+                .children
+                .iter()
+                .copied()
+                .filter(|&c| !is_non_visual_tag(&nodes[c].local))
+                .collect();
+            let has_own_tf = transform_count > 0;
+
+            // If an outer opened group handed us a clip-path, check whether it
+            // can still cross this opened group (same coordinate space & lone child).
+            if let Some(outer_cp) = prev_clip_path.as_deref() {
+                if has_own_tf || visual_children.len() != 1 {
+                    outcome.dropped_clip = true;
+                    self.clip_path = None;
+                } else if let Some(mc) = my_clip.as_deref() {
+                    if mc != outer_cp {
+                        outcome.dropped_clip = true;
+                        self.clip_path = None;
+                    }
+                }
+            }
+
+            if let Some(mc) = my_clip {
+                if visual_children.len() == 1 {
+                    let lone = &nodes[visual_children[0]];
+                    let lone_has_tf = lone
+                        .attrs
+                        .get("transform")
+                        .is_some_and(|s| !s.trim().is_empty())
+                        || lone.svg_vp_tf.is_some();
+                    if lone_has_tf {
+                        outcome.dropped_clip = true;
+                    } else if self.clip_path.is_none() {
+                        self.clip_path = Some(mc);
+                    }
+                } else if !visual_children.is_empty() {
+                    outcome.dropped_clip = true;
+                }
+            }
+
+            UndoOpened {
+                transform_count,
+                pushed_attrs,
+                prev_opacity,
+                had_display_none,
+                prev_clip_path,
+            }
         }
 
-        fn pop_group(&mut self, undo: (bool, Vec<&'static str>, f64, bool)) {
-            let (had_transform, pushed_attrs, prev_opacity, had_display_none) = undo;
-            if had_transform {
+        fn pop_opened(&mut self, undo: UndoOpened) {
+            for _ in 0..undo.transform_count {
                 self.transforms.pop();
             }
-            for attr in pushed_attrs {
+            for attr in undo.pushed_attrs {
                 if let Some(v) = self.inherited.get_mut(attr) {
                     v.pop();
                 }
             }
-            self.opacity = prev_opacity;
-            if had_display_none {
+            self.opacity = undo.prev_opacity;
+            if undo.had_display_none {
                 self.display_none_depth = self.display_none_depth.saturating_sub(1);
             }
+            self.clip_path = undo.prev_clip_path;
         }
 
-        fn apply_to(&self, attrs: &mut HashMap<String, String>) {
+        fn apply_to(&self, attrs: &mut HashMap<String, String>, outcome: &mut FlattenOutcome) {
             if self.is_empty() {
                 return;
             }
+            let had_own_tf = attrs.get("transform").is_some_and(|s| !s.trim().is_empty());
             if !self.transforms.is_empty() {
                 let mut combined = self.transforms.join(" ");
                 if let Some(own) = attrs.get("transform").map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -2347,25 +2476,62 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
                 let combined = (self.opacity * own_op).clamp(0.0, 1.0);
                 attrs.insert("opacity".to_string(), combined.to_string());
             }
+            if let Some(cp) = &self.clip_path {
+                let style_map = attrs.get("style").map(|s| parse_inline_style_map(s));
+                let existing = has_non_none_prop(attrs, &style_map, "clip-path");
+                if had_own_tf {
+                    outcome.dropped_clip = true;
+                } else if let Some(ex) = existing {
+                    if ex != *cp {
+                        outcome.dropped_clip = true;
+                    }
+                } else {
+                    attrs.insert("clip-path".to_string(), cp.clone());
+                }
+            }
         }
     }
 
     // 1. Move XmlNode tree into flat pre-order arena (parent index < child index).
+    let root_vp = match foreign::view_box(root) {
+        Some([_, _, w, h]) => (w, h),
+        None => (
+            root.attrs.get("width").and_then(|v| foreign::length(v, 300.0, 16.0)).unwrap_or(300.0),
+            root.attrs.get("height").and_then(|v| foreign::length(v, 150.0, 16.0)).unwrap_or(150.0),
+        ),
+    };
     let owned_root = std::mem::replace(
         root,
         XmlNode { tag: String::new(), attrs: HashMap::new(), children: Vec::new(), text: String::new() },
     );
     let mut nodes: Vec<FlatNode> = Vec::new();
     let mut use_targets: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut extract_stack: Vec<(Option<usize>, XmlNode, usize)> = vec![(None, owned_root, 0)];
-    while let Some((parent_idx, mut node, depth)) = extract_stack.pop() {
+    let mut extract_stack: Vec<(Option<usize>, XmlNode, usize, bool, f64, f64)> =
+        vec![(None, owned_root, 0, false, root_vp.0, root_vp.1)];
+    while let Some((parent_idx, mut node, depth, in_text, vp_w, vp_h)) = extract_stack.pop() {
         let idx = nodes.len();
         if let Some(p) = parent_idx {
             nodes[p].children.push(idx);
         }
-        let local = strip_ns(&node.tag);
-        let is_g = local == "g";
-        let is_tier1 = is_g && is_tier1_group_attrs(&node.attrs);
+        let local = strip_ns(&node.tag).to_string();
+        let is_container = is_deep_container(&local, depth, in_text);
+        let style_map = node.attrs.get("style").map(|s| parse_inline_style_map(s));
+
+        let (svg_vp_tf, child_vp_w, child_vp_h, svg_clips) = if local == "svg" && depth > 0 {
+            let (tf, cw, ch) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, 16.0);
+            (tf, cw, ch, nested_svg_clips(&node.attrs, &style_map))
+        } else {
+            (None, vp_w, vp_h, false)
+        };
+
+        let is_tier1 = is_container && is_tier1_container_attrs(&local, &node.attrs);
+        let has_protected = is_container
+            && (has_non_none_prop(&node.attrs, &style_map, "clip-path").is_some()
+                || has_non_none_prop(&node.attrs, &style_map, "mask").is_some()
+                || has_non_none_prop(&node.attrs, &style_map, "filter").is_some()
+                || node.attrs.get("class").is_some_and(|s| !s.trim().is_empty())
+                || svg_clips);
+
         if local == "use" {
             let href = node
                 .attrs
@@ -2379,49 +2545,96 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
                 }
             }
         }
-        let children_nodes = std::mem::take(&mut node.children);
+
+        let mut children_nodes = std::mem::take(&mut node.children);
+        // For <switch>, keep only the single chosen child (`first_drawn`) right
+        // here so unchosen branches never inflate depth or get opened into it.
+        if local == "switch" {
+            if let Some(chosen_i) = foreign::first_drawn(&children_nodes) {
+                let chosen = children_nodes.swap_remove(chosen_i);
+                children_nodes.clear();
+                children_nodes.push(chosen);
+            } else {
+                children_nodes.clear();
+            }
+        }
+        let child_in_text = in_text || local == "text";
         let tag = std::mem::take(&mut node.tag);
         let attrs = std::mem::take(&mut node.attrs);
         let text = std::mem::take(&mut node.text);
         nodes.push(FlatNode {
             tag,
+            local,
             attrs,
             text,
             children: Vec::with_capacity(children_nodes.len()),
             depth,
-            is_g,
+            is_container,
             is_tier1,
+            has_protected,
+            svg_vp_tf,
+            svg_clips,
             open: false,
         });
         for child in children_nodes.into_iter().rev() {
-            extract_stack.push((Some(idx), child, depth + 1));
+            extract_stack.push((Some(idx), child, depth + 1, child_in_text, child_vp_w, child_vp_h));
         }
     }
 
     let n = nodes.len();
 
-    // 2. Tier 1 (bottom-up): open lossless (<g> or transform-only <g>) anywhere
-    //    in a deep branch first, stopping as soon as the branch drops to <= 64.
-    let mut subtree_max_g = vec![0usize; n];
+    // 2. Pass 1 (Tier 1, bottom-up): open lossless containers anywhere in a deep
+    //    branch first, stopping as soon as the branch drops to <= 64.
+    let mut subtree_max = vec![0usize; n];
     for i in (0..n).rev() {
-        let mut max_child_g = 0usize;
+        let mut max_child = 0usize;
         for &c in &nodes[i].children {
-            max_child_g = max_child_g.max(subtree_max_g[c]);
+            max_child = max_child.max(subtree_max[c]);
         }
-        let m = if nodes[i].is_g { max_child_g.max(nodes[i].depth) } else { max_child_g };
+        let m = if nodes[i].is_container { max_child.max(nodes[i].depth) } else { max_child };
         if nodes[i].is_tier1 && m > MAX_GROUP_DEPTH {
             nodes[i].open = true;
-            subtree_max_g[i] = max_child_g.saturating_sub(1);
+            subtree_max[i] = max_child.saturating_sub(1);
         } else {
-            subtree_max_g[i] = m;
+            subtree_max[i] = m;
         }
     }
 
-    // 3. Tier 2 (top-down): if any branch still exceeds 64, open remaining <g>
-    //    from depth 65 downward.
+    // 3. Pass 2 (Tier 2, bottom-up): open unprotected containers (no clip-path,
+    //    mask, filter, class, or nested-svg clip) anywhere in a deep branch.
     let mut kept_depth = vec![0usize; n];
     for i in 0..n {
-        if !nodes[i].open && nodes[i].is_g && kept_depth[i] > MAX_GROUP_DEPTH {
+        let child_depth = if nodes[i].open { kept_depth[i] } else { kept_depth[i] + 1 };
+        for &c in &nodes[i].children {
+            kept_depth[c] = child_depth;
+        }
+    }
+    let mut subtree_max2 = vec![0usize; n];
+    for i in (0..n).rev() {
+        let mut max_child = 0usize;
+        for &c in &nodes[i].children {
+            max_child = max_child.max(subtree_max2[c]);
+        }
+        if nodes[i].open {
+            subtree_max2[i] = max_child;
+        } else {
+            let m = if nodes[i].is_container { max_child.max(kept_depth[i]) } else { max_child };
+            if nodes[i].is_container && !nodes[i].has_protected && m > MAX_GROUP_DEPTH {
+                nodes[i].open = true;
+                subtree_max2[i] = max_child.saturating_sub(1);
+            } else {
+                subtree_max2[i] = m;
+            }
+        }
+    }
+
+    // 4. Pass 3 (Tier 3, top-down): if any branch still exceeds 64, open
+    //    remaining containers from depth 65 downward.
+    for d in &mut kept_depth {
+        *d = 0;
+    }
+    for i in 0..n {
+        if !nodes[i].open && nodes[i].is_container && kept_depth[i] > MAX_GROUP_DEPTH {
             nodes[i].open = true;
         }
         let child_depth = if nodes[i].open { kept_depth[i] } else { kept_depth[i] + 1 };
@@ -2430,20 +2643,25 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
         }
     }
 
+    let any_opened = nodes.iter().any(|nd| nd.open);
+    if !any_opened {
+        // Restore root without rewriting when pruning unchosen <switch> branches
+        // already brought the depth under the cap.
+    }
+
     // Helper: iteratively build a flattened XmlNode subtree rooted at `start_idx`
-    // (treating `start_idx` itself as kept). When `strip_descendant_ids` is true,
-    // descendant `id` attributes are removed so stashed <defs> copies never
-    // collide with live ids.
+    // (treating `start_idx` itself as kept).
     fn build_flattened_subtree(
         nodes: &[FlatNode],
         start_idx: usize,
         strip_descendant_ids: bool,
         budget: &mut usize,
+        outcome: &mut FlattenOutcome,
     ) -> Option<XmlNode> {
         enum Step {
             Enter(usize),
             ExitKept { prev_carry: Carry },
-            ExitOpened { undo: (bool, Vec<&'static str>, f64, bool) },
+            ExitOpened { undo: UndoOpened },
         }
 
         let mut carry = Carry::new();
@@ -2455,7 +2673,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
                 Step::Enter(idx) => {
                     let is_root = idx == start_idx;
                     if !is_root && nodes[idx].open {
-                        let undo = carry.push_group(&nodes[idx].attrs);
+                        let undo = carry.push_opened(&nodes[idx], nodes, outcome);
                         work.push(Step::ExitOpened { undo });
                         for &c in nodes[idx].children.iter().rev() {
                             work.push(Step::Enter(c));
@@ -2466,17 +2684,25 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
                         }
                         *budget -= 1;
                         let mut attrs = nodes[idx].attrs.clone();
+                        let mut tag = nodes[idx].tag.clone();
+                        if is_root && start_idx > 0 && nodes[idx].is_container {
+                            tag = "g".to_string();
+                            if let Some(vp_tf) = &nodes[idx].svg_vp_tf {
+                                let outer = attrs.get("transform").map(|t| format!("{t} ")).unwrap_or_default();
+                                attrs.insert("transform".to_string(), format!("{outer}{vp_tf}"));
+                            }
+                        }
                         if !is_root {
                             if strip_descendant_ids {
                                 attrs.remove("id");
                             }
-                            if !is_non_visual_tag(strip_ns(&nodes[idx].tag)) {
-                                carry.apply_to(&mut attrs);
+                            if !is_non_visual_tag(&nodes[idx].local) {
+                                carry.apply_to(&mut attrs, outcome);
                             }
                         }
                         let prev_carry = std::mem::replace(&mut carry, Carry::new());
                         out_stack.push(XmlNode {
-                            tag: nodes[idx].tag.clone(),
+                            tag,
                             attrs,
                             children: Vec::new(),
                             text: nodes[idx].text.clone(),
@@ -2488,7 +2714,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
                     }
                 }
                 Step::ExitOpened { undo } => {
-                    carry.pop_group(undo);
+                    carry.pop_opened(undo);
                 }
                 Step::ExitKept { prev_carry } => {
                     carry = prev_carry;
@@ -2504,15 +2730,18 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
         None
     }
 
-    // 4. Stash opened <g> elements whose id is referenced by any <use>.
+    // 5. Stash opened containers whose id is referenced by any <use>.
     let mut stashed_defs: Vec<XmlNode> = Vec::new();
     let mut clone_budget = FLATTEN_USE_CLONE_LIMIT;
+    let mut dummy_outcome = FlattenOutcome::default();
     if !use_targets.is_empty() {
         for i in 1..n {
             if nodes[i].open {
                 if let Some(id) = nodes[i].attrs.get("id") {
                     if use_targets.contains(id) {
-                        if let Some(cloned) = build_flattened_subtree(&nodes, i, true, &mut clone_budget) {
+                        if let Some(cloned) =
+                            build_flattened_subtree(&nodes, i, true, &mut clone_budget, &mut dummy_outcome)
+                        {
                             stashed_defs.push(cloned);
                         }
                     }
@@ -2521,11 +2750,16 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
         }
     }
 
-    // 5. Rebuild the live tree (root is always index 0, never opened).
+    // 6. Rebuild the live tree (root is always index 0, never opened).
+    let mut outcome = FlattenOutcome {
+        flattened: any_opened,
+        ..FlattenOutcome::default()
+    };
     let mut live_budget = usize::MAX;
-    let mut rebuilt = build_flattened_subtree(&nodes, 0, false, &mut live_budget).unwrap();
+    let mut rebuilt =
+        build_flattened_subtree(&nodes, 0, false, &mut live_budget, &mut outcome).unwrap();
 
-    // 6. Attach stashed <use> target groups to root <defs> at depth 2.
+    // 7. Attach stashed <use> target groups to root <defs> at depth 2.
     if !stashed_defs.is_empty() {
         if let Some(defs) = rebuilt.children.iter_mut().find(|c| strip_ns(&c.tag) == "defs") {
             defs.children.extend(stashed_defs);
@@ -2543,7 +2777,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> bool {
     }
 
     *root = rebuilt;
-    true
+    outcome
 }
 
 fn parse_tag_name(input: &str) -> Option<(String, &str)> {
@@ -4735,17 +4969,20 @@ fn parse_stylesheet(text: &str) -> Vec<CssRule> {
     rules
 }
 
-fn collect_style_text(node: &XmlNode, out: &mut String) {
-    if strip_ns(&node.tag) == "style" {
-        out.push_str(&node.text);
-        out.push('\n');
-    }
-    for child in &node.children {
-        collect_style_text(child, out);
+fn collect_style_text(root: &XmlNode, out: &mut String) {
+    let mut stack: Vec<&XmlNode> = vec![root];
+    while let Some(node) = stack.pop() {
+        if strip_ns(&node.tag) == "style" {
+            out.push_str(&node.text);
+            out.push('\n');
+        }
+        for child in node.children.iter().rev() {
+            stack.push(child);
+        }
     }
 }
 
-fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>) {
+fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement]) -> Option<CssElement> {
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
@@ -4760,17 +4997,22 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
             winners.insert(prop.to_string(), (key, value.to_string()));
         }
     };
-    let me = CssElement {
-        tag: strip_ns(&node.tag).to_string(),
-        id: node.attrs.get("id").cloned(),
-        classes: node.attrs.get("class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default(),
-    };
-    for rule in rules.iter().filter(|r| css_selects(&r.steps, &me, above)) {
-        for (i, d) in rule.decls.iter().enumerate() {
-            let tier = if d.important { 3 } else { 1 };
-            offer(&d.prop, (tier, rule.weight, rule.order, i), &d.value);
+    let me = if !rules.is_empty() {
+        let m = CssElement {
+            tag: strip_ns(&node.tag).to_string(),
+            id: node.attrs.get("id").cloned(),
+            classes: node.attrs.get("class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default(),
+        };
+        for rule in rules.iter().filter(|r| css_selects(&r.steps, &m, above)) {
+            for (i, d) in rule.decls.iter().enumerate() {
+                let tier = if d.important { 3 } else { 1 };
+                offer(&d.prop, (tier, rule.weight, rule.order, i), &d.value);
+            }
         }
-    }
+        Some(m)
+    } else {
+        None
+    };
     if let Some(style) = node.attrs.get("style") {
         for (i, d) in parse_css_declarations(style).iter().enumerate() {
             let tier = if d.important { 4 } else { 2 };
@@ -4784,21 +5026,61 @@ fn apply_css(node: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
     for p in ["display", "visibility", "mix-blend-mode"] {
         if let Some(v) = node.attrs.get_mut(p) { v.make_ascii_lowercase(); }
     }
-    above.push(me);
-    for child in &mut node.children {
-        apply_css(child, rules, above);
-    }
-    above.pop();
+    me
 }
 
-/// Run the cascade over the whole tree (see the block comment above), then
-/// settle what is another program's way of saying it ([`foreign`]).
-fn apply_style_sheet(root: &mut XmlNode) {
+fn apply_css(root: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>) {
+    enum Step {
+        Enter(XmlNode),
+        Exit { pushed_above: bool },
+    }
+
+    let owned = std::mem::replace(
+        root,
+        XmlNode { tag: String::new(), attrs: HashMap::new(), children: Vec::new(), text: String::new() },
+    );
+    let mut out_stack: Vec<XmlNode> = Vec::new();
+    let mut work: Vec<Step> = vec![Step::Enter(owned)];
+
+    while let Some(step) = work.pop() {
+        match step {
+            Step::Enter(mut node) => {
+                let pushed_above = if let Some(me) = apply_css_node(&mut node, rules, above) {
+                    above.push(me);
+                    true
+                } else {
+                    false
+                };
+                let children = std::mem::take(&mut node.children);
+                out_stack.push(node);
+                work.push(Step::Exit { pushed_above });
+                for child in children.into_iter().rev() {
+                    work.push(Step::Enter(child));
+                }
+            }
+            Step::Exit { pushed_above } => {
+                if pushed_above {
+                    above.pop();
+                }
+                let finished = out_stack.pop().unwrap();
+                if let Some(parent) = out_stack.last_mut() {
+                    parent.children.push(finished);
+                } else {
+                    *root = finished;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Run the CSS cascade iteratively over the whole tree before flattening so
+/// `class` rules are materialized before any deep container is opened.
+fn apply_css_only(root: &mut XmlNode) {
     let mut sheet = String::new();
     collect_style_text(root, &mut sheet);
     let rules = parse_stylesheet(&sheet);
     apply_css(root, &rules, &mut Vec::new());
-    foreign::settle(root, root_user_unit_pt(root));
 }
 
 pub fn svg_to_document(svg: &str) -> Document {
@@ -4818,10 +5100,12 @@ pub fn svg_to_document(svg: &str) -> Document {
 /// otherwise would refuse real blank drawings.
 pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let mut root = parse_xml(svg)?;
+    apply_css_only(&mut root);
     flatten_deep_groups(&mut root);
     let _miter = DefaultMiterScope::enter(if is_old_jas_svg(&root) { 10.0 } else { 4.0 });
-    apply_style_sheet(&mut root);
-    let _unit = UserUnitScope::enter(root_user_unit_pt(&root));
+    let root_unit = root_user_unit_pt(&root);
+    foreign::settle(&mut root, root_unit);
+    let _unit = UserUnitScope::enter(root_unit);
     let _gradients = StdGradientScope::enter(&root);
     let _masks = SvgMasksScope::enter(&root);
     let artboards = parse_artboards(&root);
@@ -4975,6 +5259,7 @@ fn open_pages(doc: &mut Document, svg: &str) {
 
 const UNREAD_ORDER: &[&str] = &[
     "image",
+    "clip_path",
     "mask",
     "filter",
     "pattern",
@@ -5112,19 +5397,25 @@ fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
     let Some(mut root) = parse_xml(svg) else {
         return (Vec::new(), 0, 0);
     };
-    let flattened_deep_groups = flatten_deep_groups(&mut root);
-    let mut sheet = String::new();
-    collect_style_text(&root, &mut sheet);
-    let rules = parse_stylesheet(&sheet);
-    apply_css(&mut root, &rules, &mut Vec::new());
+    apply_css_only(&mut root);
+    let flat = flatten_deep_groups(&mut root);
 
     let mut pattern_ids = std::collections::HashSet::new();
     let mut by_id = std::collections::HashMap::new();
     let total_nodes = unread_collect_defs(&root, &mut pattern_ids, &mut by_id);
 
     let mut found = std::collections::HashSet::new();
-    if flattened_deep_groups {
+    if flat.flattened {
         found.insert("deep_groups");
+    }
+    if flat.dropped_clip {
+        found.insert("clip_path");
+    }
+    if flat.dropped_mask {
+        found.insert("mask");
+    }
+    if flat.dropped_filter {
+        found.insert("filter");
     }
     let visits = unread_scan_iterative(&root, total_nodes, &pattern_ids, &by_id, &mut found);
 
@@ -9485,7 +9776,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_deep_groups/deep_groups.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 8);
+        assert!(cases.len() >= 19);
 
         for c in cases {
             let name = c["name"].as_str().unwrap();
@@ -9498,8 +9789,13 @@ mod damaged_path_data_tests {
             assert_eq!(got_depth, want_depth, "{name}: container depth mismatch");
 
             let want_notice = c["expected_notice_deep_groups"].as_bool().unwrap();
-            let got_notice = svg_unread_parts(svg).contains(&"deep_groups");
+            let got_parts = svg_unread_parts(svg);
+            let got_notice = got_parts.contains(&"deep_groups");
             assert_eq!(got_notice, want_notice, "{name}: deep_groups notice mismatch");
+            if let Some(exp_kinds) = c.get("expected_notice_kinds").and_then(|v| v.as_array()) {
+                let want_kinds: Vec<&str> = exp_kinds.iter().map(|v| v.as_str().unwrap()).collect();
+                assert_eq!(got_parts, want_kinds, "{name}: notice kinds mismatch");
+            }
 
             let walked = walk_doc_with_ctm(&doc);
             let rects: Vec<(&RectElem, Transform)> = walked
@@ -9538,6 +9834,9 @@ mod damaged_path_data_tests {
                     if let Some(v) = exp.get("visibility").and_then(|v| v.as_str()) {
                         assert_eq!(vis_name(r.common.visibility), v, "{name}[{idx}]: visibility mismatch");
                     }
+                    if let Some(hm) = exp.get("has_mask").and_then(|v| v.as_bool()) {
+                        assert_eq!(r.common.mask.is_some(), hm, "{name}[{idx}]: has_mask mismatch");
+                    }
                     if let Some(wx_want) = exp.get("world_x").and_then(|v| v.as_f64()) {
                         let (wx, wy, ww, wh) = rect_world_bbox(r, ctm);
                         let wy_want = exp["world_y"].as_f64().unwrap();
@@ -9575,6 +9874,9 @@ mod damaged_path_data_tests {
                     .collect();
                 assert_eq!(found.len(), 1, "{name}: expected kept group id={want_id}");
                 assert!((found[0].common.opacity - want_op).abs() < 1e-4, "{name}: kept group opacity");
+                if let Some(hm) = ekg.get("has_mask").and_then(|v| v.as_bool()) {
+                    assert_eq!(found[0].common.mask.is_some(), hm, "{name}: kept group has_mask mismatch");
+                }
             }
 
             if let Some(tid) = c.get("expected_use_target_id").and_then(|v| v.as_str()) {
@@ -9678,6 +9980,36 @@ mod damaged_path_data_tests {
                 defs_svg.push_str(r##"</defs><use href="#m"/></svg>"##);
                 let defs_doc = open_svg_document(&defs_svg);
                 assert!(max_container_depth(&defs_doc) <= 64);
+
+                // Row 617: 10,000 nested <a>, <switch>, and <svg> must open, draw,
+                // print (PDF), save, and reopen on a 2 MiB stack.
+                for tag in ["a", "switch", "svg"] {
+                    let open_tag = format!("<{tag}>");
+                    let close_tag = format!("</{tag}>");
+                    let mut c_svg = String::with_capacity(n * (open_tag.len() + close_tag.len()) + 256);
+                    c_svg.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">"#);
+                    for _ in 0..n { c_svg.push_str(&open_tag); }
+                    c_svg.push_str(r##"<rect x="1" y="1" width="5" height="5" fill="#ff0000"/>"##);
+                    for _ in 0..n { c_svg.push_str(&close_tag); }
+                    c_svg.push_str("</svg>");
+
+                    assert!(svg_unread_parts(&c_svg).contains(&"deep_groups"), "10k <{tag}> missing deep_groups notice");
+                    let c_doc = open_svg_document(&c_svg);
+                    assert!(max_container_depth(&c_doc) <= 64, "10k <{tag}> depth > 64");
+                    let c_rects: usize = walk_doc_with_ctm(&c_doc).iter().filter(|(e, _)| matches!(e, Element::Rect(_))).count();
+                    assert_eq!(c_rects, 1, "10k <{tag}> rect count");
+                    let mut rec = crate::painter::recording::RecordingPainter::new();
+                    crate::document::paint::emit_document(&mut rec, &c_doc, 0.25);
+                    assert!(!rec.commands().is_empty(), "10k <{tag}> draw emitted no commands");
+                    let pdf = crate::geometry::pdf::document_to_pdf(&c_doc);
+                    assert!(pdf.starts_with(b"%PDF-"), "10k <{tag}> PDF export failed");
+                    let saved = document_to_svg(&c_doc);
+                    assert!(!svg_unread_parts(&saved).contains(&"deep_groups"), "10k <{tag}> saved still deep");
+                    let reopened = open_svg_document(&saved);
+                    assert!(max_container_depth(&reopened) <= 64);
+                    let r_rects: usize = walk_doc_with_ctm(&reopened).iter().filter(|(e, _)| matches!(e, Element::Rect(_))).count();
+                    assert_eq!(r_rects, 1, "10k <{tag}> reopened rect count");
+                }
             })
             .expect("spawn 1 MiB test thread");
         handle.join().expect("10,000 nested groups thread panicked");
