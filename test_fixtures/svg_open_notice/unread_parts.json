@@ -74,19 +74,43 @@
       "expected_overwrite_visible": false
     },
     {
-      "name": "clip_path_via_style_attr",
+      "name": "clip_path_via_style_attr_silent",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><clipPath id=\"c\"><circle cx=\"50\" cy=\"50\" r=\"20\"/></clipPath></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" style=\"fill:red;clip-path:url(#c)\"/></svg>",
       "can_overwrite": true,
-      "expected_kinds": ["clip_path"],
-      "expected_sentence": "This file has things that were left out: clipping paths.",
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "clip_path_via_css_rule_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><style>.clipped { clip-path: url(#c); }</style><clipPath id=\"c\"><circle cx=\"50\" cy=\"50\" r=\"20\"/></clipPath></defs><rect class=\"clipped\" x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"red\"/></svg>",
+      "can_overwrite": false,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "jas_saved_mask_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><defs><mask id=\"jas-m1\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"100\" height=\"100\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"rgb(255,255,255)\" stroke=\"none\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"red\" mask=\"url(#jas-m1)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "filter_via_style_attr",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" style=\"fill:red;filter:url(#f)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["filter"],
+      "expected_sentence": "This file has things that were left out: filters.",
       "expected_overwrite_visible": true
     },
     {
-      "name": "clip_path_via_css_rule",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><style>.clipped { clip-path: url(#c); }</style><clipPath id=\"c\"><circle cx=\"50\" cy=\"50\" r=\"20\"/></clipPath></defs><rect class=\"clipped\" x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"red\"/></svg>",
+      "name": "filter_via_css_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><style>.blurred { filter: url(#f); }</style><filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter></defs><rect class=\"blurred\" x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"red\"/></svg>",
       "can_overwrite": false,
-      "expected_kinds": ["clip_path"],
-      "expected_sentence": "This file has things that were left out: clipping paths.",
+      "expected_kinds": ["filter"],
+      "expected_sentence": "This file has things that were left out: filters.",
       "expected_overwrite_visible": false
     },
     {
