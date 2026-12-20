@@ -1906,7 +1906,7 @@ mod tests {
     /// panel says, on every kind of shape (STROKE.md, How a stroke is drawn).
     #[test]
     fn a_stroke_looks_as_the_panel_says() {
-        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 42);
+        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 50);
     }
 
     /// `paint/text.json`, read from the surface: a text looks as the Character panel
@@ -1916,15 +1916,56 @@ mod tests {
         looks_like_its_twin("text", include_str!(concat!("../../test_fixtures/", "paint/text.json")), 42);
     }
 
+    /// `paint/masks.json`, read from the surface: each setting of an opacity
+    /// mask leaves what OPACITY.md says (row 620). The printed page's readers
+    /// are `cross_language_test::the_printed_page_is_the_drawing` and the
+    /// Mac's `PrintedPageTests.swift`; this is the corpus's reader on Windows.
+    /// The mask is set on the drawn element as those readers set it.
+    #[test]
+    fn a_mask_leaves_what_the_panel_says() {
+        let corpus: serde_json::Value =
+            serde_json::from_str(include_str!(concat!("../../test_fixtures/", "paint/masks.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 5, "the corpus shrank");
+        let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>"));
+        let pixels = |doc: &Document| {
+            let (dev, ctx) = warp();
+            let t = tex_wh(&dev, false, 300, 300);
+            let surface: IDXGISurface = t.cast().expect("surface");
+            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), doc, 300.0, 300.0) };
+            assert_eq!(rc, JAS_PAINT_OK);
+            read_wh(&dev, &ctx, &t, 300, 300)
+        };
+        let wrong: Vec<String> = cases.iter().filter_map(|c| {
+            let wrap = c["wrap"].as_str().unwrap_or("<g>");
+            let side = |name: &str| open(&format!("{wrap}{}</g>", c[name].as_str().unwrap()));
+            let drawn = side("drawn");
+            let mut elem = drawn.get_element(&vec![0, 0, 0]).unwrap().clone();
+            elem.common_mut().mask = Some(Box::new(crate::geometry::element::Mask {
+                subtree: Box::new(open(c["mask"].as_str().unwrap()).get_element(&vec![0, 0]).unwrap().clone()),
+                clip: c["clip"] == true, invert: c["invert"] == true, disabled: false, linked: true, unlink_transform: None,
+            }));
+            let (a, b) = (pixels(&drawn.replace_element(&vec![0, 0, 0], elem)), pixels(&side("same_as")));
+            let inked = b.chunks(4).filter(|p| p[3] > 0).count();
+            let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 2)).count();
+            // `"alpha": 0` marks a mask that hides it all: its twin draws
+            // nothing, and that is the case, as the Mac's reader takes it.
+            let ink_wrong = if c["alpha"] == 0 { inked > 0 } else { inked < 50 };
+            (ink_wrong || off > 0).then(|| format!("{}: {off} pixels differ of {inked} inked", c["name"]))
+        }).collect();
+        assert!(wrong.is_empty(), "{} wrong of {}:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    }
+
     fn looks_like_its_twin(file: &str, corpus: &str, floor: usize) {
         let corpus: serde_json::Value = serde_json::from_str(corpus).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
         assert!(cases.len() >= floor, "the corpus shrank");
         let _brushes = crate::algorithms::brush_json::register_brush_libraries(corpus["brushes"].clone());
         let wrong: Vec<String> = cases.iter().filter_map(|c| {
-            let pixels = |body: &str| {
+            let pixels = |defs: &str, body: &str| {
                 let doc = crate::geometry::svg::svg_to_document(&format!(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>"));
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{defs}</defs><g>{body}</g></svg>"));
                 let (dev, ctx) = warp();
                 let t = tex_wh(&dev, false, 300, 300);
                 let surface: IDXGISurface = t.cast().expect("surface");
@@ -1932,7 +1973,9 @@ mod tests {
                 assert_eq!(rc, JAS_PAINT_OK, "{}", c["name"]);
                 read_wh(&dev, &ctx, &t, 300, 300)
             };
-            let (a, b) = (pixels(c["drawn"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
+            let defs = c["defs"].as_str().unwrap_or_default();
+            let same_defs = c["same_defs"].as_str().unwrap_or(defs);
+            let (a, b) = (pixels(defs, c["drawn"].as_str().unwrap()), pixels(same_defs, c["same_as"].as_str().unwrap()));
             let inked = b.chunks(4).filter(|p| p[3] > 0).count();
             let near = if c["curved"] == true { 140 } else { 2 };
             let off = if file == "text" { crate::painter::corpus::apart(300, 4, &a, &b) } else {
