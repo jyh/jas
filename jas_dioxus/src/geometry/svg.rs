@@ -4880,7 +4880,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         tw = pt(v);
                     }
                 }
-            let said = jas_attr(&node.attrs, "box-height").and_then(|h| h.trim().parse::<f64>().ok()).filter(|h| *h > 0.0);
+            let said = jas_attr(&node.attrs, "box-height").and_then(|h| h.trim().parse::<f64>().ok()).filter(|h| h.is_finite() && *h > 0.0);
             let th = if tw > 0.0 && let Some(h) = said { pt(h) } else if tw > 0.0 {
                 // A file that does not say it (none did before 2026-12-18, nor
                 // does another program's) gets room for its letters.

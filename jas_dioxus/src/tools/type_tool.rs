@@ -25,13 +25,12 @@ use crate::document::document::ElementSelection;
 use crate::document::evaluated_bounds::accumulated_transform;
 use crate::document::model::Model;
 use crate::geometry::element::{Color, Element, TextElem};
-use crate::algorithms::text_layout::{layout, TextLayout};
+use crate::algorithms::text_layout::TextLayout;
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD};
 use super::text_edit::{
     caret_width, empty_text_elem, point_in_element, to_page, top_element_to_open, EditTarget, SessionSlot, TextEditSession, BLINK_HALF_PERIOD_MS,
 };
-use super::text_measure::{font_string, make_measurer};
 
 #[derive(Debug, Clone, Copy)]
 enum State {
@@ -272,7 +271,8 @@ impl TypeTool {
 /// rendering in [`canvas::render`]).
 fn text_draw_bounds(t: &TextElem) -> (f64, f64, f64, f64) {
     let (x, y, w, h) = if t.is_area_text() { (t.x, t.y, t.width, t.height) } else { crate::geometry::element::point_text_box(t) };
-    (x, y, w.max(1.0), h.max(1.0))
+    let min_w = if t.is_area_text() { 1.0 } else { (t.font_size * 0.55).max(1.0) };
+    (x, y, w.max(min_w), h.max(1.0))
 }
 
 fn now_ms() -> f64 {
@@ -1594,5 +1594,123 @@ mod tests {
         tool.on_key_event(&mut model, "Enter", KeyMods::default());
         tool.on_key_event(&mut model, "b", KeyMods::default());
         assert_eq!(tool.session.as_ref().unwrap().content, "a\nb");
+    }
+
+    /// Row 575: probes for items (4)-(11) on text boxes, carets, presses, scales, and box-height.
+    #[test]
+    fn row575_text_caret_box_and_press_probes() {
+        let open = |inner: &str| crate::geometry::svg::svg_to_document(&format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>{inner}</g></svg>"#));
+        let click_and_type = |inner: &str, x: f64, y: f64| -> Vec<String> {
+            let mut m = Model::new(open(inner), None);
+            let mut tool = TypeTool::new();
+            tool.on_press(&mut m, x, y, false, false);
+            tool.on_release(&mut m, x, y, false, false);
+            tool.on_key_event(&mut m, "Z", KeyMods::default());
+            m.document().layers[0].children().unwrap().iter().filter_map(|e| {
+                if let Element::Text(t) = &**e { Some(t.content()) } else { None }
+            }).collect()
+        };
+        let text_box = |d: &crate::document::document::Document| {
+            let Element::Text(t) = d.get_element(&vec![0, 0]).unwrap() else { panic!("no text") };
+            Element::Text(t.clone()).bounds()
+        };
+        let mut wrong = vec![];
+
+        // (4) A bullet is inside a point text's box, and clicking it opens the text.
+        let bullet_svg = r#"<text x="100" y="200" font-family="Arial" font-size="40" fill="rgb(0,0,0)" stroke="none"><tspan jas:role="paragraph" jas:list-style="bullet-disc"></tspan><tspan>ab</tspan></text>"#;
+        let bullet_doc = open(bullet_svg);
+        let (bx, _, _, _) = text_box(&bullet_doc);
+        if (bx - 75.0).abs() > 1e-4 { wrong.push(format!("(4) bullet box x={bx}, want 75.0")); }
+        let got_b = click_and_type(bullet_svg, 76.0, 140.0);
+        if got_b != vec!["Zab"] { wrong.push(format!("(4) click on bullet gave {got_b:?}, want [\"Zab\"]")); }
+
+        // (5) A second click 3pt right of an empty point text stays in the one text.
+        let mut m5 = fresh_model();
+        let mut t5 = TypeTool::new();
+        t5.on_press(&mut m5, 100.0, 100.0, false, false);
+        t5.on_release(&mut m5, 100.0, 100.0, false, false);
+        t5.on_press(&mut m5, 103.0, 100.0, false, false);
+        t5.on_release(&mut m5, 103.0, 100.0, false, false);
+        let n5 = m5.document().layers[0].children().unwrap().len();
+        if n5 != 1 { wrong.push(format!("(5) second click 3pt right left {n5} texts, want 1")); }
+
+        // (6) Flat text with text-transform="uppercase" or font-variant="small-caps" boxes the cased letters.
+        crate::text_measure::on_a_page(crate::text_measure::kerning_measurer, || {
+            let upper_doc = open(r#"<text x="100" y="200" font-family="Arial" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)">abc</text>"#);
+            let caps_doc = open(r#"<text x="100" y="200" font-family="Arial" font-size="40" fill="rgb(0,0,0)">ABC</text>"#);
+            let sc_doc = open(r#"<text x="100" y="200" font-family="Arial" font-size="40" font-variant="small-caps" fill="rgb(0,0,0)">abc</text>"#);
+            let uw = text_box(&upper_doc).2;
+            let cw = text_box(&caps_doc).2;
+            let sw = text_box(&sc_doc).2;
+            if (uw - cw).abs() > 1e-4 { wrong.push(format!("(6) uppercase width {uw} != ABC {cw}")); }
+            if (sw - cw).abs() > 1e-4 { wrong.push(format!("(6) small-caps width {sw} != ABC {cw}")); }
+        });
+
+        // (7) Baseline shift moves the point text's box with the letters.
+        let raised_svg = r#"<text x="100" y="200" font-family="Arial" font-size="40" baseline-shift="40pt" fill="rgb(0,0,0)">ab</text>"#;
+        let raised_doc = open(raised_svg);
+        let (_, ry, _, rh) = text_box(&raised_doc);
+        if (ry - 86.0).abs() > 1e-4 || (rh - 30.0).abs() > 1e-4 {
+            wrong.push(format!("(7) raised box y={ry} h={rh}, want y=86 h=30"));
+        }
+        let got_r = click_and_type(raised_svg, 80.0, 100.0);
+        if got_r != vec!["Zab"] { wrong.push(format!("(7) click on raised letters gave {got_r:?}, want [\"Zab\"]")); }
+
+        // (8) Caret in an empty centred, right, indented, or bulleted text stands where the first letter will.
+        for (label, inner, want_x) in [
+            ("centred", r#"<text x="100" y="200" font-size="40" style="inline-size: 400px; white-space: pre-wrap;" jas:box-height="200" fill="rgb(0,0,0)"><tspan jas:role="paragraph" text-align="center"></tspan><tspan></tspan></text>"#, 225.0),
+            ("right", r#"<text x="100" y="200" font-size="40" style="inline-size: 400px; white-space: pre-wrap;" jas:box-height="200" fill="rgb(0,0,0)"><tspan jas:role="paragraph" text-align="right"></tspan><tspan></tspan></text>"#, 375.0),
+            ("indented", r#"<text x="100" y="200" font-size="40" fill="rgb(0,0,0)"><tspan jas:role="paragraph" jas:left-indent="10" text-indent="8"></tspan><tspan></tspan></text>"#, 93.0),
+            ("bulleted", r#"<text x="100" y="200" font-size="40" fill="rgb(0,0,0)"><tspan jas:role="paragraph" jas:left-indent="10" jas:list-style="bullet-disc"></tspan><tspan></tspan></text>"#, 97.0),
+        ] {
+            let mut m = Model::new(open(inner), None);
+            let Element::Text(t) = m.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("{label}") };
+            let mut tool = TypeTool::new();
+            tool.begin_session_existing(&mut m, vec![0, 0], &t, 0);
+            let (cx, _, _) = tool.caret(&m).unwrap();
+            if (cx - want_x).abs() > 1e-4 { wrong.push(format!("(8) empty {label} caret x={cx}, want {want_x}")); }
+        }
+
+        // (9) Multi-line baseline shift: press lands on the right line, and line.top matches caret top.
+        let s1 = r#"<text x="100" y="200" font-family="Arial" font-size="40" fill="rgb(0,0,0)" stroke="none" baseline-shift="20pt">ab
+cd</text>"#;
+        let s2 = r#"<text x="100" y="200" font-family="Arial" font-size="40" fill="rgb(0,0,0)" stroke="none" baseline-shift="sub" line-height="20pt">ab
+cd</text>"#;
+        let s3 = r#"<text x="100" y="200" font-family="Arial" font-size="40" fill="rgb(0,0,0)" stroke="none" baseline-shift="sub">ab
+cd</text>"#;
+        if click_and_type(s1, 75.0, 157.0) != vec!["ab\nZcd"] { wrong.push(format!("(9) s1 gave {:?}", click_and_type(s1, 75.0, 157.0))); }
+        if click_and_type(s2, 75.0, 149.7) != vec!["Zab\ncd"] { wrong.push(format!("(9) s2 gave {:?}", click_and_type(s2, 75.0, 149.7))); }
+        if click_and_type(s3, 75.0, 153.0) != vec!["Zab\ncd"] { wrong.push(format!("(9) s3 gave {:?}", click_and_type(s3, 75.0, 153.0))); }
+        let sup_doc = open(r#"<text x="100" y="200" font-family="Arial" font-size="40" fill="rgb(0,0,0)" stroke="none" baseline-shift="super">ab
+cd</text>"#);
+        let Element::Text(sup_t) = sup_doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("super") };
+        let sup_lay = crate::algorithms::text_runs::layout_as_drawn(&sup_t, &crate::text_measure::face_measurer);
+        if (sup_t.y + sup_lay.lines[0].top - 122.7).abs() > 1e-4 {
+            wrong.push(format!("(9) super line[0] highlight top {}, want 122.7", sup_t.y + sup_lay.lines[0].top));
+        }
+
+        // (10) Scale 0, negative, NaN, inf fall back to 1.0 (no div-by-zero or negative/NaN box).
+        let s0 = r#"<text x="100" y="200" font-family="Arial" font-size="40" fill="rgb(0,0,0)" stroke="none" horizontal-scale="0">ab
+cd</text>"#;
+        if click_and_type(s0, 75.0, 140.0) != vec!["Zab\ncd"] { wrong.push(format!("(10) scale=0 click gave {:?}", click_and_type(s0, 75.0, 140.0))); }
+        for bad in ["0", "-100", "nan", "inf"] {
+            let d = open(&format!(r#"<text x="100" y="200" font-size="40" horizontal-scale="{bad}" vertical-scale="{bad}" fill="rgb(0,0,0)">ab</text>"#));
+            let (_, _, w, h) = text_box(&d);
+            if !(w.is_finite() && w > 0.0 && h.is_finite() && h > 0.0) {
+                wrong.push(format!("(10) bad scale={bad} gave w={w} h={h}"));
+            }
+        }
+
+        // (11) jas:box-height="inf" or "nan" falls back to finite positive height.
+        for bad in ["inf", "nan"] {
+            let d = open(&format!(r#"<text x="10" y="30" font-size="16" style="inline-size: 110px; white-space: pre-wrap;" jas:box-height="{bad}">ete a Noel</text>"#));
+            let Element::Text(t) = d.get_element(&vec![0, 0]).unwrap() else { panic!("inf") };
+            if !(t.height.is_finite() && t.height > 0.0 && t.height < 1e6) {
+                wrong.push(format!("(11) box-height={bad} gave {}", t.height));
+            }
+        }
+
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 }

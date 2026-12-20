@@ -2918,7 +2918,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         th = 0.0
         if tw > 0:
             th = _pt(_safe_float(_jas_get(node, "box-height") or "0"))
-            if th <= 0:
+            if not (math.isfinite(th) and th > 0):
                 lines = max(1, math.ceil(len(content) * fs * APPROX_CHAR_WIDTH_FACTOR / tw))
                 th = lines * fs * 1.2
         # SVG `y` is the baseline of the first line; convert it to the

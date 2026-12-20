@@ -19,7 +19,8 @@ private func cursorVisible(_ epochMs: Double) -> Bool { textEditCursorVisible(ep
 private func textDrawBounds(_ elem: Element) -> (Double, Double, Double, Double) {
     guard case .text(let t) = elem else { return (0, 0, 0, 0) }
     let b = t.bounds
-    return (b.x, b.y, max(b.width, 1), max(b.height, 1))
+    let minW = t.isAreaText ? 1.0 : max(t.fontSize * 0.55, 1.0)
+    return (b.x, b.y, max(b.width, minW), max(b.height, 1))
 }
 
 private func inBox(_ b: (Double, Double, Double, Double), _ x: Double, _ y: Double) -> Bool {
