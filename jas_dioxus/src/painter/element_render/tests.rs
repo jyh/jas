@@ -2026,9 +2026,9 @@ fn no_look_beside_another_refuses_a_text() {
 /// ⭐ NODE 19: per-glyph rotation, as legacy draws it -- one run per glyph, each
 /// in its own `translate(cx, baseline) · rotate(θ)` frame, the pen advancing by
 /// the glyph's measured width. Gated on the backend that has a real measurer.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_flat_text_rotation_draws_one_rotated_frame_per_glyph() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut t = flat_text(20.0);
     t.rotate = "90".into();
     let mut rec = RecordingPainter::new();
@@ -2049,6 +2049,7 @@ fn a_flat_text_rotation_draws_one_rotated_frame_per_glyph() {
         assert!((f.f - (2.0 + 0.8 * 20.0)).abs() < 1e-9, "each glyph sits on the baseline: {f:?}");
     }
     assert!(frames.windows(2).all(|w| w[1].e > w[0].e), "the pen advances left to right");
+})
 }
 
 /// The stroked decoration lines a recording holds, as `(y, x0, x1, width)`.
@@ -2097,9 +2098,9 @@ fn flat_decoration_lowers_only_where_its_length_is_measured() {
 /// them -- an underline at `baseline + 0.12 x size`, a line-through at
 /// `baseline - 0.3 x size`, each from the run's x across its measured width, a
 /// line `max(0.07 x size, 1)` wide in the fill. Gated on the real measurer.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn flat_decoration_draws_the_legacy_lines() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut t = flat_text(20.0);
     t.text_decoration = "underline line-through".into();
     let (x, baseline) = (t.x, t.y + 0.8 * 20.0);
@@ -2115,6 +2116,7 @@ fn flat_decoration_draws_the_legacy_lines() {
         assert!((x0 - x).abs() < 1e-9 && (x1 - (x + width)).abs() < 1e-9, "from x across the measured width");
         assert!((w - (0.07f64 * 20.0).max(1.0)).abs() < 1e-9, "the legacy thickness");
     }
+})
 }
 
 /// CONTROL: undecorated flat text strokes no line.
@@ -2691,9 +2693,9 @@ fn run_origins(cmds: &[Command]) -> Vec<f64> {
 /// green on this box while failing on the ubuntu and macOS lanes. Tests written
 /// where the author is are exactly the class this seat keeps finding in other
 /// people's instruments.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn segmented_text_emits_one_run_per_tspan_at_measured_offsets() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let elem = segmented(vec![tspan("Hello ", None, None), tspan("world", Some("bold"), None)]);
     assert!(!element_needs_legacy(&elem, all_caps()),
             "feature-free tspans with a resolvable face lower on the seam now");
@@ -2706,6 +2708,7 @@ fn segmented_text_emits_one_run_per_tspan_at_measured_offsets() {
     assert!(xs[1] > xs[0] + 20.0,
             "the second run must start a MEASURED distance along ({:?}) -- \
              equal to the first means the pen never advanced", xs);
+})
 }
 
 /// ⛔⛔ THE MEASURER MUST USE EACH TSPAN'S OWN FONT — AND THIS ARM EXISTS
@@ -2721,9 +2724,9 @@ fn segmented_text_emits_one_run_per_tspan_at_measured_offsets() {
 /// 12pt parent: measured with its own font it advances ~3× further than measured
 /// with the parent's, so the second run's origin separates the two readings by a
 /// wide margin.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn the_pen_advances_by_each_tspans_own_font_not_the_parents() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     // tspan[0] is THREE TIMES the parent size; tspan[1] inherits.
     let elem = segmented(vec![tspan("MMMM", None, Some(36.0)), tspan("x", None, None)]);
     let mut rec = RecordingPainter::new();
@@ -2745,6 +2748,7 @@ fn the_pen_advances_by_each_tspans_own_font_not_the_parents() {
             "the pen advanced {actual:.3}; tspan[0]'s OWN font gives \
              {own_advance:.3} and the parent's gives {parent_advance:.3} -- \
              matching the parent means one measurer was hoisted out of the loop");
+})
 }
 
 /// ⛔ "FEATURE-FREE" DOES NOT MEAN "NO OVERRIDES AT ALL". `render_is_flat()` is
@@ -2763,13 +2767,14 @@ fn the_pen_advances_by_each_tspans_own_font_not_the_parents() {
 /// The control for the arm above, where a real measurer exists: without any of
 /// those features a segmented text DOES convert — or that loop would be passing
 /// because segmented text is refused wholesale.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_feature_free_segmented_text_converts_where_a_measurer_exists() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let plain = segmented(vec![tspan("Hello ", None, None), tspan("world", Some("bold"), None)]);
     assert!(!matches!(&plain, Element::Text(t) if t.render_is_flat()),
             "the fixture must actually BE segmented, or this arm tests the flat path");
     assert!(!element_needs_legacy(&plain, all_caps()));
+})
 }
 
 /// ⛔ AND THE OTHER SIDE OF THE SAME RULE: with NO real measurer, segmented text
@@ -2846,9 +2851,9 @@ fn glyph_frames(cmds: &[Command]) -> Vec<Transform> {
 /// horizontal segment the tangent is constant, so a failure here names the
 /// MEASURER and not the tangent maths. Isolating the two is the whole reason
 /// this arm exists beside the curved one.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn glyphs_on_a_straight_path_advance_by_their_own_measured_widths() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut t = crate::geometry::tspan::Tspan::default_tspan();
     t.content = "il".into(); // a narrow glyph then a taller one
     let elem = text_path(flat_path(400.0), vec![t]);
@@ -2899,14 +2904,15 @@ fn glyphs_on_a_straight_path_advance_by_their_own_measured_widths() {
             "glyph 1 sits at {:.3}; centred on its own span it belongs at {:.3} \
              (half of 'i'). ~0 means it was placed at its LEADING EDGE and the \
              whole run is half a glyph out.", frames[0].e, wi / 2.0);
+})
 }
 
 /// ⛔ ON A CURVE THE FRAMES MUST ROTATE, and each differently. A lowering that
 /// placed glyphs at the right points but never read the tangent would pass the
 /// straight-line arm above and fail here — which is exactly why both exist.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn glyphs_on_a_curve_are_rotated_to_the_tangent_and_no_two_alike() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut t = crate::geometry::tspan::Tspan::default_tspan();
     t.content = "Hello Path".into();
     // text_path_basic.svg's own arch.
@@ -2953,14 +2959,15 @@ fn glyphs_on_a_curve_are_rotated_to_the_tangent_and_no_two_alike() {
         assert!((w[0].b - w[1].b).abs() > 1e-9 || (w[0].e - w[1].e).abs() > 1e-9,
                 "two consecutive glyph frames are identical: {:?}", w);
     }
+})
 }
 
 /// ⭐ THE UNION CASE — `text_path_with_tspans.svg`. Per-tspan fonts on a path:
 /// the measurer is needed at RUN granularity to pick each tspan's font AND at
 /// GLYPH granularity to place along the curve, and the pen carries ACROSS runs.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_tspan_font_override_on_a_path_changes_where_later_glyphs_land() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mk = |second_size: Option<f64>| {
         let mut a = crate::geometry::tspan::Tspan::default_tspan();
         a.content = "MMMM".into();
@@ -2988,6 +2995,7 @@ fn a_tspan_font_override_on_a_path_changes_where_later_glyphs_land() {
             "a 48pt first run must push the final glyph far further along \
              ({big_last:.3} vs {plain_last:.3}) -- equal means one measurer was \
              used for every tspan");
+})
 }
 
 /// ⭐ EMPTY CONTENT ON A REAL PATH LOWERS, to nothing at all
@@ -3170,9 +3178,9 @@ fn anchored_text_stays_legacy_without_a_real_measurer() {
 
 /// Where a real measurer exists the anchored run LOWERS, and its origin is
 /// `x + anchor_shift(measured width)`: `x - w/2` for middle.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn an_anchored_flat_run_starts_at_its_anchored_left() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut e = crate::geometry::element::TextElem::from_string(
         100.0, 20.0, "Hello", "sans-serif", 12.0, "normal", "normal", "", 0.0, 0.0,
         fill(Color::BLACK), None, crate::geometry::element::CommonProps::default());
@@ -3187,6 +3195,7 @@ fn an_anchored_flat_run_starts_at_its_anchored_left() {
     let xs = run_origins(rec.commands());
     assert_eq!(xs.len(), 1, "{:?}", rec.commands());
     assert!((xs[0] - (100.0 - w / 2.0)).abs() < 1e-9, "origin {} != {}", xs[0], 100.0 - w / 2.0);
+})
 }
 
 // ---------------------------------------------------------------------------
@@ -3626,9 +3635,9 @@ fn text_that_needs_layout_lowers_only_with_a_real_measurer() {
 /// jas section 432: the case transform and small caps run before the layout,
 /// as legacy does (`render.rs`, content_str), so the walk draws the
 /// transformed string, and a hard break is a layout input too.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn the_walk_lays_out_the_transformed_string() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut lower = flat_text(20.0);
     lower.tspans[0].content = "HeLLo".into();
     lower.text_transform = "lowercase".into();
@@ -3646,12 +3655,13 @@ World".into();
     let mut none = flat_text(20.0);
     none.text_transform = "none".into();
     assert_eq!(runs_of(none), vec![("Hello".to_string(), 1.0, 2.0 + 0.8 * 20.0)]);
+})
 }
 
 /// The layout's own law, mirrored line for line where a measurer exists.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn the_walk_draws_the_paragraph_layout() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let m = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).unwrap();
     let base = runs_of(area_text("Hello World", 300.0));
     assert_eq!(base.len(), 1, "control: one line: {base:?}");
@@ -3688,6 +3698,7 @@ fn the_walk_draws_the_paragraph_layout() {
     upper.text_transform = "uppercase".into();
     assert_eq!(runs_of(upper)[0].0, "HELLO", "uppercase draws the transformed string");
     let _ = y0;
+})
 }
 
 /// CONTROL: plain flat point text keeps its certified one-run path, byte for byte.
@@ -3700,9 +3711,9 @@ fn plain_point_text_keeps_one_run() {
 /// Row 554 (TYPE_TOOL.md, Where the lines and the caret are): a leading is the
 /// distance from one line to the next, and moves no first line. (Node 26 had it
 /// put the first baseline at `0.8 x leading`, as legacy then did.)
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_set_leading_moves_the_second_line_and_not_the_first() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut t = flat_text(20.0);
     t.line_height = "24pt".into();
     t.tspans[0].content = "Hello\nthere".into();
@@ -3710,6 +3721,7 @@ fn a_set_leading_moves_the_second_line_and_not_the_first() {
     assert_eq!(r.len(), 2, "{r:?}");
     assert!((r[0].2 - (2.0 + 0.8 * 20.0)).abs() < 1e-9, "the first at y + 0.8 x size: {r:?}");
     assert!((r[1].2 - r[0].2 - 24.0).abs() < 1e-9, "the second a leading further down: {r:?}");
+})
 }
 
 /// The router side: a leading is a layout input wherever a real measurer exists.
@@ -3737,9 +3749,9 @@ fn sized_runs(t: crate::geometry::element::TextElem) -> Vec<(String, f64, f64, f
 /// size. The scaled size feeds the measurer and the auto leading; the first
 /// baseline is 0.8 x the element's own size and the shift is added on top. Three refusals (character.baseline_shift, superscript, subscript)
 /// shared this one cause.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn the_walk_draws_a_baseline_shift_as_legacy_does() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let y = 2.0;
     for (shift, size, baseline) in [
         ("super", 14.0, y + 0.8 * 20.0 - 0.35 * 20.0),
@@ -3753,6 +3765,7 @@ fn the_walk_draws_a_baseline_shift_as_legacy_does() {
         assert!((r[0].1 - size).abs() < 1e-9, "{shift}: drawn at size {size}: {r:?}");
         assert!((r[0].3 - baseline).abs() < 1e-9, "{shift}: the baseline at {baseline}: {r:?}");
     }
+})
 }
 
 /// The router: a readable baseline shift lowers where a real measurer exists;
@@ -3783,9 +3796,9 @@ fn a_readable_baseline_shift_lowers_with_a_real_measurer() {
 /// `marker_text(style, counter)` at `x + left_indent` on that line's baseline.
 /// Consecutive same-style `num-*` sub-paragraphs count up; anything else
 /// resets. The body is pushed right by the layout's marker gap.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn the_walk_draws_list_markers_as_legacy_does() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     use crate::algorithms::text_layout_paragraph::marker_text;
     let bullets = runs_of(with_paragraph(area_text("Hello World", 300.0), |w| w.jas_list_style = Some("bullet-disc".into())));
     let body = bullets.iter().find(|r| r.0 == "Hello World").expect("the body line");
@@ -3809,6 +3822,7 @@ two".into();
     // CONTROL: no list style, no marker.
     let plain = runs_of(with_paragraph(area_text("Hello World", 300.0), |w| w.jas_left_indent = Some(10.0)));
     assert_eq!(plain.len(), 1, "{plain:?}");
+})
 }
 
 // ── NODE 33 (jas section 454): the walk's half of the shared laid-out-runs plan ──
@@ -3842,9 +3856,9 @@ fn font_runs(t: crate::geometry::element::TextElem) -> Vec<(String, String, f64,
 /// measured in its tspan's font, the content is laid out once
 /// (`layout_with_paragraphs_widths`), and each line is drawn as its runs
 /// (`text_runs::line_runs`), each run in its own tspan's font.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn styled_area_text_wraps_and_draws_each_run_in_its_font() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let wide = font_runs(styled_area(2000.0));
     let ys: std::collections::BTreeSet<i64> = wide.iter().map(|r| (r.3 * 1000.0) as i64).collect();
     assert_eq!(ys.len(), 1, "control: a wide box is one line: {wide:?}");
@@ -3866,6 +3880,7 @@ fn styled_area_text_wraps_and_draws_each_run_in_its_font() {
     centred.tspans[0].text_align = Some("center".into());
     let c = font_runs(centred);
     assert!(c[0].2 > wide[0].2 + 1.0, "Align center moves the line: {:?} vs {:?}", c[0], wide[0]);
+})
 }
 
 /// The router: non-flat area text lowers through the runs path where every
@@ -4008,9 +4023,9 @@ fn styled_point_text_with_a_turn_takes_the_plan() {
 /// The walk strokes the plan's decoration lines: a tspan's underline is one
 /// horizontal stroke under its run, at baseline + 0.12 x size, ending where
 /// the run's measured width ends.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_styled_runs_underline_is_stroked_under_it() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut e = styled_area(2000.0);
     e.tspans[2].text_decoration = Some(vec!["underline".into()]);
     let mut rec = RecordingPainter::new();
@@ -4029,13 +4044,14 @@ fn a_styled_runs_underline_is_stroked_under_it() {
     let w: f64 = "extraordinarily patiently".chars().map(|c| m(&c.to_string())).sum();
     assert!((strokes[0].0 - bold.2).abs() < 1e-6 && (strokes[0].1 - (bold.2 + w)).abs() < 1e-6, "{strokes:?} vs {bold:?}");
     assert!((strokes[0].2 - (bold.3 + 20.0 * 0.12)).abs() < 1e-6, "{strokes:?}");
+})
 }
 
 /// The walk draws a tspan's own baseline shift: its run sits `shift` above the
 /// line's baseline (y down), the other runs on it, and the x does not move.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_tspans_own_baseline_shift_raises_its_run() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let plain = font_runs(styled_area(2000.0));
     let mut e = styled_area(2000.0);
     e.tspans[2].baseline_shift = Some(3.0);
@@ -4046,14 +4062,15 @@ fn a_tspans_own_baseline_shift_raises_its_run() {
         let want = if r.0 == "extraordinarily patiently" { p.3 - 3.0 } else { p.3 };
         assert!((r.2 - p.2).abs() < 1e-9 && (r.3 - want).abs() < 1e-9, "{r:?} vs {p:?}");
     }
+})
 }
 
 /// The same in a line of point text (`x²`), which the single-baseline lowering
 /// draws when nothing is raised: raising one tspan moves that run up and
 /// nothing else, so the two lowerings agree on every other run.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_raised_tspan_in_point_text_moves_up_and_nothing_else_moves() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let runs = |shift: Option<f64>| {
         let mut second = tspan("2", None, Some(6.0));
         second.baseline_shift = shift;
@@ -4066,15 +4083,16 @@ fn a_raised_tspan_in_point_text_moves_up_and_nothing_else_moves() {
         let want = if r.0 == "2" { p.3 - 3.0 } else { p.3 };
         assert!(r.0 == p.0 && (r.2 - p.2).abs() < 1e-6 && (r.3 - want).abs() < 1e-6, "{r:?} vs {p:?}");
     }
+})
 }
 
 /// The walk draws a tspan's own rotation one glyph per frame: " sat" rotated
 /// 15 degrees draws four glyphs, each a run at (0, 0) inside a
 /// `translate(x, baseline) · rotate(15°)` frame, the frames' x increasing and
 /// sharing the line's baseline; the unrotated runs draw outside any frame.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_tspans_own_rotation_draws_each_glyph_in_a_rotated_frame() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut e = styled_area(2000.0);
     e.tspans[3].rotate = Some(15.0);
     let mut rec = RecordingPainter::new();
@@ -4099,6 +4117,7 @@ fn a_tspans_own_rotation_draws_each_glyph_in_a_rotated_frame() {
     let texts: Vec<&str> = frames.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(texts, [" ", "s", "a", "t"], "{frames:?}");
     assert!(frames.windows(2).all(|w| w[1].1 > w[0].1 && w[1].2 == w[0].2), "{frames:?}");
+})
 }
 
 /// The walk strokes a decoration in its glyph's frame (TSPAN.md
@@ -4106,9 +4125,9 @@ fn a_tspans_own_rotation_draws_each_glyph_in_a_rotated_frame() {
 /// element's underline is four pieces, each a stroke at (0, 0.12 x size) in a
 /// `translate(x, baseline) · rotate(15°)` frame at its glyph's own origin; and
 /// under a tspan raised 3 pt, that run's piece is 3 above the others.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_decoration_is_stroked_in_its_glyphs_frame() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut e = styled_area(2000.0);
     e.text_decoration = "underline".into();
     e.tspans[3].rotate = Some(15.0);
@@ -4150,6 +4169,7 @@ fn a_decoration_is_stroked_in_its_glyphs_frame() {
     }).collect();
     assert_eq!(ys.len(), 3, "three pieces: {ys:?}");
     assert!((ys[0] - ys[2]).abs() < 1e-9 && (ys[1] - (ys[0] - 3.0)).abs() < 1e-9, "{ys:?}");
+})
 }
 
 /// The walk turns EACH glyph of a turned range on POINT text in its own
@@ -4158,9 +4178,9 @@ fn a_decoration_is_stroked_in_its_glyphs_frame() {
 /// lowering refused a tspan's `rotate`; the web canvas's legacy path turned
 /// the range as one block, measured in pixels by
 /// `a_turned_range_on_point_text_turns_each_glyph`.)
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn a_turned_range_on_point_text_draws_each_glyph_in_its_own_frame() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let mut e = styled_area(2000.0);
     (e.width, e.height) = (0.0, 0.0);
     e.tspans[3].rotate = Some(15.0);
@@ -4181,15 +4201,16 @@ fn a_turned_range_on_point_text_draws_each_glyph_in_its_own_frame() {
     let texts: Vec<&str> = frames.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(texts, [" ", "s", "a", "t"], "{frames:?}");
     assert!(frames.windows(2).all(|w| w[1].1 > w[0].1 && w[1].2 == w[0].2), "{frames:?}");
+})
 }
 
 /// The walk draws styled text's scale in the flat arm's frame around the whole
 /// plan: a 150 % x 80 % scale pushes `scale(1.5, 0.8)` about the box's
 /// top-left before the first run, every run inside it at its unscaled
 /// position, and pops it after the last.
-#[cfg(all(feature = "d2d", windows))]
 #[test]
 fn styled_texts_scale_is_one_frame_around_the_plan() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
     let plain = font_runs(styled_area(2000.0));
     let mut e = styled_area(2000.0);
     e.horizontal_scale = "150".into();
@@ -4209,6 +4230,7 @@ fn styled_texts_scale_is_one_frame_around_the_plan() {
     let last_run = cmds.iter().rposition(|c| matches!(c, Command::DrawTextRun { .. })).unwrap();
     assert!(cmds[last_run..].iter().any(|c| matches!(c, Command::PopState)), "the frame closes after the last run");
     assert_eq!(font_runs(e), plain, "the runs inside the frame are the unscaled runs");
+})
 }
 
 /// ⭐ A STACKED STYLE TAKES THE PLAN (the 10-20 feel sitting, finding 10,
