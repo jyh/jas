@@ -170,13 +170,46 @@ self_test() {
   echo a > f; git add -A; git commit -qm only
   arm "no BEFORE, no origin/main, no HEAD~1 -> FAIL" "" "<FAIL>" 0
 
+  # ⛔ A PUSH THAT MERGES THE DEFAULT BRANCH IN (row 280's siblings, 2026-12-20; found on saltbench #270). A branch cut at
+  # c1 (f1, f2), origin/main moved on (m1), the branch merged it (M), then one more commit (f3). BEFORE=f2 is an ancestor of
+  # M, and BEFORE..HEAD holds m1: a commit the mainline scanned when it landed, whose lines its ratchets may accept. What
+  # the push adds is what the branch adds over origin/main: m1..HEAD.
+  r4="$tmp/r4"; git init -q -b main "$r4"; cd "$r4" || return 1
+  git config user.email s@t; git config user.name selftest; git config commit.gpgsign false
+  echo a > f; git add -A; git commit -qm c1; C1=$(git rev-parse HEAD)
+  git checkout -q -b feat
+  echo b > g; git add -A; git commit -qm f1; F1=$(git rev-parse HEAD)
+  echo c > g; git add -A; git commit -qm f2; F2=$(git rev-parse HEAD)
+  git checkout -q main
+  echo m > h; git add -A; git commit -qm m1; M1=$(git rev-parse HEAD)
+  git update-ref refs/remotes/origin/main "$M1"
+  git checkout -q feat; git merge -q --no-edit main; MRG=$(git rev-parse HEAD)
+  echo d > g; git add -A; git commit -qm f3
+  git checkout -q --detach "$MRG"
+  arm "a push that merges origin/main in scans what the branch adds"  "$F2"  "$M1..HEAD"  3
+  git checkout -q feat
+  arm "the push after that merge keeps BEFORE (control)"              "$MRG" "$MRG..HEAD" 1
+  # A tag or local head NAMED origin/main outranks refs/remotes/origin/main in rev-parse and merge-base (saltbench #532,
+  # #533): it must choose neither the first arm's merge-in test nor the branch delta.
+  git checkout -q --detach "$F2"
+  git tag origin/main "$F1"
+  arm "a tag named origin/main on the push's first new commit (BEFORE c1)" "$C1" "$C1..HEAD" 2
+  arm "a tag named origin/main on the first commit (empty BEFORE)"         ""    "$C1..HEAD" 2
+  git tag -d origin/main >/dev/null
+  git tag origin/main "$F2"
+  arm "a tag named origin/main on the head (empty BEFORE): the branch delta, not the tip" "" "$C1..HEAD" 2
+  git tag -d origin/main >/dev/null
+  git branch origin/main "$F2"
+  arm "a local head named origin/main at the head (empty BEFORE)"          ""    "$C1..HEAD" 2
+  git branch -q -D origin/main
+
   cd "$here" || return 1
   rm -rf "$tmp"
   if [ "$fails" -ne 0 ]; then
     echo "pick_scan_range SELF-TEST: $fails failure(s)" >&2
     return 1
   fi
-  echo "pick_scan_range SELF-TEST: OK (10 arms; the ancestry arm keeps the removed"
+  echo "pick_scan_range SELF-TEST: OK (16 arms; the ancestry arm keeps the removed"
   echo "  commit alive on another ref, which is the case cat-file cannot see;"
   echo "  every arm asserts its range names at least one commit)"
   return 0
