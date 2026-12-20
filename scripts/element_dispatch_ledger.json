@@ -189,6 +189,11 @@
       "verdict": "leaf_only",
       "reason": "Computes the leaf's filled area for the hit test. A container never reaches here: painted_hit and deep_hit test for a group or layer FIRST and recurse into its children (a group is hit when any child is; SELECTION_TOOL.md, Hit test: painted geometry), so only a leaf is passed to the leaf test, which is the sole caller of this function.",
       "handled_at": "Interpreter/HitLaw.swift::hitLawPaintedHit / hitLawDeepHit (hitChildren before hitLawLeafPaintedHit)"
+    },
+    "rust:jas_dioxus/src/geometry/svg.rs::parse_element_body": {
+      "verdict": "leaf_only",
+      "reason": "Parses non-group SVG leaf elements. Container <g> elements (Group, Layer, and live <g> wrappers) never reach here: parse_element intercepts tag == \"g\" FIRST and calls parse_group_element directly so 64-deep group recursion does not carry all leaf variant slots on the debug call stack (row 615).",
+      "handled_at": "geometry/svg.rs::parse_element -> parse_group_element"
     }
   }
 }
