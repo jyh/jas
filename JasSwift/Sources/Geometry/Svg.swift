@@ -2618,7 +2618,7 @@ private func collectMaskDefs(_ root: XMLElement, into state: MaskDefsState) {
         if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty {
             if tag == "clipPath" {
                 if state.clipPaths[id] == nil { state.clipPaths[id] = node }
-            } else if isJasSavedMask(node) {
+            } else if tag == "mask" {
                 if state.savedMasks[id] == nil { state.savedMasks[id] = node }
             }
         }
@@ -2762,28 +2762,215 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
     return Mask(subtreeElement: subtree, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
 }
 
-private func resolveSavedMask(_ maskId: String) -> Mask? {
+private func recolorAlphaMaskElement(_ elem: Element) -> Element {
+    func whitenFill(_ f: Fill?) -> Fill? {
+        guard let f else { return nil }
+        let (_, _, _, a) = f.color.toRgba()
+        return Fill(color: Color(r: 1.0, g: 1.0, b: 1.0, a: a), opacity: f.opacity)
+    }
+    func whitenStroke(_ s: Stroke?) -> Stroke? {
+        guard let s else { return nil }
+        let (_, _, _, a) = s.color.toRgba()
+        return Stroke(
+            color: Color(r: 1.0, g: 1.0, b: 1.0, a: a),
+            width: s.width, linecap: s.linecap, linejoin: s.linejoin,
+            miterLimit: s.miterLimit, align: s.align,
+            dashPattern: s.dashPattern, dashAlignAnchors: s.dashAlignAnchors,
+            startArrow: s.startArrow, endArrow: s.endArrow,
+            startArrowScale: s.startArrowScale, endArrowScale: s.endArrowScale,
+            arrowAlign: s.arrowAlign, opacity: s.opacity
+        )
+    }
+    switch elem {
+    case .group(var v):
+        v.children = v.children.map(recolorAlphaMaskElement)
+        return .group(v)
+    case .layer(var v):
+        v.children = v.children.map(recolorAlphaMaskElement)
+        return .layer(v)
+    case .rect(var v):
+        v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.fillGradient = nil; v.strokeGradient = nil
+        return .rect(v)
+    case .ellipse(var v):
+        v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.fillGradient = nil; v.strokeGradient = nil
+        return .ellipse(v)
+    case .path(var v):
+        v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.fillGradient = nil; v.strokeGradient = nil
+        return .path(v)
+    case .polygon(var v):
+        v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.fillGradient = nil; v.strokeGradient = nil
+        return .polygon(v)
+    case .polyline(var v):
+        v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.fillGradient = nil; v.strokeGradient = nil
+        return .polyline(v)
+    case .line(var v):
+        v.stroke = whitenStroke(v.stroke); v.strokeGradient = nil
+        return .line(v)
+    case .text(var v):
+        v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        return .text(v)
+    case .textPath(var v):
+        v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        return .textPath(v)
+    case .live:
+        return elem
+    }
+}
+
+private func maskHasAlphaType(_ node: XMLElement) -> Bool {
+    if node.attribute(forName: "mask-type")?.stringValue?
+        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alpha"
+    {
+        return true
+    }
+    if let style = node.attribute(forName: "style")?.stringValue {
+        for decl in style.split(separator: ";") {
+            let parts = decl.split(separator: ":", maxSplits: 1)
+            if parts.count == 2,
+               parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "mask-type",
+               parts[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alpha"
+            {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Double, Double, Double, Double)? {
+    let hasExplicit = ["x", "y", "width", "height"].contains { mNode.attribute(forName: $0) != nil }
+    guard hasExplicit else { return nil }
+    let usu = mNode.attribute(forName: "maskUnits")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) == "userSpaceOnUse"
+    let (vpW, vpH) = SvgStdGradients.viewportPt
+
+    func numFrac(_ k: String, _ d: Double) -> Double {
+        guard let v = mNode.attribute(forName: k)?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) else { return d }
+        if v.hasSuffix("%") {
+            return Double(v.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100.0 } ?? d
+        }
+        return Double(v) ?? d
+    }
+    func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
+        guard let v = mNode.attribute(forName: k)?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return defaultFrac * refPt
+        }
+        if v.hasSuffix("%") {
+            return Double(v.dropLast().trimmingCharacters(in: .whitespaces)).map { ($0 / 100.0) * refPt } ?? (defaultFrac * refPt)
+        }
+        return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
+    }
+
+    let (rx, ry, rw, rh): (Double, Double, Double, Double)
+    if usu {
+        rx = lenUsu("x", -0.1, vpW)
+        ry = lenUsu("y", -0.1, vpH)
+        rw = lenUsu("width", 1.2, vpW)
+        rh = lenUsu("height", 1.2, vpH)
+    } else {
+        let (bx, by, bw, bh) = gradientBBox(target)
+        rx = bx + numFrac("x", -0.1) * bw
+        ry = by + numFrac("y", -0.1) * bh
+        rw = numFrac("width", 1.2) * bw
+        rh = numFrac("height", 1.2) * bh
+    }
+    return (rw >= 0 && rh >= 0) ? (rx, ry, rw, rh) : nil
+}
+
+private func transformedElementBounds(_ elem: Element) -> (Double, Double, Double, Double) {
+    let b = elem.bounds
+    guard let t = elem.transform else { return (b.x, b.y, max(b.width, 0), max(b.height, 0)) }
+    let corners = [(b.x, b.y), (b.x + b.width, b.y), (b.x, b.y + b.height), (b.x + b.width, b.y + b.height)]
+    var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
+    for (x, y) in corners {
+        let wx = t.a * x + t.c * y + t.e
+        let wy = t.b * x + t.d * y + t.f
+        x0 = min(x0, wx); y0 = min(y0, wy)
+        x1 = max(x1, wx); y1 = max(y1, wy)
+    }
+    return (x0, y0, max(x1 - x0, 0), max(y1 - y0, 0))
+}
+
+private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: Bool) -> Mask? {
     guard let state = SvgMaskDefs.state,
           let mNode = state.savedMasks[maskId],
           state.visitingMasks.insert(maskId).inserted else { return nil }
     defer { state.visitingMasks.remove(maskId) }
 
-    var children: [Element] = []
-    for case let child as XMLElement in mNode.children ?? [] {
-        if let parsed = parseElement(child) { children.append(parsed) }
+    if forceDisabled || isJasSavedMask(mNode) {
+        var children: [Element] = []
+        for case let child as XMLElement in mNode.children ?? [] {
+            if let parsed = parseElement(child) { children.append(parsed) }
+        }
+        let subtree: Element = children.count == 1 ? children[0] : .group(Group(children: children))
+        let clip = mNode.attribute(forName: "jas:clip")?.stringValue != "false"
+        let invert = mNode.attribute(forName: "jas:invert")?.stringValue == "true"
+        let disabled = forceDisabled || (mNode.attribute(forName: "jas:disabled")?.stringValue == "true")
+        let linked = mNode.attribute(forName: "jas:linked")?.stringValue != "false"
+        let unlinkTransform = parseMatrixAttr(mNode, "jas:unlink-transform")
+        return Mask(subtreeElement: subtree, clip: clip, invert: invert, disabled: disabled, linked: linked, unlinkTransform: unlinkTransform)
     }
-    let subtree: Element
-    if children.count == 1 {
+
+    // External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified in
+    // Chrome), `<mask>` itself does not take a `transform` attribute; child
+    // elements inside `<mask>` carry their own transforms.
+    let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) == "objectBoundingBox"
+    let combinedTransform: Transform?
+    if isObb {
+        let (bx, by, bw, bh) = gradientBBox(target)
+        if !(bw > 0 && bh > 0) {
+            return Mask(subtreeElement: .group(Group(children: [])),
+                        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+        }
+        combinedTransform = Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by)
+    } else {
+        combinedTransform = nil
+    }
+
+    let alphaType = maskHasAlphaType(mNode)
+    func parseMaskChildren() -> [Element] {
+        var out: [Element] = []
+        for case let child as XMLElement in mNode.children ?? [] {
+            if isClipChildHidden(child) { continue }
+            guard let parsed = parseElement(child) else { continue }
+            if parsed.visibility == .invisible { continue }
+            out.append(alphaType ? recolorAlphaMaskElement(parsed) : parsed)
+        }
+        return out
+    }
+    let children: [Element] = isObb
+        ? SvgImportUnit.$ptPerUnit.withValue(1.0) { parseMaskChildren() }
+        : parseMaskChildren()
+
+    var subtree: Element
+    if children.isEmpty {
+        subtree = .group(Group(children: [], transform: combinedTransform))
+    } else if children.count == 1 && combinedTransform == nil {
         subtree = children[0]
     } else {
-        subtree = .group(Group(children: children))
+        subtree = .group(Group(children: children, transform: combinedTransform))
     }
-    let clip = mNode.attribute(forName: "jas:clip")?.stringValue != "false"
-    let invert = mNode.attribute(forName: "jas:invert")?.stringValue == "true"
-    let disabled = mNode.attribute(forName: "jas:disabled")?.stringValue == "true"
-    let linked = mNode.attribute(forName: "jas:linked")?.stringValue != "false"
-    let unlinkTransform = parseMatrixAttr(mNode, "jas:unlink-transform")
-    return Mask(subtreeElement: subtree, clip: clip, invert: invert, disabled: disabled, linked: linked, unlinkTransform: unlinkTransform)
+
+    if let (rx, ry, rw, rh) = resolveMaskCropRect(mNode, target: target) {
+        let (sx, sy, sw, sh) = transformedElementBounds(subtree)
+        if rx > sx + 1e-3 || ry > sy + 1e-3 || rx + rw < sx + sw - 1e-3 || ry + rh < sy + sh - 1e-3 {
+            let cropMask = Mask(
+                subtreeElement: .rect(Rect(x: rx, y: ry, width: rw, height: rh, fill: Fill(color: .white))),
+                clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+            )
+            if subtree.mask != nil {
+                subtree = .group(Group(children: [subtree], mask: cropMask))
+            } else {
+                subtree = withMask(subtree, mask: cropMask)
+            }
+        }
+    }
+
+    return Mask(subtreeElement: subtree, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
 }
 
 private func stripOuterPropsForMaskWrapper(_ elem: Element) -> (inner: Element, transform: Transform?, opacity: Double, blendMode: BlendMode, visibility: Visibility) {
@@ -2812,10 +2999,14 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     let clipMask: Mask? = node.attribute(forName: "clip-path")?.stringValue
         .flatMap(paintUrlId)
         .flatMap { resolveClipPath($0, target: elem) }
-    let savedMask: Mask? = (node.attribute(forName: "mask")?.stringValue
-        ?? node.attribute(forName: "jas:mask")?.stringValue)
-        .flatMap(paintUrlId)
-        .flatMap { resolveSavedMask($0) }
+    let savedMask: Mask?
+    if let jv = node.attribute(forName: "jas:mask")?.stringValue, let id = paintUrlId(jv) {
+        savedMask = resolveMaskNode(id, target: elem, forceDisabled: true)
+    } else if let sv = node.attribute(forName: "mask")?.stringValue, let id = paintUrlId(sv) {
+        savedMask = resolveMaskNode(id, target: elem, forceDisabled: false)
+    } else {
+        savedMask = nil
+    }
     switch (clipMask, savedMask) {
     case (nil, nil):
         return elem
@@ -4691,15 +4882,6 @@ private func unreadScanIterative(
             node.attribute(forName: name)?.stringValue
         }
 
-        if let v = attr("mask") {
-            if let uid = unreadExtractUrlId(v) {
-                if byId[uid].map({ !isJasSavedMask($0) }) ?? true {
-                    found.insert("mask")
-                }
-            } else if unreadHasUrl(v) {
-                found.insert("mask")
-            }
-        }
         if unreadHasUrl(attr("filter")) { found.insert("filter") }
         for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
             if unreadHasUrl(attr(mk)) { found.insert("marker") }

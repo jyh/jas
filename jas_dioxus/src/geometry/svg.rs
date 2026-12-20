@@ -4205,16 +4205,165 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     })
 }
 
-fn resolve_saved_mask(mask_id: &str, force_disabled: bool) -> Option<Mask> {
+/// Recolor a mask subtree to white while keeping each leaf's alpha/opacity
+/// (for SVG 2 `mask-type="alpha"` so luminance == alpha with no new model field).
+fn recolor_alpha_mask_element(elem: Element) -> Element {
+    let whiten_fill = |f: Fill| -> Fill {
+        let (_, _, _, a) = f.color.to_rgba();
+        Fill { color: Color::new(1.0, 1.0, 1.0, a), opacity: f.opacity }
+    };
+    let whiten_stroke = |mut s: Stroke| -> Stroke {
+        let (_, _, _, a) = s.color.to_rgba();
+        s.color = Color::new(1.0, 1.0, 1.0, a);
+        s
+    };
+    match elem {
+        Element::Group(mut g) => {
+            g.children = g.children.into_iter().map(|c| Rc::new(recolor_alpha_mask_element((*c).clone()))).collect();
+            Element::Group(g)
+        }
+        Element::Layer(mut l) => {
+            l.children = l.children.into_iter().map(|c| Rc::new(recolor_alpha_mask_element((*c).clone()))).collect();
+            Element::Layer(l)
+        }
+        Element::Rect(mut r) => {
+            r.fill = r.fill.map(whiten_fill);
+            r.stroke = r.stroke.map(whiten_stroke);
+            r.fill_gradient = None;
+            r.stroke_gradient = None;
+            Element::Rect(r)
+        }
+        Element::Ellipse(mut e) => {
+            e.fill = e.fill.map(whiten_fill);
+            e.stroke = e.stroke.map(whiten_stroke);
+            e.fill_gradient = None;
+            e.stroke_gradient = None;
+            Element::Ellipse(e)
+        }
+        Element::Path(mut p) => {
+            p.fill = p.fill.map(whiten_fill);
+            p.stroke = p.stroke.map(whiten_stroke);
+            p.fill_gradient = None;
+            p.stroke_gradient = None;
+            Element::Path(p)
+        }
+        Element::Polygon(mut pg) => {
+            pg.fill = pg.fill.map(whiten_fill);
+            pg.stroke = pg.stroke.map(whiten_stroke);
+            pg.fill_gradient = None;
+            pg.stroke_gradient = None;
+            Element::Polygon(pg)
+        }
+        Element::Polyline(mut pl) => {
+            pl.fill = pl.fill.map(whiten_fill);
+            pl.stroke = pl.stroke.map(whiten_stroke);
+            pl.fill_gradient = None;
+            pl.stroke_gradient = None;
+            Element::Polyline(pl)
+        }
+        Element::Line(mut l) => {
+            l.stroke = l.stroke.map(whiten_stroke);
+            l.stroke_gradient = None;
+            Element::Line(l)
+        }
+        Element::Text(mut t) => {
+            t.fill = t.fill.map(whiten_fill);
+            t.stroke = t.stroke.map(whiten_stroke);
+            Element::Text(t)
+        }
+        Element::TextPath(mut tp) => {
+            tp.fill = tp.fill.map(whiten_fill);
+            tp.stroke = tp.stroke.map(whiten_stroke);
+            Element::TextPath(tp)
+        }
+        Element::Live(lv) => Element::Live(lv),
+    }
+}
+
+fn mask_has_alpha_type(node: &XmlNode) -> bool {
+    if node.attrs.get("mask-type").is_some_and(|v| v.trim().eq_ignore_ascii_case("alpha")) {
+        return true;
+    }
+    if let Some(style) = node.attrs.get("style") {
+        for decl in style.split(';') {
+            if let Some((k, v)) = decl.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("mask-type")
+                    && v.trim().eq_ignore_ascii_case("alpha")
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f64, f64, f64)> {
+    let has_explicit = ["x", "y", "width", "height"].iter().any(|k| m_node.attrs.contains_key(*k));
+    if !has_explicit {
+        return None;
+    }
+    let usu = m_node.attrs.get("maskUnits").map(|s| s.trim()) == Some("userSpaceOnUse");
+    let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
+    let num_frac = |k: &str, default: f64| -> f64 {
+        let Some(v) = m_node.attrs.get(k).map(|s| s.trim()) else { return default };
+        if let Some(pct) = v.strip_suffix('%') {
+            pct.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n / 100.0).unwrap_or(default)
+        } else {
+            v.parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(default)
+        }
+    };
+    let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
+        let Some(v) = m_node.attrs.get(k).map(|s| s.trim()) else { return default_frac * ref_pt };
+        if let Some(pct) = v.strip_suffix('%') {
+            pct.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| (n / 100.0) * ref_pt).unwrap_or(default_frac * ref_pt)
+        } else {
+            absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt)
+        }
+    };
+    let (rx, ry, rw, rh) = if usu {
+        (
+            len_usu("x", -0.1, vp_w),
+            len_usu("y", -0.1, vp_h),
+            len_usu("width", 1.2, vp_w),
+            len_usu("height", 1.2, vp_h),
+        )
+    } else {
+        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let fx = num_frac("x", -0.1);
+        let fy = num_frac("y", -0.1);
+        let fw = num_frac("width", 1.2);
+        let fh = num_frac("height", 1.2);
+        (bx + fx * bw, by + fy * bh, fw * bw, fh * bh)
+    };
+    if rw >= 0.0 && rh >= 0.0 { Some((rx, ry, rw, rh)) } else { None }
+}
+
+fn transformed_element_bounds(elem: &Element) -> (f64, f64, f64, f64) {
+    let (bx, by, bw, bh) = elem.bounds();
+    match elem.common().transform {
+        Some(t) => {
+            let corners = [(bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh)];
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for (x, y) in corners {
+                let wx = t.a * x + t.c * y + t.e;
+                let wy = t.b * x + t.d * y + t.f;
+                x0 = x0.min(wx); y0 = y0.min(wy);
+                x1 = x1.max(wx); y1 = y1.max(wy);
+            }
+            (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+        }
+        None => (bx, by, bw.max(0.0), bh.max(0.0)),
+    }
+}
+
+fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> Option<Mask> {
     let m_node = SVG_MASK_DEFS.with(|c| {
         let mut d = c.borrow_mut();
         if d.visiting_masks.iter().any(|x| x == mask_id) {
             return None;
         }
         let n = d.saved_masks.get(mask_id).cloned()?;
-        if !force_disabled && !is_jas_saved_mask(&n) {
-            return None;
-        }
         d.visiting_masks.push(mask_id.to_string());
         Some(n)
     })?;
@@ -4227,31 +4376,113 @@ fn resolve_saved_mask(mask_id: &str, force_disabled: bool) -> Option<Mask> {
     }
     let _pop = PopGuard;
 
-    let clip = jas_attr(&m_node.attrs, "clip").map(|s| s.trim()) != Some("false");
-    let invert = jas_attr(&m_node.attrs, "invert").map(|s| s.trim()) == Some("true");
-    let disabled = force_disabled || jas_attr(&m_node.attrs, "disabled").map(|s| s.trim()) == Some("true");
-    let linked = jas_attr(&m_node.attrs, "linked").map(|s| s.trim()) != Some("false");
-    let unlink_transform = parse_matrix_attr(&m_node, "jas:unlink-transform")
-        .or_else(|| parse_matrix_attr(&m_node, "urn:jas:1:unlink-transform"));
+    if force_disabled || is_jas_saved_mask(&m_node) {
+        let clip = jas_attr(&m_node.attrs, "clip").map(|s| s.trim()) != Some("false");
+        let invert = jas_attr(&m_node.attrs, "invert").map(|s| s.trim()) == Some("true");
+        let disabled = force_disabled || jas_attr(&m_node.attrs, "disabled").map(|s| s.trim()) == Some("true");
+        let linked = jas_attr(&m_node.attrs, "linked").map(|s| s.trim()) != Some("false");
+        let unlink_transform = parse_matrix_attr(&m_node, "jas:unlink-transform")
+            .or_else(|| parse_matrix_attr(&m_node, "urn:jas:1:unlink-transform"));
 
-    let mut children: Vec<Element> = Vec::new();
-    for child in &m_node.children {
-        if let Some(e) = parse_element(child) {
-            children.push(e);
+        let mut children: Vec<Element> = Vec::new();
+        for child in &m_node.children {
+            if let Some(e) = parse_element(child) {
+                children.push(e);
+            }
         }
+        let subtree = if children.len() == 1 {
+            children.into_iter().next().unwrap()
+        } else {
+            Element::Group(GroupElem {
+                children: children.into_iter().map(Rc::new).collect(),
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+            })
+        };
+        return Some(Mask { subtree: Box::new(subtree), clip, invert, disabled, linked, unlink_transform });
     }
-    let subtree = if children.len() == 1 {
-        children.into_iter().next().unwrap()
+
+    // External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified in
+    // Chrome), `<mask>` itself does not take a `transform` attribute; child
+    // elements inside `<mask>` carry their own transforms.
+    let obb = m_node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox");
+    let group_tf = if obb {
+        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        if !(bw > 0.0 && bh > 0.0) {
+            return Some(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: Vec::new(),
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+            });
+        }
+        Some(Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by })
     } else {
+        None
+    };
+
+    let alpha_type = mask_has_alpha_type(&m_node);
+    let children: Vec<Element> = {
+        let _obb_unit = obb.then(|| UserUnitScope::enter(1.0));
+        let mut out = Vec::new();
+        for child in &m_node.children {
+            if child.attrs.get("display").is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
+                continue;
+            }
+            if child.attrs.get("visibility").is_some_and(|v| matches!(v.trim(), "hidden" | "collapse")) {
+                continue;
+            }
+            if let Some(parsed) = parse_element(child) {
+                if parsed.visibility() == Visibility::Invisible {
+                    continue;
+                }
+                out.push(if alpha_type { recolor_alpha_mask_element(parsed) } else { parsed });
+            }
+        }
+        out
+    };
+
+    let mut subtree = if group_tf.is_some() || children.len() != 1 {
         Element::Group(GroupElem {
             children: children.into_iter().map(Rc::new).collect(),
-            common: CommonProps::default(),
+            common: CommonProps { transform: group_tf, ..CommonProps::default() },
             isolated_blending: false,
             knockout_group: false,
         })
+    } else {
+        children.into_iter().next().unwrap()
     };
 
-    Some(Mask { subtree: Box::new(subtree), clip, invert, disabled, linked, unlink_transform })
+    if let Some((rx, ry, rw, rh)) = resolve_mask_crop_rect(&m_node, target) {
+        let (sx, sy, sw, sh) = transformed_element_bounds(&subtree);
+        if rx > sx + 1e-3 || ry > sy + 1e-3 || rx + rw < sx + sw - 1e-3 || ry + rh < sy + sh - 1e-3 {
+            let crop_mask = Mask {
+                subtree: Box::new(Element::Rect(RectElem {
+                    x: rx, y: ry, width: rw, height: rh, rx: 0.0, ry: 0.0,
+                    fill: Some(Fill::new(Color::new(1.0, 1.0, 1.0, 1.0))),
+                    stroke: None, fill_gradient: None, stroke_gradient: None,
+                    common: CommonProps::default(),
+                })),
+                clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+            };
+            if subtree.common().mask.is_some() {
+                subtree = Element::Group(GroupElem {
+                    children: vec![Rc::new(subtree)],
+                    common: CommonProps { mask: Some(Box::new(crop_mask)), ..CommonProps::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                });
+            } else {
+                subtree.common_mut().mask = Some(Box::new(crop_mask));
+            }
+        }
+    }
+
+    Some(Mask { subtree: Box::new(subtree), clip: true, invert: false, disabled: false, linked: true, unlink_transform: None })
 }
 
 fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
@@ -4262,9 +4493,9 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
         .and_then(|id| resolve_clip_path(id, &elem));
 
     let saved_mask = if let Some(id) = jas_attr(&node.attrs, "mask").and_then(|v| paint_url_id(v)) {
-        resolve_saved_mask(id, true)
+        resolve_mask_node(id, &elem, true)
     } else if let Some(id) = node.attrs.get("mask").and_then(|v| paint_url_id(v)) {
-        resolve_saved_mask(id, false)
+        resolve_mask_node(id, &elem, false)
     } else {
         None
     };
@@ -5344,15 +5575,6 @@ fn unread_scan_iterative<'a>(
             _ => {}
         }
 
-        if let Some(val) = node.attrs.get("mask") {
-            if let Some(uid) = unread_extract_url_id(val) {
-                if by_id.get(uid).is_none_or(|m| !is_jas_saved_mask(m)) {
-                    found.insert("mask");
-                }
-            } else if unread_has_url(Some(val.as_str())) {
-                found.insert("mask");
-            }
-        }
         if unread_has_url(node.attrs.get("filter").map(|s| s.as_str())) {
             found.insert("filter");
         }
@@ -10199,5 +10421,90 @@ mod clip_path_and_mask_save_tests {
         assert!(old_r.common().mask.is_none());
         let legacy_out = document_to_svg(&legacy_doc);
         assert!(!legacy_out.contains("<mask") && !legacy_out.contains("mask="));
+    }
+
+    #[test]
+    fn svg_masks_open_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_masks/masks_open.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid masks_open.json");
+        let cases = data["mask_cases"].as_array().expect("mask_cases array");
+        assert!(cases.len() >= 12);
+
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = c["svg"].as_str().unwrap();
+            let target_id = c["target_id"].as_str().unwrap();
+            let doc = svg_to_document(svg);
+            let (elem, parent) = find_with_parent(&doc.layers, target_id)
+                .unwrap_or_else(|| panic!("{name}: target id={target_id} not found"));
+            let mask = elem.common().mask.as_ref()
+                .unwrap_or_else(|| panic!("{name}: element mask missing"));
+            assert!(
+                mask.clip && !mask.invert && !mask.disabled && mask.linked,
+                "{name}: unexpected mask flags"
+            );
+            let sub = mask.subtree.as_ref();
+            assert_eq!(
+                elem_kind(sub),
+                c["expect_subtree_kind"].as_str().unwrap(),
+                "{name}: subtree kind"
+            );
+            if let Some(want_rgb) = c.get("expect_leaf_fill_rgb").and_then(|v| v.as_array()) {
+                let fill = sub.fill().unwrap_or_else(|| panic!("{name}: mask leaf missing fill"));
+                let (r, g, b, _) = fill.color.to_rgba();
+                let got = [(r * 255.0).round() as i64, (g * 255.0).round() as i64, (b * 255.0).round() as i64];
+                let want = [want_rgb[0].as_i64().unwrap(), want_rgb[1].as_i64().unwrap(), want_rgb[2].as_i64().unwrap()];
+                assert_eq!(got, want, "{name}: leaf fill rgb");
+            }
+            if let Some(want_a) = c.get("expect_leaf_alpha").and_then(|v| v.as_f64()) {
+                let fill = sub.fill().unwrap_or_else(|| panic!("{name}: mask leaf missing fill"));
+                let eff_a = fill.opacity * sub.common().opacity;
+                assert!((eff_a - want_a).abs() < 1e-3, "{name}: leaf alpha={eff_a}, expected {want_a}");
+            }
+            if let Some(want_n) = c.get("expect_child_count").and_then(|v| v.as_u64()) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group") };
+                assert_eq!(g.children.len(), want_n as usize, "{name}: child count");
+            }
+            if let Some(want_tf) = c.get("expect_subtree_transform").and_then(|v| v.as_array()) {
+                let tf = sub.common().transform
+                    .unwrap_or_else(|| panic!("{name}: subtree transform missing"));
+                let got = [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f];
+                for (i, (gv, wv)) in got.iter().zip(want_tf.iter()).enumerate() {
+                    let w = wv.as_f64().unwrap();
+                    assert!((gv - w).abs() < 1e-3, "{name}: tf[{i}]={gv}, expected {w}");
+                }
+            }
+            if let Some(want_crop) = c.get("expect_crop_rect").and_then(|v| v.as_array()) {
+                let crop = sub.common().mask.as_ref()
+                    .unwrap_or_else(|| panic!("{name}: crop mask missing on subtree"));
+                let Element::Rect(r) = crop.subtree.as_ref() else {
+                    panic!("{name}: crop subtree expected Rect");
+                };
+                let got = [r.x, r.y, r.width, r.height];
+                for (i, (gv, wv)) in got.iter().zip(want_crop.iter()).enumerate() {
+                    let w = wv.as_f64().unwrap();
+                    assert!((gv - w).abs() < 1e-3, "{name}: crop[{i}]={gv}, expected {w}");
+                }
+            }
+            if c.get("expect_wrapped_in_group_without_id").and_then(|v| v.as_bool()) == Some(true) {
+                let p = parent.unwrap_or_else(|| panic!("{name}: expected outer Group wrapper"));
+                assert_eq!(elem_kind(p), "group", "{name}: expected outer Group");
+                assert!(p.common().id.is_none(), "{name}: outer Group must have id=None");
+                let pm = p.common().mask.as_ref()
+                    .unwrap_or_else(|| panic!("{name}: outer Group missing mask"));
+                assert_eq!(
+                    elem_kind(pm.subtree.as_ref()),
+                    c["expect_outer_mask_kind"].as_str().unwrap(),
+                    "{name}: outer mask kind"
+                );
+                if let Some(want_rgb) = c.get("expect_outer_leaf_fill_rgb").and_then(|v| v.as_array()) {
+                    let pfill = pm.subtree.fill().unwrap_or_else(|| panic!("{name}: outer mask missing fill"));
+                    let (r, g, b, _) = pfill.color.to_rgba();
+                    let got = [(r * 255.0).round() as i64, (g * 255.0).round() as i64, (b * 255.0).round() as i64];
+                    let want = [want_rgb[0].as_i64().unwrap(), want_rgb[1].as_i64().unwrap(), want_rgb[2].as_i64().unwrap()];
+                    assert_eq!(got, want, "{name}: outer fill rgb");
+                }
+            }
+        }
     }
 }
