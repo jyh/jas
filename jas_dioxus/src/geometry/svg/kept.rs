@@ -113,10 +113,14 @@ impl ElementResolver for Lookup {
 }
 
 /// Whether a `<use>` draws the copy right in every program: it has no paint of
-/// its own, and its original is not hidden (a `<use>` of a hidden element
-/// draws nothing, and a live copy of one is drawn).
+/// its own, no instance transform (a `<use>` cannot carry a second transform in
+/// foreign viewers; row 579), and its original is not hidden (a `<use>` of a
+/// hidden element draws nothing, and a live copy of one is drawn).
 fn use_says_it(r: &ReferenceElem) -> bool {
-    r.fill.is_none() && r.stroke.is_none() && Lookup.resolve(&r.target).is_none_or(|o| o.visibility() != Visibility::Invisible)
+    r.fill.is_none()
+        && r.stroke.is_none()
+        && r.transform.is_none()
+        && Lookup.resolve(&r.target).is_none_or(|o| o.visibility() != Visibility::Invisible)
 }
 
 /// A live copy no `<use>` can say. `None` for any other.

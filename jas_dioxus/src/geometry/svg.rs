@@ -10538,4 +10538,80 @@ mod clip_path_and_mask_save_tests {
             }
         }
     }
+
+    #[test]
+    fn live_copy_with_instance_transform_saves_as_drawn_group() {
+        use crate::document::document::Document;
+        use crate::geometry::element::{Color, CommonProps, Element, Fill, LayerElem, RectElem, Transform};
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
+        use std::rc::Rc;
+
+        // Row 579: a live copy carrying `data-jas-instance-transform` (even with
+        // no own fill/stroke) cannot be drawn accurately by foreign viewers as a
+        // plain `<use>`, so it must serialize in the SYMBOLS.md §5 group form
+        // with the transformed drawn child inside, and round-trip cleanly.
+        let src = include_str!(concat!("../../../test_fixtures/", "svg/originals_and_copies.svg"));
+        let doc = svg_to_document(src);
+        let saved = document_to_svg(&doc);
+
+        assert!(
+            saved.contains("<g data-jas-live=\"reference\" data-jas-target=\"bar\" data-jas-instance-transform=\"matrix(3.0,0.0,0.0,3.0,0,0)\""),
+            "expected group form for instance-transformed live copy, got:\n{saved}"
+        );
+        assert!(
+            !saved.contains("<use href=\"#bar\" transform=\"matrix(0.0,1.0,-1.0,0.0,300,0)\" id=\"instance\""),
+            "plain <use> drops data-jas-instance-transform in foreign viewers:\n{saved}"
+        );
+        // The drawn child carries the instance transform (with id cleared) for Chrome.
+        assert!(
+            saved.contains("<rect x=\"0\" y=\"0\" width=\"20\" height=\"12\" fill=\"rgb(255,0,0)\" stroke=\"none\" transform=\"matrix(3.0,0.0,0.0,3.0,0,0)\"/>"),
+            "expected drawn child carrying instance transform inside group:\n{saved}"
+        );
+
+        // Reopening the saved file recovers the exact live ReferenceElem.
+        let reopened = svg_to_document(&saved);
+        let kids = reopened.layers[0].children().unwrap();
+        let Element::Live(LiveVariant::Reference(r)) = &*kids[kids.len() - 1] else {
+            panic!("expected live ReferenceElem on reopen");
+        };
+        assert_eq!(r.target.0, "bar");
+        assert_eq!(r.common.id.as_deref(), Some("instance"));
+        assert!(r.fill.is_none() && r.stroke.is_none());
+        let it = r.transform.expect("instance_transform must round-trip");
+        assert!((it.a - 3.0).abs() < 1e-9 && (it.d - 3.0).abs() < 1e-9);
+        let ct = r.common.transform.expect("common.transform must round-trip");
+        assert!((ct.b - 1.0).abs() < 1e-9 && (ct.c - (-1.0)).abs() < 1e-9 && (ct.e - 225.0).abs() < 1e-6);
+
+        // Singular instance_transform (det == 0) also round-trips without matrix inversion.
+        let mut sing = ReferenceElem::new(ElementRef("bar".into()), CommonProps {
+            id: Some("flat".into()),
+            transform: Some(Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 15.0, f: 0.0 }),
+            ..CommonProps::default()
+        });
+        sing.transform = Some(Transform { a: 0.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 });
+        let sing_doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![
+                    Rc::new(Element::Rect(RectElem {
+                        x: 0.0, y: 0.0, width: 15.0, height: 9.0, rx: 0.0, ry: 0.0,
+                        fill: Some(Fill::new(Color::rgb(1.0, 0.0, 0.0))), stroke: None,
+                        common: CommonProps { id: Some("bar".into()), ..CommonProps::default() },
+                        fill_gradient: None, stroke_gradient: None,
+                    })),
+                    Rc::new(Element::Live(LiveVariant::Reference(sing))),
+                ],
+                color: None,
+                common: CommonProps { name: Some("Layer 1".into()), ..CommonProps::default() },
+                isolated_blending: false,
+                knockout_group: false,
+            })],
+            ..Document::default()
+        };
+        let sing_reopened = svg_to_document(&document_to_svg(&sing_doc));
+        let Element::Live(LiveVariant::Reference(sr)) = &*sing_reopened.layers[0].children().unwrap()[1] else {
+            panic!("expected singular ReferenceElem");
+        };
+        assert_eq!(sr.transform, Some(Transform { a: 0.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }));
+        assert_eq!(sr.common.transform, Some(Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 15.0, f: 0.0 }));
+    }
 }

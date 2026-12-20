@@ -16,7 +16,7 @@ from geometry.normalize import dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
-    CompoundShape, CurveTo, Element,
+    CompoundShape, CurveTo, Element, clear_ids,
     Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
@@ -418,6 +418,40 @@ def _kept_live(node: ET.Element, **common) -> Element | None:
 _EXPORT_MASK_STATE: tuple[list[str], list[int]] | None = None
 
 
+class _ExportOriginals:
+    """Resolve target ids within a document during SVG export, guarding cycles."""
+
+    def __init__(self, doc: Document):
+        self._index: dict[str, Element] = {}
+        self.inside: list[str] = []
+
+        def index_elem(e: Element):
+            eid = getattr(e, "id", None)
+            if eid and eid not in self._index:
+                self._index[eid] = e
+            if hasattr(e, "children"):
+                for c in e.children:
+                    index_elem(c)
+            if isinstance(e, TransformedElem):
+                index_elem(e.child)
+
+        for layer in doc.layers:
+            index_elem(layer)
+        for master in doc.symbols:
+            index_elem(master)
+
+    def resolve(self, target_id: str) -> Element | None:
+        if target_id in self.inside:
+            return None
+        return self._index.get(target_id)
+
+    def resolve_concept(self, _concept_id: str):
+        return None
+
+
+_EXPORT_ORIGINALS: _ExportOriginals | None = None
+
+
 def _export_mask_attr(elem: Element) -> str:
     """Serialize ``elem.mask`` as ``<mask id="jas-mN" ...>`` in ``<defs>``
     during ``document_to_svg`` and return `` mask="url(#jas-mN)"`` (enabled)
@@ -704,27 +738,33 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case ReferenceElem(target=target, opacity=opacity,
                            transform=transform, id=eid,
                            instance_transform=instance_transform):
-            # A reference is native SVG <use href="#id"> (Phase 2). Its own
-            # id/opacity/transform ride the common attrs; the target is the
-            # href. Any <use> imports back as a live reference (F-svg-use).
-            #
-            # Symbols P4 (SYMBOLS.md §4 / Fork F2): the instance transform is
-            # distinct from the render CTM (which rides the <use transform=...>
-            # attr). It is emitted as data-jas-instance-transform in the same
-            # matrix format, and ONLY when set so existing <use> fixtures stay
-            # byte-identical.
+            # A reference is native SVG <use href="#id"> when a `<use>` draws it
+            # identically in foreign viewers: no own paint, no instance transform
+            # (row 579), and original not hidden. Otherwise emit the SYMBOLS.md §5
+            # `<g data-jas-live="reference">` group form holding the drawn child
+            # (ids cleared) for foreign viewers.
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                      f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(elem.name)}')
-            if elem.fill is not None or elem.stroke is not None:
-                # No `<use>` can say a paint of the copy's own.
+            orig = _EXPORT_ORIGINALS.resolve(target) if _EXPORT_ORIGINALS is not None else None
+            hidden_orig = (orig is not None and getattr(orig, "visibility", Visibility.PREVIEW) == Visibility.INVISIBLE)
+            if elem.fill is not None or elem.stroke is not None or instance_transform is not None or hidden_orig:
                 from geometry import test_json
                 own = "".join(
                     f' data-jas-own-{key}="{escape(value, _QUOTE)}"' for key, value in (
                         ("fill", elem.fill and test_json._fill_json(elem.fill)),
                         ("stroke", elem.stroke and test_json._stroke_json(elem.stroke))) if value)
-                return (f'{indent}<g data-jas-live="reference" data-jas-target="{escape(target)}"'
-                        f'{own}{_instance_transform_attr(instance_transform)}{attrs}></g>')
-            return f'{indent}<use href="#{escape(target)}"{attrs}{_instance_transform_attr(instance_transform)}/>'
+                head = (f'{indent}<g data-jas-live="reference" data-jas-target="{escape(target)}"'
+                        f'{own}{_instance_transform_attr(instance_transform)}{attrs}>')
+                drawn = elem.drawn(_EXPORT_ORIGINALS) if _EXPORT_ORIGINALS is not None else None
+                if drawn is not None:
+                    _EXPORT_ORIGINALS.inside.append(target)
+                    try:
+                        child_svg = _element_svg(clear_ids(drawn), indent + "  ")
+                    finally:
+                        _EXPORT_ORIGINALS.inside.pop()
+                    return f'{head}\n{child_svg}\n{indent}</g>'
+                return f'{head}</g>'
+            return f'{indent}<use href="#{escape(target)}"{attrs}/>'
 
         case RecordedElem(inputs=inputs, opacity=opacity,
                           transform=transform, id=eid):
@@ -965,10 +1005,12 @@ def document_to_svg(doc: Document) -> str:
     # (the §2 deterministic-order rule). Instances ride the existing
     # <use href="#id"> path in the layer tree. On import, <defs> children
     # become doc.symbols (see svg_to_document).
-    global _EXPORT_MASK_STATE
+    global _EXPORT_MASK_STATE, _EXPORT_ORIGINALS
     prev_export_masks = _EXPORT_MASK_STATE
+    prev_originals = _EXPORT_ORIGINALS
     mask_defs: list[str] = []
     _EXPORT_MASK_STATE = (mask_defs, [0])
+    _EXPORT_ORIGINALS = _ExportOriginals(doc)
     try:
         if doc.symbols:
             sorted_masters = sorted(
@@ -984,6 +1026,7 @@ def document_to_svg(doc: Document) -> str:
             body[at:at] = ["  <defs>"] + mask_defs + ["  </defs>"]
     finally:
         _EXPORT_MASK_STATE = prev_export_masks
+        _EXPORT_ORIGINALS = prev_originals
     needs_jas_ns = needs_namedview or any(" jas:" in b for b in body)
     ns_attrs = (
         f'xmlns="http://www.w3.org/2000/svg"'

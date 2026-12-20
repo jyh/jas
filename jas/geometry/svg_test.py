@@ -1548,5 +1548,41 @@ class Row610SodipodiAndTransformTest(absltest.TestCase):
         self.assertIsNone(doc.layers[0].children[0].transform)
 
 
+class Row579InstanceTransformSvgTest(absltest.TestCase):
+    def test_live_copy_with_instance_transform_saves_as_drawn_group(self):
+        from pathlib import Path
+        from geometry.element import ReferenceElem
+
+        src = (Path(__file__).resolve().parents[2]
+               / "test_fixtures/svg/originals_and_copies.svg").read_text(encoding="utf-8")
+        doc = svg_to_document(src)
+        saved = document_to_svg(doc)
+
+        self.assertIn(
+            '<g data-jas-live="reference" data-jas-target="bar"'
+            ' data-jas-instance-transform="matrix(3,0,0,3,0,0)"',
+            saved,
+        )
+        self.assertIn(
+            '<rect x="0" y="0" width="20" height="12" fill="rgb(255,0,0)"'
+            ' stroke="none" transform="matrix(3,0,0,3,0,0)"/>',
+            saved,
+        )
+        self.assertNotIn('<use href="#bar" transform="matrix(0,1,-1,0,300,0)" id="instance"', saved)
+
+        reopened = svg_to_document(saved)
+        r = reopened.layers[0].children[-1]
+        self.assertIsInstance(r, ReferenceElem)
+        self.assertEqual(r.target, "bar")
+        self.assertEqual(r.id, "instance")
+        self.assertIsNone(r.fill)
+        self.assertIsNone(r.stroke)
+        self.assertIsNotNone(r.instance_transform)
+        self.assertAlmostEqual(r.instance_transform.a, 3.0, places=9)
+        self.assertAlmostEqual(r.instance_transform.d, 3.0, places=9)
+        self.assertIsNotNone(r.transform)
+        self.assertAlmostEqual(r.transform.e, 225.0, places=6)
+
+
 if __name__ == "__main__":
     absltest.main()
