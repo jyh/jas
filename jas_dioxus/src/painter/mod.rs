@@ -370,6 +370,111 @@ pub fn normalized_dash_phase(dash: &[f64], offset: f64) -> f64 {
     if p == 0.0 || p >= period { 0.0 } else { p }
 }
 
+/// Normalize zero-length stroked subpaths (including closed `M x y Z` and
+/// degenerate curves) into open `[MoveTo(x, y), LineTo(x, y)]` subpaths so
+/// backends like Direct2D — which draw end caps on open zero-length segments
+/// (`D2D1_FIGURE_END_OPEN`) but suppress caps on `D2D1_FIGURE_END_CLOSED` —
+/// paint round/square dots matching SVG 2 §13.5.4 / Chrome / CoreGraphics.
+pub fn open_zero_length_subpaths(path: &[PathCommand]) -> std::borrow::Cow<'_, [PathCommand]> {
+    const EPS: f64 = 1e-9;
+    let same = |a: (f64, f64), x: f64, y: f64| (x - a.0).hypot(y - a.1) <= EPS;
+
+    let mut out: Option<Vec<PathCommand>> = None;
+    let mut i = 0;
+    while i < path.len() {
+        let PathCommand::MoveTo { x: sx, y: sy } = path[i] else {
+            if let Some(ref mut v) = out {
+                v.push(path[i]);
+            }
+            i += 1;
+            continue;
+        };
+        let start = (sx, sy);
+        let sub_start = i;
+        i += 1;
+        let mut has_seg = false;
+        let mut closed = false;
+        let mut zero = true;
+        let mut simple_open_line = false;
+        while i < path.len() {
+            match path[i] {
+                PathCommand::MoveTo { .. } => break,
+                PathCommand::ClosePath => {
+                    has_seg = true;
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                PathCommand::LineTo { x, y } => {
+                    has_seg = true;
+                    if !same(start, x, y) {
+                        zero = false;
+                    } else if i == sub_start + 1 {
+                        simple_open_line = true;
+                    }
+                    i += 1;
+                }
+                PathCommand::SmoothQuadTo { x, y } => {
+                    has_seg = true;
+                    if !same(start, x, y) {
+                        zero = false;
+                    }
+                    i += 1;
+                }
+                PathCommand::QuadTo { x1, y1, x, y } => {
+                    has_seg = true;
+                    if !same(start, x1, y1) || !same(start, x, y) {
+                        zero = false;
+                    }
+                    i += 1;
+                }
+                PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                    has_seg = true;
+                    if !same(start, x1, y1) || !same(start, x2, y2) || !same(start, x, y) {
+                        zero = false;
+                    }
+                    i += 1;
+                }
+                PathCommand::SmoothCurveTo { x2, y2, x, y } => {
+                    has_seg = true;
+                    if !same(start, x2, y2) || !same(start, x, y) {
+                        zero = false;
+                    }
+                    i += 1;
+                }
+                PathCommand::ArcTo { x, y, .. } => {
+                    has_seg = true;
+                    if !same(start, x, y) {
+                        zero = false;
+                    }
+                    i += 1;
+                }
+            }
+        }
+        let sub_end = i;
+        if closed {
+            while i < path.len() && matches!(path[i], PathCommand::ClosePath) {
+                i += 1;
+            }
+        }
+        let already_simple_open_line = !closed && simple_open_line && sub_end == sub_start + 2;
+        if has_seg && zero && !already_simple_open_line {
+            let v = out.get_or_insert_with(|| path[..sub_start].to_vec());
+            v.push(PathCommand::MoveTo { x: sx, y: sy });
+            v.push(PathCommand::LineTo { x: sx, y: sy });
+            if i < path.len() && !matches!(path[i], PathCommand::MoveTo { .. }) {
+                v.push(PathCommand::MoveTo { x: sx, y: sy });
+            }
+        } else if let Some(ref mut v) = out {
+            v.extend_from_slice(&path[sub_start..i]);
+        }
+    }
+    match out {
+        Some(v) => std::borrow::Cow::Owned(v),
+        None => std::borrow::Cow::Borrowed(path),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Mask + text
 // ---------------------------------------------------------------------------
