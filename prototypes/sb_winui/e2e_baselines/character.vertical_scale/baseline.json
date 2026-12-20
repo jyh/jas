@@ -1,7 +1,7 @@
 {
     "item":  "character.vertical_scale",
     "surface":  "2379x1333",
-    "frame_hash":  "e24a0d0f56709d58396d262d5679e3a617a8a2769ec807aa884154bfd5fc0151",
+    "frame_hash":  "976fe6a632ba6db18843749b7e5d183fff6d0193bcf3c78713d6465a7c21446f",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "c506406ceb235d24",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",

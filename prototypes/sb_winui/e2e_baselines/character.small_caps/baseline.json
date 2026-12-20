@@ -1,7 +1,7 @@
 {
     "item":  "character.small_caps",
     "surface":  "2379x1333",
-    "frame_hash":  "745d4b81cf04b0a8c4f7ab908a3e4fb1261bf75b5940a90d6a16156e9e52d2e2",
+    "frame_hash":  "66dd3d3b95df980e78272fc5d0cac1d6b2fb9ffc0a1e1945346194aa2f4344d5",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "afab1ec638d62d7f",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",

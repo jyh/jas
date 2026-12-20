@@ -4408,6 +4408,53 @@ fn the_box_a_thing_paints_in() {
     assert_eq!(painted_box(&group(vec![square(None), outlined])), None, "a hairline is as wide as the view makes it");
 }
 
+/// ⭐ ROW 591: A ROUND CORNER IS A QUARTER OF AN ELLIPSE, as the Mac and Chrome draw it,
+/// not one quadratic, which falls 6 % of the radius inside it at its middle (so a
+/// square whose corners are half its side was a circle on the Mac alone). Each corner
+/// is asked at nine points along it, and each must lie on the ellipse of that corner
+/// within 0.05 % of its radius (the four-cubic ellipse's own error is 0.027 %).
+#[test]
+fn a_round_corner_is_a_quarter_of_an_ellipse() {
+    let Element::Rect(mut r) = rect(10.0, 20.0, 200.0, 100.0, fill(Color::BLACK), None) else { unreachable!() };
+    (r.rx, r.ry) = (40.0, 25.0);
+    let mut rec = RecordingPainter::new();
+    emit_element(&mut rec, &Element::Rect(r.clone()), 1.0);
+    let path = rec.commands().iter().find_map(|c| match c { Command::FillPath { path, .. } => Some(path.clone()), _ => None }).expect("a filled path");
+    assert_eq!(path, super::rect_geometry_path(&r), "the outline drawn is the one Release Transform maps");
+    // In the order the outline turns them: top right, bottom right, bottom left, top left.
+    let centres = [(r.x + r.width - r.rx, r.y + r.ry), (r.x + r.width - r.rx, r.y + r.height - r.ry),
+                   (r.x + r.rx, r.y + r.height - r.ry), (r.x + r.rx, r.y + r.ry)];
+    let (mut pen, mut corners) = ((0.0, 0.0), 0);
+    let mut on_its_ellipse = |points: &dyn Fn(f64) -> (f64, f64), corner: usize| {
+        let centre = centres[corner];
+        for i in 0..=8 {
+            let (px, py) = points(i as f64 / 8.0);
+            let off = (((px - centre.0) / r.rx).powi(2) + ((py - centre.1) / r.ry).powi(2)).sqrt() - 1.0;
+            assert!(off.abs() < 5e-4, "corner {corner} at t={}: {off:+.4} of its radius off the ellipse", i as f64 / 8.0);
+        }
+    };
+    for c in &path {
+        match *c {
+            PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => pen = (x, y),
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                on_its_ellipse(&|t| cubic_at(pen, (x1, y1), (x2, y2), (x, y), t), corners);
+                (pen, corners) = ((x, y), corners + 1);
+            }
+            PathCommand::QuadTo { x1, y1, x, y } => {
+                let p0 = pen;
+                on_its_ellipse(&|t| {
+                    let u = 1.0 - t;
+                    (u * u * p0.0 + 2.0 * u * t * x1 + t * t * x, u * u * p0.1 + 2.0 * u * t * y1 + t * t * y)
+                }, corners);
+                (pen, corners) = ((x, y), corners + 1);
+            }
+            PathCommand::ClosePath => {}
+            ref other => panic!("a round rectangle is lines and quarters of an ellipse, not {other:?}"),
+        }
+    }
+    assert_eq!(corners, 4, "{path:?}");
+}
+
 /// Row 598: a stroke gradient survives width profile, arrowheads (filled and
 /// hollow), and all four brush types (calligraphic, art, pattern, bristle).
 #[test]

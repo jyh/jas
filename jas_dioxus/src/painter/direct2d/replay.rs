@@ -463,7 +463,10 @@ mod tests {
         // as the backend's own statement of what it cannot do.
         // ⭐ SECOND ENTRY RETIRED, 2026-08-29: the three A6 mask laws are
         // implemented (LuminanceToAlpha + SOURCE_IN; DESTINATION_OUT; and the
-        // same with a bbox clip). What remains is the BLEND gap, which
+        // same with a bbox clip; row 620, 12-19, corrected the first and the
+        // third: the light is weighed by BT.601 through a colour matrix, and the
+        // third keeps what the mask covers, its box's outside filled under the
+        // element's frame, see `apply_mask`). What remains is the BLEND gap, which
         // push_group already declared before A6 existed and which is not a mask
         // or layer gap at all.
         // ⭐ THIRD ENTRY RETIRED, 2026-09-01: the ISOLATED-LAYER half of the

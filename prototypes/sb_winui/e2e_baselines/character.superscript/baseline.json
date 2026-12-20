@@ -1,7 +1,7 @@
 {
     "item":  "character.superscript",
     "surface":  "2379x1333",
-    "frame_hash":  "adb9110b8178ba8c127235f3dae41a39f9857eaf80698c59a76b708dbf6c4574",
+    "frame_hash":  "2a5a55212d4b6e0243f8de4e2218e24f7b3159280d07280c2e626932824fb493",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "08f3ba4448a2c945",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",
