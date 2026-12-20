@@ -573,7 +573,16 @@ fn push_style(out: &mut String, s: &StrokeStyle) {
     if s.dash.iter().any(|d| *d > 0.0) {
         let mut d = String::new();
         for n in &s.dash { push_num(&mut d, *n); }
-        out.push_str(&format!("[{}] 0 d\n", d.trim_end()));
+        // PDF 1.7 §8.4.3.6 requires a non-negative phase; double odd-length
+        // dash arrays when an offset is present so every reader applies phase
+        // over the full SVG on/off cycle (period = 2 * sum).
+        if s.dash.len() % 2 == 1 && s.dash_offset != 0.0 {
+            for n in &s.dash { push_num(&mut d, *n); }
+        }
+        let phase = crate::painter::normalized_dash_phase(&s.dash, s.dash_offset);
+        let mut ph = String::new();
+        push_num(&mut ph, phase);
+        out.push_str(&format!("[{}] {} d\n", d.trim_end(), ph.trim_end()));
     }
 }
 

@@ -322,13 +322,17 @@ fn join_str(j: LineJoin) -> &'static str {
 }
 
 fn stroke_json(s: &StrokeStyle) -> J {
-    J::Obj(vec![
+    let mut fields = vec![
         ("width", J::F(s.width)),
         ("cap", J::Str(cap_str(s.cap).into())),
         ("join", J::Str(join_str(s.join).into())),
         ("miter", J::F(s.miter)),
         ("dash", J::Arr(s.dash.iter().map(|d| J::F(*d)).collect())),
-    ])
+    ];
+    if s.dash_offset != 0.0 && s.dash_offset.is_finite() {
+        fields.push(("dash_offset", J::F(s.dash_offset)));
+    }
+    J::Obj(fields)
 }
 
 fn winding_str(w: FillRule) -> &'static str {

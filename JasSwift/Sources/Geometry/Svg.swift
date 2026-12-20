@@ -291,6 +291,9 @@ func strokeAttrs(_ stroke: Stroke?) -> String {
     if !stroke.dashPattern.isEmpty {
         s += " stroke-dasharray=\"" + stroke.dashPattern.map { fmt(px($0)) }.joined(separator: ",") + "\""
     }
+    if stroke.dashOffset != 0.0 && stroke.dashOffset.isFinite {
+        s += " stroke-dashoffset=\"\(fmt(px(stroke.dashOffset)))\""
+    }
     s += " stroke-miterlimit=\"\(fmt(stroke.miterLimit))\""
     // Workspace-private attribute — see DASH_ALIGN.md §Persistence.
     // Identity-omitted when false; round-trips through jas-authored
@@ -2217,6 +2220,13 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
             dashPattern.append(toPt(v))
         }
     }
+    let dashOffset: Double
+    if let raw = node.attribute(forName: "stroke-dashoffset")?.stringValue?.trimmingCharacters(in: .whitespaces),
+       let v = Double(raw), v.isFinite, v != 0.0 {
+        dashOffset = toPt(v)
+    } else {
+        dashOffset = 0.0
+    }
     let miterLimit = Double(node.attribute(forName: "stroke-miterlimit")?.stringValue ?? "") ?? SvgImportMiter.defaultLimit
     let dashAlign = (node.attribute(forName: "data-jas-dash-align-anchors")?.stringValue ?? "")
         .trimmingCharacters(in: .whitespaces)
@@ -2237,7 +2247,7 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     }
     return Stroke(color: c, width: width, linecap: lc, linejoin: lj,
                   miterLimit: miterLimit, align: align,
-                  dashPattern: dashPattern, dashAlignAnchors: dashAlignAnchors,
+                  dashPattern: dashPattern, dashOffset: dashOffset, dashAlignAnchors: dashAlignAnchors,
                   startArrow: startArrow, endArrow: endArrow,
                   startArrowScale: startArrowScale, endArrowScale: endArrowScale,
                   arrowAlign: arrowAlign, opacity: opacity)
@@ -2780,7 +2790,7 @@ private func recolorAlphaMaskElement(_ elem: Element) -> Element {
             color: Color(r: 1.0, g: 1.0, b: 1.0, a: a),
             width: s.width, linecap: s.linecap, linejoin: s.linejoin,
             miterLimit: s.miterLimit, align: s.align,
-            dashPattern: s.dashPattern, dashAlignAnchors: s.dashAlignAnchors,
+            dashPattern: s.dashPattern, dashOffset: s.dashOffset, dashAlignAnchors: s.dashAlignAnchors,
             startArrow: s.startArrow, endArrow: s.endArrow,
             startArrowScale: s.startArrowScale, endArrowScale: s.endArrowScale,
             arrowAlign: s.arrowAlign, opacity: s.opacity

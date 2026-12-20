@@ -230,10 +230,12 @@ In this order, on every kind of shape:
    that it does not show past the tip. The cut end is square whatever the cap: the
    head covers it. Where the heads are longer than the
    path, the heads are drawn and no line.
-2. **The line.** One line along the path; or, with *Align dashes to corners*, one for
-   each dash (`DASH_ALIGN.md`), on any shape: a box, an ellipse (its corners are its
-   four ends), a polygon, a live shape; or, with a width profile, the outline of the
-   profile, filled.
+2. **The line.** One line along the path (with `stroke-dashoffset` shifting where
+   the dash pattern begins, modulo the full dash cycle); or, with *Align dashes to
+   corners*, one for each dash (`DASH_ALIGN.md`), on any shape: a box, an ellipse (its
+   corners are its four ends), a polygon, a live shape — dashes aligned to anchors take
+   no offset (`stroke-dashoffset` is ignored when anchor-alignment is active); or, with
+   a width profile, the outline of the profile, filled.
 3. **The side.** Inside and outside are for a closed path, one whose every part ends
    where it began. The line is drawn twice as wide and the other side is cut away.
    What is inside is what the shape's fill rule says, so on the edge of a hole the
@@ -350,6 +352,7 @@ Attributes are written onto the selected path element:
 | Join (miter / round / bevel) | `stroke-linejoin` |
 | Miter limit             | `stroke-miterlimit` (omit when join ≠ miter) |
 | Dashed + pattern        | `stroke-dasharray` = the non-null dash/gap pairs, flattened left-to-right; omit when dashed=false |
+| Dash offset (SVG-only)  | `stroke-dashoffset` (omitted when 0; ignored when dashes are aligned to anchors) |
 | Align stroke            | `jas:stroke-align="inside"` or `"outside"`, nothing for center. SVG has no inside or outside stroke, so another program draws it on the middle of the path |
 | Start / End arrowhead   | custom marker references (`marker-start`, `marker-end`) resolving to per-shape markers |
 | Arrowhead scale         | marker `markerWidth` / `markerHeight` scaled against stroke weight |

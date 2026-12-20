@@ -287,7 +287,7 @@ public func strokeWithGroup(
     }
     return Stroke(color: base.color, width: width, linecap: linecap,
                   linejoin: linejoin, miterLimit: miterLimit, align: align,
-                  dashPattern: dashPattern, dashAlignAnchors: dashAlignAnchors,
+                  dashPattern: dashPattern, dashOffset: base.dashOffset, dashAlignAnchors: dashAlignAnchors,
                   startArrow: startArrow, endArrow: endArrow,
                   startArrowScale: startArrowScale, endArrowScale: endArrowScale,
                   arrowAlign: arrowAlign, opacity: base.opacity)

@@ -5105,6 +5105,7 @@ mod stroke_panel_field_scope_tests {
             align: StrokeAlign::Inside,
             dash_pattern: [7.0, 3.0, 0.0, 0.0, 0.0, 0.0],
             dash_len: 2,
+            dash_offset: 0.0,
             dash_align_anchors: true,
             start_arrow: Arrowhead::Circle,
             end_arrow: Arrowhead::Diamond,

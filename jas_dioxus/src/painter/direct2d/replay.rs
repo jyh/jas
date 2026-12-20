@@ -116,6 +116,9 @@ fn stroke(v: &Value) -> StrokeStyle {
         dash: v.get("dash").and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_f64).collect())
             .unwrap_or_default(),
+        dash_offset: v.get("dash_offset").and_then(Value::as_f64)
+            .filter(|x| x.is_finite() && *x != 0.0)
+            .unwrap_or(0.0),
     }
 }
 

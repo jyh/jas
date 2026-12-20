@@ -9672,6 +9672,7 @@ pub(crate) mod tests {
                 // are 4/2/8/1 px exactly. Mirrored in JasSwift.
                 dash_pattern: [3.0, 1.5, 6.0, 0.75, 0.0, 0.0],
                 dash_len: 4,
+                dash_offset: 0.0,
                 dash_align_anchors: true,
                 start_arrow: Arrowhead::ClosedArrow,
                 end_arrow: Arrowhead::Circle,

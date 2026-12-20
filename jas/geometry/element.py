@@ -493,6 +493,9 @@ class Stroke:
     start_arrow_scale: float = 100.0
     end_arrow_scale: float = 100.0
     arrow_align: ArrowAlign = ArrowAlign.TIP_AT_END
+    # SVG `stroke-dashoffset` in points (0.0 = start at pattern origin).
+    # Ignored when `dash_align_anchors` is True (STROKE.md).
+    dash_offset: float = 0.0
 
 
 @dataclass(frozen=True)

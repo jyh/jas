@@ -659,7 +659,22 @@ private func setStroke(_ ctx: CGContext, _ stroke: Stroke, width: Double, cap: L
     case .bevel: ctx.setLineJoin(.bevel)
     }
     ctx.setMiterLimit(CGFloat(stroke.miterLimit))
-    ctx.setLineDash(phase: 0, lengths: stroke.dashAlignAnchors ? [] : stroke.dashPattern.map { CGFloat($0) })
+    if stroke.dashAlignAnchors || stroke.dashPattern.isEmpty {
+        ctx.setLineDash(phase: 0, lengths: [])
+    } else {
+        let sum = stroke.dashPattern.filter { $0.isFinite && $0 > 0 }.reduce(0, +)
+        if sum > 0 && stroke.dashOffset.isFinite && stroke.dashOffset != 0 {
+            let odd = stroke.dashPattern.count % 2 == 1
+            let period = odd ? sum * 2 : sum
+            var phase = stroke.dashOffset.truncatingRemainder(dividingBy: period)
+            if phase < 0 { phase += period }
+            if phase == 0 || phase >= period { phase = 0 }
+            let pat = odd ? (stroke.dashPattern + stroke.dashPattern) : stroke.dashPattern
+            ctx.setLineDash(phase: CGFloat(phase), lengths: pat.map { CGFloat($0) })
+        } else {
+            ctx.setLineDash(phase: 0, lengths: stroke.dashPattern.map { CGFloat($0) })
+        }
+    }
 }
 
 /// A line from point to point, and back where it is closed.

@@ -350,6 +350,24 @@ pub struct StrokeStyle {
     pub join: LineJoin,
     pub miter: f64,
     pub dash: Vec<f64>,
+    pub dash_offset: f64,
+}
+
+/// Normalize a dash offset modulo the full dash cycle period (doubled for
+/// odd-length dash arrays), returning a non-negative phase in `[0.0, period)`.
+/// Returns `0.0` when `dash` is empty or has non-positive sum, or when
+/// `offset` is zero or non-finite.
+pub fn normalized_dash_phase(dash: &[f64], offset: f64) -> f64 {
+    if dash.is_empty() || !offset.is_finite() || offset == 0.0 {
+        return 0.0;
+    }
+    let sum: f64 = dash.iter().copied().filter(|d| d.is_finite() && *d > 0.0).sum();
+    if sum <= 0.0 {
+        return 0.0;
+    }
+    let period = if dash.len() % 2 == 1 { sum * 2.0 } else { sum };
+    let p = offset.rem_euclid(period);
+    if p == 0.0 || p >= period { 0.0 } else { p }
 }
 
 // ---------------------------------------------------------------------------
