@@ -1633,7 +1633,7 @@ pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
         _ => emit_fill_path(p, &path, rule, fill, fill_gradient, bbox, eff),
     }
     if let Element::Path(e) = elem {
-        if e.stroke_brush.as_deref().is_some_and(|slug| emit_brushed(p, e, slug, eff)) {
+        if e.stroke_brush.as_deref().is_some_and(|slug| emit_brushed(p, e, slug, bbox, eff)) {
             return;
         }
     }
@@ -1689,7 +1689,7 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
             [PathCommand::MoveTo { x: x1, y: y1 }, PathCommand::LineTo { x: x2, y: y2 }] => variable_width_outline_line(x1, y1, x2, y2, look.widths, cap),
             _ => variable_width_outline_path(drawn, look.widths, cap),
         };
-        fill_polygon(p, &flatten_outline(&outline, CAP_ARC_STEPS), &Brush::Solid(s.color), alpha);
+        fill_polygon(p, &flatten_outline(&outline, CAP_ARC_STEPS), &look.brush, alpha);
     } else {
         let dashes;
         let lines = if has_aligned_dashes(s) {
@@ -1718,13 +1718,12 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
         }
     }
     if look.arrows {
-        let ink = Brush::Solid(s.color);
         for head in arrowheads::heads(path, s) {
             if head.filled {
-                p.fill_path(&head.path, FillRule::NonZero, &ink, alpha);
+                p.fill_path(&head.path, FillRule::NonZero, &look.brush, alpha);
             } else {
                 p.fill_path(&head.path, FillRule::NonZero, &Brush::Solid(Color::WHITE), alpha);
-                p.stroke_path(&head.path, &ink, &outline_stroke_style(), alpha);
+                p.stroke_path(&head.path, &look.brush, &outline_stroke_style(), alpha);
             }
         }
     }
@@ -1732,12 +1731,13 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
 
 /// The stroke of `e` as the brush `slug` draws it (BRUSHES.md, Stroke styling
 /// interaction). False, and nothing drawn, where no library has that brush.
-fn emit_brushed(p: &mut dyn Painter, e: &PathElem, slug: &str, eff: f64) -> bool {
+fn emit_brushed(p: &mut dyn Painter, e: &PathElem, slug: &str, bbox: (f64, f64, f64, f64), eff: f64) -> bool {
     use crate::algorithms::{art_along_path::art_along_path, brush_json::*, bristle_stroke::bristle_stroke,
                             calligraphic_outline::calligraphic_outline, pattern_along_path::pattern_along_path};
     let Some(master) = lookup_brush(slug) else { return false };
     let brush = effective_brush(&master, e.stroke_brush_overrides.as_deref());
     let (color, width, opacity) = e.stroke.as_ref().map_or((Color::BLACK, 1.0, 1.0), |s| (s.color, s.width, s.opacity));
+    let grad = e.stroke_gradient.as_deref().and_then(|g| resolve_gradient(g, bbox));
     let pieces = if let Some(b) = calligraphic_from_json(&brush) {
         vec![calligraphic_outline(&e.d, &b)]
     } else if let Some(b) = art_from_json(&brush, width) {
@@ -1746,17 +1746,21 @@ fn emit_brushed(p: &mut dyn Painter, e: &PathElem, slug: &str, eff: f64) -> bool
         pattern_along_path(&e.d, &b)
     } else if let Some(b) = bristle_from_json(&brush, width) {
         // Bristles build up where they cross, at the brush's own opacity.
-        let ink = Brush::Solid(color.with_alpha(b.alpha()));
+        let (ink, bristle_alpha) = match grad {
+            Some(g) => (g, eff * b.alpha()),
+            None => (Brush::Solid(color.with_alpha(b.alpha())), eff),
+        };
         let style = StrokeStyle { width: b.line_width(), cap: super::LineCap::Round, ..outline_stroke_style() };
         for line in bristle_stroke(&e.d, &b).iter().filter(|l| l.len() > 1) {
-            p.stroke_path(&poly_path(line, false), &ink, &style, eff);
+            p.stroke_path(&poly_path(line, false), &ink, &style, bristle_alpha);
         }
         return true;
     } else {
         return false;
     };
+    let ink = grad.unwrap_or(Brush::Solid(color));
     for piece in &pieces {
-        fill_polygon(p, piece, &Brush::Solid(color), eff * opacity);
+        fill_polygon(p, piece, &ink, eff * opacity);
     }
     true
 }
