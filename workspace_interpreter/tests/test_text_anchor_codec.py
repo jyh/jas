@@ -391,3 +391,43 @@ def test_moved_ranges_box_matches_same_as():
     # Control: area text with `dx` is NOT nudged.
     frame_doc = open_svg(cases["a_range_moved_along_in_a_frame"]["drawn"])
     assert not is_nudged(frame_doc.layers[0].children[0])
+
+
+def test_row575_python_text_bounds_and_layout_probes():
+    """Row 575 items (7), (8), (10), (11), (12) in the Python reference."""
+    import math
+    from geometry.element import Text, _percent
+    from algorithms.text_layout import build_paragraph_segments, layout_with_paragraphs
+
+    def open_svg(inner: str):
+        return svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>'
+            + inner + "</g></svg>")
+
+    # (7) baseline-shift moves point text's box y.
+    raised = open_svg('<text x="100" y="200" font-family="Arial" font-size="40" baseline-shift="40pt">ab</text>').layers[0].children[0]
+    assert abs(raised.bounds()[1] - 86.0) < 1e-4, f"(7) raised y={raised.bounds()[1]}, want 86.0"
+
+    # (8) Empty text with paragraph wrapper preserves alignment / indent / bullet.
+    centred = open_svg(
+        '<text x="100" y="200" font-size="40" style="inline-size: 400px; white-space: pre-wrap;" jas:box-height="200">'
+        '<tspan jas:role="paragraph" text-align="center"></tspan><tspan></tspan></text>'
+    ).layers[0].children[0]
+    segs = build_paragraph_segments(centred.tspans, centred.content, True)
+    lay = layout_with_paragraphs(centred.content, centred.width, 36.0, segs, lambda s: len(s) * 18.0)
+    assert abs(lay.lines[0].width - 150.0) < 1e-4, f"(8) empty centred width={lay.lines[0].width}, want 150.0"
+
+    # (10) Scale 0, negative, NaN, inf fall back to 1.0.
+    for bad in ("0", "-100", "nan", "inf"):
+        assert _percent(bad) == 1.0, f"(10) _percent({bad!r})={_percent(bad)}, want 1.0"
+
+    # (11) jas:box-height="nan" / "inf" fall back to finite positive height.
+    for bad in ("nan", "inf"):
+        t = open_svg(
+            f'<text x="10" y="30" font-size="16" style="inline-size: 110px; white-space: pre-wrap;" jas:box-height="{bad}">ete a Noel</text>'
+        ).layers[0].children[0]
+        assert math.isfinite(t.height) and 0 < t.height < 1e6, f"(11) box-height={bad} -> {t.height}"
+
+    # (12) line_height with trailing whitespace parses as pt, not Auto.
+    h = Text(x=0, y=0, content="ab\ncd", font_size=20.0, line_height="40pt ").bounds()[3]
+    assert abs(h - 60.0) < 1e-6, f"(12) line_height='40pt ' -> height={h}, want 60.0"

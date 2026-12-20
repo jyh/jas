@@ -1090,11 +1090,13 @@ private func parseEm(_ s: String) -> Double? {
     return Double(n)
 }
 
-/// Parse a percent scale string (e.g. "120"). Empty / unparseable = 1.0.
+/// Parse a percent scale string (e.g. "120"). Empty / unparseable /
+/// non-positive / non-finite = 1.0.
 private func parseScalePercent(_ s: String) -> Double {
     let t = s.trimmingCharacters(in: .whitespaces)
     if t.isEmpty { return 1.0 }
-    return (Double(t) ?? 100.0) / 100.0
+    guard let v = Double(t), v.isFinite, v > 0 else { return 1.0 }
+    return v / 100.0
 }
 
 /// Parse a rotation string (degrees). Empty / unparseable = 0.
@@ -1286,9 +1288,18 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
                                           paragraphs: paragraphs, measure: measure, perCharWidths: measurer != nil ? nil : widths)
     // Every baseline is 0.8 of the element's own size under its line's top,
     // whatever the leading, moved by the baseline shift. The layout knows one
-    // number, the leading, and sets the first line by that.
-    for i in layout.lines.indices { layout.lines[i].baselineY = layout.lines[i].top + 0.8 * v.fontSize + yShift }
-    for i in layout.glyphs.indices { layout.glyphs[i].baselineY = layout.glyphs[i].top + 0.8 * v.fontSize + yShift }
+    // number, the leading, and sets the first line by that. Each line's and
+    // glyph's `top` shifts with the letters so hit-testing and selection
+    // highlights match the drawn glyphs.
+    let topShift = 0.8 * v.fontSize * (1.0 - sizeScale) + yShift
+    for i in layout.lines.indices {
+        layout.lines[i].baselineY = layout.lines[i].top + 0.8 * v.fontSize + yShift
+        layout.lines[i].top += topShift
+    }
+    for i in layout.glyphs.indices {
+        layout.glyphs[i].baselineY = layout.glyphs[i].top + 0.8 * v.fontSize + yShift
+        layout.glyphs[i].top += topShift
+    }
     if isNudged(v), !layout.lines.isEmpty {
         var cumDx = 0.0
         var at = 0
@@ -1313,12 +1324,13 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
 /// vertical scale aside.
 /// Mirrors Rust `point_text_height`.
 func pointTextHeight(_ v: Text, lines: Int) -> Double {
+    let (scale, yShift) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
     if v.tspans.contains(where: { $0.jasRole == "paragraph" }) {
         // Paragraphs have space between them. No line of a point text wraps, so
         // how wide its letters are changes nothing here.
-        return (textAsDrawn(v, measurer: { _ in 0 }).layout.lines.last?.top ?? 0) + v.fontSize
+        return (textAsDrawn(v, measurer: { _ in 0 }).layout.lines.last?.baselineY ?? 0) - yShift + 0.2 * v.fontSize
     }
-    return v.fontSize + Double(lines - 1) * textLeading(v, v.fontSize * parseBaselineShift(v.baselineShift, fontSize: v.fontSize).0)
+    return v.fontSize + Double(lines - 1) * textLeading(v, v.fontSize * scale)
 }
 
 /// `layout` with each line where the point text's anchor puts it: moved by the
@@ -1360,16 +1372,26 @@ func movedLettersBox(_ v: Text) -> (left: Double, top: Double, width: Double, he
         }
         return (minX, minY, maxX - minX, maxY - minY)
     }
-    let plain = [v.letterSpacing, v.kerning, v.horizontalScale, v.verticalScale, v.baselineShift].allSatisfy(\.isEmpty)
-    if plain, v.renderIsFlat, !v.tspans.contains(where: { $0.jasRole == "paragraph" }) { return nil }
-    let layout = anchored(v, textAsDrawn(v).layout), scale = letterScale(v)
+    let plain = [v.letterSpacing, v.kerning, v.horizontalScale, v.verticalScale, v.baselineShift, v.textTransform, v.fontVariant].allSatisfy(\.isEmpty)
+    let hasPara = v.tspans.contains(where: { $0.jasRole == "paragraph" })
+    if plain, v.renderIsFlat, !hasPara { return nil }
+    let drawn = textAsDrawn(v)
+    let layout = anchored(v, drawn.layout), scale = letterScale(v)
     var left = Double.infinity, right = -Double.infinity
     for (i, l) in layout.lines.enumerated() {
         let from = layout.lineX(i)
         left = min(left, from)
         right = max(right, l.glyphStart < l.glyphEnd ? layout.glyphs[l.glyphEnd - 1].right : from)
     }
-    return (left * scale.h, 0, (right - left) * scale.h, pointTextHeight(v, lines: layout.lines.count) * scale.v)
+    if hasPara {
+        for sp in listMarkerParagraphs(lines: layout.lines, segs: drawn.paragraphs) where !(sp.style ?? "").isEmpty {
+            left = min(left, sp.leftIndent)
+            right = max(right, sp.leftIndent)
+        }
+    }
+    let (sizeScale, yShift) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
+    let topShift = 0.8 * v.fontSize * (1.0 - sizeScale) + yShift
+    return (left * scale.h, topShift * scale.v, (right - left) * scale.h, pointTextHeight(v, lines: layout.lines.count) * scale.v)
 }
 
 /// Where the caret is drawn in the text's own frame: its top and bottom points.

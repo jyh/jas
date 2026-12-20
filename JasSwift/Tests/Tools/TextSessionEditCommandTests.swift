@@ -421,12 +421,21 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
         for k in ["Home", "Z"] { _ = tool.onKeyEvent(ctx, k, KeyMods()) }
         // What each element that was there wears, whatever it became.
         func wears(_ e: Element) -> [String] {
-            let own = "\(e.id ?? "-") \(e.name ?? "-") \(e.opacity) \(String(describing: e.transform))"
+            let own = "\(e.id ?? "-") \(e.name ?? "-") \(e.opacity) \(String(describing: e.transform)) \(e.blendMode)"
             if case .group(let g) = e { return [own] + g.children.flatMap(wears) }
             return [own]
         }
         let was = doc.layers.flatMap { $0.children.flatMap(wears) }, now = model.document.layers.flatMap { $0.children.flatMap(wears) }
-        #expect(now.starts(with: was), "\(c["name"] ?? ""): wore \(was), wears \(now)")
+        var j = now.startIndex
+        let kept = was.allSatisfy { w in
+            while j < now.endIndex {
+                let hit = now[j] == w
+                j = now.index(after: j)
+                if hit { return true }
+            }
+            return false
+        }
+        #expect(kept, "\(c["name"] ?? ""): wore \(was), wears \(now)")
         #expect(model.document.layers.flatMap { $0.children.flatMap(letters) } == (c["after"] as? [String]),
                 "\(c["tool"] ?? "") \(c["name"] ?? "") at \(view.zoom)")
     }
@@ -843,4 +852,86 @@ private func pathLetters() -> Double {
     fs.setInsertion(3, extend: false)
     let (ftop, _) = try #require(ftool.caret(fctx))
     #expect(abs(ftop.0 - ft.x) < 1e-4, "area text dx must not shift wrapped line 2: got \(ftop.0) want \(ft.x)")
+}
+
+/// Row 575: probes for items (4)-(11) on text boxes, carets, presses, scales, and box-height.
+@Test func row575TextCaretBoxAndPressProbes() throws {
+    func open(_ inner: String) -> Document {
+        svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>"# + inner + "</g></svg>")
+    }
+    func clickAndType(_ inner: String, _ x: Double, _ y: Double) -> [String] {
+        let model = Model(document: open(inner)), ctx = context(model)
+        let tool = TypeTool()
+        click(tool, ctx, (x, y))
+        _ = tool.onKeyEvent(ctx, "Z", KeyMods())
+        return model.document.layers[0].children.compactMap { if case .text(let t) = $0 { return t.content } else { return nil } }
+    }
+
+    // (4) Bullet inside point text's box, and click on bullet opens the text.
+    let bulletSvg = #"<text x="100" y="200" font-family="Arial" font-size="40" fill="rgb(0,0,0)" stroke="none"><tspan jas:role="paragraph" jas:list-style="bullet-disc"></tspan><tspan>ab</tspan></text>"#
+    let bulletBox = open(bulletSvg).getElement([0, 0]).bounds
+    #expect(abs(bulletBox.x - 75.0) < 1e-4, "(4) bullet box x=\(bulletBox.x), want 75")
+    #expect(clickAndType(bulletSvg, 76, 140) == ["Zab"], "(4) click on bullet")
+
+    // (5) Second click 3pt right of empty point text stays in the one text.
+    let m5 = Model(), c5 = context(m5), t5 = TypeTool()
+    click(t5, c5, (100, 100))
+    click(t5, c5, (103, 100))
+    #expect(m5.document.layers[0].children.count == 1, "(5) second click 3pt right created a second empty text")
+
+    // (6) Flat text with text-transform="uppercase" / font-variant="small-caps" boxes the cased letters.
+    let upperW = open(#"<text x="100" y="200" font-family="Helvetica" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)">iii</text>"#).getElement([0, 0]).bounds.width
+    let capsW = open(#"<text x="100" y="200" font-family="Helvetica" font-size="40" fill="rgb(0,0,0)">III</text>"#).getElement([0, 0]).bounds.width
+    let scW = open(#"<text x="100" y="200" font-family="Helvetica" font-size="40" font-variant="small-caps" fill="rgb(0,0,0)">iii</text>"#).getElement([0, 0]).bounds.width
+    #expect(abs(upperW - capsW) < 1e-4, "(6) uppercase width \(upperW) != III \(capsW)")
+    #expect(abs(scW - capsW) < 1e-4, "(6) small-caps width \(scW) != III \(capsW)")
+
+    // (7) Baseline shift moves the point text's box with the letters.
+    let raisedSvg = #"<text x="100" y="200" font-family="Arial" font-size="40" baseline-shift="40pt" fill="rgb(0,0,0)">ab</text>"#
+    let raisedBox = open(raisedSvg).getElement([0, 0]).bounds
+    #expect(abs(raisedBox.y - 86.0) < 1e-4 && abs(raisedBox.height - 30.0) < 1e-4, "(7) raised box \(raisedBox)")
+    #expect(clickAndType(raisedSvg, 80, 100) == ["Zab"], "(7) click on raised letters")
+
+    // (8) Caret in empty centred, right, indented, or bulleted text.
+    let emptyCases: [(String, String, Double)] = [
+        ("centred", #"<text x="100" y="200" font-size="40" style="inline-size: 400px; white-space: pre-wrap;" jas:box-height="200" fill="rgb(0,0,0)"><tspan jas:role="paragraph" text-align="center"></tspan><tspan></tspan></text>"#, 225.0),
+        ("right", #"<text x="100" y="200" font-size="40" style="inline-size: 400px; white-space: pre-wrap;" jas:box-height="200" fill="rgb(0,0,0)"><tspan jas:role="paragraph" text-align="right"></tspan><tspan></tspan></text>"#, 375.0),
+        ("indented", #"<text x="100" y="200" font-size="40" fill="rgb(0,0,0)"><tspan jas:role="paragraph" jas:left-indent="10" text-indent="8"></tspan><tspan></tspan></text>"#, 93.0),
+        ("bulleted", #"<text x="100" y="200" font-size="40" fill="rgb(0,0,0)"><tspan jas:role="paragraph" jas:left-indent="10" jas:list-style="bullet-disc"></tspan><tspan></tspan></text>"#, 97.0),
+    ]
+    for (label, inner, wantX) in emptyCases {
+        let doc = open(inner)
+        guard case .text(let t) = doc.getElement([0, 0]) else { Issue.record(Comment(rawValue: label)); continue }
+        let got = caretLine(t, anchored(t, textAsDrawn(t).layout), 0)
+        #expect(abs(got.x - wantX) < 1e-4, "(8) empty \(label) caret x=\(got.x), want \(wantX)")
+    }
+
+    // (9) Multi-line baseline shift press + highlight top.
+    let s1 = "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" baseline-shift=\"20pt\">ab\ncd</text>"
+    let s2 = "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" baseline-shift=\"sub\" line-height=\"20pt\">ab\ncd</text>"
+    let s3 = "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" baseline-shift=\"sub\">ab\ncd</text>"
+    #expect(clickAndType(s1, 75, 157) == ["ab\nZcd"], "(9) s1")
+    #expect(clickAndType(s2, 75, 149.7) == ["Zab\ncd"], "(9) s2")
+    #expect(clickAndType(s3, 75, 153) == ["Zab\ncd"], "(9) s3")
+    let supDoc = open("<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" baseline-shift=\"super\">ab\ncd</text>")
+    if case .text(let supT) = supDoc.getElement([0, 0]) {
+        let supLay = textAsDrawn(supT).layout
+        #expect(abs(supT.y + supLay.lines[0].top - 122.7) < 1e-4, "(9) super highlight top \(supT.y + supLay.lines[0].top)")
+    }
+
+    // (10) Scale 0, negative, NaN, inf fall back to 1.0.
+    let s0 = "<text x=\"100\" y=\"200\" font-family=\"Arial\" font-size=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" horizontal-scale=\"0\">ab\ncd</text>"
+    #expect(clickAndType(s0, 75, 140) == ["Zab\ncd"], "(10) scale=0 click")
+    for bad in ["0", "-100", "nan", "inf"] {
+        let b = open(#"<text x="100" y="200" font-size="40" horizontal-scale="\#(bad)" vertical-scale="\#(bad)" fill="rgb(0,0,0)">ab</text>"#).getElement([0, 0]).bounds
+        #expect(b.width.isFinite && b.width > 0 && b.height.isFinite && b.height > 0, "(10) bad scale=\(bad): \(b)")
+    }
+
+    // (11) jas:box-height="inf" / "nan" falls back to finite positive height.
+    for bad in ["inf", "nan"] {
+        let d = open(#"<text x="10" y="30" font-size="16" style="inline-size: 110px; white-space: pre-wrap;" jas:box-height="\#(bad)">ete a Noel</text>"#)
+        if case .text(let t) = d.getElement([0, 0]) {
+            #expect(t.height.isFinite && t.height > 0 && t.height < 1e6, "(11) box-height=\(bad): \(t.height)")
+        }
+    }
 }

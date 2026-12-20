@@ -413,11 +413,21 @@ pub fn leading(e: &crate::geometry::element::TextElem, size: f64) -> f64 {
 /// Put every line of `layout` on its baseline: 0.8 of the element's own size
 /// under the line's top, whatever the leading, moved by the baseline shift's
 /// `dy` (TYPE_TOOL.md "Where the lines and the caret are"). The layout knows
-/// one number, the leading, and sets the first line by that.
+/// one number, the leading, and sets the first line by that. Each line's and
+/// glyph's `top` shifts with the letters so hit-testing and selection
+/// highlights match the drawn glyphs.
 pub fn settle(e: &crate::geometry::element::TextElem, layout: &mut TextLayout, dy: f64) {
+    let scale = baseline_shift(e).map_or(1.0, |(s, _)| s);
+    let top_shift = 0.8 * e.font_size * (1.0 - scale) + dy;
     let baseline = |top: f64| top + 0.8 * e.font_size + dy;
-    for l in &mut layout.lines { l.baseline_y = baseline(l.top); }
-    for g in &mut layout.glyphs { g.baseline_y = baseline(g.top); }
+    for l in &mut layout.lines {
+        l.baseline_y = baseline(l.top);
+        l.top += top_shift;
+    }
+    for g in &mut layout.glyphs {
+        g.baseline_y = baseline(g.top);
+        g.top += top_shift;
+    }
 }
 
 /// Whether a range of a text on one line is moved along it (`dx`) or has a
@@ -589,9 +599,20 @@ pub fn layout_as_drawn(
 }
 
 /// The horizontal and vertical scale the canvas draws a text's letters with,
-/// about the text's own corner; 1 where there is none or it does not read.
+/// about the text's own corner; 1 where there is none or it does not read
+/// (or is non-positive / non-finite).
 pub fn letter_scale(e: &crate::geometry::element::TextElem) -> (f64, f64) {
-    let read = |s: &str| if s.is_empty() { 1.0 } else { s.trim().parse::<f64>().map_or(1.0, |v| v / 100.0) };
+    let read = |s: &str| {
+        if s.is_empty() {
+            1.0
+        } else {
+            s.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map_or(1.0, |v| v / 100.0)
+        }
+    };
     (read(&e.horizontal_scale), read(&e.vertical_scale))
 }
 
@@ -620,8 +641,19 @@ pub fn moved_letters_box(
         }
         return Some((min_x, min_y, max_x - min_x, max_y - min_y));
     }
-    let plain = [&e.letter_spacing, &e.kerning, &e.horizontal_scale, &e.vertical_scale, &e.baseline_shift].iter().all(|s| s.is_empty());
-    if plain && e.render_is_flat() && !e.tspans.iter().any(|t| t.jas_role.as_deref() == Some("paragraph")) {
+    let plain = [
+        &e.letter_spacing,
+        &e.kerning,
+        &e.horizontal_scale,
+        &e.vertical_scale,
+        &e.baseline_shift,
+        &e.text_transform,
+        &e.font_variant,
+    ]
+    .iter()
+    .all(|s| s.is_empty());
+    let has_para = e.tspans.iter().any(|t| t.jas_role.as_deref() == Some("paragraph"));
+    if plain && e.render_is_flat() && !has_para {
         return None;
     }
     let layout = anchored(e, layout_as_drawn(e, measurer));
@@ -630,9 +662,18 @@ pub fn moved_letters_box(
         let from = layout.line_x(i);
         (from, layout.glyphs[l.glyph_start..l.glyph_end].last().map_or(from, |g| g.right))
     };
-    let (left, right) = (0..layout.lines.len()).map(ends).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
+    let (mut left, mut right) = (0..layout.lines.len()).map(ends).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
+    if has_para {
+        let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(&e.tspans, &e.content(), false);
+        for m in crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments) {
+            left = left.min(m.indent);
+            right = right.max(m.indent);
+        }
+    }
+    let (scale, dy) = baseline_shift(e).unwrap_or((1.0, 0.0));
+    let top_shift = 0.8 * e.font_size * (1.0 - scale) + dy;
     let (h, v) = letter_scale(e);
-    Some((left * h, 0.0, (right - left) * h, point_text_height(e, layout.lines.len()) * v))
+    Some((left * h, top_shift * v, (right - left) * h, point_text_height(e, layout.lines.len()) * v))
 }
 
 /// From a point text's `y` to 0.2 of its size under the last of its `lines`,

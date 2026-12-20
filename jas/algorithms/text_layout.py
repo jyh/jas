@@ -556,7 +556,28 @@ def layout_with_paragraphs(
     if cursor < n:
         segs.append(ParagraphSegment(char_start=cursor, char_end=n))
     if not segs:
-        segs.append(ParagraphSegment(char_start=0, char_end=n))
+        if paragraphs:
+            p = paragraphs[0]
+            segs.append(ParagraphSegment(
+                char_start=0, char_end=n,
+                left_indent=p.left_indent, right_indent=p.right_indent,
+                first_line_indent=p.first_line_indent,
+                space_before=p.space_before, space_after=p.space_after,
+                text_align=p.text_align,
+                list_style=p.list_style, marker_gap=p.marker_gap,
+                hanging_punctuation=p.hanging_punctuation,
+                word_spacing_min=p.word_spacing_min,
+                word_spacing_desired=p.word_spacing_desired,
+                word_spacing_max=p.word_spacing_max,
+                last_line_align=p.last_line_align,
+                hyphenate=p.hyphenate,
+                hyphenate_min_word=p.hyphenate_min_word,
+                hyphenate_min_before=p.hyphenate_min_before,
+                hyphenate_min_after=p.hyphenate_min_after,
+                hyphenate_bias=p.hyphenate_bias,
+                hyphenate_capitalized=p.hyphenate_capitalized))
+        else:
+            segs.append(ParagraphSegment(char_start=0, char_end=n))
 
     all_glyphs: list[Glyph] = []
     all_lines: list[LineInfo] = []
@@ -785,7 +806,7 @@ def build_paragraph_segments(
             cursor += body_chars
     if current is not None:
         current.char_end = min(cursor, total_chars)
-        if current.char_end > current.char_start:
+        if current.char_end > current.char_start or (not segs and total_chars == 0):
             segs.append(current)
     return segs
 

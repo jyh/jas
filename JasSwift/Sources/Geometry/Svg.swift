@@ -3333,7 +3333,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             }
         }
         var th = 0.0
-        if tw > 0, let h = elem.attribute(forName: "jas:box-height")?.stringValue.flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), h > 0 {
+        if tw > 0, let h = elem.attribute(forName: "jas:box-height")?.stringValue.flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), h.isFinite, h > 0 {
             th = toPt(h)
         } else if tw > 0 {
             // A file that does not say it (none did before 2026-12-18, nor does
