@@ -1328,9 +1328,29 @@ class Text(Element):
         layout = layout_with_paragraphs(self.content, 0.0, leading, segments, lambda s: 0.0)
         return layout.lines[-1].top + self.font_size
 
+    def face_measurer(self, family: str, weight: str, style: str, size: float):
+        """Measure text in the given face, matching ``measure_line_widths``."""
+        try:
+            from PySide6.QtGui import QFont, QFontMetricsF, QGuiApplication
+            if isinstance(QGuiApplication.instance(), QGuiApplication):
+                font = QFont(family, int(size))
+                if weight == "bold":
+                    font.setBold(True)
+                if style in ("italic", "oblique"):
+                    font.setItalic(True)
+                fm = QFontMetricsF(font)
+                return fm.horizontalAdvance
+        except (ImportError, RuntimeError):
+            pass
+        return lambda s: len(s) * size * APPROX_CHAR_WIDTH_FACTOR
+
     def bounds(self) -> tuple[float, float, float, float]:
         if self.is_area_text:
             return (self.x, self.y, self.width, self.height)
+        from algorithms.text_layout import is_nudged, moved_letters_box
+        if is_nudged(self):
+            left, top, width, height = moved_letters_box(self, self.face_measurer)
+            return (self.x + left, self.y + top, width, height)
         # Treat self.y as the top of the run (matching the in-place
         # editor's rendering of (e.x, e.y) at the layout origin). Each line
         # sits at `x + anchor_shift(its width)`. One anchor governs every

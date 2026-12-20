@@ -92,14 +92,20 @@ impl TypeTool {
         Some((t, layout))
     }
 
-    /// The caret's line in the text's own frame: its x, its top and its bottom
+    /// The caret's line `(top, bottom)` in the text's own frame
     /// (TYPE_TOOL.md "Where the lines and the caret are").
-    pub(crate) fn caret(&self, model: &Model) -> Option<(f64, f64, f64)> {
+    pub(crate) fn caret(&self, model: &Model) -> Option<((f64, f64), (f64, f64))> {
         let (t, lay) = self.build_layout(model)?;
-        let (x, baseline, _) = lay.cursor_xy(self.session.as_ref()?.insertion);
+        let insertion = self.session.as_ref()?.insertion;
+        if crate::algorithms::text_runs::is_nudged(&t) {
+            let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
+            return Some(crate::algorithms::text_runs::moved_caret(&t, &ranges, insertion));
+        }
+        let (x, baseline, _) = lay.cursor_xy(insertion);
         let size = t.font_size * crate::algorithms::text_runs::baseline_shift(&t).map_or(1.0, |(s, _)| s);
         let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
-        Some((t.x + x * h, t.y + (baseline - 0.8 * size) * v, t.y + (baseline + 0.2 * size) * v))
+        let cx = t.x + x * h;
+        Some(((cx, t.y + (baseline - 0.8 * size) * v), (cx, t.y + (baseline + 0.2 * size) * v)))
     }
 
     /// The Text a press at (x, y) opens ([`top_element_to_open`]), by its draw
@@ -117,6 +123,10 @@ impl TypeTool {
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((t, lay)) = self.build_layout(model) else { return 0; };
         let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
+        if crate::algorithms::text_runs::is_nudged(&t) {
+            let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
+            return crate::algorithms::text_runs::moved_hit_test(&t, &ranges, x, y);
+        }
         let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
         lay.hit_test((x - t.x) / h, (y - t.y) / v)
     }
@@ -730,8 +740,32 @@ impl CanvasTool for TypeTool {
         // Selection rectangles.
         if session.has_selection() {
             let (lo, hi) = session.selection_range();
-            let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
             ctx.set_fill_style_str(&sel_color);
+            if crate::algorithms::text_runs::is_nudged(&t) {
+                let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
+                for r in &ranges {
+                    let (r_lo, r_hi) = (r.start.max(lo), r.end.min(hi));
+                    if r_lo >= r_hi { continue; }
+                    let (x_lo, x_hi) = (r.edges[r_lo - r.start], r.edges[r_hi - r.start]);
+                    let (y0, y1) = (-0.8 * r.size, 0.2 * r.size);
+                    let at = |lx: f64, ly: f64| {
+                        let (px, py) = r.transform.apply_point(lx, ly);
+                        (t.x + px, t.y + py)
+                    };
+                    let p0 = at(x_lo, y0);
+                    let p1 = at(x_hi, y0);
+                    let p2 = at(x_hi, y1);
+                    let p3 = at(x_lo, y1);
+                    ctx.begin_path();
+                    ctx.move_to(p0.0, p0.1);
+                    ctx.line_to(p1.0, p1.1);
+                    ctx.line_to(p2.0, p2.1);
+                    ctx.line_to(p3.0, p3.1);
+                    ctx.close_path();
+                    ctx.fill();
+                }
+            } else {
+            let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
             for (line_idx, line) in lay.lines.iter().enumerate() {
                 let line_lo = line.start.max(lo);
                 let line_hi = line.end.min(hi);
@@ -758,6 +792,7 @@ impl CanvasTool for TypeTool {
                 };
                 ctx.fill_rect(t.x + x_lo * h, t.y + line.top * v, (x_hi - x_lo) * h, line.height * v);
             }
+            }
         }
 
         // The bounding box around the edited text is not drawn
@@ -771,12 +806,12 @@ impl CanvasTool for TypeTool {
         // Caret (only if no selection or anchor==insertion, but we always
         // draw it at the insertion edge — even with a selection — so the
         // user can see where new typing will land).
-        if cursor_visible(session.blink_epoch_ms) && let Some((x, top, bottom)) = self.caret(model) {
+        if cursor_visible(session.blink_epoch_ms) && let Some(((tx, ty), (bx, by))) = self.caret(model) {
             ctx.set_stroke_style_str(&caret_color);
-            ctx.set_line_width(caret_width(model, frame.as_ref(), 0.0));
+            ctx.set_line_width(caret_width(model, frame.as_ref(), (tx - bx).atan2(by - ty)));
             ctx.begin_path();
-            ctx.move_to(x, top);
-            ctx.line_to(x, bottom);
+            ctx.move_to(tx, ty);
+            ctx.line_to(bx, by);
             ctx.stroke();
         }
         // The view transform pops here via `_ctx_guard`'s Drop — the same
@@ -1251,8 +1286,8 @@ mod tests {
                     let x = 75.0 + (start + widths[first..i].iter().sum::<f64>()) * h;
                     tool.edit_session_mut().unwrap().set_insertion(i, false);
                     let got = tool.caret(&model).unwrap();
-                    let want = (x, baseline - 0.8 * size, baseline + 0.2 * size);
-                    if [got.0 - want.0, got.1 - want.1, got.2 - want.2].iter().any(|d| d.abs() > 1e-6) {
+                    let want = ((x, baseline - 0.8 * size), (x, baseline + 0.2 * size));
+                    if [got.0.0 - want.0.0, got.0.1 - want.0.1, got.1.0 - want.1.0, got.1.1 - want.1.1].iter().any(|d| d.abs() > 1e-6) {
                         wrong.push(format!("{name}: the caret before {i} is {got:?}, not {want:?}"));
                     }
                     let at = tool.cursor_at(&model, x, baseline - 0.3 * size);
@@ -1594,5 +1629,106 @@ mod tests {
         tool.on_key_event(&mut model, "Enter", KeyMods::default());
         tool.on_key_event(&mut model, "b", KeyMods::default());
         assert_eq!(tool.session.as_ref().unwrap().content, "a\nb");
+    }
+
+    /// Row 603: `paint/text.json`'s moved cases (`dx` and a range's own
+    /// transform) put the box, the caret and a press where the letters are
+    /// drawn — derived from each case's `same_as` plain texts.
+    #[test]
+    fn moved_ranges_box_caret_and_press_match_same_as() {
+        crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
+            let corpus: serde_json::Value = serde_json::from_str(
+                include_str!(concat!("../../../test_fixtures/", "paint/text.json"))).unwrap();
+            let cases = corpus["cases"].as_array().unwrap();
+            let find = |name: &str| cases.iter().find(|c| c["name"] == name).unwrap();
+            let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 200" width="400" height="200">{body}</svg>"#));
+            let eval_box = |doc: &crate::document::document::Document, path: &[usize]| {
+                crate::document::evaluated_bounds::element_evaluated_bbox(doc, path).unwrap()
+            };
+            let mut wrong = vec![];
+            for name in ["moved_along", "a_range_with_its_own_transform", "moved_along_from_the_end", "moved_along_and_raised"] {
+                let c = find(name);
+                let drawn_doc = open(c["drawn"].as_str().unwrap());
+                let same_doc = open(c["same_as"].as_str().unwrap());
+                let same_children = same_doc.layers[0].children().unwrap();
+                let mut same_box = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+                for k in 0..same_children.len() {
+                    let (x, y, w, h) = eval_box(&same_doc, &[0, k]);
+                    same_box = (same_box.0.min(x), same_box.1.min(y), same_box.2.max(x + w), same_box.3.max(y + h));
+                }
+                let want_box = (same_box.0, same_box.1, same_box.2 - same_box.0, same_box.3 - same_box.1);
+                let got_box = eval_box(&drawn_doc, &[0, 0]);
+                if [got_box.0 - want_box.0, got_box.1 - want_box.1, got_box.2 - want_box.2, got_box.3 - want_box.3]
+                    .iter().any(|d| d.abs() > 1e-4)
+                {
+                    wrong.push(format!("{name}: box {got_box:?} != same_as {want_box:?}"));
+                }
+
+                // Caret and press for every cursor position 0..=n, derived from `same_as`.
+                let Element::Text(t) = drawn_doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("{name}") };
+                let mut model = Model::new(drawn_doc.clone(), None);
+                let mut tool = TypeTool::new();
+                tool.begin_session_existing(&mut model, vec![0, 0], &t, 0);
+                let n = t.content().chars().count();
+                let mut same_carets: Vec<((f64, f64), (f64, f64))> = vec![];
+                for k in 0..same_children.len() {
+                    let Element::Text(st) = same_doc.get_element(&vec![0, k]).unwrap().clone() else { continue };
+                    let mut sm = Model::new(same_doc.clone(), None);
+                    let mut stool = TypeTool::new();
+                    stool.begin_session_existing(&mut sm, vec![0, k], &st, 0);
+                    let sn = st.content().chars().count();
+                    let tf = st.common.transform;
+                    let limit = if k + 1 == same_children.len() { sn + 1 } else { sn };
+                    for j in 0..limit {
+                        stool.edit_session_mut().unwrap().set_insertion(j, false);
+                        let (c0, c1) = stool.caret(&sm).unwrap();
+                        let p0 = tf.map_or(c0, |m| m.apply_point(c0.0, c0.1));
+                        let p1 = tf.map_or(c1, |m| m.apply_point(c1.0, c1.1));
+                        same_carets.push((p0, p1));
+                    }
+                }
+                assert_eq!(same_carets.len(), n + 1, "{name}: same_as char count");
+                let parent_tf = crate::document::evaluated_bounds::accumulated_transform(&drawn_doc, &[0, 0], true);
+                for (i, &(want_top, want_bot)) in same_carets.iter().enumerate() {
+                    tool.edit_session_mut().unwrap().set_insertion(i, false);
+                    let (got_top, got_bot) = tool.caret(&model).unwrap();
+                    if [got_top.0 - want_top.0, got_top.1 - want_top.1, got_bot.0 - want_bot.0, got_bot.1 - want_bot.1]
+                        .iter().any(|d| d.abs() > 1e-4)
+                    {
+                        wrong.push(format!("{name}[{i}]: caret ({got_top:?}, {got_bot:?}) != ({want_top:?}, {want_bot:?})"));
+                    }
+                    let mid = ((want_top.0 + want_bot.0) * 0.5, (want_top.1 + want_bot.1) * 0.5);
+                    let page = parent_tf.map_or(mid, |m| m.apply_point(mid.0, mid.1));
+                    let at = tool.cursor_at(&model, page.0, page.1);
+                    if at != i {
+                        wrong.push(format!("{name}[{i}]: cursor_at({page:?}) = {at}, want {i}"));
+                    }
+                }
+                // Opening press on the last letter's caret midpoint must hit the text's box and open it.
+                let (last_top, last_bot) = same_carets[n - 1];
+                let mid = ((last_top.0 + last_bot.0) * 0.5, (last_top.1 + last_bot.1) * 0.5);
+                let page = parent_tf.map_or(mid, |m| m.apply_point(mid.0, mid.1));
+                let mut open_model = Model::new(drawn_doc.clone(), None);
+                let mut open_tool = TypeTool::new();
+                open_tool.on_press(&mut open_model, page.0, page.1, false, false);
+                open_tool.on_release(&mut open_model, page.0, page.1, false, false);
+                match open_tool.session() {
+                    Some(s) if s.path == vec![0, 0] && s.insertion == n - 1 => {}
+                    other => wrong.push(format!("{name}: opening press at {page:?} gave {other:?}, want insertion {}", n - 1)),
+                }
+            }
+            // Control: `a_range_moved_along_in_a_frame` is area text, so `dx` is NOT drawn and does NOT move the caret.
+            let frame_case = find("a_range_moved_along_in_a_frame");
+            let frame_doc = open(frame_case["drawn"].as_str().unwrap());
+            let Element::Text(ft) = frame_doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("frame") };
+            assert!(!crate::algorithms::text_runs::is_nudged(&ft), "area text is not nudged");
+            let mut fm = Model::new(frame_doc, None);
+            let mut ftool = TypeTool::new();
+            ftool.begin_session_existing(&mut fm, vec![0, 0], &ft, 3);
+            let ((fx, _), _) = ftool.caret(&fm).unwrap();
+            assert!((fx - ft.x).abs() < 1e-4, "area text dx must not shift wrapped line 2: got {fx} want {}", ft.x);
+            assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+        });
     }
 }

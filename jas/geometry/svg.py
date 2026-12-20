@@ -220,6 +220,11 @@ def _tspan_svg(t) -> str:
     # by splitting the tspan into one per glyph.
     if t.rotate is not None:
         attrs += f' rotate="{_fmt(t.rotate)}"'
+    if t.baseline_shift is not None:
+        attrs += f' baseline-shift="{_fmt(t.baseline_shift)}pt"'
+    if t.dx is not None:
+        attrs += f' dx="{_fmt(t.dx)}em"'
+    attrs += _transform_attr(t.transform)
     if t.jas_role is not None:
         attrs += f' jas:role="{escape(t.jas_role)}"'
     if t.jas_left_indent is not None:
@@ -2212,6 +2217,27 @@ def _parse_tspan(node) -> list:
         except ValueError: return None
     def _opt_bool(s):
         return None if s is None else (s == "true")
+    def _parse_tspan_baseline_shift(raw):
+        if raw is None:
+            return None
+        s = raw.strip()
+        if s.endswith("pt"):
+            return _opt_float(s[:-2].strip())
+        if s.endswith("px"):
+            v = _opt_float(s[:-2].strip())
+            return _pt(v) if v is not None else None
+        v = _opt_float(s)
+        return _pt(v) if v is not None else None
+    def _parse_em(raw):
+        if raw is None:
+            return None
+        s = raw.strip()
+        if not s.endswith("em"):
+            return None
+        return _opt_float(s[:-2].strip())
+    baseline_shift = _parse_tspan_baseline_shift(node.get("baseline-shift"))
+    dx = _parse_em(node.get("dx"))
+    transform = _parse_transform(node)
     jas_left_indent = _opt_float(_jas_get(node, "left-indent"))
     jas_right_indent = _opt_float(_jas_get(node, "right-indent"))
     jas_hyphenate = _opt_bool(_jas_get(node, "hyphenate"))
@@ -2243,7 +2269,8 @@ def _parse_tspan(node) -> list:
     base_kwargs = dict(
         font_family=font_family, font_size=font_size,
         font_style=font_style, font_weight=font_weight,
-        text_decoration=decoration, jas_role=jas_role,
+        text_decoration=decoration, baseline_shift=baseline_shift,
+        dx=dx, transform=transform, jas_role=jas_role,
         jas_left_indent=jas_left_indent,
         jas_right_indent=jas_right_indent,
         jas_hyphenate=jas_hyphenate,
@@ -2355,10 +2382,19 @@ def _collect_tspan_children(node):
     sequentially across the full flattened list.
     """
     from dataclasses import replace
+    from geometry.tspan import Tspan
+    if not any(_strip_ns(child.tag) == "tspan" for child in node):
+        return ()
+    def _is_indent(s: str | None) -> bool:
+        return not s or ("\n" in s and not s.strip())
     flat = []
+    if not _is_indent(node.text):
+        flat.append(Tspan(id=0, content=node.text))
     for child in node:
         if _strip_ns(child.tag) == "tspan":
             flat.extend(_parse_tspan(child))
+        if not _is_indent(child.tail):
+            flat.append(Tspan(id=0, content=child.tail))
     return tuple(replace(t, id=i) for i, t in enumerate(flat))
 
 

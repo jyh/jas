@@ -709,7 +709,7 @@ pub fn takes_the_runs(t: &crate::geometry::element::TextElem) -> bool {
 /// Whether a range of a text on one line is moved along it or has a transform of its
 /// own. A text of several lines keeps its lines, and neither is drawn there.
 fn nudged(t: &crate::geometry::element::TextElem) -> bool {
-    !t.is_area_text() && !t.content().contains('\n') && t.tspans.iter().any(|s| s.dx.is_some() || s.transform.is_some())
+    crate::algorithms::text_runs::is_nudged(t)
 }
 
 fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {

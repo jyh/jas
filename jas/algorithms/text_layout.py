@@ -1253,3 +1253,143 @@ def _justify_layout_segment(
 
     return TextLayout(glyphs=all_glyphs, lines=all_lines,
                       font_size=font_size, char_count=n)
+
+
+@dataclass(frozen=True)
+class MovedRange:
+    """One non-empty range of a single-line moved point text (``dx`` or a
+    range's own transform), placed as the renderers draw it. ``transform`` maps
+    range-local coordinates (baseline at y = 0, y down) into element-relative
+    coordinates (origin at ``(elem.x, elem.y)``). Mirrors Rust ``MovedRange``."""
+    start: int
+    end: int
+    size: float
+    transform: object
+    edges: tuple[float, ...]
+
+
+def is_nudged(elem) -> bool:
+    """Whether a range of a text on one line is moved along it (``dx``) or has
+    a transform of its own. Mirrors Rust ``text_runs::is_nudged``."""
+    return (
+        not elem.is_area_text
+        and "\n" not in elem.content
+        and any(t.dx is not None or t.transform is not None for t in elem.tspans)
+    )
+
+
+def moved_ranges(elem, measure_face: Callable[[str, str, str, float], Callable[[str], float]]) -> list[MovedRange]:
+    """Each non-empty range of a nudged single-line point text, in the frame the
+    canvas draws it in (element-relative: add ``(elem.x, elem.y)`` for element
+    space). Mirrors Rust ``text_runs::moved_ranges``."""
+    from geometry.element import Transform
+    parts = []
+    at = 0
+    for t in elem.tspans:
+        if not t.content:
+            continue
+        family = t.font_family if t.font_family is not None else elem.font_family
+        size = t.font_size if t.font_size is not None else elem.font_size
+        weight = t.font_weight if t.font_weight is not None else elem.font_weight
+        style = t.font_style if t.font_style is not None else (
+            "italic" if elem.font_style in ("italic", "oblique") else "normal"
+        )
+        m = measure_face(family, weight, style, size)
+        ws = letter_widths(t.content, m)
+        width = sum(ws)
+        dx_px = (t.dx or 0.0) * size
+        end = at + len(ws)
+        parts.append((t, at, end, size, dx_px, ws, width))
+        at = end
+    total = sum(dx_px + width for _, _, _, _, dx_px, _, width in parts)
+    pen_x = elem.anchor_shift(total)
+    out: list[MovedRange] = []
+    for t, start, end, size, dx_px, ws, width in parts:
+        pen_x += dx_px
+        baseline_y = 0.8 * elem.font_size - (t.baseline_shift or 0.0)
+        tr = Transform.translate(pen_x, baseline_y)
+        if t.transform is not None:
+            tr = tr.multiply(t.transform)
+        if t.rotate:
+            tr = tr.multiply(Transform.rotate(t.rotate))
+        edges = [0.0]
+        acc = 0.0
+        for w in ws:
+            acc += w
+            edges.append(acc)
+        out.append(MovedRange(start=start, end=end, size=size, transform=tr, edges=tuple(edges)))
+        pen_x += width
+    return out
+
+
+def moved_letters_box(elem, measure_face: Callable[[str, str, str, float], Callable[[str], float]]) -> tuple[float, float, float, float]:
+    """Element-relative ``(left, top, width, height)`` of a nudged single-line
+    point text. Mirrors Rust ``text_runs::moved_letters_box`` (nudged arm)."""
+    ranges = moved_ranges(elem, measure_face)
+    if not ranges:
+        return (0.0, 0.0, 0.0, elem.font_size)
+    min_x = float("inf")
+    min_y = float("inf")
+    max_x = float("-inf")
+    max_y = float("-inf")
+    for r in ranges:
+        w = r.edges[-1] if r.edges else 0.0
+        for lx, ly in ((0.0, -0.8 * r.size), (w, -0.8 * r.size),
+                       (0.0, 0.2 * r.size), (w, 0.2 * r.size)):
+            px, py = r.transform.apply_point(lx, ly)
+            if px < min_x: min_x = px
+            if py < min_y: min_y = py
+            if px > max_x: max_x = px
+            if py > max_y: max_y = py
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+def moved_caret(elem, ranges: list[MovedRange], cursor: int) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Caret segment ``(top, bottom)`` in ``elem``'s own frame for a nudged
+    text. Mirrors Rust ``text_runs::moved_caret``."""
+    if not ranges:
+        return ((elem.x, elem.y), (elem.x, elem.y + elem.font_size))
+    chosen = None
+    lx = 0.0
+    for r in ranges:
+        if r.start <= cursor < r.end:
+            chosen = r
+            lx = r.edges[cursor - r.start]
+            break
+    if chosen is None:
+        chosen = ranges[-1]
+        lx = chosen.edges[-1] if chosen.edges else 0.0
+    tx, ty = chosen.transform.apply_point(lx, -0.8 * chosen.size)
+    bx, by = chosen.transform.apply_point(lx, 0.2 * chosen.size)
+    return ((elem.x + tx, elem.y + ty), (elem.x + bx, elem.y + by))
+
+
+def moved_hit_test(elem, ranges: list[MovedRange], x: float, y: float) -> int:
+    """Map a point ``(x, y)`` in ``elem``'s own frame to a cursor index for a
+    nudged text. Mirrors Rust ``text_runs::moved_hit_test``."""
+    import math
+    if not ranges:
+        return 0
+    px, py = x - elem.x, y - elem.y
+    best_dist = float("inf")
+    best_idx = 0
+    for r in ranges:
+        y0, y1 = -0.8 * r.size, 0.2 * r.size
+        inv = r.transform.inverse()
+        for k in range(r.end - r.start):
+            x0, x1 = r.edges[k], r.edges[k + 1]
+            if inv is not None:
+                lx, ly = inv.apply_point(px, py)
+                cx = max(x0, min(x1, lx))
+                cy = max(y0, min(y1, ly))
+                wx, wy = r.transform.apply_point(cx, cy)
+                dist = math.hypot(px - wx, py - wy)
+                idx = r.start + k if lx < (x0 + x1) * 0.5 else r.start + k + 1
+            else:
+                wx, wy = r.transform.apply_point((x0 + x1) * 0.5, (y0 + y1) * 0.5)
+                dist = math.hypot(px - wx, py - wy)
+                idx = r.start + k
+            if dist < best_dist or (dist == 0.0 and best_dist == 0.0):
+                best_dist = dist
+                best_idx = idx
+    return best_idx
