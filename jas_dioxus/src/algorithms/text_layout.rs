@@ -216,6 +216,23 @@ impl Default for ParagraphSegment {
     }
 }
 
+/// How much a line grows by each letter of `text`: a letter with the one after it,
+/// less that one alone, as a face sets some pairs closer and some as one sign
+/// (TYPE_TOOL.md, "Where the lines and the caret are"). The last one, and one before a
+/// line break, is as wide as it is alone.
+pub fn letter_widths(text: &str, measure: &Measurer<'_>) -> Vec<f64> {
+    let mut said = std::collections::HashMap::<(char, Option<char>), f64>::new();
+    let mut of = |a: char, b: Option<char>| *said.entry((a, b)).or_insert_with(|| measure(&std::iter::once(a).chain(b).collect::<String>()));
+    let mut rest = text.chars().peekable();
+    std::iter::from_fn(|| {
+        let a = rest.next()?;
+        Some(match rest.peek() {
+            Some(&b) if b != '\n' => of(a, Some(b)) - of(b, None),
+            _ => of(a, None),
+        })
+    }).collect()
+}
+
 /// Compute a wrapped layout for `content`.
 ///
 /// `max_width <= 0.0` disables wrapping (point text). `font_size` is used
@@ -226,7 +243,7 @@ pub fn layout(
     font_size: f64,
     measure: &Measurer<'_>,
 ) -> TextLayout {
-    layout_inner(content, max_width, font_size, None, measure, 0.0, None)
+    layout_inner(content, max_width, font_size, None, measure, 0.0, &letter_widths(content, measure))
 }
 
 /// Variant of [`layout`] that narrows the wrap width of line 0 by
@@ -241,7 +258,7 @@ pub fn layout_first_line_indent(
     measure: &Measurer<'_>,
     first_line_extra: f64,
 ) -> TextLayout {
-    layout_inner(content, max_width, font_size, None, measure, first_line_extra, None)
+    layout_inner(content, max_width, font_size, None, measure, first_line_extra, &letter_widths(content, measure))
 }
 
 /// Hyphenation options for greedy (non-justify) layout. When `Some`,
@@ -269,7 +286,7 @@ pub fn layout_with_hyphen(
     measure: &Measurer<'_>,
     first_line_extra: f64,
 ) -> TextLayout {
-    layout_inner(content, max_width, font_size, Some(opts), measure, first_line_extra, None)
+    layout_inner(content, max_width, font_size, Some(opts), measure, first_line_extra, &letter_widths(content, measure))
 }
 
 fn layout_inner(
@@ -279,7 +296,7 @@ fn layout_inner(
     hyph_opts: Option<HyphenOpts>,
     measure: &Measurer<'_>,
     first_line_extra: f64,
-    per_char: Option<&[f64]>,
+    widths: &[f64],
 ) -> TextLayout {
     let line_height = font_size;
     let ascent = font_size * 0.8;
@@ -288,17 +305,8 @@ fn layout_inner(
 
     let chars: Vec<char> = content.chars().collect();
     let n = chars.len();
-    // Per-character widths (a tspan's own font for each character, the
-    // multi-tspan plan): a span's width is the sum of its characters'. A
-    // wrong-length array is ignored, as Swift's `perCharWidths` is. Without
-    // them every width is exactly the measurer call it always was.
-    let pcw = per_char.filter(|w| w.len() == n);
-    let mw_str = |a: usize, b: usize, s: &str| -> f64 {
-        match pcw { Some(w) => w[a..b].iter().sum(), None => measure(s) }
-    };
-    let mw_ch = |i: usize, s: String| -> f64 {
-        match pcw { Some(w) => w[i], None => measure(&s) }
-    };
+    // A span is as wide as its letters together.
+    let span = |a: usize, b: usize| -> f64 { widths[a..b].iter().sum() };
 
     let mut idx = 0usize;
     let mut line_no = 0usize;
@@ -362,13 +370,12 @@ fn layout_inner(
             end += 1;
         }
         let token: String = chars[idx..end].iter().collect();
-        let token_w = mw_str(idx, end, &token);
+        let token_w = span(idx, end);
 
         if is_ws {
             // Whitespace token: place each char one at a time so we can mark
             // the trailing ones if we wrap inside it.
-            for (k, ch) in token.chars().enumerate() {
-                let cw = mw_ch(idx + k, ch.to_string());
+            for (k, &cw) in widths[idx..end].iter().enumerate() {
                 let glyph_idx = idx + k;
                 let g = Glyph {
                     idx: glyph_idx,
@@ -394,7 +401,7 @@ fn layout_inner(
             // *largest* prefix that still leaves room for the hyphen,
             // greedy-style. If no break fits, falls through to the
             // standard wrap below.
-            let mut hyphen_split: Option<(usize, f64)> = None;
+            let mut hyphen_split: Option<usize> = None;
             if let Some(opts) = hyph_opts {
                 let token_chars: Vec<char> = token.chars().collect();
                 let starts_capital = token_chars.first()
@@ -413,22 +420,18 @@ fn layout_inner(
                     // Try the largest valid break point first.
                     for bi in (1..token_chars.len()).rev() {
                         if !*breaks.get(bi).unwrap_or(&false) { continue; }
-                        let prefix: String = token_chars[..bi].iter().collect();
-                        let prefix_w = mw_str(idx, idx + bi, &prefix);
-                        if prefix_w + hyphen_w <= avail {
-                            hyphen_split = Some((bi, prefix_w));
+                        if span(idx, idx + bi) + hyphen_w <= avail {
+                            hyphen_split = Some(bi);
                             break;
                         }
                     }
                 }
             }
 
-            if let Some((split_at, prefix_w)) = hyphen_split {
+            if let Some(split_at) = hyphen_split {
                 // Emit the prefix glyphs on the current line, then the
                 // synthetic hyphen, then wrap.
-                let token_chars: Vec<char> = token.chars().collect();
-                for k in 0..split_at {
-                    let cw = mw_ch(idx + k, token_chars[k].to_string());
+                for (k, &cw) in widths[idx..idx + split_at].iter().enumerate() {
                     glyphs.push(Glyph {
                         idx: idx + k,
                         line: line_no,
@@ -457,7 +460,6 @@ fn layout_inner(
                     is_trailing_space: false,
                 });
                 let line_w = x + hyphen_w;
-                let _ = prefix_w;
                 // Push the line with trailing_hyphen=true.
                 let top = line_no as f64 * line_height;
                 lines.push(LineInfo {
@@ -481,16 +483,14 @@ fn layout_inner(
                 // tokenize it; simplest is to fall through and let the
                 // `else` Fits-on-line branch place the tail since it's
                 // a fresh token that starts at x=0.
-                let tail_chars = &token_chars[split_at..];
-                let tail_w: f64 = tail_chars.iter()
-                    .enumerate().map(|(k, c)| mw_ch(idx + k, c.to_string())).sum();
+                let tail = &widths[idx..end];
+                let tail_w: f64 = tail.iter().sum();
                 // Even the tail might overflow; reuse the long-word
                 // char-by-char path or just place it (max_width > tail_w
                 // is the common case).
                 if max_width > 0.0 && tail_w > line_max(line_no) {
                     // Char-by-char break.
-                    for (k, ch) in tail_chars.iter().enumerate() {
-                        let cw = mw_ch(idx + k, ch.to_string());
+                    for (k, &cw) in tail.iter().enumerate() {
                         if x + cw > line_max(line_no) && x > 0.0 {
                             push_line(&mut lines, line_no, line_start_char,
                                       idx + k, false, x);
@@ -512,8 +512,7 @@ fn layout_inner(
                     }
                 } else {
                     let mut cur_x = x;
-                    for (k, ch) in tail_chars.iter().enumerate() {
-                        let cw = mw_ch(idx + k, ch.to_string());
+                    for (k, &cw) in tail.iter().enumerate() {
                         glyphs.push(Glyph {
                             idx: idx + k,
                             line: line_no,
@@ -547,8 +546,7 @@ fn layout_inner(
 
         if max_width > 0.0 && token_w > line_max(line_no) && x == 0.0 {
             // Word longer than the box: break at character boundaries.
-            for (k, ch) in token.chars().enumerate() {
-                let cw = mw_ch(idx + k, ch.to_string());
+            for (k, &cw) in widths[idx..end].iter().enumerate() {
                 if x + cw > line_max(line_no) && x > 0.0 {
                     push_line(&mut lines, line_no, line_start_char, idx + k, false, x);
                     line_no += 1;
@@ -571,8 +569,7 @@ fn layout_inner(
         } else {
             // Fits on current line.
             let mut cur_x = x;
-            for (k, ch) in token.chars().enumerate() {
-                let cw = mw_ch(idx + k, ch.to_string());
+            for (k, &cw) in widths[idx..end].iter().enumerate() {
                 let g = Glyph {
                     idx: idx + k,
                     line: line_no,
@@ -646,12 +643,10 @@ pub fn layout_with_paragraphs(
     layout_with_paragraphs_widths(content, max_width, font_size, paragraphs, measure, None)
 }
 
-/// [`layout_with_paragraphs`] with optional PER-CHARACTER widths, one per
-/// character of `content`: each character measured in its own tspan's font,
-/// so a styled run wraps and positions by its own widths (Swift's
-/// `layoutTextWithParagraphs(…, perCharWidths:)`). A span's width is the sum
-/// of its characters'; an array whose length is not the character count is
-/// ignored. `None` is exactly [`layout_with_paragraphs`].
+/// [`layout_with_paragraphs`] with each letter's width given, one per character of
+/// `content`: each in its own tspan's font, so a styled run wraps and positions by
+/// its own widths (Swift's `layoutTextWithParagraphs(…, perCharWidths:)`). An array
+/// whose length is not the character count is ignored. `None` is [`letter_widths`].
 pub fn layout_with_paragraphs_widths(
     content: &str,
     max_width: f64,
@@ -662,7 +657,7 @@ pub fn layout_with_paragraphs_widths(
 ) -> TextLayout {
     let chars: Vec<char> = content.chars().collect();
     let n = chars.len();
-    let per_char = per_char.filter(|w| w.len() == n);
+    let widths = per_char.filter(|w| w.len() == n).map_or_else(|| letter_widths(content, measure), <[f64]>::to_vec);
     let line_height = font_size;
     let ascent = font_size * 0.8;
 
@@ -718,7 +713,7 @@ pub fn layout_with_paragraphs_widths(
         let has_list = seg.list_style.is_some();
         let list_indent = if has_list { seg.marker_gap } else { 0.0 };
         let slice: String = chars[seg.char_start..seg.char_end].iter().collect();
-        let seg_widths = per_char.map(|w| &w[seg.char_start..seg.char_end]);
+        let seg_widths = &widths[seg.char_start..seg.char_end];
         let effective_max_w = if max_width > 0.0 {
             (max_width - seg.left_indent - list_indent - seg.right_indent).max(0.0)
         } else {
@@ -1005,7 +1000,7 @@ fn justify_layout(
     font_size: f64,
     seg: &ParagraphSegment,
     measure: &Measurer<'_>,
-    per_char: Option<&[f64]>,
+    widths: &[f64],
 ) -> Option<TextLayout> {
     use crate::algorithms::knuth_plass::{compose, Item, Opts, PENALTY_INFINITY};
 
@@ -1013,16 +1008,9 @@ fn justify_layout(
     let ascent = font_size * 0.8;
     let chars: Vec<char> = content.chars().collect();
     let n = chars.len();
-    // Per-character widths, as in `layout_inner`: a span's width is the sum
-    // of its characters'; without them, exactly the measurer call. The glue
-    // (`space_w`) and the synthetic hyphen keep the measurer's font.
-    let pcw = per_char.filter(|w| w.len() == n);
-    let mw_str = |a: usize, b: usize, s: &str| -> f64 {
-        match pcw { Some(w) => w[a..b].iter().sum(), None => measure(s) }
-    };
-    let mw_ch = |i: usize, s: String| -> f64 {
-        match pcw { Some(w) => w[i], None => measure(&s) }
-    };
+    // As in `layout_inner`. The glue (`space_w`) and the synthetic hyphen keep the
+    // measurer's font.
+    let span = |a: usize, b: usize| -> f64 { widths[a..b].iter().sum() };
     if n == 0 {
         return Some(TextLayout {
             glyphs: Vec::new(),
@@ -1096,7 +1084,7 @@ fn justify_layout(
             let word_start = i;
             while i < slice_chars.len() && !slice_chars[i].is_whitespace() { i += 1; }
             let word: String = slice_chars[word_start..i].iter().collect();
-            let word_w = mw_str(para_start + word_start, para_start + i, &word);
+            let word_w = span(para_start + word_start, para_start + i);
             // Hyphenation candidates inside the word. Capitalized
             // words (proper nouns) are excluded unless explicitly
             // allowed — without this, "Trump" hyphenates to
@@ -1118,8 +1106,7 @@ fn justify_layout(
                 let mut cur = 0usize;
                 for (bi, &is_break) in breaks.iter().enumerate() {
                     if !is_break || bi == 0 || bi >= breaks.len() - 1 { continue; }
-                    let pre: String = word.chars().take(bi).skip(cur).collect();
-                    let pre_w = mw_str(para_start + word_start + cur, para_start + word_start + bi, &pre);
+                    let pre_w = span(para_start + word_start + cur, para_start + word_start + bi);
                     items.push(Item::Box {
                         width: pre_w,
                         char_idx: para_start + word_start + cur,
@@ -1132,8 +1119,7 @@ fn justify_layout(
                     });
                     cur = bi;
                 }
-                let tail: String = word.chars().skip(cur).collect();
-                let tail_w = mw_str(para_start + word_start + cur, para_start + i, &tail);
+                let tail_w = span(para_start + word_start + cur, para_start + i);
                 items.push(Item::Box {
                     width: tail_w,
                     char_idx: para_start + word_start + cur,
@@ -1194,7 +1180,7 @@ fn justify_layout(
                 let item = &items[ii];
                 let is_trailing = ii == to;
                 match item {
-                    Item::Box { width, char_idx } => {
+                    Item::Box { char_idx, .. } => {
                         // A box represents a contiguous chunk of source
                         // chars (`*char_idx` is the first one). Lay
                         // each char with measured width so cursor
@@ -1204,8 +1190,7 @@ fn justify_layout(
                         let chunk_end = next_box_end(&items, ii, n + para_start);
                         for ci in *char_idx..chunk_end.min(n + para_start) {
                             if ci >= para_start + slice_chars.len() { break; }
-                            let ch = chars[ci];
-                            let cw = mw_ch(ci, ch.to_string());
+                            let cw = widths[ci];
                             all_glyphs.push(Glyph {
                                 idx: ci,
                                 line: next_line_no,
@@ -1219,11 +1204,6 @@ fn justify_layout(
                             x += cw;
                             line_end_char = ci + 1;
                         }
-                        // Width-track via the box's nominal width may
-                        // diverge from per-char measurement when
-                        // measure() isn't strictly additive; correct
-                        // by snapping x to the box's stated end.
-                        let _ = width;
                     }
                     Item::Glue { width, stretch, shrink, char_idx } => {
                         let ws_run_end = next_glue_end(&items, ii, para_start + slice_chars.len());

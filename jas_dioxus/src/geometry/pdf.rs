@@ -206,7 +206,7 @@ fn artboard_bounds_union(abs: &[Artboard]) -> (f64, f64, f64, f64) {
 
 /// The document as it is printed: the layers the job asks for, and each thing
 /// with its looks, as an outline is a way of seeing the screen (PRINT.md, What is
-/// printed). A text that this page cannot set yet is one line of its letters.
+/// printed).
 fn as_printed(doc: &Document) -> Document {
     let filter = &doc.print_preferences.print_layers;
     let all = |of: &[Element]| of.iter().map(|e| printed_element(e, filter)).collect();
@@ -215,7 +215,7 @@ fn as_printed(doc: &Document) -> Document {
 
 fn printed_element(elem: &Element, filter: &PrintLayers) -> Element {
     let mut out = match elem {
-        Element::Text(t) if crate::painter::element_render::text_needs_legacy(t) => Element::Text(one_line(t)),
+        Element::Text(t) => Element::Text(readable(t)),
         _ => elem.clone(),
     };
     let common = out.common_mut();
@@ -235,15 +235,18 @@ fn printed_element(elem: &Element, filter: &PrintLayers) -> Element {
     out
 }
 
-/// A text as one plain line from where it starts.
-fn one_line(t: &TextElem) -> TextElem {
-    let content = t.content().replace('\n', " ");
-    let face = crate::text_measure::face_measurer(&crate::algorithms::text_runs::element_face(t));
-    let left = if t.text_anchor.is_empty() { t.x } else { t.x + t.anchor_shift(face(&content)) };
-    let mut line = TextElem::from_string(left, t.y, &content, &t.font_family, t.font_size, &t.font_weight, &t.font_style,
-                                         "none", 0.0, 0.0, t.fill, None, t.common.clone());
-    line.fill = line.fill.or(Some(Fill::new(Color::BLACK)));
-    line
+/// A text without the values that say nothing any reader can make out, which the
+/// canvas draws as if they were not there.
+fn readable(t: &TextElem) -> TextElem {
+    let mut t = t.clone();
+    let percent = |v: &str| v.is_empty() || v.trim().parse::<f64>().is_ok();
+    let em = |v: &str| v.is_empty() || crate::geometry::tspan::parse_em_as_thousandths(v).is_some();
+    for (v, reads) in [(&mut t.letter_spacing, em as fn(&str) -> bool), (&mut t.kerning, em),
+                       (&mut t.horizontal_scale, percent), (&mut t.vertical_scale, percent), (&mut t.rotate, percent)] {
+        if !reads(v) { v.clear(); }
+    }
+    if crate::algorithms::text_runs::baseline_shift(&t).is_none() { t.baseline_shift.clear(); }
+    t
 }
 
 /// One page: what it draws, and the resources it names.
@@ -298,7 +301,9 @@ fn build_page(b: &mut PdfBuilder, doc: &Document, page: &Page) -> (String, Strin
     // job's own scale and offset.
     p.push_state(Transform { a: sx, b: 0.0, c: 0.0, d: -sy,
         e: page.trim_x_off + px - sx * page.src_x, f: page.trim_y_off + page.src_h - py + sy * page.src_y });
-    crate::document::paint::emit_document(&mut p, doc, crate::geometry::live::DEFAULT_PRECISION);
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
+        crate::document::paint::emit_document(&mut p, doc, crate::geometry::live::DEFAULT_PRECISION);
+    });
     p.pop_state();
     p.pop_state();
     let blended = p.blended;
@@ -703,48 +708,6 @@ fn emit_circle(out: &mut String, cx: f64, cy: f64, rx: f64, ry: f64) {
     push_num(out, cy);
     out.push_str("c\n");
     out.push_str("h\n");
-}
-
-/// The standard face nearest to a font of the drawing, `<style> <weight> <family>`:
-/// a file holds no font of its own yet. Bold is `bold`, `bolder` or 600 and more,
-/// as in CSS; italic is `italic` or `oblique`.
-pub(super) fn face_of(font: &str) -> &'static str {
-    let mut words = font.split_whitespace();
-    let (style, weight) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-    let family = words.collect::<Vec<_>>().join(" ").to_lowercase();
-    let bold = matches!(weight, "bold" | "bolder") || weight.parse::<f64>().is_ok_and(|n| n >= 600.0);
-    let italic = matches!(style, "italic" | "oblique");
-    let has = |names: &[&str]| names.iter().any(|n| family.contains(n));
-    let faces = if has(&["courier", "mono", "consolas", "menlo"]) {
-        ["Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"]
-    } else if !family.contains("sans") && has(&["times", "serif", "georgia", "garamond", "palatino", "baskerville", "cambria", "didot"]) {
-        ["Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"]
-    } else {
-        ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"]
-    };
-    faces[bold as usize + 2 * italic as usize]
-}
-
-/// `s` between the parentheses of a string, in the encoding the faces are given
-/// (Windows Latin 1). A letter it has not is a question mark.
-pub(super) fn pdf_string(s: &str) -> String {
-    // 0x80 to 0x9f, the part that is not Unicode's own.
-    const HIGH: [char; 32] = ['€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0',
-                              '\0', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ'];
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '(' | ')' | '\\' => { out.push('\\'); out.push(c); }
-            '\n' | '\r' | '\t' => out.push(' '),
-            ' '..='~' => out.push(c),
-            '\u{a0}'..='\u{ff}' => out.push_str(&format!("\\{:03o}", c as u32)),
-            _ => match HIGH.iter().position(|h| *h == c && c != '\0') {
-                Some(i) => out.push_str(&format!("\\{:03o}", 0x80 + i)),
-                None => out.push('?'),
-            },
-        }
-    }
-    out
 }
 
 pub(super) fn push_num(s: &mut String, n: f64) {
@@ -1350,16 +1313,17 @@ mod tests {
         }
     }
 
-    /// A text of two lines is printed: as its lines where there is something to measure
-    /// with, which is Windows, and as one line of its words elsewhere.
+    /// Each line of a text is printed where the canvas has it.
     #[test]
-    fn a_text_of_two_lines_prints_its_words() {
+    fn a_text_of_two_lines_prints_both() {
         let mut doc = crate::geometry::svg::svg_to_document("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\">one</text></svg>");
         let Element::Text(mut t) = doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("a text") };
         t.tspans[0].content = "one\ntwo".into();
         doc = doc.replace_element(&vec![0, 0], Element::Text(t));
         let s = String::from_utf8_lossy(&document_to_pdf(&doc)).into_owned();
-        assert!(s.contains("(one two) Tj") || s.contains("(one) Tj") && s.contains("(two) Tj"), "{s}");
+        let (one, two) = (text_matrix_at(&s, "one"), text_matrix_at(&s, "two"));
+        // 12 px is 9 pt, and a line is 1.2 sizes from the next.
+        assert!(one[4] == two[4] && (two[5] - one[5] - 10.8).abs() < 1e-3, "{one:?} {two:?}");
     }
 
     /// The least miter limit PDF has is 1, and a reader may refuse a file with less.
@@ -1367,14 +1331,6 @@ mod tests {
     fn a_miter_limit_is_at_least_one() {
         let b = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4" stroke-miterlimit="0"/></svg>"##);
         assert!(b.contains("\n1 M\n"), "{b}");
-    }
-
-    /// The letters of Western languages are printed, and what the faces have not
-    /// is a question mark, one for each letter.
-    #[test]
-    fn a_string_is_written_in_the_faces_encoding() {
-        assert_eq!(pdf_string("Été 5€ (a\\b)"), "\\311t\\351 5\\200 \\(a\\\\b\\)");
-        assert_eq!(pdf_string("日本"), "??");
     }
 
     /// The one stroked block of a single-element document: from its `q` to
@@ -1404,15 +1360,15 @@ mod tests {
     /// this arm is byte-identical.
     #[test]
     fn a_default_stroke_writes_no_style_operators() {
-        let b = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4"/></svg>"##);
+        let b = stroked_block(r##"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><line x1="0" y1="0" x2="80" y2="0" stroke="#000000" stroke-width="4" stroke-miterlimit="10"/></svg>"##);
         for op in [" d\n", " J\n", " j\n", " M\n"] {
             assert!(!b.contains(op), "default stroke wrote `{}`:\n{b}", op.trim());
         }
     }
 
-    /// An anchored point text is shown with its line's left edge where the
-    /// anchor puts it: the same left edge its bounds report, since both read
-    /// `anchor_shift` over the same measurer.
+    /// An anchored text is printed with the anchor's point of its line, measured as it
+    /// is drawn, where the anchor is. Windows measures by its own face, so no width is
+    /// written here: `pdf_faces` holds the others'.
     #[test]
     fn an_anchored_text_is_shown_at_its_anchored_left() {
         for (anchor, k) in [("middle", 0.5), ("end", 1.0)] {
@@ -1425,8 +1381,8 @@ mod tests {
                 }),
                 _ => None,
             }).expect("one text");
-            let (_, _, w, _) = Element::Text(t.clone()).bounds();
-            assert!(w > 1.0, "measured width {w}");
+            let w = crate::text_measure::on_a_page(crate::text_measure::page_measurer,
+                || crate::text_measure::try_make_measurer("normal normal sans-serif", t.font_size).expect("a page has one"))("HELLO");
             let s = String::from_utf8_lossy(&document_to_pdf(&doc)).to_string();
             let m = text_matrix_at(&s, "HELLO");
             let want = 120.0 * 72.0 / 96.0 - k * w;

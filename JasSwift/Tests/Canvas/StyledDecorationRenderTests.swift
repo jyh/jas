@@ -75,12 +75,12 @@ private func underline(shift: Double? = nil, rotate: Double? = nil) -> [Int: (to
 /// Under turned glyphs each piece turns with its glyph: at 30 degrees a piece
 /// about 4 pt (16 px) long climbs about 9 px, so the underline's ink spans far
 /// more rows under the turned run than its thickness. Margin: 5 px against
-/// about 9. The control, unturned, spans no more than its thickness (2 px
-/// plus antialiasing).
+/// about 9. The control, unturned, spans no more than its thickness (1 pt, the
+/// least there is, 4 px, plus antialiasing).
 @Test func anElementsUnderlineTurnsWithATurnedGlyph() {
     let flat = underline()
     let flatSpan = flat.values.map { $0.bottom - $0.top }.max()!
-    #expect(flatSpan <= 3, "CONTROL: an unturned underline is a thin line (\(flatSpan))")
+    #expect(flatSpan <= 4, "CONTROL: an unturned underline is a thin line (\(flatSpan))")
     let turned = underline(rotate: 30)
     let rows = Set(turned.values.flatMap { [$0.top, $0.bottom] })
     let height = rows.max()! - rows.min()!

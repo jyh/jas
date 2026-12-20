@@ -175,3 +175,45 @@ private func onCurvePoints(_ path: CGPath) -> [CGPoint] {
                 "cap end off the left rail for direction (\(dx),\(dy))")
     }
 }
+
+/// Row 597: a two-point Pen line (`M x1 y1 L x2 y2`) must produce the same
+/// variable-width outline as a Line element for every built-in profile, and
+/// a bent path of straight segments must sample the profile along each leg
+/// rather than jumping straight from corner to corner.
+@Test func aPenLineMatchesALineElementForEveryProfile() {
+    for profile in ["taper_both", "taper_start", "taper_end", "bulge", "pinch"] {
+        for flipped in [false, true] {
+            let w = profileToWidthPoints(profile: profile, width: 10.0, flipped: flipped)
+            for cap in [LineCap.butt, .round, .square] {
+                for (x1, y1, x2, y2) in [(0.0, 0.0, 100.0, 0.0), (10.0, 20.0, 70.0, 100.0)] {
+                    let pen = variableWidthOutlinePath(
+                        [.moveTo(x1, y1), .lineTo(x2, y2)],
+                        widthPoints: w,
+                        linecap: cap)
+                    let line = variableWidthOutlineLine(
+                        x1: x1, y1: y1, x2: x2, y2: y2,
+                        widthPoints: w,
+                        linecap: cap)
+                    #expect(pen.left.count == line.left.count,
+                            "profile=\(profile) flipped=\(flipped) cap=\(cap): pen left count \(pen.left.count) != line \(line.left.count)")
+                    if pen.left.count == line.left.count {
+                        for i in 0..<pen.left.count {
+                            #expect(abs(pen.left[i].x - line.left[i].x) < 1e-9
+                                    && abs(pen.left[i].y - line.left[i].y) < 1e-9,
+                                    "profile=\(profile) left[\(i)]: pen=\(pen.left[i]) line=\(line.left[i])")
+                            #expect(abs(pen.right[i].x - line.right[i].x) < 1e-9
+                                    && abs(pen.right[i].y - line.right[i].y) < 1e-9,
+                                    "profile=\(profile) right[\(i)]: pen=\(pen.right[i]) line=\(line.right[i])")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let w = profileToWidthPoints(profile: "taper_both", width: 10.0, flipped: false)
+    let bent = variableWidthOutlinePath(
+        [.moveTo(0, 0), .lineTo(100, 0), .lineTo(100, 100)],
+        widthPoints: w,
+        linecap: .butt)
+    #expect(bent.left.count >= 33, "bent path sampled only \(bent.left.count) points")
+}

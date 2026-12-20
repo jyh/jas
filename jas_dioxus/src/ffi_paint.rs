@@ -1906,10 +1906,20 @@ mod tests {
     /// panel says, on every kind of shape (STROKE.md, How a stroke is drawn).
     #[test]
     fn a_stroke_looks_as_the_panel_says() {
-        let corpus: serde_json::Value = serde_json::from_str(
-            include_str!(concat!("../../test_fixtures/", "paint/strokes.json"))).unwrap();
+        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 42);
+    }
+
+    /// `paint/text.json`, read from the surface: a text looks as the Character panel
+    /// says, on a line, in a frame and on a path, and no page is refused for one.
+    #[test]
+    fn a_text_looks_as_the_panel_says() {
+        looks_like_its_twin("text", include_str!(concat!("../../test_fixtures/", "paint/text.json")), 37);
+    }
+
+    fn looks_like_its_twin(file: &str, corpus: &str, floor: usize) {
+        let corpus: serde_json::Value = serde_json::from_str(corpus).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 42, "the corpus shrank");
+        assert!(cases.len() >= floor, "the corpus shrank");
         let _brushes = crate::algorithms::brush_json::register_brush_libraries(corpus["brushes"].clone());
         let wrong: Vec<String> = cases.iter().filter_map(|c| {
             let pixels = |body: &str| {
@@ -1925,7 +1935,9 @@ mod tests {
             let (a, b) = (pixels(c["drawn"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
             let inked = b.chunks(4).filter(|p| p[3] > 0).count();
             let near = if c["curved"] == true { 140 } else { 2 };
-            let off = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > near)).count();
+            let off = if file == "text" { crate::painter::corpus::apart(300, 4, &a, &b) } else {
+                a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > near)).count()
+            };
             (inked < 50 || off > 0).then(|| format!("{}: {off} pixels differ of {inked} inked", c["name"]))
         }).collect();
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));

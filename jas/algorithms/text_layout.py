@@ -153,6 +153,22 @@ class HyphenOpts:
     allow_capitalized: bool = False
 
 
+def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
+    """How much a line grows by each letter of ``text``: a letter with the one
+    after it, less that one alone, as a face sets some pairs closer and some as
+    one sign (TYPE_TOOL.md, "Where the lines and the caret are"). The last one,
+    and one before a line break, is as wide as it is alone."""
+    said: dict[str, float] = {}
+
+    def of(s: str) -> float:
+        if s not in said:
+            said[s] = measure(s)
+        return said[s]
+
+    return [of(a) if b in ("", "\n") else of(a + b) - of(b)
+            for a, b in zip(text, [*text[1:], ""])]
+
+
 def layout(content: str, max_width: float, font_size: float,
            measure: Callable[[str], float],
            first_line_extra: float = 0.0) -> TextLayout:
@@ -182,6 +198,7 @@ def _layout_inner(content: str, max_width: float, font_size: float,
     glyphs: list[Glyph] = []
     lines: list[LineInfo] = []
     chars = list(content)
+    widths = letter_widths(content, measure)
     n = len(chars)
     idx = 0
     line_no = 0
@@ -222,11 +239,11 @@ def _layout_inner(content: str, max_width: float, font_size: float,
         while end < n and chars[end] != '\n' and chars[end].isspace() == is_ws:
             end += 1
         token = ''.join(chars[idx:end])
-        token_w = measure(token)
+        token_w = sum(widths[idx:end])
 
         if is_ws:
-            for k, ch in enumerate(token):
-                cw = measure(ch)
+            for k in range(len(token)):
+                cw = widths[idx + k]
                 glyphs.append(Glyph(
                     idx=idx + k, line=line_no, x=x, right=x + cw,
                     baseline_y=line_no * line_height + ascent,
@@ -264,8 +281,7 @@ def _layout_inner(content: str, max_width: float, font_size: float,
                     for bi in range(len(token_chars) - 1, 0, -1):
                         if not (bi < len(breaks) and breaks[bi]):
                             continue
-                        prefix = "".join(token_chars[:bi])
-                        prefix_w = measure(prefix)
+                        prefix_w = sum(widths[idx:idx + bi])
                         if prefix_w + hyphen_w <= avail:
                             hyphen_split = (bi, prefix_w)
                             break
@@ -276,7 +292,7 @@ def _layout_inner(content: str, max_width: float, font_size: float,
                 # Emit the prefix glyphs on the current line, then the
                 # synthetic hyphen, then wrap.
                 for k in range(split_at):
-                    cw = measure(token_chars[k])
+                    cw = widths[idx + k]
                     glyphs.append(Glyph(
                         idx=idx + k, line=line_no, x=x, right=x + cw,
                         baseline_y=line_no * line_height + ascent,
@@ -302,11 +318,11 @@ def _layout_inner(content: str, max_width: float, font_size: float,
                 x = 0.0
                 # Place the tail token starting at x=0.
                 tail_chars = token_chars[split_at:]
-                tail_w = sum(measure(c) for c in tail_chars)
+                tail_w = sum(widths[idx + split_at:end])
                 if max_width > 0.0 and tail_w > _line_max(line_no):
                     # Char-by-char break.
-                    for k, ch in enumerate(tail_chars):
-                        cw = measure(ch)
+                    for k in range(len(tail_chars)):
+                        cw = widths[idx + split_at + k]
                         if x + cw > _line_max(line_no) and x > 0.0:
                             push_line(line_start_char, idx + split_at + k,
                                        False, x)
@@ -322,8 +338,8 @@ def _layout_inner(content: str, max_width: float, font_size: float,
                         x += cw
                 else:
                     cur_x = x
-                    for k, ch in enumerate(tail_chars):
-                        cw = measure(ch)
+                    for k in range(len(tail_chars)):
+                        cw = widths[idx + split_at + k]
                         glyphs.append(Glyph(
                             idx=idx + split_at + k, line=line_no,
                             x=cur_x, right=cur_x + cw,
@@ -349,8 +365,8 @@ def _layout_inner(content: str, max_width: float, font_size: float,
             x = 0.0
 
         if max_width > 0.0 and token_w > _line_max(line_no) and x == 0.0:
-            for k, ch in enumerate(token):
-                cw = measure(ch)
+            for k in range(len(token)):
+                cw = widths[idx + k]
                 if x + cw > _line_max(line_no) and x > 0.0:
                     push_line(line_start_char, idx + k, False, x)
                     line_no += 1
@@ -364,8 +380,8 @@ def _layout_inner(content: str, max_width: float, font_size: float,
                 x += cw
         else:
             cur_x = x
-            for k, ch in enumerate(token):
-                cw = measure(ch)
+            for k in range(len(token)):
+                cw = widths[idx + k]
                 glyphs.append(Glyph(
                     idx=idx + k, line=line_no, x=cur_x, right=cur_x + cw,
                     baseline_y=line_no * line_height + ascent,
@@ -997,6 +1013,7 @@ def _justify_layout_segment(
         return TextLayout(glyphs=[], lines=[info],
                           font_size=font_size, char_count=0)
 
+    widths = letter_widths(content, measure)
     space_w = measure(" ")
     desired_w = space_w * seg.word_spacing_desired / 100.0
     stretch_w = space_w * (seg.word_spacing_max - seg.word_spacing_desired) / 100.0
@@ -1038,7 +1055,7 @@ def _justify_layout_segment(
             while i < len(slice_chars) and not slice_chars[i].isspace():
                 i += 1
             word = "".join(slice_chars[word_start:i])
-            word_w = measure(word)
+            word_w = sum(widths[para_start + word_start:para_start + i])
             # Hyphenation candidates inside the word. Capitalized
             # words (proper nouns) are excluded unless explicitly
             # allowed — without this, "Trump" hyphenates to
@@ -1055,16 +1072,14 @@ def _justify_layout_segment(
                 for bi, is_break in enumerate(breaks):
                     if not is_break or bi == 0 or bi >= len(breaks) - 1:
                         continue
-                    pre = word[cur:bi]
-                    pre_w = measure(pre)
+                    pre_w = sum(widths[para_start + word_start + cur:para_start + word_start + bi])
                     items.append(KPBox(width=pre_w,
                                         char_idx=para_start + word_start + cur))
                     items.append(KPPenalty(width=hyphen_w, value=hyphen_pen,
                                             flagged=True,
                                             char_idx=para_start + word_start + bi))
                     cur = bi
-                tail = word[cur:]
-                items.append(KPBox(width=measure(tail),
+                items.append(KPBox(width=sum(widths[para_start + word_start + cur:para_start + i]),
                                     char_idx=para_start + word_start + cur))
             else:
                 items.append(KPBox(width=word_w,
@@ -1145,33 +1160,15 @@ def _justify_layout_segment(
                                   else (n + para_start))
                     ci = item.char_idx
                     box_end = min(chunk_end, para_start + len(slice_chars))
-                    # Position chars within the box using *prefix*
-                    # measurements of the box text rather than
-                    # summing single-char widths. KP measured the box
-                    # as a whole (with kerning); summing individual
-                    # chars typically over-reports the width because
-                    # kerning between adjacent glyphs is missing.
-                    # Without this, justified lines visibly overflow
-                    # the right margin by the cumulative kerning gap.
-                    word_text = "".join(chars[ci:box_end])
-                    word_origin = x
-                    pos = ci
-                    prev_w = 0.0
-                    while pos < box_end:
-                        prefix = word_text[:pos - ci + 1]
-                        cur_w = measure(prefix)
-                        cw = cur_w - prev_w
+                    for pos in range(ci, box_end):
                         all_glyphs.append(Glyph(
                             idx=pos, line=next_line_no,
-                            x=word_origin + prev_w,
-                            right=word_origin + cur_w,
+                            x=x, right=x + widths[pos],
                             baseline_y=baseline_y, top=top,
                             height=line_height,
                             is_trailing_space=False))
-                        prev_w = cur_w
+                        x += widths[pos]
                         line_end_char = pos + 1
-                        pos += 1
-                    x = word_origin + prev_w
                     ci = box_end
                 elif isinstance(item, KPGlue):
                     run_end = (items[ii + 1].char_idx

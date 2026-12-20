@@ -1104,6 +1104,11 @@ fn run_planar(vectors: &[Value]) -> Vec<Value> {
 // text_layout
 // ---------------------------------------------------------------
 
+/// The pairs of letters a vector's face sets closer, or as one sign.
+fn pairs_of(tc: &Value) -> Vec<(String, f64)> {
+    tc["pairs"].as_object().into_iter().flatten().map(|(p, v)| (p.clone(), v.as_f64().unwrap())).collect()
+}
+
 fn run_text_layout(vectors: &[Value]) -> Vec<Value> {
     vectors
         .iter()
@@ -1114,7 +1119,7 @@ fn run_text_layout(vectors: &[Value]) -> Vec<Value> {
             let font_size = tc["font_size"].as_f64().unwrap();
             let char_width = tc["char_width"].as_f64().unwrap();
 
-            let measure = fixed_char_width_measure(char_width);
+            let measure = fixed_char_width_measure(char_width, pairs_of(tc));
             let layout = text_layout::layout(content, max_width, font_size, &measure);
 
             let glyphs: Vec<Value> = layout
@@ -1206,7 +1211,7 @@ fn run_text_layout_paragraph(vectors: &[Value]) -> Vec<Value> {
                 .map(|a| a.iter().map(parse_seg).collect())
                 .unwrap_or_default();
 
-            let measure = fixed_char_width_measure(char_width);
+            let measure = fixed_char_width_measure(char_width, pairs_of(tc));
             let layout = layout_with_paragraphs(content, max_width, font_size, &segs, &measure);
 
             let glyphs: Vec<Value> = layout.glyphs.iter().map(|g| {
@@ -1245,7 +1250,7 @@ fn run_path_text_layout(vectors: &[Value]) -> Vec<Value> {
             let font_size = tc["font_size"].as_f64().unwrap();
             let char_width = tc["char_width"].as_f64().unwrap();
 
-            let measure = fixed_char_width_measure(char_width);
+            let measure = fixed_char_width_measure(char_width, pairs_of(tc));
             let layout =
                 layout_path_text(&path_cmds, content, start_offset, font_size, &measure);
 

@@ -1186,6 +1186,16 @@ mod tests {
     /// are): the caret before each letter, a press on it, and the text's box.
     #[test]
     fn the_caret_stands_by_its_letter() {
+        the_caret_stands_by_each_letter();
+    }
+
+    /// The same where the face sets letters closer than each is alone.
+    #[test]
+    fn the_caret_stands_by_a_kerned_letter() {
+        crate::text_measure::on_a_page(crate::text_measure::kerning_measurer, the_caret_stands_by_each_letter);
+    }
+
+    fn the_caret_stands_by_each_letter() {
         use crate::algorithms::text_runs::{baseline_shift, tspan_face, RunFace};
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "text_session/lines.json"))).unwrap();
@@ -1198,13 +1208,16 @@ mod tests {
             let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400" width="400" height="400"><g>{}</g></svg>"#, c["text"].as_str().unwrap());
             let mut model = Model::new(crate::geometry::svg::svg_to_document(&svg), None);
             let Element::Text(t) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("{name}: no text") };
-            // Each letter's width, in its own tspan's face.
+            // How much its line grows by each letter, as the platform sets the line.
             let scale = baseline_shift(&t).unwrap().0;
             let spacing = crate::algorithms::text_runs::letter_spacing(&t, t.font_size * scale).unwrap();
             let widths: Vec<f64> = t.tspans.iter().flat_map(|r| {
                 let f = RunFace { size: r.font_size.unwrap_or(t.font_size * scale), ..tspan_face(&t, r) };
                 let m = crate::text_measure::face_measurer(&f);
-                r.content.chars().map(move |ch| m(&ch.to_string()) + spacing).collect::<Vec<_>>()
+                let chars: Vec<char> = r.content.chars().collect();
+                let edge = |i: usize| m(&chars[..=i].iter().collect::<String>()) - m(&chars[i].to_string());
+                let ends = (1..=chars.len()).map(|i| if i < chars.len() { edge(i) } else { m(&r.content) });
+                (0..chars.len()).map(edge).zip(ends).map(|(a, b)| b - a + spacing).collect::<Vec<_>>()
             }).collect();
             let (h, v) = c.get("scale").map_or((1.0, 1.0), |s| (s[0].as_f64().unwrap() / 100.0, s[1].as_f64().unwrap() / 100.0));
             let size = num("size", 30.0) * v;

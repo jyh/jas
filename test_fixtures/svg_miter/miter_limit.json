@@ -1,0 +1,71 @@
+{
+  "_doc": "SVG stroke-miterlimit import default and export emission (row 589): foreign SVG files omit stroke-miterlimit to mean 4 (SVG 1.1 §11.4 / SVG 2 §13.5); files saved by this app before this change omitted stroke-miterlimit to mean 10; our writers now always emit stroke-miterlimit explicitly so every saved file (miter_limit 10, 4, or custom) renders identically in Chrome and round-trips losslessly. Every case uses the sharp corner M20,40 L80,50 L20,60 (stroke-width 10, miter ratio sqrt(37) ≈ 6.083, strictly between 4 and 10) verified in Chrome: bevelled at 4, spiked at 10.",
+  "cases": [
+    {
+      "name": "foreign_omitted_defaults_to_4",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></svg>",
+      "expected_miter_limit": 4.0,
+      "expected_written_attr": "stroke-miterlimit=\"4\""
+    },
+    {
+      "name": "foreign_explicit_10",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\" stroke-miterlimit=\"10\"/></svg>",
+      "expected_miter_limit": 10.0,
+      "expected_written_attr": "stroke-miterlimit=\"10\""
+    },
+    {
+      "name": "foreign_explicit_2_5",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\" stroke-miterlimit=\"2.5\"/></svg>",
+      "expected_miter_limit": 2.5,
+      "expected_written_attr": "stroke-miterlimit=\"2.5\""
+    },
+    {
+      "name": "foreign_inkscape_with_version_and_docname_defaults_to_4",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\" inkscape:version=\"1.3\" sodipodi:docname=\"chart.svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></g></svg>",
+      "expected_miter_limit": 4.0,
+      "expected_written_attr": "stroke-miterlimit=\"4\""
+    },
+    {
+      "name": "foreign_inkscape_version_only_defaults_to_4",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" inkscape:version=\"1.2\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></g></svg>",
+      "expected_miter_limit": 4.0,
+      "expected_written_attr": "stroke-miterlimit=\"4\""
+    },
+    {
+      "name": "foreign_comment_mentioning_jas_defaults_to_4",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><!-- urn:jas:1 inkscape:groupmode=\"layer\" --><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></svg>",
+      "expected_miter_limit": 4.0,
+      "expected_written_attr": "stroke-miterlimit=\"4\""
+    },
+    {
+      "name": "foreign_text_mentioning_data_jas_defaults_to_4",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/><text x=\"0\" y=\"10\">data-jas-live urn:jas:1</text></svg>",
+      "expected_miter_limit": 4.0,
+      "expected_written_attr": "stroke-miterlimit=\"4\""
+    },
+    {
+      "name": "old_jas_with_xmlns_jas_omitted_defaults_to_10",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></g></svg>",
+      "expected_miter_limit": 10.0,
+      "expected_written_attr": "stroke-miterlimit=\"10\""
+    },
+    {
+      "name": "old_jas_pre_xmlns_jas_layer_omitted_defaults_to_10",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></g></svg>",
+      "expected_miter_limit": 10.0,
+      "expected_written_attr": "stroke-miterlimit=\"10\""
+    },
+    {
+      "name": "old_jas_explicit_4_keeps_4",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\" stroke-miterlimit=\"4\"/></g></svg>",
+      "expected_miter_limit": 4.0,
+      "expected_written_attr": "stroke-miterlimit=\"4\""
+    },
+    {
+      "name": "old_jas_with_data_jas_omitted_defaults_to_10",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\" data-jas-dash-align-anchors=\"true\"/></g></svg>",
+      "expected_miter_limit": 10.0,
+      "expected_written_attr": "stroke-miterlimit=\"10\""
+    }
+  ]
+}

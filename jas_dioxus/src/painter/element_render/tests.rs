@@ -1800,7 +1800,7 @@ fn the_router_no_longer_routes_live_to_legacy_and_text_still_is() {
     underlined.text_decoration = "underline".into();
     // In a box, as this arm always was: since node 20 an underlined POINT text
     // lowers where a real measurer exists, and since 2026-10-20 decorated AREA
-    // text does too (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)). The clause narrowed again; what still refuses is
+    // text does too (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)). The clause narrowed again; what still refuses is
     // what the plan cannot read.
     (underlined.width, underlined.height) = (10.0, 12.0);
     let has_real = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some();
@@ -1962,20 +1962,65 @@ fn an_unscaled_flat_text_pushes_no_frame() {
     assert!(!rec.commands().iter().any(|c| matches!(c, Command::PushState { .. })), "{:?}", rec.commands());
 }
 
-/// What node 19 did NOT take stays legacy, by name: segmented text and type on
-/// a path, whose legacy arms do not read the element's scale or rotation at
-/// all (lowering them would invent behaviour the reference renderer lacks),
-/// and per-glyph rotation where no real measurer exists to advance the pen.
+/// A Windows window is blank while its document holds one text the walk refuses, so
+/// the walk refuses only what does not read: every look of the Character panel is
+/// drawn beside every other, on a line, in a frame, in ranges and along a path, and
+/// so is a range moved along or with a transform of its own. The page's measurer
+/// stands in for Direct2D's, so that any machine can ask.
 #[test]
-fn segmented_scale_and_unmeasured_rotation_stay_legacy() {
-    let mut seg = match segmented(vec![tspan("Hello ", None, None), tspan("world", Some("bold"), None)]) { Element::Text(t) => t, _ => unreachable!() };
-    seg.horizontal_scale = "150".into();
-    assert!(crate::painter::element_render::text_needs_legacy(&seg), "a scaled segmented text stays legacy");
-    let mut rot = flat_text(20.0);
-    rot.rotate = "30".into();
-    let has_real = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some();
-    assert_eq!(crate::painter::element_render::text_needs_legacy(&rot), !has_real,
-               "per-glyph rotation lowers only where a real measurer advances the pen");
+fn no_look_beside_another_refuses_a_text() {
+    use crate::geometry::element::{TextElem, TextPathElem};
+    use crate::text_measure::{on_a_page, page_measurer};
+    type Look = fn(&mut TextElem);
+    let looks: [(&str, Look); 12] = [
+        ("underlined", |t| t.text_decoration = "underline".into()), ("spaced", |t| t.letter_spacing = "0.1em".into()),
+        ("kerned", |t| t.kerning = "0.05em".into()), ("turned", |t| t.rotate = "30".into()),
+        ("widened", |t| t.horizontal_scale = "150".into()), ("heightened", |t| t.vertical_scale = "150".into()),
+        ("anchored", |t| t.text_anchor = "middle".into()), ("raised", |t| t.baseline_shift = "super".into()),
+        ("in capitals", |t| t.text_transform = "uppercase".into()), ("leaded", |t| t.line_height = "30pt".into()),
+        ("a range moved along", |t| t.tspans.last_mut().unwrap().dx = Some(0.5)),
+        ("a range transformed", |t| t.tspans.last_mut().unwrap().transform = Some(Transform { a: 2.0, ..Transform::IDENTITY })),
+    ];
+    let unread: [(&str, Look); 5] = [
+        ("spacing", |t| t.letter_spacing = "wide".into()), ("kerning", |t| t.kerning = "auto".into()), ("a turn", |t| t.rotate = "tilt".into()),
+        ("a scale", |t| t.horizontal_scale = "wide".into()), ("a raise", |t| t.baseline_shift = "high".into()),
+    ];
+    let Element::Text(styled) = segmented(vec![tspan("Hello ", None, None), tspan("world", Some("bold"), None)]) else { unreachable!() };
+    let framed = |t: &TextElem| TextElem { width: 60.0, height: 90.0, ..t.clone() };
+    let plain = flat_text(20.0);
+    let on_path = |t: &TextElem| {
+        let Element::TextPath(p) = text_path(flat_path(400.0), t.tspans.clone()) else { unreachable!() };
+        Element::TextPath(TextPathElem {
+            text_decoration: t.text_decoration.clone(), letter_spacing: t.letter_spacing.clone(), kerning: t.kerning.clone(), rotate: t.rotate.clone(),
+            horizontal_scale: t.horizontal_scale.clone(), baseline_shift: t.baseline_shift.clone(), text_transform: t.text_transform.clone(), ..p })
+    };
+    on_a_page(page_measurer, || for (kind, text) in [("plain", plain.clone()), ("styled", styled.clone()), ("framed", framed(&plain)), ("styled, framed", framed(&styled))] {
+        for (a, first) in looks {
+            for (b, second) in looks {
+                let mut t = text.clone();
+                first(&mut t);
+                second(&mut t);
+                assert!(!element_needs_legacy(&Element::Text(t.clone()), all_caps()), "{kind}: {a}, {b}");
+                assert!(!element_needs_legacy(&on_path(&t), all_caps()), "on a path: {a}, {b}");
+            }
+        }
+        for (name, set) in unread {
+            let mut t = text.clone();
+            set(&mut t);
+            assert!(element_needs_legacy(&Element::Text(t.clone()), all_caps()), "{kind}: {name} that does not read");
+            assert!(!element_needs_legacy(&on_path(&t), all_caps()), "on a path {name} that does not read is none");
+        }
+    });
+    // And what there is nothing to measure with is refused, if a width places it.
+    if crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_none() {
+        assert!(!element_needs_legacy(&Element::Text(plain.clone()), all_caps()), "one plain run is placed by nothing");
+        let anchored = TextElem { text_anchor: "end".into(), ..plain.clone() };
+        for t in [Element::Text(styled), Element::Text(framed(&plain)), Element::Text(anchored), on_path(&plain)] {
+            assert!(element_needs_legacy(&t, all_caps()), "{t:?}");
+        }
+    }
+    let tspans = plain.tspans.clone();
+    assert!(element_needs_legacy(&text_path(vec![], tspans), all_caps()), "a path with no length has no place for a letter");
 }
 
 /// ⭐ NODE 19: per-glyph rotation, as legacy draws it -- one run per glyph, each
@@ -2006,16 +2051,6 @@ fn a_flat_text_rotation_draws_one_rotated_frame_per_glyph() {
     assert!(frames.windows(2).all(|w| w[1].e > w[0].e), "the pen advances left to right");
 }
 
-/// The same rule for type on a path, which carries the same three fields.
-#[test]
-fn a_type_on_path_scale_the_walk_does_not_draw_stays_legacy() {
-    let t = crate::geometry::tspan::Tspan { content: "Hello Path".into(), ..crate::geometry::tspan::Tspan::default() };
-    let mut e = match text_path(flat_path(400.0), vec![t]) { Element::TextPath(e) => e, _ => unreachable!() };
-    e.horizontal_scale = "150".into();
-    assert!(crate::painter::element_render::element_needs_legacy(&Element::TextPath(e), all_caps()),
-            "a scaled type-on-path element stays legacy");
-}
-
 /// The stroked decoration lines a recording holds, as `(y, x0, x1, width)`.
 fn decoration_lines(cmds: &[Command]) -> Vec<(f64, f64, f64, f64)> {
     cmds.iter().filter_map(|c| match c {
@@ -2042,16 +2077,16 @@ fn flat_decoration_lowers_only_where_its_length_is_measured() {
                "an underlined flat point text lowers exactly where a real measurer exists");
     let mut spaced = u.clone();
     spaced.letter_spacing = "0.1em".into();
-    assert!(crate::painter::element_render::text_needs_legacy(&spaced), "decoration with spacing stays legacy");
+    assert_eq!(crate::painter::element_render::text_needs_legacy(&spaced), !has_real, "decoration with spacing takes the plan");
     let mut rotated = u.clone();
     rotated.rotate = "30".into();
-    assert!(crate::painter::element_render::text_needs_legacy(&rotated), "decoration with rotation stays legacy");
+    assert_eq!(crate::painter::element_render::text_needs_legacy(&rotated), !has_real, "decoration with rotation takes the plan");
     let mut area = crate::geometry::element::TextElem::from_string(
         1.0, 2.0, "Hello", "Arial", 20.0, "normal", "normal", "underline", 10.0, 12.0, None, None, common(),
     );
     area.fill = fill(Color::BLACK);
     assert!(area.is_area_text(), "control: the fixture is area text");
-    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)): area text is laid out, so its decoration takes
+    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)): area text is laid out, so its decoration takes
     // the plan's decoration lines. Point text above is not laid out and keeps
     // node 20's rules.
     assert_eq!(crate::painter::element_render::text_needs_legacy(&area), !has_real,
@@ -2095,23 +2130,18 @@ fn undecorated_flat_text_strokes_no_line() {
 /// anchored tracked text (the anchor shifts by a measured width, and whether
 /// that width includes the spacing is not measured here).
 #[test]
-fn unreadable_or_anchored_tracking_stays_legacy() {
+fn tracking_that_does_not_read_stays_legacy() {
     let mut bad = flat_text(20.0);
     bad.letter_spacing = "wide".into();
     assert!(crate::painter::element_render::text_needs_legacy(&bad),
             "an unreadable tracking stays legacy");
-    let mut anchored = flat_text(20.0);
-    anchored.letter_spacing = "0.1em".into();
-    anchored.text_anchor = "middle".into();
-    assert!(crate::painter::element_render::text_needs_legacy(&anchored),
-            "anchored tracked text stays legacy");
     let mut area = crate::geometry::element::TextElem::from_string(
         1.0, 2.0, "Hello", "Arial", 20.0, "normal", "normal", "none", 10.0, 12.0, None, None,
         common(),
     );
     area.letter_spacing = "0.1em".into();
     assert!(area.is_area_text(), "control: the fixture is area text");
-    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)): the plan wraps by widths that carry the spacing
+    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)): the plan wraps by widths that carry the spacing
     // (`text_runs::plan`, each character's width plus the spacing).
     let has_real = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some();
     assert_eq!(crate::painter::element_render::text_needs_legacy(&area), !has_real,
@@ -2717,49 +2747,6 @@ fn the_pen_advances_by_each_tspans_own_font_not_the_parents() {
              matching the parent means one measurer was hoisted out of the loop");
 }
 
-/// ⛔ AND THE ROUTER STILL REFUSES A TSPAN FEATURE THIS LOWERING DOES NOT CARRY.
-/// The clause narrowed; it did not vanish.
-#[test]
-fn a_tspan_feature_row_dr_did_not_take_still_stays_legacy() {
-    // ⭐ `rotate` LEFT THIS LIST ON 2026-10-20: styled text carrying a turn
-    // takes the shared plan now (`needs_layout`, TSPAN.md "Rotation"), which
-    // turns each glyph about its own origin, so it is no longer legacy. The
-    // assertion below holds it to that, where the plan has a real measurer.
-    {
-        let mut turned = tspan("world", Some("bold"), None);
-        turned.rotate = Some(15.0);
-        let elem = segmented(vec![tspan("Hello ", None, None), turned]);
-        let Element::Text(t) = &elem else { panic!("segmented builds a Text") };
-        assert!(super::needs_layout(t), "a turned styled text is laid out by the plan");
-        // The plan lays out by measured widths, so this half is the platform's
-        // with a real measurer; without one it stays legacy, as everything does.
-        #[cfg(all(feature = "d2d", windows))]
-        assert!(!element_needs_legacy(&elem, all_caps()),
-                "a tspan carrying rotate takes the plan, not legacy");
-        #[cfg(not(all(feature = "d2d", windows)))]
-        assert!(element_needs_legacy(&elem, all_caps()), "no real measurer here, so legacy");
-    }
-    // ⭐ `baseline_shift` AND `decoration` LEFT ON 2026-12-18 (row 548): the
-    // plan draws both, and a point text holding one refused the whole page.
-    let real_measurer = cfg!(all(feature = "d2d", windows));
-    for (label, stays, mutate) in [
-        ("dx", true, (|t: &mut crate::geometry::tspan::Tspan| t.dx = Some(0.5))
-            as fn(&mut crate::geometry::tspan::Tspan)),
-        ("baseline_shift", !real_measurer, |t: &mut crate::geometry::tspan::Tspan| t.baseline_shift = Some(2.0)),
-        ("decoration", !real_measurer, |t: &mut crate::geometry::tspan::Tspan| {
-            t.text_decoration = Some(vec!["underline".to_string()])
-        }),
-    ] {
-        let mut second = tspan("world", Some("bold"), None);
-        mutate(&mut second);
-        let elem = segmented(vec![tspan("Hello ", None, None), second]);
-        assert_eq!(element_needs_legacy(&elem, all_caps()), stays, "a tspan carrying {label}");
-    }
-    // ⛔ THE CONTROL IS PLATFORM-DEPENDENT AND SO IT IS SPLIT OUT, not deleted:
-    // "a feature-free segmented text converts" is true only where a real
-    // measurer exists. Both halves are asserted, one per platform, below.
-}
-
 /// ⛔ "FEATURE-FREE" DOES NOT MEAN "NO OVERRIDES AT ALL". `render_is_flat()` is
 /// true when EVERY tspan has no overrides, so a two-tspan text with none is
 /// still FLAT and never reaches the segmented walk. The fixtures below give the
@@ -3023,31 +3010,6 @@ fn an_empty_text_path_on_a_real_path_lowers_to_nothing_drawn() {
     assert_eq!(strokes, 0, "no line along the curve: {cmds:?}");
     assert!(glyph_frames(&cmds).is_empty(), "no glyph is placed: {cmds:?}");
     assert!(!cmds.iter().any(|c| matches!(c, Command::DrawTextRun { .. })), "{cmds:?}");
-}
-
-/// ⛔ THE ROUTER STILL REFUSES WHAT ROW DR DID NOT TAKE. The clause narrowed.
-#[test]
-fn a_type_on_path_feature_row_dr_did_not_take_stays_legacy() {
-    let mut base = crate::geometry::tspan::Tspan::default_tspan();
-    base.content = "hi".into();
-
-    // An empty path is still refused.
-    assert!(element_needs_legacy(&text_path(vec![], vec![base.clone()]), all_caps()),
-            "an empty path has nowhere to place glyphs");
-
-    // A real decoration is an extra primitive that must follow the CURVE.
-    let Element::TextPath(mut e) = text_path(flat_path(100.0), vec![base.clone()]) else {
-        unreachable!()
-    };
-    e.text_decoration = "underline".into();
-    assert!(element_needs_legacy(&Element::TextPath(e), all_caps()),
-            "a curved underline is not in row DR");
-
-    // A tspan feature the segmented walk also refuses.
-    let mut rotated = base.clone();
-    rotated.rotate = Some(20.0);
-    assert!(element_needs_legacy(&text_path(flat_path(100.0), vec![rotated]), all_caps()),
-            "a rotated tspan is not in row DR");
 }
 
 // -- RP3, retired ------------------------------------------------------------
@@ -3583,6 +3545,36 @@ fn flat_lines_are_drawn_on_the_layouts_baselines() {
     }
 }
 
+/// A line whose letters a face sets closer is one run, as a justified line alone is
+/// cut at its words; and turned letters stand where the line has them.
+#[test]
+fn a_kerned_line_is_one_run() {
+    use crate::painter::element_render::emit_measured_lines;
+    use crate::text_measure::{kerning_measurer, on_a_page};
+    let black = crate::painter::Brush::Solid(crate::geometry::element::Color::BLACK);
+    let words = |align: Option<&str>| {
+        let t = with_paragraph(area_text("ab cd ef", 70.0), |w| w.text_align = align.map(String::from));
+        let mut rec = RecordingPainter::new();
+        emit_measured_lines(&mut rec, &t, "Arial", &black, 1.0, &*kerning_measurer("", t.font_size));
+        text_runs(rec.commands()).into_iter().map(|(text, _, _)| text).collect::<Vec<_>>()
+    };
+    let (plain, justified) = (words(None), words(Some("justify")));
+    assert!(plain.len() < justified.len() && plain.iter().any(|t| t.contains(' ')) && !justified[0].contains(' '), "{plain:?} {justified:?}");
+    if crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some() { return; } // A host with faces of its own lends none.
+    let mut turned = flat_text(20.0);
+    turned.rotate = "30".into();
+    let mut rec = RecordingPainter::new();
+    on_a_page(kerning_measurer, || emit_element(&mut rec, &Element::Text(turned.clone()), 1.0));
+    let at: Vec<f64> = rec.commands().iter().filter_map(|c| match c { Command::PushState { transform } => Some(transform.e), _ => None }).collect();
+    let content = turned.content();
+    let want: Vec<f64> = (0..content.chars().count()).map(|i| {
+        let upto: String = content.chars().take(i + 1).collect();
+        let face = kerning_measurer("", 20.0);
+        turned.x + face(&upto) - face(&upto[i..])
+    }).collect();
+    assert!(at.len() == want.len() && at.len() > 3 && at.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-9), "{at:?} {want:?}");
+}
+
 /// ⛔ THE DEFECT: `render_is_flat` counts an empty paragraph wrapper as flat
 /// whatever it carries, and the flat arm drew ONE line at `y + 0.8 x size`, so
 /// ten area-text scripts with ten paragraph settings drew ONE frame on the box,
@@ -3607,7 +3599,7 @@ fn text_that_needs_layout_lowers_only_with_a_real_measurer() {
     rotated.rotate = "30".into();
     assert_eq!(text_needs_legacy(&rotated), !has_real, "a laid-out rotation takes the plan where a real measurer exists");
     // jas section 432: each feature the per-line draw does not carry never
-    // drops. Until 2026-10-20 each REFUSED; since then (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)) each takes the
+    // drops. Until 2026-10-20 each REFUSED; since then (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)) each takes the
     // plan, which carries them, and only what the plan cannot read refuses.
     // Area text and an indented POINT text both.
     let indented_point = with_paragraph(flat_text(20.0), |w| w.jas_left_indent = Some(12.0));
@@ -3781,7 +3773,7 @@ fn a_readable_baseline_shift_lowers_with_a_real_measurer() {
     let mut decorated = flat_text(20.0);
     decorated.baseline_shift = "super".into();
     decorated.text_decoration = "underline".into();
-    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`flat_layout_route`)), whose decoration lines sit on the shifted baseline.
+    // Since 2026-10-20 (the 10-20 sitting, finding 10: what the per-line draw lacks takes the shared plan (`takes_the_runs`)), whose decoration lines sit on the shifted baseline.
     assert_eq!(text_needs_legacy(&decorated), !has_real, "a shifted decoration takes the plan where a real measurer exists");
 }
 
@@ -3885,9 +3877,8 @@ fn styled_area_text_lowers_only_where_the_runs_path_draws_it() {
     let has_real = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some();
     assert_eq!(text_needs_legacy(&styled_area(140.0)), !has_real, "styled area text lowers exactly where a real measurer exists");
     type Set = fn(&mut crate::geometry::element::TextElem);
-    let cases: [(&str, Set); 3] = [
+    let cases: [(&str, Set); 2] = [
         ("a kerning mode word", |e| e.kerning = "auto".into()),
-        ("a tspan's dx", |e| e.tspans[2].dx = Some(0.5)),
         ("a baseline shift that does not read", |e| e.baseline_shift = "high".into()),
     ];
     for (name, set) in cases {
@@ -3906,9 +3897,8 @@ fn the_plan_excludes_the_same_cases_on_every_platform() {
     use crate::painter::element_render::{needs_layout, runs_plan_excludes};
     assert!(needs_layout(&styled_area(140.0)) && !runs_plan_excludes(&styled_area(140.0)), "styled area text takes the plan");
     type Set = fn(&mut crate::geometry::element::TextElem);
-    let cases: [(&str, Set); 5] = [
+    let cases: [(&str, Set); 4] = [
         ("a kerning mode word", |e| e.kerning = "auto".into()),
-        ("a tspan's dx", |e| e.tspans[2].dx = Some(0.5)),
         ("a baseline shift that does not read", |e| e.baseline_shift = "high".into()),
         ("a scale that does not read", |e| e.horizontal_scale = "wide".into()),
         ("a rotation that does not read", |e| e.rotate = "tilt".into()),
@@ -4228,11 +4218,12 @@ fn styled_texts_scale_is_one_frame_around_the_plan() {
 /// superscript + underline went to legacy and the Windows walk refused the
 /// WHOLE frame. What the line draw cannot carry now takes the shared plan,
 /// which draws all three; what it can carry keeps the line draw, so no frame
-/// at a single style moves. The measurer is the argument, because off
-/// Direct2D there is none and the router could not be driven here at all.
+/// at a single style moves. A host has no measurer of its own; a page lends one.
 #[test]
 fn a_flat_laid_out_text_with_what_the_line_draw_lacks_takes_the_plan() {
-    use super::{flat_layout_route, FlatLayoutRoute as R};
+    use super::{takes_the_runs, text_needs_legacy};
+    let refused = |t: &crate::geometry::element::TextElem| crate::text_measure::on_a_page(crate::text_measure::page_measurer, || text_needs_legacy(t));
+    let has_real = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).is_some();
     let svg = std::fs::read_to_string("../test_fixtures/svg/text_basic.svg").expect("fixture");
     let doc = crate::geometry::svg::svg_to_document(&svg);
     let base = match &doc.layers[0] {
@@ -4246,8 +4237,9 @@ fn a_flat_laid_out_text_with_what_the_line_draw_lacks_takes_the_plan() {
     let sup = with(&|t| t.baseline_shift = "super".into());
     assert!(super::needs_layout(&sup) && sup.render_is_flat(), "the subject: flat text the shift lays out");
     // What the line draw carries keeps it: superscript alone, all caps under a shift.
-    assert_eq!(flat_layout_route(&sup, true), R::Lines);
-    assert_eq!(flat_layout_route(&with(&|t| { t.baseline_shift = "super".into(); t.text_transform = "uppercase".into(); }), true), R::Lines);
+    for t in [sup.clone(), with(&|t| { t.baseline_shift = "super".into(); t.text_transform = "uppercase".into(); })] {
+        assert_eq!((takes_the_runs(&t), refused(&t)), (false, false));
+    }
     // What it lacks takes the plan: a decoration, a glyph rotation, tracking.
     for (name, t) in [
         ("super + underline", with(&|t| { t.baseline_shift = "super".into(); t.text_decoration = "underline".into(); })),
@@ -4255,18 +4247,20 @@ fn a_flat_laid_out_text_with_what_the_line_draw_lacks_takes_the_plan() {
         ("shift + rotation", with(&|t| { t.baseline_shift = "4pt".into(); t.rotate = "30".into(); })),
         ("caps + underline", with(&|t| { t.text_transform = "uppercase".into(); t.text_decoration = "underline".into(); })),
         ("super + tracking", with(&|t| { t.baseline_shift = "super".into(); t.letter_spacing = "0.1em".into(); })),
+        ("a frame + underline", with(&|t| { (t.width, t.height) = (200.0, 100.0); t.text_decoration = "underline".into(); })),
     ] {
-        assert_eq!(flat_layout_route(&t, true), R::Runs, "{name}");
+        assert_eq!((takes_the_runs(&t), refused(&t)), (true, false), "{name}");
         // And without a real measurer nothing lowers: the layout breaks by widths.
-        assert_eq!(flat_layout_route(&t, false), R::Legacy, "{name}, no measurer");
+        assert_eq!(text_needs_legacy(&t), !has_real, "{name}, no measurer");
     }
     // What neither draws stays legacy: a shift that does not read.
-    assert_eq!(flat_layout_route(&with(&|t| { t.baseline_shift = "high".into(); t.text_decoration = "underline".into(); }), true), R::Legacy);
+    assert!(refused(&with(&|t| { t.baseline_shift = "high".into(); t.text_decoration = "underline".into(); })));
+    assert!(refused(&with(&|t| { t.baseline_shift = "super".into(); t.rotate = "a bit".into(); })));
     // Nor tracking the plan cannot read (`runs_plan_excludes`), which the line
     // draw lacks too.
     let unread = with(&|t| { t.baseline_shift = "super".into(); t.letter_spacing = "wide".into(); });
     assert!(super::runs_plan_excludes(&unread), "the subject: the plan refuses it");
-    assert_eq!(flat_layout_route(&unread, true), R::Legacy);
+    assert!(refused(&unread));
 }
 
 /// STATUS-jas row 195: an unmasked leaf with a non-Normal mode is emitted under

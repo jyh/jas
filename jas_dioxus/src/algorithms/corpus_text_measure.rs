@@ -22,14 +22,20 @@
 //! three call sites without the guard in
 //! `scripts/cross_language_algorithms.py` naming the line.
 
-/// The corpus `measure` closure: `char_width` units per Unicode scalar.
+/// The corpus `measure` closure: `char_width` units per Unicode scalar, and for each
+/// pair of neighbours that a vector's `pairs` names, the units it says more: a face
+/// sets some letters closer, and some as one sign.
 // Consumed only by the `algorithm_roundtrip` binary and this module's tests, so
 // the library build (and the wasm target in particular) sees it as dead. Allowed
 // per item rather than module-wide: everything else here IS reachable, and this
 // helper exists precisely so the three roundtrip call sites cannot drift apart.
 #[allow(dead_code)]
-pub fn fixed_char_width_measure(char_width: f64) -> impl Fn(&str) -> f64 {
-    move |s: &str| s.chars().count() as f64 * char_width
+pub fn fixed_char_width_measure(char_width: f64, pairs: Vec<(String, f64)>) -> impl Fn(&str) -> f64 {
+    move |s: &str| {
+        let chars: Vec<char> = s.chars().collect();
+        let of = |pair: &[char]| pairs.iter().filter(|(p, _)| p.chars().eq(pair.iter().copied())).map(|(_, more)| more).sum::<f64>();
+        chars.len() as f64 * char_width + chars.windows(2).map(of).sum::<f64>()
+    }
 }
 
 #[cfg(test)]
@@ -42,20 +48,20 @@ mod tests {
 
     #[test]
     fn ascii_measures_one_unit_per_letter() {
-        let m = fixed_char_width_measure(10.0);
+        let m = fixed_char_width_measure(10.0, vec![]);
         assert_eq!(m("hello"), 50.0);
     }
 
     #[test]
     fn combining_mark_counts_as_its_own_unit() {
-        let m = fixed_char_width_measure(10.0);
+        let m = fixed_char_width_measure(10.0, vec![]);
         // 'a', 'e', U+0301 COMBINING ACUTE, 'b' = 4 scalars / 3 clusters.
         assert_eq!(m("ae\u{301}b"), 40.0);
     }
 
     #[test]
     fn zwj_sequence_counts_every_scalar() {
-        let m = fixed_char_width_measure(10.0);
+        let m = fixed_char_width_measure(10.0, vec![]);
         // MAN ZWJ WOMAN ZWJ GIRL = 5 scalars / 1 cluster.
         assert_eq!(m("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"), 50.0);
     }
@@ -64,7 +70,13 @@ mod tests {
     fn char_width_scales_linearly() {
         // Guards the multiply as well as the count: a helper that ignored
         // char_width would still pass the three cases above at width 10.
-        let m = fixed_char_width_measure(2.5);
+        let m = fixed_char_width_measure(2.5, vec![]);
         assert_eq!(m("ae\u{301}b"), 10.0);
+    }
+
+    #[test]
+    fn a_named_pair_is_closer_each_time_it_stands() {
+        let m = fixed_char_width_measure(10.0, vec![("AV".into(), -4.0)]);
+        assert_eq!((m("AV"), m("VA"), m("AVAV"), m("A")), (16.0, 20.0, 32.0, 10.0));
     }
 }

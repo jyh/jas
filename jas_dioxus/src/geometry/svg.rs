@@ -27,6 +27,83 @@ thread_local! {
     /// [`root_user_unit_pt`]), and it is set only for the duration of
     /// [`try_svg_to_document`] by [`UserUnitScope`].
     static USER_UNIT_PT: std::cell::Cell<f64> = const { std::cell::Cell::new(PX_TO_PT) };
+    /// Default `stroke-miterlimit` when an imported stroke omits the attribute
+    /// (row 589): 4.0 per SVG 1.1 §11.4 / SVG 2 §13.5 for foreign files, 10.0
+    /// for old files saved by this app before `stroke-miterlimit` was always
+    /// emitted. Bound only for the duration of [`try_svg_to_document`] by
+    /// [`DefaultMiterScope`].
+    static DEFAULT_MITER_LIMIT: std::cell::Cell<f64> = const { std::cell::Cell::new(4.0) };
+}
+
+fn default_miter_limit() -> f64 {
+    DEFAULT_MITER_LIMIT.with(|c| c.get())
+}
+
+struct DefaultMiterScope(f64);
+
+impl DefaultMiterScope {
+    fn enter(limit: f64) -> Self {
+        DefaultMiterScope(DEFAULT_MITER_LIMIT.with(|c| c.replace(limit)))
+    }
+}
+
+impl Drop for DefaultMiterScope {
+    fn drop(&mut self) {
+        DEFAULT_MITER_LIMIT.with(|c| c.set(self.0));
+    }
+}
+
+/// Whether `root` was written by an older version of this app, where an
+/// omitted `stroke-miterlimit` meant 10 rather than SVG's 4 (row 589).
+/// Inspects the parsed XML DOM (tags and attributes), never raw substring
+/// search, so comments and text nodes cannot trigger a false match:
+///   1. Declares or uses `urn:jas:1` (`xmlns:jas`, `jas:*`, `urn:jas:1:*`)
+///      or any `data-jas-*` attribute; OR
+///   2. Uses Inkscape layer markup (`xmlns:inkscape` + `<g inkscape:groupmode="layer">`)
+///      with NONE of Inkscape's own generator attributes (`inkscape:version`,
+///      `sodipodi:docname`).
+fn is_old_jas_svg(root: &XmlNode) -> bool {
+    let mut has_jas = false;
+    let mut has_ink_ns = false;
+    let mut has_ink_layer = false;
+    let mut has_ink_meta = false;
+
+    fn walk(
+        node: &XmlNode,
+        has_jas: &mut bool,
+        has_ink_ns: &mut bool,
+        has_ink_layer: &mut bool,
+        has_ink_meta: &mut bool,
+    ) {
+        if node.tag.starts_with("jas:") {
+            *has_jas = true;
+        }
+        let is_g = strip_ns(&node.tag) == "g";
+        for (k, v) in &node.attrs {
+            if (k.starts_with("xmlns:") && v == JAS_NS)
+                || k.starts_with("jas:")
+                || k.starts_with("urn:jas:1:")
+                || k.starts_with("data-jas-")
+            {
+                *has_jas = true;
+            }
+            if k.starts_with("xmlns:") && v == INKSCAPE_NS {
+                *has_ink_ns = true;
+            }
+            if k == "inkscape:version" || k == "sodipodi:docname" {
+                *has_ink_meta = true;
+            }
+            if is_g && k == "inkscape:groupmode" && v == "layer" {
+                *has_ink_layer = true;
+            }
+        }
+        for child in &node.children {
+            walk(child, has_jas, has_ink_ns, has_ink_layer, has_ink_meta);
+        }
+    }
+
+    walk(root, &mut has_jas, &mut has_ink_ns, &mut has_ink_layer, &mut has_ink_meta);
+    has_jas || (has_ink_ns && has_ink_layer && !has_ink_meta)
 }
 
 /// A user-unit length from the file, in pt. Every length the importer reads
@@ -356,22 +433,21 @@ fn stroke_attrs(stroke: &Option<Stroke>) -> String {
             if s.opacity < 1.0 {
                 parts.push(format!(" stroke-opacity=\"{}\"", fmt(s.opacity)));
             }
-            // STANDARD SVG presentation attributes, both identity-omitted so
-            // a plain stroke stays byte-clean. Lengths ride the same pt→px
-            // conversion as `stroke-width`; `stroke-miterlimit` is a ratio and
-            // is unitless. Until CODECSAT neither was written and neither was
-            // read, so a dashed stroke saved to SVG came back SOLID in both
-            // ports — while the jas-private attribute that says HOW to lay the
-            // dashes out (below) was carried faithfully.
+            // STANDARD SVG presentation attributes. Dash lengths ride the same
+            // pt→px conversion as `stroke-width`; `stroke-miterlimit` is a
+            // ratio and is unitless. SVG defaults an omitted
+            // `stroke-miterlimit` to 4 while this app defaults strokes to 10,
+            // so `stroke-miterlimit` is always emitted explicitly (row 589):
+            // Chrome and other viewers then keep our sharp corners (10), and a
+            // 4 imported from another program round-trips as 4 rather than
+            // hitting the old-jas default (10).
             if s.dash_len > 0 {
                 let vals: Vec<String> = s.dash_array().iter()
                     .map(|v| fmt(px(*v)))
                     .collect();
                 parts.push(format!(" stroke-dasharray=\"{}\"", vals.join(",")));
             }
-            if s.miter_limit != 10.0 {
-                parts.push(format!(" stroke-miterlimit=\"{}\"", fmt(s.miter_limit)));
-            }
+            parts.push(format!(" stroke-miterlimit=\"{}\"", fmt(s.miter_limit)));
             // Custom workspace-private attribute — see DASH_ALIGN.md
             // §Persistence. Identity-omitted when false; round-trips
             // through jas-authored files; ignored on import from
@@ -2488,7 +2564,7 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
         }
         (arr, n as u8)
     };
-    let miter_limit = get_f(node, "stroke-miterlimit", 10.0);
+    let miter_limit = get_f(node, "stroke-miterlimit", default_miter_limit());
     let dash_align_anchors = matches!(
         get_s(node, "data-jas-dash-align-anchors", "").trim(),
         "true" | "1"
@@ -3670,6 +3746,7 @@ pub fn svg_to_document(svg: &str) -> Document {
 /// otherwise would refuse real blank drawings.
 pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let mut root = parse_xml(svg)?;
+    let _miter = DefaultMiterScope::enter(if is_old_jas_svg(&root) { 10.0 } else { 4.0 });
     apply_style_sheet(&mut root);
     let _unit = UserUnitScope::enter(root_user_unit_pt(&root));
     let _gradients = StdGradientScope::enter(&root);
@@ -7714,6 +7791,42 @@ mod text_anchor_codec_tests {
         assert!(set.contains(r#""text_anchor":"end""#), "{set}");
         let back = crate::geometry::test_json::test_json_to_document(&set);
         assert_eq!(crate::geometry::test_json::document_to_test_json(&back), set, "JSON round trip");
+    }
+
+    #[test]
+    fn svg_miter_limit_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_miter/miter_limit.json"));
+        let root: serde_json::Value = serde_json::from_str(raw).expect("valid miter_limit.json");
+        let cases = root["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 10);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = c["svg"].as_str().unwrap();
+            let expected = c["expected_miter_limit"].as_f64().unwrap();
+            let expected_attr = c["expected_written_attr"].as_str().unwrap();
+
+            let doc = svg_to_document(svg);
+            let elem = &doc.layers[0].children().unwrap()[0];
+            let stroke = elem.stroke().unwrap_or_else(|| panic!("{name}: missing stroke"));
+            assert_eq!(
+                stroke.miter_limit, expected,
+                "{name}: imported miter_limit={}, expected {expected}",
+                stroke.miter_limit
+            );
+            let out = document_to_svg(&doc);
+            assert!(
+                out.contains(expected_attr),
+                "{name}: writer did not emit {expected_attr}:\n{out}"
+            );
+            let reopened_doc = svg_to_document(&out);
+            let reopened = &reopened_doc.layers[0].children().unwrap()[0];
+            let rt_stroke = reopened.stroke().unwrap_or_else(|| panic!("{name}: missing stroke after round-trip"));
+            assert_eq!(
+                rt_stroke.miter_limit, expected,
+                "{name}: round-trip miter_limit={}, expected {expected}",
+                rt_stroke.miter_limit
+            );
+        }
     }
 }
 
