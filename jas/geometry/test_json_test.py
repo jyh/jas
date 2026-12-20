@@ -138,14 +138,16 @@ class TspanParagraphAttributesTest(absltest.TestCase):
         # added without a writer line reds here, for the full writer and for
         # the default-tspan writer a flat-content text goes through.
         import dataclasses
-        from geometry.tspan import Tspan
+        from geometry.tspan import TSPAN_FILL_NONE, Tspan
         from geometry.test_json import _default_tspan_json, _tspan_json
         fields = {f.name for f in dataclasses.fields(Tspan)}
         self.assertGreater(len(fields), 40)
-        full = set(json.loads(_tspan_json(Tspan(id=0, content="t"))))
+        full = set(json.loads(_tspan_json(Tspan(id=0, content="t", fill=TSPAN_FILL_NONE))))
         default = set(json.loads(_default_tspan_json("t")))
+        plain = set(json.loads(_tspan_json(Tspan(id=0, content="t"))))
         self.assertEqual(full, fields, f"writer only {full - fields}, struct only {fields - full}")
-        self.assertEqual(default, fields, f"writer only {default - fields}, struct only {fields - default}")
+        self.assertEqual(default, fields - {"fill"}, f"default writer mismatch: {default ^ (fields - {'fill'})}")
+        self.assertEqual(plain, fields - {"fill"}, f"plain writer mismatch: {plain ^ (fields - {'fill'})}")
 
 
 

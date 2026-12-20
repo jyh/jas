@@ -544,7 +544,12 @@ private func tspanJson(_ t: Tspan) -> String {
     o.optNum("baseline_shift", t.baselineShift)
     o.str("content", t.content)
     o.optNum("dx", t.dx)
-    o.raw("fill", tspanFillJson(t.fill))
+    // Per-tspan fill is additive: emitted only when set ("none" or a Fill
+    // object), so every golden written before the field existed stays
+    // byte-identical. Mirrors Rust `test_json.rs`.
+    if t.fill != nil {
+        o.raw("fill", tspanFillJson(t.fill))
+    }
     o.optStr("font_family", t.fontFamily)
     o.optNum("font_size", t.fontSize)
     o.optStr("font_style", t.fontStyle)

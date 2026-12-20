@@ -370,7 +370,6 @@ def _default_tspan_json(content: str) -> str:
     o.null("baseline_shift")
     o.str("content", content)
     o.null("dx")
-    o.null("fill")
     o.null("font_family")
     o.null("font_size")
     o.null("font_style")
@@ -413,7 +412,11 @@ def _tspan_json(t) -> str:
         _null_or_num(t.baseline_shift)))
     o.str("content", t.content)
     o._entries.append(("dx", _null_or_num(t.dx)))
-    o.raw("fill", _tspan_fill_json(t.fill))
+    # Per-tspan fill is additive: emitted only when set ("none" or a Fill
+    # object), so every golden written before the field existed stays
+    # byte-identical. Mirrors Rust `test_json.rs`.
+    if t.fill is not None:
+        o.raw("fill", _tspan_fill_json(t.fill))
     o._entries.append(("font_family", _null_or_str(t.font_family)))
     o._entries.append(("font_size", _null_or_num(t.font_size)))
     o._entries.append(("font_style", _null_or_str(t.font_style)))
