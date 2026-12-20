@@ -215,6 +215,36 @@ pub(crate) mod blend_corpus {
     }
 }
 
+/// `test_fixtures/paint/stroked_text.json`, shared by the arms that read pixels:
+/// the browser's (`canvas::render`) and Windows's (`ffi_paint`). Swift's reader
+/// is `Tests/Canvas/TextLookTests.swift`.
+#[cfg(test)]
+pub(crate) mod stroked_text_corpus {
+    use super::*;
+
+    /// (name, the drawing, the colour at each place in canvas points).
+    pub(crate) fn cases() -> Vec<(String, Document, Vec<([u32; 2], [u8; 3])>)> {
+        let corpus: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "paint/stroked_text.json")),
+        ).unwrap();
+        let num = |v: &serde_json::Value| v.as_u64().unwrap() as u32;
+        let out: Vec<_> = corpus["cases"].as_array().unwrap().iter().map(|c| {
+            let name = c["name"].as_str().unwrap().to_string();
+            let defs = c["defs"].as_str().unwrap_or("");
+            let body = c["svg"].as_str().unwrap();
+            let doc = crate::geometry::svg::svg_to_document(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 200\"><defs>{defs}</defs>{body}</svg>"
+            ));
+            let at: Vec<_> = c["at"].as_array().unwrap().iter()
+                .map(|p| ([num(&p[0]) * 3 / 4, num(&p[1]) * 3 / 4], [0, 1, 2].map(|i| num(&p[2][i]) as u8)))
+                .collect();
+            (name, doc, at)
+        }).collect();
+        assert!(out.len() >= 10, "the stroked-text corpus shrank: {}", out.len());
+        out
+    }
+}
+
 /// THE `a7_knockout` SCENE (design block §5), shared by every Rust arm that
 /// renders it: the recorder golden here, the Canvas2D arms
 /// (`canvas::render`, `painter::canvas2d`) and the Direct2D arm.

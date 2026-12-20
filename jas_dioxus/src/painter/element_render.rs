@@ -296,6 +296,9 @@ pub fn subtree_needs_legacy(elem: &Element, caps: Caps) -> bool {
 /// ([`crate::text_measure::on_a_page`]). Elsewhere a page is drawn by the web's canvas,
 /// which lays these out by the same rules.
 pub fn text_needs_legacy(t: &crate::geometry::element::TextElem) -> bool {
+    if t.stroke.is_some() && !crate::text_measure::can_outline_text() {
+        return true;
+    }
     if takes_the_runs(t) {
         return runs_need_legacy(t);
     }
@@ -430,6 +433,32 @@ pub fn runs_plan_excludes(t: &crate::geometry::element::TextElem) -> bool {
         || crate::algorithms::text_runs::baseline_shift(t).is_none()
 }
 
+/// Emit one piece of text through the frozen `Painter` seam: unstroked text
+/// stays on `draw_text_run`; stroked text goes through its glyph outlines
+/// (`fill_path` then `stroke_path`, row 578).
+fn emit_text_piece(
+    p: &mut dyn Painter,
+    run: &TextRun,
+    fill: Option<&crate::geometry::element::Fill>,
+    stroke: Option<&crate::geometry::element::Stroke>,
+    eff: f64,
+) {
+    if let (Some(s), TextRun::FastRun { font, size, text, letter_spacing, x, y }) = (stroke, run) {
+        if let Some(cmds) = crate::text_measure::try_text_run_outline(font, *size, text, *letter_spacing, *x, *y) {
+            if !cmds.is_empty() {
+                if let Some(f) = fill {
+                    p.fill_path(&cmds, FillRule::NonZero, &Brush::Solid(f.color), eff * f.opacity);
+                }
+                p.stroke_path(&cmds, &Brush::Solid(s.color), &stroke_style(s, s.width), eff * s.opacity);
+            }
+            return;
+        }
+    }
+    if let Some(f) = fill {
+        p.draw_text_run(run, &Brush::Solid(f.color), eff * f.opacity);
+    }
+}
+
 /// ⭐ NODE 33 (jas section 454): the walk's half of the shared plan. Each
 /// character is measured in its own tspan's font; the content is laid out
 /// once (`layout_with_paragraphs_widths`, the measurer's font only for glue
@@ -440,7 +469,7 @@ pub fn runs_plan_excludes(t: &crate::geometry::element::TextElem) -> bool {
 fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextElem, eff: f64) {
     let has_any_fill = e.fill.is_some()
         || e.tspans.iter().any(|t| matches!(t.fill, Some(crate::geometry::tspan::TspanFill::Paint(_))));
-    if !has_any_fill { return; }
+    if !has_any_fill && e.stroke.is_none() { return; }
     let real = |face: &crate::algorithms::text_runs::RunFace| {
         let (font, size) = walk_font(face);
         crate::text_measure::try_make_measurer(&font, size)
@@ -457,8 +486,8 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
     }
     for line in plan.lines {
         for r in line.runs {
-            let Some(rf) = e.tspans[r.tspan].effective_fill(&e.fill) else { continue };
-            let brush = Brush::Solid(rf.color);
+            let rf = e.tspans[r.tspan].effective_fill(&e.fill);
+            if rf.is_none() && e.stroke.is_none() { continue; }
             // The plan resolves the run's size (a baseline shift scales it).
             let (font, _) = tspan_font(e, &e.tspans[r.tspan]);
             let (x, y) = (e.x + r.x, e.y + line.baseline_y + r.dy);
@@ -467,18 +496,22 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
                 // `translate(x, baseline) · rotate(θ)`.
                 let (sin, cos) = r.rotate.to_radians().sin_cos();
                 p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: x, f: y });
-                p.draw_text_run(
+                emit_text_piece(
+                    p,
                     &TextRun::FastRun { font, size: r.size, text: r.text, letter_spacing: 0.0, x: 0.0, y: 0.0 },
-                    &brush,
-                    eff * rf.opacity,
+                    rf.as_ref(),
+                    e.stroke.as_ref(),
+                    eff,
                 );
                 p.pop_state();
                 continue;
             }
-            p.draw_text_run(
+            emit_text_piece(
+                p,
                 &TextRun::FastRun { font, size: r.size, text: r.text, letter_spacing: plan.letter_spacing, x, y },
-                &brush,
-                eff * rf.opacity,
+                rf.as_ref(),
+                e.stroke.as_ref(),
+                eff,
             );
         }
     }
@@ -516,16 +549,18 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
                 eff * f.opacity,
             );
         }
-        for m in plan.markers {
-            p.draw_text_run(
-                &TextRun::FastRun {
-                    font: element_font.clone(), size: m.size, text: m.text, letter_spacing: 0.0,
-                    x: e.x + m.x, y: e.y + m.baseline_y,
-                },
-                &brush,
-                eff * f.opacity,
-            );
-        }
+    }
+    for m in plan.markers {
+        emit_text_piece(
+            p,
+            &TextRun::FastRun {
+                font: element_font.clone(), size: m.size, text: m.text, letter_spacing: 0.0,
+                x: e.x + m.x, y: e.y + m.baseline_y,
+            },
+            e.fill.as_ref(),
+            e.stroke.as_ref(),
+            eff,
+        );
     }
     if scaled {
         p.pop_state();
@@ -607,12 +642,11 @@ fn emit_laid_out_text(
     p: &mut dyn Painter,
     e: &crate::geometry::element::TextElem,
     font: &str,
-    brush: &Brush,
-    alpha: f64,
+    eff: f64,
 ) {
     let size = e.font_size * baseline_shift_of(e).map_or(1.0, |s| s.0);
     if let Some(measure) = crate::text_measure::try_make_measurer(font, size) {
-        emit_measured_lines(p, e, font, brush, alpha, &*measure);
+        emit_measured_lines(p, e, font, eff, &*measure);
     }
 }
 
@@ -621,8 +655,7 @@ fn emit_measured_lines(
     p: &mut dyn Painter,
     e: &crate::geometry::element::TextElem,
     font: &str,
-    brush: &Brush,
-    alpha: f64,
+    eff: f64,
     measure: &dyn Fn(&str) -> f64,
 ) {
     // The router admits only a readable shift (`baseline_shift_of`).
@@ -646,13 +679,15 @@ fn emit_measured_lines(
     crate::algorithms::text_runs::settle(e, &mut layout, y_shift);
     let chars: Vec<char> = content.chars().collect();
     let run = |p: &mut dyn Painter, text: &str, x: f64, y: f64| {
-        p.draw_text_run(
+        emit_text_piece(
+            p,
             &TextRun::FastRun {
                 font: font.to_string(), size, text: text.to_string(),
                 letter_spacing: 0.0, x, y,
             },
-            brush,
-            alpha,
+            e.fill.as_ref(),
+            e.stroke.as_ref(),
+            eff,
         );
     };
     for line in &layout.lines {
@@ -759,7 +794,7 @@ fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {
 fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextElem, eff: f64) {
     let has_any_fill = e.fill.is_some()
         || e.tspans.iter().any(|t| matches!(t.fill, Some(crate::geometry::tspan::TspanFill::Paint(_))));
-    if !has_any_fill { return; }
+    if !has_any_fill && e.stroke.is_none() { return; }
     // ⛔ A RANGE THAT CANNOT BE MEASURED ENDS THE LINE. The router refused any
     // element whose own font does not resolve, so this is a range's: after it every
     // place would be a guess, and nothing more is drawn.
@@ -785,10 +820,14 @@ fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextEl
                 .multiply(&t.transform.unwrap_or(super::Transform::IDENTITY))
                 .multiply(&super::Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 }));
         }
-        if let Some(rf) = t.effective_fill(&e.fill) {
-            let brush = Brush::Solid(rf.color);
-            p.draw_text_run(&TextRun::FastRun { font, size, text: t.content.clone(), letter_spacing: 0.0, x: sx, y: sy }, &brush, eff * rf.opacity);
-        }
+        let rf = t.effective_fill(&e.fill);
+        emit_text_piece(
+            p,
+            &TextRun::FastRun { font, size, text: t.content.clone(), letter_spacing: 0.0, x: sx, y: sy },
+            rf.as_ref(),
+            e.stroke.as_ref(),
+            eff,
+        );
         if let (Some(width), Some(ef)) = (width, e.fill.as_ref()) {
             let brush = Brush::Solid(ef.color);
             for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, size) {
@@ -816,6 +855,9 @@ fn emit_text_line(p: &mut dyn Painter, x0: f64, x1: f64, y: f64, width: f64, bru
 /// known. Content that is empty, as Type on a Path makes it on its first click,
 /// draws nothing and is no reason.
 fn text_path_needs_legacy(e: &crate::geometry::element::TextPathElem) -> bool {
+    if e.stroke.is_some() && !crate::text_measure::can_outline_text() {
+        return true;
+    }
     e.d.is_empty() || (!e.content().is_empty() && crate::algorithms::text_runs::along_path(e, &walk_measurer).is_none())
 }
 
@@ -828,17 +870,25 @@ fn walk_measurer(face: &crate::algorithms::text_runs::RunFace) -> Option<Box<dyn
 /// Type on a path, each letter where [`crate::algorithms::text_runs::along_path`]
 /// puts it, as the web's canvas draws it too.
 fn emit_text_on_path(p: &mut dyn Painter, e: &crate::geometry::element::TextPathElem, eff: f64) {
-    let Some(f) = e.fill.as_ref() else { return };
+    if e.fill.is_none() && e.stroke.is_none() { return }
     let Some(letters) = crate::algorithms::text_runs::along_path(e, &walk_measurer) else { return };
-    let (brush, alpha) = (Brush::Solid(f.color), eff * f.opacity);
     for l in letters {
         let (sin, cos) = l.angle.sin_cos();
         let (font, size) = walk_font(&l.face);
         let x = -l.width / 2.0;
         p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: l.x, f: l.y });
-        p.draw_text_run(&TextRun::FastRun { font, size, text: l.text, letter_spacing: 0.0, x, y: 0.0 }, &brush, alpha);
-        for (below, thick) in l.lines {
-            emit_text_line(p, x, x + l.width + l.spacing, below, thick, &brush, alpha);
+        emit_text_piece(
+            p,
+            &TextRun::FastRun { font, size, text: l.text, letter_spacing: 0.0, x, y: 0.0 },
+            e.fill.as_ref(),
+            e.stroke.as_ref(),
+            eff,
+        );
+        if let Some(f) = e.fill.as_ref() {
+            let (brush, alpha) = (Brush::Solid(f.color), eff * f.opacity);
+            for (below, thick) in l.lines {
+                emit_text_line(p, x, x + l.width + l.spacing, below, thick, &brush, alpha);
+            }
         }
         p.pop_state();
     }
@@ -1118,7 +1168,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
             // z-order (contract: text rides PH1). The production `render.rs`
             // text pipeline stays legacy in PH1 (see `element_needs_legacy`);
             // this lowering is reference-only vocabulary coverage.
-            if let Some(f) = e.fill.as_ref() {
+            if e.fill.is_some() || e.stroke.is_some() {
                 let font = format!("{} {} {}", e.font_style, e.font_weight, e.font_family);
                 // An anchored text reaches here only with a real measurer
                 // (`text_needs_legacy`); without one the shift stays 0 and the
@@ -1146,7 +1196,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                     });
                 }
                 if needs_layout(e) {
-                    emit_laid_out_text(p, e, &font, &Brush::Solid(f.color), eff * f.opacity);
+                    emit_laid_out_text(p, e, &font, eff);
                 } else if rotate != 0.0 {
                     // Per-glyph rotation, as legacy draws it: each glyph in its
                     // own `translate(cx, baseline) · rotate(θ)` frame, the pen
@@ -1159,13 +1209,15 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                         let content = e.content();
                         for (ch, width) in content.chars().zip(crate::algorithms::text_layout::letter_widths(&content, &*measure)) {
                             p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: cx, f: baseline });
-                            p.draw_text_run(
+                            emit_text_piece(
+                                p,
                                 &TextRun::FastRun {
                                     font: font.clone(), size: e.font_size, text: ch.to_string(),
                                     letter_spacing: 0.0, x: 0.0, y: 0.0,
                                 },
-                                &Brush::Solid(f.color),
-                                eff * f.opacity,
+                                e.fill.as_ref(),
+                                e.stroke.as_ref(),
+                                eff,
                             );
                             p.pop_state();
                             cx += width + spacing;
@@ -1182,7 +1234,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                         x: e.x + dx,
                         y: baseline,
                     };
-                    p.draw_text_run(&run, &Brush::Solid(f.color), eff * f.opacity);
+                    emit_text_piece(p, &run, e.fill.as_ref(), e.stroke.as_ref(), eff);
                 }
                 // ⭐ NODE 20: the decoration lines, as legacy's
                 // `draw_text_decorations`: an underline at baseline + 0.12 x
@@ -1192,7 +1244,8 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                 // decoration only where a real measurer exists.
                 let under = e.text_decoration.split_whitespace().any(|w| w == "underline");
                 let strike = e.text_decoration.split_whitespace().any(|w| w == "line-through");
-                if under || strike {
+                if (under || strike) && e.fill.is_some() {
+                    let f = e.fill.as_ref().unwrap();
                     if let Some(measure) = crate::text_measure::try_make_measurer(&font, e.font_size) {
                         let x0 = e.x + dx;
                         let x1 = x0 + measure(&e.content());

@@ -149,8 +149,10 @@ MAPPED = {
     "set_line_join": "StrokeStyle::join",
     "set_miter_limit": "StrokeStyle::miter_limit",
     "set_line_dash": "StrokeStyle::dash",
+    "set_line_dash_offset": "StrokeStyle::dash_offset",
     # -- text
     "fill_text": "Painter::draw_text_run(TextRun)",
+    "stroke_text": "Painter::stroke_path(glyph outlines) via text_measure::try_text_run_outline",
     "set_font": "TextRun::font",
     "set_text_align": "TextRun::align",
     "set_text_baseline": "TextRun::baseline",

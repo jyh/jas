@@ -193,6 +193,36 @@ private func drawsAsItSays(_ file: Data, atLeast floor: Int) throws {
     }
 }
 
+/// Row 578: a stroked text paints past its letters, so the box it paints in grows by
+/// what its stroke can reach (its width times its miter limit), on every side, for each
+/// kind of text: one at a point, one in a frame, one on a path. The stroke is wide beside
+/// the size (30 against 10) so that two ems alone would not hold it. Rust's twin is
+/// `a_stroke_widens_the_box_text_paints_in`.
+@Test func aStrokeWidensTheBoxTextPaintsIn() throws {
+    let wide = Stroke(color: .black, width: 30, miterLimit: 4)
+    let reach = 30.0 * 4.0
+    let point = Text(x: 10, y: 20, tspans: [Tspan(content: "Hi")], fontSize: 10, fill: Fill(color: .black))
+    let framed = Text(x: 10, y: 20, tspans: [Tspan(content: "alpha beta gamma")], fontSize: 10, width: 40, height: 10,
+                      fill: Fill(color: .black))
+    let onAPath = TextPath(d: [.moveTo(10, 50), .lineTo(110, 50)], tspans: [Tspan(content: "hello")], fontSize: 10,
+                           fill: Fill(color: .black))
+    var strokedPoint = point, strokedFramed = framed, strokedPath = onAPath
+    strokedPoint.stroke = wide
+    strokedFramed.stroke = wide
+    strokedPath.stroke = wide
+    for (name, plain, stroked) in [
+        ("text at a point", Element.text(point), Element.text(strokedPoint)),
+        ("text in a frame", .text(framed), .text(strokedFramed)),
+        ("text on a path", .textPath(onAPath), .textPath(strokedPath)),
+    ] as [(String, Element, Element)] {
+        let p = try #require(paintedBox(plain, NullResolver()), "\(name): not known")
+        let s = try #require(paintedBox(stroked, NullResolver()), "\(name), stroked: not known")
+        let want: BBox = (p.x - reach, p.y - reach, p.width + 2 * reach, p.height + 2 * reach)
+        #expect([s.x - want.x, s.y - want.y, s.width - want.width, s.height - want.height].allSatisfy { abs($0) < 1e-9 },
+                "\(name): stroked \(s), want the unstroked \(p) grown by \(reach) = \(want)")
+    }
+}
+
 /// An outline shows the shape and not its looks: a black hairline screened onto
 /// a white page would be no line. Rust's twin is in `canvas/render.rs`.
 @Test func anOutlineIsNotBlendedOnThePage() throws {
