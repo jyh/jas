@@ -438,6 +438,10 @@ jobs:
           fetch-depth: 0
       - name: the checker can still go red (self-test)
         run: python3 scripts/check_prose_lean.py --self-test
+      # row 297 (saltbench #534, kent's F4 on saltbench #533): the step below passes --base; this drives its spelling with decoys.
+      - name: the prose-lean --base names the remote-tracking ref (scripts/prose_base_test.py)
+        if: success() || failure()
+        run: python3 scripts/prose_base_test.py
       - name: every prose claim about a machine-checked result is read against its Lean statement
         if: success() || failure()
         run: |
