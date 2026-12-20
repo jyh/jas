@@ -75,12 +75,67 @@ func wearKept(_ node: XMLElement, _ elem: Element) -> Element {
 /// would have to look up.
 final class SvgOriginals: ElementResolver, @unchecked Sendable {
     @TaskLocal static var current: SvgOriginals?
+    /// True while emitting the static drawn fallback of a Scale Strokes OFF
+    /// TransformedElem: inner OFF wrappers emit their drawn geometry alone
+    /// without nested hidden source groups. Mirrors Rust `IN_DRAWN_FALLBACK`.
+    @TaskLocal static var inDrawnFallback = false
     private let doc: DocResolver?
     /// The originals being written, so one that holds its own copy ends.
     var inside: [ElementRef] = []
     init(_ doc: Document?) { self.doc = doc.map(DocResolver.init) }
     func resolve(_ id: ElementRef) -> Element? { inside.contains(id) ? nil : doc?.resolve(id) }
     func resolveConcept(_ conceptId: String) -> ConceptDef? { conceptDefFromRegistry(conceptId) }
+}
+
+/// The static/mapped element that `t` (with `scaleStrokes == false`) draws for
+/// foreign SVG viewers, with its ids cleared so it never collides with the
+/// hidden source child. Delegates to `drawnKept` so the saved fallback matches
+/// the renderer. Mirrors Rust `drawn_for_transformed_off`.
+private func drawnForTransformedOff(_ t: TransformedElem, _ names: SvgOriginals) -> Element? {
+    if case .live(.recorded(let rec)) = t.child, rec.fill == nil && rec.stroke == nil { return nil }
+    if case .live(.generated(let gen)) = t.child, gen.fill == nil && gen.stroke == nil { return nil }
+    guard let (drawn, _) = drawnKept(t, precision: DEFAULT_PRECISION, names) else { return nil }
+    if case .group(let g) = drawn, g.children.count == 1, case .path(let p) = g.children[0], p.d.isEmpty {
+        return nil
+    }
+    if case .path(let p) = drawn, p.d.isEmpty { return nil }
+    return drawn.clearingIds()
+}
+
+/// Emit a Scale Strokes OFF `TransformedElem` (Row 594): the outer `<g>` holds
+/// ONLY the wrapper's own transform `W` (never `M`), the visible mapped child
+/// as drawn, and a hidden `<g display="none" data-jas-transformed-source="true">`
+/// holding `t.child` intact. Mirrors Rust `kept::transformed_off`.
+func transformedOffSvg(_ t: TransformedElem, common: String, indent: String) -> String {
+    let names = SvgOriginals.current ?? SvgOriginals(nil)
+    let drawnIndent = indent + "  "
+    func emitDrawn(_ innerIndent: String) -> String? {
+        SvgOriginals.$inDrawnFallback.withValue(true) {
+            guard let drawn = drawnForTransformedOff(t, names) else { return nil }
+            if case .live(.reference(let copy)) = t.child {
+                names.inside.append(copy.target)
+                defer { names.inside.removeLast() }
+                return elementSvg(drawn, indent: innerIndent)
+            }
+            return elementSvg(drawn, indent: innerIndent)
+        }
+    }
+    if SvgOriginals.inDrawnFallback {
+        if let d = emitDrawn(drawnIndent) {
+            return "\(indent)<g\(common)>\n\(d)\n\(indent)</g>"
+        }
+        return "\(indent)<g\(common)></g>"
+    }
+    let own = t.transform.map { " data-jas-own-transform=\"\(matrixValue($0))\"" } ?? ""
+    var lines = ["\(indent)<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"\(matrixValue(t.matrix))\"\(own)\(common)>"]
+    if let d = emitDrawn(drawnIndent) {
+        lines.append(d)
+    }
+    lines.append("\(drawnIndent)<g display=\"none\" data-jas-transformed-source=\"true\">")
+    lines.append(elementSvg(t.child, indent: indent + "    "))
+    lines.append("\(drawnIndent)</g>")
+    lines.append("\(indent)</g>")
+    return lines.joined(separator: "\n")
 }
 
 /// A live copy no `<use>` can say, or nil for any other: it has a paint of its
