@@ -627,6 +627,34 @@ mod tests {
         let spaced = advances_from_directwrite(&face, &g, 16.0, 3.0).unwrap();
         assert!((spaced[0] - a16[0] - 3.0).abs() < 1e-3, "letter spacing adds per glyph");
     }
+
+    /// ⭐ ROW 609, THE TWIN OF THE WEB'S `a_kerned_line_is_laid_out_as_it_is_drawn`. A
+    /// line is measured whole, its pairs as close as the face sets them, as wide as
+    /// DirectWrite's own layout of it (an oracle that is not this file's code); and each
+    /// letter of it is laid out where it is drawn: the line up to it, less the letter
+    /// alone. Before, every letter took its own advance, and the line was the sum.
+    #[test]
+    fn a_kerned_line_is_laid_out_as_it_is_drawn() {
+        let words = "AVATAR Type To We";
+        for family in ["Arial", "Segoe UI"] {
+            let measure = try_advance_of(family, 24.0).expect(family);
+            let alone: f64 = words.chars().map(|c| measure(&c.to_string())).sum();
+            let (whole, theirs) = (measure(words), fallback_tests::laid_out(family, 24.0, words));
+            assert!(alone > whole + 3.0, "{family} sets its pairs closer: {alone:.3} alone, {whole:.3} whole");
+            assert!((whole - theirs).abs() < 0.01, "{family}: measured {whole:.3}, DirectWrite lays it out {theirs:.3}");
+        }
+        let mut e = crate::geometry::element::TextElem::from_string(
+            2.0, 2.0, words, "Arial", 24.0, "normal", "normal", "none", 0.0, 0.0, None, None, Default::default());
+        e.fill = Some(crate::geometry::element::Fill { color: crate::geometry::element::Color::BLACK, opacity: 1.0 });
+        let measure = try_advance_of("normal normal Arial", 24.0).expect("Arial");
+        let chars: Vec<char> = words.chars().collect();
+        let glyphs = crate::algorithms::text_runs::layout_as_drawn(&e, &crate::text_measure::face_measurer).glyphs;
+        let wrong: Vec<(char, f64)> = glyphs.iter().enumerate().filter(|(i, g)| {
+            let upto: String = chars[..=*i].iter().collect();
+            (g.x - (measure(&upto) - measure(&chars[*i].to_string()))).abs() > 0.01
+        }).map(|(i, g)| (chars[i], g.x)).collect();
+        assert!(glyphs.len() == chars.len() && wrong.is_empty(), "{} glyphs; wrong: {wrong:?}", glyphs.len());
+    }
 }
 
 #[cfg(test)]
@@ -878,7 +906,7 @@ mod fallback_tests {
 
     /// The width DirectWrite's own layout gives a line, its fallback and all, in this
     /// machine's locale.
-    fn laid_out(family: &str, size: f32, text: &str) -> f64 {
+    pub(super) fn laid_out(family: &str, size: f32, text: &str) -> f64 {
         let (f, name, locale) = (factory().unwrap(), utf16(family), user_locale());
         let units: Vec<u16> = text.encode_utf16().collect();
         unsafe {
