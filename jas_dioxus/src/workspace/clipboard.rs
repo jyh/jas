@@ -849,7 +849,7 @@ impl FontsNotice {
         shown.set_attribute("role", "status").ok()?;
         shown.set_attribute("style", "position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:100000;display:flex;gap:12px;align-items:center;\
             padding:10px 14px;border-radius:6px;font:13px sans-serif;box-shadow:0 2px 12px rgba(0,0,0,0.4);\
-            background:var(--jas-pane-bg,#333);color:var(--jas-text,#eee);border:1px solid var(--jas-border,#555)").ok()?;
+            background-color:var(--jas-pane-bg,#333);color:var(--jas-text,#eee)").ok()?;
         shown.set_text_content(Some("Reading this computer's fonts for the PDF. The first time can take a minute or more."));
         let button = doc.create_element("button").ok()?.dyn_into::<web_sys::HtmlElement>().ok()?;
         button.set_text_content(Some("Export without them"));
