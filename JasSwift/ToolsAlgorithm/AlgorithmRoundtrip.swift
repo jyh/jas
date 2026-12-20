@@ -778,7 +778,7 @@ func runTextLayout(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let maxWidth = tc["max_width"] as! Double
         let fontSize = tc["font_size"] as! Double
         let charWidth = tc["char_width"] as! Double
-        let measure = fixedCharWidthMeasure(charWidth)
+        let measure = fixedCharWidthMeasure(charWidth, tc["pairs"] as? [String: Double] ?? [:])
         let layout = layoutText(content, maxWidth: maxWidth, fontSize: fontSize,
                                 measure: measure)
         let glyphs: [[String: Any]] = layout.glyphs.map { g in
@@ -842,7 +842,7 @@ func runTextLayoutParagraph(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let charWidth = tc["char_width"] as! Double
         let segs: [ParagraphSegment] = (tc["paragraphs"] as? [[String: Any]] ?? [])
             .map(parseSeg)
-        let measure = fixedCharWidthMeasure(charWidth)
+        let measure = fixedCharWidthMeasure(charWidth, tc["pairs"] as? [String: Double] ?? [:])
         let layout = layoutTextWithParagraphs(content, maxWidth: maxWidth,
                                                 fontSize: fontSize,
                                                 paragraphs: segs,
@@ -869,7 +869,7 @@ func runPathTextLayout(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let startOffset = tc["start_offset"] as! Double
         let fontSize = tc["font_size"] as! Double
         let charWidth = tc["char_width"] as! Double
-        let measure = fixedCharWidthMeasure(charWidth)
+        let measure = fixedCharWidthMeasure(charWidth, tc["pairs"] as? [String: Double] ?? [:])
         let layout = layoutPathText(pathCmds, content: content,
                                     startOffset: startOffset, fontSize: fontSize,
                                     measure: measure)

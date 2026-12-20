@@ -117,6 +117,25 @@
         "glyphs": [],
         "caret": {"x": 0.0, "y": 50.0, "angle": 1.5707963267948966}
       }
+    },
+    {
+      "name": "a_pair_set_closer_on_a_path",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 100.0, "y": 0.0}],
+      "content": "AVA",
+      "start_offset": 0.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "pairs": {"AV": -4.0, "VA": -4.0},
+      "expected": {
+        "total_length": 100.0,
+        "char_count": 3,
+        "glyphs": [
+          {"idx": 0, "cx": 3.0, "cy": 0.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 9.0, "cy": 0.0, "angle": 0.0, "overflow": false},
+          {"idx": 2, "cx": 17.0, "cy": 0.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 0.0, "y": 0.0, "angle": 0.0}
+      }
     }
 ]
 }

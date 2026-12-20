@@ -8,11 +8,14 @@ import Foundation
 // (or want deterministic behavior) and use the stub measurer; the live
 // app uses NSFont + NSAttributedString sizing.
 
-public func makeMeasurer(family: String, weight: String, style: String, size: Double) -> (String) -> Double {
+///
+/// Without `ligatures` each letter is a sign of its own, as in a tracked line: the
+/// spacing goes after every letter.
+public func makeMeasurer(family: String, weight: String, style: String, size: Double, ligatures: Bool = true) -> (String) -> Double {
     let font = resolveFont(family: family, bold: weight == "bold",
                            italic: style == "italic" || style == "oblique",
                            size: size)
-    let attrs: [NSAttributedString.Key: Any] = [.font: font]
+    let attrs: [NSAttributedString.Key: Any] = ligatures ? [.font: font] : [.font: font, .ligature: 0]
     return { s in
         if s.isEmpty { return 0.0 }
         // The measure holds the font lock too (row 178): measured concurrently
@@ -66,51 +69,44 @@ public func stubMeasurer(_ size: Double) -> (String) -> Double {
 /// draws every character with (tracking plus numeric kerning, in px), so a
 /// tracked line wraps and aligns at the width it is drawn at. `cased: false`
 /// takes the words as they are in the document.
+/// Two neighbouring ranges of one face are set as one line by this platform, so
+/// they are measured as one.
 public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Double = 1.0, cased: Bool = true, spacing: Double = 0.0) -> [Double] {
-    var out: [Double] = []
-    for t in tspans {
-        let effFamily = t.fontFamily ?? element.fontFamily
-        let effSize = t.fontSize ?? element.fontSize * sizeScale
-        let effBold = t.fontWeight.map { $0 == "bold" }
-            ?? (element.fontWeight == "bold")
-        let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
-            ?? (element.fontStyle == "italic" || element.fontStyle == "oblique")
-        let effTT = t.textTransform ?? element.textTransform
-        let effFV = t.fontVariant ?? element.fontVariant
-        let weight = effBold ? "bold" : "normal"
-        let style = effItalic ? "italic" : "normal"
-        let measure = makeMeasurer(family: effFamily, weight: weight,
-                                    style: style, size: effSize)
-        let display = cased ? applyTextTransform(effTT, effFV, t.content) : t.content
-        for ch in display {
-            out.append(measure(String(ch)) + spacing)
-        }
+    var runs: [(face: RangeFace, text: String)] = []
+    for t in tspans where !t.content.isEmpty {
+        let face = RangeFace(t, family: element.fontFamily, size: element.fontSize * sizeScale, weight: element.fontWeight, style: element.fontStyle)
+        let shown = cased ? applyTextTransform(t.textTransform ?? element.textTransform, t.fontVariant ?? element.fontVariant, t.content) : t.content
+        if let last = runs.last, last.face == face { runs[runs.count - 1].text += shown } else { runs.append((face, shown)) }
     }
-    return out
+    return runs.flatMap { letterWidths($0.text, $0.face.measurer(ligatures: spacing == 0)) }.map { $0 + spacing }
 }
 
-/// Same as `textPerCharWidths` but for `TextPath` elements.
+/// How far on each letter of a type on a path stands from the one before it, as the
+/// canvas draws them. Mirrors Rust `path_letter_widths`.
 public func textPerCharWidths(_ tspans: [Tspan], element: TextPath) -> [Double] {
-    var out: [Double] = []
-    for t in tspans {
-        let effFamily = t.fontFamily ?? element.fontFamily
-        let effSize = t.fontSize ?? element.fontSize
-        let effBold = t.fontWeight.map { $0 == "bold" }
-            ?? (element.fontWeight == "bold")
-        let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
-            ?? (element.fontStyle == "italic" || element.fontStyle == "oblique")
-        let effTT = t.textTransform ?? element.textTransform
-        let effFV = t.fontVariant ?? element.fontVariant
-        let weight = effBold ? "bold" : "normal"
-        let style = effItalic ? "italic" : "normal"
-        let measure = makeMeasurer(family: effFamily, weight: weight,
-                                    style: style, size: effSize)
-        let display = applyTextTransform(effTT, effFV, t.content)
-        for ch in display {
-            out.append(measure(String(ch)))
-        }
+    let spacing = letterSpacingPx(element.letterSpacing, element.kerning, fontSize: element.fontSize)
+    return tspans.flatMap { t in
+        letterWidths(applyTextTransform(t.textTransform ?? element.textTransform, t.fontVariant ?? element.fontVariant, t.content),
+                     RangeFace(t, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle).measurer())
+    }.map { $0 + spacing }
+}
+
+/// The face a range is drawn in: its own, over its element's.
+struct RangeFace: Equatable {
+    let family: String, size: Double, bold: Bool, italic: Bool
+
+    init(_ t: Tspan, family: String, size: Double, weight: String, style: String) {
+        self.family = t.fontFamily ?? family
+        self.size = t.fontSize ?? size
+        bold = (t.fontWeight ?? weight) == "bold"
+        italic = ["italic", "oblique"].contains(t.fontStyle ?? style)
     }
-    return out
+
+    var font: NSFont { resolveFont(family: family, bold: bold, italic: italic, size: size) }
+
+    func measurer(ligatures: Bool = true) -> (String) -> Double {
+        makeMeasurer(family: family, weight: bold ? "bold" : "normal", style: italic ? "italic" : "normal", size: size, ligatures: ligatures)
+    }
 }
 
 /// Apply text-transform / font-variant: uppercase or lowercase

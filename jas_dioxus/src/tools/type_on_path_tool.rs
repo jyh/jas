@@ -259,18 +259,9 @@ impl TypeOnPathTool {
 
 }
 
-/// Each letter's width as it is drawn: in its own tspan's face, by this
-/// platform's font.
+/// Each letter's width as it is drawn, by this platform's font.
 pub(crate) fn letter_widths(tp: &TextPathElem) -> Vec<f64> {
-    tp.tspans.iter().flat_map(|t| {
-        let measure = crate::text_measure::face_measurer(&crate::algorithms::text_runs::RunFace {
-            family: t.font_family.as_deref().unwrap_or(&tp.font_family),
-            size: t.font_size.unwrap_or(tp.font_size),
-            weight: t.font_weight.as_deref().unwrap_or(&tp.font_weight),
-            style: t.font_style.as_deref().unwrap_or(&tp.font_style),
-        });
-        t.content.chars().map(move |c| measure(&c.to_string())).collect::<Vec<_>>()
-    }).collect()
+    crate::algorithms::text_runs::path_letter_widths(tp, &crate::text_measure::face_measurer)
 }
 
 fn now_ms() -> f64 {

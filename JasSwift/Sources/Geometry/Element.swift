@@ -4139,7 +4139,20 @@ extension Layer {
         var v = self; v.id = id; return v
     }
 
+    /// Optional task-local counter recording how many times ``withChildren(_:)``
+    /// is called and how many child elements are handed to it. Unbound (`nil`)
+    /// outside tests so production pays only a nil check.
+    internal final class ChildrenWriteCounter: @unchecked Sendable {
+        var calls: Int = 0
+        var elements: Int = 0
+    }
+    @TaskLocal internal static var childrenWriteCounter: ChildrenWriteCounter? = nil
+
     public func withChildren(_ children: [Element]) -> Layer {
+        if let counter = Layer.childrenWriteCounter {
+            counter.calls += 1
+            counter.elements += children.count
+        }
         var v = self; v.children = children; return v
     }
 

@@ -47,6 +47,24 @@ pub const SCENES: &[(&str, &str)] = &[
     ("scene_golden.json", include_str!("testdata/scene_golden.json")),
 ];
 
+/// How many pixels of two pictures differ, each a picture `width` wide of pixels
+/// of `n` numbers: a pixel of one that is neither the colour the other has there nor
+/// one between the colours around it. A reader moves the edge of a line or a letter
+/// to the pixels in its own way, so an edge may be half a pixel off.
+#[cfg(test)]
+pub(crate) fn apart(width: usize, n: usize, a: &[u8], b: &[u8]) -> usize {
+    let height = a.len() / n / width;
+    let strays = |a: &[u8], b: &[u8]| (0..width * height).filter(|&i| {
+        let (x, y) = (i % width, i / width);
+        (0..n).any(|c| a[i * n + c].abs_diff(b[i * n + c]) > 8 && {
+            let around = (y.saturating_sub(1)..(y + 2).min(height)).flat_map(|v| (x.saturating_sub(1)..(x + 2).min(width)).map(move |u| b[(v * width + u) * n + c]));
+            let (low, high) = around.fold((255, 0), |(l, h), v: u8| (l.min(v), h.max(v)));
+            a[i * n + c] < low.saturating_sub(8) || a[i * n + c] > high.saturating_add(8)
+        })
+    }).count();
+    strays(a, b) + strays(b, a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::SCENES;

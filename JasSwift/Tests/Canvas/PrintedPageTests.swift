@@ -19,7 +19,8 @@ import Testing
         (root.appendingPathComponent("test_fixtures/paint/faded.json"), "svg"),
         (root.appendingPathComponent("test_fixtures/paint/opacity.json"), "svg"),
         (root.appendingPathComponent("test_fixtures/paint/masks.json"), "drawn"),
-        (root.appendingPathComponent("test_fixtures/paint/printed.json"), "drawn")
+        (root.appendingPathComponent("test_fixtures/paint/printed.json"), "drawn"),
+        (root.appendingPathComponent("test_fixtures/paint/text.json"), "drawn")
     ] {
         let file = url.deletingPathExtension().lastPathComponent
         let corpus = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -50,7 +51,8 @@ import Testing
             }
             // Quartz blurs a soft mask by a third of a pixel where it draws it
             // smaller than it is, so an edge of one may show through faintly.
-            let near = file == "masks" ? 100 : 8
+            // A small letter's thin lines are a shade lighter from the page.
+            let near = file == "masks" ? 100 : file == "text" ? 32 : 8
             let off = strays(page, canvas, near) + strays(canvas, page, near)
             // A thing with no fill draws nothing, and is for that.
             let empty = c["alpha"] as? Int == 0
@@ -58,11 +60,11 @@ import Testing
             compared += 1
         }
     }
-    #expect(compared >= 170, "only \(compared) pages compared")
+    #expect(compared >= 202, "only \(compared) pages compared")
     #expect(wrong.isEmpty, "\(wrong.count) wrong of \(compared):\n\(wrong.joined(separator: "\n"))")
 }
 
-private func overWhite(_ draw: (CGContext) throws -> Void) throws -> [UInt8] {
+func overWhite(_ draw: (CGContext) throws -> Void) throws -> [UInt8] {
     let n = 300, srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
                                     space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -75,7 +77,7 @@ private func overWhite(_ draw: (CGContext) throws -> Void) throws -> [UInt8] {
 
 /// How many pixels of `a` are neither the colour `b` has there nor one between the
 /// colours around it: an edge may be half a pixel off.
-private func strays(_ a: [UInt8], _ b: [UInt8], _ near: Int) -> Int {
+func strays(_ a: [UInt8], _ b: [UInt8], _ near: Int) -> Int {
     let n = 300
     return (0..<(n * n)).filter { i in
         (0..<3).contains { c in

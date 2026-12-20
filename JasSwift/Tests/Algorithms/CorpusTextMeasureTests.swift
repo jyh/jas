@@ -28,3 +28,8 @@ import Testing
     let m = fixedCharWidthMeasure(2.5)
     #expect(m("ae\u{301}b") == 10)
 }
+
+@Test func aNamedPairIsCloserEachTimeItStands() {
+    let m = fixedCharWidthMeasure(10, ["AV": -4])
+    #expect([m("AV"), m("VA"), m("AVAV"), m("A")] == [16, 20, 32, 10])
+}

@@ -15,7 +15,7 @@
 //! tspan's font, weight, style and decoration itself, with its own fallback
 //! to the element's.
 
-use crate::algorithms::text_layout::TextLayout;
+use crate::algorithms::text_layout::{letter_widths, TextLayout};
 
 /// One run: `text` drawn at `x` (relative to the element's origin, as the
 /// layout's glyph x is) in tspan `tspan`'s attributes.
@@ -113,20 +113,97 @@ pub fn tspan_face<'a>(
     e: &'a crate::geometry::element::TextElem,
     t: &'a crate::geometry::tspan::Tspan,
 ) -> RunFace<'a> {
-    let weight = match t.font_weight.as_deref() {
-        Some(w) => w,
-        None => if e.font_weight == "bold" { "bold" } else { "normal" },
-    };
-    let style = match t.font_style.as_deref() {
-        Some(s) => s,
-        None => if e.font_style == "italic" || e.font_style == "oblique" { "italic" } else { "normal" },
-    };
+    over(element_face(e), t)
+}
+
+/// What `t` says of its face, over `base`.
+fn over<'a>(base: RunFace<'a>, t: &'a crate::geometry::tspan::Tspan) -> RunFace<'a> {
     RunFace {
-        family: t.font_family.as_deref().unwrap_or(&e.font_family),
-        size: t.font_size.unwrap_or(e.font_size),
-        weight,
-        style,
+        family: t.font_family.as_deref().unwrap_or(base.family),
+        size: t.font_size.unwrap_or(base.size),
+        weight: t.font_weight.as_deref().unwrap_or(if base.weight == "bold" { "bold" } else { "normal" }),
+        style: t.font_style.as_deref().unwrap_or(if matches!(base.style, "italic" | "oblique") { "italic" } else { "normal" }),
     }
+}
+
+/// The lines a range at `size` wears, its element saying `element` of them: how far
+/// below the baseline, how thick.
+pub fn lines_worn(element: &str, t: &crate::geometry::tspan::Tspan, size: f64) -> Vec<(f64, f64)> {
+    [(DecorationKind::Underline, 0.12), (DecorationKind::LineThrough, -0.3)].into_iter()
+        .filter(|(kind, _)| wears(element, t, *kind))
+        .map(|(_, below)| (below * size, (size * 0.07).max(1.0))).collect()
+}
+
+/// One letter of a type on a path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PathLetter<'a> {
+    pub text: String,
+    pub face: RunFace<'a>,
+    /// Where the letter's middle stands on the path, and the path's direction
+    /// there in radians. Its baseline is the path.
+    pub x: f64,
+    pub y: f64,
+    pub angle: f64,
+    /// How far on the next one stands, the spacing aside: half of it on either side of
+    /// the middle.
+    pub width: f64,
+    /// Its part of each line it wears: how far below the path, how thick. As long
+    /// as the letter and the spacing after it.
+    pub lines: Vec<(f64, f64)>,
+    pub spacing: f64,
+}
+
+/// Type on a path as every renderer draws it (TYPE_TOOL.md, Type on a path): each
+/// range in its own face, in its case, spaced and underlined as the Character panel
+/// says, every letter turned to the path. The letters whose middle is past either end
+/// are not drawn. None where a face cannot be measured. What would move a letter off
+/// the path (a baseline shift, a scale, a turn of its own) is not drawn.
+pub fn along_path<'a>(
+    e: &'a crate::geometry::element::TextPathElem,
+    measurer: &dyn Fn(&RunFace) -> Option<Box<dyn Fn(&str) -> f64>>,
+) -> Option<Vec<PathLetter<'a>>> {
+    let points = crate::geometry::element::flatten_path_commands(&e.d);
+    let total: f64 = points.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
+    let spacing = path_spacing(e);
+    let (mut out, mut at) = (vec![], e.start_offset * total);
+    for t in e.tspans.iter().filter(|t| !t.content.is_empty()) {
+        let face = over(base.clone(), t);
+        let measure = measurer(&face)?;
+        let lines = lines_worn(&e.text_decoration, t, face.size);
+        let shown = in_case(&e.text_transform, &e.font_variant, t);
+        for (c, width) in shown.chars().zip(letter_widths(&shown, &*measure)) {
+            let text = c.to_string();
+            let middle = (at + width / 2.0) / total;
+            // None is past a path of no length, as no number is.
+            if !(middle <= 1.0) { return Some(out); }
+            if middle >= 0.0 {
+                let point = |t: f64| crate::geometry::measure::path_point_at_offset(&e.d, t);
+                let ((x, y), (x2, y2)) = (point(middle), point(((at + width) / total).min(1.0)));
+                out.push(PathLetter { text, face: face.clone(), x, y, angle: (y2 - y).atan2(x2 - x), width, lines: lines.clone(), spacing });
+            }
+            at += width + spacing;
+        }
+    }
+    Some(out)
+}
+
+/// The spacing after each letter of a type on a path.
+fn path_spacing(e: &crate::geometry::element::TextPathElem) -> f64 {
+    let em = |v: &str| crate::geometry::tspan::parse_em_as_thousandths(v).unwrap_or(0.0);
+    (em(&e.letter_spacing) + em(&e.kerning)) * e.font_size / 1000.0
+}
+
+/// How far along its path each letter of `e` stands from the one before it, as
+/// [`along_path`] draws them.
+pub fn path_letter_widths(
+    e: &crate::geometry::element::TextPathElem,
+    measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
+) -> Vec<f64> {
+    let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
+    e.tspans.iter().flat_map(|t| {
+        letter_widths(&in_case(&e.text_transform, &e.font_variant, t), &*measurer(&over(base.clone(), t)))
+    }).map(|w| w + path_spacing(e)).collect()
 }
 
 /// An element baseline shift as `(size_scale, y_shift)`, the flat path's
@@ -215,10 +292,14 @@ pub struct Decoration {
 /// Whether tspan `t` draws `kind`: its own tokens when it overrides (an
 /// empty override is "none"), else the element's.
 fn decorated(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tspan, kind: DecorationKind) -> bool {
+    wears(&e.text_decoration, t, kind)
+}
+
+fn wears(element: &str, t: &crate::geometry::tspan::Tspan, kind: DecorationKind) -> bool {
     let token = match kind { DecorationKind::Underline => "underline", DecorationKind::LineThrough => "line-through" };
     match &t.text_decoration {
         Some(own) => own.iter().any(|w| w == token),
-        None => e.text_decoration.split_whitespace().any(|w| w == token),
+        None => element.split_whitespace().any(|w| w == token),
     }
 }
 
@@ -300,8 +381,12 @@ fn decorations(
 /// caps upper-case, lowercase lower-cases. The text as written when the
 /// transform would change its character count.
 fn cased(e: &crate::geometry::element::TextElem, t: &crate::geometry::tspan::Tspan) -> String {
-    let tt = t.text_transform.as_deref().unwrap_or(&e.text_transform);
-    let fv = t.font_variant.as_deref().unwrap_or(&e.font_variant);
+    in_case(&e.text_transform, &e.font_variant, t)
+}
+
+fn in_case(transform: &str, variant: &str, t: &crate::geometry::tspan::Tspan) -> String {
+    let tt = t.text_transform.as_deref().unwrap_or(transform);
+    let fv = t.font_variant.as_deref().unwrap_or(variant);
     let out = if tt == "uppercase" || fv == "small-caps" {
         t.content.to_uppercase()
     } else if tt == "lowercase" {
@@ -354,7 +439,7 @@ pub fn layout_as_drawn(
     let widths: Option<Vec<f64>> = (!e.render_is_flat() || spacing != 0.0).then(|| {
         e.tspans.iter().zip(&shown).filter(|(_, text)| !text.is_empty()).flat_map(|(t, text)| {
             let m = measurer(&run_face(e, t, scale));
-            text.chars().map(|c| m(&c.to_string()) + spacing).collect::<Vec<_>>()
+            letter_widths(text, &*m).into_iter().map(|w| w + spacing).collect::<Vec<_>>()
         }).collect()
     });
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(&e.tspans, &content, e.is_area_text());
@@ -434,7 +519,7 @@ pub struct RunsPlan {
 /// Whether a laid-out line's glue was stretched (or shrunk) away from the
 /// natural width of its whitespace: a justified line. Then a run drawn as one
 /// string would put its later words at the natural space.
-fn stretched(glyphs: &[crate::algorithms::text_layout::Glyph], line: &crate::algorithms::text_layout::LineInfo, chars: &[char], widths: &[f64]) -> bool {
+pub fn stretched(glyphs: &[crate::algorithms::text_layout::Glyph], line: &crate::algorithms::text_layout::LineInfo, chars: &[char], widths: &[f64]) -> bool {
     glyphs.iter().any(|g| {
         g.idx < line.end
             && !g.is_trailing_space
@@ -515,10 +600,8 @@ fn push_word(out: &mut Vec<TextRun>, text: String, start: usize, tspan: usize, g
 /// text by metrics belonging to no font).
 ///
 /// Each line's baseline is [`leading`] and [`settle`]'s. What the plan does NOT
-/// draw (spacing that does not read, a scale or rotation, a baseline shift that
-/// does not read, a tspan's dx or transform, a shifted or rotated tspan's
-/// decoration) is the router's to keep away from it
-/// (`element_render::runs_plan_excludes`). A tspan's own size is drawn (its
+/// draw (a value that does not read; a tspan's dx or transform) is the router's
+/// (`element_render::takes_the_runs`, `runs_plan_excludes`). A tspan's own size is drawn (its
 /// characters measured and its run drawn at that size, on the element's
 /// uniform leading), and so are a case transform (each tspan's text as
 /// `cased` transforms it) and an element baseline shift ([`baseline_shift`]:
@@ -552,7 +635,7 @@ pub fn plan(
     for (t, text) in e.tspans.iter().zip(&shown) {
         if text.is_empty() { continue; }
         let m = measurer(&run_face(e, t, scale))?;
-        widths.extend(text.chars().map(|c| m(&c.to_string()) + spacing));
+        widths.extend(letter_widths(text, &*m).into_iter().map(|w| w + spacing));
     }
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
@@ -617,6 +700,23 @@ mod tests {
 
     fn fixed(w: f64) -> Box<dyn Fn(&str) -> f64> {
         Box::new(move |s: &str| s.chars().count() as f64 * w)
+    }
+
+    /// The caret along a path stands where the letters are drawn: in their case, with
+    /// their spacing, in a face that sets them closer.
+    #[test]
+    fn the_widths_of_a_path_are_its_letters() {
+        use crate::text_measure::kerning_measurer;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><text font-family="Arial" font-size="20" letter-spacing="0.1em" text-transform="uppercase"><textPath path="M0,50 L400,50">av<tspan font-size="30">a v</tspan></textPath></text></svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else { panic!("a text on a path") };
+        let drawn = along_path(&e, &|f| Some(kerning_measurer("", f.size))).unwrap();
+        let widths = path_letter_widths(&e, &|f| kerning_measurer("", f.size));
+        let edges: Vec<f64> = widths.iter().scan(0.0, |at, w| { *at += w; Some(*at - w) }).collect();
+        assert_eq!((drawn.len(), drawn[0].text.as_str()), (5, "A"));
+        for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
+        // 15 and 22.5 pt: A is 0.65 - 0.05 of the size, and 0.1 of the text's own after it.
+        assert!((widths[0] - (0.6 * 15.0 + 1.5)).abs() < 1e-9 && (widths[4] - (0.65 * 22.5 + 1.5)).abs() < 1e-9, "{widths:?}");
     }
 
     /// Three tspans, "aa " + "BBBB" (wide) + " cc", wrapping at 120: line 1
@@ -731,6 +831,17 @@ mod tests {
             starts.insert(layout.lines.iter().map(|l| l.start).collect::<Vec<_>>());
         }
         assert!(starts.len() >= 3, "the cases wrap in different places: {starts:?}");
+        // In a face that sets letters closer, each is where its line has it: 0.55 of the
+        // size, a capital 0.1 more, and 0.05 less before another letter of its range.
+        let mut e = base.clone();
+        e.width = 2000.0;
+        let kerned = |f: &RunFace| crate::text_measure::kerning_measurer("", f.size);
+        let (plan, layout) = (plan(&e, &|f| Some(kerned(f))).expect("a plan"), layout_as_drawn(&e, &kerned));
+        let at: Vec<f64> = plan.lines[0].runs.iter().map(|r| r.x).collect();
+        // "One fine day " has 7 pairs of letters, "extraordinarily patiently" 22.
+        let want = [0.0, 13.0 * 11.0 + 2.0 - 7.0, 38.0 * 11.0 + 2.0 - 29.0];
+        assert!(at.len() == 3 && at.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{at:?} {want:?}");
+        for r in &plan.lines[0].runs { assert_eq!(r.x, layout.glyphs[r.start].x, "{}", r.text); }
     }
 
     fn shape(p: &RunsPlan) -> Vec<Vec<(String, f64, usize)>> {

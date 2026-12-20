@@ -26,6 +26,10 @@ fn fallback_width(font_size: f64) -> impl Fn(&str) -> f64 {
     move |s: &str| s.chars().count() as f64 * per_char
 }
 
+// The font the hidden canvas was last given.
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+thread_local!(static SAID: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) });
+
 /// Return a measurer that reports pixel widths for the supplied font.
 ///
 /// Reuses a single hidden `<canvas>` element appended to `<body>` (created
@@ -53,6 +57,7 @@ pub fn make_measurer(font: &str, font_size: f64) -> Box<dyn Fn(&str) -> f64> {
             };
             let canvas: web_sys::HtmlCanvasElement = el.unchecked_into();
             canvas.set_id("jas-text-measure");
+            SAID.with_borrow_mut(String::clear);
             // Hide it.
             if let Some(style) = canvas.get_attribute("style") {
                 let _ = style; // not used
@@ -70,8 +75,13 @@ pub fn make_measurer(font: &str, font_size: f64) -> Box<dyn Fn(&str) -> f64> {
         Ok(Some(c)) => c.unchecked_into(),
         _ => return Box::new(fallback_width(font_size)),
     };
-    ctx.set_font(font);
+    let font = font.to_string();
     Box::new(move |s: &str| {
+        // One canvas serves every measurer, and several are in hand at once.
+        SAID.with_borrow_mut(|said| if *said != font {
+            ctx.set_font(&font);
+            said.clone_from(&font);
+        });
         ctx.measure_text(s)
             .map(|m: web_sys::TextMetrics| m.width())
             .unwrap_or(0.0)
@@ -109,22 +119,43 @@ pub fn make_measurer(font: &str, font_size: f64) -> Box<dyn Fn(&str) -> f64> {
 /// signature and its callers (the web walk, `Element::bounds`, the text
 /// pipeline), where a total function over an approximate answer is the right
 /// shape. This one is for the callers that must be RIGHT or refuse.
-#[cfg(all(feature = "d2d", windows))]
+///
+/// While a page is printed ([`on_a_page`]) there is always one, as a page is never
+/// refused for a text.
 pub fn try_make_measurer(font: &str, font_size: f64) -> Option<Box<dyn Fn(&str) -> f64 + 'static>> {
-    let advance = crate::painter::direct2d::text::try_advance_of(font, font_size)?;
-    Some(Box::new(advance))
+    #[cfg(all(feature = "d2d", windows))]
+    if let Some(advance) = crate::painter::direct2d::text::try_advance_of(font, font_size) {
+        return Some(Box::new(advance));
+    }
+    PAGE.get().map(|measurer| measurer(font, font_size))
 }
 
-/// The non-Direct2D answer: there is no real measurer, so there is no measurer.
-///
-/// ⛔ IT REFUSES RATHER THAN FALLING BACK TO [`make_measurer`]. Returning the
-/// stub here would defeat the whole point: the caller asked for metrics it can
-/// position by, and silently handing it the 0.55 approximation is the confident
-/// wrong number this function exists to avoid.
-#[cfg(not(all(feature = "d2d", windows)))]
-pub fn try_make_measurer(font: &str, font_size: f64) -> Option<Box<dyn Fn(&str) -> f64 + 'static>> {
-    let _ = (font, font_size);
-    None
+/// Makes the measurer of a run's font, `<style> <weight> <family>`, at a size.
+pub type PageMeasurer = fn(&str, f64) -> Box<dyn Fn(&str) -> f64>;
+
+thread_local!(static PAGE: std::cell::Cell<Option<PageMeasurer>> = const { std::cell::Cell::new(None) });
+
+/// Run `draw` with a measurer for every face: the platform's own, or where it has
+/// none `measurer`.
+pub fn on_a_page<R>(measurer: PageMeasurer, draw: impl FnOnce() -> R) -> R {
+    struct Back(Option<PageMeasurer>);
+    impl Drop for Back {
+        fn drop(&mut self) { PAGE.set(self.0); }
+    }
+    let _back = Back(PAGE.replace(Some(measurer)));
+    draw()
+}
+
+/// The page's measurer: in the browser the canvas's, so that lines end where they
+/// do on the screen; elsewhere the widths of the face the page prints in.
+pub fn page_measurer(font: &str, font_size: f64) -> Box<dyn Fn(&str) -> f64> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    if web_sys::window().is_some() {
+        let [style, weight, family] = crate::geometry::pdf_faces::parts(font);
+        return make_measurer(&font_string(style, weight, font_size, family), font_size);
+    }
+    let face = crate::geometry::pdf_faces::nearest(font);
+    Box::new(move |s| face.width(s, font_size))
 }
 
 /// The measurer a face of a text is laid out by: the platform's own, or the
@@ -132,6 +163,16 @@ pub fn try_make_measurer(font: &str, font_size: f64) -> Option<Box<dyn Fn(&str) 
 pub fn face_measurer(f: &crate::algorithms::text_runs::RunFace) -> Box<dyn Fn(&str) -> f64> {
     try_make_measurer(&format!("{} {} {}", f.style, f.weight, f.family), f.size)
         .unwrap_or_else(|| make_measurer(&font_string(f.style, f.weight, f.size, f.family), f.size))
+}
+
+/// A face of wider capitals that sets every two letters of the alphabet closer, for a
+/// test to lend ([`on_a_page`]): a host has none of its own.
+#[cfg(test)]
+pub fn kerning_measurer(_font: &str, size: f64) -> Box<dyn Fn(&str) -> f64> {
+    Box::new(move |s| {
+        let letters: Vec<bool> = s.chars().map(char::is_alphabetic).collect();
+        (letters.len() as f64 * 0.55 + s.chars().filter(|c| c.is_uppercase()).count() as f64 * 0.1) * size - letters.windows(2).filter(|w| w[0] && w[1]).count() as f64 * 0.05 * size
+    })
 }
 
 #[cfg(test)]
@@ -152,6 +193,18 @@ mod tests {
         assert!(m("a") > 0.0);
         assert!(m("ab") > m("a"));
         assert_eq!(m(""), 0.0);
+    }
+
+    /// A page has a measurer for every face, and gives back what was there, also when
+    /// the drawing of it fails.
+    #[test]
+    fn a_page_lends_its_measurer_and_takes_it_back() {
+        let of = |font: &str| try_make_measurer(font, 10.0).map(|m| m("ab"));
+        let before = of("normal normal No Such Face");
+        let there = on_a_page(page_measurer, || of("normal normal No Such Face"));
+        assert!(there.is_some_and(|w| w > 0.0), "{there:?}");
+        assert!(std::panic::catch_unwind(|| on_a_page(page_measurer, || panic!("in the middle"))).is_err());
+        assert_eq!(of("normal normal No Such Face"), before);
     }
 
     #[test]
