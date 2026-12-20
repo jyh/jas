@@ -153,9 +153,7 @@ private func hitOutline(_ elem: Element, _ resolver: ElementResolver) -> [HitPol
         return [(e.points, true)]
     case .path(let e):
         return hitLawPathSubpaths(e.d)
-    case .live(.compoundShape(let cs)):
-        return cs.evaluate(precision: DEFAULT_PRECISION).map { ($0, true) }
-    case .live(.recorded), .live(.generated):
+    case .live(.compoundShape), .live(.recorded), .live(.generated):
         return resolvedRings(elem, resolver)?.map { ($0, true) }
     default:
         return nil

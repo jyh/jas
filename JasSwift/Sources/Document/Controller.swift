@@ -1286,14 +1286,19 @@ public class Controller {
     /// rotated / scaled axes — the S-3 transform-blind class,
     /// `transcripts/EDIT_SEMANTICS_FREEZE.md` §3.3.
     public func moveSelection(dx: Double, dy: Double) {
-        var doc = model.document
+        let doc = model.document
         let entries = doc.selection
         // What moves whole, so a live copy that goes with its original goes no
         // further than it. Twin of Rust's `move_selection`.
         let moves = Moves(onPage: doc, entries.filter { es in
             doc.tryGetElement(es.path).map { es.kind.isAll(total: $0.controlPointCount) } ?? false
         }.map { ($0.path, (dx, dy)) })
-        for es in entries {
+        let selectedPaths = Set(entries.map(\.path))
+        var replacements: [(ElementPath, Element)] = []
+        replacements.reserveCapacity(entries.count)
+        var newSelection = entries
+        var selectionChanged = false
+        for (i, es) in entries.enumerated() {
             // AN ANCESTOR IN THE SELECTION COVERS ITS DESCENDANTS (§16.4).
             //
             // Moving a container moves its members, so a descendant entry
@@ -1306,34 +1311,31 @@ public class Controller {
             // the extend/add seams or at `doc.set_selection`'s container
             // expansion (§20). Applying the rule here makes the operation
             // correct whatever produced the selection.
-            //
-            // It also closes the observable window on a second difference: this
-            // loop reads each element from the RUNNING document while Rust's
-            // `move_selection` reads from the pristine pre-move one. That is
-            // only observable when two entries overlap, and after this skip
-            // they cannot. Twin: `an_ancestor_in_the_selection_covers_its_descendants`.
-            if entries.contains(where: { other in
-                other.path.count < es.path.count
-                    && Array(es.path.prefix(other.path.count)) == other.path
-            }) { continue }
+            // Twin: `an_ancestor_in_the_selection_covers_its_descendants`.
+            if (0..<es.path.count).contains(where: { selectedPaths.contains(Array(es.path.prefix($0))) }) {
+                continue
+            }
             let elem = doc.getElement(es.path)
             // S-3: the delta arrives in DOCUMENT space; control points live in
             // the element's LOCAL space.
             let (ldx, ldy) = documentDeltaToLocal(doc, es.path, dx: dx, dy: dy, elem, es.kind)
             let newElem = moves.settle(elem.moveControlPoints(es.kind, dx: ldx, dy: ldy))
-            doc = doc.replaceElement(es.path, with: newElem)
+            replacements.append((es.path, newElem))
             // A sample that PROMOTES the element (Rect -> Polygon) must carry
             // the control-point selection across the promotion, or the next
             // sample of the same drag addresses indices that no longer mean
             // what they did. Twin of Rust's `move_selection`.
             let kind = remapCpSelectionAfterMove(elem, newElem, es.kind)
             if kind != es.kind {
-                doc = doc.replacing(selection: doc.selection.map {
-                    $0.path == es.path ? ElementSelection(path: es.path, kind: kind) : $0
-                })
+                newSelection[i] = ElementSelection(path: es.path, kind: kind)
+                selectionChanged = true
             }
         }
-        model.editDocument(doc)
+        var newDoc = doc.replaceElements(replacements)
+        if selectionChanged {
+            newDoc = newDoc.replacing(selection: newSelection)
+        }
+        model.editDocument(newDoc)
     }
 
     /// Simplify the geometry of each selected Polygon / Path element in

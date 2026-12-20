@@ -560,17 +560,23 @@ impl Document {
         new_doc
     }
 
+    /// Replace the element at `path` in place on this owned `Document`,
+    /// without cloning the document or untouched containers.
+    pub fn replace_element_mut(&mut self, path: &ElementPath, new_elem: Element) {
+        if path.is_empty() {
+            return;
+        }
+        if path.len() == 1 {
+            self.layers[path[0]] = new_elem;
+        } else {
+            replace_in_children(&mut self.layers[path[0]], &path[1..], new_elem);
+        }
+    }
+
     /// Return a new Document with the element at path replaced.
     pub fn replace_element(&self, path: &ElementPath, new_elem: Element) -> Self {
         let mut doc = self.clone();
-        if path.is_empty() {
-            return doc;
-        }
-        if path.len() == 1 {
-            doc.layers[path[0]] = new_elem;
-        } else {
-            replace_in_children(&mut doc.layers[path[0]], &path[1..], new_elem);
-        }
+        doc.replace_element_mut(path, new_elem);
         doc
     }
 
