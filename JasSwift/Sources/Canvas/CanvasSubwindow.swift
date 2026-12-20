@@ -231,7 +231,7 @@ private func bristleFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> 
                         strokeWeight: strokeWeight)
 }
 
-private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
+private func drawBrushedPath(_ ctx: CGContext, _ v: Path, box: CGRect) -> Bool {
     guard let slug = v.strokeBrush, let master = lookupBrush(slug) else {
         return false
     }
@@ -241,74 +241,77 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path) -> Bool {
     let color = v.stroke.map { cgColor($0) }
         ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     let strokeWeight = v.stroke?.width ?? 1.0
+    let strokeOpacity = v.stroke?.opacity ?? 1.0
+    let gradient = v.strokeGradient.flatMap { makeCGGradient($0) == nil ? nil : $0 }
 
-    // Calligraphic: one variable-width outline polygon.
-    if let cal = calligraphicFromJson(brush) {
-        let pts = calligraphicOutline(v.d, cal)
-        if pts.count < 3 { return true }
-        ctx.setFillColor(color)
+    func fillPolygon(_ pts: [(Double, Double)]) {
+        if pts.count < 3 { return }
         ctx.beginPath()
         ctx.move(to: CGPoint(x: pts[0].0, y: pts[0].1))
         for p in pts.dropFirst() {
             ctx.addLine(to: CGPoint(x: p.0, y: p.1))
         }
         ctx.closePath()
-        ctx.fillPath()
+        if let gradient {
+            fillCurrentPathWithGradient(ctx, gradient, box, .nonzero, opacity: strokeOpacity)
+        } else {
+            ctx.setFillColor(color)
+            ctx.fillPath()
+        }
+    }
+
+    // Calligraphic: one variable-width outline polygon.
+    if let cal = calligraphicFromJson(brush) {
+        fillPolygon(calligraphicOutline(v.d, cal))
         return true
     }
 
     // Art: one artwork warped along the path; fill each warped polygon.
     if let art = artFromJson(brush, strokeWeight) {
-        let polys = artAlongPath(v.d, art)
-        if polys.isEmpty { return true }
-        ctx.setFillColor(color)
-        for poly in polys where poly.count >= 3 {
-            ctx.beginPath()
-            ctx.move(to: CGPoint(x: poly[0][0], y: poly[0][1]))
-            for p in poly.dropFirst() {
-                ctx.addLine(to: CGPoint(x: p[0], y: p[1]))
-            }
-            ctx.closePath()
-            ctx.fillPath()
+        for poly in artAlongPath(v.d, art) where poly.count >= 3 {
+            fillPolygon(poly.map { ($0[0], $0[1]) })
         }
         return true
     }
 
     // Pattern: side tile repeated along the path; fill each warped tile.
     if let pat = patternFromJson(brush, strokeWeight) {
-        let polys = patternAlongPath(v.d, pat)
-        if polys.isEmpty { return true }
-        ctx.setFillColor(color)
-        for poly in polys where poly.count >= 3 {
-            ctx.beginPath()
-            ctx.move(to: CGPoint(x: poly[0][0], y: poly[0][1]))
-            for p in poly.dropFirst() {
-                ctx.addLine(to: CGPoint(x: p[0], y: p[1]))
-            }
-            ctx.closePath()
-            ctx.fillPath()
+        for poly in patternAlongPath(v.d, pat) where poly.count >= 3 {
+            fillPolygon(poly.map { ($0[0], $0[1]) })
         }
         return true
     }
 
-    // Bristle: stroke N offset bristle lines in the stroke colour with
+    // Bristle: stroke N offset bristle lines in the stroke paint with
     // per-bristle alpha (they overlap and build up).
     if let br = bristleFromJson(brush, strokeWeight) {
         let lines = bristleStroke(v.d, br)
         if lines.isEmpty { return true }
-        let (r, g, b, _): (Double, Double, Double, Double) =
-            v.stroke.map { $0.color.toRgba() } ?? (0, 0, 0, 1)
-        ctx.setStrokeColor(CGColor(srgbRed: r, green: g, blue: b,
-                                   alpha: _knockoutShapeOpaque ? 1 : br.alpha()))
         ctx.setLineWidth(br.lineWidth())
         ctx.setLineCap(.round)
-        for line in lines where line.count >= 2 {
-            ctx.beginPath()
-            ctx.move(to: CGPoint(x: line[0][0], y: line[0][1]))
-            for p in line.dropFirst() {
-                ctx.addLine(to: CGPoint(x: p[0], y: p[1]))
+        if let gradient {
+            for line in lines where line.count >= 2 {
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: line[0][0], y: line[0][1]))
+                for p in line.dropFirst() {
+                    ctx.addLine(to: CGPoint(x: p[0], y: p[1]))
+                }
+                ctx.replacePathWithStrokedPath()
+                fillCurrentPathWithGradient(ctx, gradient, box, .nonzero, opacity: br.alpha())
             }
-            ctx.strokePath()
+        } else {
+            let (r, g, b, _): (Double, Double, Double, Double) =
+                v.stroke.map { $0.color.toRgba() } ?? (0, 0, 0, 1)
+            ctx.setStrokeColor(CGColor(srgbRed: r, green: g, blue: b,
+                                       alpha: _knockoutShapeOpaque ? 1 : br.alpha()))
+            for line in lines where line.count >= 2 {
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: line[0][0], y: line[0][1]))
+                for p in line.dropFirst() {
+                    ctx.addLine(to: CGPoint(x: p[0], y: p[1]))
+                }
+                ctx.strokePath()
+            }
         }
         return true
     }
@@ -735,10 +738,25 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
     // The head covers the end of the line, which is cut square under it.
     let cap = cut == nil ? stroke.linecap : .butt
     if !shape.widths.isEmpty {
+        let outline: StrokeOutline
         if drawn.count == 2, case .moveTo(let x1, let y1) = drawn[0], case .lineTo(let x2, let y2) = drawn[1] {
-            renderVariableWidthLine(ctx, x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, strokeColor: cgColor(stroke), linecap: cap)
+            outline = variableWidthOutlineLine(x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, linecap: cap)
         } else {
-            renderVariableWidthPath(ctx, cmds: drawn, widthPoints: shape.widths, strokeColor: cgColor(stroke), linecap: cap)
+            outline = variableWidthOutlinePath(drawn, widthPoints: shape.widths, linecap: cap)
+        }
+        let poly = flattenOutline(outline, arcSteps: capArcSteps)
+        if !poly.isEmpty {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: poly[0].x, y: poly[0].y))
+            for p in poly.dropFirst() { path.addLine(to: CGPoint(x: p.x, y: p.y)) }
+            path.closeSubpath()
+            ctx.addPath(path)
+            if let gradient {
+                fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
+            } else {
+                ctx.setFillColor(cgColor(stroke))
+                ctx.fillPath()
+            }
         }
     } else {
         var lines = shape.exact
@@ -772,7 +790,12 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
         }
         ctx.restoreGState()
     }
-    if shape.hasEnds { drawArrowheads(ctx, shape.cmds, stroke, ink: cgColor(stroke), ground: cgColor(.white, opacity: stroke.opacity)) }
+    if shape.hasEnds {
+        let paintFill: ((CGContext) -> Void)? = gradient.map { g in
+            { ctx in fillCurrentPathWithGradient(ctx, g, shape.box, .nonzero, opacity: stroke.opacity) }
+        }
+        drawArrowheads(ctx, shape.cmds, stroke, ink: cgColor(stroke), ground: cgColor(.white, opacity: stroke.opacity), paintFill: paintFill)
+    }
 }
 
 /// The shape and not its looks: a thin black line on its outline. The spec says a
@@ -1560,7 +1583,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         } else {
             drawShape(ctx, shape, fill: elem.fill, stroke: elem.stroke,
                       fillGradient: elem.fillGradient, strokeGradient: elem.strokeGradient) { ctx in
-                if case .path(let v) = elem, v.strokeBrush != nil { return drawBrushedPath(ctx, v) }
+                if case .path(let v) = elem, v.strokeBrush != nil { return drawBrushedPath(ctx, v, box: shape.box) }
                 return false
             }
         }

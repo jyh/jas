@@ -4232,7 +4232,7 @@ mod laid_out_runs_pixel_tests {
     /// says, on every kind of shape. Swift's reader is `Tests/Canvas/StrokeLookTests.swift`.
     #[wasm_bindgen_test]
     fn a_stroke_looks_as_the_panel_says() {
-        looks_like_its_twin("strokes", include_str!(concat!("../../../test_fixtures/", "paint/strokes.json")), 42);
+        looks_like_its_twin("strokes", include_str!(concat!("../../../test_fixtures/", "paint/strokes.json")), 50);
     }
 
     /// `paint/text.json`, read from pixels: a text looks as the Character panel says,
@@ -4263,9 +4263,9 @@ mod laid_out_runs_pixel_tests {
         assert!(cases.len() >= floor, "the corpus shrank");
         let _libs = register_brush_libraries(corpus["brushes"].clone());
         let wrong: Vec<String> = cases.iter().filter_map(|c| {
-            let pixels = |body: &str| {
+            let pixels = |defs: &str, body: &str| {
                 let doc = crate::geometry::svg::svg_to_document(&format!(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>"));
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{defs}</defs><g>{body}</g></svg>"));
                 let _ids = crate::document::id_index::install_paint_context(
                     crate::document::id_index::rebuild_id_index(&doc), crate::geometry::live::DEFAULT_PRECISION);
                 let s = WebSurface::offscreen(300, 300).expect("a DOM is present in the browser lane");
@@ -4275,7 +4275,9 @@ mod laid_out_runs_pixel_tests {
                 for p in px.chunks_mut(4) { for i in 0..3 { p[i] = (p[i] as u16 * p[3] as u16 / 255) as u8; } }
                 px
             };
-            let (a, b) = (pixels(c["drawn"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
+            let defs = c["defs"].as_str().unwrap_or_default();
+            let same_defs = c["same_defs"].as_str().unwrap_or(defs);
+            let (a, b) = (pixels(defs, c["drawn"].as_str().unwrap()), pixels(same_defs, c["same_as"].as_str().unwrap()));
             let inked = b.chunks(4).filter(|p| p[3] > 0).count();
             let near = if c["curved"] == true { 140 } else { 2 };
             let off = if file == "text" { crate::painter::corpus::apart(300, 4, &a, &b) } else {
