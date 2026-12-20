@@ -4229,6 +4229,10 @@ extension Group {
     }
 
     public func withChildren(_ children: [Element]) -> Group {
+        if let counter = Layer.childrenWriteCounter {
+            counter.calls += 1
+            counter.elements += children.count
+        }
         var v = self; v.children = children; return v
     }
 }

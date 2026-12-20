@@ -1925,3 +1925,68 @@ private func setupTwoRectSelection() -> Controller {
             "the survivor's variable-width profile must survive the cut")
     #expect(p.strokeBrush == "b1", "the survivor's brush must survive the cut")
 }
+
+/// Row 569: dragging N selected shapes must be O(N), not O(N²) from rebuilding
+/// the layer/group children array on every element. Counted via
+/// `Layer.childrenWriteCounter`, not wall-clock time.
+@Test func movingManySelectedShapesIsLinear() {
+    func makeRect(_ i: Int) -> Element {
+        .rect(Rect(x: Double(i % 50) * 10.0, y: Double(i / 50) * 10.0, width: 6, height: 6))
+    }
+
+    func runLayer(_ n: Int) -> (calls: Int, elements: Int) {
+        let children = (0..<n).map(makeRect)
+        let selection = (0..<n).map { ElementSelection.all([0, $0]) }
+        let doc = Document(layers: [Layer(name: "L0", children: children)], selection: selection)
+        let model = Model(document: doc)
+        let ctrl = Controller(model: model)
+        let counter = Layer.ChildrenWriteCounter()
+        Layer.$childrenWriteCounter.withValue(counter) {
+            _ = opApply(model, ctrl, ["op": "move_selection", "dx": 10.0, "dy": 5.0])
+        }
+        for i in 0..<n {
+            guard case .rect(let r) = model.document.getElement([0, i]) else {
+                Issue.record("expected rect at [0, \(i)]"); break
+            }
+            #expect(r.x == Double(i % 50) * 10.0 + 10.0)
+            #expect(r.y == Double(i / 50) * 10.0 + 5.0)
+        }
+        return (counter.calls, counter.elements)
+    }
+
+    let small = runLayer(200)
+    let large = runLayer(400)
+    #expect(small.calls <= 2,
+            "expected O(1) container writes for 200 shapes, got \(small.calls) calls (\(small.elements) elements)")
+    #expect(large.calls == small.calls,
+            "container write calls grew from \(small.calls) (n=200) to \(large.calls) (n=400)")
+    #expect(large.elements <= 2 * 400,
+            "expected O(N) copied child slots for 400 shapes, got \(large.elements)")
+
+    func runGroup(_ n: Int) -> (calls: Int, elements: Int) {
+        let group = Element.group(Group(children: (0..<n).map(makeRect)))
+        let selection = (0..<n).map { ElementSelection.all([0, 0, $0]) }
+        let doc = Document(layers: [Layer(name: "L0", children: [group])], selection: selection)
+        let model = Model(document: doc)
+        let ctrl = Controller(model: model)
+        let counter = Layer.ChildrenWriteCounter()
+        Layer.$childrenWriteCounter.withValue(counter) {
+            ctrl.moveSelection(dx: 7.0, dy: -3.0)
+        }
+        for i in 0..<n {
+            guard case .rect(let r) = model.document.getElement([0, 0, i]) else {
+                Issue.record("expected rect at [0, 0, \(i)]"); break
+            }
+            #expect(r.x == Double(i % 50) * 10.0 + 7.0)
+            #expect(r.y == Double(i / 50) * 10.0 - 3.0)
+        }
+        return (counter.calls, counter.elements)
+    }
+
+    let gSmall = runGroup(200)
+    let gLarge = runGroup(400)
+    #expect(gLarge.calls == gSmall.calls,
+            "group write calls grew from \(gSmall.calls) (n=200) to \(gLarge.calls) (n=400)")
+    #expect(gLarge.elements <= 2 * 400 + 4,
+            "expected O(N) copied child slots in group for 400 shapes, got \(gLarge.elements)")
+}

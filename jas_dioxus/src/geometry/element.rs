@@ -1421,7 +1421,35 @@ impl TextPathElem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg(test)]
+thread_local! {
+    /// Optional test-only counter of `(calls, elements)` cloned by
+    /// `LayerElem::clone` and `GroupElem::clone`. Twin of Swift's
+    /// `Layer.childrenWriteCounter` for counting-based linearity tests.
+    static CONTAINER_CLONE_COUNTER: std::cell::Cell<Option<(usize, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` while counting every `LayerElem` and `GroupElem` clone (`calls`)
+/// and the total `children.len()` copied across those clones (`elements`).
+#[cfg(test)]
+pub(crate) fn count_container_clones<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+    let prev = CONTAINER_CLONE_COUNTER.with(|c| c.replace(Some((0, 0))));
+    let out = f();
+    let (calls, elements) = CONTAINER_CLONE_COUNTER.with(|c| c.replace(prev)).unwrap_or((0, 0));
+    (out, calls, elements)
+}
+
+#[cfg(test)]
+fn record_container_clone(len: usize) {
+    CONTAINER_CLONE_COUNTER.with(|c| {
+        if let Some((calls, elements)) = c.get() {
+            c.set(Some((calls + 1, elements + len)));
+        }
+    });
+}
+
+#[derive(Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct GroupElem {
     pub children: Vec<Rc<Element>>,
     pub common: CommonProps,
@@ -1437,7 +1465,20 @@ pub struct GroupElem {
     pub knockout_group: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+impl Clone for GroupElem {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        record_container_clone(self.children.len());
+        Self {
+            children: self.children.clone(),
+            common: self.common.clone(),
+            isolated_blending: self.isolated_blending,
+            knockout_group: self.knockout_group,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct LayerElem {
     pub children: Vec<Rc<Element>>,
     pub common: CommonProps,
@@ -1456,6 +1497,20 @@ pub struct LayerElem {
     /// [`normalize_layer_color`].
     #[serde(default)]
     pub color: Option<String>,
+}
+
+impl Clone for LayerElem {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        record_container_clone(self.children.len());
+        Self {
+            children: self.children.clone(),
+            common: self.common.clone(),
+            isolated_blending: self.isolated_blending,
+            knockout_group: self.knockout_group,
+            color: self.color.clone(),
+        }
+    }
 }
 
 /// A layer colour as stored: `#rrggbb` lowercased, or `None` for anything
