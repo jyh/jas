@@ -99,7 +99,7 @@ default = ["web"]
 ffi = []
 # The Direct2D backend for the ratified Painter seam (B1). Additive, off by
 # default; its deps are target-gated to Windows at the foot of this file.
-d2d = ["dep:windows", "dep:windows-numerics"]
+d2d = ["dep:windows", "dep:windows-core", "dep:windows-numerics"]
 web = ["dep:dioxus", "dep:web-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:dioxus-logger", "dep:console_error_panic_hook"]
 
 [dependencies]
@@ -174,6 +174,9 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_DirectWrite",
+    # GetUserDefaultLocaleName: the locale a letter of no face of the text is asked
+    # of DirectWrite's fallback in (direct2d/text.rs, row 611).
+    "Win32_Globalization",
     "Win32_Graphics_Imaging",
     "Win32_Graphics_Dxgi_Common",
     "Win32_System_Com",
@@ -192,3 +195,7 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_Graphics_Direct3D11",
 ] }
 windows-numerics = { version = "0.3", optional = true }
+# `#[implement]` (windows::core) writes `::windows_core` paths, so the crate the
+# `windows` crate already depends on is named here too: a COM object of our own,
+# the text DirectWrite's fallback reads (direct2d/text.rs, row 611).
+windows-core = { version = "0.62", optional = true }
