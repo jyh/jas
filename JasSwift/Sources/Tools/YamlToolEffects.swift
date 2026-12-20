@@ -4577,6 +4577,10 @@ private struct ArtboardDrag {
 /// `artboard_drag_write`.
 private func artboardDragWrite(_ model: Model, commit: Bool, _ edit: (Document) -> Document) {
     guard model.hasPreviewSnapshot else { return }
+    // Row 529 (ARTBOARD_TOOL.md §Update while dragging): when OFF, live drag
+    // frames change no document; the outline overlay tracks the cursor and
+    // bounds/artwork commit once on mouseup (`commit == true`).
+    if !commit && !model.document.artboardOptions.updateWhileDragging { return }
     model.restorePreviewSnapshot()
     let doc = edit(model.document)
     if commit {
@@ -4632,7 +4636,7 @@ private func artboardMove(model: Model, store: StateStore, ctx: [String: Any], d
 /// Compute new (x, y, w, h) for a resize gesture. Mirrors Rust's
 /// artboard_resize_compute. See ARTBOARD_TOOL.md §Drag-to-resize
 /// for the full modifier matrix; comments inline below.
-private func artboardResizeCompute(
+internal func artboardResizeCompute(
     handlePos: String,
     origX: Double, origY: Double, origW: Double, origH: Double,
     cursorX: Double, cursorY: Double,

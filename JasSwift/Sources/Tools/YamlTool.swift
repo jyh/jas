@@ -354,6 +354,7 @@ final class YamlTool: CanvasTool {
         let ws = WorkspaceData.load()
         let actions = ws?.actions()
         let preferences: Any = Preferences.current() ?? NSNull()
+        let opts = model.document.artboardOptions
         var activeDocument: [String: Any] = [
             "view_offset_x": model.viewOffsetX,
             "view_offset_y": model.viewOffsetY,
@@ -361,6 +362,10 @@ final class YamlTool: CanvasTool {
             // G11: the innermost isolation entry, which the selection tool's
             // `hit_test(x, y, root)` scans inside (null when not isolated).
             "isolation_root": model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
+            "artboard_options": [
+                "fade_region_outside_artboard": opts.fadeRegionOutsideArtboard,
+                "update_while_dragging": opts.updateWhileDragging,
+            ],
         ]
         activeDocument.merge(documentFacts) { _, fact in fact }
         let ctx: [String: Any] = [
@@ -486,7 +491,20 @@ final class YamlTool: CanvasTool {
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
         if spec.overlay.isEmpty { return }
         let _reg = registerDocument(ctx.model.document)
-        let evalCtx = store.evalContext()
+        var evalCtx = store.evalContext()
+        let opts = ctx.model.document.artboardOptions
+        var activeDocument: [String: Any] = [
+            "view_offset_x": ctx.model.viewOffsetX,
+            "view_offset_y": ctx.model.viewOffsetY,
+            "zoom_level": ctx.model.zoomLevel,
+            "isolation_root": ctx.model.layersIsolationStack.last.map { $0 as Any } ?? NSNull(),
+            "artboard_options": [
+                "fade_region_outside_artboard": opts.fadeRegionOutsideArtboard,
+                "update_while_dragging": opts.updateWhileDragging,
+            ],
+        ]
+        activeDocument.merge(documentFacts) { _, fact in fact }
+        evalCtx["active_document"] = activeDocument
         for overlay in spec.overlay {
             // Guard evaluates in the same scope the handler used.
             if let guardExpr = overlay.guardExpr,
@@ -704,30 +722,121 @@ private func drawArtboardResizeHandles(
     cgCtx.restoreGState()
 }
 
-/// Draw the outline-preview rectangle for in-flight move / resize /
-/// duplicate gestures when update_while_dragging is false. Phase 1
-/// implementation: simple stroked rectangle around the artboard's
-/// current bounds (post-restore_preview_snapshot, the in-flight
-/// values are already on the model).
+/// Pure geometry for `artboard_outline_preview` (Row 529): compute the
+/// in-flight document-space outline rectangles for move, resize, or duplicate
+/// when `updateWhileDragging` is OFF (the document itself is untouched during
+/// live frames). Twin of Rust `artboard_outline_preview_rects`.
+public func artboardOutlinePreviewRects(
+    doc: Document,
+    mode: String,
+    hitId: String,
+    dupSourceId: String,
+    panelSelection: [String],
+    handlePos: String,
+    docPress: (Double, Double),
+    docCursor: (Double, Double),
+    shiftHeld: Bool,
+    altHeld: Bool
+) -> [(Double, Double, Double, Double)] {
+    var dx = docCursor.0 - docPress.0
+    var dy = docCursor.1 - docPress.1
+    if shiftHeld {
+        if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 }
+    }
+    switch mode {
+    case "moving":
+        let ids: [String] = panelSelection.isEmpty ? (hitId.isEmpty ? [] : [hitId]) : panelSelection
+        return doc.artboards
+            .filter { ids.contains($0.id) }
+            .map { ($0.x + dx, $0.y + dy, $0.width, $0.height) }
+    case "duplicating":
+        let src = dupSourceId.isEmpty ? hitId : dupSourceId
+        guard let ab = doc.artboards.first(where: { $0.id == src }) else { return [] }
+        return [(ab.x + dx, ab.y + dy, ab.width, ab.height)]
+    case "resizing":
+        guard let ab = doc.artboards.first(where: { $0.id == hitId }) else { return [] }
+        return [artboardResizeCompute(
+            handlePos: handlePos,
+            origX: ab.x, origY: ab.y, origW: ab.width, origH: ab.height,
+            cursorX: docCursor.0, cursorY: docCursor.1,
+            shiftHeld: shiftHeld, altHeld: altHeld
+        )]
+    default:
+        return []
+    }
+}
+
+/// Draw the outline-preview rectangle(s) for in-flight move / resize /
+/// duplicate gestures when document.artboardOptions.updateWhileDragging is
+/// false (Row 529, ARTBOARD_TOOL.md §Update while dragging).
 private func drawArtboardOutlinePreview(
     _ cgCtx: CGContext, _ spec: [String: Any], _ ctx: [String: Any],
     model: Model
 ) {
-    let idValue = evalExprString(spec["artboard_id"], ctx)
-    guard !idValue.isEmpty,
-          let ab = model.document.artboards.first(where: { $0.id == idValue })
-    else { return }
+    func evalBoolField(_ key: String) -> Bool {
+        guard let s = spec[key] as? String, !s.isEmpty else { return false }
+        return evaluate(s, context: ctx).toBool()
+    }
+    let mode = evalExprString(spec["mode"], ctx)
+    let hitId = evalExprString(spec["artboard_id"], ctx)
+    let handlePos = evalExprString(spec["handle_pos"], ctx)
+    let shiftHeld = evalBoolField("shift_held")
+    let altHeld = evalBoolField("alt_held")
+    let pressX = evalOverlayNumber(spec["press_x"], ctx)
+    let pressY = evalOverlayNumber(spec["press_y"], ctx)
+    let cursorX = evalOverlayNumber(spec["cursor_x"], ctx)
+    let cursorY = evalOverlayNumber(spec["cursor_y"], ctx)
+
+    let toolCtx = (ctx["tool"] as? [String: Any])?["artboard"] as? [String: Any]
+    let dupSourceId = toolCtx?["duplicate_source_id"] as? String ?? ""
+    let ad = ctx["active_document"] as? [String: Any]
+    let panelSel = (ad?["artboards_panel_selection_ids"] as? [Any])?.compactMap { $0 as? String } ?? []
+
     let zoom = model.zoomLevel
     let offx = model.viewOffsetX
     let offy = model.viewOffsetY
-    let vx = CGFloat(ab.x * zoom + offx)
-    let vy = CGFloat(ab.y * zoom + offy)
-    let vw = CGFloat(ab.width * zoom)
-    let vh = CGFloat(ab.height * zoom)
+    func toDoc(_ sx: Double, _ sy: Double) -> (Double, Double) {
+        zoom == 0 ? (sx, sy) : ((sx - offx) / zoom, (sy - offy) / zoom)
+    }
+
+    let rects = artboardOutlinePreviewRects(
+        doc: model.document,
+        mode: mode,
+        hitId: hitId,
+        dupSourceId: dupSourceId,
+        panelSelection: panelSel,
+        handlePos: handlePos,
+        docPress: toDoc(pressX, pressY),
+        docCursor: toDoc(cursorX, cursorY),
+        shiftHeld: shiftHeld,
+        altHeld: altHeld
+    )
+    if rects.isEmpty { return }
+
     cgCtx.saveGState()
     cgCtx.setStrokeColor(CGColor(srgbRed: 0, green: 120/255.0, blue: 1, alpha: 1))
     cgCtx.setLineWidth(1.0)
-    cgCtx.stroke(CGRect(x: vx, y: vy, width: vw, height: vh))
+    for (x, y, w, h) in rects {
+        let vx = CGFloat(x * zoom + offx)
+        let vy = CGFloat(y * zoom + offy)
+        let vw = CGFloat(w * zoom)
+        let vh = CGFloat(h * zoom)
+        cgCtx.stroke(CGRect(x: vx, y: vy, width: vw, height: vh))
+        if mode == "resizing" {
+            let handleSize: CGFloat = 6.0
+            let half = handleSize / 2.0
+            let handles: [(CGFloat, CGFloat)] = [
+                (vx, vy), (vx + vw / 2, vy), (vx + vw, vy), (vx + vw, vy + vh / 2),
+                (vx + vw, vy + vh), (vx + vw / 2, vy + vh), (vx, vy + vh), (vx, vy + vh / 2),
+            ]
+            cgCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            for (hx, hy) in handles {
+                let r = CGRect(x: hx - half, y: hy - half, width: handleSize, height: handleSize)
+                cgCtx.fill(r)
+                cgCtx.stroke(r)
+            }
+        }
+    }
     cgCtx.restoreGState()
 }
 

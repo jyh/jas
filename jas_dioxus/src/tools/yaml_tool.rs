@@ -283,6 +283,7 @@ impl YamlTool {
     /// runs its YAML here, and without the count the condition reads null and
     /// the delete would strand a live reference without asking.
     fn active_document_payload(model: &Model) -> serde_json::Value {
+        let opts = &model.document().artboard_options;
         serde_json::json!({
             "view_offset_x": model.view_offset_x,
             "view_offset_y": model.view_offset_y,
@@ -292,6 +293,10 @@ impl YamlTool {
             "isolation_root": model.isolation_stack.last(),
             "selection_orphan_count":
                 crate::interpreter::document_views::selection_orphan_count(model.document()),
+            "artboard_options": {
+                "fade_region_outside_artboard": opts.fade_region_outside_artboard,
+                "update_while_dragging": opts.update_while_dragging,
+            },
         })
     }
 
@@ -695,7 +700,14 @@ impl CanvasTool for YamlTool {
         // Document registration lets overlay expressions call
         // hit_test / selection_contains — same pattern as dispatch().
         let _guard = doc_primitives::register_document(model.document().clone());
-        let eval_ctx = self.store.eval_context();
+        let mut eval_ctx = self.store.eval_context();
+        let mut active_document = Self::active_document_payload(model);
+        if let Some(o) = active_document.as_object_mut() {
+            o.extend(self.document_facts.clone());
+        }
+        if let Some(root) = eval_ctx.as_object_mut() {
+            root.insert("active_document".into(), active_document);
+        }
 
         for overlay in &self.spec.overlay {
             // Guard: if present, must evaluate truthy for this overlay
@@ -911,57 +923,154 @@ fn draw_artboard_resize_handles(
     }
 }
 
-/// Draw the outline-preview rectangle for in-flight move / resize /
+/// Pure geometry for `artboard_outline_preview` (Row 529): compute the
+/// in-flight document-space outline rectangles for move, resize, or duplicate
+/// when `update_while_dragging` is OFF (the document itself is untouched during
+/// live frames). Twin of Swift `artboardOutlinePreviewRects`.
+pub(crate) fn artboard_outline_preview_rects(
+    doc: &crate::document::document::Document,
+    mode: &str,
+    hit_id: &str,
+    dup_source_id: &str,
+    panel_selection: &[String],
+    handle_pos: &str,
+    doc_press: (f64, f64),
+    doc_cursor: (f64, f64),
+    shift_held: bool,
+    alt_held: bool,
+) -> Vec<(f64, f64, f64, f64)> {
+    let (mut dx, mut dy) = (doc_cursor.0 - doc_press.0, doc_cursor.1 - doc_press.1);
+    if shift_held {
+        if dx.abs() > dy.abs() { dy = 0.0; } else { dx = 0.0; }
+    }
+    match mode {
+        "moving" => {
+            let ids: Vec<&str> = if panel_selection.is_empty() {
+                if hit_id.is_empty() { Vec::new() } else { vec![hit_id] }
+            } else {
+                panel_selection.iter().map(String::as_str).collect()
+            };
+            doc.artboards
+                .iter()
+                .filter(|ab| ids.contains(&ab.id.as_str()))
+                .map(|ab| (ab.x + dx, ab.y + dy, ab.width, ab.height))
+                .collect()
+        }
+        "duplicating" => {
+            let src = if !dup_source_id.is_empty() { dup_source_id } else { hit_id };
+            doc.artboards
+                .iter()
+                .find(|ab| ab.id == src)
+                .map(|ab| vec![(ab.x + dx, ab.y + dy, ab.width, ab.height)])
+                .unwrap_or_default()
+        }
+        "resizing" => {
+            doc.artboards
+                .iter()
+                .find(|ab| ab.id == hit_id)
+                .map(|ab| {
+                    vec![crate::interpreter::effects::artboard_resize_compute(
+                        handle_pos,
+                        ab.x, ab.y, ab.width, ab.height,
+                        doc_cursor.0, doc_cursor.1,
+                        shift_held, alt_held,
+                    )]
+                })
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Draw the outline-preview rectangle(s) for in-flight move / resize /
 /// duplicate gestures when document.artboard_options.update_while_dragging
-/// is false. The native renderer composes the in-flight bounds from
-/// the gesture's mode + handle position + press/cursor + modifiers.
-/// Phase 1.4 implementation: simple stroked rectangle in theme accent
-/// color; refinements (handle previews on the outline, dimension
-/// readout) are phase 2.
+/// is false (Row 529, ARTBOARD_TOOL.md §Update while dragging).
 fn draw_artboard_outline_preview(
     ctx: &mut OverlayCtx,
     render: &serde_json::Value,
     eval_ctx: &serde_json::Value,
     model: &crate::document::model::Model,
 ) {
-    let mode_expr = render.get("mode").and_then(|v| v.as_str()).unwrap_or("");
-    let mode = match crate::interpreter::expr::eval(mode_expr, eval_ctx) {
-        crate::interpreter::expr_types::Value::Str(s) => s,
-        _ => return,
+    let eval_str = |key: &str| -> String {
+        let expr = render.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        if expr.is_empty() { return String::new(); }
+        match crate::interpreter::expr::eval(expr, eval_ctx) {
+            crate::interpreter::expr_types::Value::Str(s) => s,
+            _ => String::new(),
+        }
     };
-    let id_expr = render
-        .get("artboard_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let id_val = crate::interpreter::expr::eval(id_expr, eval_ctx);
-    let id = match id_val {
-        crate::interpreter::expr_types::Value::Str(s) => s,
-        _ => return,
+    let eval_bool_field = |key: &str| -> bool {
+        let expr = render.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        if expr.is_empty() { return false; }
+        crate::interpreter::expr::eval(expr, eval_ctx).to_bool()
     };
+    let mode = eval_str("mode");
+    let hit_id = eval_str("artboard_id");
+    let handle_pos = eval_str("handle_pos");
+    let shift_held = eval_bool_field("shift_held");
+    let alt_held = eval_bool_field("alt_held");
     let press_x = eval_number_field(eval_ctx, render.get("press_x"));
     let press_y = eval_number_field(eval_ctx, render.get("press_y"));
     let cursor_x = eval_number_field(eval_ctx, render.get("cursor_x"));
     let cursor_y = eval_number_field(eval_ctx, render.get("cursor_y"));
 
-    let doc = model.document();
-    // The preview is drawn against the model's CURRENT document state
-    // (post-restore_preview_snapshot). For move / duplicate, the
-    // artboard with `id` already lives at its in-flight position; we
-    // draw a stroked outline around it. For resize, similar.
-    let Some(ab) = doc.artboards.iter().find(|a| a.id == id) else { return; };
+    let dup_source_id = eval_ctx
+        .get("tool")
+        .and_then(|t| t.get("artboard"))
+        .and_then(|a| a.get("duplicate_source_id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let panel_sel: Vec<String> = eval_ctx
+        .get("active_document")
+        .and_then(|ad| ad.get("artboards_panel_selection_ids"))
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+
     let zoom = model.zoom_level;
     let offx = model.view_offset_x;
     let offy = model.view_offset_y;
-    let vx = ab.x * zoom + offx;
-    let vy = ab.y * zoom + offy;
-    let vw = ab.width * zoom;
-    let vh = ab.height * zoom;
+    let to_doc = |sx: f64, sy: f64| -> (f64, f64) {
+        if zoom == 0.0 { (sx, sy) } else { ((sx - offx) / zoom, (sy - offy) / zoom) }
+    };
+    let rects = artboard_outline_preview_rects(
+        model.document(),
+        &mode,
+        &hit_id,
+        dup_source_id,
+        &panel_sel,
+        &handle_pos,
+        to_doc(press_x, press_y),
+        to_doc(cursor_x, cursor_y),
+        shift_held,
+        alt_held,
+    );
+    if rects.is_empty() { return; }
+
     ctx.set_stroke_style_str("rgb(0, 120, 255)");
     ctx.set_line_width(1.0);
-    ctx.stroke_rect(vx, vy, vw, vh);
-    // Suppress unused warnings — these would be consumed by the
-    // phase-2 refinements (handle previews, dimension readout).
-    let _ = (press_x, press_y, cursor_x, cursor_y, mode);
+    for (x, y, w, h) in rects {
+        let vx = x * zoom + offx;
+        let vy = y * zoom + offy;
+        let vw = w * zoom;
+        let vh = h * zoom;
+        ctx.stroke_rect(vx, vy, vw, vh);
+        if mode == "resizing" {
+            // ARTBOARD_TOOL.md §Update while dragging: resize handles render
+            // on the outline so the user has something to hold visually.
+            const HANDLE_SIZE: f64 = 6.0;
+            let half = HANDLE_SIZE / 2.0;
+            let handles = [
+                (vx, vy), (vx + vw / 2.0, vy), (vx + vw, vy), (vx + vw, vy + vh / 2.0),
+                (vx + vw, vy + vh), (vx + vw / 2.0, vy + vh), (vx, vy + vh), (vx, vy + vh / 2.0),
+            ];
+            ctx.set_fill_style_str("#ffffff");
+            for (hx, hy) in handles {
+                ctx.fill_rect(hx - half, hy - half, HANDLE_SIZE, HANDLE_SIZE);
+                ctx.stroke_rect(hx - half, hy - half, HANDLE_SIZE, HANDLE_SIZE);
+            }
+        }
+    }
 }
 
 fn draw_marquee_rect_overlay(
@@ -7371,6 +7480,144 @@ mod tests {
             format!("{:?}", model.document().artboards),
             before_empty,
             "a sub-threshold click on empty canvas creates nothing",
+        );
+    }
+
+    #[test]
+    fn row529_update_while_dragging_off_live_frames_change_no_document() {
+        use crate::geometry::element::{CommonProps, Element, RectElem};
+        use crate::geometry::test_json::document_to_test_json;
+        use std::rc::Rc;
+
+        let Some(mut tool) = artboard_yaml_tool() else { return };
+        let mut model = model_with_one_artboard();
+        // Add a contained rect and set update_while_dragging = false.
+        let mut doc = model.document().clone();
+        doc.artboard_options.update_while_dragging = false;
+        if let Element::Layer(ref mut le) = doc.layers[0] {
+            le.children.push(Rc::new(Element::Rect(RectElem {
+                common: CommonProps::default(),
+                x: 20.0,
+                y: 20.0,
+                width: 40.0,
+                height: 40.0,
+                rx: 0.0,
+                ry: 0.0,
+                fill: None,
+                fill_gradient: None,
+                stroke: None,
+                stroke_gradient: None,
+            })));
+        }
+        model.with_txn(|m| m.set_document(doc));
+        tool.activate(&mut model);
+        tool.set_document_facts(&serde_json::json!({
+            "artboards_panel_selection_ids": ["A"],
+        }));
+
+        let before = document_to_test_json(model.document());
+
+        // 1. Move: live frame must leave document completely unchanged; outline
+        //    preview draws at the in-flight rect (60, 40, 200, 200); release commits.
+        tool.on_press(&mut model, 100.0, 100.0, false, false);
+        tool.on_move(&mut model, 160.0, 140.0, false, false, true);
+        assert_eq!(
+            document_to_test_json(model.document()),
+            before,
+            "move live frame with update_while_dragging=false must not write the document",
+        );
+        {
+            use crate::painter::overlay_ctx::OverlayCtx;
+            use crate::painter::recording::RecordingPainter;
+            let mut rec = RecordingPainter::new();
+            let mut octx = OverlayCtx::new(&mut rec);
+            tool.draw_overlay(&model, &mut octx);
+            let json = rec.to_canonical_json();
+            assert!(
+                json.contains("\"x\": 60") && json.contains("\"y\": 40") && json.contains("\"w\": 200"),
+                "outline preview must stroke the in-flight moved rect (60,40,200,200), got:\n{json}"
+            );
+        }
+        tool.on_release(&mut model, 160.0, 140.0, false, false);
+        assert_eq!(artboard_a_rect(&model), (60.0, 40.0, 200.0, 200.0));
+        model.undo();
+        assert_eq!(document_to_test_json(model.document()), before);
+
+        // 2. Resize (SE corner at 200,200): live frame unchanged; release commits.
+        tool.on_press(&mut model, 200.0, 200.0, false, false);
+        tool.on_move(&mut model, 260.0, 250.0, false, false, true);
+        assert_eq!(
+            document_to_test_json(model.document()),
+            before,
+            "resize live frame with update_while_dragging=false must not write the document",
+        );
+        tool.on_release(&mut model, 260.0, 250.0, false, false);
+        assert_eq!(artboard_a_rect(&model), (0.0, 0.0, 260.0, 250.0));
+        model.undo();
+        assert_eq!(document_to_test_json(model.document()), before);
+
+        // 3. Alt-drag duplicate: live frame unchanged; release commits copy.
+        tool.on_press(&mut model, 100.0, 100.0, false, true);
+        tool.on_move(&mut model, 160.0, 140.0, false, true, true);
+        assert_eq!(
+            document_to_test_json(model.document()),
+            before,
+            "duplicate live frame with update_while_dragging=false must not write the document",
+        );
+        tool.on_release(&mut model, 160.0, 140.0, false, true);
+        assert_eq!(model.document().artboards.len(), 2);
+        let copy = &model.document().artboards[1];
+        assert_eq!((copy.x, copy.y, copy.width, copy.height), (60.0, 40.0, 200.0, 200.0));
+        model.undo();
+        assert_eq!(document_to_test_json(model.document()), before);
+
+        // 4. Control: with update_while_dragging=true, live move writes immediately.
+        let mut doc_on = model.document().clone();
+        doc_on.artboard_options.update_while_dragging = true;
+        model.with_txn(|m| m.set_document(doc_on));
+        tool.on_press(&mut model, 100.0, 100.0, false, false);
+        tool.on_move(&mut model, 160.0, 140.0, false, false, true);
+        assert_eq!(
+            artboard_a_rect(&model),
+            (60.0, 40.0, 200.0, 200.0),
+            "control: update_while_dragging=true still writes on live move",
+        );
+        tool.on_release(&mut model, 160.0, 140.0, false, false);
+    }
+
+    #[test]
+    fn row529_outline_preview_tracks_move_duplicate_and_resize() {
+        use crate::document::artboard::Artboard;
+        use crate::document::document::Document;
+
+        let mut doc = Document::default();
+        doc.artboards.clear();
+        let mut a = Artboard::default_with_id("A".into());
+        a.x = 0.0; a.y = 0.0; a.width = 200.0; a.height = 200.0;
+        let mut b = Artboard::default_with_id("B".into());
+        b.x = 300.0; b.y = 0.0; b.width = 100.0; b.height = 100.0;
+        doc.artboards.push(a);
+        doc.artboards.push(b);
+
+        // Single move
+        assert_eq!(
+            artboard_outline_preview_rects(&doc, "moving", "A", "", &["A".into()], "", (100.0, 100.0), (160.0, 140.0), false, false),
+            vec![(60.0, 40.0, 200.0, 200.0)]
+        );
+        // Shift-constrained multi-select move (|dx|=60 > |dy|=20 -> dy=0)
+        assert_eq!(
+            artboard_outline_preview_rects(&doc, "moving", "A", "", &["A".into(), "B".into()], "", (100.0, 100.0), (160.0, 120.0), true, false),
+            vec![(60.0, 0.0, 200.0, 200.0), (360.0, 0.0, 100.0, 100.0)]
+        );
+        // Duplicate: hit_id is the minted copy not yet in doc.artboards; resolves duplicate_source_id "A".
+        assert_eq!(
+            artboard_outline_preview_rects(&doc, "duplicating", "minted_copy_id", "A", &["A".into()], "", (100.0, 100.0), (160.0, 140.0), false, true),
+            vec![(60.0, 40.0, 200.0, 200.0)]
+        );
+        // Resize SE corner to (260, 250)
+        assert_eq!(
+            artboard_outline_preview_rects(&doc, "resizing", "A", "", &["A".into()], "se", (200.0, 200.0), (260.0, 250.0), false, false),
+            vec![(0.0, 0.0, 260.0, 250.0)]
         );
     }
 }
