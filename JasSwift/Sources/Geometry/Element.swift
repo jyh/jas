@@ -256,6 +256,10 @@ func faceWithTraits(_ base: NSFont, _ traits: NSFontDescriptor.SymbolicTraits, s
 /// Line segments per Bezier curve when flattening paths.
 public let elementFlattenSteps = 20
 
+/// The four-cubic circle's control distance, 4/3 * (sqrt(2) - 1): jas_dioxus's
+/// `ELLIPSE_KAPPA`, the same literal so the three ports make the same floats.
+public let ellipseKappa = 0.5522847498307933
+
 /// Average character width as a fraction of font size.
 public let approxCharWidthFactor = 0.6
 
@@ -993,7 +997,7 @@ public typealias BBox = (x: Double, y: Double, width: Double, height: Double)
 ///
 /// A SQUARE rect (`rx <= 0 && ry <= 0`, or a clamp that lands there) gives
 /// four single-point runs, i.e. exactly the four corners. A ROUNDED rect gives
-/// four arc runs: each corner's quadratic sampled at `t = 0 ... flattenSteps`,
+/// four arc runs: each corner's cubic quarter of an ellipse sampled at `t = 0 ... flattenSteps`,
 /// clamped as the renderer clamps (`rx` to `w/2`, `ry` to `h/2`).
 ///
 /// Twin of Rust's `rounded_rect_corner_runs` (ratified answer (3),
@@ -1008,19 +1012,22 @@ public func roundedRectCornerRuns(_ x: Double, _ y: Double, _ w: Double, _ h: Do
     if rx <= 0 && ry <= 0 {
         return [[(x, y)], [(x + w, y)], [(x + w, y + h)], [(x, y + h)]]
     }
-    // (start, control, end) of each corner's quadratic, walked clockwise.
-    let corners: [((Double, Double), (Double, Double), (Double, Double))] = [
-        ((x, y + ry), (x, y), (x + rx, y)),
-        ((x + w - rx, y), (x + w, y), (x + w, y + ry)),
-        ((x + w, y + h - ry), (x + w, y + h), (x + w - rx, y + h)),
-        ((x + rx, y + h), (x, y + h), (x, y + h - ry)),
+    // (start, control, control, end) of each corner's cubic quarter of an
+    // ellipse, walked clockwise (row 591), in the Rust operation order.
+    let (kx, ky) = (rx * ellipseKappa, ry * ellipseKappa)
+    let corners: [((Double, Double), (Double, Double), (Double, Double), (Double, Double))] = [
+        ((x, y + ry), (x, y + ry - ky), (x + rx - kx, y), (x + rx, y)),
+        ((x + w - rx, y), (x + w - rx + kx, y), (x + w, y + ry - ky), (x + w, y + ry)),
+        ((x + w, y + h - ry), (x + w, y + h - ry + ky), (x + w - rx + kx, y + h), (x + w - rx, y + h)),
+        ((x + rx, y + h), (x + rx - kx, y + h), (x, y + h - ry + ky), (x, y + h - ry)),
     ]
-    return corners.map { (p0, p1, p2) in
+    return corners.map { (p0, p1, p2, p3) in
         (0...elementFlattenSteps).map { i in
             let t = Double(i) / Double(elementFlattenSteps)
             let mt = 1.0 - t
-            return (mt * mt * p0.0 + 2.0 * mt * t * p1.0 + t * t * p2.0,
-                    mt * mt * p0.1 + 2.0 * mt * t * p1.1 + t * t * p2.1)
+            let (a, b, c, d) = (mt * mt * mt, 3.0 * mt * mt * t, 3.0 * mt * t * t, t * t * t)
+            return (a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+                    a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1)
         }
     }
 }

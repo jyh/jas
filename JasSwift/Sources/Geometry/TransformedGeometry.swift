@@ -127,26 +127,27 @@ func scaledStroke(_ stroke: Stroke?, _ k: Double) -> Stroke? {
 /// √|det| of a transform: the uniform stroke scale it applies.
 func uniformScale(_ t: Transform) -> Double { abs(t.a * t.d - t.b * t.c).squareRoot() }
 
-/// A rect's outline as the path the renderer strokes for it, corner radii as
-/// QUADRATIC corners — command for command the same as jas_dioxus
-/// `rect_geometry_path` (`rounded_rect_path`), so a released rect that becomes
-/// a path serializes identically in both ports.
+/// A rect's outline as the path the renderer strokes for it, each corner a
+/// CUBIC quarter of an ellipse (row 591) — command for command the same as
+/// jas_dioxus `rect_geometry_path` (`rounded_rect_path`), so a released rect that
+/// becomes a path serializes identically in both ports.
 public func rectGeometryPathCommands(_ r: Rect) -> [PathCommand] {
     let (x, y, w, h) = (r.x, r.y, r.width, r.height)
     if r.rx <= 0 && r.ry <= 0 {
         return [.moveTo(x, y), .lineTo(x + w, y), .lineTo(x + w, y + h), .lineTo(x, y + h), .closePath]
     }
     let rx = min(max(r.rx, 0), w / 2), ry = min(max(r.ry, 0), h / 2)
+    let (kx, ky) = (rx * ellipseKappa, ry * ellipseKappa)
     return [
         .moveTo(x + rx, y),
         .lineTo(x + w - rx, y),
-        .quadTo(x1: x + w, y1: y, x: x + w, y: y + ry),
+        .curveTo(x1: x + w - rx + kx, y1: y, x2: x + w, y2: y + ry - ky, x: x + w, y: y + ry),
         .lineTo(x + w, y + h - ry),
-        .quadTo(x1: x + w, y1: y + h, x: x + w - rx, y: y + h),
+        .curveTo(x1: x + w, y1: y + h - ry + ky, x2: x + w - rx + kx, y2: y + h, x: x + w - rx, y: y + h),
         .lineTo(x + rx, y + h),
-        .quadTo(x1: x, y1: y + h, x: x, y: y + h - ry),
+        .curveTo(x1: x + rx - kx, y1: y + h, x2: x, y2: y + h - ry + ky, x: x, y: y + h - ry),
         .lineTo(x, y + ry),
-        .quadTo(x1: x, y1: y, x: x + rx, y: y),
+        .curveTo(x1: x, y1: y + ry - ky, x2: x + rx - kx, y2: y, x: x + rx, y: y),
         .closePath,
     ]
 }

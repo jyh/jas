@@ -1,7 +1,7 @@
 {
     "item":  "character.stack_rotation_shift",
     "surface":  "2379x1333",
-    "frame_hash":  "c4aec960df5d6e8fe5a42b93e7d6b7c90fc77d41defdab15f5369d2a037e597a",
+    "frame_hash":  "0e1fa337fe450b587926c8d2b4b9da032b3c1b9ee930a8573e10b7e04719f495",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "89234e40cb2fac4b",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",

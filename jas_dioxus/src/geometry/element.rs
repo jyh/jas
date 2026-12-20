@@ -2473,10 +2473,10 @@ use crate::document::document::SelectionKind;
 /// A SQUARE rect (`rx <= 0 && ry <= 0`, or a clamp that lands there) gives
 /// four single-point runs — exactly the four corners, so the concatenation is
 /// byte-identical to what the Rect -> Polygon promotion has always emitted.
-/// A ROUNDED rect gives four equal-length arc runs: each corner's quadratic
-/// is sampled at `t = 0 ..= FLATTEN_STEPS`, matching `rounded_rect_path`'s
-/// control points and clamping (`rx.min(w/2)`, `ry.min(h/2)`) so the emitted
-/// points trace the outline the renderer draws.
+/// A ROUNDED rect gives four equal-length arc runs: each corner's cubic
+/// quarter of an ellipse (row 591) is sampled at `t = 0 ..= FLATTEN_STEPS`,
+/// matching `rounded_rect_path`'s control points and clamping (`rx.min(w/2)`,
+/// `ry.min(h/2)`) so the emitted points trace the outline the renderer draws.
 ///
 /// This is the machine-readable answer to "which emitted points belong to
 /// corner i" — needed both by the promotion (which corner's points a drag
@@ -2500,21 +2500,27 @@ pub fn rounded_rect_corner_runs(
             vec![(x, y + h)],
         ];
     }
-    // (start, control, end) of each corner's quadratic, walked clockwise.
+    // (start, control, control, end) of each corner's cubic quarter of an
+    // ellipse, walked clockwise: the curves `rounded_rect_path` draws (row 591).
+    // ⛔ THE OPERATION ORDER IS SHARED with element.py and Element.swift, so the
+    // three produce the same floats (`rect_corner_promotion.json`, 1e-9).
+    let k = crate::painter::element_render::ELLIPSE_KAPPA;
+    let (kx, ky) = (rx * k, ry * k);
     let corners = [
-        ((x, y + ry), (x, y), (x + rx, y)),
-        ((x + w - rx, y), (x + w, y), (x + w, y + ry)),
-        ((x + w, y + h - ry), (x + w, y + h), (x + w - rx, y + h)),
-        ((x + rx, y + h), (x, y + h), (x, y + h - ry)),
+        ((x, y + ry), (x, y + ry - ky), (x + rx - kx, y), (x + rx, y)),
+        ((x + w - rx, y), (x + w - rx + kx, y), (x + w, y + ry - ky), (x + w, y + ry)),
+        ((x + w, y + h - ry), (x + w, y + h - ry + ky), (x + w - rx + kx, y + h), (x + w - rx, y + h)),
+        ((x + rx, y + h), (x + rx - kx, y + h), (x, y + h - ry + ky), (x, y + h - ry)),
     ];
-    corners.map(|(p0, p1, p2)| {
+    corners.map(|(p0, p1, p2, p3)| {
         (0..=FLATTEN_STEPS)
             .map(|i| {
                 let t = i as f64 / FLATTEN_STEPS as f64;
                 let mt = 1.0 - t;
+                let (a, b, c, d) = (mt * mt * mt, 3.0 * mt * mt * t, 3.0 * mt * t * t, t * t * t);
                 (
-                    mt * mt * p0.0 + 2.0 * mt * t * p1.0 + t * t * p2.0,
-                    mt * mt * p0.1 + 2.0 * mt * t * p1.1 + t * t * p2.1,
+                    a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+                    a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
                 )
             })
             .collect()

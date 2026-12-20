@@ -1927,16 +1927,18 @@ fn build_rounded_rect_path(
     // SVG allows distinct rx / ry; native only uses one radius. Use
     // the stronger constraint of both for overlap-safe clamping.
     let r = rx.max(ry).min(w / 2.0).min(h / 2.0).max(0.0);
+    // Each corner a quarter of a circle, as the shape it previews is drawn (row 591).
+    let k = r * crate::painter::element_render::ELLIPSE_KAPPA;
     ctx.begin_path();
     ctx.move_to(x + r, y);
     ctx.line_to(x + w - r, y);
-    ctx.quadratic_curve_to(x + w, y, x + w, y + r);
+    ctx.bezier_curve_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
     ctx.line_to(x + w, y + h - r);
-    ctx.quadratic_curve_to(x + w, y + h, x + w - r, y + h);
+    ctx.bezier_curve_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
     ctx.line_to(x + r, y + h);
-    ctx.quadratic_curve_to(x, y + h, x, y + h - r);
+    ctx.bezier_curve_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
     ctx.line_to(x, y + r);
-    ctx.quadratic_curve_to(x, y, x + r, y);
+    ctx.bezier_curve_to(x, y + r - k, x + r - k, y, x + r, y);
     ctx.close_path();
 }
 

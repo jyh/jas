@@ -5323,7 +5323,7 @@ private func inFrames(_ events: [[String: Any]]) -> [[String: Any]] {
 /// ways the writers once disagreed.
 private func payloadContent(_ svg: String) -> String {
     svg.replacingOccurrences(
-        of: " xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd\"", with: "")
+        of: " xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\"", with: "")
         .replacingOccurrences(of: " xmlns:jas=\"urn:jas:1\"", with: "")
         .split(separator: "\n", omittingEmptySubsequences: false)
         .filter { !$0.allSatisfy(\.isWhitespace) }.joined(separator: "\n")
