@@ -7,7 +7,41 @@
 //! separate step; this module is standalone so the primitives can be
 //! tested against the shared algorithm vectors before that integration.
 
-use crate::geometry::element::Transform;
+use crate::geometry::element::{Fill, Transform};
+
+/// Three-state per-range fill override on a `Tspan`:
+/// - `Option::None` on `Tspan.fill` inherits the enclosing `Text`'s fill.
+/// - `Some(TspanFill::None)` suppresses fill (`fill="none"`).
+/// - `Some(TspanFill::Paint(f))` overrides with `f`.
+///
+/// Serializes as `"none"` or as a `Fill` object so clipboard JSON and
+/// serde round-trips distinguish all three states from `null` (inherit).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TspanFill {
+    None,
+    Paint(Fill),
+}
+
+impl serde::Serialize for TspanFill {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            TspanFill::None => serializer.serialize_str("none"),
+            TspanFill::Paint(f) => f.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TspanFill {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(deserializer)?;
+        if v.as_str() == Some("none") {
+            return Ok(TspanFill::None);
+        }
+        serde_json::from_value::<Fill>(v)
+            .map(TspanFill::Paint)
+            .map_err(serde::de::Error::custom)
+    }
+}
 
 /// Stable in-memory tspan identifier.
 ///
@@ -29,6 +63,10 @@ pub struct Tspan {
     pub content: String,
     pub baseline_shift: Option<f64>,
     pub dx: Option<f64>,
+    /// Three-state per-range fill override: `None` inherits the enclosing
+    /// element's fill, `Some(TspanFill::None)` suppresses it (`fill="none"`),
+    /// and `Some(TspanFill::Paint(f))` overrides with `f`.
+    pub fill: Option<TspanFill>,
     pub font_family: Option<String>,
     pub font_size: Option<f64>,
     pub font_style: Option<String>,
@@ -153,12 +191,24 @@ impl Tspan {
         Self::default()
     }
 
+    /// Resolve this tspan's effective fill against the enclosing element's
+    /// fill: inherit when `self.fill` is `None`, suppress on `TspanFill::None`,
+    /// or use the tspan's own `Fill`.
+    pub fn effective_fill(&self, parent: &Option<Fill>) -> Option<Fill> {
+        match self.fill {
+            None => *parent,
+            Some(TspanFill::None) => None,
+            Some(TspanFill::Paint(f)) => Some(f),
+        }
+    }
+
     /// Returns `true` if every override field is `None`. A tspan with no
     /// overrides is purely content — it inherits everything from its
     /// parent element.
     pub fn has_no_overrides(&self) -> bool {
         self.baseline_shift.is_none()
             && self.dx.is_none()
+            && self.fill.is_none()
             && self.font_family.is_none()
             && self.font_size.is_none()
             && self.font_style.is_none()
@@ -295,7 +345,7 @@ pub fn merge_tspan_overrides(target: &mut Tspan, source: &Tspan) {
         )+ };
     }
     copy_if_some!(
-        baseline_shift, dx, font_family, font_size, font_style,
+        baseline_shift, dx, fill, font_family, font_size, font_style,
         font_variant, font_weight, jas_aa_mode, jas_fractional_widths,
         jas_kerning_mode, jas_no_break, jas_role,
         jas_left_indent, jas_right_indent, jas_hyphenate,
@@ -576,6 +626,7 @@ pub fn merge(tspans: &[Tspan]) -> Vec<Tspan> {
 fn attrs_equal(a: &Tspan, b: &Tspan) -> bool {
     a.baseline_shift == b.baseline_shift
         && a.dx == b.dx
+        && a.fill == b.fill
         && a.font_family == b.font_family
         && a.font_size == b.font_size
         && a.font_style == b.font_style
@@ -1591,6 +1642,39 @@ mod tests {
         // Left stops at (0, 2), Right would fall through to (1, 0).
         assert_eq!(char_to_tspan_pos(&base, 2, Affinity::Left), (0, 2));
         assert_eq!(char_to_tspan_pos(&base, 2, Affinity::Right), (1, 0));
+    }
+
+    #[test]
+    fn tspan_fill_three_states_merge_and_clipboard() {
+        use crate::geometry::element::{Color, Fill};
+        let red = TspanFill::Paint(Fill { color: Color::rgb(1.0, 0.0, 0.0), opacity: 0.5 });
+        let blue = TspanFill::Paint(Fill { color: Color::rgb(0.0, 0.0, 1.0), opacity: 1.0 });
+        let a = Tspan { id: 0, content: "a".into(), fill: None, ..Tspan::default_tspan() };
+        let b = Tspan { id: 1, content: "b".into(), fill: Some(TspanFill::None), ..Tspan::default_tspan() };
+        let c = Tspan { id: 2, content: "c".into(), fill: Some(red), ..Tspan::default_tspan() };
+        let d = Tspan { id: 3, content: "d".into(), fill: Some(blue), ..Tspan::default_tspan() };
+        let e = Tspan { id: 4, content: "e".into(), fill: Some(blue), ..Tspan::default_tspan() };
+        assert!(!b.has_no_overrides());
+        assert!(!c.has_no_overrides());
+        // Adjacent tspans with distinct fill states stay separate; equal fills merge.
+        let merged = merge(&[a.clone(), b.clone(), c.clone(), d.clone(), e]);
+        assert_eq!(merged.len(), 4);
+        assert_eq!(merged[0].fill, None);
+        assert_eq!(merged[1].fill, Some(TspanFill::None));
+        assert_eq!(merged[2].fill, Some(red));
+        assert_eq!(merged[3].content, "de");
+        assert_eq!(merged[3].fill, Some(blue));
+        // merge_tspan_overrides copies fill.
+        let mut target = a.clone();
+        merge_tspan_overrides(&mut target, &c);
+        assert_eq!(target.fill, Some(red));
+        // Clipboard JSON round-trips all three states without collapsing "none" to null.
+        let json = tspans_to_json_clipboard(&[a, b, c]);
+        let back = tspans_from_json_clipboard(&json).expect("clipboard json");
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[0].fill, None);
+        assert_eq!(back[1].fill, Some(TspanFill::None));
+        assert_eq!(back[2].fill, Some(red));
     }
 }
 

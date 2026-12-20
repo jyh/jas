@@ -258,7 +258,7 @@ def _pack_tspan(t) -> list:
         transform = [tr.a, tr.b, tr.c, tr.d, tr.e, tr.f]
     else:
         transform = None
-    return [
+    arr = [
         t.id,
         t.content,
         t.baseline_shift,
@@ -311,6 +311,9 @@ def _pack_tspan(t) -> list:
         t.jas_hyphenate_bias,
         t.jas_hyphenate_capitalized,
     ]
+    if t.fill is not None:
+        arr.append("none" if t.fill == "none" else _pack_fill(t.fill))
+    return arr
 
 
 def _unpack_tspan(v):
@@ -328,11 +331,19 @@ def _unpack_tspan(v):
                                d=tr_raw[3], e=tr_raw[4], f=tr_raw[5])
     else:
         transform = None
+    fill_raw = get(51)
+    if fill_raw is None:
+        fill = None
+    elif fill_raw == "none":
+        fill = "none"
+    else:
+        fill = _unpack_fill(fill_raw)
     return Tspan(
         id=int(get(0) or 0),
         content=get(1) or "",
         baseline_shift=get(2),
         dx=get(3),
+        fill=fill,
         font_family=get(4),
         font_size=get(5),
         font_style=get(6),

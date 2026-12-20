@@ -29,7 +29,7 @@
     <!-- every letter in one colour, said on the tspan -->
     <text x="10" y="180"><tspan fill="#f00">red</tspan></text>
     <text x="10" y="200" fill="#00f"><tspan style="fill:#f00">red </tspan><tspan fill="#f00" font-weight="bold">too</tspan></text>
-    <!-- two colours: the text's own is kept -->
+    <!-- two colours: each differing range keeps its own -->
     <text x="10" y="220" fill="#00f">blue <tspan fill="#f00">red</tspan></text>
     <!-- a name is not among the words -->
     <text x="10" y="240"><title>A note</title>words</text>

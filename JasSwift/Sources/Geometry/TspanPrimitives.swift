@@ -30,6 +30,23 @@ public func tspansToJsonClipboard(_ tspans: [Tspan]) -> String {
         var obj: [String: Any] = ["content": t.content]
         if let v = t.baselineShift { obj["baseline_shift"] = v }
         if let v = t.dx { obj["dx"] = v }
+        if let f = t.fill {
+            switch f {
+            case .noFill:
+                obj["fill"] = "none"
+            case .paint(let p):
+                let cDict: [String: Any]
+                switch p.color {
+                case .rgb(let r, let g, let b, let a):
+                    cDict = ["Rgb": ["r": r, "g": g, "b": b, "a": a]]
+                case .hsb(let h, let s, let b, let a):
+                    cDict = ["Hsb": ["h": h, "s": s, "b": b, "a": a]]
+                case .cmyk(let c, let m, let y, let k, let a):
+                    cDict = ["Cmyk": ["c": c, "m": m, "y": y, "k": k, "a": a]]
+                }
+                obj["fill"] = ["color": cDict, "opacity": p.opacity] as [String: Any]
+            }
+        }
         if let v = t.fontFamily { obj["font_family"] = v }
         if let v = t.fontSize { obj["font_size"] = v }
         if let v = t.fontStyle { obj["font_style"] = v }
@@ -97,11 +114,68 @@ public func tspansFromJsonClipboard(_ jsonStr: String) -> [Tspan]? {
     else { return nil }
     var out: [Tspan] = []
     for (i, obj) in arr.enumerated() {
+        let parsedFill: TspanFill? = {
+            guard let raw = obj["fill"] else { return nil }
+            if let s = raw as? String, s == "none" { return .noFill }
+            guard let d = raw as? [String: Any] else { return nil }
+            let op = (d["opacity"] as? NSNumber)?.doubleValue ?? 1.0
+            guard let cd = d["color"] as? [String: Any] else { return nil }
+            if let rgb = cd["Rgb"] as? [String: Any] {
+                return .paint(Fill(color: .rgb(
+                    r: (rgb["r"] as? NSNumber)?.doubleValue ?? 0,
+                    g: (rgb["g"] as? NSNumber)?.doubleValue ?? 0,
+                    b: (rgb["b"] as? NSNumber)?.doubleValue ?? 0,
+                    a: (rgb["a"] as? NSNumber)?.doubleValue ?? 1
+                ), opacity: op))
+            } else if let hsb = cd["Hsb"] as? [String: Any] {
+                return .paint(Fill(color: .hsb(
+                    h: (hsb["h"] as? NSNumber)?.doubleValue ?? 0,
+                    s: (hsb["s"] as? NSNumber)?.doubleValue ?? 0,
+                    b: (hsb["b"] as? NSNumber)?.doubleValue ?? 0,
+                    a: (hsb["a"] as? NSNumber)?.doubleValue ?? 1
+                ), opacity: op))
+            } else if let cmyk = cd["Cmyk"] as? [String: Any] {
+                return .paint(Fill(color: .cmyk(
+                    c: (cmyk["c"] as? NSNumber)?.doubleValue ?? 0,
+                    m: (cmyk["m"] as? NSNumber)?.doubleValue ?? 0,
+                    y: (cmyk["y"] as? NSNumber)?.doubleValue ?? 0,
+                    k: (cmyk["k"] as? NSNumber)?.doubleValue ?? 0,
+                    a: (cmyk["a"] as? NSNumber)?.doubleValue ?? 1
+                ), opacity: op))
+            } else if let space = cd["space"] as? String {
+                switch space {
+                case "hsb":
+                    return .paint(Fill(color: .hsb(
+                        h: (cd["h"] as? NSNumber)?.doubleValue ?? 0,
+                        s: (cd["s"] as? NSNumber)?.doubleValue ?? 0,
+                        b: (cd["b"] as? NSNumber)?.doubleValue ?? 0,
+                        a: (cd["a"] as? NSNumber)?.doubleValue ?? 1
+                    ), opacity: op))
+                case "cmyk":
+                    return .paint(Fill(color: .cmyk(
+                        c: (cd["c"] as? NSNumber)?.doubleValue ?? 0,
+                        m: (cd["m"] as? NSNumber)?.doubleValue ?? 0,
+                        y: (cd["y"] as? NSNumber)?.doubleValue ?? 0,
+                        k: (cd["k"] as? NSNumber)?.doubleValue ?? 0,
+                        a: (cd["a"] as? NSNumber)?.doubleValue ?? 1
+                    ), opacity: op))
+                default:
+                    return .paint(Fill(color: .rgb(
+                        r: (cd["r"] as? NSNumber)?.doubleValue ?? 0,
+                        g: (cd["g"] as? NSNumber)?.doubleValue ?? 0,
+                        b: (cd["b"] as? NSNumber)?.doubleValue ?? 0,
+                        a: (cd["a"] as? NSNumber)?.doubleValue ?? 1
+                    ), opacity: op))
+                }
+            }
+            return nil
+        }()
         let t = Tspan(
             id: UInt32(i),
             content: obj["content"] as? String ?? "",
             baselineShift: (obj["baseline_shift"] as? NSNumber)?.doubleValue,
             dx: (obj["dx"] as? NSNumber)?.doubleValue,
+            fill: parsedFill,
             fontFamily: obj["font_family"] as? String,
             fontSize: (obj["font_size"] as? NSNumber)?.doubleValue,
             fontStyle: obj["font_style"] as? String,
@@ -166,6 +240,7 @@ public func tspansFromJsonClipboard(_ jsonStr: String) -> [Tspan]? {
 func mergeFields(_ t: Tspan,
                          baselineShift: Double?? = .some(nil),
                          dx: Double?? = .some(nil),
+                         fill: TspanFill?? = .some(nil),
                          fontFamily: String?? = .some(nil),
                          fontSize: Double?? = .some(nil),
                          fontStyle: String?? = .some(nil),
@@ -228,6 +303,7 @@ func mergeFields(_ t: Tspan,
         id: t.id, content: t.content,
         baselineShift: pick(baselineShift, t.baselineShift),
         dx: pick(dx, t.dx),
+        fill: pick(fill, t.fill),
         fontFamily: pick(fontFamily, t.fontFamily),
         fontSize: pick(fontSize, t.fontSize),
         fontStyle: pick(fontStyle, t.fontStyle),
@@ -329,6 +405,7 @@ public func mergeTspanOverrides(_ target: Tspan, _ source: Tspan) -> Tspan {
         content: target.content,
         baselineShift: source.baselineShift ?? target.baselineShift,
         dx: source.dx ?? target.dx,
+        fill: source.fill ?? target.fill,
         fontFamily: source.fontFamily ?? target.fontFamily,
         fontSize: source.fontSize ?? target.fontSize,
         fontStyle: source.fontStyle ?? target.fontStyle,
@@ -583,6 +660,7 @@ public func mergeTspans(_ tspans: [Tspan]) -> [Tspan] {
 private func tspanAttrsEqual(_ a: Tspan, _ b: Tspan) -> Bool {
     a.baselineShift == b.baselineShift
         && a.dx == b.dx
+        && a.fill == b.fill
         && a.fontFamily == b.fontFamily
         && a.fontSize == b.fontSize
         && a.fontStyle == b.fontStyle
@@ -830,6 +908,7 @@ private func withContent(_ t: Tspan, content: String, idOverride: UInt32? = nil)
     Tspan(
         id: idOverride ?? t.id, content: content,
         baselineShift: t.baselineShift, dx: t.dx,
+        fill: t.fill,
         fontFamily: t.fontFamily, fontSize: t.fontSize,
         fontStyle: t.fontStyle, fontVariant: t.fontVariant,
         fontWeight: t.fontWeight,

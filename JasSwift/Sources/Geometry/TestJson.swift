@@ -531,11 +531,20 @@ private func textDecorationJson(_ td: String) -> String {
 /// Canonical JSON for a single tspan. Mirrors the Rust emitter:
 /// every override field is serialized as a sorted key with null
 /// for inherit or the concrete value for an explicit override.
+private func tspanFillJson(_ fill: TspanFill?) -> String {
+    switch fill {
+    case nil: return "null"
+    case .some(.noFill): return "\"none\""
+    case .some(.paint(let f)): return fillJson(f)
+    }
+}
+
 private func tspanJson(_ t: Tspan) -> String {
     let o = JsonObj()
     o.optNum("baseline_shift", t.baselineShift)
     o.str("content", t.content)
     o.optNum("dx", t.dx)
+    o.raw("fill", tspanFillJson(t.fill))
     o.optStr("font_family", t.fontFamily)
     o.optNum("font_size", t.fontSize)
     o.optStr("font_style", t.fontStyle)
@@ -1314,6 +1323,12 @@ private func parseTspansOrLegacy(_ d: [String: Any]) -> [Tspan] {
 }
 
 /// Parse a single tspan dict from canonical JSON.
+private func parseTspanFill(_ v: Any?) -> TspanFill? {
+    guard let v = v, !(v is NSNull) else { return nil }
+    if let s = v as? String, s == "none" { return .noFill }
+    return parseFill(v).map { .paint($0) }
+}
+
 private func parseTspan(_ d: [String: Any]) -> Tspan {
     let decor: [String]?
     if let arr = d["text_decoration"] as? [Any] {
@@ -1329,6 +1344,7 @@ private func parseTspan(_ d: [String: Any]) -> Tspan {
         content: d["content"] as? String ?? "",
         baselineShift: (d["baseline_shift"] as? NSNumber)?.doubleValue,
         dx: (d["dx"] as? NSNumber)?.doubleValue,
+        fill: parseTspanFill(d["fill"]),
         fontFamily: d["font_family"] as? String,
         fontSize: (d["font_size"] as? NSNumber)?.doubleValue,
         fontStyle: d["font_style"] as? String,

@@ -383,7 +383,8 @@ private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
         let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
         let face = resolveFace(family: t.fontFamily ?? v.fontFamily, weight: t.fontWeight ?? v.fontWeight,
                                italic: style == "italic" || style == "oblique", size: size)
-        let letters = CTLineCreateWithAttributedString(NSAttributedString(string: t.content, attributes: face.attributes(color)))
+        let runColor = letterColor(t.effectiveFill(v.fill))
+        let letters = CTLineCreateWithAttributedString(NSAttributedString(string: t.content, attributes: face.attributes(runColor)))
         return (t, size, letters, CTLineGetTypographicBounds(letters, nil, nil, nil))
     }
     var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.3 })
@@ -1956,7 +1957,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     let effSize = t.fontSize ?? effectiveFs
                     let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
                         ?? parentItalicFlag
-                    var pAttrs = resolveFace(family: effFamily, weight: t.fontWeight ?? v.fontWeight, italic: effItalic, size: effSize).attributes(color)
+                    let runColor = letterColor(t.effectiveFill(v.fill))
+                    var pAttrs = resolveFace(family: effFamily, weight: t.fontWeight ?? v.fontWeight, italic: effItalic, size: effSize).attributes(runColor)
                     if let bs = t.baselineShift, bs != 0 {
                         // + is UP (CHARACTER.md). CoreText's offset is in TEXT
                         // space, which `textMatrix` (d = -1) flips against

@@ -27,6 +27,7 @@ import Testing
 private func saturatedTspan() -> Tspan {
     Tspan(id: 7, content: "hi",
           baselineShift: 1.5, dx: 2.5,
+          fill: .paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 0.75)),
           fontFamily: "Georgia", fontSize: 13.5,
           fontStyle: "italic", fontVariant: "small-caps", fontWeight: "700",
           jasAaMode: "crisp", jasFractionalWidths: true,

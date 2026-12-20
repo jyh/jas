@@ -18,7 +18,11 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Optional
 
-from geometry.element import Transform
+from geometry.element import Fill, Transform
+
+# Sentinel for explicit ``fill="none"`` on a Tspan (distinct from
+# ``fill=None`` which means "inherit the enclosing Text's fill").
+TSPAN_FILL_NONE = "none"
 
 
 # Stable in-memory tspan identifier.
@@ -42,6 +46,7 @@ class Tspan:
     content: str = ""
     baseline_shift: Optional[float] = None
     dx: Optional[float] = None
+    fill: Optional[Fill | str] = None
     font_family: Optional[str] = None
     font_size: Optional[float] = None
     font_style: Optional[str] = None
@@ -116,12 +121,23 @@ class Tspan:
     transform: Optional[Transform] = None
     xml_lang: Optional[str] = None
 
+    def effective_fill(self, parent: Optional[Fill]) -> Optional[Fill]:
+        """Resolve this tspan's effective fill against the enclosing
+        element's fill: inherit on ``None``, suppress on ``"none"``, or
+        return the tspan's own ``Fill``."""
+        if self.fill is None:
+            return parent
+        if self.fill == TSPAN_FILL_NONE:
+            return None
+        return self.fill  # type: ignore[return-value]
+
     def has_no_overrides(self) -> bool:
         """``True`` when every override slot is ``None``. A tspan with
         no overrides is purely content — it inherits everything from
         its parent element."""
         return (self.baseline_shift is None
                 and self.dx is None
+                and self.fill is None
                 and self.font_family is None
                 and self.font_size is None
                 and self.font_style is None
@@ -213,6 +229,15 @@ def tspans_to_json_clipboard(tspans: list[Tspan]) -> str:
         obj: dict = {"content": t.content}
         if t.baseline_shift is not None: obj["baseline_shift"] = t.baseline_shift
         if t.dx is not None: obj["dx"] = t.dx
+        if t.fill is not None:
+            if t.fill == TSPAN_FILL_NONE:
+                obj["fill"] = "none"
+            else:
+                r, g, b, a = t.fill.color.to_rgba()
+                obj["fill"] = {
+                    "color": {"Rgb": {"r": r, "g": g, "b": b, "a": a}},
+                    "opacity": t.fill.opacity,
+                }
         if t.font_family is not None: obj["font_family"] = t.font_family
         if t.font_size is not None: obj["font_size"] = t.font_size
         if t.font_style is not None: obj["font_style"] = t.font_style
@@ -284,11 +309,40 @@ def tspans_from_json_clipboard(json_str: str) -> Optional[tuple[Tspan, ...]]:
         td = obj.get("text_decoration")
         if td is not None and not isinstance(td, list):
             td = None
+        raw_fill = obj.get("fill")
+        if raw_fill is None:
+            parsed_fill = None
+        elif raw_fill == "none":
+            parsed_fill = TSPAN_FILL_NONE
+        elif isinstance(raw_fill, dict):
+            from geometry.element import RgbColor, HsbColor, CmykColor
+            cd = raw_fill.get("color") or {}
+            op = float(raw_fill.get("opacity", 1.0))
+            if "Rgb" in cd and isinstance(cd["Rgb"], dict):
+                c = cd["Rgb"]
+                parsed_fill = Fill(RgbColor(c.get("r", 0.0), c.get("g", 0.0), c.get("b", 0.0), c.get("a", 1.0)), op)
+            elif "Hsb" in cd and isinstance(cd["Hsb"], dict):
+                c = cd["Hsb"]
+                parsed_fill = Fill(HsbColor(c.get("h", 0.0), c.get("s", 0.0), c.get("b", 0.0), c.get("a", 1.0)), op)
+            elif "Cmyk" in cd and isinstance(cd["Cmyk"], dict):
+                c = cd["Cmyk"]
+                parsed_fill = Fill(CmykColor(c.get("c", 0.0), c.get("m", 0.0), c.get("y", 0.0), c.get("k", 0.0), c.get("a", 1.0)), op)
+            elif cd.get("space") == "rgb":
+                parsed_fill = Fill(RgbColor(cd.get("r", 0.0), cd.get("g", 0.0), cd.get("b", 0.0), cd.get("a", 1.0)), op)
+            elif cd.get("space") == "hsb":
+                parsed_fill = Fill(HsbColor(cd.get("h", 0.0), cd.get("s", 0.0), cd.get("b", 0.0), cd.get("a", 1.0)), op)
+            elif cd.get("space") == "cmyk":
+                parsed_fill = Fill(CmykColor(cd.get("c", 0.0), cd.get("m", 0.0), cd.get("y", 0.0), cd.get("k", 0.0), cd.get("a", 1.0)), op)
+            else:
+                parsed_fill = None
+        else:
+            parsed_fill = None
         out.append(Tspan(
             id=i,
             content=obj.get("content") or "",
             baseline_shift=obj.get("baseline_shift"),
             dx=obj.get("dx"),
+            fill=parsed_fill,
             font_family=obj.get("font_family"),
             font_size=obj.get("font_size"),
             font_style=obj.get("font_style"),
@@ -597,6 +651,7 @@ def merge_tspan_overrides(target: Tspan, source: Tspan) -> Tspan:
         target,
         baseline_shift=source.baseline_shift if source.baseline_shift is not None else target.baseline_shift,
         dx=source.dx if source.dx is not None else target.dx,
+        fill=source.fill if source.fill is not None else target.fill,
         font_family=source.font_family if source.font_family is not None else target.font_family,
         font_size=source.font_size if source.font_size is not None else target.font_size,
         font_style=source.font_style if source.font_style is not None else target.font_style,
@@ -811,7 +866,7 @@ def split_range(
 
 
 _ATTR_SLOTS = (
-    "baseline_shift", "dx", "font_family", "font_size", "font_style",
+    "baseline_shift", "dx", "fill", "font_family", "font_size", "font_style",
     "font_variant", "font_weight", "jas_aa_mode", "jas_fractional_widths",
     "jas_kerning_mode", "jas_no_break", "jas_role",
     "jas_left_indent", "jas_right_indent", "jas_hyphenate",

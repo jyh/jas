@@ -633,3 +633,47 @@ class TestPhase8JustificationAttrs:
         assert back[0].jas_glyph_scaling_max == 105.0
         assert back[0].jas_auto_leading == 140.0
         assert back[0].jas_single_word_justify == "left"
+
+
+class TestTspanFillThreeStates:
+    """Row 614 (a): per-range three-state fill (inherit, none, paint)."""
+
+    def test_merge_clipboard_svg_and_test_json_round_trip(self):
+        from dataclasses import replace
+        from geometry.element import Fill, RgbColor, Text
+        from geometry.tspan import (
+            TSPAN_FILL_NONE, default_tspan, merge, merge_tspan_overrides,
+            tspans_to_json_clipboard, tspans_from_json_clipboard,
+        )
+        from geometry.svg import document_to_svg, svg_to_document
+        from geometry.test_json import document_to_test_json, test_json_to_document
+        from document.document import Document, Layer
+
+        red = Fill(RgbColor(1.0, 0.0, 0.0, 1.0), 0.5)
+        blue = Fill(RgbColor(0.0, 0.0, 1.0, 1.0), 1.0)
+        a = replace(default_tspan(), id=0, content="a", fill=None)
+        b = replace(default_tspan(), id=1, content="b", fill=TSPAN_FILL_NONE)
+        c = replace(default_tspan(), id=2, content="c", fill=red)
+        d = replace(default_tspan(), id=3, content="d", fill=blue)
+        e = replace(default_tspan(), id=4, content="e", fill=blue)
+        assert not b.has_no_overrides()
+        assert not c.has_no_overrides()
+        merged = merge([a, b, c, d, e])
+        assert len(merged) == 4
+        assert merged[0].fill is None
+        assert merged[1].fill == TSPAN_FILL_NONE
+        assert merged[2].fill == red
+        assert merged[3].content == "de" and merged[3].fill == blue
+        assert merge_tspan_overrides(a, c).fill == red
+        clip = tspans_to_json_clipboard([a, b, c])
+        back_clip = tspans_from_json_clipboard(clip)
+        assert back_clip is not None
+        assert [t.fill for t in back_clip] == [None, TSPAN_FILL_NONE, red]
+
+        txt = Text(x=10, y=20, content="abc", tspans=(a, b, c),
+                   fill=Fill(RgbColor(0.0, 0.0, 0.0, 1.0), 1.0))
+        doc = Document(layers=(Layer(children=(txt,)),))
+        svg_back = svg_to_document(document_to_svg(doc))
+        assert [t.fill for t in svg_back.layers[0].children[0].tspans] == [None, TSPAN_FILL_NONE, red]
+        json_back = test_json_to_document(document_to_test_json(doc))
+        assert [t.fill for t in json_back.layers[0].children[0].tspans] == [None, TSPAN_FILL_NONE, red]

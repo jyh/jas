@@ -370,6 +370,7 @@ def _default_tspan_json(content: str) -> str:
     o.null("baseline_shift")
     o.str("content", content)
     o.null("dx")
+    o.null("fill")
     o.null("font_family")
     o.null("font_size")
     o.null("font_style")
@@ -395,6 +396,14 @@ def _default_tspan_json(content: str) -> str:
     return o.build()
 
 
+def _tspan_fill_json(fill) -> str:
+    if fill is None:
+        return "null"
+    if fill == "none":
+        return '"none"'
+    return _fill_json(fill)
+
+
 def _tspan_json(t) -> str:
     """Emit a full Tspan as a canonical JSON object. Override fields
     that are ``None`` serialize as ``null``. ``text_decoration`` is
@@ -404,6 +413,7 @@ def _tspan_json(t) -> str:
         _null_or_num(t.baseline_shift)))
     o.str("content", t.content)
     o._entries.append(("dx", _null_or_num(t.dx)))
+    o.raw("fill", _tspan_fill_json(t.fill))
     o._entries.append(("font_family", _null_or_str(t.font_family)))
     o._entries.append(("font_size", _null_or_num(t.font_size)))
     o._entries.append(("font_style", _null_or_str(t.font_style)))
@@ -1225,6 +1235,16 @@ def _parse_content_or_tspans(d: dict) -> str:
     return d.get("content", "")
 
 
+def _parse_tspan_fill(v):
+    if v is None:
+        return None
+    if v == "none":
+        return "none"
+    if isinstance(v, dict):
+        return _parse_fill(v)
+    return None
+
+
 def _parse_tspan(d: dict):
     """Parse a single tspan dict from canonical JSON. Every override
     field is optional; missing / null values stay as None so the
@@ -1246,6 +1266,7 @@ def _parse_tspan(d: dict):
         content=d.get("content", ""),
         baseline_shift=d.get("baseline_shift"),
         dx=d.get("dx"),
+        fill=_parse_tspan_fill(d.get("fill")),
         font_family=d.get("font_family"),
         font_size=d.get("font_size"),
         font_style=d.get("font_style"),

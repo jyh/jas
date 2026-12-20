@@ -204,6 +204,11 @@ def _tspan_svg(t) -> str:
     font-weight, font-style, text-decoration.
     """
     attrs = ""
+    if t.fill is not None:
+        if t.fill == "none":
+            attrs += ' fill="none"'
+        else:
+            attrs += _fill_attrs(t.fill)
     if t.font_family is not None:
         attrs += f' font-family="{escape(t.font_family)}"'
     if t.font_size is not None:
@@ -2306,6 +2311,13 @@ def _parse_tspan(node) -> list:
     """
     from geometry.tspan import Tspan
     content = node.text or ""
+    raw_fill = node.get("fill")
+    if raw_fill is None:
+        tspan_fill = None
+    elif raw_fill.strip().lower() == "none":
+        tspan_fill = "none"
+    else:
+        tspan_fill = _parse_fill(node)
     font_family = node.get("font-family")
     fs_str = node.get("font-size")
     font_size = _pt(float(fs_str)) if fs_str else None
@@ -2382,6 +2394,7 @@ def _parse_tspan(node) -> list:
     jas_hyphenate_bias = _opt_float(_jas_get(node, "hyphenate-bias"))
     jas_hyphenate_capitalized = _opt_bool(_jas_get(node, "hyphenate-capitalized"))
     base_kwargs = dict(
+        fill=tspan_fill,
         font_family=font_family, font_size=font_size,
         font_style=font_style, font_weight=font_weight,
         text_decoration=decoration, baseline_shift=baseline_shift,

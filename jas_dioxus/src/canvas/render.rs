@@ -1101,9 +1101,9 @@ fn draw_element_body(
             if crate::painter::element_render::takes_the_runs(e)
                 && !crate::painter::element_render::runs_plan_excludes(e)
             {
-                draw_laid_out_runs(ctx, e);
+                draw_laid_out_runs(ctx, e, base_alpha);
             } else if !is_flat {
-                draw_segmented_text(ctx, e);
+                draw_segmented_text(ctx, e, base_alpha);
             } else {
             // Baseline-shift: super/sub render at a smaller size and
             // offset from the baseline.
@@ -1409,6 +1409,7 @@ fn draw_element_body(
 fn draw_laid_out_runs(
     ctx: &CanvasRenderingContext2d,
     e: &crate::geometry::element::TextElem,
+    base_alpha: f64,
 ) {
     let css = |f: &crate::algorithms::text_runs::RunFace| {
         crate::tools::text_measure::font_string(f.style, f.weight, f.size, f.family)
@@ -1439,6 +1440,9 @@ fn draw_laid_out_runs(
     }
     for line in &plan.lines {
         for r in &line.runs {
+            let Some(rf) = e.tspans[r.tspan].effective_fill(&e.fill) else { continue };
+            let fill_op = apply_fill(ctx, Some(&rf));
+            ctx.set_global_alpha(base_alpha * fill_op);
             // The plan resolves the run's size (a baseline shift scales it).
             let face = crate::algorithms::text_runs::tspan_face(e, &e.tspans[r.tspan]);
             ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: r.size, ..face }));
@@ -1458,12 +1462,11 @@ fn draw_laid_out_runs(
     if spaced {
         let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"), &js_sys::JsString::from("0px"));
     }
+    let elem_fill_op = apply_fill(ctx, e.fill.as_ref());
+    ctx.set_global_alpha(base_alpha * elem_fill_op);
     for d in &plan.decorations {
-        let color = match e.fill.as_ref() {
-            Some(f) => css_color(&f.color),
-            None => "currentColor".to_string(),
-        };
-        ctx.set_stroke_style_str(&color);
+        let Some(f) = e.fill.as_ref() else { continue };
+        ctx.set_stroke_style_str(&css_color(&f.color));
         ctx.set_line_width(d.thickness);
         ctx.begin_path();
         if d.rotate != 0.0 {
@@ -1490,6 +1493,7 @@ fn draw_laid_out_runs(
 fn draw_segmented_text(
     ctx: &CanvasRenderingContext2d,
     e: &crate::geometry::element::TextElem,
+    base_alpha: f64,
 ) {
     // The baseline sits at the first visual line: element y + 0.8 *
     // font_size. Segmented rendering is one-line only for now.
@@ -1540,6 +1544,7 @@ fn draw_segmented_text(
         // Conditional guarded save: `Some` only when this tspan needs its own
         // frame. Dropped explicitly below, at the site of the paired manual
         // restore() (see CtxSaveGuard).
+        let eff_fill = t.effective_fill(&e.fill);
         let tspan_guard = if has_rotate || has_transform {
             let guard = CtxSaveGuard::new(ctx);
             ctx.translate(cx, tspan_baseline).ok();
@@ -1549,18 +1554,30 @@ fn draw_segmented_text(
             if has_rotate {
                 ctx.rotate(rotate_rad).ok();
             }
-            ctx.fill_text(&t.content, 0.0, 0.0).ok();
+            if let Some(rf) = eff_fill {
+                let fill_op = apply_fill(ctx, Some(&rf));
+                ctx.set_global_alpha(base_alpha * fill_op);
+                ctx.fill_text(&t.content, 0.0, 0.0).ok();
+            }
             Some(guard)
         } else {
-            ctx.fill_text(&t.content, cx, tspan_baseline).ok();
+            if let Some(rf) = eff_fill {
+                let fill_op = apply_fill(ctx, Some(&rf));
+                ctx.set_global_alpha(base_alpha * fill_op);
+                ctx.fill_text(&t.content, cx, tspan_baseline).ok();
+            }
             None
         };
 
         let w = crate::tools::text_measure::make_measurer(&font, eff_size)(&t.content);
         // In the tspan's own frame, so that a line turns with its letters.
         let (x, y) = if has_rotate || has_transform { (0.0, 0.0) } else { (cx, tspan_baseline) };
-        for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
-            draw_text_line(ctx, x, x + w, y + below, thick, e.fill.as_ref());
+        if let Some(ef) = e.fill.as_ref() {
+            let elem_fill_op = apply_fill(ctx, Some(ef));
+            ctx.set_global_alpha(base_alpha * elem_fill_op);
+            for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
+                draw_text_line(ctx, x, x + w, y + below, thick, Some(ef));
+            }
         }
         // Pop the tspan frame here rather than at the loop-body end, so the
         // guarded span is exactly the former save/restore span.

@@ -525,6 +525,7 @@ public func restrictTspanOverrides(
         id: t.id, content: t.content,
         baselineShift: k == .baselineShift ? t.baselineShift : nil,
         dx: t.dx,
+        fill: t.fill,
         fontFamily: k == .fontFamily ? t.fontFamily : nil,
         fontSize: k == .fontSize ? t.fontSize : nil,
         fontStyle: k == .style ? t.fontStyle : nil,

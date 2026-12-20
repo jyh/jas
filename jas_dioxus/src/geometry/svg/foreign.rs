@@ -763,7 +763,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     runs.retain(|r| !(r.bare && r.text.is_empty()));
     // Places along a path are the path's: the letters follow one another on it.
     if ours || path.is_some() {
-        return write_text(node, path, &here, runs);
+        return write_text(node, path, &here, runs, ours);
     }
     let mut lines = lines_of(runs, x, y);
     if let Some(pitch) = join_lines(&mut lines, here.font) {
@@ -773,7 +773,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         let line = lines.pop().unwrap_or(Line { x, y, runs: Vec::new() });
         node.attrs.insert("x".into(), line.x.to_string());
         node.attrs.insert("y".into(), line.y.to_string());
-        return write_text(node, None, &here, line.runs);
+        return write_text(node, None, &here, line.runs, false);
     }
     // Letters in places no one text has are a text for each place.
     let rest = std::mem::take(&mut node.children);
@@ -785,7 +785,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: Vec::new(), text: String::new() };
         t.attrs.insert("x".into(), line.x.to_string());
         t.attrs.insert("y".into(), line.y.to_string());
-        write_text(&mut t, None, &here, line.runs);
+        write_text(&mut t, None, &here, line.runs, false);
         t
     }).collect();
     node.children.extend(rest);
@@ -890,17 +890,48 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
 }
 
 /// Write the runs and everything they take from above as this app writes a text.
-fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, runs: Vec<Run>) {
+fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
     let mut named = here.named.clone();
-    let has_tspans = runs.iter().any(|r| !r.bare);
-    // The model keeps one paint for a whole text. Where every letter wears the
-    // same, that is the text's, whichever element said it.
-    let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
-    if let Some(first) = paints.next() && paints.all(|p| p == first) {
-        for p in PAINT.iter().copied().chain(["color"]) {
-            match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+    // For foreign files: where every letter wears the same paint, lift it to
+    // the text element; where runs differ in fill, keep each differing run's
+    // fill (and fill-opacity) on its tspan. For our own saved files (`ours`),
+    // keep the authored text and tspan paints verbatim so round-tripping never
+    // drops or moves a tspan's explicit fill override.
+    if !ours {
+        let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
+        if let Some(first) = paints.next() && paints.all(|p| p == first) {
+            for p in PAINT.iter().copied().chain(["color"]) {
+                match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+            }
         }
     }
+    named.entry("fill").or_insert_with(|| BLACK.into());
+    if !ours {
+        let text_paint = paint_of(&named);
+        for r in &mut runs {
+            let rp = paint_of(&r.named);
+            let same_fill = rp.get("fill") == text_paint.get("fill")
+                && rp.get("fill-opacity") == text_paint.get("fill-opacity");
+            if same_fill {
+                r.attrs.remove("fill");
+                r.attrs.remove("fill-opacity");
+            } else {
+                if let Some(f) = rp.get("fill") {
+                    r.attrs.insert("fill".into(), f.clone());
+                }
+                match rp.get("fill-opacity") {
+                    Some(op) if rp.get("fill").map(|s| !s.eq_ignore_ascii_case("none")).unwrap_or(true) => {
+                        r.attrs.insert("fill-opacity".into(), op.clone());
+                    }
+                    _ => {
+                        r.attrs.remove("fill-opacity");
+                    }
+                }
+                r.bare = false;
+            }
+        }
+    }
+    let has_tspans = runs.iter().any(|r| !r.bare);
     let holder = match path { Some(i) => &mut node.children[i], None => &mut *node };
     holder.children.retain(|c| !matches!(strip_ns(&c.tag), TEXT | "tspan" | "a"));
     if has_tspans {
@@ -909,7 +940,6 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, runs: Vec<R
     } else {
         holder.text = runs.into_iter().map(|r| r.text).collect();
     }
-    named.entry("fill").or_insert_with(|| BLACK.into());
     write_named(node, &named, PAINT);
     write_named(node, &named, FONT);
 }
