@@ -903,7 +903,7 @@ private func pathLetters() -> Double {
         let doc = open(inner)
         guard case .text(let t) = doc.getElement([0, 0]) else { Issue.record(Comment(rawValue: label)); continue }
         let got = caretLine(t, anchored(t, textAsDrawn(t).layout), 0)
-        #expect(abs(got.x - wantX) < 1e-4, "(8) empty \(label) caret x=\(got.x), want \(wantX)")
+        #expect(abs(got.top.0 - wantX) < 1e-4, "(8) empty \(label) caret x=\(got.top.0), want \(wantX)")
     }
 
     // (9) Multi-line baseline shift press + highlight top.

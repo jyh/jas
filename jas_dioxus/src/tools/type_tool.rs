@@ -1807,7 +1807,7 @@ mod tests {
             let Element::Text(t) = m.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("{label}") };
             let mut tool = TypeTool::new();
             tool.begin_session_existing(&mut m, vec![0, 0], &t, 0);
-            let (cx, _, _) = tool.caret(&m).unwrap();
+            let ((cx, _), _) = tool.caret(&m).unwrap();
             if (cx - want_x).abs() > 1e-4 { wrong.push(format!("(8) empty {label} caret x={cx}, want {want_x}")); }
         }
 
