@@ -33,7 +33,11 @@ import Testing
                 doc = doc.replaceElement([0, 0], with: withMask(first, mask: Mask(subtreeElement: art, clip: flags.clip, invert: flags.invert)))
             }
             // What the screen shows in another way than the page has a twin.
-            let twin = file == "printed" ? c["same_as"] as? String : nil
+            // For `masks.json` `clip: true, invert: false` cases (row 607 PR B),
+            // also check against `same_as` so grey/black luminance masks cannot
+            // silently agree on raw alpha.
+            let maskClipIn = file == "masks" && (c["clip"] as? Bool ?? true) && !(c["invert"] as? Bool ?? false)
+            let twin = (file == "printed" || maskClipIn) ? c["same_as"] as? String : nil
             let seen = twin.map { svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><defs>\(c["same_defs"] as? String ?? "")</defs><g>\($0)</g></svg>") } ?? doc
             let (page, canvas) = try withCanvasBrushRegistry {
                 let before = canvasBrushLibrariesSnapshot()

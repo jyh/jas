@@ -105,3 +105,84 @@ private func halfCoveredBody(clip: Bool, invert: Bool) -> Element {
     #expect(rowPattern(bufA, 4) == "....####........",
             "clip:false/invert:true is the same law through the same arm")
 }
+
+/// Row 607 PR B: BT.601 luminance weighting on Mac across all three compositing
+/// plans (`clipIn`, `clipOut`, `revealOutsideBbox`) for screen AND printed PDF.
+@Test func macLuminanceWeightingAllThreePlansScreenAndPdf() throws {
+    func alphaAt(_ elem: Element, x: Int, y: Int) -> Int {
+        let (ctx, buf) = makeBitmap()
+        defer { buf.deallocate() }
+        drawElement(ctx, elem)
+        return Int(buf[(y * bmpW + x) * 4 + 3])
+    }
+
+    func maskedBody(clip: Bool, invert: Bool, maskColor: Color) -> Element {
+        .rect(Rect(
+            x: 0, y: 0, width: 8, height: 8,
+            fill: Fill(color: Color(r: 0, g: 0, b: 0)),
+            mask: Mask(
+                subtreeElement: .rect(Rect(x: 0, y: 0, width: 4, height: 8,
+                                           fill: Fill(color: maskColor))),
+                clip: clip, invert: invert, disabled: false,
+                linked: true, unlinkTransform: nil
+            )
+        ))
+    }
+
+    // 1. clipIn: black -> 0, mid-grey -> ~128, pure red -> ~76 (0.299 * 255)
+    let aBlackIn = alphaAt(maskedBody(clip: true, invert: false, maskColor: Color(r: 0, g: 0, b: 0)), x: 2, y: 4)
+    let aGreyIn  = alphaAt(maskedBody(clip: true, invert: false, maskColor: Color(r: 128.0 / 255.0, g: 128.0 / 255.0, b: 128.0 / 255.0)), x: 2, y: 4)
+    let aRedIn   = alphaAt(maskedBody(clip: true, invert: false, maskColor: Color(r: 1, g: 0, b: 0)), x: 2, y: 4)
+    #expect(aBlackIn <= 2, "clipIn black mask must hide artwork, got alpha=\(aBlackIn)")
+    #expect(abs(aGreyIn - 128) <= 4, "clipIn grey mask must leave ~128 alpha, got \(aGreyIn)")
+    #expect(abs(aRedIn - 76) <= 4, "clipIn red mask must use BT.601 (~76), got \(aRedIn)")
+
+    // 2. clipOut: black -> 255 (1 - 0 = 1), mid-grey -> ~127 (1 - 0.5), pure red -> ~179 (255 - 76)
+    let aBlackOut = alphaAt(maskedBody(clip: true, invert: true, maskColor: Color(r: 0, g: 0, b: 0)), x: 2, y: 4)
+    let aGreyOut  = alphaAt(maskedBody(clip: true, invert: true, maskColor: Color(r: 128.0 / 255.0, g: 128.0 / 255.0, b: 128.0 / 255.0)), x: 2, y: 4)
+    let aRedOut   = alphaAt(maskedBody(clip: true, invert: true, maskColor: Color(r: 1, g: 0, b: 0)), x: 2, y: 4)
+    #expect(aBlackOut >= 253, "clipOut black mask must keep artwork, got alpha=\(aBlackOut)")
+    #expect(abs(aGreyOut - 127) <= 4, "clipOut grey mask must leave ~127 alpha, got \(aGreyOut)")
+    #expect(abs(aRedOut - 179) <= 4, "clipOut red mask must leave ~179 alpha, got \(aRedOut)")
+
+    // 3. revealOutsideBbox: inside bbox (x=2) grey -> ~128, black -> 0; outside bbox (x=6) -> 255
+    let revBlack = maskedBody(clip: false, invert: false, maskColor: Color(r: 0, g: 0, b: 0))
+    let revGrey  = maskedBody(clip: false, invert: false, maskColor: Color(r: 128.0 / 255.0, g: 128.0 / 255.0, b: 128.0 / 255.0))
+    #expect(alphaAt(revBlack, x: 2, y: 4) <= 2, "revealOutsideBbox black mask must hide inside bbox")
+    #expect(alphaAt(revBlack, x: 6, y: 4) >= 253, "revealOutsideBbox must reveal outside bbox")
+    #expect(abs(alphaAt(revGrey, x: 2, y: 4) - 128) <= 4, "revealOutsideBbox grey mask must leave ~128 inside bbox")
+    #expect(alphaAt(revGrey, x: 6, y: 4) >= 253, "revealOutsideBbox must reveal outside bbox")
+
+    // 4. Printed PDF agrees with screen on black and grey clipIn masks.
+    func pdfMinChannel(_ doc: Document) throws -> UInt8 {
+        let pdfData = documentToPdf(doc)
+        let prov = try #require(CGDataProvider(data: pdfData as CFData))
+        let page = try #require(CGPDFDocument(prov)?.page(at: 1))
+        let n = 100
+        let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                        space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        cg.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        cg.fill(CGRect(x: 0, y: 0, width: n, height: n))
+        cg.translateBy(x: 0, y: CGFloat(n) - page.getBoxRect(.mediaBox).height)
+        cg.drawPDFPage(page)
+        let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
+        return (0..<(n * n)).map { min(px[$0 * 4], px[$0 * 4 + 1], px[$0 * 4 + 2]) }.min() ?? 255
+    }
+    let pdfBlackDoc = Document(layers: [Layer(children: [
+        .rect(Rect(x: 10, y: 10, width: 60, height: 60, fill: Fill(color: Color(r: 0, g: 0, b: 0)),
+                   mask: Mask(subtreeElement: .rect(Rect(x: 10, y: 10, width: 60, height: 60,
+                                                         fill: Fill(color: Color(r: 0, g: 0, b: 0)))),
+                              clip: true, invert: false)))
+    ])])
+    let pdfGreyDoc = Document(layers: [Layer(children: [
+        .rect(Rect(x: 10, y: 10, width: 60, height: 60, fill: Fill(color: Color(r: 0, g: 0, b: 0)),
+                   mask: Mask(subtreeElement: .rect(Rect(x: 10, y: 10, width: 60, height: 60,
+                                                         fill: Fill(color: Color(r: 128.0 / 255.0, g: 128.0 / 255.0, b: 128.0 / 255.0)))),
+                              clip: true, invert: false)))
+    ])])
+    let minBlack = try pdfMinChannel(pdfBlackDoc)
+    let minGrey = try pdfMinChannel(pdfGreyDoc)
+    #expect(minBlack >= 250, "PDF black clipIn mask must leave white page, got minChannel=\(minBlack)")
+    #expect(abs(Int(minGrey) - 127) <= 15, "PDF grey clipIn mask must leave ~127 over white (raw alpha would give 0), got minChannel=\(minGrey)")
+}

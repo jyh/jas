@@ -1256,18 +1256,65 @@ private func elementOpacity(_ e: Element) -> Double {
 /// unkillable. Arms that differ only in an argument should differ only in an
 /// argument.
 ///
-/// ⚠️ WHAT THIS IS NOT: ``clipIn``'s law is a LUMINANCE soft mask
-/// (`A' = A · (0.299R + 0.587G + 0.114B)/255`, PDF §11), and this carrier
-/// composites RAW ALPHA. jas_dioxus promotes to luminance
-/// (``promote_bytes_to_luminance``) and falls back to exactly this raw-alpha
-/// composite when it cannot. So a non-white opaque mask still diverges from
-/// Rust here — measured and reported separately; this repair moves the arm
-/// from inert to Rust's own fallback, not yet to Rust's primary path.
+/// Composite the mask subtree against the element body under ``op``, by way
+/// of an isolated offscreen bitmap whose alpha channel is promoted to
+/// ITU-R BT.601 luminance-weighted alpha (`A' = A * (0.299R + 0.587G + 0.114B) / 255`,
+/// PDF §11 / OPACITY.md §Rendering). Used by all three compositing plans
+/// (`clipIn`, `clipOut`, `revealOutsideBbox`) for both screen and printed PDF.
 private func compositeMaskArtwork(
     _ ctx: CGContext,
     _ mask: Mask,
     op: CGBlendMode
 ) {
+    let ctm = ctx.ctm
+    let det = ctm.a * ctm.d - ctm.b * ctm.c
+    let userClip = ctx.boundingBoxOfClipPath
+    if abs(det) > 1e-12, !userClip.isEmpty, !userClip.isInfinite {
+        var devRect = userClip.applying(ctm).standardized.integral
+        if ctx.width > 0 && ctx.height > 0 {
+            devRect = devRect.intersection(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height)).integral
+        }
+        let w = Int(devRect.width), h = Int(devRect.height)
+        if w > 0, h > 0, w <= 8192, h <= 8192,
+           let space = CGColorSpace(name: CGColorSpace.sRGB) ?? Optional(CGColorSpaceCreateDeviceRGB()),
+           let off = CGContext(
+               data: nil, width: w, height: h,
+               bitsPerComponent: 8, bytesPerRow: w * 4,
+               space: space,
+               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+           ),
+           let buf = off.data?.assumingMemoryBound(to: UInt8.self)
+        {
+            off.translateBy(x: -devRect.minX, y: -devRect.minY)
+            off.concatenate(ctm)
+            drawElement(off, mask.subtreeElement)
+            // Premultiplied RGBA: R_pm = R*A/255, so 0.299*R_pm + 0.587*G_pm + 0.114*B_pm
+            // equals A * (0.299*R + 0.587*G + 0.114*B) / 255 directly.
+            for i in 0..<(w * h) {
+                let o = i * 4
+                let a = Int(buf[o + 3])
+                if a == 0 { continue }
+                let lum = UInt8(min(max(Int((
+                    0.299 * Double(buf[o])
+                    + 0.587 * Double(buf[o + 1])
+                    + 0.114 * Double(buf[o + 2])
+                ).rounded()), 0), a))
+                buf[o] = lum
+                buf[o + 1] = lum
+                buf[o + 2] = lum
+                buf[o + 3] = lum
+            }
+            if let img = off.makeImage() {
+                ctx.saveGState()
+                ctx.setBlendMode(op)
+                ctx.setAlpha(1.0)
+                ctx.concatenate(ctm.inverted())
+                ctx.draw(img, in: devRect)
+                ctx.restoreGState()
+                return
+            }
+        }
+    }
     ctx.setBlendMode(op)
     beginLayer(ctx)
     ctx.setBlendMode(.normal)
