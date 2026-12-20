@@ -689,10 +689,10 @@ pub fn layout_with_paragraphs_widths(
         });
     }
     if segs.is_empty() {
-        segs.push(ParagraphSegment {
-            char_start: 0, char_end: n,
-            ..ParagraphSegment::default()
-        });
+        let mut seg = paragraphs.first().cloned().unwrap_or_default();
+        seg.char_start = 0;
+        seg.char_end = n;
+        segs.push(seg);
     }
 
     let mut all_glyphs: Vec<Glyph> = Vec::new();

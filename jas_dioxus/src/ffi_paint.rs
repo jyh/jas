@@ -2521,7 +2521,7 @@ mod tests {
         // ⛔ 132 → 134 (jas, 2026-12-18, row 550): `text_lines` and `text_lines_placed`, the same fifteen texts as the
         // app saved them before and saves them now (line ends, a leading, tracking, a superscript, paragraph wrappers).
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        // ⛔ 134 → 135 (jas, 2026-12-18, row 556): `text_area_height`, three flat area texts like `text_area_basic`'s.
+        // ⛔ 134 → 135 (jas, 2026-12-18, row 556): `text_area_height`, four flat area texts like `text_area_basic`'s.
         // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
         // ⛔ 135 → 138 (jas, 2026-12-18, row 549): `live_copies_on_a_page`, `live_copy_own_document` and
         // `live_copy_two_originals` (solid rects, a group, live copies of both). PREDICTED to present; the Windows lane

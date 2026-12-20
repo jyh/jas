@@ -101,7 +101,7 @@ public func buildParagraphSegments(
     }
     if var seg = current {
         seg.charEnd = min(cursor, totalChars)
-        if seg.charEnd > seg.charStart { segs.append(seg) }
+        if seg.charEnd > seg.charStart || (segs.isEmpty && totalChars == 0) { segs.append(seg) }
     }
     return segs
 }

@@ -1119,11 +1119,13 @@ private func parseEm(_ s: String) -> Double? {
     return Double(n)
 }
 
-/// Parse a percent scale string (e.g. "120"). Empty / unparseable = 1.0.
+/// Parse a percent scale string (e.g. "120"). Empty / unparseable /
+/// non-positive / non-finite = 1.0.
 private func parseScalePercent(_ s: String) -> Double {
     let t = s.trimmingCharacters(in: .whitespaces)
     if t.isEmpty { return 1.0 }
-    return (Double(t) ?? 100.0) / 100.0
+    guard let v = Double(t), v.isFinite, v > 0 else { return 1.0 }
+    return v / 100.0
 }
 
 /// Parse a rotation string (degrees). Empty / unparseable = 0.
@@ -1178,6 +1180,122 @@ func textLeading(_ v: Text, _ size: Double) -> Double {
     parsePt(v.lineHeight) ?? size * (v.tspans.first { $0.jasRole == "paragraph" }?.jasAutoLeading ?? 120) / 100
 }
 
+/// Whether a range of a text on one line is moved along it (`dx`) or has a
+/// transform of its own. A text of several lines or in a frame keeps its lines,
+/// and neither is drawn there (TYPE_TOOL.md). Mirrors Rust `text_runs::is_nudged`.
+func isNudged(_ v: Text) -> Bool {
+    !v.isAreaText && !v.content.contains("\n") && v.tspans.contains { $0.dx != nil || $0.transform != nil }
+}
+
+/// One non-empty range of a single-line moved point text (`dx` or a range's own
+/// transform), placed as `drawRangeByRange` draws it. `transform` maps
+/// range-local coordinates (baseline at y = 0, y down) into element-relative
+/// coordinates (origin at `(v.x, v.y)`). Mirrors Rust `text_runs::MovedRange`.
+struct MovedRange {
+    let start: Int
+    let end: Int
+    let size: Double
+    let transform: Transform
+    let edges: [Double]
+}
+
+/// Each non-empty range of a nudged single-line point text, in the frame the
+/// canvas draws it in (element-relative: add `(v.x, v.y)` for element space).
+/// Mirrors Rust `text_runs::moved_ranges`.
+func movedRanges(_ v: Text) -> [MovedRange] {
+    var parts: [(Tspan, Int, Int, Double, Double, [Double], Double)] = []
+    var at = 0
+    for t in v.tspans where !t.content.isEmpty {
+        let size = t.fontSize ?? v.fontSize
+        let m = makeMeasurer(family: t.fontFamily ?? v.fontFamily,
+                             weight: t.fontWeight ?? v.fontWeight,
+                             style: t.fontStyle ?? v.fontStyle, size: size)
+        let ws = letterWidths(t.content, m)
+        let width = ws.reduce(0, +)
+        let dxPx = (t.dx ?? 0) * size
+        let end = at + ws.count
+        parts.append((t, at, end, size, dxPx, ws, width))
+        at = end
+    }
+    let total = parts.reduce(0.0) { $0 + $1.4 + $1.6 }
+    var penX = v.anchorShift(total)
+    var out: [MovedRange] = []
+    out.reserveCapacity(parts.count)
+    for (t, start, end, size, dxPx, ws, width) in parts {
+        penX += dxPx
+        let baselineY = 0.8 * v.fontSize - (t.baselineShift ?? 0)
+        var tr = Transform.translate(penX, baselineY)
+        if let own = t.transform { tr = tr.multiply(own) }
+        if let deg = t.rotate, deg != 0 {
+            let rad = deg * (Double.pi / 180)
+            let s = sin(rad), c = cos(rad)
+            tr = tr.multiply(Transform(a: c, b: s, c: -s, d: c, e: 0, f: 0))
+        }
+        var edges: [Double] = [0]
+        edges.reserveCapacity(ws.count + 1)
+        var acc = 0.0
+        for w in ws { acc += w; edges.append(acc) }
+        out.append(MovedRange(start: start, end: end, size: size, transform: tr, edges: edges))
+        penX += width
+    }
+    return out
+}
+
+/// The caret segment `(top, bottom)` in `v`'s own frame for a nudged text.
+/// Mirrors Rust `text_runs::moved_caret`.
+func movedCaret(_ v: Text, _ ranges: [MovedRange], _ cursor: Int) -> (top: (Double, Double), bottom: (Double, Double)) {
+    guard let last = ranges.last else {
+        return ((v.x, v.y), (v.x, v.y + v.fontSize))
+    }
+    let r: MovedRange
+    let lx: Double
+    if let found = ranges.first(where: { $0.start <= cursor && cursor < $0.end }) {
+        r = found
+        lx = found.edges[cursor - found.start]
+    } else {
+        r = last
+        lx = last.edges.last ?? 0
+    }
+    let (tx, ty) = r.transform.applyPoint(lx, -0.8 * r.size)
+    let (bx, by) = r.transform.applyPoint(lx, 0.2 * r.size)
+    return ((v.x + tx, v.y + ty), (v.x + bx, v.y + by))
+}
+
+/// Map a point `(x, y)` in `v`'s own frame to a cursor index for a nudged text.
+/// Mirrors Rust `text_runs::moved_hit_test`.
+func movedHitTest(_ v: Text, _ ranges: [MovedRange], _ x: Double, _ y: Double) -> Int {
+    guard !ranges.isEmpty else { return 0 }
+    let px = x - v.x, py = y - v.y
+    var bestDist = Double.infinity
+    var bestIdx = 0
+    for r in ranges {
+        let y0 = -0.8 * r.size, y1 = 0.2 * r.size
+        let inv = r.transform.inverse()
+        for k in 0..<(r.end - r.start) {
+            let x0 = r.edges[k], x1 = r.edges[k + 1]
+            let dist: Double
+            let idx: Int
+            if let inv {
+                let (lx, ly) = inv.applyPoint(px, py)
+                let cx = min(max(lx, x0), x1)
+                let cy = min(max(ly, y0), y1)
+                let (wx, wy) = r.transform.applyPoint(cx, cy)
+                dist = hypot(px - wx, py - wy)
+                idx = lx < (x0 + x1) * 0.5 ? r.start + k : r.start + k + 1
+            } else {
+                let (wx, wy) = r.transform.applyPoint((x0 + x1) * 0.5, (y0 + y1) * 0.5)
+                dist = hypot(px - wx, py - wy)
+                idx = r.start + k
+            }
+            if dist < bestDist || (dist == 0 && bestDist == 0) {
+                bestDist = dist
+                bestIdx = idx
+            }
+        }
+    }
+    return bestIdx
+}
+
 /// `cased: false` lays out the words as they are in the document. A `measurer`
 /// other than the machine's fonts is for what does not ask how wide a line is.
 func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? = nil) -> TextAsDrawn {
@@ -1199,9 +1317,35 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
                                           paragraphs: paragraphs, measure: measure, perCharWidths: measurer != nil ? nil : widths)
     // Every baseline is 0.8 of the element's own size under its line's top,
     // whatever the leading, moved by the baseline shift. The layout knows one
-    // number, the leading, and sets the first line by that.
-    for i in layout.lines.indices { layout.lines[i].baselineY = layout.lines[i].top + 0.8 * v.fontSize + yShift }
-    for i in layout.glyphs.indices { layout.glyphs[i].baselineY = layout.glyphs[i].top + 0.8 * v.fontSize + yShift }
+    // number, the leading, and sets the first line by that. Each line's and
+    // glyph's `top` shifts with the letters so hit-testing and selection
+    // highlights match the drawn glyphs.
+    let topShift = 0.8 * v.fontSize * (1.0 - sizeScale) + yShift
+    for i in layout.lines.indices {
+        layout.lines[i].baselineY = layout.lines[i].top + 0.8 * v.fontSize + yShift
+        layout.lines[i].top += topShift
+    }
+    for i in layout.glyphs.indices {
+        layout.glyphs[i].baselineY = layout.glyphs[i].top + 0.8 * v.fontSize + yShift
+        layout.glyphs[i].top += topShift
+    }
+    if isNudged(v), !layout.lines.isEmpty {
+        var cumDx = 0.0
+        var at = 0
+        let gs = layout.lines[0].glyphStart..<layout.lines[0].glyphEnd
+        for t in v.tspans where !t.content.isEmpty {
+            let n = t.content.count
+            cumDx += (t.dx ?? 0) * (t.fontSize ?? v.fontSize)
+            if cumDx != 0 {
+                for g in gs where layout.glyphs[g].idx >= at && layout.glyphs[g].idx < at + n {
+                    layout.glyphs[g].x += cumDx
+                    layout.glyphs[g].right += cumDx
+                }
+            }
+            at += n
+        }
+        if let last = gs.last { layout.lines[0].width = layout.glyphs[last].right }
+    }
     return TextAsDrawn(content: content, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
 }
 
@@ -1209,22 +1353,25 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
 /// vertical scale aside.
 /// Mirrors Rust `point_text_height`.
 func pointTextHeight(_ v: Text, lines: Int) -> Double {
+    let (scale, yShift) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
     if v.tspans.contains(where: { $0.jasRole == "paragraph" }) {
         // Paragraphs have space between them. No line of a point text wraps, so
         // how wide its letters are changes nothing here.
-        return (textAsDrawn(v, measurer: { _ in 0 }).layout.lines.last?.top ?? 0) + v.fontSize
+        return (textAsDrawn(v, measurer: { _ in 0 }).layout.lines.last?.baselineY ?? 0) - yShift + 0.2 * v.fontSize
     }
-    return v.fontSize + Double(lines - 1) * textLeading(v, v.fontSize * parseBaselineShift(v.baselineShift, fontSize: v.fontSize).0)
+    return v.fontSize + Double(lines - 1) * textLeading(v, v.fontSize * scale)
 }
 
 /// `layout` with each line where the point text's anchor puts it: moved by the
 /// anchor's share of the width its letters have. Mirrors Rust `anchored`.
 func anchored(_ v: Text, _ layout: TextLayout) -> TextLayout {
     var layout = layout
+    let nudged = isNudged(v)
     for i in layout.lines.indices {
         let glyphs = layout.lines[i].glyphStart..<layout.lines[i].glyphEnd
         guard let first = glyphs.first, let last = glyphs.last else { continue }
-        let shift = v.anchorShift(layout.glyphs[last].right - layout.glyphs[first].x)
+        let span = nudged ? layout.glyphs[last].right : layout.glyphs[last].right - layout.glyphs[first].x
+        let shift = v.anchorShift(span)
         for g in glyphs { layout.glyphs[g].x += shift; layout.glyphs[g].right += shift }
         layout.lines[i].width += shift
     }
@@ -1239,25 +1386,53 @@ func letterScale(_ v: Text) -> (h: Double, v: Double) { (parseScalePercent(v.hor
 /// letters from where a plain line of them would be. `nil` where nothing does,
 /// and the widest line measured whole is the box. Mirrors Rust
 /// `moved_letters_box`.
-func movedLettersBox(_ v: Text) -> (left: Double, width: Double, height: Double)? {
-    let plain = [v.letterSpacing, v.kerning, v.horizontalScale, v.verticalScale, v.baselineShift].allSatisfy(\.isEmpty)
-    if plain, v.renderIsFlat, !v.tspans.contains(where: { $0.jasRole == "paragraph" }) { return nil }
-    let layout = anchored(v, textAsDrawn(v).layout), scale = letterScale(v)
+func movedLettersBox(_ v: Text) -> (left: Double, top: Double, width: Double, height: Double)? {
+    if isNudged(v) {
+        let ranges = movedRanges(v)
+        guard !ranges.isEmpty else { return (0, 0, 0, v.fontSize) }
+        var minX = Double.infinity, minY = Double.infinity, maxX = -Double.infinity, maxY = -Double.infinity
+        for r in ranges {
+            let w = r.edges.last ?? 0
+            for (lx, ly) in [(0.0, -0.8 * r.size), (w, -0.8 * r.size), (0.0, 0.2 * r.size), (w, 0.2 * r.size)] {
+                let (px, py) = r.transform.applyPoint(lx, ly)
+                minX = min(minX, px); minY = min(minY, py)
+                maxX = max(maxX, px); maxY = max(maxY, py)
+            }
+        }
+        return (minX, minY, maxX - minX, maxY - minY)
+    }
+    let plain = [v.letterSpacing, v.kerning, v.horizontalScale, v.verticalScale, v.baselineShift, v.textTransform, v.fontVariant].allSatisfy(\.isEmpty)
+    let hasPara = v.tspans.contains(where: { $0.jasRole == "paragraph" })
+    if plain, v.renderIsFlat, !hasPara { return nil }
+    let drawn = textAsDrawn(v)
+    let layout = anchored(v, drawn.layout), scale = letterScale(v)
     var left = Double.infinity, right = -Double.infinity
     for (i, l) in layout.lines.enumerated() {
         let from = layout.lineX(i)
         left = min(left, from)
         right = max(right, l.glyphStart < l.glyphEnd ? layout.glyphs[l.glyphEnd - 1].right : from)
     }
-    return (left * scale.h, (right - left) * scale.h, pointTextHeight(v, lines: layout.lines.count) * scale.v)
+    if hasPara {
+        for sp in listMarkerParagraphs(lines: layout.lines, segs: drawn.paragraphs) where !(sp.style ?? "").isEmpty {
+            left = min(left, sp.leftIndent)
+            right = max(right, sp.leftIndent)
+        }
+    }
+    let (sizeScale, yShift) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
+    let topShift = 0.8 * v.fontSize * (1.0 - sizeScale) + yShift
+    return (left * scale.h, topShift * scale.v, (right - left) * scale.h, pointTextHeight(v, lines: layout.lines.count) * scale.v)
 }
 
-/// Where the caret is drawn in the text's own frame: its x, its top and its
-/// bottom. Mirrors Rust `TypeTool::caret`.
-func caretLine(_ v: Text, _ layout: TextLayout, _ insertion: Int) -> (x: Double, top: Double, bottom: Double) {
+/// Where the caret is drawn in the text's own frame: its top and bottom points.
+/// Mirrors Rust `TypeTool::caret`.
+func caretLine(_ v: Text, _ layout: TextLayout, _ insertion: Int) -> (top: (Double, Double), bottom: (Double, Double)) {
+    if isNudged(v) {
+        return movedCaret(v, movedRanges(v), insertion)
+    }
     let (x, baseline, _) = layout.cursorXY(insertion)
     let size = v.fontSize * parseBaselineShift(v.baselineShift, fontSize: v.fontSize).0, scale = letterScale(v)
-    return (v.x + x * scale.h, v.y + (baseline - 0.8 * size) * scale.v, v.y + (baseline + 0.2 * size) * scale.v)
+    let cx = v.x + x * scale.h
+    return ((cx, v.y + (baseline - 0.8 * size) * scale.v), (cx, v.y + (baseline + 0.2 * size) * scale.v))
 }
 
 /// How the mask subtree's rendered alpha is applied to the element.
@@ -1752,7 +1927,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // `y + 0.8 * fontSize` (the same ascent the editor uses).
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
         // On one line only: a text of several keeps them, and neither is drawn there.
-        if !v.isAreaText && !v.content.contains("\n") && v.tspans.contains(where: { $0.dx != nil || $0.transform != nil }) {
+        if isNudged(v) {
             drawRangeByRange(ctx, v, color)
             ctx.restoreGState()
             break

@@ -1188,10 +1188,7 @@ fn draw_element_body(
             // the Character panel's Rotation field): each glyph
             // rotates around its own baseline position, leaving the
             // overall layout on a horizontal baseline.
-            let h_scale = if e.horizontal_scale.is_empty() { 1.0 }
-                else { e.horizontal_scale.parse::<f64>().unwrap_or(100.0) / 100.0 };
-            let v_scale = if e.vertical_scale.is_empty() { 1.0 }
-                else { e.vertical_scale.parse::<f64>().unwrap_or(100.0) / 100.0 };
+            let (h_scale, v_scale) = crate::algorithms::text_runs::letter_scale(e);
             let rotate_deg = if e.rotate.is_empty() { 0.0 }
                 else { e.rotate.parse::<f64>().unwrap_or(0.0) };
             let rotate_rad = rotate_deg.to_radians();

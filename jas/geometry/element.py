@@ -1170,11 +1170,13 @@ def _path_bounds(d) -> tuple[float, float, float, float]:
 
 
 def _percent(scale: str) -> float:
-    """A scale as the Character panel writes it; 1 where none is or reads."""
+    """A scale as the Character panel writes it; 1 where none is, does not read,
+    or is non-positive / non-finite."""
     try:
-        return float(scale) / 100
+        v = float(scale)
     except ValueError:
         return 1.0
+    return v / 100 if math.isfinite(v) and v > 0 else 1.0
 
 
 @dataclass(frozen=True)
@@ -1312,13 +1314,31 @@ class Text(Element):
         return [len(l) * self.font_size * APPROX_CHAR_WIDTH_FACTOR
                 for l in lines]
 
+    def _baseline_shift(self) -> tuple[float, float]:
+        """Parse Character-panel ``baseline_shift`` -> ``(size_scale, dy)``
+        matching Rust ``baseline_shift`` and Swift ``parseBaselineShift``."""
+        s = self.baseline_shift.strip()
+        if s == "super":
+            return (0.7, -self.font_size * 0.35)
+        if s == "sub":
+            return (0.7, self.font_size * 0.2)
+        if s:
+            try:
+                v = float(s.removesuffix("pt").strip())
+                if math.isfinite(v):
+                    return (1.0, -v)
+            except ValueError:
+                pass
+        return (1.0, 0.0)
+
     def _point_text_height(self, lines: int) -> float:
         """From ``y`` to 0.2 of the size under the last baseline (TYPE_TOOL.md
         "Where the lines and the caret are"). Mirrors Rust ``point_text_height``."""
-        size = self.font_size * (0.7 if self.baseline_shift in ("super", "sub") else 1.0)
+        scale, _ = self._baseline_shift()
+        size = self.font_size * scale
         wrapper = next((t for t in self.tspans if t.jas_role == "paragraph"), None)
         try:
-            leading = float(self.line_height.removesuffix("pt"))
+            leading = float(self.line_height.strip().removesuffix("pt"))
         except ValueError:
             auto = wrapper.jas_auto_leading if wrapper else None
             leading = size * (120 if auto is None else auto) / 100
@@ -1331,9 +1351,29 @@ class Text(Element):
         layout = layout_with_paragraphs(self.content, 0.0, leading, segments, lambda s: 0.0)
         return layout.lines[-1].top + self.font_size
 
+    def face_measurer(self, family: str, weight: str, style: str, size: float):
+        """Measure text in the given face, matching ``measure_line_widths``."""
+        try:
+            from PySide6.QtGui import QFont, QFontMetricsF, QGuiApplication
+            if isinstance(QGuiApplication.instance(), QGuiApplication):
+                font = QFont(family, int(size))
+                if weight == "bold":
+                    font.setBold(True)
+                if style in ("italic", "oblique"):
+                    font.setItalic(True)
+                fm = QFontMetricsF(font)
+                return fm.horizontalAdvance
+        except (ImportError, RuntimeError):
+            pass
+        return lambda s: len(s) * size * APPROX_CHAR_WIDTH_FACTOR
+
     def bounds(self) -> tuple[float, float, float, float]:
         if self.is_area_text:
             return (self.x, self.y, self.width, self.height)
+        from algorithms.text_layout import is_nudged, moved_letters_box
+        if is_nudged(self):
+            left, top, width, height = moved_letters_box(self, self.face_measurer)
+            return (self.x + left, self.y + top, width, height)
         # Treat self.y as the top of the run (matching the in-place
         # editor's rendering of (e.x, e.y) at the layout origin). Each line
         # sits at `x + anchor_shift(its width)`. One anchor governs every
@@ -1344,8 +1384,11 @@ class Text(Element):
         # `(x, widest line)` box. Same formula as Rust and Swift.
         lines = self.content.split('\n') if self.content else [""]
         wmax = max(self.measure_line_widths(lines))
-        height = self._point_text_height(len(lines)) * _percent(self.vertical_scale)
-        return (self.x + self.anchor_shift(wmax), self.y, wmax, height)
+        scale, dy = self._baseline_shift()
+        top_shift = 0.8 * self.font_size * (1.0 - scale) + dy
+        v_scale = _percent(self.vertical_scale)
+        height = self._point_text_height(len(lines)) * v_scale
+        return (self.x + self.anchor_shift(wmax), self.y + top_shift * v_scale, wmax, height)
 
 
 @dataclass(frozen=True)
