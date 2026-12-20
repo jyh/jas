@@ -566,7 +566,9 @@ mod tests {
     use super::*;
 
     /// A run takes the room the drawing gives it, whatever the face it is printed in:
-    /// "ab" at 10 is 11.12 wide in Helvetica, and here 20 and two spaces of 2.
+    /// "ab" at 10 is 11.12 wide in Helvetica, and here 20 and two spaces of 2. Not on
+    /// Windows, which measures by its own face whatever a test lends.
+    #[cfg(not(all(feature = "d2d", windows)))]
     #[test]
     fn a_run_is_as_wide_as_the_drawing_has_it() {
         let run = |text: &str| {

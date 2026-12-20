@@ -1366,9 +1366,9 @@ mod tests {
         }
     }
 
-    /// An anchored text is printed with the anchor's point of its line, measured in
-    /// the face it is printed in, where the anchor is: 0.722 + 0.667 + 0.556 + 0.556
-    /// + 0.778 of the size, for HELLO.
+    /// An anchored text is printed with the anchor's point of its line, measured as it
+    /// is drawn, where the anchor is. Windows measures by its own face, so no width is
+    /// written here: `pdf_faces` holds the others'.
     #[test]
     fn an_anchored_text_is_shown_at_its_anchored_left() {
         for (anchor, k) in [("middle", 0.5), ("end", 1.0)] {
@@ -1381,7 +1381,8 @@ mod tests {
                 }),
                 _ => None,
             }).expect("one text");
-            let w = 3.279 * t.font_size;
+            let w = crate::text_measure::on_a_page(crate::text_measure::page_measurer,
+                || crate::text_measure::try_make_measurer("normal normal sans-serif", t.font_size).expect("a page has one"))("HELLO");
             let s = String::from_utf8_lossy(&document_to_pdf(&doc)).to_string();
             let m = text_matrix_at(&s, "HELLO");
             let want = 120.0 * 72.0 / 96.0 - k * w;
