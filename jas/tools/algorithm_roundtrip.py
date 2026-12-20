@@ -346,6 +346,13 @@ def run_planar(vectors):
 # Text Layout
 # ---------------------------------------------------------------
 
+def corpus_measure(tc):
+    """``char_width`` a letter, and for each pair of neighbours in ``pairs`` the
+    units it says more: a face sets some letters closer, and some as one sign."""
+    pairs = tc.get("pairs", {})
+    return lambda s: len(s) * tc["char_width"] + sum(pairs.get(a + b, 0) for a, b in zip(s, s[1:]))
+
+
 def run_text_layout(vectors):
     results = []
     for tc in vectors:
@@ -353,8 +360,7 @@ def run_text_layout(vectors):
         content = tc["content"]
         max_width = tc["max_width"]
         font_size = tc["font_size"]
-        char_width = tc["char_width"]
-        measure = lambda s, cw=char_width: len(s) * cw
+        measure = corpus_measure(tc)
         lay = text_layout(content, max_width, font_size, measure)
         glyphs = [{"idx": g.idx, "line": g.line, "right": g.right, "x": g.x}
                   for g in lay.glyphs]
@@ -415,9 +421,8 @@ def run_text_layout_paragraph(vectors):
         content = tc["content"]
         max_width = tc["max_width"]
         font_size = tc["font_size"]
-        char_width = tc["char_width"]
         segs = [_parse_seg(s) for s in tc.get("paragraphs", [])]
-        measure = lambda s, cw=char_width: len(s) * cw
+        measure = corpus_measure(tc)
         lay = layout_with_paragraphs(content, max_width, font_size, segs, measure)
         glyphs = [{"idx": g.idx, "line": g.line, "right": g.right, "x": g.x}
                   for g in lay.glyphs]
@@ -461,8 +466,7 @@ def run_path_text_layout(vectors):
         content = tc["content"]
         start_offset = tc["start_offset"]
         font_size = tc["font_size"]
-        char_width = tc["char_width"]
-        measure = lambda s, cw=char_width: len(s) * cw
+        measure = corpus_measure(tc)
         lay = layout_path_text(path_cmds, content, start_offset, font_size, measure)
         glyphs = [{"angle": g.angle, "cx": g.cx, "cy": g.cy,
                     "idx": g.idx, "overflow": g.overflow}

@@ -10,6 +10,7 @@
 
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
 use crate::geometry::pdf::{push_cm, push_num, push_path, PdfBuilder};
+use crate::geometry::pdf_faces;
 use crate::painter::capability::Capability;
 use crate::painter::{Brush, ColorStop, EllipseArc, Mask, Painter, Rect, StrokeStyle, TextRun};
 
@@ -403,22 +404,31 @@ impl Painter for PdfPainter<'_> {
 
     fn draw_text_run(&mut self, run: &TextRun, brush: &Brush, paint_alpha: f64) {
         let TextRun::FastRun { font, size, text, letter_spacing, x, y } = run else { return };
-        let face = crate::geometry::pdf::face_of(font);
-        let id = self.file.font(face);
+        let face = pdf_faces::nearest(font);
+        let id = self.file.font(face.name);
+        // As wide as the drawing has it, whatever the face it is printed in.
+        let printed = face.width(text, *size);
+        let drawn = crate::text_measure::try_make_measurer(font, *size).map_or(printed, |measure| measure(text));
+        let fit = if printed > 0.0 && drawn > 0.0 { drawn / printed } else { 1.0 };
         let name = self.top().name("Font", id);
         self.paint(brush, paint_alpha, false, |out| {
             out.push_str(&format!("BT\n/{name} "));
             push_num(out, *size);
             out.push_str("Tf\n");
+            if (fit - 1.0).abs() > 1e-4 {
+                push_num(out, fit * 100.0);
+                out.push_str("Tz\n");
+            }
             if *letter_spacing != 0.0 {
-                push_num(out, *letter_spacing);
+                // The fit is of the spacing too.
+                push_num(out, *letter_spacing / fit);
                 out.push_str("Tc\n");
             }
             // The space is down the page; a letter stands up it.
             out.push_str("1 0 0 -1 ");
             push_num(out, *x);
             push_num(out, *y);
-            out.push_str(&format!("Tm\n({}) Tj\nET\n", crate::geometry::pdf::pdf_string(text)));
+            out.push_str(&format!("Tm\n({}) Tj\nET\n", pdf_faces::string(text)));
         });
     }
 }
@@ -554,6 +564,25 @@ fn ramp(stops: &[ColorStop], of: impl Fn(&Color) -> Vec<f64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run takes the room the drawing gives it, whatever the face it is printed in:
+    /// "ab" at 10 is 11.12 wide in Helvetica, and here 20 and two spaces of 2. Not on
+    /// Windows, which measures by its own face whatever a test lends.
+    #[cfg(not(all(feature = "d2d", windows)))]
+    #[test]
+    fn a_run_is_as_wide_as_the_drawing_has_it() {
+        let run = |text: &str| {
+            let mut file = PdfBuilder::new();
+            let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 });
+            p.draw_text_run(&TextRun::FastRun { font: "normal normal Arial".into(), size: 10.0, text: text.into(), letter_spacing: 2.0, x: 1.0, y: 2.0 },
+                            &Brush::Solid(Color::BLACK), 1.0);
+            p.finish().0
+        };
+        let wide = crate::text_measure::on_a_page(|_, size| Box::new(move |s| s.chars().count() as f64 * size), || run("ab"));
+        assert!(wide.contains("\n179.8561 Tz\n1.112 Tc\n"), "{wide}");
+        let own = crate::text_measure::on_a_page(crate::text_measure::page_measurer, || run("ab"));
+        assert!(own.contains("Tf\n2 Tc\n"), "in its own face there is nothing to fit: {own}");
+    }
 
     /// The contract of a layer (`Painter::pop_isolated_layer`): it is put down at
     /// its own alpha times that of the groups it is in. The document's walk gives a

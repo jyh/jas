@@ -14,9 +14,9 @@
     </g>
     <g data-jas-live="reference" data-jas-target="pair" data-jas-own-stroke="{&quot;align&quot;:&quot;inside&quot;,&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;linecap&quot;:&quot;butt&quot;,&quot;linejoin&quot;:&quot;miter&quot;,&quot;opacity&quot;:1.0,&quot;width&quot;:3.0}" data-jas-instance-transform="matrix(2.0,0.0,0.0,2.0,0,0)" transform="matrix(1.0,0.0,0.0,1.0,120,8)" id="ringed" inkscape:label="Ringed">
       <g transform="matrix(2.0,0.0,0.0,2.0,0,0)">
-        <rect x="32" y="0" width="24" height="24" fill="rgb(255,0,0)" stroke="rgb(0,0,0)" stroke-width="4" jas:stroke-align="inside"/>
+        <rect x="32" y="0" width="24" height="24" fill="rgb(255,0,0)" stroke="rgb(0,0,0)" stroke-width="4" stroke-miterlimit="10" jas:stroke-align="inside"/>
         <g data-jas-live="reference" data-jas-target="dot" data-jas-own-stroke="{&quot;align&quot;:&quot;inside&quot;,&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;linecap&quot;:&quot;butt&quot;,&quot;linejoin&quot;:&quot;miter&quot;,&quot;opacity&quot;:1.0,&quot;width&quot;:3.0}">
-          <rect x="0" y="0" width="24" height="24" fill="rgb(0,0,255)" stroke="rgb(0,0,0)" stroke-width="4" jas:stroke-align="inside"/>
+          <rect x="0" y="0" width="24" height="24" fill="rgb(0,0,255)" stroke="rgb(0,0,0)" stroke-width="4" stroke-miterlimit="10" jas:stroke-align="inside"/>
         </g>
       </g>
     </g>
@@ -28,8 +28,8 @@
     <g display="none" data-jas-live="reference" data-jas-target="put-away" id="another-programs">
       <rect x="8" y="80" width="24" height="24" fill="rgb(255,0,255)" stroke="none"/>
     </g>
-    <g data-jas-live="generated" data-jas-concept="regular_polygon" data-jas-params="{&quot;radius&quot;:30.0,&quot;sides&quot;:6.0}" fill="rgb(240,180,0)" stroke="rgb(60,60,60)" stroke-width="2" transform="matrix(1.0,0.0,0.0,1.0,120,160)" id="six" inkscape:label="Six sides">
-      <path d="M40,0 L20,34.641 L-20,34.641 L-40,0 L-20,-34.641 L20,-34.641 Z" fill="rgb(240,180,0)" stroke="rgb(60,60,60)" stroke-width="2" fill-rule="evenodd"/>
+    <g data-jas-live="generated" data-jas-concept="regular_polygon" data-jas-params="{&quot;radius&quot;:30.0,&quot;sides&quot;:6.0}" fill="rgb(240,180,0)" stroke="rgb(60,60,60)" stroke-width="2" stroke-miterlimit="10" transform="matrix(1.0,0.0,0.0,1.0,120,160)" id="six" inkscape:label="Six sides">
+      <path d="M40,0 L20,34.641 L-20,34.641 L-40,0 L-20,-34.641 L20,-34.641 Z" fill="rgb(240,180,0)" stroke="rgb(60,60,60)" stroke-width="2" stroke-miterlimit="10" fill-rule="evenodd"/>
     </g>
     <g data-jas-live="generated" data-jas-concept="regular_polygon" data-jas-params="{&quot;radius&quot;:20.0,&quot;sides&quot;:3.0}" id="unpainted"></g>
     <g data-jas-live="generated" data-jas-concept="no_such_concept" data-jas-params="{}" fill="rgb(1,2,3)" id="unknown"></g>

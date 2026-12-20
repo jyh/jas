@@ -697,6 +697,24 @@
       },
       "notes": "Hand-authored SVG inputs. Rust's roundtrip test GLOBS the whole directory, so this family's orphan detection is VACUOUS by construction: any stray .svg is auto-exercised by the glob and can never be flagged orphaned here. Deletions must rely on the sibling expected/ family's REAL orphan signal (that is exactly how named_elements.svg was caught: its expected/named_elements.json partner was orphaned) plus review. Port symmetry not machine-checked: Swift's parse/roundtrip name lists are hand-symmetrized with Rust's (S5), while setup SVGs are shared via data references."
     },
+    "test_fixtures/svg_miter": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "Each case pins the exact imported miter_limit and emitted stroke-miterlimit attribute; all three runners assert directly against the fixture.",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_miter_limit.py)",
+        "rust": "include_str!(concat!(\"../../../test_fixtures/\", \"svg_miter/miter_limit.json\")) in src/geometry/svg.rs",
+        "swift": "appendingPathComponent(\"svg_miter/miter_limit.json\") in Tests/Geometry/SvgTests.swift"
+      },
+      "notes": "SVG stroke-miterlimit default and emission law (row 589): foreign files default to 4 (SVG 1.1 §11.4 / SVG 2 §13.5), old files saved by this app keep 10, and new exports always emit stroke-miterlimit explicitly so Chrome and all three readers agree on round-trip."
+    },
     "test_fixtures/view_state": {
       "kind": "fixtures",
       "required_consumers": [

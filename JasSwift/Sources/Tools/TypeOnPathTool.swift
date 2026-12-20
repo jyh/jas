@@ -43,11 +43,8 @@ class TypeOnPathTool: CanvasTool {
         guard let s = session, s.target == .textPath else { return nil }
         guard pathIsValid(ctx.document, s.path) else { return nil }
         guard case .textPath(let tp) = ctx.document.getElement(s.path) else { return nil }
-        let measure = makeMeasurer(family: tp.fontFamily, weight: tp.fontWeight,
-                                   style: tp.fontStyle, size: tp.fontSize)
-        let lay = layoutPathText(tp.d, content: s.content,
-                                 startOffset: tp.startOffset,
-                                 fontSize: tp.fontSize, measure: measure)
+        let lay = layoutPathLetters(tp.d, startOffset: tp.startOffset, fontSize: tp.fontSize,
+                                    widths: textPerCharWidths(tp.tspans, element: tp))
         let pr = PathRender(d: tp.d, startOffset: tp.startOffset,
                             fontSize: tp.fontSize, fill: tp.fill, stroke: tp.stroke)
         return (pr, lay)
