@@ -17,12 +17,12 @@ from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
     CompoundShape, CurveTo, Element,
-    Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
+    Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
     SmoothCurveTo,
     SmoothQuadTo, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
-    FillRule, Visibility, with_fill_gradient, with_stroke_gradient,
+    FillRule, Visibility, with_fill_gradient, with_mask, with_stroke_gradient,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.path_ops import plain_segments
@@ -411,14 +411,76 @@ def _kept_live(node: ET.Element, **common) -> Element | None:
     return None
 
 
+_EXPORT_MASK_STATE: tuple[list[str], list[int]] | None = None
+
+
+def _export_mask_attr(elem: Element) -> str:
+    """Serialize ``elem.mask`` as ``<mask id="jas-mN" ...>`` in ``<defs>``
+    during ``document_to_svg`` and return `` mask="url(#jas-mN)"`` (enabled)
+    or `` jas:mask="url(#jas-mN)"`` (disabled). Mirrors Rust ``export_mask_attr``."""
+    mask = getattr(elem, "mask", None)
+    if mask is None or _EXPORT_MASK_STATE is None:
+        return ""
+    defs_list, seq_box = _EXPORT_MASK_STATE
+    seq_box[0] += 1
+    mid = f"jas-m{seq_box[0]}"
+    sub_xml = _element_svg(mask.subtree, "      ")
+    ex, ey, ew, eh = _gradient_bbox(elem)
+    mbx, mby, mbw, mbh = mask.subtree.bounds()
+    sub_tf = getattr(mask.subtree, "transform", None)
+    if sub_tf is not None:
+        corners = (
+            (mbx, mby),
+            (mbx + mbw, mby),
+            (mbx, mby + mbh),
+            (mbx + mbw, mby + mbh),
+        )
+        xs = [sub_tf.a * x + sub_tf.c * y + sub_tf.e for x, y in corners]
+        ys = [sub_tf.b * x + sub_tf.d * y + sub_tf.f for x, y in corners]
+        mx, my = min(xs), min(ys)
+        mw, mh = max(max(xs) - mx, 0.0), max(max(ys) - my, 0.0)
+    else:
+        mx, my, mw, mh = mbx, mby, max(mbw, 0.0), max(mbh, 0.0)
+    if ew > 0.0 and eh > 0.0 and mw > 0.0 and mh > 0.0:
+        ux, uy = min(ex, mx), min(ey, my)
+        uw, uh = max(ex + ew, mx + mw) - ux, max(ey + eh, my + mh) - uy
+    elif mw > 0.0 and mh > 0.0:
+        ux, uy, uw, uh = mx, my, mw, mh
+    elif ew > 0.0 and eh > 0.0:
+        ux, uy, uw, uh = ex, ey, ew, eh
+    else:
+        ux, uy, uw, uh = 0.0, 0.0, 1.0, 1.0
+    flags = ""
+    if not mask.clip:
+        flags += ' jas:clip="false"'
+    if mask.invert:
+        flags += ' jas:invert="true"'
+    if mask.disabled:
+        flags += ' jas:disabled="true"'
+    if not mask.linked:
+        flags += ' jas:linked="false"'
+    if mask.unlink_transform is not None:
+        flags += f' jas:unlink-transform="{_matrix_value(mask.unlink_transform)}"'
+    mask_xml = (
+        f'    <mask id="{mid}" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"'
+        f' x="{_fmt(_px(ux))}" y="{_fmt(_px(uy))}"'
+        f' width="{_fmt(_px(uw))}" height="{_fmt(_px(uh))}"{flags}>\n'
+        f'{sub_xml}\n'
+        f'    </mask>'
+    )
+    defs_list.append(mask_xml)
+    return f' jas:mask="url(#{mid})"' if mask.disabled else f' mask="url(#{mid})"'
+
+
 def element_svg(elem: Element, indent: str = "") -> str:
     """Public: Render a single element as an SVG fragment (recursive for groups/layers)."""
     return _element_svg(elem, indent)
 
 
 def _element_svg(elem: Element, indent: str) -> str:
+    mask_attr = _export_mask_attr(elem)
     out = _element_svg_body(elem, indent)
-    attrs = _kept_attrs(elem)
+    attrs = _kept_attrs(elem) + mask_attr
     if not attrs and getattr(elem, "blend_mode", BlendMode.NORMAL) == BlendMode.NORMAL:
         return out
     # Right after the tag's name, where the apps put it.
@@ -899,15 +961,25 @@ def document_to_svg(doc: Document) -> str:
     # (the §2 deterministic-order rule). Instances ride the existing
     # <use href="#id"> path in the layer tree. On import, <defs> children
     # become doc.symbols (see svg_to_document).
-    if doc.symbols:
-        sorted_masters = sorted(
-            doc.symbols, key=lambda m: getattr(m, "id", None) or "")
-        body.append("  <defs>")
-        for master in sorted_masters:
-            body.append(_element_svg(master, "    "))
-        body.append("  </defs>")
-    for layer in doc.layers:
-        body.append(_element_svg(layer, "  "))
+    global _EXPORT_MASK_STATE
+    prev_export_masks = _EXPORT_MASK_STATE
+    mask_defs: list[str] = []
+    _EXPORT_MASK_STATE = (mask_defs, [0])
+    try:
+        if doc.symbols:
+            sorted_masters = sorted(
+                doc.symbols, key=lambda m: getattr(m, "id", None) or "")
+            body.append("  <defs>")
+            for master in sorted_masters:
+                body.append(_element_svg(master, "    "))
+            body.append("  </defs>")
+        at = len(body)
+        for layer in doc.layers:
+            body.append(_element_svg(layer, "  "))
+        if mask_defs:
+            body[at:at] = ["  <defs>"] + mask_defs + ["  </defs>"]
+    finally:
+        _EXPORT_MASK_STATE = prev_export_masks
     needs_jas_ns = needs_namedview or any(" jas:" in b for b in body)
     ns_attrs = (
         f'xmlns="http://www.w3.org/2000/svg"'
@@ -940,11 +1012,12 @@ def document_to_svg(doc: Document) -> str:
 # ---------------------------------------------------------------------------
 
 _PX_TO_PT = 72.0 / 96.0
+_USER_UNIT_SCALE: float = _PX_TO_PT
 
 
 def _pt(v: float) -> float:
-    """Convert a px value to pt."""
-    return v * _PX_TO_PT
+    """Convert a user-unit value to pt (1.0 inside objectBoundingBox clipPath)."""
+    return v * _USER_UNIT_SCALE
 
 
 def _safe_float(s: str | None, default: float = 0.0) -> float:
@@ -2286,6 +2359,211 @@ def _text_anchor_from_attr(v: str | None) -> str:
     return ""
 
 
+_ACTIVE_CLIP_PATHS: dict[str, ET.Element] = {}
+_ACTIVE_SAVED_MASKS: dict[str, ET.Element] = {}
+_VISITING_CLIPS: set[str] = set()
+_VISITING_MASKS: set[str] = set()
+
+
+def _is_jas_saved_mask(node: ET.Element) -> bool:
+    """True when ``node`` is a ``<mask>`` written by jas's SVG writer (row 607 PR A)."""
+    if _strip_ns(node.tag) != "mask":
+        return False
+    nid = node.get("id") or ""
+    if nid.startswith("jas-m"):
+        return True
+    jas_prefix = f"{{{_JAS_NS}}}"
+    return any(k.startswith(jas_prefix) or k.startswith("jas:") for k in node.attrib)
+
+
+def _collect_mask_defs(root: ET.Element) -> tuple[dict[str, ET.Element], dict[str, ET.Element]]:
+    clip_paths: dict[str, ET.Element] = {}
+    saved_masks: dict[str, ET.Element] = {}
+    for node in root.iter():
+        nid = node.get("id")
+        if not nid:
+            continue
+        tag = _strip_ns(node.tag)
+        if tag == "clipPath":
+            clip_paths.setdefault(nid, node)
+        elif _is_jas_saved_mask(node):
+            saved_masks.setdefault(nid, node)
+    return clip_paths, saved_masks
+
+
+def _is_clip_child_hidden(node: ET.Element) -> bool:
+    styles = _inline_style_map(node)
+    disp = (styles.get("display") or node.get("display") or "").strip().lower()
+    if disp == "none":
+        return True
+    vis = (styles.get("visibility") or node.get("visibility") or "").strip().lower()
+    return vis in ("hidden", "collapse")
+
+
+def _normalize_clip_element(elem: Element, clip_rule: FillRule) -> Element:
+    white = Fill(color=RgbColor(1.0, 1.0, 1.0, 1.0), opacity=1.0)
+    if isinstance(elem, (Polygon, Polyline)):
+        if clip_rule == FillRule.EVENODD and len(elem.points) >= 2:
+            cmds: list[PathCommand] = [MoveTo(elem.points[0][0], elem.points[0][1])]
+            for px_pt, py_pt in elem.points[1:]:
+                cmds.append(LineTo(px_pt, py_pt))
+            cmds.append(ClosePath())
+            return Path(d=tuple(cmds), fill=white, stroke=None, opacity=1.0,
+                        transform=elem.transform, fill_rule=FillRule.EVENODD)
+        return dataclasses.replace(
+            elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    if isinstance(elem, Path):
+        return dataclasses.replace(
+            elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL,
+            fill_rule=clip_rule)
+    if isinstance(elem, (Rect, Ellipse)):
+        return dataclasses.replace(
+            elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    if isinstance(elem, (Text, TextPath)):
+        return dataclasses.replace(
+            elem, fill=white, stroke=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    if isinstance(elem, Line):
+        return dataclasses.replace(
+            elem, stroke=None, stroke_gradient=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    if isinstance(elem, (Group, Layer)):
+        return dataclasses.replace(
+            elem,
+            children=tuple(_normalize_clip_element(c, clip_rule) for c in elem.children),
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    # Live variants
+    kw: dict = {"opacity": 1.0, "visibility": Visibility.PREVIEW, "blend_mode": BlendMode.NORMAL}
+    if hasattr(elem, "fill"):
+        kw["fill"] = white
+    if hasattr(elem, "stroke"):
+        kw["stroke"] = None
+    return dataclasses.replace(elem, **kw)
+
+
+def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
+    cp_node = _ACTIVE_CLIP_PATHS.get(clip_id)
+    if cp_node is None or clip_id in _VISITING_CLIPS:
+        return None
+    _VISITING_CLIPS.add(clip_id)
+    global _USER_UNIT_SCALE
+    prev_scale = _USER_UNIT_SCALE
+    try:
+        is_obb = cp_node.get("clipPathUnits") == "objectBoundingBox"
+        cp_styles = _inline_style_map(cp_node)
+        outer_rule_str = (cp_styles.get("clip-rule") or cp_node.get("clip-rule") or "").strip().lower()
+        outer_rule = FillRule.EVENODD if outer_rule_str == "evenodd" else FillRule.NONZERO
+        # Parse `<clipPath transform="...">` in outer user units (Chrome-verified).
+        cp_transform = _parse_transform(cp_node)
+
+        if is_obb:
+            _USER_UNIT_SCALE = 1.0
+        children: list[Element] = []
+        for child in cp_node:
+            if _is_clip_child_hidden(child):
+                continue
+            c_styles = _inline_style_map(child)
+            c_rule_str = (c_styles.get("clip-rule") or child.get("clip-rule") or "").strip().lower()
+            if c_rule_str == "evenodd":
+                rule = FillRule.EVENODD
+            elif c_rule_str == "nonzero":
+                rule = FillRule.NONZERO
+            else:
+                rule = outer_rule
+            parsed = _parse_element(child, {})
+            if parsed is not None:
+                children.append(_normalize_clip_element(parsed, rule))
+        _USER_UNIT_SCALE = prev_scale
+
+        if is_obb:
+            bx, by, bw, bh = _gradient_bbox(target)
+            b_mat = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by)
+            combined_tf = cp_transform.multiply(b_mat) if cp_transform is not None else b_mat
+        else:
+            combined_tf = cp_transform
+
+        if not children:
+            subtree: Element = Group(children=(), transform=combined_tf)
+        elif len(children) == 1 and combined_tf is None:
+            subtree = children[0]
+        else:
+            subtree = Group(children=tuple(children), transform=combined_tf)
+
+        parent_clip_val = cp_styles.get("clip-path") or cp_node.get("clip-path")
+        if parent_clip_val:
+            parent_cid = _paint_url_id(parent_clip_val)
+            if parent_cid:
+                parent_mask = _resolve_clip_path(parent_cid, target)
+                if parent_mask is not None:
+                    subtree = with_mask(subtree, parent_mask)
+
+        return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
+                    linked=True, unlink_transform=None)
+    finally:
+        _USER_UNIT_SCALE = prev_scale
+        _VISITING_CLIPS.discard(clip_id)
+
+
+def _resolve_saved_mask(mask_id: str) -> Mask | None:
+    m_node = _ACTIVE_SAVED_MASKS.get(mask_id)
+    if m_node is None or mask_id in _VISITING_MASKS:
+        return None
+    _VISITING_MASKS.add(mask_id)
+    try:
+        children: list[Element] = []
+        for child in m_node:
+            parsed = _parse_element(child, {})
+            if parsed is not None:
+                children.append(parsed)
+        subtree: Element = children[0] if len(children) == 1 else Group(children=tuple(children))
+        clip = _jas_get(m_node, "clip") != "false"
+        invert = _jas_get(m_node, "invert") == "true"
+        disabled = _jas_get(m_node, "disabled") == "true"
+        linked = _jas_get(m_node, "linked") != "false"
+        unlink_tf = _parse_matrix_attr(m_node, f"{{{_JAS_NS}}}unlink-transform") or _parse_matrix_attr(m_node, "jas:unlink-transform")
+        return Mask(subtree=subtree, clip=clip, invert=invert, disabled=disabled,
+                    linked=linked, unlink_transform=unlink_tf)
+    finally:
+        _VISITING_MASKS.discard(mask_id)
+
+
+def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
+    styles = _inline_style_map(node)
+    clip_val = styles.get("clip-path") or node.get("clip-path")
+    clip_mask: Mask | None = None
+    if clip_val:
+        cid = _paint_url_id(clip_val)
+        if cid:
+            clip_mask = _resolve_clip_path(cid, elem)
+    mask_val = styles.get("mask") or node.get("mask") or _jas_get(node, "mask")
+    saved_mask: Mask | None = None
+    if mask_val:
+        mid = _paint_url_id(mask_val)
+        if mid:
+            saved_mask = _resolve_saved_mask(mid)
+    if clip_mask is None and saved_mask is None:
+        return elem
+    if clip_mask is not None and saved_mask is None:
+        return with_mask(elem, clip_mask)
+    if clip_mask is None and saved_mask is not None:
+        return with_mask(elem, saved_mask)
+    # Both clip-path and mask on one element: inner element keeps its id and
+    # wears the clip-path; outer Group has id=None and wears the mask,
+    # transform, opacity, blend_mode, and visibility (SVG §14.4).
+    t = elem.transform
+    op = elem.opacity
+    bm = elem.blend_mode
+    vis = elem.visibility
+    inner = dataclasses.replace(
+        elem, transform=None, opacity=1.0, blend_mode=BlendMode.NORMAL,
+        visibility=Visibility.PREVIEW, mask=clip_mask)
+    return Group(children=(inner,), opacity=op, transform=t,
+                 visibility=vis, blend_mode=bm, mask=saved_mask, id=None)
+
+
 def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
     """Parse an SVG XML element into a document Element, blending and hidden as
     the node says (`_kept_attrs`)."""
@@ -2297,7 +2575,7 @@ def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) ->
     mode, visibility = _blend_mode(node), _visibility(node)
     if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
         elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
-    return elem
+    return _apply_clip_and_mask_attrs(node, elem)
 
 
 def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
@@ -2966,19 +3244,28 @@ def svg_to_document(svg: str) -> Document:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(children=()),))
     global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
+    global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
     prev_grads = _ACTIVE_STD_GRADIENTS
     prev_vp = _ACTIVE_VIEWPORT_PT
     prev_miter = _DEFAULT_MITER_LIMIT
+    prev_clips = _ACTIVE_CLIP_PATHS
+    prev_masks = _ACTIVE_SAVED_MASKS
+    prev_vclips = _VISITING_CLIPS
+    prev_vmasks = _VISITING_MASKS
     found_grads: dict[str, dict] = {}
     _collect_std_gradients(root, None, found_grads)
     _resolve_std_gradient_hrefs(found_grads)
     _ACTIVE_STD_GRADIENTS = found_grads
     _ACTIVE_VIEWPORT_PT = _root_viewport_pt(root)
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
+    _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
+    _VISITING_CLIPS = set()
+    _VISITING_MASKS = set()
     try:
         parsed_setup, parsed_prefs = _parse_jas_print_blocks(root)
         parsed_artboards = _parse_artboards(root)
         layers: list[Layer] = []
+        wrapped_at = -1
         # Symbols (master store, SYMBOLS.md §5 / Fork S3): <defs> children parse
         # into doc.symbols (NOT into layers), so masters are never painted in
         # document order. Each <defs> child is its normal element (carrying its
@@ -3002,22 +3289,24 @@ def svg_to_document(svg: str) -> Document:
                 continue
             if isinstance(elem, Layer):
                 layers.append(elem)
-            elif isinstance(elem, Group):
-                # Promote top-level groups to layers (id carried over so a
-                # pinned group identity survives the structural promotion).
+            elif isinstance(elem, Group) and _strip_ns(child.tag) == "g":
+                # Promote top-level <g> groups to layers (id & mask carried over).
                 layers.append(Layer(children=elem.children, name="",
                                     opacity=elem.opacity, transform=elem.transform,
                                     blend_mode=elem.blend_mode, visibility=elem.visibility,
-                                    id=elem.id))
+                                    locked=elem.locked,
+                                    isolated_blending=elem.isolated_blending,
+                                    knockout_group=elem.knockout_group,
+                                    mask=elem.mask, id=elem.id))
             else:
-                # Wrap standalone elements in a default layer
-                if not layers or layers[-1].name:
+                # Wrap standalone elements (including a synthetic Group from
+                # clip-path + mask) in a default layer.
+                if wrapped_at != len(layers):
                     layers.append(Layer(children=(elem,), name=""))
+                    wrapped_at = len(layers)
                 else:
-                    layers[-1] = Layer(
-                        children=layers[-1].children + (elem,),
-                        name="", opacity=layers[-1].opacity,
-                        transform=layers[-1].transform)
+                    layers[-1] = dataclasses.replace(
+                        layers[-1], children=layers[-1].children + (elem,))
         if not layers:
             layers = [Layer(children=())]
         return dedupe_element_ids(normalize_document(Document(
@@ -3031,11 +3320,14 @@ def svg_to_document(svg: str) -> Document:
         _ACTIVE_STD_GRADIENTS = prev_grads
         _ACTIVE_VIEWPORT_PT = prev_vp
         _DEFAULT_MITER_LIMIT = prev_miter
+        _ACTIVE_CLIP_PATHS = prev_clips
+        _ACTIVE_SAVED_MASKS = prev_masks
+        _VISITING_CLIPS = prev_vclips
+        _VISITING_MASKS = prev_vmasks
 
 
 _UNREAD_ORDER = (
     "image",
-    "clip_path",
     "mask",
     "filter",
     "pattern",
@@ -3168,10 +3460,15 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         if "style" in attrs:
             attrs.update(_unread_parse_css_decls(attrs["style"]))
 
-        if _unread_has_url(attrs.get("clip-path")):
-            found.add("clip_path")
-        if _unread_has_url(attrs.get("mask")):
-            found.add("mask")
+        mask_attr_val = attrs.get("mask")
+        if mask_attr_val:
+            uid = _unread_extract_url_id(mask_attr_val)
+            if uid is not None:
+                m_node = by_id.get(uid)
+                if m_node is None or not _is_jas_saved_mask(m_node):
+                    found.add("mask")
+            elif _unread_has_url(mask_attr_val):
+                found.add("mask")
         if _unread_has_url(attrs.get("filter")):
             found.add("filter")
         for mk in ("marker", "marker-start", "marker-mid", "marker-end"):

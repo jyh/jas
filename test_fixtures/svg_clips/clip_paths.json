@@ -1,0 +1,108 @@
+{
+  "_doc": "Shared SVG <clipPath> import and saved <mask> round-trip fixture (row 607 PR A). Every clip case opens into a Mask (clip=true, invert=false, disabled=false, linked=true) with white opaque fill-only geometry; disabled masks save under jas:mask without standard mask=; clip+mask on one element puts id on the inner element and none on the outer group.",
+  "clip_cases": [
+    {
+      "name": "clip_circle_usu",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><circle cx=\"60\" cy=\"60\" r=\"40\" fill=\"#000\" stroke=\"#f00\" stroke-width=\"4\" opacity=\"0.5\"/></clipPath></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "ellipse",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"><rect x=\"0.1\" y=\"0.2\" width=\"0.8\" height=\"0.6\"/></clipPath></defs><rect id=\"t\" x=\"10\" y=\"20\" width=\"100\" height=\"80\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [75.0, 0.0, 0.0, 60.0, 7.5, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_obb_with_transform",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\" transform=\"translate(20, 0)\"><rect x=\"0\" y=\"0\" width=\"0.5\" height=\"1\"/></clipPath></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [75.0, 0.0, 0.0, 75.0, 22.5, 7.5],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_evenodd_path",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><path clip-rule=\"evenodd\" d=\"M10 10 H110 V110 H10 Z M35 35 H85 V85 H35 Z\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_evenodd_polygon_inherited",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\" clip-rule=\"evenodd\"><polygon points=\"60,10 90,110 10,45 110,45 30,110\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#090\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_multi_shape_union",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\"/><circle cx=\"80\" cy=\"80\" r=\"30\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_child_count": 2,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_with_transform",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\" transform=\"translate(10, 20)\"><rect x=\"10\" y=\"10\" width=\"60\" height=\"60\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [1.0, 0.0, 0.0, 1.0, 7.5, 15.0],
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_on_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><circle cx=\"60\" cy=\"60\" r=\"40\"/></clipPath></defs><g id=\"outer\"><g id=\"t\" clip-path=\"url(#c)\"><rect x=\"10\" y=\"10\" width=\"100\" height=\"50\" fill=\"#e00\"/><rect x=\"10\" y=\"60\" width=\"100\" height=\"50\" fill=\"#00e\"/></g></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "ellipse",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_on_top_level_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><circle cx=\"60\" cy=\"60\" r=\"40\"/></clipPath></defs><g id=\"t\" clip-path=\"url(#c)\"><rect x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"#e00\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "ellipse",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_nested_clippath",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c1\"><rect x=\"10\" y=\"10\" width=\"70\" height=\"100\"/></clipPath><clipPath id=\"c2\" clip-path=\"url(#c1)\"><rect x=\"40\" y=\"10\" width=\"70\" height=\"100\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c2)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "rect",
+      "expect_child_count": 1,
+      "expect_nested_mask": true
+    },
+    {
+      "name": "clip_ignores_hidden_child",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\"/><circle cx=\"80\" cy=\"80\" r=\"30\" display=\"none\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "rect",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_and_saved_mask_both",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\"/></clipPath><mask id=\"jas-m1\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"120\" height=\"120\"><circle cx=\"60\" cy=\"60\" r=\"50\" fill=\"rgb(255,255,255)\" stroke=\"none\"/></mask></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c)\" mask=\"url(#jas-m1)\"/></svg>",
+      "target_id": "t",
+      "expect_wrapped_in_group_without_id": true,
+      "expect_outer_mask_kind": "ellipse",
+      "expect_subtree_kind": "rect",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    }
+  ]
+}
