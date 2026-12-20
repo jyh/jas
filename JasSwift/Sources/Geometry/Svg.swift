@@ -316,7 +316,7 @@ func strokeAttrs(_ stroke: Stroke?) -> String {
 /// gain precision at one site and silently keep 4dp at the other; see
 /// `fmtMatrixEntry` for why the six entries split two ways. Mirrors Rust's
 /// `matrix_value`.
-private func matrixValue(_ t: Transform) -> String {
+func matrixValue(_ t: Transform) -> String {
     "matrix(\(fmtMatrixEntry(t.a)),\(fmtMatrixEntry(t.b)),\(fmtMatrixEntry(t.c)),"
         + "\(fmtMatrixEntry(t.d)),\(fmt(px(t.e))),\(fmt(px(t.f))))"
 }
@@ -1304,16 +1304,21 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         case .generated(let gen):
             return generatedSvg(gen, common: "\(opacityAttr(gen.opacity))\(transformAttr(gen.transform))\(idLockAttrs(gen.id, locked: gen.locked))\(nameAttr(gen.name))", indent: indent)
         case .transformed(let t):
-            // A data-jas-live group around the child, with ONE `transform`
-            // attribute: the wrapper's own transform (outside) composed with
-            // the operation's matrix (inside). A foreign viewer draws Scale
-            // Strokes ON exactly. ⚠️ NOT YET OFF (it scales the stroke there).
-            // The reader cannot split W·M back, and under OFF the split is the
-            // picture, so it rides exactly beside it: `data-jas-matrix` (M,
-            // always) and `data-jas-own-transform` (W, when set). Mirrors Rust.
+            if !t.scaleStrokes {
+                // Row 594: Scale Strokes OFF writes the drawn (mapped) geometry
+                // for foreign viewers with ONLY `t.transform` (W) on `<g>`
+                // (never M), and hides `t.child` in
+                // `<g display="none" data-jas-transformed-source="true">`.
+                let common = "\(opacityAttr(t.opacity))\(transformAttr(t.transform))\(idLockAttrs(t.id, locked: t.locked))\(nameAttr(t.name))"
+                return transformedOffSvg(t, common: common, indent: indent)
+            }
+            // Scale Strokes ON exports as a data-jas-live group around the
+            // child, with W·M as `transform` so foreign viewers draw ON
+            // exactly; `data-jas-matrix` (M) and `data-jas-own-transform` (W)
+            // carry the split. Mirrors Rust.
             let outer = t.transform.map { $0.multiply(t.matrix) } ?? t.matrix
             let own = t.transform.map { " data-jas-own-transform=\"\(matrixValue($0))\"" } ?? ""
-            return "\(indent)<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"\(t.scaleStrokes)\"" +
+            return "\(indent)<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\"" +
                 " data-jas-matrix=\"\(matrixValue(t.matrix))\"\(own)" +
                 "\(opacityAttr(t.opacity))\(transformAttr(outer))\(idLockAttrs(t.id, locked: t.locked))\(nameAttr(t.name))>\n" +
                 elementSvg(t.child, indent: indent + "  ") + "\n\(indent)</g>"
@@ -3047,6 +3052,25 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
     let id = parseId(elem)
     if let live = keptLive(elem, name: name, id: id, transform: transform, opacity: opacity,
                            fill: parseFill(elem), stroke: parseStroke(elem)) { return live }
+    // Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign viewers
+    // beside `<g display="none" data-jas-transformed-source="true">` holding
+    // the original child. Parse ONLY the source child so the drawn fallback is
+    // ignored and the operation reopens whole. Mirrors Rust.
+    if elem.attribute(forName: "data-jas-live")?.stringValue == "transformed",
+       let kids = elem.children,
+       let srcGroup = kids.compactMap({ $0 as? XMLElement }).first(where: {
+           $0.tag == "g" && $0.attribute(forName: "data-jas-transformed-source")?.stringValue == "true"
+       }) {
+        let srcChildren = (srcGroup.children ?? []).compactMap { parseElement($0) }
+        if srcChildren.count == 1 {
+            let matrix = parseMatrixAttr(elem, "data-jas-matrix") ?? transform ?? .identity
+            let own = parseMatrixAttr(elem, "data-jas-own-transform") ?? transform
+            let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
+            return .live(.transformed(TransformedElem(
+                child: srcChildren[0], matrix: matrix, scaleStrokes: scaleStrokes,
+                name: name, id: id, transform: own, opacity: opacity)))
+        }
+    }
     var children: [Element] = []
     // What each child wears AS SAVED: a compound shape of the old schema
     // has had its own transform rewritten by the time it is a child.

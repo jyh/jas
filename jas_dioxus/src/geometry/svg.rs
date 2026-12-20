@@ -1672,18 +1672,17 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 kept::generated(ge, &common_attrs(&ge.common), indent)
             }
             crate::geometry::live::LiveVariant::Transformed(t) => {
-                // A transformed element exports as a data-jas-live group around
-                // its child, with the operation's matrix as a standard
-                // `transform`, so a foreign viewer draws Scale Strokes ON
-                // exactly. ⚠️ NOT YET FOR OFF: a foreign viewer scales the
-                // stroke under `transform`, so OFF draws scaled there until the
-                // export slice writes mapped geometry.
-                // One `transform` attribute: the wrapper's own transform
-                // (outside) composed with the operation's matrix (inside). The
-                // reader cannot split W·M back, and under OFF the split is the
-                // picture (W scales the stroke, M does not), so the two ride
-                // exactly beside it: `data-jas-matrix` (M, always) and
-                // `data-jas-own-transform` (W, when there is one).
+                if !t.scale_strokes {
+                    // Row 594: Scale Strokes OFF writes the drawn (mapped)
+                    // geometry for foreign viewers with ONLY `t.common.transform`
+                    // (W) on `<g>` (never M), and keeps `t.child` hidden in
+                    // `<g display="none" data-jas-transformed-source="true">`.
+                    return kept::transformed_off(t, &common_attrs(&t.common), indent);
+                }
+                // Scale Strokes ON exports as a data-jas-live group around its
+                // child, with W·M as a standard `transform`, so a foreign
+                // viewer draws ON exactly. `data-jas-matrix` (M) and
+                // `data-jas-own-transform` (W, when set) carry the split.
                 let child_indent = format!("{}  ", indent);
                 let outer = match t.common.transform {
                     Some(c) => c.multiply(&t.matrix),
@@ -1695,9 +1694,8 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 };
                 let common = CommonProps { transform: Some(outer), ..t.common.clone() };
                 format!(
-                    "{}<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"{}\" data-jas-matrix=\"{}\"{}{}>\n{}\n{}</g>",
+                    "{}<g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" data-jas-matrix=\"{}\"{}{}>\n{}\n{}</g>",
                     indent,
-                    t.scale_strokes,
                     matrix_value(&t.matrix),
                     own,
                     common_attrs(&common),
@@ -4327,6 +4325,29 @@ fn parse_group_element(node: &XmlNode) -> Option<Element> {
     let common = parse_common(node);
     if let Some(live) = kept::live(node, &common) {
         return Some(live);
+    }
+    // Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign viewers
+    // beside `<g display="none" data-jas-transformed-source="true">` holding
+    // the original child. Parse ONLY the source child so the drawn fallback is
+    // ignored and the operation reopens whole.
+    if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed") {
+        if let Some(src_group) = node.children.iter().find(|c| {
+            strip_ns(&c.tag) == "g" && c.attrs.get("data-jas-transformed-source").map(|s| s.as_str()) == Some("true")
+        }) {
+            let mut src_children: Vec<Rc<Element>> = src_group.children.iter()
+                .filter_map(|c| parse_element(c).map(Rc::new))
+                .collect();
+            if src_children.len() == 1 {
+                let matrix = parse_matrix_attr(node, "data-jas-matrix")
+                    .or(common.transform)
+                    .unwrap_or(Transform::IDENTITY);
+                let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
+                let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
+                let mut t = crate::geometry::live::TransformedElem::new(src_children.remove(0), matrix, scale_strokes);
+                t.common = CommonProps { transform: own, ..common };
+                return Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)));
+            }
+        }
     }
     let mut children = Vec::new();
     // What each child wears AS SAVED: a compound shape of the old
@@ -7407,8 +7428,15 @@ mod tests {
             w.common.id = Some("w".into());
             let doc = make_doc(vec![Element::Live(LiveVariant::Transformed(w))]);
             let svg = document_to_svg(&doc);
-            let outer = own.map_or(Transform::scale(2.0, 3.0), |o| o.multiply(&Transform::scale(2.0, 3.0)));
-            assert!(svg.contains(&format!(" transform=\"{}\"", matrix_value(&outer))), "W·M for foreign viewers: {svg}");
+            let open_tag = svg.lines().find(|l| l.contains("data-jas-live=\"transformed\"")).expect("transformed group");
+            if scale_strokes {
+                let outer = own.map_or(Transform::scale(2.0, 3.0), |o| o.multiply(&Transform::scale(2.0, 3.0)));
+                assert!(open_tag.contains(&format!(" transform=\"{}\"", matrix_value(&outer))), "W·M for ON: {svg}");
+            } else if let Some(w_xf) = own {
+                assert!(open_tag.contains(&format!(" transform=\"{}\"", matrix_value(&w_xf))), "W alone for OFF: {svg}");
+            } else {
+                assert!(!open_tag.contains(" transform=\""), "no transform for OFF without own: {svg}");
+            }
             assert_eq!(svg_to_document(&svg).layers, doc.layers, "round trip, own={own:?}: {svg}");
         }
     }
@@ -7434,6 +7462,83 @@ mod tests {
         assert_eq!(t.common.transform, None);
         assert!(!t.scale_strokes);
         assert!(matches!(&*t.child, Element::Rect(r) if (r.x, r.width) == (3.0, 12.0)));
+    }
+
+    /// Row 594: Scale Strokes OFF saves mapped geometry for foreign viewers
+    /// (with only the wrapper's own transform W on `<g>`, never M) and hides
+    /// the original child in `<g display="none" data-jas-transformed-source="true">`
+    /// so opening restores the live TransformedElem whole with no duplicate ids.
+    #[test]
+    fn scale_strokes_off_saves_drawn_geometry_and_round_trips_whole() {
+        use crate::geometry::live::{LiveVariant, ReferenceElem, TransformedElem};
+        let child = Element::Rect(RectElem {
+            x: 3.0, y: 3.0, width: 12.0, height: 12.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::rgb(1.0, 0.0, 0.0))),
+            stroke: Some(Stroke::new(Color::rgb(0.0, 0.0, 0.0), 3.0)),
+            common: CommonProps { id: Some("c".into()), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        // 1. No own transform: outer <g> has NO transform attr; drawn rect has mapped coords (8,12,32,48 px) and unscaled stroke (4 px).
+        let w = TransformedElem::new(Rc::new(child.clone()), Transform::scale(2.0, 3.0), false);
+        let doc = make_doc(vec![Element::Live(LiveVariant::Transformed(w))]);
+        let svg = document_to_svg(&doc);
+        let open_tag = svg.lines().find(|l| l.contains("data-jas-live=\"transformed\"")).expect("transformed group");
+        assert!(!open_tag.contains(" transform=\""), "OFF without own transform must not put M on transform: {svg}");
+        assert!(svg.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "drawn rect must hold mapped geometry: {svg}");
+        assert!(svg.contains("stroke-width=\"4\""), "drawn rect must keep unscaled stroke width: {svg}");
+        assert!(svg.contains("data-jas-transformed-source=\"true\""), "source child must ride hidden beside drawn shape: {svg}");
+        assert_eq!(svg.matches("id=\"c\"").count(), 1, "drawn shape must not duplicate child id: {svg}");
+        assert_eq!(svg_to_document(&svg).layers, doc.layers, "round-trip must restore operation whole: {svg}");
+
+        // 2. With own transform W: outer <g> carries transform="W" (not W*M) and round-trips whole.
+        let mut moved = TransformedElem::new(Rc::new(child.clone()), Transform::scale(2.0, 3.0), false);
+        moved.common.transform = Some(Transform::translate(6.0, 9.0));
+        moved.common.id = Some("w".into());
+        let doc2 = make_doc(vec![Element::Live(LiveVariant::Transformed(moved))]);
+        let svg2 = document_to_svg(&doc2);
+        let open2 = svg2.lines().find(|l| l.contains("data-jas-live=\"transformed\"")).expect("transformed group");
+        assert!(open2.contains(&format!(" transform=\"{}\"", matrix_value(&Transform::translate(6.0, 9.0)))),
+            "OFF with own transform must put W alone on transform: {svg2}");
+        assert_eq!(svg_to_document(&svg2).layers, doc2.layers, "moved OFF round-trip: {svg2}");
+
+        // 3. Sheared rect becomes a drawn <path>, but reopens as TransformedElem(Rect, shear, OFF).
+        let sheared = TransformedElem::new(Rc::new(child.clone()), Transform::shear(0.5, 0.0), false);
+        let doc3 = make_doc(vec![Element::Live(LiveVariant::Transformed(sheared))]);
+        let svg3 = document_to_svg(&doc3);
+        assert!(svg3.contains("<path d=\""), "sheared OFF rect draws as path for foreign viewers: {svg3}");
+        assert_eq!(svg_to_document(&svg3).layers, doc3.layers, "sheared OFF round-trip: {svg3}");
+
+        // 4. Nested OFF inside OFF draws once without nested source bloat and reopens nested whole.
+        let inner = Element::Live(LiveVariant::Transformed(
+            TransformedElem::new(Rc::new(child.clone()), Transform::scale(2.0, 1.0), false)
+        ));
+        let outer = Element::Live(LiveVariant::Transformed(
+            TransformedElem::new(Rc::new(inner), Transform::scale(1.0, 3.0), false)
+        ));
+        let doc4 = make_doc(vec![outer]);
+        let svg4 = document_to_svg(&doc4);
+        assert!(svg4.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "nested OFF drawn geometry: {svg4}");
+        assert_eq!(svg_to_document(&svg4).layers, doc4.layers, "nested OFF round-trip: {svg4}");
+
+        // 5. OFF wrapping a live copy (<use href="#o"/>) resolves and maps the original for foreign viewers.
+        let master = Element::Rect(RectElem {
+            x: 3.0, y: 3.0, width: 12.0, height: 12.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::rgb(1.0, 0.0, 0.0))),
+            stroke: Some(Stroke::new(Color::rgb(0.0, 0.0, 0.0), 3.0)),
+            common: CommonProps { id: Some("orig".into()), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        let copy = Element::Live(LiveVariant::Reference(ReferenceElem::new(
+            crate::geometry::live::ElementRef("orig".into()), CommonProps::default(),
+        )));
+        let scaled_copy = Element::Live(LiveVariant::Transformed(
+            TransformedElem::new(Rc::new(copy), Transform::scale(2.0, 3.0), false)
+        ));
+        let mut doc5 = make_doc(vec![scaled_copy]);
+        doc5.symbols = vec![master];
+        let svg5 = document_to_svg(&doc5);
+        assert!(svg5.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "OFF live copy drawn geometry: {svg5}");
+        assert_eq!(svg_to_document(&svg5).layers, doc5.layers, "OFF live copy round-trip: {svg5}");
     }
 
     #[test]

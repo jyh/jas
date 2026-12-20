@@ -32,8 +32,11 @@
         <rect x="250" y="120" width="16" height="16" fill="rgb(90,90,0)" stroke="none"/>
         <rect x="258" y="128" width="16" height="16" fill="rgb(90,90,0)" stroke="none"/>
       </g>
-      <g style="mix-blend-mode: luminosity" data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(1.0,0.0,0.0,2.0,0,0)" transform="matrix(1.0,0.0,0.0,2.0,0,0)">
-        <rect x="280" y="60" width="16" height="16" fill="rgb(90,90,0)" stroke="none"/>
+      <g style="mix-blend-mode: luminosity" data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(1.0,0.0,0.0,2.0,0,0)">
+        <rect x="280" y="120" width="16" height="32" fill="rgb(90,90,0)" stroke="none"/>
+        <g display="none" data-jas-transformed-source="true">
+          <rect x="280" y="60" width="16" height="16" fill="rgb(90,90,0)" stroke="none"/>
+        </g>
       </g>
     </g>
   </g>

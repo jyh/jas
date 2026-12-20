@@ -416,6 +416,21 @@ def _kept_live(node: ET.Element, **common) -> Element | None:
 
 
 _EXPORT_MASK_STATE: tuple[list[str], list[int]] | None = None
+_IN_DRAWN_FALLBACK: bool = False
+
+
+def _clear_ids(elem: Element) -> Element:
+    """Return a copy of ``elem`` with ``id=None`` on itself and every owned part."""
+    out = dataclasses.replace(elem, id=None) if hasattr(elem, "id") else elem
+    if isinstance(out, Group):
+        return dataclasses.replace(out, children=tuple(_clear_ids(c) for c in out.children))
+    if isinstance(out, Layer):
+        return dataclasses.replace(out, children=tuple(_clear_ids(c) for c in out.children))
+    if isinstance(out, CompoundShape):
+        return dataclasses.replace(out, operands=tuple(_clear_ids(o) for o in out.operands))
+    if isinstance(out, TransformedElem):
+        return dataclasses.replace(out, child=_clear_ids(out.child))
+    return out
 
 
 def _export_mask_attr(elem: Element) -> str:
@@ -749,7 +764,55 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case TransformedElem(child=child, matrix=matrix,
                              scale_strokes=scale_strokes, opacity=opacity,
                              transform=transform, id=eid, name=name):
-            # Mirrors Rust `element_svg`'s Transformed arm: `data-jas-matrix`
+            if not scale_strokes:
+                # Row 594: Scale Strokes OFF writes the drawn (mapped) geometry
+                # for foreign viewers with ONLY `transform` (W) on `<g>` (never
+                # M), and keeps `child` hidden in
+                # `<g display="none" data-jas-transformed-source="true">`.
+                global _IN_DRAWN_FALLBACK
+                from geometry.transformed import keeps_its_operation, map_element_geometry
+                attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
+                         f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}')
+                drawn_indent = indent + "  "
+
+                def _emit_drawn() -> str | None:
+                    global _IN_DRAWN_FALLBACK
+                    if keeps_its_operation(child):
+                        return None
+                    prev = _IN_DRAWN_FALLBACK
+                    _IN_DRAWN_FALLBACK = True
+                    try:
+                        mapped = _clear_ids(map_element_geometry(child, matrix))
+                        return _element_svg(mapped, drawn_indent)
+                    finally:
+                        _IN_DRAWN_FALLBACK = prev
+
+                if _IN_DRAWN_FALLBACK:
+                    d = _emit_drawn()
+                    if d is not None:
+                        return f'{indent}<g{attrs}>\n{d}\n{indent}</g>'
+                    return f'{indent}<g{attrs}></g>'
+
+                own_attr = (
+                    f' data-jas-own-transform="{_matrix_value(transform)}"'
+                    if transform is not None else ""
+                )
+                lines = [
+                    f'{indent}<g data-jas-live="transformed"'
+                    f' data-jas-scale-strokes="false"'
+                    f' data-jas-matrix="{_matrix_value(matrix)}"'
+                    f'{own_attr}{attrs}>'
+                ]
+                d = _emit_drawn()
+                if d is not None:
+                    lines.append(d)
+                lines.append(f'{drawn_indent}<g display="none" data-jas-transformed-source="true">')
+                lines.append(_element_svg(child, indent + "    "))
+                lines.append(f'{drawn_indent}</g>')
+                lines.append(f'{indent}</g>')
+                return "\n".join(lines)
+
+            # Mirrors Rust `element_svg`'s Transformed ON arm: `data-jas-matrix`
             # (M, always) and `data-jas-own-transform` (W, only when set),
             # beside a `transform` of W·M for foreign viewers.
             outer = transform.multiply(matrix) if transform is not None else matrix
@@ -761,7 +824,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                      f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}')
             lines = [
                 f'{indent}<g data-jas-live="transformed"'
-                f' data-jas-scale-strokes="{_bool_str(scale_strokes)}"'
+                f' data-jas-scale-strokes="true"'
                 f' data-jas-matrix="{_matrix_value(matrix)}"'
                 f'{own_attr}{attrs}>',
                 _element_svg(child, indent + "  "),
@@ -2925,6 +2988,36 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         live = _kept_live(node, id=eid, name=name, locked=locked, opacity=opacity, transform=transform)
         if live is not None:
             return live
+        # Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign
+        # viewers beside `<g display="none" data-jas-transformed-source="true">`
+        # holding the original child. Parse ONLY the source child so the drawn
+        # fallback is ignored and the operation reopens whole. Mirrors Rust.
+        if node.get("data-jas-live") == "transformed":
+            for child in node:
+                if _strip_ns(child.tag) == "g" and child.get("data-jas-transformed-source") == "true":
+                    src_children = [
+                        e for sc in child
+                        if _strip_ns(sc.tag) != "title"
+                        and (e := _parse_element(sc, {})) is not None
+                    ]
+                    if len(src_children) == 1:
+                        mat = _parse_matrix_attr(node, "data-jas-matrix")
+                        matrix = mat if mat is not None else (transform if transform is not None else Transform())
+                        own = _parse_matrix_attr(node, "data-jas-own-transform")
+                        if own is None:
+                            own = transform
+                        scale_strokes = node.get("data-jas-scale-strokes") == "true"
+                        return TransformedElem(
+                            child=src_children[0],
+                            matrix=matrix,
+                            scale_strokes=scale_strokes,
+                            id=eid,
+                            name=name,
+                            opacity=opacity,
+                            transform=own,
+                            locked=locked,
+                        )
+                    break
         children = []
         # What each child wears AS SAVED: a compound shape of the old schema
         # has had its own transform rewritten by the time it is a child.
