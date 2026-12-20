@@ -900,7 +900,11 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
 /// `documentToSvg` can put them in a `<defs>` (I1b-2b). Unbound outside an
 /// export, so a bare `elementSvg` call writes no `url(#…)` it cannot define.
 /// Mirrors Rust's `EXPORT_DEFS`.
-private final class ExportDefs: @unchecked Sendable { var defs: [String] = [] }
+private final class ExportDefs: @unchecked Sendable {
+    var defs: [String] = []
+    var gradSeq: Int = 0
+    var maskSeq: Int = 0
+}
 private enum SvgExportDefs { @TaskLocal static var box: ExportDefs? = nil }
 
 /// One element's SVG together with the standard gradients it paints with, for
@@ -961,12 +965,73 @@ private func addStandardGradients(_ elem: Element, _ out: String) -> String {
     var out = out
     for (key, g) in [("fill", elem.fillGradient), ("stroke", elem.strokeGradient)] {
         guard let g = g else { continue }
-        let id = "jas-g\(box.defs.count + 1)"
+        box.gradSeq += 1
+        let id = "jas-g\(box.gradSeq)"
         guard let xml = standardGradientXml(id, g, bbox) else { continue }
         box.defs.append(xml)
         out = pointPaintAt(out, key, id)
     }
     return out
+}
+
+/// During an export, serialize `elem.mask` as `<mask id="jas-mN" ...>` in
+/// `<defs>` and return ` mask="url(#jas-mN)"` (enabled) or
+/// ` jas:mask="url(#jas-mN)"` (disabled, so other SVG viewers do not apply
+/// a disabled mask). Mirrors Rust `export_mask_attr`.
+private func exportMaskAttr(_ elem: Element) -> String {
+    guard let mask = elem.mask, let box = SvgExportDefs.box else { return "" }
+    box.maskSeq += 1
+    let id = "jas-m\(box.maskSeq)"
+    let subtreeXml = elementSvg(mask.subtreeElement, indent: "      ")
+    let (ex, ey, ew, eh) = gradientBBox(elem)
+    let mb = mask.subtreeElement.bounds
+    let (mx, my, mw, mh): (Double, Double, Double, Double)
+    if let t = mask.subtreeElement.transform {
+        let corners = [
+            (mb.x, mb.y),
+            (mb.x + mb.width, mb.y),
+            (mb.x, mb.y + mb.height),
+            (mb.x + mb.width, mb.y + mb.height),
+        ]
+        var minX = Double.infinity, minY = Double.infinity
+        var maxX = -Double.infinity, maxY = -Double.infinity
+        for (x, y) in corners {
+            let wx = t.a * x + t.c * y + t.e
+            let wy = t.b * x + t.d * y + t.f
+            minX = min(minX, wx); minY = min(minY, wy)
+            maxX = max(maxX, wx); maxY = max(maxY, wy)
+        }
+        (mx, my, mw, mh) = (minX, minY, max(maxX - minX, 0), max(maxY - minY, 0))
+    } else {
+        (mx, my, mw, mh) = (mb.x, mb.y, max(mb.width, 0), max(mb.height, 0))
+    }
+    let (ux, uy, uw, uh): (Double, Double, Double, Double)
+    if ew > 0 && eh > 0 && mw > 0 && mh > 0 {
+        let x0 = min(ex, mx), y0 = min(ey, my)
+        let x1 = max(ex + ew, mx + mw), y1 = max(ey + eh, my + mh)
+        (ux, uy, uw, uh) = (x0, y0, x1 - x0, y1 - y0)
+    } else if mw > 0 && mh > 0 {
+        (ux, uy, uw, uh) = (mx, my, mw, mh)
+    } else if ew > 0 && eh > 0 {
+        (ux, uy, uw, uh) = (ex, ey, ew, eh)
+    } else {
+        (ux, uy, uw, uh) = (0, 0, 1, 1)
+    }
+    var flags = ""
+    if !mask.clip { flags += " jas:clip=\"false\"" }
+    if mask.invert { flags += " jas:invert=\"true\"" }
+    if mask.disabled { flags += " jas:disabled=\"true\"" }
+    if !mask.linked { flags += " jas:linked=\"false\"" }
+    if let ut = mask.unlinkTransform {
+        flags += " jas:unlink-transform=\"\(matrixValue(ut))\""
+    }
+    let maskXml =
+        "    <mask id=\"\(id)\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\"" +
+        " x=\"\(fmt(px(ux)))\" y=\"\(fmt(px(uy)))\" width=\"\(fmt(px(uw)))\" height=\"\(fmt(px(uh)))\"\(flags)>\n" +
+        "\(subtreeXml)\n" +
+        "    </mask>"
+    box.defs.append(maskXml)
+    return mask.disabled ? " jas:mask=\"url(#\(id))\"" : " mask=\"url(#\(id))\""
 }
 
 /// An element's gradients as `jas:fill-gradient` / `jas:stroke-gradient` (I1b-1).
@@ -1011,8 +1076,9 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
 
 public func elementSvg(_ elem: Element, indent: String) -> String {
     let gradients = gradientAttrs(elem)
+    let maskAttr = exportMaskAttr(elem)
     var out = elementSvgBody(elem, indent: indent)
-    let attrs = keptAttrs(elem) + gradients
+    let attrs = keptAttrs(elem) + gradients + maskAttr
     if attrs.isEmpty, elem.blendMode == .normal { return out }
     if !gradients.isEmpty { out = addStandardGradients(elem, out) }
     // Inserted right after the tag name, in both ports, so the two writers
@@ -1286,20 +1352,18 @@ private func documentSvg(_ doc: Document) -> String {
     // (the §2 deterministic-order rule). Instances ride the existing
     // <use href="#id"> path in the layer tree. On import, <defs> children
     // become doc.symbols (see svgToDocument).
-    if !doc.symbols.isEmpty {
-        let sortedMasters = doc.symbols.sorted { ($0.id ?? "") < ($1.id ?? "") }
-        bodyLines.append("  <defs>")
-        for master in sortedMasters {
-            bodyLines.append(elementSvg(master, indent: "    "))
-        }
-        bodyLines.append("  </defs>")
-    }
-    // The standard gradients the layers refer to (I1b-2b), written ahead of
-    // the layers; none for a document with no gradient, so its SVG is
-    // byte-identical to before. Mirrors Rust's `document_to_svg`.
     let exportDefs = ExportDefs()
-    let at = bodyLines.count
+    var at = 0
     SvgExportDefs.$box.withValue(exportDefs) {
+        if !doc.symbols.isEmpty {
+            let sortedMasters = doc.symbols.sorted { ($0.id ?? "") < ($1.id ?? "") }
+            bodyLines.append("  <defs>")
+            for master in sortedMasters {
+                bodyLines.append(elementSvg(master, indent: "    "))
+            }
+            bodyLines.append("  </defs>")
+        }
+        at = bodyLines.count
         for layer in doc.layers {
             bodyLines.append(elementSvg(.layer(layer), indent: "  "))
         }
@@ -2528,6 +2592,248 @@ private func parseId(_ elem: XMLElement) -> String? {
 /// Only the exact string "true" locks: a foreign or malformed value must not
 /// silently protect artwork the artist never protected. Mirrors Rust
 /// `parse_common`.
+private final class MaskDefsState: @unchecked Sendable {
+    var clipPaths: [String: XMLElement] = [:]
+    var savedMasks: [String: XMLElement] = [:]
+    var visitingClips: Set<String> = []
+    var visitingMasks: Set<String> = []
+}
+private enum SvgMaskDefs { @TaskLocal static var state: MaskDefsState? = nil }
+
+/// True when `node` is a `<mask>` written by jas's own SVG writer (row 607 PR A):
+/// either its `id` starts with `"jas-m"` or it carries any `jas:*` attribute.
+/// Mirrors Rust `is_jas_saved_mask`.
+private func isJasSavedMask(_ node: XMLElement) -> Bool {
+    guard (node.localName ?? node.name ?? "") == "mask" else { return false }
+    if let id = node.attribute(forName: "id")?.stringValue, id.hasPrefix("jas-m") {
+        return true
+    }
+    return (node.attributes ?? []).contains { ($0.name ?? "").hasPrefix("jas:") }
+}
+
+private func collectMaskDefs(_ root: XMLElement, into state: MaskDefsState) {
+    var stack: [XMLElement] = [root]
+    while let node = stack.popLast() {
+        let tag = node.localName ?? node.name ?? ""
+        if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty {
+            if tag == "clipPath" {
+                if state.clipPaths[id] == nil { state.clipPaths[id] = node }
+            } else if isJasSavedMask(node) {
+                if state.savedMasks[id] == nil { state.savedMasks[id] = node }
+            }
+        }
+        if let children = node.children {
+            for c in children.reversed() {
+                if let el = c as? XMLElement { stack.append(el) }
+            }
+        }
+    }
+}
+
+private func isClipChildHidden(_ node: XMLElement) -> Bool {
+    let disp = (node.attribute(forName: "display")?.stringValue ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if disp == "none" { return true }
+    let vis = (node.attribute(forName: "visibility")?.stringValue ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return vis == "hidden" || vis == "collapse"
+}
+
+private func makeEvenOddClipPath(_ points: [(Double, Double)], transform: Transform?, fill: Fill) -> Element {
+    var cmds: [PathCommand] = [.moveTo(points[0].0, points[0].1)]
+    for p in points.dropFirst() { cmds.append(.lineTo(p.0, p.1)) }
+    cmds.append(.closePath)
+    return .path(Path(d: cmds, fill: fill, stroke: nil, opacity: 1.0,
+                      transform: transform, fillRule: .evenodd))
+}
+
+private func normalizeClipElement(_ elem: Element, clipRule: FillRule) -> Element {
+    let white = Fill(color: .white, opacity: 1.0)
+    switch elem {
+    case .polygon(var v):
+        if clipRule == .evenodd && v.points.count >= 2 {
+            return makeEvenOddClipPath(v.points, transform: v.transform, fill: white)
+        }
+        v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .polygon(v)
+    case .polyline(var v):
+        if clipRule == .evenodd && v.points.count >= 2 {
+            return makeEvenOddClipPath(v.points, transform: v.transform, fill: white)
+        }
+        v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .polyline(v)
+    case .path(var v):
+        v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.fillRule = clipRule
+        return .path(v)
+    case .rect(var v):
+        v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .rect(v)
+    case .ellipse(var v):
+        v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .ellipse(v)
+    case .text(var v):
+        v.fill = white; v.stroke = nil
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .text(v)
+    case .textPath(var v):
+        v.fill = white; v.stroke = nil
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .textPath(v)
+    case .line(var v):
+        v.stroke = nil; v.strokeGradient = nil
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .line(v)
+    case .group(var v):
+        v.children = v.children.map { normalizeClipElement($0, clipRule: clipRule) }
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .group(v)
+    case .layer(var v):
+        v.children = v.children.map { normalizeClipElement($0, clipRule: clipRule) }
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        return .layer(v)
+    case .live(let lv):
+        return .live(lv.withFill(white).withStroke(nil).withOpacity(1.0).withVisibility(.preview).withBlendMode(.normal))
+    }
+}
+
+private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
+    guard let state = SvgMaskDefs.state,
+          let cpNode = state.clipPaths[clipId],
+          state.visitingClips.insert(clipId).inserted else { return nil }
+    defer { state.visitingClips.remove(clipId) }
+
+    let isObb = cpNode.attribute(forName: "clipPathUnits")?.stringValue == "objectBoundingBox"
+    let outerRule: FillRule =
+        (cpNode.attribute(forName: "clip-rule")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "evenodd")
+        ? .evenodd : .nonzero
+    // Parse `<clipPath transform="...">` in outer user units (Chrome-verified).
+    let cpTransform = parseTransform(cpNode)
+
+    func parseClipChildren() -> [Element] {
+        var out: [Element] = []
+        for case let child as XMLElement in cpNode.children ?? [] {
+            if isClipChildHidden(child) { continue }
+            let childRuleStr = child.attribute(forName: "clip-rule")?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let rule: FillRule
+            if childRuleStr == "evenodd" { rule = .evenodd }
+            else if childRuleStr == "nonzero" { rule = .nonzero }
+            else { rule = outerRule }
+            guard let parsed = parseElement(child) else { continue }
+            out.append(normalizeClipElement(parsed, clipRule: rule))
+        }
+        return out
+    }
+
+    let children: [Element] = isObb
+        ? SvgImportUnit.$ptPerUnit.withValue(1.0) { parseClipChildren() }
+        : parseClipChildren()
+
+    let combinedTransform: Transform?
+    if isObb {
+        let (bx, by, bw, bh) = gradientBBox(target)
+        let bMat = Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by)
+        combinedTransform = cpTransform.map { $0.multiply(bMat) } ?? bMat
+    } else {
+        combinedTransform = cpTransform
+    }
+
+    var subtree: Element
+    if children.isEmpty {
+        subtree = .group(Group(children: [], transform: combinedTransform))
+    } else if children.count == 1 && combinedTransform == nil {
+        subtree = children[0]
+    } else {
+        subtree = .group(Group(children: children, transform: combinedTransform))
+    }
+
+    // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
+    if let parentVal = cpNode.attribute(forName: "clip-path")?.stringValue,
+       let parentCid = paintUrlId(parentVal),
+       let parentMask = resolveClipPath(parentCid, target: target) {
+        subtree = withMask(subtree, mask: parentMask)
+    }
+
+    return Mask(subtreeElement: subtree, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+}
+
+private func resolveSavedMask(_ maskId: String) -> Mask? {
+    guard let state = SvgMaskDefs.state,
+          let mNode = state.savedMasks[maskId],
+          state.visitingMasks.insert(maskId).inserted else { return nil }
+    defer { state.visitingMasks.remove(maskId) }
+
+    var children: [Element] = []
+    for case let child as XMLElement in mNode.children ?? [] {
+        if let parsed = parseElement(child) { children.append(parsed) }
+    }
+    let subtree: Element
+    if children.count == 1 {
+        subtree = children[0]
+    } else {
+        subtree = .group(Group(children: children))
+    }
+    let clip = mNode.attribute(forName: "jas:clip")?.stringValue != "false"
+    let invert = mNode.attribute(forName: "jas:invert")?.stringValue == "true"
+    let disabled = mNode.attribute(forName: "jas:disabled")?.stringValue == "true"
+    let linked = mNode.attribute(forName: "jas:linked")?.stringValue != "false"
+    let unlinkTransform = parseMatrixAttr(mNode, "jas:unlink-transform")
+    return Mask(subtreeElement: subtree, clip: clip, invert: invert, disabled: disabled, linked: linked, unlinkTransform: unlinkTransform)
+}
+
+private func stripOuterPropsForMaskWrapper(_ elem: Element) -> (inner: Element, transform: Transform?, opacity: Double, blendMode: BlendMode, visibility: Visibility) {
+    let t = elem.transform
+    let op = elem.opacity
+    let bm = elem.blendMode
+    let vis = elem.visibility
+    let inner: Element
+    switch elem {
+    case .line(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .line(v)
+    case .rect(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .rect(v)
+    case .ellipse(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .ellipse(v)
+    case .polyline(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .polyline(v)
+    case .polygon(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .polygon(v)
+    case .path(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .path(v)
+    case .text(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .text(v)
+    case .textPath(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .textPath(v)
+    case .group(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .group(v)
+    case .layer(var v): v.transform = nil; v.opacity = 1.0; v.blendMode = .normal; v.visibility = .preview; inner = .layer(v)
+    case .live(let lv): inner = .live(lv.withTransform(nil).withOpacity(1.0).withBlendMode(.normal).withVisibility(.preview))
+    }
+    return (inner, t, op, bm, vis)
+}
+
+private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Element {
+    let clipMask: Mask? = node.attribute(forName: "clip-path")?.stringValue
+        .flatMap(paintUrlId)
+        .flatMap { resolveClipPath($0, target: elem) }
+    let savedMask: Mask? = (node.attribute(forName: "mask")?.stringValue
+        ?? node.attribute(forName: "jas:mask")?.stringValue)
+        .flatMap(paintUrlId)
+        .flatMap { resolveSavedMask($0) }
+    switch (clipMask, savedMask) {
+    case (nil, nil):
+        return elem
+    case (let cm?, nil):
+        return withMask(elem, mask: cm)
+    case (nil, let sm?):
+        return withMask(elem, mask: sm)
+    case (let cm?, let sm?):
+        // Both clip-path and mask on one element: inner element keeps its id
+        // and wears the clip-path; outer Group has id=nil and wears the mask,
+        // transform, opacity, blendMode, and visibility (SVG §14.4).
+        let (stripped, t, op, bm, vis) = stripOuterPropsForMaskWrapper(elem)
+        let inner = withMask(stripped, mask: cm)
+        return .group(Group(children: [inner], opacity: op, transform: t,
+                            visibility: vis, blendMode: bm, mask: sm, id: nil))
+    }
+}
+
 private func parseElement(_ node: XMLNode) -> Element? {
     guard let elem = node as? XMLElement else { return nil }
     let parsed: Element?
@@ -2538,7 +2844,8 @@ private func parseElement(_ node: XMLNode) -> Element? {
     }
     guard let parsed else { return nil }
     let locked = elem.attribute(forName: "jas:locked")?.stringValue == "true"
-    return applyGradientAttrs(elem, wearKept(elem, parsed.withLocked(locked)))
+    let base = applyGradientAttrs(elem, wearKept(elem, parsed.withLocked(locked)))
+    return applyClipAndMaskAttrs(elem, base)
 }
 
 @inline(never)
@@ -3333,11 +3640,15 @@ public func svgToDocument(_ svg: String) -> Document {
     var gradients: [String: StdGradientDef] = [:]
     collectStdGradients(root, into: &gradients)
     resolveStdGradientHrefs(&gradients)
+    let maskDefs = MaskDefsState()
+    collectMaskDefs(root, into: maskDefs)
     return SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root)) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
                 SvgStdGradients.$viewportPt.withValue(rootViewportPt(root)) {
-                    svgRootToDocument(root)
+                    SvgMaskDefs.$state.withValue(maskDefs) {
+                        svgRootToDocument(root)
+                    }
                 }
             }
         }
@@ -3670,7 +3981,7 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
             switch elem {
             case .layer(let l):
                 layers.append(l)
-            case .group(let g):
+            case .group(let g) where (child as? XMLElement)?.localName == "g":
                 // A top-level <g> with no inkscape:groupmode is PROMOTED to a
                 // Layer. This rebuilds the container field by field, so every
                 // field not named here is silently reset to its default — the
@@ -4053,7 +4364,6 @@ func documentForOpen(_ svgText: String) -> Document {
 
 private let unreadFeatureOrder: [String] = [
     "image",
-    "clip_path",
     "mask",
     "filter",
     "pattern",
@@ -4148,8 +4458,15 @@ private func unreadScanIterative(
             node.attribute(forName: name)?.stringValue
         }
 
-        if unreadHasUrl(attr("clip-path")) { found.insert("clip_path") }
-        if unreadHasUrl(attr("mask")) { found.insert("mask") }
+        if let v = attr("mask") {
+            if let uid = unreadExtractUrlId(v) {
+                if byId[uid].map({ !isJasSavedMask($0) }) ?? true {
+                    found.insert("mask")
+                }
+            } else if unreadHasUrl(v) {
+                found.insert("mask")
+            }
+        }
         if unreadHasUrl(attr("filter")) { found.insert("filter") }
         for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
             if unreadHasUrl(attr(mk)) { found.insert("marker") }

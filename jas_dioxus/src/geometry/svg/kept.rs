@@ -281,7 +281,6 @@ mod tests {
         ("/stroke/color/Rgb/a", "the same"),
         ("tspans/0/id", "a tspan's id is its place in the text"),
         ("tspans/1/id", "a tspan's id is its place in the text"),
-        ("/common/mask", "row 564, the second half"),
     ];
     /// A live element says its kind twice in this form; one value reads.
     const NO_OTHER_VALUE: &[&str] = &["/Live/kind"];

@@ -485,6 +485,14 @@ fn settle_node(node: &mut XmlNode, above: &Above, root: bool) {
             node.children = chosen.into_iter().collect();
         }
         "svg" if !root => open_inner_drawing(node, &mut here),
+        "clipPath" if node.attrs.get("clipPathUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
+            here.wide = 1.0;
+            here.tall = 1.0;
+        }
+        "mask" if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
+            here.wide = 1.0;
+            here.tall = 1.0;
+        }
         "text" => return settle_text(node, here),
         t if SHAPES.contains(&t) => {
             plain_lengths(node, &here);
