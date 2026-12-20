@@ -236,7 +236,7 @@ struct SvgNumbers {
 
 /// A length in user units: a number, one with a unit, or a percentage of
 /// `whole`. `nil` for a word (`auto`) and for a unit this cannot read.
-private func length(_ s: String, _ whole: Double, _ font: Double) -> Double? {
+func length(_ s: String, _ whole: Double, _ font: Double) -> Double? {
     var n = SvgNumbers(s)
     guard let v = n.next() else { return nil }
     let per: Double
@@ -594,7 +594,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
     settleNode(root, here, root: true)
 }
 
-private func viewBox(_ node: XMLElement) -> [Double]? {
+func viewBox(_ node: XMLElement) -> [Double]? {
     guard let v = node.said("viewBox").map({ SvgNumbers($0).list() }), v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
     return v
 }
@@ -738,7 +738,7 @@ private func writeNamed(_ node: XMLElement, _ named: [String: String], _ which: 
 
 /// The child a `<switch>` draws: the first this app can read that asks for no
 /// private extension and no language, else the first that asks for no extension.
-private func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
+func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
     let can = children.filter {
         (shapeTags.contains($0.tag) || ["g", "a", "switch", "svg", "use", "text"].contains($0.tag))
             && $0.said("requiredExtensions") == nil
@@ -746,16 +746,12 @@ private func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
     return can.first { $0.said("systemLanguage") == nil } ?? can.first
 }
 
-/// A drawing in a drawing is a group, moved to its place and scaled so its
-/// `viewBox` fits (SVG 1.1 §7.8). What it would clip is kept.
-private func openInnerDrawing(_ node: XMLElement, _ here: inout Above) {
-    let font = here.font
+func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double) -> (tf: String?, childW: Double, childH: Double) {
     func side(_ p: String, _ whole: Double, _ or: Double) -> Double { node.said(p).flatMap { length($0, whole, font) } ?? or }
-    let (x, y) = (side("x", here.wide, 0), side("y", here.tall, 0))
-    let (w, h) = (side("width", here.wide, here.wide), side("height", here.tall, here.tall))
-    node.name = "g"
+    let (x, y) = (side("x", parentW, 0), side("y", parentH, 0))
+    let (w, h) = (side("width", parentW, parentW), side("height", parentH, parentH))
     var (sx, sy, tx, ty) = (1.0, 1.0, x, y)
-    (here.wide, here.tall) = (w, h)
+    var (cw, ch) = (w, h)
     if let vb = viewBox(node) {
         (sx, sy) = (w / vb[2], h / vb[3])
         let fit = node.said("preserveAspectRatio") ?? "xMidYMid"
@@ -766,11 +762,23 @@ private func openInnerDrawing(_ node: XMLElement, _ here: inout Above) {
         func share(_ lo: String, _ hi: String) -> Double { fit.contains(lo) ? 0 : fit.contains(hi) ? 1 : 0.5 }
         tx = x - vb[0] * sx + (w - vb[2] * sx) * share("xMin", "xMax")
         ty = y - vb[1] * sy + (h - vb[3] * sy) * share("YMin", "YMax")
-        (here.wide, here.tall) = (vb[2], vb[3])
+        (cw, ch) = (vb[2], vb[3])
     }
-    if (sx, sy, tx, ty) != (1, 1, 0, 0) {
+    let tf: String? = (sx, sy, tx, ty) != (1, 1, 0, 0)
+        ? "matrix(\(fmtFull(sx)),0,0,\(fmtFull(sy)),\(fmtFull(tx)),\(fmtFull(ty)))"
+        : nil
+    return (tf, cw, ch)
+}
+
+/// A drawing in a drawing is a group, moved to its place and scaled so its
+/// `viewBox` fits (SVG 1.1 §7.8). What it would clip is kept.
+private func openInnerDrawing(_ node: XMLElement, _ here: inout Above) {
+    let vp = innerSvgViewport(node, parentW: here.wide, parentH: here.tall, font: here.font)
+    node.name = "g"
+    (here.wide, here.tall) = (vp.childW, vp.childH)
+    if let m = vp.tf {
         let outer = node.said("transform").map { $0 + " " } ?? ""
-        node.say("transform", "\(outer)matrix(\(fmtFull(sx)),0,0,\(fmtFull(sy)),\(fmtFull(tx)),\(fmtFull(ty)))")
+        node.say("transform", "\(outer)\(m)")
     }
 }
 

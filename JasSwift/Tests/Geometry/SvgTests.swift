@@ -2500,7 +2500,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_deep_groups/deep_groups.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count >= 8)
+    #expect(cases.count >= 19)
 
     for c in cases {
         let name = try #require(c["name"] as? String)
@@ -2513,8 +2513,12 @@ private func visName(_ v: Visibility) -> String {
         #expect(gotDepth == wantDepth, "\(name): container depth \(gotDepth) != \(wantDepth)")
 
         let wantNotice = try #require(c["expected_notice_deep_groups"] as? Bool)
-        let gotNotice = svgUnreadParts(svg).contains("deep_groups")
+        let gotParts = svgUnreadParts(svg)
+        let gotNotice = gotParts.contains("deep_groups")
         #expect(gotNotice == wantNotice, "\(name): deep_groups notice mismatch")
+        if let wantKinds = c["expected_notice_kinds"] as? [String] {
+            #expect(gotParts == wantKinds, "\(name): notice kinds \(gotParts) != \(wantKinds)")
+        }
 
         let walked = walkDocWithCtm(doc)
         let rects: [(Rect, Transform)] = walked.compactMap { elem, ctm in
@@ -2546,6 +2550,9 @@ private func visName(_ v: Visibility) -> String {
                 }
                 if let v = exp["visibility"] as? String {
                     #expect(visName(r.visibility) == v, "\(name)[\(idx)]: visibility mismatch")
+                }
+                if let hm = exp["has_mask"] as? Bool {
+                    #expect((r.mask != nil) == hm, "\(name)[\(idx)]: has_mask mismatch")
                 }
                 if let wxWant = exp["world_x"] as? Double {
                     let (wx, wy, ww, wh) = rectWorldBbox(r, ctm)
@@ -2582,6 +2589,9 @@ private func visName(_ v: Visibility) -> String {
             #expect(found.count == 1, "\(name): expected kept group id=\(wantId)")
             if let g = found.first {
                 #expect(abs(g.opacity - wantOp) < 1e-4, "\(name): kept group opacity")
+                if let hm = ekg["has_mask"] as? Bool {
+                    #expect((g.mask != nil) == hm, "\(name): kept group has_mask mismatch")
+                }
             }
         }
 
@@ -2655,6 +2665,28 @@ private func visName(_ v: Visibility) -> String {
         + "</defs><use href=\"#m\"/></svg>"
     let defsDoc = svgToDocument(defsSvg)
     #expect(maxContainerDepth(defsDoc) <= 64)
+
+    // Row 617: 10,000 nested <a>, <switch>, and <svg> must open, export PDF, save, and reopen cleanly.
+    for tag in ["a", "switch", "svg"] {
+        let cSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\">"
+            + String(repeating: "<\(tag)>", count: n)
+            + "<rect x=\"1\" y=\"1\" width=\"5\" height=\"5\" fill=\"#ff0000\"/>"
+            + String(repeating: "</\(tag)>", count: n)
+            + "</svg>"
+        #expect(svgUnreadParts(cSvg).contains("deep_groups"), "10k <\(tag)> missing deep_groups notice")
+        let cDoc = svgToDocument(cSvg)
+        #expect(maxContainerDepth(cDoc) <= 64, "10k <\(tag)> depth > 64")
+        let cRects = walkDocWithCtm(cDoc).filter { if case .rect = $0.0 { return true }; return false }
+        #expect(cRects.count == 1, "10k <\(tag)> rect count")
+        let cPdf = documentToPdf(cDoc)
+        #expect(cPdf.starts(with: Data("%PDF-".utf8)), "10k <\(tag)> PDF export failed")
+        let cSaved = documentToSvg(cDoc)
+        #expect(!svgUnreadParts(cSaved).contains("deep_groups"), "10k <\(tag)> saved still deep")
+        let cReopened = svgToDocument(cSaved)
+        #expect(maxContainerDepth(cReopened) <= 64)
+        let rRects = walkDocWithCtm(cReopened).filter { if case .rect = $0.0 { return true }; return false }
+        #expect(rRects.count == 1, "10k <\(tag)> reopened rect count")
+    }
 }
 
 /// Row 607 PR A: `svg_clips/clip_paths.json` — `<clipPath>` on opening and saved `<mask>` round-trip.
