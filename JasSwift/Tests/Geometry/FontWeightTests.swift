@@ -26,6 +26,8 @@ import Testing
             // One face by its own name is that face.
             ("HelveticaNeue-Light", "normal", false, "HelveticaNeue-Light"),
             ("serif", "600", false, "TimesNewRomanPS-BoldMT"), ("monospace", "bold", true, "Menlo-BoldItalic"),
+            // Its slanted face is no bold, and the bold goes before the slant.
+            ("Futura", "bold", true, "Futura-Bold"),
             // A family with no bold at all.
             ("Papyrus", "bold", false, "Papyrus"),
             ("Courier New", "600", false, "CourierNewPS-BoldMT"), ("Courier New", "500", false, "CourierNewPSMT"),
