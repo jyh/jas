@@ -17,12 +17,12 @@ from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
     CompoundShape, CurveTo, Element,
-    Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
+    Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
     SmoothCurveTo,
     SmoothQuadTo, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
-    FillRule, Visibility, with_fill_gradient, with_stroke_gradient,
+    FillRule, Visibility, with_fill_gradient, with_mask, with_stroke_gradient,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.path_ops import plain_segments
@@ -379,8 +379,12 @@ def _blend_mode(node: ET.Element) -> BlendMode:
 
 
 def _visibility(node: ET.Element) -> Visibility:
-    if node.get("display", "").strip() == "none":
+    if node.get("display", "").strip().lower() == "none":
         return Visibility.INVISIBLE
+    tag = _strip_ns(node.tag)
+    if tag in ("rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "use"):
+        if node.get("visibility", "").strip().lower() in ("hidden", "collapse"):
+            return Visibility.INVISIBLE
     return Visibility.OUTLINE if _jas_get(node, "visibility") == "outline" else Visibility.PREVIEW
 
 
@@ -411,14 +415,76 @@ def _kept_live(node: ET.Element, **common) -> Element | None:
     return None
 
 
+_EXPORT_MASK_STATE: tuple[list[str], list[int]] | None = None
+
+
+def _export_mask_attr(elem: Element) -> str:
+    """Serialize ``elem.mask`` as ``<mask id="jas-mN" ...>`` in ``<defs>``
+    during ``document_to_svg`` and return `` mask="url(#jas-mN)"`` (enabled)
+    or `` jas:mask="url(#jas-mN)"`` (disabled). Mirrors Rust ``export_mask_attr``."""
+    mask = getattr(elem, "mask", None)
+    if mask is None or _EXPORT_MASK_STATE is None:
+        return ""
+    defs_list, seq_box = _EXPORT_MASK_STATE
+    seq_box[0] += 1
+    mid = f"jas-m{seq_box[0]}"
+    sub_xml = _element_svg(mask.subtree, "      ")
+    ex, ey, ew, eh = _gradient_bbox(elem)
+    mbx, mby, mbw, mbh = mask.subtree.bounds()
+    sub_tf = getattr(mask.subtree, "transform", None)
+    if sub_tf is not None:
+        corners = (
+            (mbx, mby),
+            (mbx + mbw, mby),
+            (mbx, mby + mbh),
+            (mbx + mbw, mby + mbh),
+        )
+        xs = [sub_tf.a * x + sub_tf.c * y + sub_tf.e for x, y in corners]
+        ys = [sub_tf.b * x + sub_tf.d * y + sub_tf.f for x, y in corners]
+        mx, my = min(xs), min(ys)
+        mw, mh = max(max(xs) - mx, 0.0), max(max(ys) - my, 0.0)
+    else:
+        mx, my, mw, mh = mbx, mby, max(mbw, 0.0), max(mbh, 0.0)
+    if ew > 0.0 and eh > 0.0 and mw > 0.0 and mh > 0.0:
+        ux, uy = min(ex, mx), min(ey, my)
+        uw, uh = max(ex + ew, mx + mw) - ux, max(ey + eh, my + mh) - uy
+    elif mw > 0.0 and mh > 0.0:
+        ux, uy, uw, uh = mx, my, mw, mh
+    elif ew > 0.0 and eh > 0.0:
+        ux, uy, uw, uh = ex, ey, ew, eh
+    else:
+        ux, uy, uw, uh = 0.0, 0.0, 1.0, 1.0
+    flags = ""
+    if not mask.clip:
+        flags += ' jas:clip="false"'
+    if mask.invert:
+        flags += ' jas:invert="true"'
+    if mask.disabled:
+        flags += ' jas:disabled="true"'
+    if not mask.linked:
+        flags += ' jas:linked="false"'
+    if mask.unlink_transform is not None:
+        flags += f' jas:unlink-transform="{_matrix_value(mask.unlink_transform)}"'
+    mask_xml = (
+        f'    <mask id="{mid}" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"'
+        f' x="{_fmt(_px(ux))}" y="{_fmt(_px(uy))}"'
+        f' width="{_fmt(_px(uw))}" height="{_fmt(_px(uh))}"{flags}>\n'
+        f'{sub_xml}\n'
+        f'    </mask>'
+    )
+    defs_list.append(mask_xml)
+    return f' jas:mask="url(#{mid})"' if mask.disabled else f' mask="url(#{mid})"'
+
+
 def element_svg(elem: Element, indent: str = "") -> str:
     """Public: Render a single element as an SVG fragment (recursive for groups/layers)."""
     return _element_svg(elem, indent)
 
 
 def _element_svg(elem: Element, indent: str) -> str:
+    mask_attr = _export_mask_attr(elem)
     out = _element_svg_body(elem, indent)
-    attrs = _kept_attrs(elem)
+    attrs = _kept_attrs(elem) + mask_attr
     if not attrs and getattr(elem, "blend_mode", BlendMode.NORMAL) == BlendMode.NORMAL:
         return out
     # Right after the tag's name, where the apps put it.
@@ -899,15 +965,25 @@ def document_to_svg(doc: Document) -> str:
     # (the §2 deterministic-order rule). Instances ride the existing
     # <use href="#id"> path in the layer tree. On import, <defs> children
     # become doc.symbols (see svg_to_document).
-    if doc.symbols:
-        sorted_masters = sorted(
-            doc.symbols, key=lambda m: getattr(m, "id", None) or "")
-        body.append("  <defs>")
-        for master in sorted_masters:
-            body.append(_element_svg(master, "    "))
-        body.append("  </defs>")
-    for layer in doc.layers:
-        body.append(_element_svg(layer, "  "))
+    global _EXPORT_MASK_STATE
+    prev_export_masks = _EXPORT_MASK_STATE
+    mask_defs: list[str] = []
+    _EXPORT_MASK_STATE = (mask_defs, [0])
+    try:
+        if doc.symbols:
+            sorted_masters = sorted(
+                doc.symbols, key=lambda m: getattr(m, "id", None) or "")
+            body.append("  <defs>")
+            for master in sorted_masters:
+                body.append(_element_svg(master, "    "))
+            body.append("  </defs>")
+        at = len(body)
+        for layer in doc.layers:
+            body.append(_element_svg(layer, "  "))
+        if mask_defs:
+            body[at:at] = ["  <defs>"] + mask_defs + ["  </defs>"]
+    finally:
+        _EXPORT_MASK_STATE = prev_export_masks
     needs_jas_ns = needs_namedview or any(" jas:" in b for b in body)
     ns_attrs = (
         f'xmlns="http://www.w3.org/2000/svg"'
@@ -940,11 +1016,12 @@ def document_to_svg(doc: Document) -> str:
 # ---------------------------------------------------------------------------
 
 _PX_TO_PT = 72.0 / 96.0
+_USER_UNIT_SCALE: float = _PX_TO_PT
 
 
 def _pt(v: float) -> float:
-    """Convert a px value to pt."""
-    return v * _PX_TO_PT
+    """Convert a user-unit value to pt (1.0 inside objectBoundingBox clipPath)."""
+    return v * _USER_UNIT_SCALE
 
 
 def _safe_float(s: str | None, default: float = 0.0) -> float:
@@ -2286,6 +2363,211 @@ def _text_anchor_from_attr(v: str | None) -> str:
     return ""
 
 
+_ACTIVE_CLIP_PATHS: dict[str, ET.Element] = {}
+_ACTIVE_SAVED_MASKS: dict[str, ET.Element] = {}
+_VISITING_CLIPS: set[str] = set()
+_VISITING_MASKS: set[str] = set()
+
+
+def _is_jas_saved_mask(node: ET.Element) -> bool:
+    """True when ``node`` is a ``<mask>`` written by jas's SVG writer (row 607 PR A)."""
+    if _strip_ns(node.tag) != "mask":
+        return False
+    nid = node.get("id") or ""
+    if nid.startswith("jas-m"):
+        return True
+    jas_prefix = f"{{{_JAS_NS}}}"
+    return any(k.startswith(jas_prefix) or k.startswith("jas:") for k in node.attrib)
+
+
+def _collect_mask_defs(root: ET.Element) -> tuple[dict[str, ET.Element], dict[str, ET.Element]]:
+    clip_paths: dict[str, ET.Element] = {}
+    saved_masks: dict[str, ET.Element] = {}
+    for node in root.iter():
+        nid = node.get("id")
+        if not nid:
+            continue
+        tag = _strip_ns(node.tag)
+        if tag == "clipPath":
+            clip_paths.setdefault(nid, node)
+        elif _is_jas_saved_mask(node):
+            saved_masks.setdefault(nid, node)
+    return clip_paths, saved_masks
+
+
+def _is_clip_child_hidden(node: ET.Element) -> bool:
+    styles = _inline_style_map(node)
+    disp = (styles.get("display") or node.get("display") or "").strip().lower()
+    if disp == "none":
+        return True
+    vis = (styles.get("visibility") or node.get("visibility") or "").strip().lower()
+    return vis in ("hidden", "collapse")
+
+
+def _normalize_clip_element(elem: Element, clip_rule: FillRule) -> Element:
+    white = Fill(color=RgbColor(1.0, 1.0, 1.0, 1.0), opacity=1.0)
+    if isinstance(elem, (Polygon, Polyline)):
+        if clip_rule == FillRule.EVENODD and len(elem.points) >= 2:
+            cmds: list[PathCommand] = [MoveTo(elem.points[0][0], elem.points[0][1])]
+            for px_pt, py_pt in elem.points[1:]:
+                cmds.append(LineTo(px_pt, py_pt))
+            cmds.append(ClosePath())
+            return Path(d=tuple(cmds), fill=white, stroke=None, opacity=1.0,
+                        transform=elem.transform, fill_rule=FillRule.EVENODD)
+        return dataclasses.replace(
+            elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    if isinstance(elem, Path):
+        return dataclasses.replace(
+            elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL,
+            fill_rule=clip_rule)
+    if isinstance(elem, (Rect, Ellipse)):
+        return dataclasses.replace(
+            elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    if isinstance(elem, (Text, TextPath)):
+        return dataclasses.replace(
+            elem, fill=white, stroke=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    if isinstance(elem, Line):
+        return dataclasses.replace(
+            elem, stroke=None, stroke_gradient=None,
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    if isinstance(elem, (Group, Layer)):
+        return dataclasses.replace(
+            elem,
+            children=tuple(_normalize_clip_element(c, clip_rule) for c in elem.children),
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+    # Live variants
+    kw: dict = {"opacity": 1.0, "visibility": Visibility.PREVIEW, "blend_mode": BlendMode.NORMAL}
+    if hasattr(elem, "fill"):
+        kw["fill"] = white
+    if hasattr(elem, "stroke"):
+        kw["stroke"] = None
+    return dataclasses.replace(elem, **kw)
+
+
+def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
+    cp_node = _ACTIVE_CLIP_PATHS.get(clip_id)
+    if cp_node is None or clip_id in _VISITING_CLIPS:
+        return None
+    _VISITING_CLIPS.add(clip_id)
+    global _USER_UNIT_SCALE
+    prev_scale = _USER_UNIT_SCALE
+    try:
+        is_obb = cp_node.get("clipPathUnits") == "objectBoundingBox"
+        cp_styles = _inline_style_map(cp_node)
+        outer_rule_str = (cp_styles.get("clip-rule") or cp_node.get("clip-rule") or "").strip().lower()
+        outer_rule = FillRule.EVENODD if outer_rule_str == "evenodd" else FillRule.NONZERO
+        # Parse `<clipPath transform="...">` in outer user units (Chrome-verified).
+        cp_transform = _parse_transform(cp_node)
+
+        if is_obb:
+            _USER_UNIT_SCALE = 1.0
+        children: list[Element] = []
+        for child in cp_node:
+            if _is_clip_child_hidden(child):
+                continue
+            c_styles = _inline_style_map(child)
+            c_rule_str = (c_styles.get("clip-rule") or child.get("clip-rule") or "").strip().lower()
+            if c_rule_str == "evenodd":
+                rule = FillRule.EVENODD
+            elif c_rule_str == "nonzero":
+                rule = FillRule.NONZERO
+            else:
+                rule = outer_rule
+            parsed = _parse_element(child, {})
+            if parsed is not None:
+                children.append(_normalize_clip_element(parsed, rule))
+        _USER_UNIT_SCALE = prev_scale
+
+        if is_obb:
+            bx, by, bw, bh = _gradient_bbox(target)
+            b_mat = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by)
+            combined_tf = cp_transform.multiply(b_mat) if cp_transform is not None else b_mat
+        else:
+            combined_tf = cp_transform
+
+        if not children:
+            subtree: Element = Group(children=(), transform=combined_tf)
+        elif len(children) == 1 and combined_tf is None:
+            subtree = children[0]
+        else:
+            subtree = Group(children=tuple(children), transform=combined_tf)
+
+        parent_clip_val = cp_styles.get("clip-path") or cp_node.get("clip-path")
+        if parent_clip_val:
+            parent_cid = _paint_url_id(parent_clip_val)
+            if parent_cid:
+                parent_mask = _resolve_clip_path(parent_cid, target)
+                if parent_mask is not None:
+                    subtree = with_mask(subtree, parent_mask)
+
+        return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
+                    linked=True, unlink_transform=None)
+    finally:
+        _USER_UNIT_SCALE = prev_scale
+        _VISITING_CLIPS.discard(clip_id)
+
+
+def _resolve_saved_mask(mask_id: str) -> Mask | None:
+    m_node = _ACTIVE_SAVED_MASKS.get(mask_id)
+    if m_node is None or mask_id in _VISITING_MASKS:
+        return None
+    _VISITING_MASKS.add(mask_id)
+    try:
+        children: list[Element] = []
+        for child in m_node:
+            parsed = _parse_element(child, {})
+            if parsed is not None:
+                children.append(parsed)
+        subtree: Element = children[0] if len(children) == 1 else Group(children=tuple(children))
+        clip = _jas_get(m_node, "clip") != "false"
+        invert = _jas_get(m_node, "invert") == "true"
+        disabled = _jas_get(m_node, "disabled") == "true"
+        linked = _jas_get(m_node, "linked") != "false"
+        unlink_tf = _parse_matrix_attr(m_node, f"{{{_JAS_NS}}}unlink-transform") or _parse_matrix_attr(m_node, "jas:unlink-transform")
+        return Mask(subtree=subtree, clip=clip, invert=invert, disabled=disabled,
+                    linked=linked, unlink_transform=unlink_tf)
+    finally:
+        _VISITING_MASKS.discard(mask_id)
+
+
+def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
+    styles = _inline_style_map(node)
+    clip_val = styles.get("clip-path") or node.get("clip-path")
+    clip_mask: Mask | None = None
+    if clip_val:
+        cid = _paint_url_id(clip_val)
+        if cid:
+            clip_mask = _resolve_clip_path(cid, elem)
+    mask_val = styles.get("mask") or node.get("mask") or _jas_get(node, "mask")
+    saved_mask: Mask | None = None
+    if mask_val:
+        mid = _paint_url_id(mask_val)
+        if mid:
+            saved_mask = _resolve_saved_mask(mid)
+    if clip_mask is None and saved_mask is None:
+        return elem
+    if clip_mask is not None and saved_mask is None:
+        return with_mask(elem, clip_mask)
+    if clip_mask is None and saved_mask is not None:
+        return with_mask(elem, saved_mask)
+    # Both clip-path and mask on one element: inner element keeps its id and
+    # wears the clip-path; outer Group has id=None and wears the mask,
+    # transform, opacity, blend_mode, and visibility (SVG §14.4).
+    t = elem.transform
+    op = elem.opacity
+    bm = elem.blend_mode
+    vis = elem.visibility
+    inner = dataclasses.replace(
+        elem, transform=None, opacity=1.0, blend_mode=BlendMode.NORMAL,
+        visibility=Visibility.PREVIEW, mask=clip_mask)
+    return Group(children=(inner,), opacity=op, transform=t,
+                 visibility=vis, blend_mode=bm, mask=saved_mask, id=None)
+
+
 def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
     """Parse an SVG XML element into a document Element, blending and hidden as
     the node says (`_kept_attrs`)."""
@@ -2297,7 +2579,7 @@ def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) ->
     mode, visibility = _blend_mode(node), _visibility(node)
     if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
         elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
-    return elem
+    return _apply_clip_and_mask_attrs(node, elem)
 
 
 def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
@@ -2954,6 +3236,344 @@ def _parse_artboard_options(root: ET.Element):
     return ArtboardOptions(**on)
 
 
+_MAX_GROUP_DEPTH = 64
+_FLATTEN_USE_CLONE_LIMIT = 100_000
+_FLATTEN_INHERITED_ATTRS = (
+    "fill", "fill-opacity", "fill-rule",
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+    "color",
+    "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+    "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
+    "dominant-baseline",
+    "visibility",
+)
+_FLATTEN_NON_VISUAL_TAGS = frozenset({
+    "defs", "style", "title", "desc", "metadata", "script", "namedview",
+    "linearGradient", "radialGradient", "stop",
+    "clipPath", "mask", "filter", "pattern", "marker",
+})
+
+
+def _flatten_parse_style_map(style: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in style.split(";"):
+        if ":" not in item:
+            continue
+        k, v = item.split(":", 1)
+        k = k.strip().lower()
+        v = v.strip()
+        if "!" in v:
+            head, tail = v.rsplit("!", 1)
+            if tail.strip().lower() == "important":
+                v = head.strip()
+        if k and v:
+            out[k] = v
+    return out
+
+
+def _flatten_strip_style_prop(style: str, prop: str) -> str:
+    kept: list[str] = []
+    prop_low = prop.lower()
+    for item in style.split(";"):
+        trimmed = item.strip()
+        if not trimmed:
+            continue
+        if ":" in trimmed:
+            k, _ = trimmed.split(":", 1)
+            if k.strip().lower() == prop_low:
+                continue
+        kept.append(trimmed)
+    return "; ".join(kept)
+
+
+def _flatten_parse_opacity(raw: str) -> float | None:
+    t = raw.strip()
+    try:
+        v = float(t[:-1].strip()) / 100.0 if t.endswith("%") else float(t)
+    except ValueError:
+        return None
+    if not math.isfinite(v):
+        return None
+    return max(0.0, min(1.0, v))
+
+
+def _has_deep_group(root: ET.Element) -> bool:
+    stack: list[tuple[ET.Element, int]] = [(root, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > _MAX_GROUP_DEPTH and _strip_ns(node.tag) == "g":
+            return True
+        for child in node:
+            stack.append((child, depth + 1))
+    return False
+
+
+def _flatten_deep_groups(root: ET.Element) -> bool:
+    """Flatten ``<g>`` elements nested deeper than 64 levels right after XML
+    parsing (row 615). Mirrors Rust ``flatten_deep_groups`` and Swift
+    ``flattenDeepGroups``.
+
+    Priority: first open lossless ``<g>`` elements (no attrs, or ``transform``
+    alone) anywhere in a deep branch; only then open remaining ``<g>`` elements
+    from depth 65 downward.
+    """
+    if not _has_deep_group(root):
+        return False
+
+    elems: list[ET.Element] = []
+    children_idx: list[list[int]] = []
+    depths: list[int] = []
+    is_g_list: list[bool] = []
+    is_tier1_list: list[bool] = []
+    use_targets: set[str] = set()
+
+    extract_stack: list[tuple[int | None, ET.Element, int]] = [(None, root, 0)]
+    while extract_stack:
+        parent_idx, node, depth = extract_stack.pop()
+        idx = len(elems)
+        if parent_idx is not None:
+            children_idx[parent_idx].append(idx)
+        local = _strip_ns(node.tag)
+        is_g = local == "g"
+        is_tier1 = is_g and all(
+            k == "transform" or k == "xmlns" or k.startswith("xmlns:")
+            for k in node.attrib
+        )
+        if local == "use":
+            href = (
+                node.attrib.get("href")
+                or node.attrib.get(f"{{{_XLINK_NS}}}href")
+                or node.attrib.get("xlink:href")
+                or ""
+            ).strip()
+            if href.startswith("#") and len(href) > 1:
+                use_targets.add(href[1:])
+        elems.append(node)
+        children_idx.append([])
+        depths.append(depth)
+        is_g_list.append(is_g)
+        is_tier1_list.append(is_tier1)
+        kids = list(node)
+        for child in reversed(kids):
+            extract_stack.append((idx, child, depth + 1))
+
+    n = len(elems)
+    open_flag = [False] * n
+
+    # Tier 1 (bottom-up): open lossless groups anywhere in a deep branch first.
+    subtree_max_g = [0] * n
+    for i in range(n - 1, -1, -1):
+        max_child_g = 0
+        for c in children_idx[i]:
+            if subtree_max_g[c] > max_child_g:
+                max_child_g = subtree_max_g[c]
+        m = max(max_child_g, depths[i]) if is_g_list[i] else max_child_g
+        if is_tier1_list[i] and m > _MAX_GROUP_DEPTH:
+            open_flag[i] = True
+            subtree_max_g[i] = max(0, max_child_g - 1)
+        else:
+            subtree_max_g[i] = m
+
+    # Tier 2 (top-down): open remaining <g> from depth 65 downward.
+    kept_depth = [0] * n
+    for i in range(n):
+        if not open_flag[i] and is_g_list[i] and kept_depth[i] > _MAX_GROUP_DEPTH:
+            open_flag[i] = True
+        child_depth = kept_depth[i] if open_flag[i] else kept_depth[i] + 1
+        for c in children_idx[i]:
+            kept_depth[c] = child_depth
+
+    class _Carry:
+        __slots__ = ("transforms", "inherited", "opacity", "display_none_depth")
+
+        def __init__(self) -> None:
+            self.transforms: list[str] = []
+            self.inherited: dict[str, list[str]] = {}
+            self.opacity: float = 1.0
+            self.display_none_depth: int = 0
+
+        def is_empty(self) -> bool:
+            return (
+                not self.transforms
+                and self.opacity >= 1.0
+                and self.display_none_depth == 0
+                and all(not v for v in self.inherited.values())
+            )
+
+        def push_group(self, attrib: dict[str, str]):
+            style_map = _flatten_parse_style_map(attrib["style"]) if "style" in attrib else None
+
+            def get_prop(name: str) -> str | None:
+                if style_map is not None and name in style_map:
+                    return style_map[name]
+                return attrib.get(name)
+
+            had_transform = False
+            t = (attrib.get("transform") or "").strip()
+            if t:
+                self.transforms.append(t)
+                had_transform = True
+
+            pushed_attrs: list[str] = []
+            for attr in _FLATTEN_INHERITED_ATTRS:
+                v = get_prop(attr)
+                if v is not None:
+                    vs = v.strip()
+                    if vs and vs.lower() != "inherit":
+                        self.inherited.setdefault(attr, []).append(vs)
+                        pushed_attrs.append(attr)
+
+            prev_opacity = self.opacity
+            op_s = get_prop("opacity")
+            if op_s is not None:
+                op = _flatten_parse_opacity(op_s)
+                if op is not None:
+                    # Multiplying opacity when opening a group is exact for a single child
+                    # and not for siblings that lie over one another; the Row 552 notice covers it.
+                    self.opacity *= op
+
+            had_display_none = False
+            disp = get_prop("display")
+            if disp is not None and disp.strip().lower() == "none":
+                self.display_none_depth += 1
+                had_display_none = True
+
+            return (had_transform, pushed_attrs, prev_opacity, had_display_none)
+
+        def pop_group(self, undo) -> None:
+            had_transform, pushed_attrs, prev_opacity, had_display_none = undo
+            if had_transform:
+                self.transforms.pop()
+            for attr in pushed_attrs:
+                self.inherited[attr].pop()
+            self.opacity = prev_opacity
+            if had_display_none and self.display_none_depth > 0:
+                self.display_none_depth -= 1
+
+        def apply_to(self, attrib: dict[str, str]) -> None:
+            if self.is_empty():
+                return
+            if self.transforms:
+                combined = " ".join(self.transforms)
+                own = (attrib.get("transform") or "").strip()
+                if own:
+                    combined = f"{combined} {own}"
+                attrib["transform"] = combined
+            for attr, stack in self.inherited.items():
+                if stack:
+                    cur = attrib.get(attr)
+                    if cur is None or not cur.strip() or cur.strip().lower() == "inherit":
+                        attrib[attr] = stack[-1]
+            if self.display_none_depth > 0:
+                attrib["display"] = "none"
+            if self.opacity < 1.0:
+                own_op = 1.0
+                from_style = False
+                if "style" in attrib:
+                    sm = _flatten_parse_style_map(attrib["style"])
+                    if "opacity" in sm:
+                        v = _flatten_parse_opacity(sm["opacity"])
+                        if v is not None:
+                            own_op = v
+                            from_style = True
+                if not from_style:
+                    op_s = attrib.get("opacity")
+                    if op_s is not None:
+                        v = _flatten_parse_opacity(op_s)
+                        if v is not None:
+                            own_op = v
+                else:
+                    cleaned = _flatten_strip_style_prop(attrib["style"], "opacity")
+                    if cleaned:
+                        attrib["style"] = cleaned
+                    else:
+                        attrib.pop("style", None)
+                # Multiplying opacity when opening a group is exact for a single child
+                # and not for siblings that lie over one another; the Row 552 notice covers it.
+                combined_op = max(0.0, min(1.0, self.opacity * own_op))
+                attrib["opacity"] = repr(combined_op)
+
+    def build_subtree(start_idx: int, clone: bool, strip_descendant_ids: bool, budget: list[int]) -> ET.Element | None:
+        carry = _Carry()
+        out_stack: list[ET.Element] = []
+        out_children: list[list[ET.Element]] = []
+        work: list[tuple[str, object]] = [("enter", start_idx)]
+
+        while work:
+            kind, payload = work.pop()
+            if kind == "enter":
+                idx = payload  # type: ignore[assignment]
+                is_root = idx == start_idx
+                if not is_root and open_flag[idx]:
+                    undo = carry.push_group(elems[idx].attrib)
+                    work.append(("exit_open", undo))
+                    for c in reversed(children_idx[idx]):
+                        work.append(("enter", c))
+                else:
+                    if budget[0] <= 0:
+                        return None
+                    budget[0] -= 1
+                    orig = elems[idx]
+                    if clone:
+                        node = ET.Element(orig.tag, dict(orig.attrib))
+                        node.text = orig.text
+                        node.tail = orig.tail
+                    else:
+                        node = orig
+                    if not is_root:
+                        if strip_descendant_ids:
+                            node.attrib.pop("id", None)
+                        if _strip_ns(node.tag) not in _FLATTEN_NON_VISUAL_TAGS:
+                            carry.apply_to(node.attrib)
+                    prev_carry = carry
+                    carry = _Carry()
+                    out_stack.append(node)
+                    out_children.append([])
+                    work.append(("exit_kept", prev_carry))
+                    for c in reversed(children_idx[idx]):
+                        work.append(("enter", c))
+            elif kind == "exit_open":
+                carry.pop_group(payload)
+            else:
+                carry = payload  # type: ignore[assignment]
+                finished = out_stack.pop()
+                finished[:] = out_children.pop()
+                if out_children:
+                    out_children[-1].append(finished)
+                else:
+                    return finished
+        return None
+
+    # Stash opened <g> elements whose id is referenced by any <use> before
+    # mutating live nodes.
+    stashed_defs: list[ET.Element] = []
+    clone_budget = [_FLATTEN_USE_CLONE_LIMIT]
+    if use_targets:
+        for i in range(1, n):
+            if open_flag[i]:
+                nid = elems[i].attrib.get("id")
+                if nid and nid in use_targets:
+                    cloned = build_subtree(i, clone=True, strip_descendant_ids=True, budget=clone_budget)
+                    if cloned is not None:
+                        stashed_defs.append(cloned)
+
+    # Rebuild the live tree in place.
+    build_subtree(0, clone=False, strip_descendant_ids=False, budget=[n + 1])
+
+    if stashed_defs:
+        defs_node = next((c for c in root if _strip_ns(c.tag) == "defs"), None)
+        if defs_node is not None:
+            defs_node.extend(stashed_defs)
+        else:
+            defs_tag = f"{{{_SVG_NS}}}defs" if root.tag.startswith(f"{{{_SVG_NS}}}") else "defs"
+            defs_node = ET.Element(defs_tag)
+            defs_node.extend(stashed_defs)
+            root.insert(0, defs_node)
+
+    return True
+
+
 def svg_to_document(svg: str) -> Document:
     """Parse an SVG string and return a Document.
 
@@ -2965,20 +3585,30 @@ def svg_to_document(svg: str) -> Document:
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(children=()),))
+    _flatten_deep_groups(root)
     global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
+    global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
     prev_grads = _ACTIVE_STD_GRADIENTS
     prev_vp = _ACTIVE_VIEWPORT_PT
     prev_miter = _DEFAULT_MITER_LIMIT
+    prev_clips = _ACTIVE_CLIP_PATHS
+    prev_masks = _ACTIVE_SAVED_MASKS
+    prev_vclips = _VISITING_CLIPS
+    prev_vmasks = _VISITING_MASKS
     found_grads: dict[str, dict] = {}
     _collect_std_gradients(root, None, found_grads)
     _resolve_std_gradient_hrefs(found_grads)
     _ACTIVE_STD_GRADIENTS = found_grads
     _ACTIVE_VIEWPORT_PT = _root_viewport_pt(root)
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
+    _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
+    _VISITING_CLIPS = set()
+    _VISITING_MASKS = set()
     try:
         parsed_setup, parsed_prefs = _parse_jas_print_blocks(root)
         parsed_artboards = _parse_artboards(root)
         layers: list[Layer] = []
+        wrapped_at = -1
         # Symbols (master store, SYMBOLS.md §5 / Fork S3): <defs> children parse
         # into doc.symbols (NOT into layers), so masters are never painted in
         # document order. Each <defs> child is its normal element (carrying its
@@ -3002,22 +3632,24 @@ def svg_to_document(svg: str) -> Document:
                 continue
             if isinstance(elem, Layer):
                 layers.append(elem)
-            elif isinstance(elem, Group):
-                # Promote top-level groups to layers (id carried over so a
-                # pinned group identity survives the structural promotion).
+            elif isinstance(elem, Group) and _strip_ns(child.tag) == "g":
+                # Promote top-level <g> groups to layers (id & mask carried over).
                 layers.append(Layer(children=elem.children, name="",
                                     opacity=elem.opacity, transform=elem.transform,
                                     blend_mode=elem.blend_mode, visibility=elem.visibility,
-                                    id=elem.id))
+                                    locked=elem.locked,
+                                    isolated_blending=elem.isolated_blending,
+                                    knockout_group=elem.knockout_group,
+                                    mask=elem.mask, id=elem.id))
             else:
-                # Wrap standalone elements in a default layer
-                if not layers or layers[-1].name:
+                # Wrap standalone elements (including a synthetic Group from
+                # clip-path + mask) in a default layer.
+                if wrapped_at != len(layers):
                     layers.append(Layer(children=(elem,), name=""))
+                    wrapped_at = len(layers)
                 else:
-                    layers[-1] = Layer(
-                        children=layers[-1].children + (elem,),
-                        name="", opacity=layers[-1].opacity,
-                        transform=layers[-1].transform)
+                    layers[-1] = dataclasses.replace(
+                        layers[-1], children=layers[-1].children + (elem,))
         if not layers:
             layers = [Layer(children=())]
         return dedupe_element_ids(normalize_document(Document(
@@ -3031,17 +3663,21 @@ def svg_to_document(svg: str) -> Document:
         _ACTIVE_STD_GRADIENTS = prev_grads
         _ACTIVE_VIEWPORT_PT = prev_vp
         _DEFAULT_MITER_LIMIT = prev_miter
+        _ACTIVE_CLIP_PATHS = prev_clips
+        _ACTIVE_SAVED_MASKS = prev_masks
+        _VISITING_CLIPS = prev_vclips
+        _VISITING_MASKS = prev_vmasks
 
 
 _UNREAD_ORDER = (
     "image",
-    "clip_path",
     "mask",
     "filter",
     "pattern",
     "marker",
     "foreign_object",
     "animation",
+    "deep_groups",
 )
 _UNREAD_NON_RENDERED_CONTAINERS = frozenset({
     "defs", "clipPath", "mask", "filter", "pattern", "marker",
@@ -3124,6 +3760,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     except ET.ParseError:
         return ([], 0, 0)
 
+    flattened_deep_groups = _flatten_deep_groups(root)
     css_rules = _unread_collect_css_rules(root)
     pattern_ids: set[str] = set()
     by_id: dict[str, ET.Element] = {}
@@ -3137,6 +3774,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
                 pattern_ids.add(nid)
 
     found: set[str] = set()
+    if flattened_deep_groups:
+        found.add("deep_groups")
     visited_refs: set[str] = set()
     max_visits = max(total_nodes * 10, 64)
     worklist: list[tuple[ET.Element, bool]] = [(root, False)]
@@ -3168,10 +3807,15 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         if "style" in attrs:
             attrs.update(_unread_parse_css_decls(attrs["style"]))
 
-        if _unread_has_url(attrs.get("clip-path")):
-            found.add("clip_path")
-        if _unread_has_url(attrs.get("mask")):
-            found.add("mask")
+        mask_attr_val = attrs.get("mask")
+        if mask_attr_val:
+            uid = _unread_extract_url_id(mask_attr_val)
+            if uid is not None:
+                m_node = by_id.get(uid)
+                if m_node is None or not _is_jas_saved_mask(m_node):
+                    found.add("mask")
+            elif _unread_has_url(mask_attr_val):
+                found.add("mask")
         if _unread_has_url(attrs.get("filter")):
             found.add("filter")
         for mk in ("marker", "marker-start", "marker-mid", "marker-end"):

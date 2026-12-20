@@ -2402,3 +2402,400 @@ private func everyFieldTspan() -> Tspan {
     #expect(r3.parts.isEmpty)
     #expect(r3.visits <= r3.totalNodes * 10)
 }
+
+private func maxContainerDepth(_ doc: Document) -> Int {
+    var best = 0
+    var stack: [(Element, Int)] = doc.layers.map { (.layer($0), 1) }
+    while let (elem, depth) = stack.popLast() {
+        switch elem {
+        case .layer(let l):
+            if depth > best { best = depth }
+            for c in l.children { stack.append((c, depth + 1)) }
+        case .group(let g):
+            if depth > best { best = depth }
+            for c in g.children { stack.append((c, depth + 1)) }
+        default:
+            break
+        }
+    }
+    return best
+}
+
+private func mulTransform(_ p: Transform, _ q: Transform) -> Transform {
+    Transform(
+        a: p.a * q.a + p.c * q.b,
+        b: p.b * q.a + p.d * q.b,
+        c: p.a * q.c + p.c * q.d,
+        d: p.b * q.c + p.d * q.d,
+        e: p.a * q.e + p.c * q.f + p.e,
+        f: p.b * q.e + p.d * q.f + p.f
+    )
+}
+
+private func walkDocWithCtm(_ doc: Document) -> [(Element, Transform)] {
+    var out: [(Element, Transform)] = []
+    var stack: [(Element, Transform)] = doc.layers.reversed().map { (.layer($0), .identity) }
+    while let (elem, parentCtm) = stack.popLast() {
+        let own = elem.transform
+        let ctm = own.map { mulTransform(parentCtm, $0) } ?? parentCtm
+        out.append((elem, ctm))
+        switch elem {
+        case .layer(let l):
+            for c in l.children.reversed() { stack.append((c, ctm)) }
+        case .group(let g):
+            for c in g.children.reversed() { stack.append((c, ctm)) }
+        default:
+            break
+        }
+    }
+    return out
+}
+
+private func rectWorldBbox(_ r: Rect, _ ctm: Transform) -> (Double, Double, Double, Double) {
+    let pts = [
+        (r.x, r.y),
+        (r.x + r.width, r.y),
+        (r.x, r.y + r.height),
+        (r.x + r.width, r.y + r.height),
+    ]
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    for (x, y) in pts {
+        let wx = ctm.a * x + ctm.c * y + ctm.e
+        let wy = ctm.b * x + ctm.d * y + ctm.f
+        minX = min(minX, wx); minY = min(minY, wy)
+        maxX = max(maxX, wx); maxY = max(maxY, wy)
+    }
+    return (minX, minY, maxX - minX, maxY - minY)
+}
+
+private func colorToHex(_ c: Color) -> String {
+    let (r, g, b, _) = c.toRgba()
+    return String(
+        format: "#%02x%02x%02x",
+        Int((r * 255.0).rounded()),
+        Int((g * 255.0).rounded()),
+        Int((b * 255.0).rounded())
+    )
+}
+
+private func visName(_ v: Visibility) -> String {
+    switch v {
+    case .invisible: return "invisible"
+    case .outline: return "outline"
+    case .preview: return "preview"
+    }
+}
+
+/// Row 615: `svg_deep_groups/deep_groups.json` — 64-level depth cap, Tier-1
+/// priority, transform composition, inherited paint/font/visibility, opacity
+/// multiplication, `<use>` id preservation, and Row 552 notice.
+/// Runs `@MainActor` (8 MB main-thread stack, matching File > Open in the Mac
+/// app; Swift Testing's cooperative worker threads have a 512 KB stack that
+/// unoptimized debug `Element` recursion at depth 64 exceeds).
+@Test @MainActor func svgDeepGroupsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_deep_groups/deep_groups.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 8)
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let doc = svgToDocument(svg)
+
+        let wantDepth = try #require(c["expected_max_depth"] as? Int)
+        let gotDepth = maxContainerDepth(doc)
+        #expect(gotDepth <= wantDepth, "\(name): container depth \(gotDepth) > \(wantDepth)")
+        #expect(gotDepth == wantDepth, "\(name): container depth \(gotDepth) != \(wantDepth)")
+
+        let wantNotice = try #require(c["expected_notice_deep_groups"] as? Bool)
+        let gotNotice = svgUnreadParts(svg).contains("deep_groups")
+        #expect(gotNotice == wantNotice, "\(name): deep_groups notice mismatch")
+
+        let walked = walkDocWithCtm(doc)
+        let rects: [(Rect, Transform)] = walked.compactMap { elem, ctm in
+            if case .rect(let r) = elem { return (r, ctm) }
+            return nil
+        }
+        let texts: [Text] = walked.compactMap { elem, _ in
+            if case .text(let t) = elem { return t }
+            return nil
+        }
+
+        if let expRects = c["expected_rects"] as? [[String: Any]] {
+            #expect(rects.count == expRects.count, "\(name): rect count mismatch")
+            for (idx, ((r, ctm), exp)) in zip(rects, expRects).enumerated() {
+                if let f = exp["fill"] as? String {
+                    let got = r.fill.map { colorToHex($0.color) }
+                    #expect(got == f, "\(name)[\(idx)]: fill mismatch")
+                }
+                if let s = exp["stroke"] as? String {
+                    let got = r.stroke.map { colorToHex($0.color) }
+                    #expect(got == s, "\(name)[\(idx)]: stroke mismatch")
+                }
+                if let sw = exp["stroke_width_pt"] as? Double {
+                    let got = try #require(r.stroke?.width, "\(name)[\(idx)]: missing stroke")
+                    #expect(abs(got - sw) < 1e-3, "\(name)[\(idx)]: stroke_width=\(got), want \(sw)")
+                }
+                if let op = exp["opacity"] as? Double {
+                    #expect(abs(r.opacity - op) < 1e-4, "\(name)[\(idx)]: opacity=\(r.opacity), want \(op)")
+                }
+                if let v = exp["visibility"] as? String {
+                    #expect(visName(r.visibility) == v, "\(name)[\(idx)]: visibility mismatch")
+                }
+                if let wxWant = exp["world_x"] as? Double {
+                    let (wx, wy, ww, wh) = rectWorldBbox(r, ctm)
+                    let wyWant = try #require(exp["world_y"] as? Double)
+                    let wwWant = try #require(exp["world_w"] as? Double)
+                    let whWant = try #require(exp["world_h"] as? Double)
+                    #expect(abs(wx - wxWant) < 1e-2, "\(name)[\(idx)]: world_x=\(wx), want \(wxWant)")
+                    #expect(abs(wy - wyWant) < 1e-2, "\(name)[\(idx)]: world_y=\(wy), want \(wyWant)")
+                    #expect(abs(ww - wwWant) < 1e-2, "\(name)[\(idx)]: world_w=\(ww), want \(wwWant)")
+                    #expect(abs(wh - whWant) < 1e-2, "\(name)[\(idx)]: world_h=\(wh), want \(whWant)")
+                }
+            }
+        }
+
+        if let expTexts = c["expected_texts"] as? [[String: Any]] {
+            #expect(texts.count == expTexts.count, "\(name): text count mismatch")
+            for (idx, (t, exp)) in zip(texts, expTexts).enumerated() {
+                #expect(t.content == (exp["content"] as? String), "\(name)[\(idx)]: content")
+                #expect(t.fontFamily == (exp["font_family"] as? String), "\(name)[\(idx)]: fontFamily")
+                let fsWant = try #require(exp["font_size_pt"] as? Double)
+                #expect(abs(t.fontSize - fsWant) < 1e-2, "\(name)[\(idx)]: fontSize=\(t.fontSize)")
+                #expect(t.fontWeight == (exp["font_weight"] as? String), "\(name)[\(idx)]: fontWeight")
+                #expect(t.fontStyle == (exp["font_style"] as? String), "\(name)[\(idx)]: fontStyle")
+            }
+        }
+
+        if let ekg = c["expected_kept_group"] as? [String: Any] {
+            let wantId = try #require(ekg["id"] as? String)
+            let wantOp = try #require(ekg["opacity"] as? Double)
+            let found: [Group] = walked.compactMap { elem, _ in
+                if case .group(let g) = elem, g.id == wantId { return g }
+                return nil
+            }
+            #expect(found.count == 1, "\(name): expected kept group id=\(wantId)")
+            if let g = found.first {
+                #expect(abs(g.opacity - wantOp) < 1e-4, "\(name): kept group opacity")
+            }
+        }
+
+        if let tid = c["expected_use_target_id"] as? String {
+            let hasRef = walked.contains { elem, _ in
+                if case .live(.reference(let r)) = elem { return r.target.id == tid }
+                return false
+            }
+            let hasSym = doc.symbols.contains { $0.id == tid }
+            #expect(hasRef, "\(name): missing ReferenceElem targeting \(tid)")
+            #expect(hasSym, "\(name): target id \(tid) not found in doc.symbols")
+        }
+    }
+}
+
+/// Row 615: 10,000 nested `<g>` must open, draw, save, print (PDF), and reopen cleanly.
+@Test @MainActor func svgDeepGroups10000OpenSaveReopen() throws {
+    let n = 10_000
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\">"
+        + String(repeating: "<g transform=\"translate(0.01, 0)\">", count: n)
+        + "<rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" fill=\"#ff0000\"/>"
+        + String(repeating: "</g>", count: n)
+        + "</svg>"
+
+    #expect(svgUnreadParts(svg).contains("deep_groups"))
+    let doc = svgToDocument(svg)
+    #expect(maxContainerDepth(doc) <= 64)
+
+    let rects: [(Rect, Transform)] = walkDocWithCtm(doc).compactMap { elem, ctm in
+        if case .rect(let r) = elem { return (r, ctm) }
+        return nil
+    }
+    #expect(rects.count == 1)
+    if let (r, ctm) = rects.first {
+        let (wx, _, ww, _) = rectWorldBbox(r, ctm)
+        #expect(abs(wx - 75.0) < 0.2, "10k world_x=\(wx)")
+        #expect(abs(ww - 15.0) < 0.1, "10k world_w=\(ww)")
+    }
+
+    let saved = documentToSvg(doc)
+    #expect(!svgUnreadParts(saved).contains("deep_groups"))
+    let pdf = documentToPdf(doc)
+    #expect(pdf.starts(with: Data("%PDF-".utf8)), "10k PDF export failed")
+    let reopened = svgToDocument(saved)
+    #expect(maxContainerDepth(reopened) <= 64)
+    let rRects: [(Rect, Transform)] = walkDocWithCtm(reopened).compactMap { elem, ctm in
+        if case .rect(let r) = elem { return (r, ctm) }
+        return nil
+    }
+    #expect(rRects.count == 1)
+    if let (r, ctm) = rRects.first {
+        let (rwx, _, rww, _) = rectWorldBbox(r, ctm)
+        #expect(abs(rwx - 75.0) < 0.2, "reopened world_x=\(rwx)")
+        #expect(abs(rww - 15.0) < 0.1, "reopened world_w=\(rww)")
+    }
+
+    // Tier-2 at scale: 10,000 non-Tier-1 groups carrying opacity & fill
+    let opSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\">"
+        + String(repeating: "<g opacity=\"0.9999\" fill=\"#ff0000\">", count: n)
+        + "<rect x=\"0\" y=\"0\" width=\"20\" height=\"20\"/>"
+        + String(repeating: "</g>", count: n)
+        + "</svg>"
+    let opDoc = svgToDocument(opSvg)
+    #expect(maxContainerDepth(opDoc) <= 64)
+
+    // Deep <g> inside <defs> must also flatten safely
+    let defsSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs>"
+        + String(repeating: "<g>", count: 1_000)
+        + "<rect id=\"m\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\"/>"
+        + String(repeating: "</g>", count: 1_000)
+        + "</defs><use href=\"#m\"/></svg>"
+    let defsDoc = svgToDocument(defsSvg)
+    #expect(maxContainerDepth(defsDoc) <= 64)
+}
+
+/// Row 607 PR A: `svg_clips/clip_paths.json` — `<clipPath>` on opening and saved `<mask>` round-trip.
+@Test func svgClipPathsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_clips/clip_paths.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["clip_cases"] as? [[String: Any]])
+    #expect(cases.count >= 12)
+
+    func elemKind(_ e: Element) -> String {
+        switch e {
+        case .rect: return "rect"
+        case .ellipse: return "ellipse"
+        case .path: return "path"
+        case .group: return "group"
+        case .layer: return "layer"
+        default: return "other"
+        }
+    }
+
+    func findWithParent(_ nodes: [Element], _ id: String, parent: Element? = nil) -> (Element, Element?)? {
+        for n in nodes {
+            if n.id == id { return (n, parent) }
+            let kids: [Element]
+            switch n {
+            case .layer(let l): kids = l.children
+            case .group(let g): kids = g.children
+            default: kids = []
+            }
+            if let found = findWithParent(kids, id, parent: n) { return found }
+        }
+        return nil
+    }
+
+    func assertWhiteOpaqueFillOnly(_ e: Element, _ label: String) {
+        if case .group(let g) = e {
+            for c in g.children { assertWhiteOpaqueFillOnly(c, label) }
+            return
+        }
+        let fill: Fill?
+        let stroke: Stroke?
+        switch e {
+        case .rect(let v): fill = v.fill; stroke = v.stroke
+        case .ellipse(let v): fill = v.fill; stroke = v.stroke
+        case .path(let v): fill = v.fill; stroke = v.stroke
+        case .polygon(let v): fill = v.fill; stroke = v.stroke
+        case .polyline(let v): fill = v.fill; stroke = v.stroke
+        default: fill = nil; stroke = nil
+        }
+        guard let f = fill else { Issue.record("\(label): clip leaf missing fill"); return }
+        let (r, g, b, _) = f.color.toRgba()
+        let gotRgb: [Int] = [Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())]
+        #expect(gotRgb == [255, 255, 255], "\(label): clip leaf fill not white")
+        #expect(abs(f.opacity - 1.0) < 1e-6, "\(label): clip leaf fill opacity != 1")
+        #expect(stroke == nil, "\(label): clip leaf must have stroke=nil")
+        #expect(abs(e.opacity - 1.0) < 1e-6, "\(label): clip leaf opacity != 1")
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let targetId = try #require(c["target_id"] as? String)
+        let doc = svgToDocument(svg)
+        guard let (elem, parent) = findWithParent(doc.layers.map { .layer($0) }, targetId) else {
+            Issue.record("\(name): target id=\(targetId) not found"); continue
+        }
+        let mask = try #require(elem.mask, "\(name): element mask missing")
+        #expect(mask.clip && !mask.invert && !mask.disabled && mask.linked, "\(name): unexpected mask flags")
+        let sub = mask.subtreeElement
+        #expect(elemKind(sub) == (c["expect_subtree_kind"] as? String), "\(name): subtree kind")
+        assertWhiteOpaqueFillOnly(sub, name)
+
+        if let wantTf = c["expect_subtree_transform"] as? [Double] {
+            let tf = try #require(sub.transform, "\(name): subtree transform missing")
+            let gotTf = [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f]
+            for (i, (gv, wv)) in zip(gotTf, wantTf).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): tf[\(i)]=\(gv), expected \(wv)")
+            }
+        }
+        if let fr = c["expect_fill_rule"] as? String {
+            guard case .path(let p) = sub else { Issue.record("\(name): expected path for fill_rule"); continue }
+            let want: FillRule = fr == "evenodd" ? .evenodd : .nonzero
+            #expect(p.fillRule == want, "\(name): fill_rule")
+        }
+        if case .group(let g) = sub {
+            #expect(g.children.count == (c["expect_child_count"] as? Int), "\(name): group child count")
+        }
+        if (c["expect_nested_mask"] as? Bool) == true {
+            #expect(sub.mask != nil, "\(name): nested clipPath mask missing on subtree")
+        }
+        if (c["expect_wrapped_in_group_without_id"] as? Bool) == true {
+            let p = try #require(parent, "\(name): expected outer Group wrapper")
+            #expect(elemKind(p) == "group", "\(name): expected outer group")
+            #expect(p.id == nil, "\(name): outer Group must have id=nil")
+            let pm = try #require(p.mask, "\(name): outer Group missing mask")
+            let psub = pm.subtreeElement
+            #expect(elemKind(psub) == (c["expect_outer_mask_kind"] as? String), "\(name): outer mask kind")
+        }
+    }
+}
+
+@Test func svgSavedMasksRoundtrip() throws {
+    let enabledMask = Mask(
+        subtreeElement: .rect(Rect(x: 15, y: 15, width: 45, height: 45, fill: Fill(color: .white))),
+        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+    )
+    let disabledMask = Mask(
+        subtreeElement: .ellipse(Ellipse(cx: 45, cy: 45, rx: 20, ry: 20, fill: Fill(color: Color(r: 0.5, g: 0.5, b: 0.5)))),
+        clip: false, invert: true, disabled: true, linked: false,
+        unlinkTransform: Transform(a: 1, b: 0, c: 0, d: 1, e: 7.5, f: 15.0)
+    )
+    let doc = Document(layers: [Layer(children: [
+        .rect(Rect(x: 0, y: 0, width: 90, height: 90, fill: Fill(color: Color(r: 1, g: 0, b: 0)), mask: enabledMask, id: "r1")),
+        .rect(Rect(x: 0, y: 0, width: 90, height: 90, fill: Fill(color: Color(r: 0, g: 0, b: 1)), mask: disabledMask, id: "r2")),
+    ])])
+    let svg = documentToSvg(doc)
+    #expect(svg.contains("<mask id=\"jas-m1\""), "missing <mask> def")
+    #expect(svg.contains("mask=\"url(#jas-m1)\""), "missing standard mask= on enabled element")
+    #expect(svg.contains("jas:mask=\"url(#jas-m2)\""), "missing jas:mask= on disabled element")
+    #expect(!svg.replacingOccurrences(of: "jas:mask=\"url(#jas-m2)\"", with: "").contains("mask=\"url(#jas-m2)\""),
+            "disabled mask must not emit standard mask=")
+    let reopened = svgToDocument(svg)
+    let r1 = try #require(reopened.layers.first?.children.first(where: { $0.id == "r1" }))
+    let r2 = try #require(reopened.layers.first?.children.first(where: { $0.id == "r2" }))
+    let m1 = try #require(r1.mask)
+    #expect(m1.clip && !m1.invert && !m1.disabled && m1.linked)
+    if case .rect = m1.subtreeElement {} else { Issue.record("r1 mask subtree not rect") }
+    let m2 = try #require(r2.mask)
+    #expect(!m2.clip && m2.invert && m2.disabled && !m2.linked)
+    let tf = try #require(m2.unlinkTransform)
+    #expect(abs(tf.e - 7.5) < 1e-3 && abs(tf.f - 15.0) < 1e-3)
+    if case .ellipse = m2.subtreeElement {} else { Issue.record("r2 mask subtree not ellipse") }
+
+    // Old jas files without masks open unchanged and re-save with no <mask>.
+    let legacy = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\">\n  <g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(255,0,0)\" stroke=\"none\" id=\"old_r\"/>\n  </g>\n</svg>"
+    let legacyDoc = svgToDocument(legacy)
+    let oldR = try #require(legacyDoc.layers.first?.children.first(where: { $0.id == "old_r" }))
+    #expect(oldR.mask == nil)
+    let legacyOut = documentToSvg(legacyDoc)
+    #expect(!legacyOut.contains("<mask") && !legacyOut.contains("mask="))
+}

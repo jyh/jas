@@ -1,0 +1,156 @@
+"""Shared SVG <clipPath> import and saved <mask> round-trip tests (row 607 PR A)."""
+import json
+import os
+import sys
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(REPO_ROOT, "jas"))
+
+from document.document import Document
+from geometry.element import (
+    Ellipse, Fill, FillRule, Group, Layer, Mask, Path, Rect, RgbColor, Transform,
+)
+from geometry.svg import document_to_svg, svg_to_document
+
+FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_clips", "clip_paths.json")
+
+
+def _kind(elem) -> str:
+    if isinstance(elem, Rect):
+        return "rect"
+    if isinstance(elem, Ellipse):
+        return "ellipse"
+    if isinstance(elem, Path):
+        return "path"
+    if isinstance(elem, Group):
+        return "group"
+    if isinstance(elem, Layer):
+        return "layer"
+    return type(elem).__name__.lower()
+
+
+def _find_with_parent(nodes, target_id, parent=None):
+    for n in nodes:
+        if getattr(n, "id", None) == target_id:
+            return n, parent
+        children = getattr(n, "children", ())
+        found = _find_with_parent(children, target_id, n)
+        if found[0] is not None:
+            return found
+    return None, None
+
+
+def _assert_white_opaque_fill_only(elem, label: str):
+    if isinstance(elem, Group):
+        for c in elem.children:
+            _assert_white_opaque_fill_only(c, label)
+        return
+    assert elem.fill is not None, f"{label}: clip leaf missing fill"
+    r, g, b, a = elem.fill.color.to_rgba()
+    assert (round(r * 255), round(g * 255), round(b * 255)) == (255, 255, 255), (
+        f"{label}: clip leaf fill not white: {(r, g, b)}"
+    )
+    assert abs(elem.fill.opacity - 1.0) < 1e-6, f"{label}: clip leaf fill opacity != 1"
+    assert elem.stroke is None, f"{label}: clip leaf must have stroke=None"
+    assert abs(elem.opacity - 1.0) < 1e-6, f"{label}: clip leaf opacity != 1"
+
+
+def test_svg_clip_paths_corpus():
+    with open(FIXTURE_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["clip_cases"]
+    assert len(cases) >= 12
+
+    for c in cases:
+        name = c["name"]
+        doc = svg_to_document(c["svg"])
+        elem, parent = _find_with_parent(doc.layers, c["target_id"])
+        assert elem is not None, f"{name}: target id={c['target_id']} not found"
+        mask = getattr(elem, "mask", None)
+        assert mask is not None, f"{name}: element mask missing"
+        assert mask.clip is True and mask.invert is False and mask.disabled is False and mask.linked is True, (
+            f"{name}: unexpected mask flags {mask}"
+        )
+        sub = mask.subtree
+        assert _kind(sub) == c["expect_subtree_kind"], (
+            f"{name}: subtree kind={_kind(sub)}, expected {c['expect_subtree_kind']}"
+        )
+        _assert_white_opaque_fill_only(sub, name)
+
+        if "expect_subtree_transform" in c:
+            tf = sub.transform
+            assert tf is not None, f"{name}: subtree transform missing"
+            got_tf = [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f]
+            for i, (g_v, w_v) in enumerate(zip(got_tf, c["expect_subtree_transform"])):
+                assert abs(g_v - w_v) < 1e-3, f"{name}: tf[{i}]={g_v}, expected {w_v}"
+
+        if "expect_fill_rule" in c:
+            assert isinstance(sub, Path), f"{name}: expected Path for fill_rule check"
+            want_fr = FillRule.EVENODD if c["expect_fill_rule"] == "evenodd" else FillRule.NONZERO
+            assert sub.fill_rule == want_fr, f"{name}: fill_rule={sub.fill_rule}, expected {want_fr}"
+
+        if isinstance(sub, Group):
+            assert len(sub.children) == c["expect_child_count"], (
+                f"{name}: group children={len(sub.children)}, expected {c['expect_child_count']}"
+            )
+
+        if c.get("expect_nested_mask"):
+            assert getattr(sub, "mask", None) is not None, f"{name}: nested clipPath mask missing on subtree"
+
+        if c.get("expect_wrapped_in_group_without_id"):
+            assert isinstance(parent, Group), f"{name}: expected outer Group wrapper, got {type(parent)}"
+            assert parent.id is None, f"{name}: outer Group wrapper must have id=None, got {parent.id}"
+            assert parent.mask is not None, f"{name}: outer Group missing mask"
+            assert _kind(parent.mask.subtree) == c["expect_outer_mask_kind"], (
+                f"{name}: outer mask kind={_kind(parent.mask.subtree)}"
+            )
+
+
+def test_svg_saved_masks_roundtrip():
+    enabled_mask = Mask(
+        subtree=Rect(x=15.0, y=15.0, width=45.0, height=45.0, fill=Fill(RgbColor(1.0, 1.0, 1.0))),
+        clip=True, invert=False, disabled=False, linked=True, unlink_transform=None,
+    )
+    disabled_mask = Mask(
+        subtree=Ellipse(cx=45.0, cy=45.0, rx=20.0, ry=20.0, fill=Fill(RgbColor(0.5, 0.5, 0.5))),
+        clip=False, invert=True, disabled=True, linked=False,
+        unlink_transform=Transform(a=1.0, b=0.0, c=0.0, d=1.0, e=7.5, f=15.0),
+    )
+    doc = Document(layers=(Layer(children=(
+        Rect(x=0.0, y=0.0, width=90.0, height=90.0, fill=Fill(RgbColor(1.0, 0.0, 0.0)), id="r1", mask=enabled_mask),
+        Rect(x=0.0, y=0.0, width=90.0, height=90.0, fill=Fill(RgbColor(0.0, 0.0, 1.0)), id="r2", mask=disabled_mask),
+    )),))
+    svg = document_to_svg(doc)
+    assert '<mask id="jas-m1"' in svg, f"missing <mask> def in SVG:\n{svg}"
+    assert 'mask="url(#jas-m1)"' in svg, f"missing standard mask= on enabled element:\n{svg}"
+    assert 'jas:mask="url(#jas-m2)"' in svg, f"missing jas:mask= on disabled element:\n{svg}"
+    assert 'mask="url(#jas-m2)"' not in svg.replace('jas:mask="url(#jas-m2)"', ""), (
+        f"disabled mask must not emit standard mask= attribute:\n{svg}"
+    )
+    reopened = svg_to_document(svg)
+    r1, _ = _find_with_parent(reopened.layers, "r1")
+    r2, _ = _find_with_parent(reopened.layers, "r2")
+    assert r1 is not None and r1.mask is not None
+    assert r1.mask.clip is True and r1.mask.invert is False and r1.mask.disabled is False and r1.mask.linked is True
+    assert isinstance(r1.mask.subtree, Rect)
+    assert r2 is not None and r2.mask is not None
+    assert r2.mask.clip is False and r2.mask.invert is True and r2.mask.disabled is True and r2.mask.linked is False
+    assert r2.mask.unlink_transform is not None
+    assert abs(r2.mask.unlink_transform.e - 7.5) < 1e-3 and abs(r2.mask.unlink_transform.f - 15.0) < 1e-3
+    assert isinstance(r2.mask.subtree, Ellipse)
+
+    # Old jas files without masks open unchanged and re-save with no <mask>.
+    legacy = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"'
+        ' viewBox="0 0 100 100" width="100" height="100">\n'
+        '  <g inkscape:groupmode="layer" inkscape:label="Layer 1">\n'
+        '    <rect x="10" y="10" width="40" height="40" fill="rgb(255,0,0)" stroke="none" id="old_r"/>\n'
+        '  </g>\n'
+        '</svg>'
+    )
+    legacy_doc = svg_to_document(legacy)
+    old_r, _ = _find_with_parent(legacy_doc.layers, "old_r")
+    assert old_r is not None and old_r.mask is None
+    legacy_out = document_to_svg(legacy_doc)
+    assert "<mask" not in legacy_out and "mask=" not in legacy_out

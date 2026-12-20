@@ -634,6 +634,15 @@ private func settleNode(_ node: XMLElement, _ above: Above, root: Bool) {
         return
     default: break
     }
+    // Inside an `objectBoundingBox` `<clipPath>` or `<mask>`, percentage
+    // lengths resolve against the [0, 1] unit square rather than the outer
+    // SVG viewport (SVG 1.1 §14.3.5 / §14.4). Mirrors Rust `foreign::settle_node`.
+    if (tag == "clipPath" && node.said("clipPathUnits") == "objectBoundingBox")
+        || (tag == "mask" && node.said("maskContentUnits") == "objectBoundingBox")
+    {
+        here.wide = 1.0
+        here.tall = 1.0
+    }
     // A live shape's paint is its wrapper's and goes no further.
     if node.said("data-jas-live") != nil { here.named = [:] }
     for case let child as XMLElement in node.children ?? [] { settleNode(child, here, root: false) }
