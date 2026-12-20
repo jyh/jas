@@ -608,6 +608,24 @@
       },
       "notes": "Row 607 PR A: SVG <clipPath> import (userSpaceOnUse, objectBoundingBox, clip-rule, multi-shape union, transforms, nested clipPath, hidden children) and clip+mask ordering alongside saved <mask id='jas-mN'> round-trip."
     },
+    "test_fixtures/svg_radii": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pairs a one-radius <rect>/<ellipse> or currentColor SVG with an explicit twin and asserts identical canonical test JSON in Rust, Swift, and Python",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_one_radius.py)",
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_one_radius_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOneRadiusCorpus)"
+      },
+      "notes": "Row 591(b): SVG 2 single-radius pairing (<rect rx/ry>, <ellipse rx/ry>, auto, explicit 0) and currentColor inheritance across Rust, Swift, and Python."
+    },
     "test_fixtures/svg_masks": {
       "kind": "fixtures",
       "required_consumers": [

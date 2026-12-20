@@ -500,7 +500,7 @@ fn settle_node(node: &mut XmlNode, above: &Above, root: bool) {
         "text" => return settle_text(node, here),
         t if SHAPES.contains(&t) => {
             plain_lengths(node, &here);
-            if t == "rect" { both_corners(node); }
+            if matches!(t, "rect" | "ellipse") { both_corners(node); }
             if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
             write_named(node, &here.named, PAINT);
             return;
@@ -597,7 +597,7 @@ fn plain_lengths(node: &mut XmlNode, here: &Above) {
     remake(node, "r", |s| length(s, diagonal, here.font));
 }
 
-/// A rectangle that names one corner radius has both.
+/// A rectangle or ellipse that names one radius (or `auto` for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 fn both_corners(node: &mut XmlNode) {
     match (node.attrs.get("rx").cloned(), node.attrs.get("ry").cloned()) {
         (Some(v), None) => { node.attrs.insert("ry".into(), v); }
