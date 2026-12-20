@@ -2148,3 +2148,89 @@ private func everyFieldTspan() -> Tspan {
         }
     }
 }
+
+/// Row 606: `svg_gradients/linear_gradients.json` — linear `gradientTransform`,
+/// `userSpaceOnUse` % coords and omitted defaults, and OBB diagonal on non-square shapes.
+@Test func svgLinearGradientsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_gradients/linear_gradients.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+
+    func angleDiff(_ a: Double, _ b: Double) -> Double {
+        var d = (a - b).truncatingRemainder(dividingBy: 360.0)
+        if d > 180.0 { d -= 360.0 }
+        if d < -180.0 { d += 360.0 }
+        return abs(d)
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let doc = svgToDocument(svg)
+        guard case .rect(let r) = doc.layers[0].children[0] else {
+            Issue.record("\(name): expected rect"); continue
+        }
+        let g = try #require(r.fillGradient, "\(name): fillGradient missing")
+        let expectedType = try #require(c["expected_type"] as? String)
+        if expectedType == "linear" {
+            #expect(g.type == .linear, "\(name): expected linear")
+            let wantAngle = try #require(c["expected_angle"] as? Double)
+            #expect(angleDiff(g.angle, wantAngle) < 1e-2,
+                    "\(name): angle=\(g.angle), expected \(wantAngle)")
+            let wantStops = try #require(c["expected_stops"] as? [[String: Any]])
+            #expect(g.stops.count == wantStops.count, "\(name): stop count")
+            for (idx, (got, want)) in zip(g.stops, wantStops).enumerated() {
+                let wloc = try #require(want["location"] as? Double)
+                #expect(abs(got.location - wloc) < 1e-2,
+                        "\(name)[\(idx)]: location=\(got.location), expected \(wloc)")
+                let col = Color.fromHex(got.color) ?? .black
+                let (cr, cg, cb, _) = col.toRgba()
+                let gotRgb = [Int((cr * 255).rounded()), Int((cg * 255).rounded()), Int((cb * 255).rounded())]
+                let wrgb = try #require(want["rgb"] as? [Int])
+                for ch in 0..<3 {
+                    #expect(abs(gotRgb[ch] - wrgb[ch]) <= 1,
+                            "\(name)[\(idx)]: rgb=\(gotRgb), expected \(wrgb)")
+                }
+            }
+        } else {
+            #expect(g.type == .radial, "\(name): expected radial")
+            let wantAr = try #require(c["expected_aspect_ratio"] as? Double)
+            #expect(abs(g.aspectRatio - wantAr) < 1e-1,
+                    "\(name): aspectRatio=\(g.aspectRatio), expected \(wantAr)")
+        }
+    }
+}
+
+/// Row 606: bare `url(#id)` on fill or stroke has an empty fallback and must not
+/// print an "unrecognized SVG color value" warning to stdout.
+@Test func svgUrlPaintEmitsNoStdoutWarning() throws {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+      <defs>
+        <linearGradient id="g">
+          <stop offset="0%" stop-color="#ff0000"/>
+          <stop offset="100%" stop-color="#0000ff"/>
+        </linearGradient>
+      </defs>
+      <rect x="0" y="0" width="100" height="100" fill="url(#g)" stroke="url(#g)" stroke-width="2"/>
+    </svg>
+    """
+    let pipe = Pipe()
+    fflush(stdout)
+    let savedStdout = dup(STDOUT_FILENO)
+    dup2(pipe.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
+    let doc = svgToDocument(svg)
+    fflush(stdout)
+    dup2(savedStdout, STDOUT_FILENO)
+    close(savedStdout)
+    try pipe.fileHandleForWriting.close()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    let captured = String(data: data, encoding: .utf8) ?? ""
+    #expect(!doc.layers.isEmpty)
+    #expect(!captured.contains("unrecognized SVG color"),
+            "unexpected stdout warning: \(captured)")
+}

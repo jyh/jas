@@ -1,0 +1,515 @@
+{
+  "_doc": "Shared standard SVG gradient import fixture (row 606): linear gradientTransform (rotate, translate, scale, skewX, reflection, OBB unit-space translate, href inheritance), userSpaceOnUse percentage coordinates and omitted defaults (linear x2=100%, radial r=50%), and OBB diagonal linear gradients on non-square shapes. Every linear case is verified against Chrome.",
+  "cases": [
+    {
+      "name": "tf_obb_rotate90",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\" gradientTransform=\"rotate(90 0.5 0.5)\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": -90.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 14.644661,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 85.355339,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tf_usu_rotate45",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"10\" y1=\"60\" x2=\"110\" y2=\"60\" gradientTransform=\"rotate(45 60 60)\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": -45.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 14.644661,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 85.355339,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tf_usu_translate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"10\" y1=\"0\" x2=\"60\" y2=\"0\" gradientTransform=\"translate(50 0)\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": 0.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 50.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 85.355339,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tf_obb_scale_half",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\" gradientTransform=\"scale(0.5 1)\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": 0.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 14.644661,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 50.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tf_obb_skewx45",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\" gradientTransform=\"skewX(45)\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": 45.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 50.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tf_obb_reflect_x",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\" gradientTransform=\"translate(1 0) scale(-1 1)\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": -180.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 14.644661,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 85.355339,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tf_obb_translate_unit_space",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0.5\" y2=\"0\" gradientTransform=\"translate(0.5 0)\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": 0.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 50.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 85.355339,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tf_inherited_href",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"base\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\" gradientTransform=\"rotate(90 0.5 0.5)\"><stop offset=\"0\" stop-color=\"#0a0\"/><stop offset=\"1\" stop-color=\"#d0d\"/></linearGradient><linearGradient id=\"g\" href=\"#base\"/></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": -90.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            0,
+            170,
+            0
+          ]
+        },
+        {
+          "location": 14.644661,
+          "rgb": [
+            0,
+            170,
+            0
+          ]
+        },
+        {
+          "location": 85.355339,
+          "rgb": [
+            221,
+            0,
+            221
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            221,
+            0,
+            221
+          ]
+        }
+      ]
+    },
+    {
+      "name": "usu_linear_percent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"10%\" y1=\"0%\" x2=\"90%\" y2=\"0%\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": 0.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 16.058875,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 83.941125,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "usu_linear_default_x2",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": 0.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 7.573593,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 92.426407,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "usu_linear_percent_neg_viewbox",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-60 -60 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"10%\" y1=\"0%\" x2=\"90%\" y2=\"0%\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"-50\" y=\"-50\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": 0.0,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 58.485281,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            92,
+            0,
+            146
+          ]
+        }
+      ]
+    },
+    {
+      "name": "obb_diagonal_nonsquare_wide",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"10\" y=\"40\" width=\"100\" height=\"40\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": -68.198591,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 15.517241,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 84.482759,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "obb_diagonal_nonsquare_tall",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#e00\"/><stop offset=\"1\" stop-color=\"#00e\"/></linearGradient></defs><rect id=\"t\" x=\"40\" y=\"10\" width=\"40\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "linear",
+      "expected_angle": -21.801409,
+      "expected_stops": [
+        {
+          "location": 0.0,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 15.517241,
+          "rgb": [
+            238,
+            0,
+            0
+          ]
+        },
+        {
+          "location": 84.482759,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        },
+        {
+          "location": 100.0,
+          "rgb": [
+            0,
+            0,
+            238
+          ]
+        }
+      ]
+    },
+    {
+      "name": "usu_radial_default_r",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#ff0\"/><stop offset=\"1\" stop-color=\"#00c\"/></radialGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
+      "expected_type": "radial",
+      "expected_aspect_ratio": 120.0
+    }
+  ]
+}

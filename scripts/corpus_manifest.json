@@ -902,6 +902,24 @@
         "swift": "path reference (preference_actions/toggle_brush_library_persistent.json)"
       },
       "notes": "STATUS-jas item 7: actions that write the user's preference overrides. Run inside each runner's preference suite (Swift's PreferenceWriteTests is .serialized), never the shared action corpus, because Swift's overrides are one process-wide store."
+    },
+    "test_fixtures/svg_gradients": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "None needed: every linear case's angle and remapped stops are verified directly against Chrome pixel renders, and each of the three readers imports the SVG and checks angle, stops, and radial aspect ratio against the shared fixture.",
+      "claim_style": {
+        "reference": "path reference (svg_gradients/linear_gradients.json)",
+        "rust": "path reference (svg_gradients/linear_gradients.json, include_str!)",
+        "swift": "path reference (svg_gradients/linear_gradients.json)"
+      },
+      "notes": "Row 606: standard SVG linear/radial gradient import — linear gradientTransform (rotate, translate, scale, skewX, reflection, OBB unit-space translate, href inheritance), userSpaceOnUse percentage coordinates and omitted defaults, and OBB diagonal linear gradients on non-square shapes."
     }
   },
   "known_gaps": [],

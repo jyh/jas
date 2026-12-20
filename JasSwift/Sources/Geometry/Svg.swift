@@ -664,10 +664,12 @@ private struct StdGradientDef {
     let stops: [GradientStop]
 }
 
-/// The standard gradients of the import in progress, by `id`; bound only for
-/// the duration of `svgToDocument`, exactly as `SvgImportUnit` is.
+/// The standard gradients of the import in progress, by `id`, plus the root
+/// SVG viewport `(vw, vh)` in pt for `%` lengths in `userSpaceOnUse` gradients;
+/// bound only for the duration of `svgToDocument`, exactly as `SvgImportUnit` is.
 private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
+    @TaskLocal static var viewportPt: (Double, Double) = (300.0 * pxToPt, 150.0 * pxToPt)
 }
 
 private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?) -> (Color, Double)? {
@@ -803,28 +805,73 @@ private func gradientBBox(_ elem: Element) -> GradientBBox {
 }
 
 /// A standard gradient as the jas gradient that paints the same ramp on
-/// `bbox` (I1b-2). Mirrors Rust's `std_gradient_to_jas`, where the reasoning
-/// is written out: the file's vector is the ramp of a square box of side
-/// `|P1-P0|/sqrt(2)` on its midpoint, remapped onto the element's box.
+/// `bbox` (I1b-2, Row 606). Mirrors Rust's `std_gradient_to_jas`, where the
+/// full affine derivation for `gradientTransform`, `userSpaceOnUse` `%`/default
+/// lengths, and non-square `objectBoundingBox` diagonals is written out.
 private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gradient? {
     guard def.stops.count >= 2 else { return nil }
     let (bx, by, bw, bh) = bbox
-    func num(_ k: String, _ d: Double) -> Double {
+    let (vpW, vpH) = SvgStdGradients.viewportPt
+    func numObb(_ k: String, _ d: Double) -> Double {
         guard let v = def.attrs[k]?.trimmingCharacters(in: .whitespaces) else { return d }
-        if v.hasSuffix("%") { return Double(v.dropLast()).map { $0 / 100 } ?? d }
+        if v.hasSuffix("%") {
+            return Double(v.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } ?? d
+        }
         return Double(v) ?? d
     }
-    func at(_ v: Double, _ origin: Double, _ extent: Double) -> Double {
-        def.userSpace ? toPt(v) : origin + v * extent
+    func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
+        guard let v = def.attrs[k]?.trimmingCharacters(in: .whitespaces) else {
+            return defaultFrac * refPt
+        }
+        if v.hasSuffix("%") {
+            return Double(v.dropLast().trimmingCharacters(in: .whitespaces))
+                .map { ($0 / 100) * refPt } ?? (defaultFrac * refPt)
+        }
+        return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
     }
     if !def.radial {
-        let (x0, y0) = (at(num("x1", 0), bx, bw), at(num("y1", 0), by, bh))
-        let (x1, y1) = (at(num("x2", 1), bx, bw), at(num("y2", 0), by, bh))
-        let d = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).squareRoot()
-        guard d > 0 else { return nil }
-        let angle = atan2(-(y1 - y0), x1 - x0) * (180 / Double.pi) + 0.0  // -0.0 -> 0.0, as Rust
-        let side = d / 2.0.squareRoot()
-        let parent: GradientBBox = ((x0 + x1) / 2 - side / 2, (y0 + y1) / 2 - side / 2, side, side)
+        let (gx0, gy0, gx1, gy1): (Double, Double, Double, Double) = def.userSpace
+            ? (lenUsu("x1", 0, vpW), lenUsu("y1", 0, vpH), lenUsu("x2", 1, vpW), lenUsu("y2", 0, vpH))
+            : (numObb("x1", 0), numObb("y1", 0), numObb("x2", 1), numObb("y2", 0))
+        let vx = gx1 - gx0
+        let vy = gy1 - gy0
+        guard vx * vx + vy * vy > 0 else { return nil }
+        let m = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
+        let detM = m.a * m.d - m.b * m.c
+        guard abs(detM) > 1e-12 else { return nil }
+        let a: Transform = def.userSpace
+            ? m
+            : Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(m)
+        let q0 = a.applyPoint(gx0, gy0)
+        let q1 = a.applyPoint(gx1, gy1)
+        let det = a.a * a.d - a.b * a.c
+        let ux: Double
+        let uy: Double
+        if abs(det) > 1e-12 {
+            let tx = -a.a * vy + a.c * vx
+            let ty = -a.b * vy + a.d * vx
+            let tlen = hypot(tx, ty)
+            guard tlen > 1e-12 else { return nil }
+            let sign: Double = det < 0 ? -1 : 1
+            ux = sign * ty / tlen
+            uy = sign * -tx / tlen
+        } else {
+            let dx = q1.0 - q0.0
+            let dy = q1.1 - q0.1
+            let d = hypot(dx, dy)
+            guard d > 0 else { return nil }
+            ux = dx / d
+            uy = dy / d
+        }
+        let s0 = q0.0 * ux + q0.1 * uy
+        let s1 = q1.0 * ux + q1.1 * uy
+        let span = s1 - s0
+        guard span > 0 && span.isFinite else { return nil }
+        let angle = atan2(-uy + 0.0, ux) * (180 / Double.pi) + 0.0  // -0.0 -> 0.0, as Rust
+        let side = span / 2.0.squareRoot()
+        let midX = (q0.0 + q1.0) / 2
+        let midY = (q0.1 + q1.1) / 2
+        let parent: GradientBBox = (midX - side / 2, midY - side / 2, side, side)
         // Snapped to 1e-9 percent: the remap's arithmetic depends on where the
         // shape sits, and one gradient on same-sized shapes otherwise came back
         // differing in the last bits (flask STATUS §530). As Rust.
@@ -836,7 +883,13 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
                         strokeSubMode: .within, stops: stops, nodes: [])
     }
     let half = max(bw, bh) / 2
-    let r = def.userSpace ? toPt(num("r", 0.5)) : num("r", 0.5) * max(bw, bh)
+    let r: Double
+    if def.userSpace {
+        let vpDiag = hypot(vpW, vpH) / 2.0.squareRoot()
+        r = lenUsu("r", 0.5, vpDiag)
+    } else {
+        r = numObb("r", 0.5) * max(bw, bh)
+    }
     let aspect = half > 0 ? min(max(100 * r / half, 1), 1000) : 100
     return Gradient(type: .radial, angle: 0, aspectRatio: aspect, method: .classic, dither: false,
                     strokeSubMode: .within, stops: def.stops, nodes: [])
@@ -1508,6 +1561,24 @@ private func rootUserUnitPt(_ root: XMLElement) -> Double {
     return pxPerUnit.isFinite && pxPerUnit > 0 ? pxPerUnit * pxToPt : pxToPt
 }
 
+/// Viewport size `(vw, vh)` in pt for resolving `%` lengths in
+/// `gradientUnits="userSpaceOnUse"` (SVG 1.1 §7.10, §13.2.2). Mirrors Rust's
+/// `root_viewport_pt`.
+private func rootViewportPt(_ root: XMLElement) -> (Double, Double) {
+    if let vbRaw = root.attribute(forName: "viewBox")?.stringValue {
+        let vb = vbRaw.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" })
+            .compactMap { Double($0) }
+        if vb.count == 4 && vb[2] > 0 && vb[3] > 0 {
+            return (toPt(vb[2]), toPt(vb[3]))
+        }
+    }
+    let w = root.attribute(forName: "width")?.stringValue.flatMap(absoluteLengthPx)
+        .flatMap { $0 > 0 ? $0 : nil } ?? 300.0
+    let h = root.attribute(forName: "height")?.stringValue.flatMap(absoluteLengthPx)
+        .flatMap { $0 > 0 ? $0 : nil } ?? 150.0
+    return (w * pxToPt, h * pxToPt)
+}
+
 private let namedColors: [String: (Int, Int, Int)] = [
     "aliceblue": (240, 248, 255), "antiquewhite": (250, 235, 215), "aqua": (0, 255, 255),
     "aquamarine": (127, 255, 212), "azure": (240, 255, 255), "beige": (245, 245, 220),
@@ -1650,7 +1721,7 @@ private func parseColorOpt(_ s: String) -> Color? {
 
 private func parseColor(_ s: String) -> Color? {
     let trimmed = s.trimmingCharacters(in: .whitespaces)
-    if trimmed.lowercased() == "none" { return nil }
+    if trimmed.isEmpty || trimmed.lowercased() == "none" { return nil }
     if let c = parseColorOpt(trimmed) { return c }
     print("Warning: unrecognized SVG color value: \(trimmed)")
     return nil
@@ -2057,9 +2128,14 @@ private func textAnchorFromAttr(_ v: String) -> String {
 
 private func parseTransform(_ node: XMLElement) -> Transform? {
     guard let val = node.attribute(forName: "transform")?.stringValue else { return nil }
+    return parseTransformString(val, scaleLengths: true)
+}
+
+private func parseTransformString(_ val: String, scaleLengths: Bool) -> Transform? {
     // nil until the first function, which is then taken AS IS: composing it
     // onto the identity would compute `1*(-0) + 0*1 = +0` and lose the sign
     // of a zero entry, and a saved matrix must reopen bit-exactly.
+    func len(_ v: Double) -> Double { scaleLengths ? toPt(v) : v }
     var acc: Transform? = nil
     var rest = Substring(val).drop(while: { $0.isWhitespace })
     while !rest.isEmpty {
@@ -2072,13 +2148,13 @@ private func parseTransform(_ node: XMLElement) -> Transform? {
         switch (name, args.count) {
         case ("matrix", 6):
             f = Transform(a: args[0], b: args[1], c: args[2], d: args[3],
-                          e: toPt(args[4]), f: toPt(args[5]))
-        case ("translate", 1): f = .translate(toPt(args[0]), 0)
-        case ("translate", 2): f = .translate(toPt(args[0]), toPt(args[1]))
+                          e: len(args[4]), f: len(args[5]))
+        case ("translate", 1): f = .translate(len(args[0]), 0)
+        case ("translate", 2): f = .translate(len(args[0]), len(args[1]))
         case ("scale", 1): f = .scale(args[0], args[0])
         case ("scale", 2): f = .scale(args[0], args[1])
         case ("rotate", 1): f = .rotate(args[0])
-        case ("rotate", 3): f = Transform.rotate(args[0]).aroundPoint(toPt(args[1]), toPt(args[2]))
+        case ("rotate", 3): f = Transform.rotate(args[0]).aroundPoint(len(args[1]), len(args[2]))
         case ("skewX", 1): f = .shear(tan(args[0] * (Double.pi / 180)), 0)
         case ("skewY", 1): f = .shear(0, tan(args[0] * (Double.pi / 180)))
         default: return nil
@@ -2756,7 +2832,9 @@ public func svgToDocument(_ svg: String) -> Document {
     resolveStdGradientHrefs(&gradients)
     return SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root)) {
         SvgStdGradients.$defs.withValue(gradients) {
-            svgRootToDocument(root)
+            SvgStdGradients.$viewportPt.withValue(rootViewportPt(root)) {
+                svgRootToDocument(root)
+            }
         }
     }
 }
