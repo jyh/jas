@@ -119,11 +119,14 @@ store is non-empty (mirroring `print_preferences`):
   standard SVG mechanism for non-rendered reusable definitions and composes with
   the existing F-svg-use decision (import any `<use>` as a live reference). On
   import, `<defs>` children with an `id` become `doc.symbols`.
-  **A copy with a fill or a stroke of its own is a group:** no `<use>` can say
-  it, so it is `<g data-jas-live="reference" data-jas-target="…"
-  data-jas-own-fill="…" data-jas-own-stroke="…">` (the paint in the canonical
-  JSON) round the shapes it draws, which hold no ids and are for other programs
-  only. So is a copy of a hidden original, which a `<use>` would not draw.
+  **A copy with a fill, stroke, or instance transform of its own is a group:** no
+  `<use>` can say it in foreign viewers, so it is `<g data-jas-live="reference"
+  data-jas-target="…" data-jas-own-fill="…" data-jas-own-stroke="…"
+  data-jas-instance-transform="…">` (the paint in canonical JSON, the instance
+  transform as a matrix) round the shapes it draws, which hold no ids and are for
+  other programs only. So is a copy of a hidden original, which a `<use>` would
+  not draw. Older files carrying `data-jas-instance-transform` on a `<use>` still
+  open identically.
   **A foreign `<use>` is a live reference only where that draws what the file
   draws:** the document holds the target, and the target says all its own paint
   (this app's masters always do). A target that takes its paint from each use, a

@@ -3016,3 +3016,37 @@ private func visName(_ v: Visibility) -> String {
         }
     }
 }
+
+@Test func liveCopyWithInstanceTransformSavesAsDrawnGroup() throws {
+    // Row 579: a live copy carrying `data-jas-instance-transform` (even with
+    // no own fill/stroke) cannot be drawn accurately by foreign viewers as a
+    // plain `<use>`, so it must serialize in the SYMBOLS.md §5 group form
+    // with the transformed drawn child inside, and round-trip cleanly.
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures/svg/originals_and_copies.svg")
+    let src = try String(contentsOf: url, encoding: .utf8)
+    let doc = svgToDocument(src)
+    let saved = documentToSvg(doc)
+
+    #expect(saved.contains("<g data-jas-live=\"reference\" data-jas-target=\"bar\" data-jas-instance-transform=\"matrix(3.0,0.0,0.0,3.0,0,0)\""),
+            "expected group form for instance-transformed live copy")
+    #expect(!saved.contains("<use href=\"#bar\" transform=\"matrix(0.0,1.0,-1.0,0.0,300,0)\" id=\"instance\""),
+            "plain <use> drops data-jas-instance-transform in foreign viewers")
+    #expect(saved.contains("<rect x=\"0\" y=\"0\" width=\"20\" height=\"12\" fill=\"rgb(255,0,0)\" stroke=\"none\" transform=\"matrix(3.0,0.0,0.0,3.0,0,0)\"/>"),
+            "expected drawn child carrying instance transform inside group")
+
+    let reopened = svgToDocument(saved)
+    guard let last = reopened.layers[0].children.last,
+          case .live(.reference(let r)) = last else {
+        Issue.record("expected live ReferenceElem on reopen"); return
+    }
+    #expect(r.target.id == "bar")
+    #expect(r.id == "instance")
+    #expect(r.fill == nil && r.stroke == nil)
+    let it = try #require(r.instanceTransform)
+    #expect(abs(it.a - 3.0) < 1e-9 && abs(it.d - 3.0) < 1e-9)
+    let ct = try #require(r.transform)
+    #expect(abs(ct.b - 1.0) < 1e-9 && abs(ct.c - (-1.0)) < 1e-9 && abs(ct.e - 225.0) < 1e-6)
+}

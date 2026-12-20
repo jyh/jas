@@ -139,11 +139,12 @@ func transformedOffSvg(_ t: TransformedElem, common: String, indent: String) -> 
 }
 
 /// A live copy no `<use>` can say, or nil for any other: it has a paint of its
-/// own, or its original is hidden (a `<use>` of a hidden element draws nothing,
-/// and a live copy of one is drawn).
+/// own, an instance transform (a `<use>` cannot carry a second transform in
+/// foreign viewers; row 579), or its original is hidden (a `<use>` of a hidden
+/// element draws nothing, and a live copy of one is drawn).
 func paintedCopySvg(_ r: ReferenceElem, common: String, indent: String) -> String? {
     let names = SvgOriginals.current ?? SvgOriginals(nil)
-    if r.fill == nil, r.stroke == nil, names.resolve(r.target)?.visibility != .invisible { return nil }
+    if r.fill == nil, r.stroke == nil, r.instanceTransform == nil, names.resolve(r.target)?.visibility != .invisible { return nil }
     var said = "reference\" data-jas-target=\"\(escapeXml(r.target.id))\""
     if r.fill != nil { said += " data-jas-own-fill=\"\(escapeXml(canonicalFill(r.fill)))\"" }
     if r.stroke != nil { said += " data-jas-own-stroke=\"\(escapeXml(canonicalStroke(r.stroke)))\"" }
