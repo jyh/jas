@@ -41,6 +41,14 @@ When no text element is selected at all, the panel is fully disabled
   selected style name is parsed into `font-weight` and `font-style` on
   commit.
 
+  **Weights.** `font-weight` is a word (`normal`, `bold`) or a number from 1 to
+  1000 (`300`, `700`), as another program may write it, and a text is drawn,
+  measured and printed in the face of its family nearest to it, in every app:
+  the weight is the one the font's own file says, and the nearest is CSS's (Fonts 4,
+  5.2): from 400 to 500 a heavier one up to 500 and then a lighter, under 400 a
+  lighter one first, over 500 a heavier one first. A range without a weight has its
+  text's. The dropdown shows 600 and more as Bold.
+
 - `FONT_SIZE_DROPDOWN` — `numeric_combo`. Unit: pt. Range 1–1296 pt.
   Presets: 6, 8, 9, 10, 11, 12, 14, 18, 24, 36, 48, 60, 72. No Auto.
   Free numeric input allowed.

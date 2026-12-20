@@ -277,7 +277,7 @@ The code: `geometry/font_file.rs` reads and cuts a font, `geometry/pdf_letters.r
 the fonts of a file, `geometry/pdf_painter.rs` writes a run. `a_page_is_printed_in_its_own_letters`
 (Rust) prints a font whose letters are boxes and compares the page with the boxes drawn.
 
-`the_printed_page_is_the_drawing` (Rust) draws 244 pages with a PDF reader and holds
+`the_printed_page_is_the_drawing` (Rust) draws 249 pages with a PDF reader and holds
 them to the painting corpora of `test_fixtures/paint`; `thePrintedPageIsTheDrawing`
 (Swift) holds each to the Mac's own canvas.
 

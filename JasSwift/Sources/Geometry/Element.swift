@@ -9,16 +9,12 @@ import AppKit
 func renderedTextWidth(_ s: String, family: String, weight: String, style: String, size: Double) -> Double {
     if s.isEmpty { return 0 }
     #if canImport(AppKit)
-    var traits: NSFontDescriptor.SymbolicTraits = []
-    if weight == "bold" { traits.insert(.bold) }
-    if style == "italic" { traits.insert(.italic) }
     // The lookup AND the measure hold the lock (row 178): with the measure
     // outside it, a concurrent run intermittently measured an italic job in
     // the REGULAR face (CI 4dc577dd: Georgia 14.162 pt read 79.364, the
     // regular width, where Georgia-Italic is 80.477), 2 runs in 20 locally.
     return withFontLookup {
-        let baseFont = baseFace(family, size: CGFloat(size))
-        let font = faceWithTraits(baseFont, traits, size: CGFloat(size))
+        let font = faceOf(family, weight: cssWeight(weight), italic: ["italic", "oblique"].contains(style), size: CGFloat(size))
         return Double(NSAttributedString(string: s, attributes: [.font: font]).size().width)
     }
     #else
@@ -64,6 +60,84 @@ func baseFace(_ css: String, size: CGFloat) -> NSFont {
         }
     }
     return NSFont.systemFont(ofSize: size)
+}
+
+/// What CSS calls a weight, as its number: a word or a number in the document.
+func cssWeight(_ said: String) -> Int {
+    switch said {
+    case "bold", "bolder": return 700
+    case "lighter": return 100
+    default: return Int(said).map { min(max($0, 1), 1000) } ?? 400
+    }
+}
+
+/// How far a face's weight is from the one asked for, the least first, as CSS takes
+/// them (Fonts 4, 5.2): a plain text looks heavier up to 500 and then lighter, a light
+/// one lighter, a bold one heavier. Rust's twin is `local_fonts::distance`.
+func weightDistance(_ asked: Int, _ has: Int) -> (Int, Int) {
+    let off = abs(asked - has)
+    switch asked {
+    case has: return (0, 0)
+    case 400...500 where has > asked && has <= 500: return (1, off)
+    case 400...500 where has < asked: return (2, off)
+    case ..<400 where has < asked: return (1, off)
+    case 501... where has > asked: return (1, off)
+    default: return (3, off)
+    }
+}
+
+/// A face of a family: its file's own weight, whether it is slanted, and how to make it.
+private struct FamilyFace { let weight: Int, slanted: Bool, descriptor: CTFontDescriptor }
+
+/// The faces of each family looked at, none of them condensed or extended, and the one
+/// taken for each family, weight and slant. Read and written under ``withFontLookup``.
+nonisolated(unsafe) private var facesOfFamily: [String: [FamilyFace]] = [:]
+nonisolated(unsafe) private var facesFound: [String: CTFontDescriptor] = [:]
+
+/// The faces of `family`. A face's weight is the one its file says (`OS/2`), as browsers
+/// have it: the system has a scale of its own, on which the plain face of Hiragino Sans
+/// is its W3, and its W3 is 300 in CSS.
+private func faces(of family: String) -> [FamilyFace] {
+    if let known = facesOfFamily[family] { return known }
+    let asked = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: family] as CFDictionary)
+    let all = (CTFontDescriptorCreateMatchingFontDescriptors(asked, nil) as? [CTFontDescriptor]) ?? []
+    let faces = all.compactMap { descriptor -> FamilyFace? in
+        let face = CTFontCreateWithFontDescriptor(descriptor, 12, nil), symbols = CTFontGetSymbolicTraits(face)
+        guard symbols.isDisjoint(with: [.traitCondensed, .traitExpanded]) else { return nil }
+        let says = CTFontCopyTable(face, CTFontTableTag(kCTFontTableOS2), []).map { [UInt8]($0 as Data) } ?? []
+        return FamilyFace(weight: says.count > 5 ? Int(says[4]) << 8 | Int(says[5]) : 400, slanted: symbols.contains(.traitItalic), descriptor: descriptor)
+    }
+    facesOfFamily[family] = faces
+    return faces
+}
+
+/// The face of a CSS `font-family` nearest to a weight, upright or slanted, as a browser
+/// takes it. The system's own face has every weight. A name that is one face's
+/// (`HelveticaNeue-Light`) is that face, or the system's bold or slant of it. Called
+/// under ``withFontLookup``.
+func faceOf(_ css: String, weight: Int, italic: Bool, size: CGFloat) -> NSFont {
+    let base = baseFace(css, size: size)
+    let slant: NSFontDescriptor.SymbolicTraits = italic ? .italic : []
+    if base.fontName.hasPrefix(".") {
+        if weight == 400 || weight == 700 { return faceWithTraits(base, weight == 700 ? slant.union(.bold) : slant, size: size) }
+        let scale: [NSFont.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+        let system = NSFont.systemFont(ofSize: size, weight: scale[min(max((weight + 50) / 100, 1), 9) - 1])
+        // Slanted by CoreText, as AppKit's lookup gives a slant of the plain weight.
+        return italic ? coreTextFace(system, .italic, size) ?? faceWithTraits(system, .italic, size: size) : system
+    }
+    let key = "\(css)/\(weight)/\(italic)"
+    if let found = facesFound[key] { return CTFontCreateWithFontDescriptor(found, size, nil) as NSFont }
+    let family = base.familyName ?? ""
+    let named = css.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"'").union(.whitespacesAndNewlines)) }
+    let nearest = { (slanted: Bool) in
+        faces(of: family).filter { $0.slanted == slanted }.min { weightDistance(weight, $0.weight) < weightDistance(weight, $1.weight) }
+    }
+    // A bold that the family has not, or not slanted, is the system's answer.
+    guard !Set(named).isDisjoint(with: [family.lowercased(), "serif", "monospace"]),
+          let face = (italic ? nearest(true) : nil) ?? nearest(false), weight < 600 || face.weight >= 600
+    else { return faceWithTraits(base, weight >= 600 ? slant.union(.bold) : slant, size: size) }
+    facesFound[key] = face.descriptor
+    return CTFontCreateWithFontDescriptor(face.descriptor, size, nil) as NSFont
 }
 
 /// How many trait lookups found no face and measured the base face instead

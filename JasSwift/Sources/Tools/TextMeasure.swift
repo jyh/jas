@@ -12,7 +12,7 @@ import Foundation
 /// Without `ligatures` each letter is a sign of its own, as in a tracked line: the
 /// spacing goes after every letter.
 public func makeMeasurer(family: String, weight: String, style: String, size: Double, ligatures: Bool = true) -> (String) -> Double {
-    let font = resolveFont(family: family, bold: weight == "bold",
+    let font = resolveFont(family: family, weight: weight,
                            italic: style == "italic" || style == "oblique",
                            size: size)
     let attrs: [NSAttributedString.Key: Any] = ligatures ? [.font: font] : [.font: font, .ligature: 0]
@@ -27,23 +27,12 @@ public func makeMeasurer(family: String, weight: String, style: String, size: Do
     }
 }
 
-/// Resolve a CSS `font-family` to an NSFont (``baseFace(_:size:)``), applying
-/// bold / italic symbolic traits. `sans-serif`, and a family this machine does
-/// not have, is the system font, whose descriptor resolves the traits to
-/// actual bold / italic SF variants.
-public func resolveFont(family: String, bold: Bool, italic: Bool,
-                        size: Double) -> NSFont {
+/// Resolve a CSS `font-family`, a weight as the document says it (`bold`, `700`) and a
+/// slant to an NSFont (``faceOf(_:weight:italic:size:)``). `sans-serif`, and a family
+/// this machine does not have, is the system font.
+public func resolveFont(family: String, weight: String, italic: Bool, size: Double) -> NSFont {
     // One lookup at a time (``withFontLookup``, STATUS-jas row 140).
-    withFontLookup { resolveFontUnlocked(family: family, bold: bold, italic: italic, size: size) }
-}
-
-private func resolveFontUnlocked(family: String, bold: Bool, italic: Bool,
-                                 size: Double) -> NSFont {
-    var traits: NSFontDescriptor.SymbolicTraits = []
-    if bold { traits.insert(.bold) }
-    if italic { traits.insert(.italic) }
-    let base = baseFace(family, size: CGFloat(size))
-    return faceWithTraits(base, traits, size: CGFloat(size))
+    withFontLookup { faceOf(family, weight: cssWeight(weight), italic: italic, size: CGFloat(size)) }
 }
 
 /// Deterministic stub measurer used by host-side tests.
@@ -93,19 +82,19 @@ public func textPerCharWidths(_ tspans: [Tspan], element: TextPath) -> [Double] 
 
 /// The face a range is drawn in: its own, over its element's.
 struct RangeFace: Equatable {
-    let family: String, size: Double, bold: Bool, italic: Bool
+    let family: String, size: Double, weight: String, italic: Bool
 
     init(_ t: Tspan, family: String, size: Double, weight: String, style: String) {
         self.family = t.fontFamily ?? family
         self.size = t.fontSize ?? size
-        bold = (t.fontWeight ?? weight) == "bold"
+        self.weight = String(cssWeight(t.fontWeight ?? weight))
         italic = ["italic", "oblique"].contains(t.fontStyle ?? style)
     }
 
-    var font: NSFont { resolveFont(family: family, bold: bold, italic: italic, size: size) }
+    var font: NSFont { resolveFont(family: family, weight: weight, italic: italic, size: size) }
 
     func measurer(ligatures: Bool = true) -> (String) -> Double {
-        makeMeasurer(family: family, weight: bold ? "bold" : "normal", style: italic ? "italic" : "normal", size: size, ligatures: ligatures)
+        makeMeasurer(family: family, weight: weight, style: italic ? "italic" : "normal", size: size, ligatures: ligatures)
     }
 }
 

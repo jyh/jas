@@ -335,7 +335,7 @@ private func cgColor(_ stroke: Stroke) -> CGColor { cgColor(stroke.color, opacit
 private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
     let ranges = v.tspans.filter { !$0.content.isEmpty }.map { t in
         let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
-        let font = resolveFont(family: t.fontFamily ?? v.fontFamily, bold: (t.fontWeight ?? v.fontWeight) == "bold",
+        let font = resolveFont(family: t.fontFamily ?? v.fontFamily, weight: t.fontWeight ?? v.fontWeight,
                                italic: style == "italic" || style == "oblique", size: size)
         let letters = CTLineCreateWithAttributedString(NSAttributedString(string: t.content, attributes: [.font: font, .foregroundColor: color]))
         return (t, size, letters, CTLineGetTypographicBounds(letters, nil, nil, nil))
@@ -1535,7 +1535,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let (sizeScale, _) = parseBaselineShift(v.baselineShift, fontSize: v.fontSize)
         let effectiveFs = v.fontSize * sizeScale
         let font = resolveFont(family: v.fontFamily,
-                               bold: v.fontWeight == "bold",
+                               weight: v.fontWeight,
                                italic: v.fontStyle == "italic" || v.fontStyle == "oblique",
                                size: effectiveFs)
         let color = letterColor(v.fill)
@@ -1582,7 +1582,6 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let (measure, drawContent, perCharW) = (drawn.measure, drawn.content, drawn.widths)
         let (pSegs, lay) = (drawn.paragraphs, drawn.layout)
         let chars = Array(drawContent)
-        let parentBoldFlag = v.fontWeight == "bold"
         let parentItalicFlag = v.fontStyle == "italic" || v.fontStyle == "oblique"
         for line in lay.lines {
             let segChars = chars[line.start..<line.end]
@@ -1630,11 +1629,10 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     let portion = applyTextTransform(effTT, effFV, raw)
                     let effFamily = t.fontFamily ?? v.fontFamily
                     let effSize = t.fontSize ?? effectiveFs
-                    let effBold = t.fontWeight.map { $0 == "bold" } ?? parentBoldFlag
                     let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
                         ?? parentItalicFlag
                     let tFont = resolveFont(family: effFamily,
-                                            bold: effBold, italic: effItalic,
+                                            weight: t.fontWeight ?? v.fontWeight, italic: effItalic,
                                             size: effSize)
                     var pAttrs: [NSAttributedString.Key: Any] = [
                         .font: tFont,

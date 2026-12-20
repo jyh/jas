@@ -42,7 +42,7 @@ private func embeddedFace(_ name: String) -> (bold: Bool, italic: Bool) {
 }
 
 private func canvasFace(_ w: String, _ st: String) -> (bold: Bool, italic: Bool) {
-    let t = resolveFont(family: "sans-serif", bold: w == "bold", italic: st == "italic", size: 12)
+    let t = resolveFont(family: "sans-serif", weight: w, italic: st == "italic", size: 12)
         .fontDescriptor.symbolicTraits
     return (t.contains(.bold), t.contains(.italic))
 }
