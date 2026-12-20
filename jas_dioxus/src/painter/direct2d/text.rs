@@ -285,7 +285,7 @@ impl Resolved {
     }
 
     fn mapped(&self, c: char) -> Option<(usize, u16)> {
-        let (font, _scale) = self.map(c).filter(|_| false)?; // RED FIRST: the fallback answers nothing
+        let (font, _scale) = self.map(c)?;
         let face = unsafe { font.CreateFontFace().ok()? };
         let g = glyph_in(&face, c);
         if g == 0 {
