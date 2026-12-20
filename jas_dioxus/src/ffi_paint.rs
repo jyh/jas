@@ -1906,7 +1906,7 @@ mod tests {
     /// panel says, on every kind of shape (STROKE.md, How a stroke is drawn).
     #[test]
     fn a_stroke_looks_as_the_panel_says() {
-        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 42);
+        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 50);
     }
 
     /// `paint/text.json`, read from the surface: a text looks as the Character panel
@@ -1922,9 +1922,9 @@ mod tests {
         assert!(cases.len() >= floor, "the corpus shrank");
         let _brushes = crate::algorithms::brush_json::register_brush_libraries(corpus["brushes"].clone());
         let wrong: Vec<String> = cases.iter().filter_map(|c| {
-            let pixels = |body: &str| {
+            let pixels = |defs: &str, body: &str| {
                 let doc = crate::geometry::svg::svg_to_document(&format!(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>{body}</g></svg>"));
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><defs>{defs}</defs><g>{body}</g></svg>"));
                 let (dev, ctx) = warp();
                 let t = tex_wh(&dev, false, 300, 300);
                 let surface: IDXGISurface = t.cast().expect("surface");
@@ -1932,7 +1932,9 @@ mod tests {
                 assert_eq!(rc, JAS_PAINT_OK, "{}", c["name"]);
                 read_wh(&dev, &ctx, &t, 300, 300)
             };
-            let (a, b) = (pixels(c["drawn"].as_str().unwrap()), pixels(c["same_as"].as_str().unwrap()));
+            let defs = c["defs"].as_str().unwrap_or_default();
+            let same_defs = c["same_defs"].as_str().unwrap_or(defs);
+            let (a, b) = (pixels(defs, c["drawn"].as_str().unwrap()), pixels(same_defs, c["same_as"].as_str().unwrap()));
             let inked = b.chunks(4).filter(|p| p[3] > 0).count();
             let near = if c["curved"] == true { 140 } else { 2 };
             let off = if file == "text" { crate::painter::corpus::apart(300, 4, &a, &b) } else {

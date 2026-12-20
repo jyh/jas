@@ -4510,3 +4510,94 @@ fn the_box_for_brushes_text_and_compounds() {
     let sc_b = painted_box(&scaled_cal).expect("transformed calligraphic brush");
     assert!((sc_b.0 - 20.0).abs() < 1e-6 && (sc_b.1 - 40.0).abs() < 1e-6 && (sc_b.2 - 160.0).abs() < 1e-6 && (sc_b.3 - 40.0).abs() < 1e-6, "scaled cal: {sc_b:?}");
 }
+
+/// Row 598: a stroke gradient survives width profile, arrowheads (filled and
+/// hollow), and all four brush types (calligraphic, art, pattern, bristle).
+#[test]
+fn stroke_gradient_survives_width_profile_brush_and_arrowheads() {
+    use crate::painter::Brush;
+    let _libs = crate::algorithms::brush_json::register_brush_libraries(serde_json::json!({
+        "g98": {"brushes": [
+            {"slug": "cal", "type": "calligraphic", "angle": 0, "roundness": 100, "size": 12},
+            {"slug": "art", "type": "art", "artwork": {"width": 100, "height": 10, "polygons": [[[0,0],[100,0],[100,10],[0,10]]]}},
+            {"slug": "pat", "type": "pattern", "tiles": {"side": {"width": 25, "height": 10, "polygons": [[[0,0],[25,0],[25,10],[0,10]]]}}},
+            {"slug": "bri", "type": "bristle", "size": 10, "density": 50, "thickness": 50, "opacity": 60}
+        ]}
+    }));
+    let paint = |e: &Element| -> Vec<Command> {
+        let mut p = RecordingPainter::new();
+        emit_element(&mut p, e, 1.0);
+        p.commands().to_vec()
+    };
+    let line_pts = vec![
+        StrokeWidthPoint { t: 0.0, width_left: 6.0, width_right: 6.0 },
+        StrokeWidthPoint { t: 1.0, width_left: 6.0, width_right: 6.0 },
+    ];
+    // 1. Width profile on a Line
+    let wp_line = Element::Line(LineElem {
+        x1: 40.0, y1: 100.0, x2: 200.0, y2: 100.0,
+        stroke: Some(stroke(Color::BLACK, 16.0)),
+        width_points: line_pts.clone(),
+        common: common(),
+        stroke_gradient: Some(linear_grad(0.0)),
+    });
+    let wp_cmds = paint(&wp_line);
+    assert!(wp_cmds.iter().any(|c| matches!(c, Command::FillPath { brush: Brush::Linear(_), .. })),
+        "width profile on line dropped stroke gradient: {wp_cmds:?}");
+
+    // 2. Filled arrowhead on a Line
+    let mut arrow_st = stroke(Color::BLACK, 8.0);
+    arrow_st.end_arrow = Arrowhead::SimpleArrow;
+    let arrow_line = Element::Line(LineElem {
+        x1: 40.0, y1: 100.0, x2: 200.0, y2: 100.0,
+        stroke: Some(arrow_st),
+        width_points: vec![],
+        common: common(),
+        stroke_gradient: Some(linear_grad(0.0)),
+    });
+    let arrow_cmds = paint(&arrow_line);
+    assert!(arrow_cmds.iter().any(|c| matches!(c, Command::FillPath { brush: Brush::Linear(_), .. })),
+        "filled arrowhead dropped stroke gradient: {arrow_cmds:?}");
+
+    // 3. Hollow (outline) arrowhead: interior stays white, border takes gradient
+    let mut hollow_st = stroke(Color::BLACK, 8.0);
+    hollow_st.end_arrow = Arrowhead::OpenSquare;
+    let hollow_line = Element::Line(LineElem {
+        x1: 40.0, y1: 100.0, x2: 200.0, y2: 100.0,
+        stroke: Some(hollow_st),
+        width_points: vec![],
+        common: common(),
+        stroke_gradient: Some(linear_grad(0.0)),
+    });
+    let hollow_cmds = paint(&hollow_line);
+    assert!(hollow_cmds.iter().any(|c| matches!(c, Command::FillPath { brush: Brush::Solid(c), .. } if *c == Color::WHITE)),
+        "hollow arrowhead should keep white fill: {hollow_cmds:?}");
+    let stroked_linear = hollow_cmds.iter().filter(|c| matches!(c, Command::StrokePath { brush: Brush::Linear(_), .. })).count();
+    assert_eq!(stroked_linear, 2, "both shaft and hollow arrowhead outline must use stroke gradient: {hollow_cmds:?}");
+
+    // 4. All four brush types on a Path
+    let base_path = |slug: &str| Element::Path(PathElem {
+        d: vec![PathCommand::MoveTo { x: 40.0, y: 100.0 }, PathCommand::LineTo { x: 200.0, y: 100.0 }],
+        fill: None,
+        stroke: Some(stroke(Color::BLACK, 16.0)),
+        fill_rule: FillRule::NonZero,
+        width_points: vec![],
+        stroke_brush: Some(format!("g98/{slug}")),
+        stroke_brush_overrides: None,
+        common: common(),
+        fill_gradient: None,
+        stroke_gradient: Some(linear_grad(0.0)),
+    });
+    for slug in ["cal", "art", "pat"] {
+        let cmds = paint(&base_path(slug));
+        assert!(cmds.iter().any(|c| matches!(c, Command::FillPath { brush: Brush::Linear(_), .. })),
+            "{slug} brush dropped stroke gradient: {cmds:?}");
+        assert!(!cmds.iter().any(|c| matches!(c, Command::FillPath { brush: Brush::Solid(_), .. })),
+            "{slug} brush fell back to solid stroke color: {cmds:?}");
+    }
+    let bri_cmds = paint(&base_path("bri"));
+    assert!(bri_cmds.iter().any(|c| matches!(c, Command::StrokePath { brush: Brush::Linear(_), paint_alpha, .. } if *paint_alpha < 0.99)),
+        "bristle brush dropped stroke gradient or bristle alpha: {bri_cmds:?}");
+    assert!(!bri_cmds.iter().any(|c| matches!(c, Command::StrokePath { brush: Brush::Solid(_), .. })),
+        "bristle brush fell back to solid stroke color: {bri_cmds:?}");
+}
