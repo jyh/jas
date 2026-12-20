@@ -2846,15 +2846,13 @@ fn run_yaml_effect(
     // pdf_filename_for_tab.
     if let Some(spec) = eff.get("geometry.export_pdf").and_then(|v| v.as_object()) {
         let Some(tab) = st.tabs.get(st.active_tab) else { return deferred; };
-        let _brushes = crate::algorithms::brush_json::register_brush_libraries(st.brush_libraries.clone());
-        let bytes = crate::geometry::pdf::document_to_pdf(tab.model.document());
         let hint = spec
             .get("filename_hint")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(String::from)
             .unwrap_or_else(|| pdf_filename_for_tab(&tab.model.filename));
-        crate::workspace::clipboard::download_bytes(&hint, &bytes, "application/pdf");
+        crate::workspace::clipboard::export_pdf(tab.model.document(), &st.brush_libraries, hint);
         return deferred;
     }
 

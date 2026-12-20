@@ -57,7 +57,7 @@ fn spelled(text: &str) -> String {
             '\u{2212}' => out.push('–'),
             '\u{2010}' | '\u{2011}' => out.push('-'),
             '\u{2000}'..='\u{200a}' | '\u{202f}' => out.push(' '),
-            '\u{200b}' | '\u{feff}' => {}
+            '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{fe00}'..='\u{fe0f}' => {}
             c => out.push(c),
         }
     }
@@ -210,6 +210,8 @@ mod tests {
         assert_eq!(string("日本"), "??");
         // What other programs write for letters the faces do have.
         assert_eq!(string("\u{fb01}x\u{fb03} \u{2212}0.5\u{2009}a\u{2011}b\u{200b}"), "fixffi \\2260.5 a-b");
+        // A letter that is never seen is not a question mark: what joins two, or says how one looks.
+        assert_eq!(string("a\u{200d}b\u{200c}\u{2060}c\u{fe0f}"), "abc");
     }
 
     /// Widths a reader of the faces' metrics files can check by hand, one in each

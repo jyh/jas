@@ -1283,6 +1283,11 @@ mod tests {
                 "the endpoint must survive even though the curvature does not: {out:?}");
     }
 
+    /// Printed as where the platform has no face to give, so that its letters can be read here.
+    fn in_standard_faces(doc: &Document) -> Vec<u8> {
+        document_to_pdf_in(doc, &(Rc::new(|_: &str| vec![]) as Faces))
+    }
+
     /// The effective text matrix at the `Tj` that shows `needle`, computed
     /// by applying each `Td`/`Tm` in its BT…ET block the way a PDF reader
     /// does (PDF 1.7 §9.4.2: `Td` translates the line matrix, `Tm` REPLACES
@@ -1329,7 +1334,7 @@ mod tests {
         // own `x`/`y` (the SVG baseline, px -> pt), never from the model.
         let (bx, by) = (120.0 * 72.0 / 96.0, 260.0 * 72.0 / 96.0);
         assert!((t.y - by).abs() > 1.0, "fixture must separate the line top from the baseline");
-        let bytes = document_to_pdf(&doc);
+        let bytes = in_standard_faces(&doc);
         let s = String::from_utf8_lossy(&bytes);
         let m = text_matrix_at(&s, "HELLO");
         assert!((m[4] - bx).abs() < 1e-3 && (m[5] - by).abs() < 1e-3,
@@ -1351,7 +1356,7 @@ mod tests {
             (r#"font-family="Courier New, monospace" font-weight="bold""#, "Courier-Bold"),
         ] {
             let svg = format!(r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><text x="10" y="20" font-size="12" {attrs}>FACE</text></svg>"#);
-            let s = String::from_utf8_lossy(&document_to_pdf(&crate::geometry::svg::svg_to_document(&svg))).to_string();
+            let s = String::from_utf8_lossy(&in_standard_faces(&crate::geometry::svg::svg_to_document(&svg))).to_string();
             let tj = s.find("(FACE) Tj").expect("shown");
             let bt = s[..tj].rfind("BT\n/F").expect("its BT");
             let font = s[bt + 5..].split_whitespace().next().unwrap();
@@ -1367,7 +1372,7 @@ mod tests {
         let Element::Text(mut t) = doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("a text") };
         t.tspans[0].content = "one\ntwo".into();
         doc = doc.replace_element(&vec![0, 0], Element::Text(t));
-        let s = String::from_utf8_lossy(&document_to_pdf(&doc)).into_owned();
+        let s = String::from_utf8_lossy(&in_standard_faces(&doc)).into_owned();
         let (one, two) = (text_matrix_at(&s, "one"), text_matrix_at(&s, "two"));
         // 12 px is 9 pt, and a line is 1.2 sizes from the next.
         assert!(one[4] == two[4] && (two[5] - one[5] - 10.8).abs() < 1e-3, "{one:?} {two:?}");
@@ -1430,7 +1435,7 @@ mod tests {
             }).expect("one text");
             let w = crate::text_measure::on_a_page(crate::text_measure::page_measurer,
                 || crate::text_measure::try_make_measurer("normal normal sans-serif", t.font_size).expect("a page has one"))("HELLO");
-            let s = String::from_utf8_lossy(&document_to_pdf(&doc)).to_string();
+            let s = String::from_utf8_lossy(&in_standard_faces(&doc)).to_string();
             let m = text_matrix_at(&s, "HELLO");
             let want = 120.0 * 72.0 / 96.0 - k * w;
             assert!((m[4] - want).abs() < 1e-3, "{anchor}: origin x {} != {want}", m[4]);

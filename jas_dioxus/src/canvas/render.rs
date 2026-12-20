@@ -4242,6 +4242,21 @@ mod laid_out_runs_pixel_tests {
         looks_like_its_twin("text", include_str!(concat!("../../../test_fixtures/", "paint/text.json")), 37);
     }
 
+    /// A family whose name CSS does not read bare is drawn in its own letters, which are
+    /// boxes here: alone, with a smaller one after it, and along a path.
+    #[wasm_bindgen_test]
+    async fn a_family_with_a_number_in_its_name_is_drawn() {
+        crate::workspace::local_fonts::browser_tests::run("const f = new FontFace('Boxes 2', bytes.slice()); await f.load(); document.fonts.add(f)",
+            &crate::geometry::font_file::boxes::file()).await;
+        let text = "font-family=\"Boxes 2\" font-size=\"40\" fill=\"rgb(30,60,90)\" stroke=\"none\"";
+        let boxed = |x: f64, w: f64, h: f64| format!("<rect x=\"{x}\" y=\"{}\" width=\"{w}\" height=\"{h}\" fill=\"rgb(30,60,90)\" stroke=\"none\"/>", 60.0 - h);
+        looks_like_its_twin("text", &serde_json::json!({ "cases": [
+            { "name": "alone", "drawn": format!("<text x=\"20\" y=\"60\" {text}>A</text>"), "same_as": boxed(24.0, 16.0, 28.0) },
+            { "name": "styled", "drawn": format!("<text x=\"20\" y=\"60\" {text}>A<tspan font-size=\"20\">A</tspan></text>"), "same_as": boxed(24.0, 16.0, 28.0) + &boxed(46.0, 8.0, 14.0) },
+            { "name": "on a path", "drawn": format!("<text {text}><textPath path=\"M20,60 L200,60\">A</textPath></text>"), "same_as": boxed(24.0, 16.0, 28.0) },
+        ] }).to_string(), 3);
+    }
+
     fn looks_like_its_twin(file: &str, corpus: &str, floor: usize) {
         let corpus: serde_json::Value = serde_json::from_str(corpus).unwrap();
         let cases = corpus["cases"].as_array().unwrap();

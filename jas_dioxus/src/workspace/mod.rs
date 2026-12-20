@@ -59,6 +59,7 @@ pub(crate) mod test_hook;
 // one per-verb body. Promoted from the web-gated harness `apply_workspace_op`.
 // NOT gated: it is the shared body a cross-language corpus pins.
 pub mod layout_apply;
+pub(crate) mod local_fonts;
 // Where the Left and Bottom anchored docks are drawn (WORKSPACE.md
 // §"Anchored Docks by Edge"). NOT gated: it is arithmetic over the layout.
 pub mod edge_dock;

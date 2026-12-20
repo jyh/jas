@@ -129,9 +129,13 @@ impl FontFile {
         self.thousandths(u16_at(self.table(b"hmtx"), 4 * i).unwrap_or(0).into())
     }
 
-    /// Whether the outlines are those of a weight: a face that can be any holds one.
-    pub fn is_at_weight(&self, weight: u16) -> bool {
-        !self.tables.contains_key(b"fvar") || u16_at(self.table(b"OS/2"), 4) == Some(weight)
+    /// Whether it is a face that can be any weight or width, whose outlines are those of one.
+    pub fn varies(&self) -> bool {
+        self.tables.contains_key(b"fvar")
+    }
+
+    pub fn weight(&self) -> u16 {
+        u16_at(self.table(b"OS/2"), 4).unwrap_or(400)
     }
 
     /// The number by which a page calls a glyph: a font ordered by character
@@ -152,7 +156,7 @@ impl FontFile {
         let fixed = u32_at(post, 12).unwrap_or(0) != 0;
         let (up, down) = (n(self.table(b"hhea"), 4), n(self.table(b"hhea"), 6));
         let capitals = Some(n(os2, 88)).filter(|h| *h > 0.0 && u16_at(os2, 0) >= Some(2)).unwrap_or(up);
-        let heavy = u16_at(os2, 4).unwrap_or(400) as f64 / 65.0;
+        let heavy = self.weight() as f64 / 65.0;
         format!("/Flags {} /FontBBox [{} {} {} {}] /ItalicAngle {angle} /Ascent {up} /Descent {down} /CapHeight {capitals} /StemV {}",
             4 + fixed as u32 + if angle != 0.0 { 64 } else { 0 }, n(head, 36), n(head, 38), n(head, 40), n(head, 42), (50.0 + heavy * heavy).round())
     }
@@ -409,6 +413,15 @@ pub(crate) mod boxes {
                         (*b"hmtx", be(&[1000, 0, 600, 100, 700, 400, 300, 0, 1000, 100, 0])), (*b"maxp", maxp), (*b"name", name), (*b"OS/2", os2), (*b"post", post)])
     }
 
+    /// The whole file.
+    pub fn file() -> Vec<u8> {
+        file_of_tables(tables())
+    }
+
+    pub fn file_of_tables(of: BTreeMap<Tag, Vec<u8>>) -> Vec<u8> {
+        file_of(of.into_iter().collect())
+    }
+
     pub fn font(of: &BTreeMap<Tag, Vec<u8>>) -> Option<FontFile> {
         FontFile::from_tables(|t| of.get(t).cloned())
     }
@@ -475,13 +488,22 @@ mod tests {
         for (c, glyph, wide) in [('A', 1, 600.0), ('B', 2, 700.0), (' ', 3, 300.0), ('日', 4, 1000.0)] {
             assert_eq!((f.glyph(c), f.advance(glyph)), (Some(glyph), wide), "{c}");
         }
-        for c in ['C', '@', '本', '\u{1f600}', '\u{ffff}', '\0'] { assert_eq!(f.glyph(c), None, "{c:?}"); }
+        // The last one before a space is told from a B by its range alone.
+        for c in ['C', '@', '本', '\u{1f}', '\u{1f600}', '\u{ffff}', '\0'] { assert_eq!(f.glyph(c), None, "{c:?}"); }
         assert_eq!(f.advance(5), 1000.0, "a glyph past the widths has the last one");
         assert_eq!(f.name(), "Boxes");
 
         let mut of = boxes::tables();
         of.get_mut(b"loca").unwrap()[4..6].copy_from_slice(&[0, 0]);
         assert_eq!(boxes::font(&of).unwrap().glyph('A'), None, "nothing is drawn for it");
+
+        // What is said of a face is in thousandths of the size, whatever its own units.
+        let mut of = boxes::tables();
+        of.get_mut(b"head").unwrap()[18..20].copy_from_slice(&2000u16.to_be_bytes());
+        let fine = boxes::font(&of).unwrap();
+        assert_eq!(fine.advance(1), 300.0);
+        let says = |f: &FontFile| f.description().split("/ItalicAngle").next().unwrap().to_string();
+        assert_eq!((says(&f), says(&fine)), ("/Flags 4 /FontBBox [0 0 999 999] ".to_string(), "/Flags 4 /FontBBox [0 0 500 500] ".to_string()));
     }
 
     /// The longer list, for letters past the first 65,536, is taken where there is
@@ -566,6 +588,34 @@ mod tests {
             if g < 2 { assert_eq!(cut[*from..*to], was[*from..*to]); continue }
             assert!(cut[*from] == 14 && cut[from + 1..*to].iter().all(|b| *b == 0), "{g}");
         }
+    }
+
+    /// The shorter ways of writing a collection's numbers: a first one and how many follow it.
+    #[test]
+    fn a_collections_numbers_are_read_in_each_of_their_ways() {
+        assert_eq!(codes_at(&[0, 0, 7, 0, 9], 0, 3), Some(vec![0, 7, 9]));
+        assert_eq!(codes_at(&[1, 0, 7, 2, 0, 20, 1], 0, 6), Some(vec![0, 7, 8, 9, 20, 21]));
+        assert_eq!(codes_at(&[2, 1, 0, 0, 3], 0, 4), Some(vec![0, 256, 257, 258]));
+        assert_eq!((codes_at(&[1, 0, 7, 2], 0, 6), codes_at(&[3, 0, 7, 2], 0, 2)), (None, None));
+    }
+
+    /// What a glyph is made of, whatever is said of where each part goes.
+    #[test]
+    fn a_glyph_names_its_parts() {
+        let made = |parts: &[(u16, u16)]| {
+            let mut out = vec![0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0];
+            for (i, (how, g)) in parts.iter().enumerate() {
+                let more = if i + 1 < parts.len() { 0x20 } else { 0 };
+                out.extend([how | more, *g].iter().flat_map(|w| w.to_be_bytes()));
+                let places = if how & 1 != 0 { 4 } else { 2 };
+                let scale = if how & 0x80 != 0 { 8 } else if how & 0x40 != 0 { 4 } else if how & 8 != 0 { 2 } else { 0 };
+                out.extend(vec![0x55; places + scale]);
+            }
+            out
+        };
+        // Places in bytes and in words; one scale, two, and a turn.
+        assert_eq!(parts(&made(&[(0, 7), (1, 8), (8, 9), (0x41, 10), (0x80, 11), (1, 12)])), [7, 8, 9, 10, 11, 12]);
+        assert_eq!((parts(&[0, 1, 0, 0]), parts(&made(&[(1, 5)])[..12])), (vec![], vec![]));
     }
 
     /// A file of several fonts gives the one asked for by name.

@@ -17,6 +17,15 @@ pub struct PrintedFace {
     pub thicker: f64,
     /// How far a letter leans for each unit up.
     pub slant: f64,
+    /// The letters it stands in for another face with. None for all it has.
+    pub only: Option<BTreeSet<char>>,
+}
+
+impl PrintedFace {
+    /// The glyph it prints a letter with, if it does.
+    pub fn glyph(&self, c: char) -> Option<u16> {
+        self.file.glyph(c).filter(|_| !needs_its_neighbours(c) && self.only.as_ref().is_none_or(|o| o.contains(&c)))
+    }
 }
 
 /// The faces of a run's font, `<style> <weight> <family>`: each letter is printed in
@@ -55,7 +64,7 @@ impl Letters {
 /// is more than a font's list of letters says: from right to left (Hebrew, Arabic and
 /// those beside them), or joined and put in another order (the scripts of India,
 /// Tibet, Burma, Cambodia and Mongolia).
-pub(super) fn needs_its_neighbours(c: char) -> bool {
+fn needs_its_neighbours(c: char) -> bool {
     matches!(c as u32, 0x590..=0xdff | 0xf00..=0x109f | 0x1780..=0x18af | 0xfb1d..=0xfdff | 0xfe70..=0xfefe | 0x10800..=0x11fff)
 }
 
@@ -113,4 +122,52 @@ fn as_text(codes: &[(u16, u16, char)]) -> String {
         out += "endbfchar\n";
     }
     out + "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::font_file::boxes;
+
+    /// A space and one that does not break are one glyph: what is copied from the page
+    /// is the plain one, whichever was written first. And the glyph is in one font,
+    /// though its face was given twice.
+    #[test]
+    fn a_glyph_says_the_plainest_of_its_letters() {
+        let face = || Rc::new(boxes::font(&boxes::tables()).unwrap());
+        for order in [[' ', '\u{a0}'], ['\u{a0}', ' ']] {
+            let mut b = PdfBuilder::new();
+            let objects = order.map(|c| b.letter(&face(), 3, c).0);
+            assert_eq!(objects[0], objects[1]);
+            assert_eq!(b.letters.held.iter().map(|h| h.letters.clone()).collect::<Vec<_>>(), [BTreeMap::from([(3, ' ')])]);
+        }
+    }
+
+    /// A letter that is drawn as its neighbours have it is not printed by a list of
+    /// letters, though the face has it; and a face that stands in prints what it is for.
+    #[test]
+    fn a_face_prints_the_letters_it_is_for() {
+        let mut of = boxes::tables();
+        let cmap = of.get_mut(b"cmap").unwrap();
+        // An alef where the sun is.
+        for at in [12 + 14 + 4, 12 + 16 + 8 + 4] { cmap[at..at + 2].copy_from_slice(&0x627u16.to_be_bytes()); }
+        cmap[12 + 16 + 16 + 4..][..2].copy_from_slice(&4u16.wrapping_sub(0x627).to_be_bytes());
+        let file = Rc::new(boxes::font(&of).unwrap());
+        assert_eq!(file.glyph('\u{627}'), Some(4));
+        let face = |only: Option<&str>| PrintedFace { file: file.clone(), thicker: 0.0, slant: 0.0, only: only.map(|o| o.chars().collect()) };
+        assert_eq!(['A', 'B', '\u{627}'].map(|c| face(None).glyph(c)), [Some(1), Some(2), None]);
+        assert_eq!(['A', 'B'].map(|c| face(Some("B")).glyph(c)), [None, Some(2)]);
+        for (c, needs) in [('\u{58f}', false), ('א', true), ('ع', true), ('ह', true), ('ไ', false), ('བ', true), ('ა', false), ('ក', true), ('ﷲ', true), ('ﺀ', true), ('\u{feff}', false), ('𐤀', true)] {
+            assert_eq!(needs_its_neighbours(c), needs, "{c:?}");
+        }
+    }
+
+    /// The hundreds a list of letters is written in, and a letter past the first 65,536.
+    #[test]
+    fn what_the_numbers_say_is_written_a_hundred_at_a_time() {
+        let codes: Vec<(u16, u16, char)> = (0..150).map(|n| (n, n, 'a')).chain([(150, 150, '\u{1f600}')]).collect();
+        let said = as_text(&codes);
+        assert!(said.contains("100 beginbfchar\n<0000> <0061>\n") && said.contains("51 beginbfchar\n<0064> <0061>\n"), "{said}");
+        assert!(said.contains("<0096> <D83DDE00>\nendbfchar"), "{said}");
+    }
 }

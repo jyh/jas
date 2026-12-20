@@ -2421,7 +2421,8 @@ pub(crate) mod tests {
     ///
     /// The drawing's measures are Helvetica's here, and not the face's own: at 40 an A
     /// is 26.68 wide, a B too, a space 11.12, and what Helvetica has not 22.24, and here
-    /// 10 more for each.
+    /// 10 more for each. Not on Windows, which measures by a face of its own.
+    #[cfg(not(all(feature = "d2d", windows)))]
     #[test]
     fn a_page_is_printed_in_its_own_letters() {
         use crate::geometry::{font_file::boxes, pdf::{document_to_pdf_in, PrintedFace}};
@@ -2429,7 +2430,7 @@ pub(crate) mod tests {
         let faces = |tables: std::collections::BTreeMap<[u8; 4], Vec<u8>>, thicker: f64, slant: f64| -> crate::geometry::pdf::Faces {
             let file = std::rc::Rc::new(boxes::font(&tables).expect("a font"));
             std::rc::Rc::new(move |font: &str| {
-                if font.ends_with("Boxes") { vec![PrintedFace { file: file.clone(), thicker, slant }] } else { vec![] }
+                if font.ends_with("Boxes") { vec![PrintedFace { file: file.clone(), thicker, slant, only: None }] } else { vec![] }
             })
         };
         let open = |body: &str| crate::geometry::svg::svg_to_document(&format!(
@@ -2453,11 +2454,15 @@ pub(crate) mod tests {
             // Its edge and its inside are one thing, faded once.
             ("thicker, faded", faces(glyf(), 0.1, 0.0), text("fill=\"rgb(30,60,90)\" fill-opacity=\"0.5\"", "A B"),
                 boxed("fill=\"rgb(30,60,90)\" fill-opacity=\"0.5\"", &[('A', 0.0), ('B', 37.8)], 2.0), "A B"),
+            ("thicker, of a colour that is seen through", faces(glyf(), 0.1, 0.0), text("fill=\"rgba(30,60,90,0.5)\"", "A B"),
+                boxed("fill=\"rgba(30,60,90,0.5)\"", &[('A', 0.0), ('B', 37.8)], 2.0), "A B"),
             ("slanted", faces(glyf(), 0.0, 0.25), text(blue, "A"), format!("<path d=\"M24,60 L31,32 L47,32 L40,60 Z\" stroke=\"none\" {blue}/>"), "A"),
         ];
         // A letter the face has not is in the nearest of the standard ones, in its place.
-        let alone = format!("{}<text x=\"46.68\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" stroke=\"none\" {blue}>€</text>", boxed(blue, &[('A', 0.0), ('B', 48.92)], 0.0));
-        cases.push(("one it has not", faces(glyf(), 0.0, 0.0), text(blue, "A€B"), alone, "A€B"));
+        for (name, how, euro, b) in [("one it has not", blue, 26.68, 48.92), ("one it has not, spaced", &spaced, 36.68, 68.92)] {
+            let alone = format!("{}<text x=\"{}\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" stroke=\"none\" {blue}>€</text>", boxed(blue, &[('A', 0.0), ('B', b)], 0.0), 20.0 + euro);
+            cases.push((name, faces(glyf(), 0.0, 0.0), text(how, "A€B"), alone, "A€B"));
+        }
         let mut wrong = vec![];
         for (name, faces, drawn, same_as, reads) in &cases {
             let (pdf, twin) = (document_to_pdf_in(&open(drawn), faces), crate::geometry::pdf::document_to_pdf(&open(same_as)));
@@ -2467,7 +2472,7 @@ pub(crate) mod tests {
             if inked < 50 || off > 0 { wrong.push(format!("{name}: {off} pixels differ of {inked} inked")); }
             let Some(said) = of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf) else { return };
             // Letters set far apart read as words of their own.
-            let said = String::from_utf8_lossy(&said).trim().replace("A 日 B", "A日 B");
+            let said = String::from_utf8_lossy(&said).trim().replace("A 日 B", "A日 B").replace("A € B", "A€B");
             if said != *reads { wrong.push(format!("{name}: reads {said:?}, not {reads:?}")); }
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));

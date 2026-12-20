@@ -11,7 +11,7 @@
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
 use crate::geometry::pdf::{push_cm, push_num, push_path, PdfBuilder};
 use crate::geometry::pdf_faces;
-use crate::geometry::pdf_letters::{needs_its_neighbours, PrintedFace};
+use crate::geometry::pdf_letters::PrintedFace;
 use crate::painter::capability::Capability;
 use crate::painter::{Brush, ColorStop, EllipseArc, Mask, Painter, Rect, StrokeStyle, TextRun};
 
@@ -415,7 +415,7 @@ impl Painter for PdfPainter<'_> {
     fn draw_text_run(&mut self, run: &TextRun, brush: &Brush, paint_alpha: f64) {
         let TextRun::FastRun { font, size, text, letter_spacing, x, y } = run else { return };
         let faces = self.file.letters.of(font, text);
-        let drawn = |c: char| faces.iter().enumerate().filter(|_| !needs_its_neighbours(c)).find_map(|(i, f)| Some((i, f.file.glyph(c)?)));
+        let drawn = |c: char| faces.iter().enumerate().find_map(|(i, f)| Some((i, f.glyph(c)?)));
         let letters: Vec<(char, Option<(usize, u16)>)> = text.chars().map(|c| (c, drawn(c))).collect();
         let measure = crate::text_measure::try_make_measurer(font, *size);
         if *size <= 0.0 || letters.iter().all(|l| l.1.is_none()) {
@@ -663,6 +663,25 @@ mod tests {
         assert!(wide.contains("\n179.8561 Tz\n1.112 Tc\n"), "{wide}");
         let own = crate::text_measure::on_a_page(crate::text_measure::page_measurer, || run("ab"));
         assert!(own.contains("Tf\n2 Tc\n"), "in its own face there is nothing to fit: {own}");
+    }
+
+    /// A letter made thicker is its inside and its edge, faded once as one: by the group
+    /// it is in, by its fill and by its colour, none of them within.
+    #[test]
+    fn a_thicker_letter_is_faded_once() {
+        use crate::geometry::{font_file::boxes, pdf::PrintedFace};
+        let file_of = std::rc::Rc::new(boxes::font(&boxes::tables()).unwrap());
+        let mut file = PdfBuilder::new();
+        file.letters.faces = Some(std::rc::Rc::new(move |_| vec![PrintedFace { file: file_of.clone(), thicker: 0.1, slant: 0.0, only: None }]));
+        let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 99.0, h: 99.0 });
+        p.push_group(0.5, BlendMode::Normal);
+        let run = TextRun::FastRun { font: "normal bold Boxes".into(), size: 10.0, text: "A".into(), letter_spacing: 0.0, x: 1.0, y: 9.0 };
+        crate::text_measure::on_a_page(crate::text_measure::page_measurer, || p.draw_text_run(&run, &Brush::Solid(Color::BLACK.with_alpha(0.5)), 0.5));
+        p.pop_group();
+        let (page, _) = p.finish();
+        let held = String::from_utf8_lossy(&file.into_bytes()).into_owned();
+        assert!(held.contains("/ca 0.125 /CA 0.125"), "{held}");
+        assert_eq!((page.matches(" gs\n").count(), held.matches(" gs\n").count()), (1, 0), "{page}{held}");
     }
 
     /// The contract of a layer (`Painter::pop_isolated_layer`): it is put down at
