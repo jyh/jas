@@ -4396,6 +4396,63 @@ mod laid_out_runs_pixel_tests {
         looks_like_its_twin("strokes", include_str!(concat!("../../../test_fixtures/", "paint/strokes.json")), 50);
     }
 
+    /// Row 592(a): nested `<svg>` and boxed `<symbol>` clip at their viewport
+    /// edges unless `overflow="visible"`.
+    #[wasm_bindgen_test]
+    fn nested_svg_and_boxed_symbol_clip_at_their_edges() {
+        let cases: &[(&str, &str, &str, &str)] = &[
+            (
+                "nested_svg_default",
+                "",
+                r##"<svg x="40" y="40" width="80" height="80"><rect x="-20" y="-20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/></svg>"##,
+                r##"<rect x="40" y="40" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "nested_svg_overflow_visible",
+                "",
+                r##"<svg x="40" y="40" width="80" height="80" overflow="visible"><rect x="-20" y="-20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/></svg>"##,
+                r##"<rect x="20" y="20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "nested_svg_viewbox_meet",
+                "",
+                r##"<svg x="20" y="40" width="160" height="80" viewBox="0 0 40 40"><rect x="-30" y="0" width="100" height="40" fill="rgb(220,40,40)" stroke="none"/></svg>"##,
+                r##"<rect x="20" y="40" width="160" height="80" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "boxed_symbol_default",
+                r##"<symbol id="s" viewBox="0 0 40 40"><rect x="-10" y="-10" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+                r##"<use href="#s" x="40" y="40" width="80" height="80"/>"##,
+                r##"<rect x="40" y="40" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "boxed_symbol_overflow_visible",
+                r##"<symbol id="s" viewBox="0 0 40 40" overflow="visible"><rect x="-10" y="-10" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+                r##"<use href="#s" x="40" y="40" width="80" height="80"/>"##,
+                r##"<rect x="20" y="20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+        ];
+        let render = |defs: &str, body: &str| {
+            let doc = crate::geometry::svg::svg_to_document(&format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240"><defs>{defs}</defs><g>{body}</g></svg>"##
+            ));
+            let s = WebSurface::offscreen(200, 200).expect("DOM surface");
+            for e in doc.layers[0].children().unwrap() {
+                draw_element(s.ctx(), TargetSize::of(&s), e, Visibility::Preview);
+            }
+            s.read_rgba(0, 0, 200, 200).expect("in bounds")
+        };
+        let wrong: Vec<String> = cases.iter().filter_map(|(name, defs, drawn, same)| {
+            let (a, b) = (render(defs, drawn), render("", same));
+            let inked = b.chunks(4).filter(|p| p[3] > 0).count();
+            let off = a.chunks(4).zip(b.chunks(4))
+                .filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 2))
+                .count();
+            (inked < 50 || off > 0).then(|| format!("{name}: {off} pixels differ of {inked} inked"))
+        }).collect();
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// `paint/text.json`, read from pixels: a text looks as the Character panel says,
     /// on a line, in a frame and on a path.
     #[wasm_bindgen_test]

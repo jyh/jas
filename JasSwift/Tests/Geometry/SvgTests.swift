@@ -2883,6 +2883,66 @@ private func visName(_ v: Visibility) -> String {
     #expect(!legacyOut.contains("<mask") && !legacyOut.contains("mask="))
 }
 
+@Test func nestedSvgAndBoxedSymbolViewportClip() throws {
+    func findId(_ nodes: [Element], _ id: String) -> Element? {
+        for n in nodes {
+            if n.id == id { return n }
+            let kids: [Element]
+            switch n {
+            case .layer(let l): kids = l.children
+            case .group(let g): kids = g.children
+            default: kids = []
+            }
+            if let found = findId(kids, id) { return found }
+        }
+        return nil
+    }
+
+    let vis = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="40" y="40" width="80" height="80" overflow="visible"><rect x="-20" y="-20" width="160" height="160" fill="#e00"/></svg></svg>"##)
+    let vt = try #require(findId(vis.layers.map { .layer($0) }, "t"))
+    #expect(vt.mask == nil, "overflow=visible must not clip")
+
+    let meet = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="20" y="40" width="160" height="80" viewBox="0 0 40 40"><rect x="-30" y="0" width="100" height="40" fill="#e00"/></svg></svg>"##)
+    let mt = try #require(findId(meet.layers.map { .layer($0) }, "t"))
+    let mm = try #require(mt.mask)
+    if case .rect(let r) = mm.subtreeElement {
+        #expect(abs(r.x - (-15.0)) < 1e-3 && abs(r.y) < 1e-3 && abs(r.width - 60.0) < 1e-3 && abs(r.height - 30.0) < 1e-3)
+    } else {
+        Issue.record("expected rect clip subtree")
+    }
+
+    let sym = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s" viewBox="0 0 40 40"><rect x="-10" y="-10" width="80" height="80" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##)
+    let st = try #require(findId(sym.layers.map { .layer($0) }, "t"))
+    let sm = try #require(st.mask)
+    if case .rect(let r) = sm.subtreeElement {
+        #expect(abs(r.width - 30.0) < 1e-3 && abs(r.height - 30.0) < 1e-3)
+    } else {
+        Issue.record("expected rect clip subtree on boxed symbol")
+    }
+
+    let symVis = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s" viewBox="0 0 40 40" overflow="visible"><rect x="-10" y="-10" width="80" height="80" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##)
+    let svt = try #require(findId(symVis.layers.map { .layer($0) }, "t"))
+    #expect(svt.mask == nil, "symbol overflow=visible must not clip")
+
+    let symWh = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s"><rect x="-20" y="-20" width="160" height="160" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##)
+    let swh = try #require(findId(symWh.layers.map { .layer($0) }, "t"))
+    let swhm = try #require(swh.mask)
+    if case .rect(let r) = swhm.subtreeElement {
+        #expect(abs(r.width - 60.0) < 1e-3 && abs(r.height - 60.0) < 1e-3)
+    } else {
+        Issue.record("expected rect clip subtree on sized symbol")
+    }
+
+    let zero = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="40" y="40" width="0" height="80"><rect width="80" height="80" fill="#e00"/></svg></svg>"##)
+    let zt = try #require(findId(zero.layers.map { .layer($0) }, "t"))
+    let zm = try #require(zt.mask)
+    if case .group(let g) = zm.subtreeElement {
+        #expect(g.children.isEmpty)
+    } else {
+        Issue.record("expected empty group clip subtree for zero-width nested svg")
+    }
+}
+
 @Test func namedviewWritesRealSodipodiNamespaceAndReadsBoth() {
     let doc = Document(
         layers: [Layer(children: [])],

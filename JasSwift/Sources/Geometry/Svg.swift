@@ -3010,10 +3010,39 @@ private func stripOuterPropsForMaskWrapper(_ elem: Element) -> (inner: Element, 
     return (inner, t, op, bm, vis)
 }
 
+private func resolveVpClip(_ node: XMLElement) -> Mask? {
+    guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty else { return nil }
+    if raw == "empty" {
+        return Mask(subtreeElement: .group(Group(children: [])),
+                    clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+    }
+    let parts = raw.split(whereSeparator: { $0.isWhitespace }).compactMap { Double($0) }
+    guard parts.count == 4,
+          parts.allSatisfy({ $0.isFinite }),
+          parts[2] > 0, parts[3] > 0 else { return nil }
+    let rect = Element.rect(Rect(
+        x: toPt(parts[0]), y: toPt(parts[1]),
+        width: toPt(parts[2]), height: toPt(parts[3]),
+        fill: Fill(color: .white, opacity: 1.0), stroke: nil
+    ))
+    return Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+}
+
 private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Element {
-    let clipMask: Mask? = node.attribute(forName: "clip-path")?.stringValue
+    let explicitClip: Mask? = node.attribute(forName: "clip-path")?.stringValue
         .flatMap(paintUrlId)
         .flatMap { resolveClipPath($0, target: elem) }
+    let clipMask: Mask?
+    if var vp = resolveVpClip(node), let ex = explicitClip {
+        vp = Mask(subtreeElement: withMask(vp.subtreeElement, mask: ex),
+                  clip: vp.clip, invert: vp.invert, disabled: vp.disabled,
+                  linked: vp.linked, unlinkTransform: vp.unlinkTransform)
+        clipMask = vp
+    } else {
+        clipMask = resolveVpClip(node) ?? explicitClip
+    }
     let savedMask: Mask?
     if let jv = node.attribute(forName: "jas:mask")?.stringValue, let id = paintUrlId(jv) {
         savedMask = resolveMaskNode(id, target: elem, forceDisabled: true)
@@ -3455,7 +3484,7 @@ private let flattenNonVisualTags: Set<String> = [
     "clipPath", "mask", "filter", "pattern", "marker",
 ]
 
-private func flattenParseStyleMap(_ style: String) -> [String: String] {
+func flattenParseStyleMap(_ style: String) -> [String: String] {
     var map: [String: String] = [:]
     for item in style.split(separator: ";", omittingEmptySubsequences: false) {
         guard let colon = item.firstIndex(of: ":") else { continue }
@@ -3541,7 +3570,7 @@ private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]
     return raw
 }
 
-private func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
+func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
     let ov = flattenAttrOrStyle(elem, styleMap, "overflow")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     return ov != "visible"
 }

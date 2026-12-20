@@ -5,6 +5,10 @@
   <defs>
     <g id="logo"><rect x="0" y="0" width="9" height="9" fill="rgb(0,255,0)" stroke="none"/></g>
     <linearGradient id="fade"><stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/></linearGradient>
+    <clipPath id="vp1"><rect x="0" y="5" width="20" height="10"/></clipPath>
+    <clipPath id="vp2"><rect x="0" y="0" width="10" height="10"/></clipPath>
+    <clipPath id="vp3"><rect x="0" y="0" width="10" height="5"/></clipPath>
+    <clipPath id="vp4"><rect x="0" y="0" width="200" height="400"/></clipPath>
   </defs>
   <g inkscape:groupmode="layer" inkscape:label="Salt &amp; &quot;Pepper&quot; — &amp;lt;">
     <rect x="10" y="0" width="30" height="12" fill="rgb(255,0,0)"/>
@@ -32,12 +36,12 @@
     <g transform="matrix(0.5,0,0,0.25,5,-5)"><rect x="10" y="300" width="30" height="12" fill="rgb(0,0,0)"/></g>
     <g transform="translate(2,3)" opacity="0.5"><rect x="10" y="320" width="30" height="12" fill="rgb(0,0,0)"/></g>
     <g><g><rect x="10" y="340" width="30" height="12" fill="rgb(0,0,0)"/></g></g>
-    <g transform="matrix(2,0,0,2,10,350)"><rect x="5" y="5" width="5" height="10" fill="rgb(255,0,0)"/></g>
-    <g transform="matrix(4,0,0,2,60,360)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/></g>
-    <g transform="matrix(4,0,0,4,110,360)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/></g>
-    <g><rect x="160" y="360" width="30" height="12" fill="rgb(0,0,0)"/></g>
+    <g transform="matrix(2,0,0,2,10,350)" clip-path="url(#vp1)"><rect x="5" y="5" width="5" height="10" fill="rgb(255,0,0)"/></g>
+    <g transform="matrix(4,0,0,2,60,360)" clip-path="url(#vp2)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/></g>
+    <g transform="matrix(4,0,0,4,110,360)" clip-path="url(#vp3)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/></g>
+    <g clip-path="url(#vp4)"><rect x="160" y="360" width="30" height="12" fill="rgb(0,0,0)"/></g>
     <g><path d="M0,0 L9,0 L9,9 Z" fill="rgb(255,0,0)" transform="translate(110,20)"/><path d="M0,0 L9,0 L9,9 Z" fill="rgb(0,0,255)" transform="translate(130,20)"/></g>
-    <g transform="matrix(2,0,0,2,110,40)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/><rect x="2" y="2" width="4" height="4" fill="rgb(255,255,255)"/></g>
+    <g transform="matrix(2,0,0,2,110,40)" clip-path="url(#vp2)"><rect x="0" y="0" width="10" height="10" fill="rgb(0,0,0)"/><rect x="2" y="2" width="4" height="4" fill="rgb(255,255,255)"/></g>
     <g><path d="M0,0 L0,7" fill="rgb(0,0,0)" stroke="rgb(0,0,0)" stroke-width="3" transform="matrix(2,0,0,2,110,70)"/></g>
     <circle cx="0" cy="0" r="5" fill="rgb(255,0,0)" opacity="0.5" transform="translate(110,100)"/>
     <circle cx="0" cy="0" r="5" fill="rgb(0,0,0)" transform="translate(130,100)"/>

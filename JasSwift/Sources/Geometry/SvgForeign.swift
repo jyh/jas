@@ -477,9 +477,15 @@ private final class Opening {
         inside.removeLast()
         // A copy that is still a use is a live one.
         if elements(copy).isEmpty, !shapeTags.contains(copy.tag), copy.tag != "use", copy.tag != "text" || svgOwnText(copy).isEmpty { become(node, nil); return }
-        // A symbol with a box is a drawing in a drawing, as large as the use
-        // says.
-        let boxed = copy.tag == "svg" || (copy.tag == "symbol" && copy.said("viewBox") != nil)
+        // A symbol with a box (viewBox or explicit width/height) is a drawing
+        // in a drawing, as large as the use says (Row 592a).
+        let boxed = copy.tag == "svg"
+            || (copy.tag == "symbol"
+                && (copy.said("viewBox") != nil
+                    || node.said("width") != nil
+                    || node.said("height") != nil
+                    || copy.said("width") != nil
+                    || copy.said("height") != nil))
         if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
         for p in ["href", "xlink:href"] { node.removeAttribute(forName: p) }
         for p in ["width", "height"] {
@@ -548,7 +554,8 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
           node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
-          ["opacity", "mix-blend-mode", "display"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }) else { return false }
+          ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
+          !(only.tag == "svg" && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
     for p in paintNames + fontNames + ["color", "visibility"] where only.said(p).map(takes) ?? false { only.say(p, nil) }
@@ -747,7 +754,9 @@ func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
     return can.first { $0.said("systemLanguage") == nil } ?? can.first
 }
 
-func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double) -> (tf: String?, childW: Double, childH: Double) {
+let svgVpClipAttr = "data-jas-vp-clip"
+
+func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double) -> (tf: String?, childW: Double, childH: Double, clip: [Double]?) {
     func side(_ p: String, _ whole: Double, _ or: Double) -> Double { node.said(p).flatMap { length($0, whole, font) } ?? or }
     let (x, y) = (side("x", parentW, 0), side("y", parentH, 0))
     let (w, h) = (side("width", parentW, parentW), side("height", parentH, parentH))
@@ -768,18 +777,33 @@ func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font
     let tf: String? = (sx, sy, tx, ty) != (1, 1, 0, 0)
         ? "matrix(\(fmtFull(sx)),0,0,\(fmtFull(sy)),\(fmtFull(tx)),\(fmtFull(ty)))"
         : nil
-    return (tf, cw, ch)
+    let clip: [Double]? = (w > 0 && h > 0 && sx > 0 && sy > 0)
+        ? [(x - tx) / sx, (y - ty) / sy, w / sx, h / sy]
+        : nil
+    return (tf, cw, ch, clip)
 }
 
-/// A drawing in a drawing is a group, moved to its place and scaled so its
-/// `viewBox` fits (SVG 1.1 §7.8). What it would clip is kept.
+/// A drawing in a drawing is a group, moved to its place, scaled so its
+/// `viewBox` fits (SVG 1.1 §7.8), and clipped to its viewport edges unless
+/// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 private func openInnerDrawing(_ node: XMLElement, _ here: inout Above) {
     let vp = innerSvgViewport(node, parentW: here.wide, parentH: here.tall, font: here.font)
+    let styleMap = node.said("style").map(flattenParseStyleMap)
+    let clips = nestedSvgClips(node, styleMap)
     node.name = "g"
     (here.wide, here.tall) = (vp.childW, vp.childH)
     if let m = vp.tf {
         let outer = node.said("transform").map { $0 + " " } ?? ""
         node.say("transform", "\(outer)\(m)")
+    }
+    if clips {
+        if let c = vp.clip {
+            node.say(svgVpClipAttr, "\(fmtFull(c[0])) \(fmtFull(c[1])) \(fmtFull(c[2])) \(fmtFull(c[3]))")
+        } else {
+            node.say(svgVpClipAttr, "empty")
+        }
+    } else {
+        node.say(svgVpClipAttr, nil)
     }
 }
 
