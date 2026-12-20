@@ -157,6 +157,10 @@ all ask one layout, so they cannot disagree about where a letter is.
 - **A press goes to the nearest gap between two letters** of the line
   it is on. A line reaches down to the top of the next, and so does
   the highlight of its selected letters.
+- **A range moved along one line** (`dx`, or a range's own transform)
+  carries its box, its caret, its selection highlight and a press into
+  that range's drawn frame; multi-line and area text keep their lines
+  and ignore both.
 
 `test_fixtures/text_session/lines.json` holds the lines of a text in
 each of these, in points. A reader measures its own letters, puts the

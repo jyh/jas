@@ -66,12 +66,15 @@ class TypeTool: CanvasTool {
     func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
         guard let s = session, let (t, lay) = buildLayout(ctx),
               let (x, y) = pointInElement(ctx.document, s.path, x, y) else { return 0 }
+        if isNudged(t) {
+            return movedHitTest(t, movedRanges(t), x, y)
+        }
         let scale = letterScale(t)
         return lay.hitTest((x - t.x) / scale.h, (y - t.y) / scale.v)
     }
 
-    /// The caret's line in the text's own frame, while one is being typed.
-    func caret(_ ctx: ToolContext) -> (x: Double, top: Double, bottom: Double)? {
+    /// The caret's line `(top, bottom)` in the text's own frame, while one is being typed.
+    func caret(_ ctx: ToolContext) -> (top: (Double, Double), bottom: (Double, Double))? {
         guard let s = session, let (t, lay) = buildLayout(ctx) else { return nil }
         return caretLine(t, lay, s.insertion)
     }
@@ -421,6 +424,21 @@ class TypeTool: CanvasTool {
         if s.hasSelection {
             let (lo, hi) = s.selectionRange
             cgCtx.setFillColor(CGColor(srgbRed: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
+            if isNudged(t) {
+                for r in movedRanges(t) {
+                    let rLo = max(r.start, lo), rHi = min(r.end, hi)
+                    if rLo >= rHi { continue }
+                    let xLo = r.edges[rLo - r.start], xHi = r.edges[rHi - r.start]
+                    let y0 = -0.8 * r.size, y1 = 0.2 * r.size
+                    func at(_ lx: Double, _ ly: Double) -> CGPoint {
+                        let (px, py) = r.transform.applyPoint(lx, ly)
+                        return place(t.x + px, t.y + py)
+                    }
+                    cgCtx.addLines(between: [at(xLo, y0), at(xHi, y0), at(xHi, y1), at(xLo, y1)])
+                    cgCtx.closePath()
+                    cgCtx.fillPath()
+                }
+            } else {
             for (lineIdx, line) in lay.lines.enumerated() {
                 let lineLo = max(line.start, lo)
                 let lineHi = min(line.end, hi)
@@ -437,6 +455,7 @@ class TypeTool: CanvasTool {
                 cgCtx.closePath()
                 cgCtx.fillPath()
             }
+            }
         }
 
         // The bounding box around the edited text is not drawn here —
@@ -449,13 +468,13 @@ class TypeTool: CanvasTool {
 
         // Caret
         if cursorVisible(s.blinkEpochMs) {
-            let (x, top, bottom) = caretLine(t, lay, s.insertion)
+            let (top, bottom) = caretLine(t, lay, s.insertion)
             let color = t.fill?.color ?? t.stroke?.color ?? Color(r: 0, g: 0, b: 0)
             let (cr, cg, cb, _) = color.toRgba()
             cgCtx.setStrokeColor(CGColor(srgbRed: cr, green: cg, blue: cb, alpha: 1.0))
             cgCtx.setLineWidth(1.5)
-            cgCtx.move(to: place(x, top))
-            cgCtx.addLine(to: place(x, bottom))
+            cgCtx.move(to: place(top.0, top.1))
+            cgCtx.addLine(to: place(bottom.0, bottom.1))
             cgCtx.strokePath()
         }
     }

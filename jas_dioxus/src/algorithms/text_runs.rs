@@ -420,6 +420,124 @@ pub fn settle(e: &crate::geometry::element::TextElem, layout: &mut TextLayout, d
     for g in &mut layout.glyphs { g.baseline_y = baseline(g.top); }
 }
 
+/// Whether a range of a text on one line is moved along it (`dx`) or has a
+/// transform of its own. A text of several lines or in a frame keeps its lines,
+/// and neither is drawn there (TYPE_TOOL.md).
+pub fn is_nudged(e: &crate::geometry::element::TextElem) -> bool {
+    !e.is_area_text()
+        && !e.content().contains('\n')
+        && e.tspans.iter().any(|s| s.dx.is_some() || s.transform.is_some())
+}
+
+/// One non-empty range of a single-line moved text (`dx` or a range's own
+/// transform), placed as `draw_segmented_text` and `emit_segmented_text` draw
+/// it. `transform` maps range-local coordinates (baseline at `y = 0`, `y` down)
+/// into element-relative coordinates (origin at `(e.x, e.y)`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovedRange {
+    pub start: usize,
+    pub end: usize,
+    pub size: f64,
+    pub transform: crate::geometry::element::Transform,
+    /// Cumulative character edges in range-local x: `edges[0] == 0.0`,
+    /// `edges[k + 1] - edges[k]` is character `start + k`'s advance.
+    pub edges: Vec<f64>,
+}
+
+/// Each non-empty range of a nudged single-line point text, in the frame the
+/// canvas draws it in (element-relative: add `(e.x, e.y)` for element space).
+pub fn moved_ranges(
+    e: &crate::geometry::element::TextElem,
+    measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
+) -> Vec<MovedRange> {
+    use crate::geometry::element::Transform;
+    let mut parts = Vec::new();
+    let mut at = 0usize;
+    for t in &e.tspans {
+        if t.content.is_empty() { continue; }
+        let face = tspan_face(e, t);
+        let m = measurer(&face);
+        let ws = letter_widths(&t.content, &*m);
+        let width: f64 = ws.iter().sum();
+        let dx_px = t.dx.unwrap_or(0.0) * face.size;
+        let end = at + ws.len();
+        parts.push((t, at, end, face.size, dx_px, ws, width));
+        at = end;
+    }
+    let total: f64 = parts.iter().map(|(_, _, _, _, dx_px, _, width)| dx_px + width).sum();
+    let mut pen_x = e.anchor_shift(total);
+    let mut out = Vec::with_capacity(parts.len());
+    for (t, start, end, size, dx_px, ws, width) in parts {
+        pen_x += dx_px;
+        let baseline_y = 0.8 * e.font_size - t.baseline_shift.unwrap_or(0.0);
+        let turn = t.rotate.unwrap_or(0.0).to_radians();
+        let (sin, cos) = turn.sin_cos();
+        let transform = Transform::translate(pen_x, baseline_y)
+            .multiply(&t.transform.unwrap_or(Transform::IDENTITY))
+            .multiply(&Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 });
+        let mut edges = Vec::with_capacity(ws.len() + 1);
+        edges.push(0.0);
+        let mut acc = 0.0;
+        for w in ws { acc += w; edges.push(acc); }
+        out.push(MovedRange { start, end, size, transform, edges });
+        pen_x += width;
+    }
+    out
+}
+
+/// The caret segment `(top, bottom)` in `e`'s own frame for a nudged text.
+pub fn moved_caret(
+    e: &crate::geometry::element::TextElem,
+    ranges: &[MovedRange],
+    cursor: usize,
+) -> ((f64, f64), (f64, f64)) {
+    let Some(last) = ranges.last() else {
+        return ((e.x, e.y), (e.x, e.y + e.font_size));
+    };
+    let (r, lx) = match ranges.iter().find(|r| r.start <= cursor && cursor < r.end) {
+        Some(r) => (r, r.edges[cursor - r.start]),
+        None => (last, *last.edges.last().unwrap_or(&0.0)),
+    };
+    let (tx, ty) = r.transform.apply_point(lx, -0.8 * r.size);
+    let (bx, by) = r.transform.apply_point(lx, 0.2 * r.size);
+    ((e.x + tx, e.y + ty), (e.x + bx, e.y + by))
+}
+
+/// Map a point `(x, y)` in `e`'s own frame to a cursor index for a nudged text.
+pub fn moved_hit_test(
+    e: &crate::geometry::element::TextElem,
+    ranges: &[MovedRange],
+    x: f64,
+    y: f64,
+) -> usize {
+    if ranges.is_empty() { return 0; }
+    let (px, py) = (x - e.x, y - e.y);
+    let mut best_dist = f64::INFINITY;
+    let mut best_idx = 0usize;
+    for r in ranges {
+        let (y0, y1) = (-0.8 * r.size, 0.2 * r.size);
+        let inv = r.transform.inverse();
+        for k in 0..(r.end - r.start) {
+            let (x0, x1) = (r.edges[k], r.edges[k + 1]);
+            let (dist, idx) = if let Some(inv) = inv {
+                let (lx, ly) = inv.apply_point(px, py);
+                let (cx, cy) = (lx.clamp(x0, x1), ly.clamp(y0, y1));
+                let (wx, wy) = r.transform.apply_point(cx, cy);
+                let idx = if lx < (x0 + x1) * 0.5 { r.start + k } else { r.start + k + 1 };
+                ((px - wx).hypot(py - wy), idx)
+            } else {
+                let (wx, wy) = r.transform.apply_point((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                ((px - wx).hypot(py - wy), r.start + k)
+            };
+            if dist < best_dist || (dist == 0.0 && best_dist == 0.0) {
+                best_dist = dist;
+                best_idx = idx;
+            }
+        }
+    }
+    best_idx
+}
+
 /// The layout any text is drawn by, flat or styled, for what has to know where
 /// a letter is without drawing it (the file's placed lines, the caret, a
 /// press, the box): the flat path's (words measured whole) where every letter
@@ -446,6 +564,27 @@ pub fn layout_as_drawn(
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
         &content, if e.is_area_text() { e.width } else { 0.0 }, leading(e, base.size), &segments, &*measure, widths.as_deref());
     settle(e, &mut layout, dy);
+    if is_nudged(e) && let Some(line) = layout.lines.first_mut() {
+        let mut cum_dx = 0.0;
+        let mut at = 0usize;
+        for (t, text) in e.tspans.iter().zip(&shown) {
+            if text.is_empty() { continue; }
+            let n = text.chars().count();
+            cum_dx += t.dx.unwrap_or(0.0) * tspan_face(e, t).size;
+            if cum_dx != 0.0 {
+                for g in &mut layout.glyphs[line.glyph_start..line.glyph_end] {
+                    if g.idx >= at && g.idx < at + n {
+                        g.x += cum_dx;
+                        g.right += cum_dx;
+                    }
+                }
+            }
+            at += n;
+        }
+        if let Some(last) = layout.glyphs[line.glyph_start..line.glyph_end].last() {
+            line.width = last.right;
+        }
+    }
     layout
 }
 
@@ -457,12 +596,30 @@ pub fn letter_scale(e: &crate::geometry::element::TextElem) -> (f64, f64) {
 }
 
 /// A point text's box in points from its own corner, where something moves its
-/// letters from where a plain line of them would be: `(left, width, height)`.
+/// letters from where a plain line of them would be: `(left, top, width, height)`.
 /// `None` where nothing does, and the widest line measured whole is the box.
 pub fn moved_letters_box(
     e: &crate::geometry::element::TextElem,
     measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
-) -> Option<(f64, f64, f64)> {
+) -> Option<(f64, f64, f64, f64)> {
+    if is_nudged(e) {
+        let ranges = moved_ranges(e, measurer);
+        if ranges.is_empty() {
+            return Some((0.0, 0.0, 0.0, e.font_size));
+        }
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for r in &ranges {
+            let w = *r.edges.last().unwrap_or(&0.0);
+            for (lx, ly) in [(0.0, -0.8 * r.size), (w, -0.8 * r.size), (0.0, 0.2 * r.size), (w, 0.2 * r.size)] {
+                let (px, py) = r.transform.apply_point(lx, ly);
+                min_x = min_x.min(px);
+                min_y = min_y.min(py);
+                max_x = max_x.max(px);
+                max_y = max_y.max(py);
+            }
+        }
+        return Some((min_x, min_y, max_x - min_x, max_y - min_y));
+    }
     let plain = [&e.letter_spacing, &e.kerning, &e.horizontal_scale, &e.vertical_scale, &e.baseline_shift].iter().all(|s| s.is_empty());
     if plain && e.render_is_flat() && !e.tspans.iter().any(|t| t.jas_role.as_deref() == Some("paragraph")) {
         return None;
@@ -475,7 +632,7 @@ pub fn moved_letters_box(
     };
     let (left, right) = (0..layout.lines.len()).map(ends).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
     let (h, v) = letter_scale(e);
-    Some((left * h, (right - left) * h, point_text_height(e, layout.lines.len()) * v))
+    Some((left * h, 0.0, (right - left) * h, point_text_height(e, layout.lines.len()) * v))
 }
 
 /// From a point text's `y` to 0.2 of its size under the last of its `lines`,
@@ -494,10 +651,12 @@ pub fn point_text_height(e: &crate::geometry::element::TextElem, lines: usize) -
 /// `layout` with each line where the point text's anchor puts it: moved by the
 /// anchor's share of the width its letters have.
 pub fn anchored(e: &crate::geometry::element::TextElem, mut layout: TextLayout) -> TextLayout {
+    let nudged = is_nudged(e);
     for line in &mut layout.lines {
         let glyphs = &mut layout.glyphs[line.glyph_start..line.glyph_end];
         let (Some(first), Some(last)) = (glyphs.first(), glyphs.last()) else { continue };
-        let shift = e.anchor_shift(last.right - first.x);
+        let span = if nudged { last.right } else { last.right - first.x };
+        let shift = e.anchor_shift(span);
         for g in glyphs { g.x += shift; g.right += shift; }
         line.width += shift;
     }

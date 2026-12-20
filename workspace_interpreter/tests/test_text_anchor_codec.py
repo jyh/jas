@@ -319,3 +319,75 @@ def test_point_text_height_is_the_lines_the_canvas_draws():
         assert abs(height - c["height"]) < 1e-6, f"{c['name']}: {height} high, not {c['height']}"
         seen += 1
     assert seen >= 21, f"only {seen} cases name a height"
+
+
+def test_moved_ranges_box_matches_same_as():
+    """Row 603: ``paint/text.json``'s moved cases (``dx`` and a range's own
+    transform) put the text's box, caret and hit-test where its letters are
+    drawn, derived from ``same_as``."""
+    from algorithms.text_layout import is_nudged, moved_caret, moved_hit_test, moved_ranges
+    fixture_path = os.path.join(
+        os.path.dirname(__file__), "..", "..", "test_fixtures", "paint", "text.json")
+    with open(fixture_path, encoding="utf-8") as f:
+        cases = {c["name"]: c for c in json.load(f)["cases"]}
+
+    def open_svg(body: str):
+        return svg_to_document(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 200" width="400" height="200">'
+            + body + "</svg>")
+
+    def elem_box(elem):
+        x, y, w, h = elem.bounds()
+        if elem.transform is None:
+            return (x, y, x + w, y + h)
+        pts = [elem.transform.apply_point(px, py) for px in (x, x + w) for py in (y, y + h)]
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    for name in ("moved_along", "a_range_with_its_own_transform",
+                 "moved_along_from_the_end", "moved_along_and_raised"):
+        c = cases[name]
+        drawn_doc = open_svg(c["drawn"])
+        same_doc = open_svg(c["same_as"])
+        drawn_t = drawn_doc.layers[0].children[0]
+        got = elem_box(drawn_t)
+        same_boxes = [elem_box(ch) for ch in same_doc.layers[0].children]
+        want = (
+            min(b[0] for b in same_boxes),
+            min(b[1] for b in same_boxes),
+            max(b[2] for b in same_boxes),
+            max(b[3] for b in same_boxes),
+        )
+        assert all(abs(a - b) < 1e-4 for a, b in zip(got, want)), (
+            f"{name}: box {got} != same_as {want}"
+        )
+        # Caret and hit-test for every cursor position 0..=n, derived from `same_as`.
+        ranges = moved_ranges(drawn_t, drawn_t.face_measurer)
+        same_carets = []
+        same_children = same_doc.layers[0].children
+        for k, st in enumerate(same_children):
+            sx, sy, sw, sh = st.bounds()
+            cw = sw / len(st.content)
+            limit = len(st.content) + 1 if k + 1 == len(same_children) else len(st.content)
+            for j in range(limit):
+                p0 = (sx + j * cw, sy)
+                p1 = (sx + j * cw, sy + sh)
+                if st.transform is not None:
+                    p0 = st.transform.apply_point(*p0)
+                    p1 = st.transform.apply_point(*p1)
+                same_carets.append((p0, p1))
+        assert len(same_carets) == len(drawn_t.content) + 1
+        for i, (want_top, want_bot) in enumerate(same_carets):
+            got_top, got_bot = moved_caret(drawn_t, ranges, i)
+            assert all(abs(a - b) < 1e-4 for a, b in (
+                (got_top[0], want_top[0]), (got_top[1], want_top[1]),
+                (got_bot[0], want_bot[0]), (got_bot[1], want_bot[1]),
+            )), f"{name}[{i}]: caret {(got_top, got_bot)} != {(want_top, want_bot)}"
+            mid = ((want_top[0] + want_bot[0]) * 0.5, (want_top[1] + want_bot[1]) * 0.5)
+            at = moved_hit_test(drawn_t, ranges, mid[0], mid[1])
+            assert at == i, f"{name}[{i}]: moved_hit_test({mid}) = {at}, want {i}"
+
+    # Control: area text with `dx` is NOT nudged.
+    frame_doc = open_svg(cases["a_range_moved_along_in_a_frame"]["drawn"])
+    assert not is_nudged(frame_doc.layers[0].children[0])

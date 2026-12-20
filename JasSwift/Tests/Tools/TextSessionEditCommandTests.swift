@@ -478,7 +478,9 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
                 let x = 75 + (start + widths[line[0]..<i].reduce(0, +)) * h
                 session.setInsertion(i, extend: false)
                 let got = try #require(tool.caret(ctx))
-                #expect(abs(got.x - x) < 1e-6 && abs(got.top - (baselines[k] - 0.8 * size * v)) < 1e-6 && abs(got.bottom - (baselines[k] + 0.2 * size * v)) < 1e-6,
+                #expect(abs(got.top.0 - x) < 1e-6 && abs(got.bottom.0 - x) < 1e-6
+                        && abs(got.top.1 - (baselines[k] - 0.8 * size * v)) < 1e-6
+                        && abs(got.bottom.1 - (baselines[k] + 0.2 * size * v)) < 1e-6,
                         "\(name): the caret before \(i) is \(got), not at \(x) on \(baselines[k])")
                 #expect(tool.cursorAt(ctx, x, baselines[k] - 0.3 * size * v) == i, "\(name): a press on the caret before \(i)")
             }
@@ -751,4 +753,94 @@ private func pathLetters() -> Double {
     sink.cancel()
     model.beginTyping(TextEditSession(path: first.path, target: .text, content: "hello", insertion: 0))
     #expect(!first.isOpen && first.sendKey == nil, "the first session is over")
+}
+
+/// Row 603: `paint/text.json`'s moved cases (`dx` and a range's own transform)
+/// put the box, the caret and a press where the letters are drawn, derived
+/// from each case's `same_as` plain texts.
+@Test func movedRangesBoxCaretAndPressMatchSameAs() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("paint/text.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    func open(_ body: String) -> Document {
+        svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 200" width="400" height="200">"# + body + "</svg>")
+    }
+    for name in ["moved_along", "a_range_with_its_own_transform", "moved_along_from_the_end", "moved_along_and_raised"] {
+        let c = try #require(cases.first { ($0["name"] as? String) == name })
+        let drawnDoc = open(try #require(c["drawn"] as? String))
+        let sameDoc = open(try #require(c["same_as"] as? String))
+        let sameChildren = sameDoc.layers[0].children
+        var minX = Double.infinity, minY = Double.infinity, maxX = -Double.infinity, maxY = -Double.infinity
+        for k in sameChildren.indices {
+            let b = try #require(elementEvaluatedBBox(sameDoc, [0, k]))
+            minX = min(minX, b.x); minY = min(minY, b.y)
+            maxX = max(maxX, b.x + b.width); maxY = max(maxY, b.y + b.height)
+        }
+        let wantBox = (x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        let gotBox = try #require(elementEvaluatedBBox(drawnDoc, [0, 0]))
+        #expect(abs(gotBox.x - wantBox.x) < 0.05 && abs(gotBox.y - wantBox.y) < 0.05
+                && abs(gotBox.width - wantBox.width) < 0.05 && abs(gotBox.height - wantBox.height) < 0.05,
+                "\(name): box \(gotBox) != same_as \(wantBox)")
+
+        guard case .text(let t) = drawnDoc.getElement([0, 0]) else { Issue.record("\(name): no text"); continue }
+        let model = Model(document: drawnDoc), ctx = context(model)
+        let tool = TypeTool()
+        click(tool, ctx, (gotBox.x + 2, gotBox.y + 2))
+        let session = try #require(tool.currentSession, "\(name): press opened nothing")
+        var sameCarets: [((Double, Double), (Double, Double))] = []
+        for k in sameChildren.indices {
+            guard case .text(let st) = sameDoc.getElement([0, k]) else { continue }
+            let sm = Model(document: sameDoc), sctx = context(sm)
+            let stool = TypeTool()
+            let sb = try #require(elementEvaluatedBBox(sameDoc, [0, k]))
+            click(stool, sctx, (sb.x + sb.width / 2, sb.y + sb.height / 2))
+            let ss = try #require(stool.currentSession, "\(name): same_as[\(k)] opened nothing")
+            let sn = st.content.count
+            let limit = k + 1 == sameChildren.count ? sn + 1 : sn
+            for j in 0..<limit {
+                ss.setInsertion(j, extend: false)
+                let (c0, c1) = try #require(stool.caret(sctx))
+                let p0 = st.transform?.applyPoint(c0.0, c0.1) ?? c0
+                let p1 = st.transform?.applyPoint(c1.0, c1.1) ?? c1
+                sameCarets.append((p0, p1))
+            }
+        }
+        #expect(sameCarets.count == t.content.count + 1)
+        let parentTf = accumulatedTransform(drawnDoc, [0, 0], includeOwn: true)
+        for (i, (wantTop, wantBot)) in sameCarets.enumerated() {
+            session.setInsertion(i, extend: false)
+            let (gotTop, gotBot) = try #require(tool.caret(ctx))
+            #expect(abs(gotTop.0 - wantTop.0) < 0.05 && abs(gotTop.1 - wantTop.1) < 0.05
+                    && abs(gotBot.0 - wantBot.0) < 0.05 && abs(gotBot.1 - wantBot.1) < 0.05,
+                    "\(name)[\(i)]: caret (\(gotTop), \(gotBot)) != (\(wantTop), \(wantBot))")
+            let mid = ((wantTop.0 + wantBot.0) / 2, (wantTop.1 + wantBot.1) / 2)
+            let page = parentTf?.applyPoint(mid.0, mid.1) ?? mid
+            #expect(tool.cursorAt(ctx, page.0, page.1) == i, "\(name)[\(i)]: cursorAt(\(page))")
+        }
+        // Opening press on the last letter's caret midpoint must hit the text's box and open it.
+        let n = t.content.count
+        let (lastTop, lastBot) = sameCarets[n - 1]
+        let lastMid = ((lastTop.0 + lastBot.0) / 2, (lastTop.1 + lastBot.1) / 2)
+        let lastPage = parentTf?.applyPoint(lastMid.0, lastMid.1) ?? lastMid
+        let openModel = Model(document: drawnDoc), openCtx = context(openModel)
+        let openTool = TypeTool()
+        click(openTool, openCtx, lastPage)
+        let opened = try #require(openTool.currentSession, "\(name): opening press at \(lastPage) opened nothing")
+        #expect(opened.path == [0, 0] && opened.insertion == n - 1, "\(name): opening press insertion")
+    }
+    // Control: `a_range_moved_along_in_a_frame` is area text, so `dx` does NOT move the caret.
+    let frameCase = try #require(cases.first { ($0["name"] as? String) == "a_range_moved_along_in_a_frame" })
+    let frameDoc = open(try #require(frameCase["drawn"] as? String))
+    guard case .text(let ft) = frameDoc.getElement([0, 0]) else { Issue.record("no frame text"); return }
+    #expect(!isNudged(ft), "area text is not nudged")
+    let fm = Model(document: frameDoc), fctx = context(fm)
+    let ftool = TypeTool()
+    let fb = try #require(elementEvaluatedBBox(frameDoc, [0, 0]))
+    click(ftool, fctx, (fb.x + 2, fb.y + 2))
+    let fs = try #require(ftool.currentSession)
+    fs.setInsertion(3, extend: false)
+    let (ftop, _) = try #require(ftool.caret(fctx))
+    #expect(abs(ftop.0 - ft.x) < 1e-4, "area text dx must not shift wrapped line 2: got \(ftop.0) want \(ft.x)")
 }
