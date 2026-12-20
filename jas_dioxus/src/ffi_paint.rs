@@ -1916,6 +1916,24 @@ mod tests {
         looks_like_its_twin("text", include_str!(concat!("../../test_fixtures/", "paint/text.json")), 42);
     }
 
+    /// `paint/stroked_text.json`, read from the surface: text is filled then
+    /// stroked, the stroke over the fill and centred on each letter's edge
+    /// (row 578), judged by Chrome.
+    #[test]
+    fn stroked_text_looks_as_chrome_draws_it() {
+        let mut wrong = vec![];
+        for (name, doc, at) in crate::document::paint::stroked_text_corpus::cases() {
+            let (dev, ctx) = warp();
+            let t = tex_wh(&dev, false, 200, 200);
+            let surface: IDXGISurface = t.cast().expect("surface");
+            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, 200.0, 200.0) };
+            assert_eq!(rc, JAS_PAINT_OK, "{name}");
+            let px = read_wh(&dev, &ctx, &t, 200, 200);
+            wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| rgb_at_w(&px, x, y, 200).into()));
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// `paint/masks.json`, read from the surface: each setting of an opacity
     /// mask leaves what OPACITY.md says (row 620). The printed page's readers
     /// are `cross_language_test::the_printed_page_is_the_drawing` and the

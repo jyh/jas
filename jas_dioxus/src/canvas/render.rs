@@ -119,6 +119,51 @@ fn apply_fill(ctx: &CanvasRenderingContext2d, fill: Option<&Fill>) -> f64 {
     fill.map_or(1.0, |f| f.opacity)
 }
 
+/// Fill then stroke one piece of text: stroke over fill, centred on each
+/// letter's edge, keeping stroke state isolated so dash/alpha never leak to
+/// subsequent draws or text decorations.
+fn paint_text(
+    ctx: &CanvasRenderingContext2d,
+    text: &str,
+    x: f64,
+    y: f64,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
+    base_alpha: f64,
+) {
+    if let Some(f) = fill {
+        ctx.set_fill_style_str(&css_color(&f.color));
+        ctx.set_global_alpha(base_alpha * f.opacity);
+        ctx.fill_text(text, x, y).ok();
+    }
+    if let Some(s) = stroke {
+        let _guard = CtxSaveGuard::new(ctx);
+        ctx.set_stroke_style_str(&css_color(&s.color));
+        ctx.set_line_width(s.width);
+        ctx.set_line_cap(match s.linecap {
+            LineCap::Butt => "butt",
+            LineCap::Round => "round",
+            LineCap::Square => "square",
+        });
+        ctx.set_line_join(match s.linejoin {
+            LineJoin::Miter => "miter",
+            LineJoin::Round => "round",
+            LineJoin::Bevel => "bevel",
+        });
+        ctx.set_miter_limit(s.miter_limit);
+        let arr = js_sys::Array::new();
+        if !s.dash_align_anchors {
+            for d in s.dash_array() {
+                arr.push(&wasm_bindgen::JsValue::from_f64(*d));
+            }
+        }
+        let _ = ctx.set_line_dash(&arr);
+        ctx.set_line_dash_offset(if s.dash_align_anchors || s.dash_array().is_empty() { 0.0 } else { s.dash_offset });
+        ctx.set_global_alpha(base_alpha * s.opacity);
+        ctx.stroke_text(text, x, y).ok();
+    }
+}
+
 fn apply_transform(ctx: &CanvasRenderingContext2d, transform: Option<&Transform>) {
     if let Some(t) = transform {
         ctx.transform(t.a, t.b, t.c, t.d, t.e, t.f).ok();
@@ -1101,9 +1146,9 @@ fn draw_element_body(
             if crate::painter::element_render::takes_the_runs(e)
                 && !crate::painter::element_render::runs_plan_excludes(e)
             {
-                draw_laid_out_runs(ctx, e);
+                draw_laid_out_runs(ctx, e, base_alpha);
             } else if !is_flat {
-                draw_segmented_text(ctx, e);
+                draw_segmented_text(ctx, e, base_alpha);
             } else {
             // Baseline-shift: super/sub render at a smaller size and
             // offset from the baseline.
@@ -1230,10 +1275,10 @@ fn draw_element_body(
                 let line_glyphs = &layout.glyphs[line.glyph_start..line.glyph_end];
                 let glues_stretched = crate::algorithms::text_runs::stretched(line_glyphs, line, &chars, &widths);
                 if rotate_rad == 0.0 && !glues_stretched {
-                    // Fast path: single fill_text per line. The CSS
+                    // Fast path: single fill/stroke per line. The CSS
                     // letterSpacing property set earlier handles the
                     // inter-glyph advance.
-                    ctx.fill_text(s, line_x, baseline).ok();
+                    paint_text(ctx, s, line_x, baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                 } else if rotate_rad == 0.0 {
                     // Justified line: render word-by-word so each
                     // word lands at the x the composer computed
@@ -1253,12 +1298,12 @@ fn draw_element_body(
                             }
                             if let Some(c) = ch { word_buf.push(c); }
                         } else if in_word {
-                            ctx.fill_text(&word_buf, word_x, baseline).ok();
+                            paint_text(ctx, &word_buf, word_x, baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                             in_word = false;
                         }
                     }
                     if in_word {
-                        ctx.fill_text(&word_buf, word_x, baseline).ok();
+                        paint_text(ctx, &word_buf, word_x, baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                     }
                 }
                 if line.trailing_hyphen && rotate_rad == 0.0 {
@@ -1274,7 +1319,7 @@ fn draw_element_body(
                         .last()
                         .map(|g| x0 + g.x)
                         .unwrap_or(line_x);
-                    ctx.fill_text("-", hyph_x, baseline).ok();
+                    paint_text(ctx, "-", hyph_x, baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                 }
                 if rotate_rad != 0.0 {
                     // Per-glyph rotation: each glyph turns about its own
@@ -1284,7 +1329,7 @@ fn draw_element_body(
                         let _ctx_guard = CtxSaveGuard::new(ctx);
                         ctx.translate(x0 + g.x, baseline).ok();
                         ctx.rotate(rotate_rad).ok();
-                        ctx.fill_text(&ch.to_string(), 0.0, 0.0).ok();
+                        paint_text(ctx, &ch.to_string(), 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                     }
                 }
                 if has_underline || has_strike {
@@ -1308,7 +1353,7 @@ fn draw_element_body(
             // same-style num-* paragraphs count up.
             for m in crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments) {
                 let baseline = e.y + layout.lines[m.line].baseline_y;
-                ctx.fill_text(&m.text, e.x + m.indent, baseline).ok();
+                paint_text(ctx, &m.text, e.x + m.indent, baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
             }
             // Reset letterSpacing so subsequent text elements without
             // the attribute draw without inheriting this one's value.
@@ -1335,7 +1380,7 @@ fn draw_element_body(
                 ctx.rotate(l.angle).ok();
                 ctx.set_font(&css(&l.face));
                 let x = -l.width / 2.0;
-                ctx.fill_text(&l.text, x, 0.0).ok();
+                paint_text(ctx, &l.text, x, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                 for (below, thick) in l.lines {
                     draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, e.fill.as_ref());
                 }
@@ -1409,6 +1454,7 @@ fn draw_element_body(
 fn draw_laid_out_runs(
     ctx: &CanvasRenderingContext2d,
     e: &crate::geometry::element::TextElem,
+    base_alpha: f64,
 ) {
     let css = |f: &crate::algorithms::text_runs::RunFace| {
         crate::tools::text_measure::font_string(f.style, f.weight, f.size, f.family)
@@ -1448,10 +1494,10 @@ fn draw_laid_out_runs(
                 ctx.save();
                 ctx.translate(x, y).ok();
                 ctx.rotate(r.rotate.to_radians()).ok();
-                ctx.fill_text(&r.text, 0.0, 0.0).ok();
+                paint_text(ctx, &r.text, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                 ctx.restore();
             } else {
-                ctx.fill_text(&r.text, x, y).ok();
+                paint_text(ctx, &r.text, x, y, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
             }
         }
     }
@@ -1483,13 +1529,14 @@ fn draw_laid_out_runs(
     }
     for m in &plan.markers {
         ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: m.size, ..crate::algorithms::text_runs::element_face(e) }));
-        ctx.fill_text(&m.text, e.x + m.x, e.y + m.baseline_y).ok();
+        paint_text(ctx, &m.text, e.x + m.x, e.y + m.baseline_y, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
     }
 }
 
 fn draw_segmented_text(
     ctx: &CanvasRenderingContext2d,
     e: &crate::geometry::element::TextElem,
+    base_alpha: f64,
 ) {
     // The baseline sits at the first visual line: element y + 0.8 *
     // font_size. Segmented rendering is one-line only for now.
@@ -1549,10 +1596,10 @@ fn draw_segmented_text(
             if has_rotate {
                 ctx.rotate(rotate_rad).ok();
             }
-            ctx.fill_text(&t.content, 0.0, 0.0).ok();
+            paint_text(ctx, &t.content, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
             Some(guard)
         } else {
-            ctx.fill_text(&t.content, cx, tspan_baseline).ok();
+            paint_text(ctx, &t.content, cx, tspan_baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
             None
         };
 
@@ -4112,6 +4159,25 @@ mod laid_out_runs_pixel_tests {
             let px = s.read_rgba(0, 0, 100, 100).expect("in bounds");
             wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
                 let i = ((y * 100 + x) * 4) as usize;
+                [px[i], px[i + 1], px[i + 2]]
+            }));
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// `paint/stroked_text.json`, read from pixels: text is filled then stroked,
+    /// the stroke over the fill and centred on each letter's edge (row 578),
+    /// judged by Chrome.
+    #[wasm_bindgen_test]
+    fn stroked_text_looks_as_chrome_draws_it() {
+        let mut wrong = vec![];
+        for (name, doc, at) in crate::document::paint::stroked_text_corpus::cases() {
+            let _ids = install_paint_context(crate::document::id_index::rebuild_id_index(&doc), 0.5);
+            let s = WebSurface::offscreen(200, 200).expect("a DOM is present in the browser lane");
+            draw_page_layers(s.ctx(), TargetSize::of(&s), &doc);
+            let px = s.read_rgba(0, 0, 200, 200).expect("in bounds");
+            wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
+                let i = ((y * 200 + x) * 4) as usize;
                 [px[i], px[i + 1], px[i + 2]]
             }));
         }
