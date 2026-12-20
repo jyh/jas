@@ -100,7 +100,7 @@ impl<'a> Numbers<'a> {
 
 /// A length in user units: a number, one with a unit, or a percentage of
 /// `whole`. `None` for a word (`auto`) and for a unit this cannot read.
-fn length(s: &str, whole: f64, font: f64) -> Option<f64> {
+pub(super) fn length(s: &str, whole: f64, font: f64) -> Option<f64> {
     let mut n = Numbers::new(s);
     let v = n.next()?;
     let per = match n.rest().trim().to_ascii_lowercase().as_str() {
@@ -453,8 +453,12 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
     settle_node(root, &Above { named: HashMap::new(), wide, tall, font: 16.0, keep_spaces: false, hidden: false, unit }, true);
 }
 
-fn view_box(node: &XmlNode) -> Option<[f64; 4]> {
-    let v: [f64; 4] = Numbers::new(node.attrs.get("viewBox")?).list().try_into().ok()?;
+pub(super) fn view_box(node: &XmlNode) -> Option<[f64; 4]> {
+    view_box_attrs(&node.attrs)
+}
+
+pub(super) fn view_box_attrs(attrs: &HashMap<String, String>) -> Option<[f64; 4]> {
+    let v: [f64; 4] = Numbers::new(attrs.get("viewBox")?).list().try_into().ok()?;
     (v[2] > 0.0 && v[3] > 0.0).then_some(v)
 }
 
@@ -615,7 +619,7 @@ fn write_named(node: &mut XmlNode, named: &HashMap<&'static str, String>, which:
 
 /// The child a `<switch>` draws: the first this app can read that asks for no
 /// private extension and no language, else the first that asks for no extension.
-fn first_drawn(children: &[XmlNode]) -> Option<usize> {
+pub(super) fn first_drawn(children: &[XmlNode]) -> Option<usize> {
     let can = |c: &XmlNode| {
         let t = strip_ns(&c.tag);
         (SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t))
@@ -625,18 +629,20 @@ fn first_drawn(children: &[XmlNode]) -> Option<usize> {
         .or_else(|| children.iter().position(can))
 }
 
-/// A drawing in a drawing is a group, moved to its place and scaled so its
-/// `viewBox` fits (SVG 1.1 §7.8). What it would clip is kept.
-fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
-    let side = |p: &str, whole: f64, or: f64| node.attrs.get(p).and_then(|v| length(v, whole, here.font)).unwrap_or(or);
-    let (x, y) = (side("x", here.wide, 0.0), side("y", here.tall, 0.0));
-    let (w, h) = (side("width", here.wide, here.wide), side("height", here.tall, here.tall));
-    node.tag = "g".into();
+pub(super) fn inner_svg_viewport(
+    attrs: &HashMap<String, String>,
+    parent_w: f64,
+    parent_h: f64,
+    font: f64,
+) -> (Option<String>, f64, f64) {
+    let side = |p: &str, whole: f64, or: f64| attrs.get(p).and_then(|v| length(v, whole, font)).unwrap_or(or);
+    let (x, y) = (side("x", parent_w, 0.0), side("y", parent_h, 0.0));
+    let (w, h) = (side("width", parent_w, parent_w), side("height", parent_h, parent_h));
     let (mut sx, mut sy, mut tx, mut ty) = (1.0, 1.0, x, y);
-    (here.wide, here.tall) = (w, h);
-    if let Some([bx, by, bw, bh]) = view_box(node) {
+    let (mut cw, mut ch) = (w, h);
+    if let Some([bx, by, bw, bh]) = view_box_attrs(attrs) {
         (sx, sy) = (w / bw, h / bh);
-        let fit = node.attrs.get("preserveAspectRatio").map(String::as_str).unwrap_or("xMidYMid");
+        let fit = attrs.get("preserveAspectRatio").map(String::as_str).unwrap_or("xMidYMid");
         if !fit.contains("none") {
             let s = if fit.contains("slice") { sx.max(sy) } else { sx.min(sy) };
             (sx, sy) = (s, s);
@@ -644,11 +650,22 @@ fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
         let share = |min: &str, max: &str| if fit.contains(min) { 0.0 } else if fit.contains(max) { 1.0 } else { 0.5 };
         tx = x - bx * sx + (w - bw * sx) * share("xMin", "xMax");
         ty = y - by * sy + (h - bh * sy) * share("YMin", "YMax");
-        (here.wide, here.tall) = (bw, bh);
+        (cw, ch) = (bw, bh);
     }
-    if (sx, sy, tx, ty) != (1.0, 1.0, 0.0, 0.0) {
+    let tf = ((sx, sy, tx, ty) != (1.0, 1.0, 0.0, 0.0))
+        .then(|| format!("matrix({sx},0,0,{sy},{tx},{ty})"));
+    (tf, cw, ch)
+}
+
+/// A drawing in a drawing is a group, moved to its place and scaled so its
+/// `viewBox` fits (SVG 1.1 §7.8). What it would clip is kept.
+fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
+    let (tf, cw, ch) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font);
+    node.tag = "g".into();
+    (here.wide, here.tall) = (cw, ch);
+    if let Some(m) = tf {
         let outer = node.attrs.get("transform").map(|t| format!("{t} ")).unwrap_or_default();
-        node.attrs.insert("transform".into(), format!("{outer}matrix({sx},0,0,{sy},{tx},{ty})"));
+        node.attrs.insert("transform".into(), format!("{outer}{m}"));
     }
 }
 

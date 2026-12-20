@@ -1,5 +1,5 @@
 {
-  "_doc": "Shared deep-nested-groups SVG flattening corpus (row 615). Pins the 64-level depth cap, Tier-1 (empty / transform-only) priority, transform 'T1 T2' composition, inherited fill/stroke/font/visibility, opacity multiplication, <use> target id preservation, and Row 552 deep_groups notice across Rust, Swift, and Python.",
+  "_doc": "Shared deep-nested-containers SVG flattening corpus (rows 615, 617, 618). Pins the 64-level depth cap for <g>, <a>, <switch>, and nested <svg>, Tier-1/Tier-2/Tier-3 priority (preserving clip-path/mask/filter/class groups), lone-child clip-path carry, viewport transform & clip notice for opened nested <svg>, transform 'T1 T2' composition, inherited paint/font/visibility/inherit, display=none, style opacity, kept-group isolation between opened groups, <use> target id preservation, and Row 552 notices across Rust, Swift, and Python.",
   "cases": [
     {
       "name": "depth_64_unchanged",
@@ -153,6 +153,205 @@
           "visibility": "preview",
           "world_x": 7.5,
           "world_y": 0.0,
+          "world_w": 15.0,
+          "world_h": 15.0
+        }
+      ]
+    },
+    {
+      "name": "kept_group_between_two_opened_takes_no_outer_paint",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\"/></clipPath></defs><g fill=\"#ff0000\"><g id=\"p2\" clip-path=\"url(#c)\"><g id=\"p3\" clip-path=\"url(#c)\"><g id=\"p4\" clip-path=\"url(#c)\"><g id=\"p5\" clip-path=\"url(#c)\"><g id=\"p6\" clip-path=\"url(#c)\"><g id=\"p7\" clip-path=\"url(#c)\"><g id=\"p8\" clip-path=\"url(#c)\"><g id=\"p9\" clip-path=\"url(#c)\"><g id=\"p10\" clip-path=\"url(#c)\"><g id=\"p11\" clip-path=\"url(#c)\"><g id=\"p12\" clip-path=\"url(#c)\"><g id=\"p13\" clip-path=\"url(#c)\"><g id=\"p14\" clip-path=\"url(#c)\"><g id=\"p15\" clip-path=\"url(#c)\"><g id=\"p16\" clip-path=\"url(#c)\"><g id=\"p17\" clip-path=\"url(#c)\"><g id=\"p18\" clip-path=\"url(#c)\"><g id=\"p19\" clip-path=\"url(#c)\"><g id=\"p20\" clip-path=\"url(#c)\"><g id=\"p21\" clip-path=\"url(#c)\"><g id=\"p22\" clip-path=\"url(#c)\"><g id=\"p23\" clip-path=\"url(#c)\"><g id=\"p24\" clip-path=\"url(#c)\"><g id=\"p25\" clip-path=\"url(#c)\"><g id=\"p26\" clip-path=\"url(#c)\"><g id=\"p27\" clip-path=\"url(#c)\"><g id=\"p28\" clip-path=\"url(#c)\"><g id=\"p29\" clip-path=\"url(#c)\"><g id=\"p30\" clip-path=\"url(#c)\"><g id=\"p31\" clip-path=\"url(#c)\"><g id=\"p32\" clip-path=\"url(#c)\"><g id=\"p33\" clip-path=\"url(#c)\"><g id=\"p34\" clip-path=\"url(#c)\"><g id=\"p35\" clip-path=\"url(#c)\"><g id=\"p36\" clip-path=\"url(#c)\"><g id=\"p37\" clip-path=\"url(#c)\"><g id=\"p38\" clip-path=\"url(#c)\"><g id=\"p39\" clip-path=\"url(#c)\"><g id=\"p40\" clip-path=\"url(#c)\"><g id=\"p41\" clip-path=\"url(#c)\"><g id=\"p42\" clip-path=\"url(#c)\"><g id=\"p43\" clip-path=\"url(#c)\"><g id=\"p44\" clip-path=\"url(#c)\"><g id=\"p45\" clip-path=\"url(#c)\"><g id=\"p46\" clip-path=\"url(#c)\"><g id=\"p47\" clip-path=\"url(#c)\"><g id=\"p48\" clip-path=\"url(#c)\"><g id=\"p49\" clip-path=\"url(#c)\"><g id=\"p50\" clip-path=\"url(#c)\"><g id=\"p51\" clip-path=\"url(#c)\"><g id=\"p52\" clip-path=\"url(#c)\"><g id=\"p53\" clip-path=\"url(#c)\"><g id=\"p54\" clip-path=\"url(#c)\"><g id=\"p55\" clip-path=\"url(#c)\"><g id=\"p56\" clip-path=\"url(#c)\"><g id=\"p57\" clip-path=\"url(#c)\"><g id=\"p58\" clip-path=\"url(#c)\"><g id=\"p59\" clip-path=\"url(#c)\"><g id=\"p60\" clip-path=\"url(#c)\"><g id=\"p61\" clip-path=\"url(#c)\"><g id=\"p62\" clip-path=\"url(#c)\"><g id=\"p63\" clip-path=\"url(#c)\"><g id=\"p64\" clip-path=\"url(#c)\"><g id=\"mid\" fill=\"#0000ff\" clip-path=\"url(#c)\"><g stroke=\"#00ff00\" stroke-width=\"4\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_kept_group": {
+        "id": "mid",
+        "opacity": 1.0,
+        "has_mask": true
+      },
+      "expected_rects": [
+        {
+          "fill": "#0000ff",
+          "stroke": "#00ff00",
+          "stroke_width_pt": 3.0,
+          "opacity": 1.0,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "depth_68_display_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g display=\"none\"><g id=\"g66\"><g id=\"g67\"><g id=\"g68\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "invisible"
+        }
+      ]
+    },
+    {
+      "name": "depth_68_style_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g style=\"opacity: 0.5\"><g style=\"opacity: 0.5\"><g id=\"g67\"><g id=\"g68\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\" style=\"opacity: 0.8\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 0.2,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "depth_68_inherit_keyword",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g fill=\"#ff0000\" stroke=\"#0000ff\" stroke-width=\"4\"><g fill=\"inherit\"><g id=\"g67\"><g id=\"g68\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"inherit\" stroke=\"inherit\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "stroke": "#0000ff",
+          "stroke_width_pt": 3.0,
+          "opacity": 1.0,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "prefer_unclipped_group_over_clipped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\"/></clipPath></defs><g id=\"g1\"><g id=\"g2\"><g id=\"g3\"><g id=\"g4\"><g id=\"g5\"><g id=\"g6\"><g id=\"g7\"><g id=\"g8\"><g id=\"g9\"><g id=\"g10\"><g id=\"g11\"><g id=\"g12\"><g id=\"g13\"><g id=\"g14\"><g id=\"g15\"><g id=\"g16\"><g id=\"g17\"><g id=\"g18\"><g id=\"g19\"><g id=\"g20\"><g id=\"g21\"><g id=\"g22\"><g id=\"g23\"><g id=\"g24\"><g id=\"g25\"><g id=\"g26\"><g id=\"g27\"><g id=\"g28\"><g id=\"g29\"><g id=\"g30\"><g id=\"g31\"><g id=\"g32\"><g id=\"g33\"><g id=\"g34\"><g id=\"g35\"><g id=\"g36\"><g id=\"g37\"><g id=\"g38\"><g id=\"g39\"><g id=\"g40\"><g id=\"g41\"><g id=\"g42\"><g id=\"g43\"><g id=\"g44\"><g id=\"g45\"><g id=\"g46\"><g id=\"g47\"><g id=\"g48\"><g id=\"g49\"><g id=\"g50\"><g id=\"g51\"><g id=\"g52\"><g id=\"g53\"><g id=\"g54\"><g id=\"g55\"><g id=\"g56\"><g id=\"g57\"><g id=\"g58\"><g id=\"g59\"><g id=\"g60\"><g id=\"g61\"><g id=\"g62\"><g id=\"g63\"><g id=\"g64\"><g id=\"clipped_inner\" clip-path=\"url(#c)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#ff0000\"/><rect x=\"20\" y=\"20\" width=\"100\" height=\"100\" fill=\"#0000ff\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_notice_kinds": [
+        "deep_groups"
+      ],
+      "expected_kept_group": {
+        "id": "clipped_inner",
+        "opacity": 1.0,
+        "has_mask": true
+      },
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview"
+        },
+        {
+          "fill": "#0000ff",
+          "opacity": 1.0,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "all_clipped_carries_clip_path_onto_lone_child",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\"/></clipPath></defs><g id=\"c1\" clip-path=\"url(#c)\"><g id=\"c2\" clip-path=\"url(#c)\"><g id=\"c3\" clip-path=\"url(#c)\"><g id=\"c4\" clip-path=\"url(#c)\"><g id=\"c5\" clip-path=\"url(#c)\"><g id=\"c6\" clip-path=\"url(#c)\"><g id=\"c7\" clip-path=\"url(#c)\"><g id=\"c8\" clip-path=\"url(#c)\"><g id=\"c9\" clip-path=\"url(#c)\"><g id=\"c10\" clip-path=\"url(#c)\"><g id=\"c11\" clip-path=\"url(#c)\"><g id=\"c12\" clip-path=\"url(#c)\"><g id=\"c13\" clip-path=\"url(#c)\"><g id=\"c14\" clip-path=\"url(#c)\"><g id=\"c15\" clip-path=\"url(#c)\"><g id=\"c16\" clip-path=\"url(#c)\"><g id=\"c17\" clip-path=\"url(#c)\"><g id=\"c18\" clip-path=\"url(#c)\"><g id=\"c19\" clip-path=\"url(#c)\"><g id=\"c20\" clip-path=\"url(#c)\"><g id=\"c21\" clip-path=\"url(#c)\"><g id=\"c22\" clip-path=\"url(#c)\"><g id=\"c23\" clip-path=\"url(#c)\"><g id=\"c24\" clip-path=\"url(#c)\"><g id=\"c25\" clip-path=\"url(#c)\"><g id=\"c26\" clip-path=\"url(#c)\"><g id=\"c27\" clip-path=\"url(#c)\"><g id=\"c28\" clip-path=\"url(#c)\"><g id=\"c29\" clip-path=\"url(#c)\"><g id=\"c30\" clip-path=\"url(#c)\"><g id=\"c31\" clip-path=\"url(#c)\"><g id=\"c32\" clip-path=\"url(#c)\"><g id=\"c33\" clip-path=\"url(#c)\"><g id=\"c34\" clip-path=\"url(#c)\"><g id=\"c35\" clip-path=\"url(#c)\"><g id=\"c36\" clip-path=\"url(#c)\"><g id=\"c37\" clip-path=\"url(#c)\"><g id=\"c38\" clip-path=\"url(#c)\"><g id=\"c39\" clip-path=\"url(#c)\"><g id=\"c40\" clip-path=\"url(#c)\"><g id=\"c41\" clip-path=\"url(#c)\"><g id=\"c42\" clip-path=\"url(#c)\"><g id=\"c43\" clip-path=\"url(#c)\"><g id=\"c44\" clip-path=\"url(#c)\"><g id=\"c45\" clip-path=\"url(#c)\"><g id=\"c46\" clip-path=\"url(#c)\"><g id=\"c47\" clip-path=\"url(#c)\"><g id=\"c48\" clip-path=\"url(#c)\"><g id=\"c49\" clip-path=\"url(#c)\"><g id=\"c50\" clip-path=\"url(#c)\"><g id=\"c51\" clip-path=\"url(#c)\"><g id=\"c52\" clip-path=\"url(#c)\"><g id=\"c53\" clip-path=\"url(#c)\"><g id=\"c54\" clip-path=\"url(#c)\"><g id=\"c55\" clip-path=\"url(#c)\"><g id=\"c56\" clip-path=\"url(#c)\"><g id=\"c57\" clip-path=\"url(#c)\"><g id=\"c58\" clip-path=\"url(#c)\"><g id=\"c59\" clip-path=\"url(#c)\"><g id=\"c60\" clip-path=\"url(#c)\"><g id=\"c61\" clip-path=\"url(#c)\"><g id=\"c62\" clip-path=\"url(#c)\"><g id=\"c63\" clip-path=\"url(#c)\"><g id=\"c64\" clip-path=\"url(#c)\"><g id=\"c65\" clip-path=\"url(#c)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#ff0000\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_notice_kinds": [
+        "deep_groups"
+      ],
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview",
+          "has_mask": true
+        }
+      ]
+    },
+    {
+      "name": "all_clipped_multi_child_reports_clip_path_in_notice",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\"/></clipPath></defs><g id=\"c1\" clip-path=\"url(#c)\"><g id=\"c2\" clip-path=\"url(#c)\"><g id=\"c3\" clip-path=\"url(#c)\"><g id=\"c4\" clip-path=\"url(#c)\"><g id=\"c5\" clip-path=\"url(#c)\"><g id=\"c6\" clip-path=\"url(#c)\"><g id=\"c7\" clip-path=\"url(#c)\"><g id=\"c8\" clip-path=\"url(#c)\"><g id=\"c9\" clip-path=\"url(#c)\"><g id=\"c10\" clip-path=\"url(#c)\"><g id=\"c11\" clip-path=\"url(#c)\"><g id=\"c12\" clip-path=\"url(#c)\"><g id=\"c13\" clip-path=\"url(#c)\"><g id=\"c14\" clip-path=\"url(#c)\"><g id=\"c15\" clip-path=\"url(#c)\"><g id=\"c16\" clip-path=\"url(#c)\"><g id=\"c17\" clip-path=\"url(#c)\"><g id=\"c18\" clip-path=\"url(#c)\"><g id=\"c19\" clip-path=\"url(#c)\"><g id=\"c20\" clip-path=\"url(#c)\"><g id=\"c21\" clip-path=\"url(#c)\"><g id=\"c22\" clip-path=\"url(#c)\"><g id=\"c23\" clip-path=\"url(#c)\"><g id=\"c24\" clip-path=\"url(#c)\"><g id=\"c25\" clip-path=\"url(#c)\"><g id=\"c26\" clip-path=\"url(#c)\"><g id=\"c27\" clip-path=\"url(#c)\"><g id=\"c28\" clip-path=\"url(#c)\"><g id=\"c29\" clip-path=\"url(#c)\"><g id=\"c30\" clip-path=\"url(#c)\"><g id=\"c31\" clip-path=\"url(#c)\"><g id=\"c32\" clip-path=\"url(#c)\"><g id=\"c33\" clip-path=\"url(#c)\"><g id=\"c34\" clip-path=\"url(#c)\"><g id=\"c35\" clip-path=\"url(#c)\"><g id=\"c36\" clip-path=\"url(#c)\"><g id=\"c37\" clip-path=\"url(#c)\"><g id=\"c38\" clip-path=\"url(#c)\"><g id=\"c39\" clip-path=\"url(#c)\"><g id=\"c40\" clip-path=\"url(#c)\"><g id=\"c41\" clip-path=\"url(#c)\"><g id=\"c42\" clip-path=\"url(#c)\"><g id=\"c43\" clip-path=\"url(#c)\"><g id=\"c44\" clip-path=\"url(#c)\"><g id=\"c45\" clip-path=\"url(#c)\"><g id=\"c46\" clip-path=\"url(#c)\"><g id=\"c47\" clip-path=\"url(#c)\"><g id=\"c48\" clip-path=\"url(#c)\"><g id=\"c49\" clip-path=\"url(#c)\"><g id=\"c50\" clip-path=\"url(#c)\"><g id=\"c51\" clip-path=\"url(#c)\"><g id=\"c52\" clip-path=\"url(#c)\"><g id=\"c53\" clip-path=\"url(#c)\"><g id=\"c54\" clip-path=\"url(#c)\"><g id=\"c55\" clip-path=\"url(#c)\"><g id=\"c56\" clip-path=\"url(#c)\"><g id=\"c57\" clip-path=\"url(#c)\"><g id=\"c58\" clip-path=\"url(#c)\"><g id=\"c59\" clip-path=\"url(#c)\"><g id=\"c60\" clip-path=\"url(#c)\"><g id=\"c61\" clip-path=\"url(#c)\"><g id=\"c62\" clip-path=\"url(#c)\"><g id=\"c63\" clip-path=\"url(#c)\"><g id=\"c64\" clip-path=\"url(#c)\"><g id=\"c65\" clip-path=\"url(#c)\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#ff0000\"/><rect x=\"20\" y=\"20\" width=\"100\" height=\"100\" fill=\"#0000ff\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_notice_kinds": [
+        "clip_path",
+        "deep_groups"
+      ],
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview"
+        },
+        {
+          "fill": "#0000ff",
+          "opacity": 1.0,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "depth_65_css_class_rule_preserved",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><style>.brand { fill: #ff0000; opacity: 0.5; }</style><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\"/></clipPath></defs><g id=\"p1\" clip-path=\"url(#c)\"><g id=\"p2\" clip-path=\"url(#c)\"><g id=\"p3\" clip-path=\"url(#c)\"><g id=\"p4\" clip-path=\"url(#c)\"><g id=\"p5\" clip-path=\"url(#c)\"><g id=\"p6\" clip-path=\"url(#c)\"><g id=\"p7\" clip-path=\"url(#c)\"><g id=\"p8\" clip-path=\"url(#c)\"><g id=\"p9\" clip-path=\"url(#c)\"><g id=\"p10\" clip-path=\"url(#c)\"><g id=\"p11\" clip-path=\"url(#c)\"><g id=\"p12\" clip-path=\"url(#c)\"><g id=\"p13\" clip-path=\"url(#c)\"><g id=\"p14\" clip-path=\"url(#c)\"><g id=\"p15\" clip-path=\"url(#c)\"><g id=\"p16\" clip-path=\"url(#c)\"><g id=\"p17\" clip-path=\"url(#c)\"><g id=\"p18\" clip-path=\"url(#c)\"><g id=\"p19\" clip-path=\"url(#c)\"><g id=\"p20\" clip-path=\"url(#c)\"><g id=\"p21\" clip-path=\"url(#c)\"><g id=\"p22\" clip-path=\"url(#c)\"><g id=\"p23\" clip-path=\"url(#c)\"><g id=\"p24\" clip-path=\"url(#c)\"><g id=\"p25\" clip-path=\"url(#c)\"><g id=\"p26\" clip-path=\"url(#c)\"><g id=\"p27\" clip-path=\"url(#c)\"><g id=\"p28\" clip-path=\"url(#c)\"><g id=\"p29\" clip-path=\"url(#c)\"><g id=\"p30\" clip-path=\"url(#c)\"><g id=\"p31\" clip-path=\"url(#c)\"><g id=\"p32\" clip-path=\"url(#c)\"><g id=\"p33\" clip-path=\"url(#c)\"><g id=\"p34\" clip-path=\"url(#c)\"><g id=\"p35\" clip-path=\"url(#c)\"><g id=\"p36\" clip-path=\"url(#c)\"><g id=\"p37\" clip-path=\"url(#c)\"><g id=\"p38\" clip-path=\"url(#c)\"><g id=\"p39\" clip-path=\"url(#c)\"><g id=\"p40\" clip-path=\"url(#c)\"><g id=\"p41\" clip-path=\"url(#c)\"><g id=\"p42\" clip-path=\"url(#c)\"><g id=\"p43\" clip-path=\"url(#c)\"><g id=\"p44\" clip-path=\"url(#c)\"><g id=\"p45\" clip-path=\"url(#c)\"><g id=\"p46\" clip-path=\"url(#c)\"><g id=\"p47\" clip-path=\"url(#c)\"><g id=\"p48\" clip-path=\"url(#c)\"><g id=\"p49\" clip-path=\"url(#c)\"><g id=\"p50\" clip-path=\"url(#c)\"><g id=\"p51\" clip-path=\"url(#c)\"><g id=\"p52\" clip-path=\"url(#c)\"><g id=\"p53\" clip-path=\"url(#c)\"><g id=\"p54\" clip-path=\"url(#c)\"><g id=\"p55\" clip-path=\"url(#c)\"><g id=\"p56\" clip-path=\"url(#c)\"><g id=\"p57\" clip-path=\"url(#c)\"><g id=\"p58\" clip-path=\"url(#c)\"><g id=\"p59\" clip-path=\"url(#c)\"><g id=\"p60\" clip-path=\"url(#c)\"><g id=\"p61\" clip-path=\"url(#c)\"><g id=\"p62\" clip-path=\"url(#c)\"><g id=\"p63\" clip-path=\"url(#c)\"><g id=\"p64\" clip-path=\"url(#c)\"><g class=\"brand\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_notice_kinds": [
+        "deep_groups"
+      ],
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 0.5,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "depth_66_nested_a",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><a href=\"https://example.org\" transform=\"translate(1, 0)\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\"/></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_notice_kinds": [
+        "deep_groups"
+      ],
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview",
+          "world_x": 49.5,
+          "world_y": 0.0,
+          "world_w": 7.5,
+          "world_h": 7.5
+        }
+      ]
+    },
+    {
+      "name": "depth_66_nested_switch",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><switch><g requiredExtensions=\"http://example.org/priv\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#0000ff\"/></g><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#00ff00\"/></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></switch></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_notice_kinds": [
+        "deep_groups"
+      ],
+      "expected_rects": [
+        {
+          "fill": "#00ff00",
+          "opacity": 1.0,
+          "visibility": "preview"
+        }
+      ]
+    },
+    {
+      "name": "depth_65_nested_svg_viewport_transform_and_notice",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg><svg x=\"20\" y=\"10\" width=\"100\" height=\"100\" viewBox=\"0 0 50 50\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\"/></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg></svg>",
+      "expected_max_depth": 64,
+      "expected_notice_deep_groups": true,
+      "expected_notice_kinds": [
+        "clip_path",
+        "deep_groups"
+      ],
+      "expected_rects": [
+        {
+          "fill": "#ff0000",
+          "opacity": 1.0,
+          "visibility": "preview",
+          "world_x": 15.0,
+          "world_y": 7.5,
           "world_w": 15.0,
           "world_h": 15.0
         }
