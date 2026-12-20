@@ -2628,6 +2628,82 @@ mod tests {
         assert!(right[3] > 200, "and must KEEP the unmasked half, got alpha {}", right[3]);
     }
 
+    /// Row 620: THE REVEAL LAW, `AlphaRevealOutsideBbox` -- `alpha * M` INSIDE
+    /// the box and nothing changed outside it (`painter/mod.rs`, A6; the web
+    /// composites `DestinationIn` clipped to the box, `canvas2d.rs`).
+    ///
+    /// `fill`: the body; `bbox`: the reveal box; `mask`: what the mask artwork
+    /// covers; `frame`: the transform the masked element sits under (the box
+    /// and the mask are in THAT frame, as `emit_masked_element` sends them).
+    fn revealed(w: u32, h: u32, frame: Option<Transform>, fill: Rect, bbox: Rect, mask: Rect) -> Vec<u8> {
+        draw(w, h, |p| {
+            if let Some(t) = frame { p.push_state(t); }
+            p.push_isolated_layer(1.0, BlendMode::Normal);
+            p.fill_rect(fill, &red(), 1.0);
+            p.push_mask_layer(Mask::AlphaRevealOutsideBbox { bbox });
+            p.fill_rect(mask, &red(), 1.0);
+            p.pop_mask_layer();
+            p.pop_isolated_layer();
+            if frame.is_some() { p.pop_state(); }
+        })
+    }
+
+    /// The alpha at each `(x, y, kept)`, as a list of the points that are wrong.
+    fn wrong_points(buf: &[u8], w: u32, points: &[(u32, u32, bool)]) -> Vec<String> {
+        points.iter().filter_map(|&(x, y, kept)| {
+            let a = px(buf, w, x, y)[3];
+            let right = if kept { a > 200 } else { a < 20 };
+            (!right).then(|| format!("({x},{y}) alpha {a}, want {}", if kept { "the body" } else { "nothing" }))
+        }).collect()
+    }
+
+    /// THREE POINTS, because each wrong law gets two of them right: inside
+    /// the mask the body stays; in the box and outside the mask it goes;
+    /// outside the box it stays. The law INVERTED inside its box (what this
+    /// backend did until row 620: `DESTINATION_OUT`) is wrong at the first
+    /// two, a mask that did nothing at the second, and a mask that ignored its
+    /// box at the third.
+    #[test]
+    fn a_reveal_mask_keeps_what_it_covers_in_its_box_and_all_outside_it() {
+        let buf = revealed(24, 16, None, Rect { x: 0.0, y: 0.0, w: 24.0, h: 16.0 },
+                           Rect { x: 0.0, y: 0.0, w: 16.0, h: 16.0 }, Rect { x: 0.0, y: 0.0, w: 8.0, h: 16.0 });
+        let wrong = wrong_points(&buf, 24, &[(4, 8, true), (12, 8, false), (20, 8, true)]);
+        assert!(wrong.is_empty(), "the reveal law, at the identity: {wrong:?}");
+    }
+
+    /// THE BOX IS IN THE MASKED ELEMENT'S FRAME, not the device's: a group's
+    /// move carries it. The frame moves everything 16 to the right, so the box
+    /// is 16..24 and the mask 16..20 on the surface. A box read in device space
+    /// sits at 0..8, where the mask covers nothing: there it cuts what it must
+    /// keep (8) and keeps what it must cut (22).
+    #[test]
+    fn a_reveal_mask_box_moves_with_the_element() {
+        let frame = Transform { e: 16.0, ..Transform::IDENTITY };
+        let buf = revealed(32, 16, Some(frame), Rect { x: -16.0, y: 0.0, w: 32.0, h: 16.0 },
+                           Rect { x: 0.0, y: 0.0, w: 8.0, h: 16.0 }, Rect { x: 0.0, y: 0.0, w: 4.0, h: 16.0 });
+        let wrong = wrong_points(&buf, 32, &[(18, 8, true), (22, 8, false), (8, 8, true), (28, 8, true)]);
+        assert!(wrong.is_empty(), "the reveal law, in a moved frame: {wrong:?}");
+    }
+
+    /// AND IT TURNS WITH IT, EXACTLY: under a 45-degree frame the box is a
+    /// diamond on the surface. Its mask covers the box's left half. A clip to
+    /// the diamond's AXIS-ALIGNED bounds (what `PushAxisAlignedClip` makes of
+    /// a turned rectangle) would cut the two corners of those bounds that lie
+    /// outside the diamond, (8,8) and (23,23), where the law keeps the body.
+    /// Pixel centres, carried back into the frame: (13,13) is (12.5,16) in the
+    /// mask; (18,18) is (19.5,16), in the box's right half; (8,8) is (5.4,16)
+    /// and (23,23) is (26.6,16), both outside the box (8..24).
+    #[test]
+    fn a_reveal_mask_box_turns_with_the_element_exactly() {
+        let (s, c) = (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
+        // A 45-degree turn about (16,16).
+        let frame = Transform { a: c, b: s, c: -s, d: c, e: 16.0 - 16.0 * (c - s), f: 16.0 - 16.0 * (s + c) };
+        let buf = revealed(32, 32, Some(frame), Rect { x: -10.0, y: -10.0, w: 52.0, h: 52.0 },
+                           Rect { x: 8.0, y: 8.0, w: 16.0, h: 16.0 }, Rect { x: 8.0, y: 8.0, w: 8.0, h: 16.0 });
+        let wrong = wrong_points(&buf, 32, &[(13, 13, true), (18, 18, false), (8, 8, true), (23, 23, true)]);
+        assert!(wrong.is_empty(), "the reveal law, in a turned frame: {wrong:?}");
+    }
+
     // -----------------------------------------------------------------------
     // (b) THE ISOLATED-LAYER BLEND — closing a6_blend.json
     // -----------------------------------------------------------------------
