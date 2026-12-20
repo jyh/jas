@@ -1907,16 +1907,20 @@ fn rounded_rect_path(x: f64, y: f64, w: f64, h: f64, rx_in: f64, ry_in: f64) -> 
     }
     let rx = rx_in.max(0.0).min(w / 2.0);
     let ry = ry_in.max(0.0).min(h / 2.0);
+    // Each corner a quarter of an ellipse, one cubic as the ellipse's own quarters
+    // are (row 591): a quadratic fell 6 % of the radius inside it, where the Mac and
+    // Chrome draw the ellipse.
+    let (kx, ky) = (rx * ELLIPSE_KAPPA, ry * ELLIPSE_KAPPA);
     vec![
         PathCommand::MoveTo { x: x + rx, y },
         PathCommand::LineTo { x: x + w - rx, y },
-        PathCommand::QuadTo { x1: x + w, y1: y, x: x + w, y: y + ry },
+        PathCommand::CurveTo { x1: x + w - rx + kx, y1: y, x2: x + w, y2: y + ry - ky, x: x + w, y: y + ry },
         PathCommand::LineTo { x: x + w, y: y + h - ry },
-        PathCommand::QuadTo { x1: x + w, y1: y + h, x: x + w - rx, y: y + h },
+        PathCommand::CurveTo { x1: x + w, y1: y + h - ry + ky, x2: x + w - rx + kx, y2: y + h, x: x + w - rx, y: y + h },
         PathCommand::LineTo { x: x + rx, y: y + h },
-        PathCommand::QuadTo { x1: x, y1: y + h, x, y: y + h - ry },
+        PathCommand::CurveTo { x1: x + rx - kx, y1: y + h, x2: x, y2: y + h - ry + ky, x, y: y + h - ry },
         PathCommand::LineTo { x, y: y + ry },
-        PathCommand::QuadTo { x1: x, y1: y, x: x + rx, y },
+        PathCommand::CurveTo { x1: x, y1: y + ry - ky, x2: x + rx - kx, y2: y, x: x + rx, y },
         PathCommand::ClosePath,
     ]
 }
