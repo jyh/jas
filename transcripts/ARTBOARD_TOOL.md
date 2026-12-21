@@ -387,7 +387,9 @@ bounds, translate (or copy + translate, for duplicate) by that
 artboard's displacement. Elements contained in zero or > 1 artboards
 don't move. Groups/layers translate as a whole if their combined
 bounds are fully contained in one artboard; otherwise the rule
-recurses to leaves. Elements in locked layers still translate (lock
+recurses to leaves. A group that wears a mask (a clipping path is one)
+is not taken apart: it moves whole or stays, because the mask would
+stay behind and hide the leaves that moved. Elements in locked layers still translate (lock
 prevents editing, not transform). Bounds and displacement are both on
 the page: an element is judged where it is DRAWN (through its own and
 its layer's transform) and moved by the artboard's displacement as the

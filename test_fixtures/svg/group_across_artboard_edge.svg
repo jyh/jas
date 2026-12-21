@@ -3,6 +3,9 @@
   <sodipodi:namedview id="namedview1">
     <inkscape:page x="0" y="0" width="200" height="200" id="ab1" inkscape:label="Artboard 1"/>
   </sodipodi:namedview>
+  <defs>
+    <clipPath id="cut"><rect x="20" y="145" width="200" height="30"/></clipPath>
+  </defs>
   <g inkscape:groupmode="layer" inkscape:label="Layer 1">
     <g id="g_straddle" transform="translate(10,5)">
       <rect id="r_inside" x="10" y="15" width="40" height="30" fill="rgb(255,0,0)" stroke="none"/>
@@ -15,6 +18,10 @@
     <g id="g_whole_in">
       <rect id="r_w1" x="100" y="100" width="20" height="20" fill="rgb(128,0,128)" stroke="none"/>
       <rect id="r_w2" x="130" y="100" width="20" height="20" fill="rgb(0,128,128)" stroke="none"/>
+    </g>
+    <g id="g_cut" clip-path="url(#cut)">
+      <rect id="r_cut_in" x="20" y="150" width="30" height="20" fill="rgb(0,0,0)" stroke="none"/>
+      <rect id="r_cut_out" x="190" y="150" width="40" height="20" fill="rgb(0,0,0)" stroke="none"/>
     </g>
   </g>
 </svg>

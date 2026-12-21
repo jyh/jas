@@ -4710,6 +4710,12 @@ fn artboard_sole_container(
     holds.next().is_none().then(|| first.id.clone())
 }
 
+/// Whether a mask cuts `elem`. Such a group is one thing to an artboard: its
+/// leaves moved out of it would leave the mask behind, which would hide them.
+fn is_masked(elem: &crate::geometry::element::Element) -> bool {
+    elem.common().mask.as_ref().is_some_and(|m| !m.disabled)
+}
+
 /// Row 530 (ARTBOARDS.md §Rearrange Dialogue Move-artwork semantics): collect
 /// every element path carried by moving `ids`. A group/sublayer whose combined
 /// page bounds fit wholly in one target artboard moves whole; otherwise we
@@ -4727,6 +4733,7 @@ fn collect_carried_artboard_paths(
         out.insert(path.clone());
         return;
     }
+    if is_masked(elem) { return; }
     let children = match elem {
         Element::Group(g) => &g.children,
         Element::Layer(l) => &l.children,
@@ -5007,6 +5014,7 @@ fn duplicate_artboard_subtree(
         clear_ids(&mut copy);
         return Some(copy);
     }
+    if is_masked(elem) { return None; }
     match elem {
         Element::Group(ge) => {
             let mut copies = Vec::new();

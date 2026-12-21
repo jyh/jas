@@ -524,7 +524,8 @@
     "_doc": [
       "Row 530: a group across an artboard's edge recurses to its leaves — leaves wholly inside move",
       "by the artboard's displacement (even through a group transform or nested subgroup) while leaves",
-      "outside or straddling the edge stay put; a group wholly inside still moves whole."
+      "outside or straddling the edge stay put; a group wholly inside still moves whole, and one that",
+               "wears a mask is not taken apart: its mask would stay, and hide what had moved."
     ],
     "name": "artboard_move_group_leaf_by_leaf",
     "setup_svg": "group_across_artboard_edge.svg",

@@ -4602,6 +4602,11 @@ private func artboardSoleContainer(_ doc: Document, _ path: [Int], _ elem: Eleme
     return holds.count == 1 ? holds[0].id : nil
 }
 
+/// Whether a mask cuts `elem`. Such a group is one thing to an artboard: its
+/// leaves moved out of it would leave the mask behind, which would hide them.
+/// Twin of Rust `is_masked`.
+private func isMasked(_ elem: Element) -> Bool { elem.mask.map { !$0.disabled } ?? false }
+
 /// Row 530 (ARTBOARDS.md §Rearrange Dialogue Move-artwork semantics): collect
 /// every element path carried by moving `ids`. A group/sublayer whose combined
 /// page bounds fit wholly in one target artboard moves whole; otherwise we
@@ -4615,6 +4620,7 @@ private func collectCarriedArtboardPaths(
         out.insert(path)
         return
     }
+    if isMasked(elem) { return }
     let children: [Element]
     switch elem {
     case .group(let g): children = g.children
@@ -4911,6 +4917,7 @@ private func duplicateArtboardSubtree(
         return (dx == 0 && dy == 0 ? elem : pathMovedOnPage(doc, path, elem, dx: dx, dy: dy))
             .clearingIds()
     }
+    if isMasked(elem) { return nil }
     switch elem {
     case .group(let g):
         var copies: [Element] = []
