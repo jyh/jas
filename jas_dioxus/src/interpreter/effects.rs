@@ -4695,28 +4695,96 @@ fn artboard_tool_id(store: &StateStore, key: &str) -> Option<String> {
         .and_then(|a| a.get(key)).and_then(|v| v.as_str()).map(String::from)
 }
 
-/// The ONE artboard that wholly contains the layer member at `[li, ci]` as it
-/// is drawn on the page; `None` when none does, or more than one
-/// (ARTBOARD_TOOL.md §Move/Copy Artwork). A group or layer is judged whole, by
-/// its combined box.
+/// The ONE artboard that wholly contains the element at `path` as it is drawn
+/// on the page; `None` when none does, or more than one
+/// (ARTBOARD_TOOL.md §Move/Copy Artwork).
 fn artboard_sole_container(
     doc: &crate::document::document::Document,
-    li: usize,
-    ci: usize,
-    child: &crate::geometry::element::Element,
+    path: &[usize],
+    elem: &crate::geometry::element::Element,
 ) -> Option<String> {
-    let bounds = member_box_on_page(doc, li, ci, child);
+    let bounds = path_box_on_page(doc, path, elem);
     let mut holds = doc.artboards.iter()
         .filter(|a| artboard_contains_element_bounds((a.x, a.y, a.width, a.height), bounds));
     let first = holds.next()?;
     holds.next().is_none().then(|| first.id.clone())
 }
 
+/// Row 530 (ARTBOARDS.md §Rearrange Dialogue Move-artwork semantics): collect
+/// every element path carried by moving `ids`. A group/sublayer whose combined
+/// page bounds fit wholly in one target artboard moves whole; otherwise we
+/// recurse into its children so leaves wholly inside move and leaves outside
+/// stay.
+fn collect_carried_artboard_paths(
+    doc: &crate::document::document::Document,
+    path: &mut Vec<usize>,
+    elem: &crate::geometry::element::Element,
+    ids: &[String],
+    out: &mut std::collections::BTreeSet<Vec<usize>>,
+) {
+    use crate::geometry::element::Element;
+    if artboard_sole_container(doc, path, elem).is_some_and(|id| ids.contains(&id)) {
+        out.insert(path.clone());
+        return;
+    }
+    let children = match elem {
+        Element::Group(g) => &g.children,
+        Element::Layer(l) => &l.children,
+        _ => return,
+    };
+    for (ci, child) in children.iter().enumerate() {
+        path.push(ci);
+        collect_carried_artboard_paths(doc, path, child, ids, out);
+        path.pop();
+    }
+}
+
+/// Rebuild `elem` at `path`, moving every path in `carried` by `(dx, dy)` on
+/// the page and settling live copies via `moves`.
+fn apply_artboard_move_to_elem(
+    doc: &crate::document::document::Document,
+    path: &mut Vec<usize>,
+    elem: &std::rc::Rc<crate::geometry::element::Element>,
+    carried: &std::collections::BTreeSet<Vec<usize>>,
+    moves: &crate::document::together::Moves,
+    dx: f64,
+    dy: f64,
+) -> std::rc::Rc<crate::geometry::element::Element> {
+    use crate::geometry::element::{Element, GroupElem, LayerElem};
+    use std::rc::Rc;
+    if carried.contains(path) {
+        let mut moved = path_moved_on_page(doc, path, elem, dx, dy);
+        moves.settle(&mut moved);
+        return Rc::new(moved);
+    }
+    match elem.as_ref() {
+        Element::Group(ge) => {
+            let children = ge.children.iter().enumerate().map(|(ci, child)| {
+                path.push(ci);
+                let out = apply_artboard_move_to_elem(doc, path, child, carried, moves, dx, dy);
+                path.pop();
+                out
+            }).collect();
+            Rc::new(Element::Group(GroupElem { children, ..ge.clone() }))
+        }
+        Element::Layer(le) => {
+            let children = le.children.iter().enumerate().map(|(ci, child)| {
+                path.push(ci);
+                let out = apply_artboard_move_to_elem(doc, path, child, carried, moves, dx, dy);
+                path.pop();
+                out
+            }).collect();
+            Rc::new(Element::Layer(LayerElem { children, ..le.clone() }))
+        }
+        _ => Rc::clone(elem),
+    }
+}
+
 /// §Drag-to-move: the panel-selected artboards (the one pressed when none is)
-/// and the artwork each wholly contains, moved together.
+/// and the artwork each wholly contains, moved together (recursing into
+/// straddling groups leaf-by-leaf per Row 530 / ARTBOARDS.md).
 fn artboard_move(model: &mut Model, store: &StateStore, ctx: &serde_json::Value, drag: &ArtboardDrag, commit: bool) {
     use crate::geometry::element::{Element, LayerElem};
-    use std::rc::Rc;
     let mut ids = artboard_panel_selection(store, ctx);
     if ids.is_empty() {
         ids.extend(artboard_tool_id(store, "hit_artboard_id"));
@@ -4730,21 +4798,25 @@ fn artboard_move(model: &mut Model, store: &StateStore, ctx: &serde_json::Value,
             return;
         }
         // The artwork first: containment is judged before any artboard moves.
-        let carried: std::collections::BTreeSet<Vec<usize>> = doc.layers.iter().enumerate()
-            .flat_map(|(li, layer)| layer.children().into_iter().flatten().enumerate().map(move |(ci, child)| (li, ci, child)))
-            .filter(|(li, ci, child)| artboard_sole_container(doc, *li, *ci, child).is_some_and(|id| ids.contains(&id)))
-            .map(|(li, ci, _)| vec![li, ci]).collect();
+        let mut carried = std::collections::BTreeSet::new();
+        for (li, layer) in doc.layers.iter().enumerate() {
+            let Some(children) = layer.children() else { continue };
+            let mut path = vec![li, 0];
+            for (ci, child) in children.iter().enumerate() {
+                path[1] = ci;
+                collect_carried_artboard_paths(doc, &mut path, child, &ids, &mut carried);
+            }
+        }
         let moves = crate::document::together::Moves::on_page(doc, carried.iter().map(|path| (path, (dx, dy))));
         doc.layers = doc.layers.iter().enumerate().map(|(li, layer)| match layer {
-            Element::Layer(le) => Element::Layer(LayerElem {
-                children: le.children.iter().enumerate().map(|(ci, child)| {
-                    if !carried.contains(&vec![li, ci]) { return Rc::clone(child); }
-                    let mut moved = member_moved_on_page(doc, li, ci, child, dx, dy);
-                    moves.settle(&mut moved);
-                    Rc::new(moved)
-                }).collect(),
-                ..le.clone()
-            }),
+            Element::Layer(le) => {
+                let mut path = vec![li, 0];
+                let children = le.children.iter().enumerate().map(|(ci, child)| {
+                    path[1] = ci;
+                    apply_artboard_move_to_elem(doc, &mut path, child, &carried, &moves, dx, dy)
+                }).collect();
+                Element::Layer(LayerElem { children, ..le.clone() })
+            }
             other => other.clone(),
         }).collect();
         for ab in doc.artboards.iter_mut().filter(|a| ids.contains(&a.id)) {
@@ -4754,42 +4826,38 @@ fn artboard_move(model: &mut Model, store: &StateStore, ctx: &serde_json::Value,
     });
 }
 
-/// The box of the layer member at `[li, ci]` ON THE PAGE, where the artboards
-/// are: its corners through its own transform and its layer's
-/// ([`accumulated_transform`]), boxed. The leaf is `bounds()`, as before; only
-/// the frame changed (a turned layer's member used to be judged by its box in
-/// the LAYER's frame).
+/// The box of the element at `path` ON THE PAGE, where the artboards are: its
+/// corners through its own transform and every ancestor's
+/// ([`accumulated_transform`]), boxed.
 ///
 /// [`accumulated_transform`]: crate::document::evaluated_bounds::accumulated_transform
-fn member_box_on_page(
+fn path_box_on_page(
     doc: &crate::document::document::Document,
-    li: usize,
-    ci: usize,
+    path: &[usize],
     child: &crate::geometry::element::Element,
 ) -> (f64, f64, f64, f64) {
     let own = child.bounds();
-    match crate::document::evaluated_bounds::accumulated_transform(doc, &[li, ci], true) {
+    match crate::document::evaluated_bounds::accumulated_transform(doc, path, true) {
         Some(t) => crate::geometry::element::aabb_through(own, &t),
         None => own,
     }
 }
 
-/// The layer member at `[li, ci]` moved by (dx, dy) ON THE PAGE, the
-/// artboard's displacement: the offset is turned back through its layer
-/// ([`element_moved_on_page`]). `child` answers a path that does not resolve,
+/// The element at `path` moved by `(dx, dy)` ON THE PAGE, the artboard's
+/// displacement: the offset is turned back through its full ancestor chain
+/// ([`element_moved_on_page`]). `elem` answers a path that does not resolve,
 /// which these callers never pass.
 ///
 /// [`element_moved_on_page`]: crate::document::evaluated_bounds::element_moved_on_page
-fn member_moved_on_page(
+fn path_moved_on_page(
     doc: &crate::document::document::Document,
-    li: usize,
-    ci: usize,
-    child: &crate::geometry::element::Element,
+    path: &[usize],
+    elem: &crate::geometry::element::Element,
     dx: f64,
     dy: f64,
 ) -> crate::geometry::element::Element {
-    crate::document::evaluated_bounds::element_moved_on_page(doc, &[li, ci], dx, dy)
-        .unwrap_or_else(|| crate::geometry::element::translate_element(child, dx, dy))
+    crate::document::evaluated_bounds::element_moved_on_page(doc, path, dx, dy)
+        .unwrap_or_else(|| crate::geometry::element::translate_element(elem, dx, dy))
 }
 
 /// True iff `inner` (an element's axis-aligned bounding box) is
@@ -4917,9 +4985,67 @@ fn artboard_duplicate_init(model: &mut Model, store: &mut StateStore) {
 /// panel-selected. Until 2026-12-18 the drag moved the panel-selected
 /// artboards, which the press had just made the ORIGINAL, and left the copy
 /// where the original had been.
+/// Row 530: copy `elem` (or, for a straddling group/sublayer, a group carrying
+/// only its leaves wholly contained in `source_id`), translated by `(dx, dy)`
+/// on the page with all ids cleared.
+fn duplicate_artboard_subtree(
+    doc: &crate::document::document::Document,
+    path: &mut Vec<usize>,
+    elem: &crate::geometry::element::Element,
+    source_id: &str,
+    dx: f64,
+    dy: f64,
+) -> Option<crate::geometry::element::Element> {
+    use crate::geometry::element::{clear_ids, Element, GroupElem, LayerElem};
+    use std::rc::Rc;
+    if artboard_sole_container(doc, path, elem).as_deref() == Some(source_id) {
+        let mut copy = if dx == 0.0 && dy == 0.0 {
+            elem.clone()
+        } else {
+            path_moved_on_page(doc, path, elem, dx, dy)
+        };
+        clear_ids(&mut copy);
+        return Some(copy);
+    }
+    match elem {
+        Element::Group(ge) => {
+            let mut copies = Vec::new();
+            for (ci, child) in ge.children.iter().enumerate() {
+                path.push(ci);
+                if let Some(c) = duplicate_artboard_subtree(doc, path, child, source_id, dx, dy) {
+                    copies.push(Rc::new(c));
+                }
+                path.pop();
+            }
+            if copies.is_empty() { return None; }
+            let mut common = ge.common.clone();
+            common.id = None;
+            Some(Element::Group(GroupElem { common, children: copies, ..ge.clone() }))
+        }
+        Element::Layer(le) => {
+            let mut copies = Vec::new();
+            for (ci, child) in le.children.iter().enumerate() {
+                path.push(ci);
+                if let Some(c) = duplicate_artboard_subtree(doc, path, child, source_id, dx, dy) {
+                    copies.push(Rc::new(c));
+                }
+                path.pop();
+            }
+            if copies.is_empty() { return None; }
+            let mut common = le.common.clone();
+            common.id = None;
+            Some(Element::Layer(LayerElem { common, children: copies, ..le.clone() }))
+        }
+        _ => None,
+    }
+}
+
+/// §Alt-drag duplicate, one frame: the original stays where it is; its copy,
+/// and a copy of each element it alone contains, stand at the drag's
+/// displacement (recursing into straddling groups leaf-by-leaf per Row 530).
 fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag, commit: bool) {
     use crate::document::artboard::{next_artboard_name, Artboard};
-    use crate::geometry::element::{clear_ids, Element, LayerElem};
+    use crate::geometry::element::{Element, LayerElem};
     use std::rc::Rc;
     let (Some(source_id), Some(copy_id)) =
         (artboard_tool_id(store, "duplicate_source_id"), artboard_tool_id(store, "hit_artboard_id"))
@@ -4929,34 +5055,19 @@ fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag
     // A COPY IS A NEW ELEMENT, so it may not wear the identity that is still
     // live on the original (REFERENCE_GRAPH.md §2.5 uniqueness; the
     // silent-rebinding hazard of transcripts/EDIT_SEMANTICS_FREEZE.md §3.7).
-    // A plain deep clone here once carried every id over, so
-    // duplicating an artboard's contents left two live elements wearing each
-    // id — at EVERY depth, since the clone is deep.
-    //
-    // `clear_ids` is the house's landed rule for a COPY, in
-    // `Controller::copy_selection`'s own words: "A copy must not inherit the
-    // source's stable id (no two elements may share an identity); it is born
-    // id-less." That rule is reused verbatim rather than a second one
-    // invented here. NAMED DELTA from the SPLIT arms (`path_erase_at_rect`,
-    // the boolean DIVIDE arm, compound-shape EXPAND), which MINT: there the
-    // source's identity died and something must stand in its place, whereas a
-    // copy only has to avoid an identity that is still live, and `id: None`
-    // is the documented lazy assign-on-create default T3 allows.
-    //
-    // Everything else — appearance, `transform`, `mask`, `name`,
-    // `tool_origin` — copies verbatim, and the ORIGINAL is a bystander (T4):
-    // untouched, id included.
+    // `clear_ids` is applied in `duplicate_artboard_subtree`, and the ORIGINAL
+    // is a bystander (T4): untouched, id included.
     artboard_drag_write(model, commit, |doc| {
         doc.layers = doc.layers.iter().enumerate().map(|(li, layer)| match layer {
             Element::Layer(le) => {
-                let copies = le.children.iter().enumerate()
-                    .filter(|(ci, child)| artboard_sole_container(doc, li, *ci, child).as_ref() == Some(&source_id))
-                    .map(|(ci, child)| {
-                        let mut copy = if dx == 0.0 && dy == 0.0 { (**child).clone() }
-                            else { member_moved_on_page(doc, li, ci, child, dx, dy) };
-                        clear_ids(&mut copy);
-                        Rc::new(copy)
-                    });
+                let mut path = vec![li, 0];
+                let mut copies = Vec::new();
+                for (ci, child) in le.children.iter().enumerate() {
+                    path[1] = ci;
+                    if let Some(copy) = duplicate_artboard_subtree(doc, &mut path, child, &source_id, dx, dy) {
+                        copies.push(Rc::new(copy));
+                    }
+                }
                 Element::Layer(LayerElem { children: le.children.iter().cloned().chain(copies).collect(), ..le.clone() })
             }
             other => other.clone(),
