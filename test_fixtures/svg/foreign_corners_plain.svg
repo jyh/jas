@@ -26,6 +26,8 @@
     <text x="0" y="0" font-family="Arial" font-size="30" fill="rgb(0,0,0)" stroke="none" transform="translate(70,30)">hi</text>
     <g opacity="0.5" transform="translate(10,50)"><g opacity="0.5" transform="matrix(2,0,0,2,0,0)" clip-path="url(#vp1)"><rect x="0" y="0" width="10" height="10" fill="rgb(255,0,0)"/></g></g>
     <g transform="matrix(3,0,0,3,40,50)" clip-path="url(#vp1)"><rect x="0" y="0" width="10" height="10" fill="rgb(255,0,0)"/></g>
+    <rect x="0" y="-5" width="10" height="10" fill="rgb(255,0,0)" transform="matrix(2,0,0,2,110,60)"/>
+    <rect x="0" y="-5" width="10" height="10" fill="rgb(255,0,0)" transform="translate(140,60)"/>
     <g><g transform="matrix(0.5,0,0,0.5,85,55)" clip-path="url(#vp2)"><rect x="0" y="0" width="20" height="20" fill="rgb(0,0,0)"/></g></g>
     <circle cx="0" cy="0" r="5" fill="rgb(0,0,0)" transform="translate(100,100)"/>
     <use href="#kept" transform="translate(120,100)"/>

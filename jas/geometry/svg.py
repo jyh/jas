@@ -3938,8 +3938,10 @@ def _flatten_non_none_prop(attrib: dict[str, str], style_map: dict[str, str] | N
 
 
 def _flatten_nested_svg_clips(attrib: dict[str, str], style_map: dict[str, str] | None) -> bool:
+    """Whether a drawing in a drawing is cut at its edges: unless it says
+    ``visible``, or ``auto``, which a browser draws whole too."""
     ov = _flatten_attr_or_style(attrib, style_map, "overflow")
-    return not (ov is not None and ov.strip().lower() == "visible")
+    return not (ov is not None and ov.strip().lower() in ("visible", "auto"))
 
 
 def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) -> float | None:

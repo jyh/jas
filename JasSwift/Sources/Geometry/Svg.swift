@@ -3756,9 +3756,11 @@ private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]
     return raw
 }
 
+/// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
+/// or `auto`, which a browser draws whole too.
 func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
     let ov = flattenAttrOrStyle(elem, styleMap, "overflow")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return ov != "visible"
+    return ov != "visible" && ov != "auto"
 }
 
 private func hasDeepGroup(_ root: XMLElement) -> Bool {

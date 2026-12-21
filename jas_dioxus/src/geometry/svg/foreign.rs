@@ -320,15 +320,14 @@ impl<'a> Opening<'a> {
             if copy.children.is_empty() && !SHAPES.contains(&tag) && tag != "use" {
                 return nothing();
             }
-            // A symbol with a box (viewBox or explicit width/height) is a drawing
-            // in a drawing, as large as the use says (Row 592a).
-            let boxed = tag == "svg"
-                || (tag == "symbol"
-                    && (copy.attrs.contains_key("viewBox")
-                        || use_node.attrs.contains_key("width")
-                        || use_node.attrs.contains_key("height")
-                        || copy.attrs.contains_key("width")
-                        || copy.attrs.contains_key("height")));
+            // A symbol with a box is a drawing in a drawing, as large as the use
+            // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
+            // it. A size that does neither is no box: many programs write each
+            // letter `width="100%" height="100%"` of a symbol that is `visible`,
+            // and that letter is one shape, not a shape in a group.
+            let sized = [&use_node, &copy].iter().any(|n| n.attrs.contains_key("width") || n.attrs.contains_key("height"));
+            let cuts = || super::nested_svg_clips(&copy.attrs, &copy.attrs.get("style").map(|s| super::parse_inline_style_map(s)));
+            let boxed = tag == "svg" || (tag == "symbol" && (copy.attrs.contains_key("viewBox") || sized && cuts()));
             if boxed || tag == "symbol" { copy.tag = if boxed { "svg" } else { "g" }.into(); }
             for p in ["href", "xlink:href"] { use_node.attrs.remove(p); }
             for p in ["width", "height"] {

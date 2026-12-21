@@ -67,6 +67,10 @@ def test_svg_clip_paths_corpus():
         elem, parent = _find_with_parent(doc.layers, c["target_id"])
         assert elem is not None, f"{name}: target id={c['target_id']} not found"
         mask = getattr(elem, "mask", None)
+        # No kind: nothing clips it.
+        if c["expect_subtree_kind"] is None:
+            assert mask is None, f"{name}: clipped"
+            continue
         assert mask is not None, f"{name}: element mask missing"
         assert mask.clip is True and mask.invert is False and mask.disabled is False and mask.linked is True, (
             f"{name}: unexpected mask flags {mask}"

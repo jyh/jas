@@ -2901,6 +2901,11 @@ private func visName(_ v: Visibility) -> String {
         guard let (elem, parent) = findWithParent(doc.layers.map { .layer($0) }, targetId) else {
             Issue.record("\(name): target id=\(targetId) not found"); continue
         }
+        // No kind: nothing clips it.
+        if c["expect_subtree_kind"] is NSNull {
+            #expect(elem.mask == nil, "\(name): clipped")
+            continue
+        }
         let mask = try #require(elem.mask, "\(name): element mask missing")
         #expect(mask.clip && !mask.invert && !mask.disabled && mask.linked, "\(name): unexpected mask flags")
         let sub = mask.subtreeElement

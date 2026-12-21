@@ -485,15 +485,16 @@ private final class Opening {
                 become(useNode, nil)
                 return
             }
-            // A symbol with a box (viewBox or explicit width/height) is a drawing
-            // in a drawing, as large as the use says (Row 592a).
+            // A symbol with a box is a drawing in a drawing, as large as the use
+            // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
+            // it. A size that does neither is no box: many programs write each
+            // letter `width="100%" height="100%"` of a symbol that is `visible`,
+            // and that letter is one shape, not a shape in a group.
+            let sized = [useNode, copy].contains { $0.said("width") != nil || $0.said("height") != nil }
             let boxed = copy.tag == "svg"
                 || (copy.tag == "symbol"
                     && (copy.said("viewBox") != nil
-                        || useNode.said("width") != nil
-                        || useNode.said("height") != nil
-                        || copy.said("width") != nil
-                        || copy.said("height") != nil))
+                        || sized && nestedSvgClips(copy, copy.said("style").map(flattenParseStyleMap))))
             if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
             for p in ["href", "xlink:href"] { useNode.removeAttribute(forName: p) }
             for p in ["width", "height"] {

@@ -2390,9 +2390,11 @@ fn has_non_none_prop(
     }
 }
 
+/// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
+/// or `auto`, which a browser draws whole too.
 fn nested_svg_clips(attrs: &HashMap<String, String>, style_map: &Option<HashMap<String, String>>) -> bool {
     let ov = attr_or_style_prop(attrs, style_map, "overflow").map(|s| s.trim());
-    !ov.is_some_and(|v| v.eq_ignore_ascii_case("visible"))
+    !ov.is_some_and(|v| v.eq_ignore_ascii_case("visible") || v.eq_ignore_ascii_case("auto"))
 }
 
 fn parse_inline_style_map(style: &str) -> HashMap<String, String> {
@@ -11007,6 +11009,11 @@ mod clip_path_and_mask_save_tests {
             let doc = svg_to_document(svg);
             let (elem, parent) = find_with_parent(&doc.layers, target_id)
                 .unwrap_or_else(|| panic!("{name}: target id={target_id} not found"));
+            // No kind: nothing clips it.
+            if c["expect_subtree_kind"].is_null() {
+                assert!(elem.common().mask.is_none(), "{name}: clipped");
+                continue;
+            }
             let mask = elem.common().mask.as_ref()
                 .unwrap_or_else(|| panic!("{name}: element mask missing"));
             assert!(mask.clip && !mask.invert && !mask.disabled && mask.linked,
