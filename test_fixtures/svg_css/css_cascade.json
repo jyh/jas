@@ -85,6 +85,11 @@
       "name": "inline_important_beats_sheet_important",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{fill:#ff0000 !important}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\" style=\"fill:#00ff00 !important\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "a_note_before_a_rule_and_in_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>/* the green one; .a{fill:#ff0000} */ .a{fill:/* was red */#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
     }
   ]
 }

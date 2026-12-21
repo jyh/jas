@@ -77,6 +77,14 @@
       "top": 24.0,
       "width_base": 0.0, "width_cw30": 3.0, "width_cw21": 0.0, "width_cw60": 0.0,
       "height": 30.0
+    },
+    {
+      "name": "a_list_marker",
+      "svg": "<text x=\"16\" y=\"64\" font-family=\"Courier New\" font-size=\"40\" xml:space=\"preserve\"><tspan jas:role=\"paragraph\" jas:left-indent=\"30\" jas:list-style=\"bullet-disc\"></tspan><tspan>ab&#10;cd</tspan></text>",
+      "left_base": 42.0, "left_cw30": 0.0,
+      "top": 24.0,
+      "width_base": 12.0, "width_cw30": 2.0, "width_cw21": 0.0, "width_cw60": 0.0,
+      "height": 66.0
     }
   ]
 }

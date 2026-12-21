@@ -150,6 +150,33 @@
       "expect_must_not_contain": [],
       "expect_subtree_kind": "rect",
       "expect_subtree_rect": [30.0, 15.0, 60.0, 90.0]
+    },
+    {
+      "name": "a_stroke_has_room_in_its_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 320 200\" width=\"320\" height=\"200\"><defs><mask id=\"jas-m1\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"40\" y=\"20\" width=\"160\" height=\"120\"><rect x=\"40\" y=\"20\" width=\"80\" height=\"120\" fill=\"rgb(128,128,128)\" stroke=\"none\"/></mask></defs><g><rect mask=\"url(#jas-m1)\" id=\"t9\" x=\"40\" y=\"40\" width=\"160\" height=\"80\" fill=\"rgb(0,0,0)\" stroke=\"rgb(0,0,255)\" stroke-width=\"8\"/></g></svg>",
+      "target_id": "t9",
+      "in_symbols": false,
+      "expect_clip": true,
+      "expect_invert": false,
+      "expect_disabled": false,
+      "expect_linked": true,
+      "expect_must_contain": [
+        "<mask id=\"jas-m1\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"24\" y=\"20\" width=\"192\" height=\"120\"",
+        "mask=\"url(#jas-m1)\""
+      ],
+      "expect_must_not_contain": [
+        "<filter",
+        "data-jas-mask-helper=\"ground\"",
+        "data-jas-mask-helper=\"bbox\"",
+        "data-jas-mask-helper=\"unlink\""
+      ],
+      "expect_subtree_kind": "rect",
+      "expect_subtree_rect": [
+        30.0,
+        15.0,
+        60.0,
+        90.0
+      ]
     }
   ]
 }
