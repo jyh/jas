@@ -4673,6 +4673,12 @@ fn artboard_drag_write(model: &mut Model, commit: bool, edit: impl FnOnce(&mut c
     if !model.has_preview_snapshot() {
         return;
     }
+    // Row 529 (ARTBOARD_TOOL.md §Update while dragging): when OFF, live drag
+    // frames change no document; the outline overlay tracks the cursor and
+    // bounds/artwork commit once on mouseup (`commit == true`).
+    if !commit && !model.document().artboard_options.update_while_dragging {
+        return;
+    }
     model.restore_preview_snapshot();
     let mut doc = model.document().clone();
     edit(&mut doc);
@@ -4969,7 +4975,7 @@ fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag
 /// 1 pt minimum per ARTBOARD_TOOL.md §Drag-to-resize. Per spec,
 /// flip-during-drag is deferred to phase 2 — drags past the
 /// opposite handle hard-stop at the clamp.
-fn artboard_resize_compute(
+pub(crate) fn artboard_resize_compute(
     handle_pos: &str,
     orig_x: f64,
     orig_y: f64,

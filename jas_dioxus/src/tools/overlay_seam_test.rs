@@ -99,6 +99,18 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
         let mut t = tool(id);
         let mut m = model_with_a_selected_rect();
 
+        // Row 529: `artboard`'s outline preview only draws when
+        // `update_while_dragging` is OFF (when ON, the artboard moves live on
+        // the document and no outline overlay is needed). Before row 529,
+        // `draw_overlay` omitted `active_document`, so `not null` falsely
+        // opened the guard even with `update_while_dragging = true`. Turn it
+        // off here so the outline preview legitimately exercises the seam.
+        if id == "artboard" {
+            let mut doc = m.document().clone();
+            doc.artboard_options.update_while_dragging = false;
+            m.with_txn(|mm| mm.set_document(doc));
+        }
+
         // BOTH gestures, because tools guard on different ones: a marquee
         // needs a DRAG, while `blob_brush` / `eyedropper` gate a cursor
         // ornament on `has_hovered`, which a non-dragging move is what sets.

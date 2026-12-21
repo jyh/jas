@@ -21,8 +21,7 @@ artboard_options:
 
     Phase-1 deferrals: CHAIN_LINK_BUTTON state persists in dialog
     state but does not alter Width / Height edits (drag-resize is
-    not wired). update_while_dragging persists but has no observable
-    effect in Flask. video_ruler_pixel_aspect_ratio round-trips but
+    not wired). video_ruler_pixel_aspect_ratio round-trips but
     does not distort the canvas. fade_region_outside_artboard
     round-trips and is op-logged, but no native port paints a fade
     for it; its toggle stays ENABLED rather than greyed, because it

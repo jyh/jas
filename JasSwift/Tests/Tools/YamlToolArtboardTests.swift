@@ -237,3 +237,94 @@ private func makeCtx(model: Model) -> ToolContext {
     tool.onRelease(ctx, x: 400, y: 400, shift: false, alt: false)
     #expect(model.document.artboards == beforeEmpty) // empty-canvas click creates nothing
 }
+
+@Test func row529UpdateWhileDraggingOffLiveFramesChangeNoDocument() throws {
+    let tool = try #require(artboardTool(), "artboard tool spec missing from workspace.json")
+    let ab = Artboard(id: "A", name: "Artboard A", x: 0, y: 0, width: 200, height: 200)
+    let rect = Element.rect(Rect(x: 20, y: 20, width: 40, height: 40))
+    let layer = Layer(name: "Layer", children: [rect])
+    let opts = ArtboardOptions(fadeRegionOutsideArtboard: true, updateWhileDragging: false)
+    let model = Model(document: Document(
+        layers: [layer], selectedLayer: 0, selection: [],
+        artboards: [ab], artboardOptions: opts
+    ))
+    let ctx = makeCtx(model: model)
+    tool.activate(ctx)
+    tool.setDocumentFacts(["artboards_panel_selection_ids": ["A"]])
+
+    let before = documentToTestJson(model.document)
+
+    // 1. Move: live frame writes nothing; release commits; undo restores.
+    tool.onPress(ctx, x: 100, y: 100, shift: false, alt: false)
+    tool.onMove(ctx, x: 160, y: 140, shift: false, alt: false, dragging: true)
+    #expect(documentToTestJson(model.document) == before,
+            "move live frame with updateWhileDragging=false must not write the document")
+    tool.onRelease(ctx, x: 160, y: 140, shift: false, alt: false)
+    let r1 = try #require(artboardARect(model))
+    #expect(r1 == (60, 40, 200, 200))
+    model.undo()
+    #expect(documentToTestJson(model.document) == before)
+
+    // 2. Resize (SE corner at 200,200): live frame writes nothing; release commits.
+    tool.onPress(ctx, x: 200, y: 200, shift: false, alt: false)
+    tool.onMove(ctx, x: 260, y: 250, shift: false, alt: false, dragging: true)
+    #expect(documentToTestJson(model.document) == before,
+            "resize live frame with updateWhileDragging=false must not write the document")
+    tool.onRelease(ctx, x: 260, y: 250, shift: false, alt: false)
+    let r2 = try #require(artboardARect(model))
+    #expect(r2 == (0, 0, 260, 250))
+    model.undo()
+    #expect(documentToTestJson(model.document) == before)
+
+    // 3. Alt-drag duplicate: live frame writes nothing; release commits copy.
+    tool.onPress(ctx, x: 100, y: 100, shift: false, alt: true)
+    tool.onMove(ctx, x: 160, y: 140, shift: false, alt: true, dragging: true)
+    #expect(documentToTestJson(model.document) == before,
+            "duplicate live frame with updateWhileDragging=false must not write the document")
+    tool.onRelease(ctx, x: 160, y: 140, shift: false, alt: true)
+    #expect(model.document.artboards.count == 2)
+    let copy = model.document.artboards[1]
+    #expect((copy.x, copy.y, copy.width, copy.height) == (60, 40, 200, 200))
+    model.undo()
+    #expect(documentToTestJson(model.document) == before)
+
+    // 4. Control: with updateWhileDragging=true, live move writes immediately.
+    let docOn = model.document.replacing(artboardOptions: ArtboardOptions(fadeRegionOutsideArtboard: true, updateWhileDragging: true))
+    model.editDocument(docOn)
+    tool.onPress(ctx, x: 100, y: 100, shift: false, alt: false)
+    tool.onMove(ctx, x: 160, y: 140, shift: false, alt: false, dragging: true)
+    let r4 = try #require(artboardARect(model))
+    #expect(r4 == (60, 40, 200, 200),
+            "control: updateWhileDragging=true still writes on live move")
+    tool.onRelease(ctx, x: 160, y: 140, shift: false, alt: false)
+}
+
+@Test func row529OutlinePreviewTracksMoveDuplicateAndResize() {
+    let a = Artboard(id: "A", name: "Artboard A", x: 0, y: 0, width: 200, height: 200)
+    let b = Artboard(id: "B", name: "Artboard B", x: 300, y: 0, width: 100, height: 100)
+    let doc = Document(layers: [Layer(name: "Layer", children: [])], selectedLayer: 0, selection: [], artboards: [a, b])
+
+    // Single move
+    let rMove = artboardOutlinePreviewRects(
+        doc: doc, mode: "moving", hitId: "A", dupSourceId: "", panelSelection: ["A"],
+        handlePos: "", docPress: (100, 100), docCursor: (160, 140), shiftHeld: false, altHeld: false)
+    #expect(rMove.count == 1 && rMove[0] == (60, 40, 200, 200))
+
+    // Shift-constrained multi-select move (|dx|=60 > |dy|=20 -> dy=0)
+    let rMulti = artboardOutlinePreviewRects(
+        doc: doc, mode: "moving", hitId: "A", dupSourceId: "", panelSelection: ["A", "B"],
+        handlePos: "", docPress: (100, 100), docCursor: (160, 120), shiftHeld: true, altHeld: false)
+    #expect(rMulti.count == 2 && rMulti[0] == (60, 0, 200, 200) && rMulti[1] == (360, 0, 100, 100))
+
+    // Duplicate: hitId is the minted copy not yet in doc.artboards; resolves dupSourceId "A".
+    let rDup = artboardOutlinePreviewRects(
+        doc: doc, mode: "duplicating", hitId: "minted_copy_id", dupSourceId: "A", panelSelection: ["A"],
+        handlePos: "", docPress: (100, 100), docCursor: (160, 140), shiftHeld: false, altHeld: true)
+    #expect(rDup.count == 1 && rDup[0] == (60, 40, 200, 200))
+
+    // Resize SE corner to (260, 250)
+    let rResize = artboardOutlinePreviewRects(
+        doc: doc, mode: "resizing", hitId: "A", dupSourceId: "", panelSelection: ["A"],
+        handlePos: "se", docPress: (200, 200), docCursor: (260, 250), shiftHeld: false, altHeld: false)
+    #expect(rResize.count == 1 && rResize[0] == (0, 0, 260, 250))
+}
