@@ -891,7 +891,7 @@ private func drawArtboardOutlinePreview(
         let vh = CGFloat(h * zoom)
         cgCtx.stroke(CGRect(x: vx, y: vy, width: vw, height: vh))
         if mode == "resizing" {
-            let handleSize: CGFloat = 6.0
+            let handleSize: CGFloat = 8.0
             let half = handleSize / 2.0
             let handles: [(CGFloat, CGFloat)] = [
                 (vx, vy), (vx + vw / 2, vy), (vx + vw, vy), (vx + vw, vy + vh / 2),

@@ -958,7 +958,7 @@ fn draw_artboard_outline_preview(
         if mode == "resizing" {
             // ARTBOARD_TOOL.md §Update while dragging: resize handles render
             // on the outline so the user has something to hold visually.
-            const HANDLE_SIZE: f64 = 6.0;
+            const HANDLE_SIZE: f64 = 8.0;
             let half = HANDLE_SIZE / 2.0;
             let handles = [
                 (vx, vy), (vx + vw / 2.0, vy), (vx + vw, vy), (vx + vw, vy + vh / 2.0),
