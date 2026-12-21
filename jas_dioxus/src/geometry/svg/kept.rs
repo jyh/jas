@@ -532,4 +532,77 @@ mod tests {
         ].map(|(n, e)| (n, said(&e))).into()
     }
     fn test_paint() -> Option<Fill> { serde_json::from_value(paint()).unwrap() }
+
+    #[test]
+    fn mask_flags_and_master_mask_survive_svg() {
+        let make_doc = |mask: Mask, as_master: bool| {
+            let masked = Element::Rect(RectElem {
+                x: 15.0, y: 15.0, width: 60.0, height: 30.0, rx: 0.0, ry: 0.0,
+                fill: test_paint(), stroke: None,
+                common: CommonProps {
+                    id: Some("m_target".into()),
+                    transform: Some(Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 12.0, f: 6.0 }),
+                    mask: Some(Box::new(mask)),
+                    ..CommonProps::default()
+                },
+                fill_gradient: None, stroke_gradient: None,
+            });
+            if as_master {
+                let copy = Element::Live(LiveVariant::Reference(ReferenceElem::new(
+                    ElementRef("m_target".into()),
+                    CommonProps::default(),
+                )));
+                Document {
+                    symbols: vec![masked],
+                    layers: vec![Element::Layer(LayerElem {
+                        children: vec![Rc::new(copy)],
+                        common: CommonProps::default(),
+                        isolated_blending: false,
+                        knockout_group: false,
+                        color: None,
+                    })],
+                    ..Document::default()
+                }
+            } else {
+                Document {
+                    layers: vec![Element::Layer(LayerElem {
+                        children: vec![Rc::new(masked)],
+                        common: CommonProps::default(),
+                        isolated_blending: false,
+                        knockout_group: false,
+                        color: None,
+                    })],
+                    ..Document::default()
+                }
+            }
+        };
+        let base_mask = Mask {
+            subtree: Box::new(rect()),
+            clip: true,
+            invert: false,
+            disabled: false,
+            linked: true,
+            unlink_transform: None,
+        };
+        let variants = [
+            Mask { clip: false, ..base_mask.clone() },
+            Mask { invert: true, ..base_mask.clone() },
+            Mask { clip: false, invert: true, ..base_mask.clone() },
+            Mask { disabled: true, ..base_mask.clone() },
+            Mask { linked: false, unlink_transform: Some(Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 9.0, f: 15.0 }), ..base_mask.clone() },
+        ];
+        for (idx, m) in variants.iter().enumerate() {
+            for as_master in [false, true] {
+                let doc = make_doc(m.clone(), as_master);
+                let svg = document_to_svg(&doc);
+                let back = svg_to_document(&svg);
+                let got = if as_master {
+                    back.symbols.iter().find(|e| e.common().id.as_deref() == Some("m_target")).unwrap()
+                } else {
+                    &*back.layers[0].children().unwrap()[0]
+                };
+                assert_eq!(got.common().mask.as_deref(), Some(m), "variant {idx} as_master={as_master}");
+            }
+        }
+    }
 }
