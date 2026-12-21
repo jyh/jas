@@ -487,109 +487,9 @@ impl CanvasTool for YamlTool {
     }
 
     fn cursor_css_override(&self) -> Option<String> {
-        // Tool-specific dynamic cursor handling. Hand flips between
-        // "grab" (idle) and "grabbing" (during drag). Zoom flips
-        // between "zoom-in" (idle) and "zoom-out" (Alt held during
-        // drag). Phase 1 reads tool state for the in-flight bits;
-        // Alt-during-idle flipping (no drag) is deferred since it
-        // requires keyboard handling outside the tool. Per
-        // HAND_TOOL.md §Cursor states and ZOOM_TOOL.md §Cursor
-        // states.
-        match self.spec.id.as_str() {
-            "hand" => {
-                let mode = self.store.eval_context()
-                    .get("tool")
-                    .and_then(|t| t.get("hand"))
-                    .and_then(|h| h.get("mode"))
-                    .and_then(|m| m.as_str())
-                    .map(String::from)
-                    .unwrap_or_default();
-                if mode == "panning" {
-                    Some("grabbing".into())
-                } else {
-                    self.spec.cursor.clone()
-                }
-            }
-            "zoom" => {
-                let ctx = self.store.eval_context();
-                let alt_held = ctx.get("tool")
-                    .and_then(|t| t.get("zoom"))
-                    .and_then(|z| z.get("alt_held"))
-                    .and_then(|a| a.as_bool())
-                    .unwrap_or(false);
-                // alt_held is updated on every on_mousemove (drag or
-                // idle), so the cursor flip tracks modifier state as
-                // soon as the cursor moves with Alt held -- not only
-                // during a scrubby drag. Mode is no longer part of
-                // the gate; both idle Alt-click and drag-with-Alt
-                // want the zoom-out glyph.
-                if alt_held {
-                    Some("zoom-out".into())
-                } else {
-                    self.spec.cursor.clone()
-                }
-            }
-            "artboard" => {
-                // Per ARTBOARD_TOOL.md §Cursor states. During a drag
-                // the cursor reflects the gesture in flight (move /
-                // copy / 8-way directional resize). At idle the
-                // cursor reflects what's under the pointer (handle /
-                // interior / empty), set by doc.artboard.probe_hover
-                // on each mousemove.
-                let ctx = self.store.eval_context();
-                let read_str = |k: &str| -> String {
-                    ctx.get("tool")
-                        .and_then(|t| t.get("artboard"))
-                        .and_then(|a| a.get(k))
-                        .and_then(|v| v.as_str())
-                        .map(String::from)
-                        .unwrap_or_default()
-                };
-                let read_bool = |k: &str| -> bool {
-                    ctx.get("tool")
-                        .and_then(|t| t.get("artboard"))
-                        .and_then(|a| a.get(k))
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false)
-                };
-                let mode = read_str("mode");
-                let alt_held = read_bool("alt_held");
-                let handle_pos = read_str("hit_handle_pos");
-
-                let resize_cursor_for = |pos: &str| -> &'static str {
-                    match pos {
-                        "nw" | "se" => "nwse-resize",
-                        "ne" | "sw" => "nesw-resize",
-                        "n" | "s" => "ns-resize",
-                        "e" | "w" => "ew-resize",
-                        _ => "default",
-                    }
-                };
-
-                // During drag — reflect the gesture.
-                match mode.as_str() {
-                    "moving" | "moving_pending" => return Some("move".into()),
-                    "duplicating" | "duplicating_pending" => return Some("copy".into()),
-                    "resizing" => {
-                        return Some(resize_cursor_for(&handle_pos).into());
-                    }
-                    "creating" => return Some("crosshair".into()),
-                    _ => {}
-                }
-
-                // Idle — reflect what's under the pointer.
-                let hover = read_str("hover_kind");
-                if let Some(rest) = hover.strip_prefix("handle:") {
-                    return Some(resize_cursor_for(rest).into());
-                }
-                match hover.as_str() {
-                    "interior" => Some(if alt_held { "copy" } else { "move" }.into()),
-                    "empty" => Some("crosshair".into()),
-                    _ => self.spec.cursor.clone(),
-                }
-            }
-            _ => self.spec.cursor.clone(),
-        }
+        let ctx = self.store.eval_context();
+        let tool_state = ctx.get("tool").and_then(|t| t.get(&self.spec.id));
+        cursor_for_yaml_tool_state(&self.spec.id, self.spec.cursor.as_deref(), tool_state)
     }
 
     fn on_double_click(&mut self, model: &mut Model, x: f64, y: f64) {
@@ -2152,6 +2052,167 @@ fn draw_bbox_ghost(
     ctx.stroke();
     // Reset dash so subsequent native strokes aren't unexpectedly dashed.
     ctx.set_line_dash(&[]);
+}
+
+/// Pure cursor rule for YAML-driven tools (Row 528). Maps `(tool_id,
+/// spec_cursor, tool_state)` to the canonical cursor token. Shared by
+/// `YamlTool::cursor_css_override`, the Windows FFI export `jas_canvas_cursor`,
+/// and pinned against `test_fixtures/cursor_states/cursor_states.json`.
+/// Swift twin: `cursorForYamlToolState` in `JasSwift/Sources/Tools/YamlTool.swift`.
+pub fn cursor_for_yaml_tool_state(
+    tool_id: &str,
+    spec_cursor: Option<&str>,
+    tool_state: Option<&serde_json::Value>,
+) -> Option<String> {
+    let read_str = |k: &str| -> &str {
+        tool_state
+            .and_then(|s| s.get(k))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+    };
+    let read_bool = |k: &str| -> bool {
+        tool_state
+            .and_then(|s| s.get(k))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    };
+    match tool_id {
+        "hand" => {
+            if read_str("mode") == "panning" {
+                Some("grabbing".into())
+            } else {
+                spec_cursor.map(String::from)
+            }
+        }
+        "zoom" => {
+            if read_bool("alt_held") {
+                Some("zoom-out".into())
+            } else {
+                spec_cursor.map(String::from)
+            }
+        }
+        "artboard" => {
+            let resize_cursor_for = |pos: &str| -> &'static str {
+                match pos {
+                    "nw" | "se" => "nwse-resize",
+                    "ne" | "sw" => "nesw-resize",
+                    "n" | "s" => "ns-resize",
+                    "e" | "w" => "ew-resize",
+                    _ => "default",
+                }
+            };
+            match read_str("mode") {
+                "moving" | "moving_pending" => return Some("move".into()),
+                "duplicating" | "duplicating_pending" => return Some("copy".into()),
+                "resizing" => return Some(resize_cursor_for(read_str("hit_handle_pos")).into()),
+                "creating" => return Some("crosshair".into()),
+                _ => {}
+            }
+            let hover = read_str("hover_kind");
+            if let Some(rest) = hover.strip_prefix("handle:") {
+                return Some(resize_cursor_for(rest).into());
+            }
+            match hover {
+                "interior" => Some(if read_bool("alt_held") { "copy" } else { "move" }.into()),
+                "empty" => Some("crosshair".into()),
+                _ => spec_cursor.map(String::from),
+            }
+        }
+        _ => spec_cursor.map(String::from),
+    }
+}
+
+/// Every canonical cursor token in `test_fixtures/cursor_states/cursor_states.json`.
+const CANONICAL_CURSOR_TOKENS: &[&str] = &[
+    "arrow",
+    "default",
+    "hollow_arrow",
+    "hollow_arrow_plus",
+    "crosshair",
+    "eyedropper",
+    "open_hand",
+    "grab",
+    "grabbing",
+    "zoom_in",
+    "zoom-in",
+    "zoom_out",
+    "zoom-out",
+    "move",
+    "copy",
+    "nwse-resize",
+    "nesw-resize",
+    "ns-resize",
+    "ew-resize",
+    "text",
+    "none",
+];
+
+/// Normalize any tool's `cursor_css_override()` into a `&'static str` canonical
+/// cursor token from `test_fixtures/cursor_states/cursor_states.json`. Used by
+/// the Windows FFI export `jas_canvas_cursor` so no allocation crosses the ABI
+/// and inline web SVG `url(...)` strings never reach native shells.
+pub fn canonical_cursor_token(tool_id: &str, override_css: Option<&str>) -> &'static str {
+    if let Some(raw) = override_css {
+        if raw == "ibeam" {
+            return "text";
+        }
+        if let Some(&tok) = CANONICAL_CURSOR_TOKENS.iter().find(|&&t| t == raw) {
+            return tok;
+        }
+        if raw.starts_with("url(") && raw.ends_with(", text") {
+            return "text";
+        }
+        if raw.starts_with("url(") && raw.ends_with(", crosshair") {
+            return "crosshair";
+        }
+        return "default";
+    }
+    match tool_id {
+        "type" | "type_on_path" => "text",
+        "selection" => "arrow",
+        "partial_selection" => "hollow_arrow",
+        "interior_selection" => "hollow_arrow_plus",
+        "hand" => "open_hand",
+        "zoom" => "zoom_in",
+        "eyedropper" => "eyedropper",
+        "blob_brush" => "none",
+        _ => "crosshair",
+    }
+}
+
+/// CSS `cursor` value for the Partial Selection tool. Inline SVG with a 2-color
+/// (white fill / black stroke) arrow shape; hotspot at the tip near (1, 1).
+const HOLLOW_ARROW_CSS: &str = "url(\"data:image/svg+xml;utf8,\
+    <svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'>\
+    <path d='M1.5,1.5 L1.5,15 L5,11.5 L7.5,17 L10,16 L7.5,11 L13,11 Z' \
+    fill='white' stroke='black' stroke-width='1.5' stroke-linejoin='miter'/>\
+    </svg>\") 1 1, default";
+
+/// CSS `cursor` value for Interior Selection. Same hollow arrow as
+/// `HOLLOW_ARROW_CSS` plus a "+" badge at the upper-right (around 13, 4)
+/// signalling group-drill-in. Hotspot still at the arrow tip (1, 1).
+const HOLLOW_ARROW_PLUS_CSS: &str = "url(\"data:image/svg+xml;utf8,\
+    <svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'>\
+    <path d='M1.5,1.5 L1.5,15 L5,11.5 L7.5,17 L10,16 L7.5,11 L13,11 Z' \
+    fill='white' stroke='black' stroke-width='1.5' stroke-linejoin='miter'/>\
+    <path d='M13,2 L13,8 M10,5 L16,5' stroke='black' stroke-width='1.5' stroke-linecap='square'/>\
+    </svg>\") 1 1, default";
+
+/// Translate a canonical/yaml cursor name into a value the browser recognizes
+/// as a CSS `cursor` keyword. Shared by the web canvas (`workspace/app.rs`) and
+/// pinned against `test_fixtures/cursor_states/cursor_states.json`.
+pub fn yaml_cursor_to_css(name: &str) -> &str {
+    match name {
+        "open_hand" => "grab",
+        "arrow" => "default",
+        "zoom_in" => "zoom-in",
+        "zoom_out" => "zoom-out",
+        "eyedropper" => "crosshair",
+        "ibeam" => "text",
+        "hollow_arrow" => HOLLOW_ARROW_CSS,
+        "hollow_arrow_plus" => HOLLOW_ARROW_PLUS_CSS,
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -7372,5 +7433,49 @@ mod tests {
             before_empty,
             "a sub-threshold click on empty canvas creates nothing",
         );
+    }
+
+    #[test]
+    fn row528_cursor_states_table_and_web_shell_mapping() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "cursor_states/cursor_states.json"));
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("valid cursor_states.json");
+
+        let rows = fixture["tool_states"].as_array().expect("tool_states array");
+        assert!(rows.len() >= 35);
+        for row in rows {
+            let id = row["id"].as_str().expect("id");
+            let tool = row["tool"].as_str().expect("tool");
+            let spec_cursor = row["spec_cursor"].as_str();
+            let expected = row["expected"].as_str().expect("expected");
+            let got = cursor_for_yaml_tool_state(tool, spec_cursor, row.get("state"));
+            assert_eq!(
+                got.as_deref(),
+                Some(expected),
+                "cursor_states.json row {id}: expected {expected:?}, got {got:?}"
+            );
+            assert_eq!(
+                canonical_cursor_token(tool, got.as_deref()),
+                expected,
+                "canonical_cursor_token must preserve {id}'s token {expected:?}"
+            );
+        }
+
+        let shells = fixture["shell_mappings"].as_object().expect("shell_mappings object");
+        assert!(shells.len() >= 20);
+        for (token, entry) in shells {
+            let expected_web = entry["web"].as_str().expect("web string");
+            let got_css = yaml_cursor_to_css(token);
+            if expected_web == "custom_svg" {
+                assert!(
+                    got_css.starts_with("url(\"data:image/svg+xml"),
+                    "web cursor for {token:?} should be an inline SVG data URL, got {got_css:?}"
+                );
+            } else {
+                assert_eq!(
+                    got_css, expected_web,
+                    "web cursor for {token:?}: expected {expected_web:?}, got {got_css:?}"
+                );
+            }
+        }
     }
 }

@@ -3389,6 +3389,44 @@ static class Program
             + "|" + Widths(DockWire.TabWidths(new double[] { 100, 60 }, new double[] { 20, 20 }, double.NaN)));
         Eq("tab widths: no tabs is no widths", "", Widths(DockWire.TabWidths(Array.Empty<double>(), Array.Empty<double>(), 100)));
 
+        // Row 528: shared table of tool state -> canonical cursor token -> shell
+        // cursor (`test_fixtures/cursor_states/cursor_states.json`). Windows'
+        // `CursorWire.ShapeNames` must equal the fixture's `windows` column
+        // (zero missing, zero stale, zero mismatch), and unknown/empty tokens
+        // fall back safely to `"Arrow"`.
+        var csPath = cvDir is null ? "" : Path.Combine(cvDir.FullName, "test_fixtures", "cursor_states", "cursor_states.json");
+        var csFixture = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (csPath.Length > 0 && File.Exists(csPath))
+        {
+            using var csDoc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(csPath));
+            foreach (var prop in csDoc.RootElement.GetProperty("shell_mappings").EnumerateObject())
+            {
+                var win = prop.Value.GetProperty("windows");
+                csFixture[prop.Name] = win.ValueKind == System.Text.Json.JsonValueKind.Null ? null : win.GetString();
+            }
+        }
+        Check("528: the cursor_states fixture was read", csFixture.Count >= 20, $"read {csFixture.Count} token(s) from '{csPath}'");
+        Eq("528: CursorWire.ShapeNames equals test_fixtures/cursor_states/cursor_states.json (missing, stale, differs)",
+            "missing=|stale=|differs=",
+            "missing=" + string.Join(",", csFixture.Keys.Where(k => !CursorWire.ShapeNames.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
+            + "|stale=" + string.Join(",", CursorWire.ShapeNames.Keys.Where(k => !csFixture.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal))
+            + "|differs=" + string.Join(",", csFixture.Where(kv => CursorWire.ShapeNames.TryGetValue(kv.Key, out var got) && got != kv.Value)
+                .Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)));
+        Eq("528: CursorWire.ShapeNameFor handles dynamic tokens, none, and unknown fallback",
+            "SizeNorthwestSoutheast|SizeNortheastSouthwest|SizeNorthSouth|SizeWestEast|SizeAll|Hand|IBeam|(null)|Arrow",
+            string.Join("|", new[]
+            {
+                CursorWire.ShapeNameFor("nwse-resize") ?? "(null)",
+                CursorWire.ShapeNameFor("nesw-resize") ?? "(null)",
+                CursorWire.ShapeNameFor("ns-resize") ?? "(null)",
+                CursorWire.ShapeNameFor("ew-resize") ?? "(null)",
+                CursorWire.ShapeNameFor("move") ?? "(null)",
+                CursorWire.ShapeNameFor("grabbing") ?? "(null)",
+                CursorWire.ShapeNameFor("text") ?? "(null)",
+                CursorWire.ShapeNameFor("none") ?? "(null)",
+                CursorWire.ShapeNameFor("unknown_token") ?? "(null)",
+            }));
+
         Console.WriteLine();
         Console.WriteLine($"--- {_passed} passed, {_failed} failed, of {_passed + _failed} case(s) ---");
         return _failed == 0 ? 0 : 1;

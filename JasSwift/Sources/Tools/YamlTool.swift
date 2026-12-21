@@ -15,6 +15,67 @@ import Foundation
 
 // MARK: - ToolSpec
 
+/// Pure cursor rule for YAML-driven tools (Row 528). Maps `(toolId, specCursor,
+/// toolState)` to the canonical cursor token. Twin of Rust
+/// `cursor_for_yaml_tool_state` in `jas_dioxus/src/tools/yaml_tool.rs` and
+/// pinned against `test_fixtures/cursor_states/cursor_states.json`.
+public func cursorForYamlToolState(
+    toolId: String,
+    specCursor: String?,
+    toolState: [String: Any]?
+) -> String? {
+    func readStr(_ key: String) -> String {
+        toolState?[key] as? String ?? ""
+    }
+    func readBool(_ key: String) -> Bool {
+        if let b = toolState?[key] as? Bool { return b }
+        if let n = toolState?[key] as? NSNumber, !(n is NSString) { return n.boolValue }
+        return false
+    }
+    switch toolId {
+    case "hand":
+        return readStr("mode") == "panning" ? "grabbing" : specCursor
+    case "zoom":
+        return readBool("alt_held") ? "zoom-out" : specCursor
+    case "artboard":
+        func resizeCursor(for pos: String) -> String {
+            switch pos {
+            case "nw", "se": return "nwse-resize"
+            case "ne", "sw": return "nesw-resize"
+            case "n", "s":   return "ns-resize"
+            case "e", "w":   return "ew-resize"
+            default:         return "default"
+            }
+        }
+        switch readStr("mode") {
+        case "moving", "moving_pending":
+            return "move"
+        case "duplicating", "duplicating_pending":
+            return "copy"
+        case "resizing":
+            return resizeCursor(for: readStr("hit_handle_pos"))
+        case "creating":
+            return "crosshair"
+        default:
+            break
+        }
+        let hover = readStr("hover_kind")
+        if hover.hasPrefix("handle:") {
+            return resizeCursor(for: String(hover.dropFirst("handle:".count)))
+        }
+        switch hover {
+        case "interior":
+            return readBool("alt_held") ? "copy" : "move"
+        case "empty":
+            return "crosshair"
+        default:
+            return specCursor
+        }
+    default:
+        return specCursor
+    }
+}
+
 /// Parsed shape of a tool YAML spec. Pure data — no evaluator or
 /// model references.
 struct ToolSpec {
@@ -466,7 +527,14 @@ final class YamlTool: CanvasTool {
         ctx.requestUpdate()
     }
 
-    func cursorOverride() -> String? { spec.cursor }
+    func cursorOverride() -> String? {
+        let toolCtx = store.evalContext()["tool"] as? [String: Any]
+        let toolState = toolCtx?[spec.id] as? [String: Any]
+        return cursorForYamlToolState(
+            toolId: spec.id,
+            specCursor: spec.cursor,
+            toolState: toolState)
+    }
 
     func onKeyEvent(_ ctx: ToolContext, _ key: String, _ mods: KeyMods) -> Bool {
         if spec.handler("on_keydown").isEmpty { return false }

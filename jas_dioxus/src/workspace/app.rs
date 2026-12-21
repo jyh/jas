@@ -222,59 +222,11 @@ fn install_vendor_stylesheet() {
     let _ = head.insert_before(&el, first.as_ref());
 }
 
-/// Translate a yaml-declared cursor name into a value the browser
-/// recognizes as a CSS `cursor` keyword. Tool yaml uses semantic
-/// names (`open_hand`, `arrow`, `eyedropper`) that match each
-/// native app's cursor vocabulary; on the web those names aren't
-/// valid CSS and silently fall through to the default cursor. Map
-/// the known semantic names to their CSS equivalents and let
-/// already-valid CSS keywords pass through unchanged.
-fn yaml_cursor_to_css(name: &str) -> &str {
-    match name {
-        "open_hand"   => "grab",
-        "arrow"       => "default",
-        // CSS spells these with a hyphen; yaml uses snake_case
-        // throughout. Map both directions of the Zoom-tool flip.
-        "zoom_in"     => "zoom-in",
-        "zoom_out"    => "zoom-out",
-        // Eyedropper has no standard CSS cursor; crosshair is the
-        // closest approximation until a custom SVG cursor lands.
-        "eyedropper"  => "crosshair",
-        // Partial Selection's "white arrow" -- a hollow arrow
-        // with a black outline, distinct from Selection's solid
-        // arrow. Inlined as an SVG data URL so we don't need a
-        // separate asset file. Hotspot at the arrow tip (1, 1).
-        // Falls back to the platform default arrow if the SVG
-        // can't be parsed.
-        "hollow_arrow"      => HOLLOW_ARROW_CSS,
-        // Interior Selection adds a "+" badge to the hollow arrow
-        // to signal "drill into a group / select an interior
-        // element." Same shape, plus a small black "+" marker
-        // top-right of the tip.
-        "hollow_arrow_plus" => HOLLOW_ARROW_PLUS_CSS,
-        other               => other,
-    }
-}
-
-/// CSS `cursor` value for the Partial Selection tool. Inline
-/// SVG with a 2-color (white fill / black stroke) arrow shape;
-/// hotspot at the tip near (1, 1).
-const HOLLOW_ARROW_CSS: &str = "url(\"data:image/svg+xml;utf8,\
-    <svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'>\
-    <path d='M1.5,1.5 L1.5,15 L5,11.5 L7.5,17 L10,16 L7.5,11 L13,11 Z' \
-    fill='white' stroke='black' stroke-width='1.5' stroke-linejoin='miter'/>\
-    </svg>\") 1 1, default";
-
-/// CSS `cursor` value for Interior Selection. Same hollow arrow
-/// as `HOLLOW_ARROW_CSS` plus a "+" badge at the upper-right
-/// (around 13, 4) signalling group-drill-in. Hotspot still at
-/// the arrow tip (1, 1).
-const HOLLOW_ARROW_PLUS_CSS: &str = "url(\"data:image/svg+xml;utf8,\
-    <svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'>\
-    <path d='M1.5,1.5 L1.5,15 L5,11.5 L7.5,17 L10,16 L7.5,11 L13,11 Z' \
-    fill='white' stroke='black' stroke-width='1.5' stroke-linejoin='miter'/>\
-    <path d='M13,2 L13,8 M10,5 L16,5' stroke='black' stroke-width='1.5' stroke-linecap='square'/>\
-    </svg>\") 1 1, default";
+/// Translate a yaml-declared cursor name into a value the browser recognizes
+/// as a CSS `cursor` keyword. Shared with `tools::yaml_tool` so both the web
+/// app and the non-web engine tests pin the same table against
+/// `test_fixtures/cursor_states/cursor_states.json`.
+use crate::tools::yaml_tool::yaml_cursor_to_css;
 
 /// Drain a tool's pending panel-state writes and apply each to
 /// AppState. Routes by panel id to the matching apply_*_panel_field

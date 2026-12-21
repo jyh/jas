@@ -3300,22 +3300,68 @@ class CanvasNSView: NSView {
 
     override func resetCursorRects() {
         discardCursorRects()
-        // Active tool can override the per-tool cursor (e.g. the type
-        // tool hides the cursor when the pointer is inside the text it
-        // is currently editing, so the rendered caret is not occluded).
-        if let override = tools[onToolRead?() ?? currentTool]?.cursorOverride() {
-            switch override {
-            case "none":
-                addCursorRect(bounds, cursor: CanvasNSView.hiddenCursor)
-                return
-            case "ibeam":
-                addCursorRect(bounds, cursor: NSCursor.iBeam)
-                return
-            default:
-                break
+        let tool = onToolRead?() ?? currentTool
+        let resolved = resolvedCursor(for: tool)
+        addCursorRect(bounds, cursor: resolved)
+    }
+
+    /// Resolve the active `NSCursor` for `tool`, consulting `cursorOverride()`
+    /// through the shared `CanvasCursor` mapping table (Row 528). Preserves
+    /// bespoke pen/pencil/eraser tool artwork when those YAML tools report
+    /// their static `"crosshair"` default.
+    private func resolvedCursor(for tool: Tool) -> NSCursor {
+        if let override = tools[tool]?.cursorOverride() {
+            let usesBespokeDefault: Bool = {
+                switch tool {
+                case .pen, .addAnchorPoint, .deleteAnchorPoint, .pencil, .pathEraser:
+                    return override == "crosshair"
+                default:
+                    return false
+                }
+            }()
+            if !usesBespokeDefault, let kind = CanvasCursor.kind(for: override) {
+                return nsCursor(for: kind)
             }
         }
-        addCursorRect(bounds, cursor: cursorForTool(onToolRead?() ?? currentTool))
+        return cursorForTool(tool)
+    }
+
+    func nsCursor(for kind: CanvasCursorKind) -> NSCursor {
+        switch kind {
+        case .arrow:            return NSCursor.arrow
+        case .hollowArrow:      return makeArrowCursor(fill: .white, stroke: .black)
+        case .hollowArrowPlus:  return makeInteriorSelectionCursor()
+        case .crosshair:        return NSCursor.crosshair
+        case .eyedropper:       return NSCursor.crosshair
+        case .openHand:         return NSCursor.openHand
+        case .closedHand:       return NSCursor.closedHand
+        case .zoomIn:           return CanvasNSView.zoomInCursor
+        case .zoomOut:          return CanvasNSView.zoomOutCursor
+        case .move:             return CanvasNSView.moveCursor
+        case .copy:             return NSCursor.dragCopy
+        case .nwseResize:       return CanvasNSView.nwseResizeCursor
+        case .neswResize:       return CanvasNSView.neswResizeCursor
+        case .nsResize:         return NSCursor.resizeUpDown
+        case .ewResize:         return NSCursor.resizeLeftRight
+        case .ibeam:            return NSCursor.iBeam
+        case .hidden:           return CanvasNSView.hiddenCursor
+        }
+    }
+
+    /// Last canonical cursor override observed on this view; used to
+    /// invalidate AppKit cursor rects only when the active tool's cursor
+    /// actually changes.
+    private var lastResolvedCursorOverride: String?
+    private var lastMouseLocationInView: NSPoint?
+    private var isPointerDragging = false
+
+    private func refreshCursorIfNeeded() {
+        let tool = onToolRead?() ?? currentTool
+        let next = tools[tool]?.cursorOverride()
+        if next != lastResolvedCursorOverride {
+            lastResolvedCursorOverride = next
+            window?.invalidateCursorRects(for: self)
+        }
     }
 
     /// A 1×1 fully-transparent cursor used to "hide" the pointer over the
@@ -3324,6 +3370,110 @@ class CanvasNSView: NSView {
         let img = NSImage(size: NSSize(width: 1, height: 1))
         return NSCursor(image: img, hotSpot: .zero)
     }()
+
+    /// Custom 4-way move cursor for Artboard interior hover / drag.
+    static let moveCursor: NSCursor = {
+        let size = NSSize(width: 24, height: 24)
+        let image = NSImage(size: size, flipped: true) { _ in
+            let path = NSBezierPath()
+            // Horizontal shaft + arrowheads
+            path.move(to: NSPoint(x: 4, y: 12))
+            path.line(to: NSPoint(x: 20, y: 12))
+            path.move(to: NSPoint(x: 7, y: 9))
+            path.line(to: NSPoint(x: 4, y: 12))
+            path.line(to: NSPoint(x: 7, y: 15))
+            path.move(to: NSPoint(x: 17, y: 9))
+            path.line(to: NSPoint(x: 20, y: 12))
+            path.line(to: NSPoint(x: 17, y: 15))
+            // Vertical shaft + arrowheads
+            path.move(to: NSPoint(x: 12, y: 4))
+            path.line(to: NSPoint(x: 12, y: 20))
+            path.move(to: NSPoint(x: 9, y: 7))
+            path.line(to: NSPoint(x: 12, y: 4))
+            path.line(to: NSPoint(x: 15, y: 7))
+            path.move(to: NSPoint(x: 9, y: 17))
+            path.line(to: NSPoint(x: 12, y: 20))
+            path.line(to: NSPoint(x: 15, y: 17))
+            NSColor.white.setStroke()
+            path.lineWidth = 3.2
+            path.stroke()
+            NSColor.black.setStroke()
+            path.lineWidth = 1.6
+            path.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
+    }()
+
+    /// Custom diagonal resize cursor (NW-SE when `nwse == true`, NE-SW otherwise).
+    private static func makeDiagonalResizeCursor(nwse: Bool) -> NSCursor {
+        let size = NSSize(width: 24, height: 24)
+        let image = NSImage(size: size, flipped: true) { _ in
+            let p1 = nwse ? NSPoint(x: 5, y: 5) : NSPoint(x: 19, y: 5)
+            let p2 = nwse ? NSPoint(x: 19, y: 19) : NSPoint(x: 5, y: 19)
+            let path = NSBezierPath()
+            path.move(to: p1)
+            path.line(to: p2)
+            if nwse {
+                path.move(to: NSPoint(x: 5, y: 11))
+                path.line(to: p1)
+                path.line(to: NSPoint(x: 11, y: 5))
+                path.move(to: NSPoint(x: 19, y: 13))
+                path.line(to: p2)
+                path.line(to: NSPoint(x: 13, y: 19))
+            } else {
+                path.move(to: NSPoint(x: 13, y: 5))
+                path.line(to: p1)
+                path.line(to: NSPoint(x: 19, y: 11))
+                path.move(to: NSPoint(x: 5, y: 13))
+                path.line(to: p2)
+                path.line(to: NSPoint(x: 11, y: 19))
+            }
+            NSColor.white.setStroke()
+            path.lineWidth = 3.2
+            path.stroke()
+            NSColor.black.setStroke()
+            path.lineWidth = 1.6
+            path.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
+    }
+
+    static let nwseResizeCursor: NSCursor = makeDiagonalResizeCursor(nwse: true)
+    static let neswResizeCursor: NSCursor = makeDiagonalResizeCursor(nwse: false)
+
+    /// Custom magnifier cursor with `+` (`plus == true`) or `−` (`plus == false`).
+    private static func makeZoomCursor(plus: Bool) -> NSCursor {
+        let size = NSSize(width: 24, height: 24)
+        let image = NSImage(size: size, flipped: true) { _ in
+            let lens = NSBezierPath(ovalIn: NSRect(x: 3, y: 3, width: 13, height: 13))
+            NSColor.white.withAlphaComponent(0.85).setFill()
+            lens.fill()
+            let stroke = NSBezierPath()
+            stroke.append(lens)
+            stroke.move(to: NSPoint(x: 14, y: 14))
+            stroke.line(to: NSPoint(x: 20, y: 20))
+            // Minus bar
+            stroke.move(to: NSPoint(x: 6.5, y: 9.5))
+            stroke.line(to: NSPoint(x: 12.5, y: 9.5))
+            if plus {
+                stroke.move(to: NSPoint(x: 9.5, y: 6.5))
+                stroke.line(to: NSPoint(x: 9.5, y: 12.5))
+            }
+            NSColor.white.setStroke()
+            stroke.lineWidth = 3.0
+            stroke.stroke()
+            NSColor.black.setStroke()
+            stroke.lineWidth = 1.6
+            stroke.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 9.5, y: 9.5))
+    }
+
+    static let zoomInCursor: NSCursor = makeZoomCursor(plus: true)
+    static let zoomOutCursor: NSCursor = makeZoomCursor(plus: false)
 
     private func cursorForTool(_ tool: Tool) -> NSCursor {
         switch tool {
@@ -3348,77 +3498,9 @@ class CanvasNSView: NSView {
         case .typeOnPath:
             return makeTypeOnPathCursor()
         case .hand:
-            // Open vs closed hand depends on whether a Hand-tool
-            // pan is in flight. Per HAND_TOOL.md §Cursor states.
-            // The tool's mode is stored in tool.hand.mode in the
-            // Model's StateStore.
-            if let model = controller?.model {
-                let toolCtx = model.stateStore.evalContext()["tool"] as? [String: Any]
-                let handCtx = toolCtx?["hand"] as? [String: Any]
-                let mode = handCtx?["mode"] as? String ?? ""
-                if mode == "panning" { return NSCursor.closedHand }
-            }
             return NSCursor.openHand
         case .zoom:
-            // Zoom cursor stays the standard crosshair-with-plus
-            // visual; AppKit doesn't have a native zoom-in cursor,
-            // so crosshair is the closest match. Alt-flip to a
-            // minus-decorated variant is deferred.
-            return NSCursor.crosshair
-        case .artboard:
-            // Artboard cursor is dynamic per ARTBOARD_TOOL.md
-            // §Cursor states — varies based on hover_kind / mode /
-            // alt_held. Phase 2.1 returns the idle crosshair as the
-            // baseline; the dynamic move / copy / 8-direction
-            // resize cursor logic lands in a focused follow-up that
-            // mirrors the Rust cursor_css_override implementation.
-            if let model = controller?.model {
-                let toolCtx = model.stateStore.evalContext()["tool"] as? [String: Any]
-                let abCtx = toolCtx?["artboard"] as? [String: Any]
-                let mode = abCtx?["mode"] as? String ?? ""
-                let altHeld = abCtx?["alt_held"] as? Bool ?? false
-                let hitHandle = abCtx?["hit_handle_pos"] as? String ?? ""
-                let hover = abCtx?["hover_kind"] as? String ?? ""
-                func resizeCursor(_ pos: String) -> NSCursor {
-                    // AppKit lacks ns/ew/nesw/nwse-resize stocks at
-                    // the public API level; return resize-row /
-                    // resize-column variants as the closest match
-                    // and defer 8-direction custom cursors to a
-                    // follow-up.
-                    switch pos {
-                    case "n", "s": return NSCursor.resizeUpDown
-                    case "e", "w": return NSCursor.resizeLeftRight
-                    default: return NSCursor.crosshair
-                    }
-                }
-                // During drag — reflect the gesture.
-                switch mode {
-                case "moving", "moving_pending":
-                    return NSCursor.openHand
-                case "duplicating", "duplicating_pending":
-                    return NSCursor.dragCopy
-                case "resizing":
-                    return resizeCursor(hitHandle)
-                case "creating":
-                    return NSCursor.crosshair
-                default:
-                    break
-                }
-                // Idle — reflect what's under the pointer.
-                if hover.hasPrefix("handle:") {
-                    let pos = String(hover.dropFirst("handle:".count))
-                    return resizeCursor(pos)
-                }
-                switch hover {
-                case "interior":
-                    return altHeld ? NSCursor.dragCopy : NSCursor.openHand
-                case "empty":
-                    return NSCursor.crosshair
-                default:
-                    return NSCursor.crosshair
-                }
-            }
-            return NSCursor.crosshair
+            return CanvasNSView.zoomInCursor
         default:
             return NSCursor.crosshair
         }
@@ -4151,8 +4233,10 @@ class CanvasNSView: NSView {
             return
         }
         if let ctx = toolContext, activeTool.onKeyUp(ctx, keyCode: event.keyCode) {
+            refreshCursorIfNeeded()
             return
         }
+        refreshCursorIfNeeded()
         super.keyUp(with: event)
     }
 
@@ -4189,10 +4273,13 @@ class CanvasNSView: NSView {
             return
         }
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+        lastMouseLocationInView = pt
+        isPointerDragging = true
         activeTool.onPress(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt)
         // A key the press deselected is cleared (ALIGN.md §Panel state).
         syncAlignKeyObjectFromSelection(model: ctx.model, store: ctx.model.stateStore)
         ensureBlinkTimer()
+        refreshCursorIfNeeded()
     }
 
     // MARK: - Navigation gestures (scroll pan / pinch zoom)
@@ -4434,23 +4521,38 @@ class CanvasNSView: NSView {
         applyNavIntent(intent)
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard let ctx = toolContext, !isPointerDragging,
+              let pt = lastMouseLocationInView, bounds.contains(pt) else {
+            refreshCursorIfNeeded()
+            return
+        }
+        let shift = event.modifierFlags.contains(.shift)
+        let alt = event.modifierFlags.contains(.option)
+        activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+        activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: false)
+        refreshCursorIfNeeded()
+    }
+
     override func mouseMoved(with event: NSEvent) {
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
+        lastMouseLocationInView = pt
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: false, alt: alt, dragging: false)
-        // Cursor override (e.g. "none" inside the edited text) depends on
-        // the live pointer position, so invalidate the cursor rects on
-        // every move while a tool is editing.
         if activeTool.isEditing() {
             window?.invalidateCursorRects(for: self)
+        } else {
+            refreshCursorIfNeeded()
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
+        lastMouseLocationInView = pt
         let shift = event.modifierFlags.contains(.shift)
         // PATH B: read the LIVE Option modifier here, mirroring how mouseDown /
         // mouseUp already read it for onPress / onRelease. This is the seam that
@@ -4459,11 +4561,14 @@ class CanvasNSView: NSView {
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: true)
+        refreshCursorIfNeeded()
     }
 
     override func mouseUp(with event: NSEvent) {
+        isPointerDragging = false
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
+        lastMouseLocationInView = pt
         let shift = event.modifierFlags.contains(.shift)
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
@@ -4477,6 +4582,7 @@ class CanvasNSView: NSView {
         // A dialog the tool opened (Scale's Alt-click) moves to the model's
         // store, where the app's dialog view reads it (flask STATUS §285).
         handOffToolEvent(activeTool, model: ctx.model)
+        refreshCursorIfNeeded()
     }
 
     // MARK: - Test helper
@@ -4488,6 +4594,55 @@ class CanvasNSView: NSView {
         activeTool.onPress(ctx, x: start.x, y: start.y, shift: extend, alt: false)
         activeTool.onMove(ctx, x: end.x, y: end.y, shift: extend, alt: false, dragging: true)
         activeTool.onRelease(ctx, x: end.x, y: end.y, shift: extend, alt: false)
+    }
+}
+
+/// Row 528: macOS shell cursor kinds mapped from the canonical cursor
+/// vocabulary in `test_fixtures/cursor_states/cursor_states.json`.
+public enum CanvasCursorKind: String, Equatable, CaseIterable {
+    case arrow = "arrow"
+    case hollowArrow = "hollow_arrow"
+    case hollowArrowPlus = "hollow_arrow_plus"
+    case crosshair = "crosshair"
+    case eyedropper = "eyedropper"
+    case openHand = "open_hand"
+    case closedHand = "closed_hand"
+    case zoomIn = "zoom_in"
+    case zoomOut = "zoom_out"
+    case move = "move"
+    case copy = "copy"
+    case nwseResize = "nwse_resize"
+    case neswResize = "nesw_resize"
+    case nsResize = "ns_resize"
+    case ewResize = "ew_resize"
+    case ibeam = "ibeam"
+    case hidden = "hidden"
+}
+
+/// Pure canonical-token -> `CanvasCursorKind` table for the Mac shell, pinned
+/// against `test_fixtures/cursor_states/cursor_states.json`.
+public enum CanvasCursor {
+    public static func kind(for canonical: String) -> CanvasCursorKind? {
+        switch canonical {
+        case "arrow", "default":       return .arrow
+        case "hollow_arrow":           return .hollowArrow
+        case "hollow_arrow_plus":      return .hollowArrowPlus
+        case "crosshair":              return .crosshair
+        case "eyedropper":             return .eyedropper
+        case "open_hand", "grab":      return .openHand
+        case "grabbing":               return .closedHand
+        case "zoom_in", "zoom-in":     return .zoomIn
+        case "zoom_out", "zoom-out":   return .zoomOut
+        case "move":                   return .move
+        case "copy":                   return .copy
+        case "nwse-resize":            return .nwseResize
+        case "nesw-resize":            return .neswResize
+        case "ns-resize":              return .nsResize
+        case "ew-resize":              return .ewResize
+        case "text", "ibeam":          return .ibeam
+        case "none":                   return .hidden
+        default:                       return nil
+        }
     }
 }
 

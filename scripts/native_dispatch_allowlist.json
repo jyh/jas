@@ -442,14 +442,14 @@
    "reason": "runs the action's YAML (dispatch_action)"
   },
   {
-   "file": "jas_dioxus/src/workspace/app.rs",
+   "file": "jas_dioxus/src/tools/yaml_tool.rs",
    "action": "zoom_in",
    "sites": 1,
    "class": "OUT",
    "reason": "a cursor name, not an action dispatch"
   },
   {
-   "file": "jas_dioxus/src/workspace/app.rs",
+   "file": "jas_dioxus/src/tools/yaml_tool.rs",
    "action": "zoom_out",
    "sites": 1,
    "class": "OUT",

@@ -264,6 +264,26 @@ internal static unsafe class JasCore
     internal static extern IntPtr jas_tool_name(nuint index, out nuint len);
 
     /// <summary>
+    /// Row 528: the active tool's canonical cursor token, as static UTF-8 bytes
+    /// plus a length (same ownership rule as <see cref="jas_tool_name"/>:
+    /// nothing is allocated, nothing is freed). NULL and 0 when <paramref name="engine"/>
+    /// is NULL.
+    /// </summary>
+    [DllImport(Lib)]
+    internal static extern IntPtr jas_canvas_cursor(IntPtr engine, out nuint len);
+
+    /// <summary>
+    /// Read the active tool's canonical cursor token as a managed string, or
+    /// empty when <paramref name="engine"/> is null or refuses.
+    /// </summary>
+    internal static string ReadCanvasCursor(IntPtr engine)
+    {
+        if (engine == IntPtr.Zero) { return ""; }
+        var ptr = jas_canvas_cursor(engine, out var len);
+        return ptr == IntPtr.Zero || len == 0 ? "" : Marshal.PtrToStringUTF8(ptr, (int)len);
+    }
+
+    /// <summary>
     /// How many elements the session has selected.
     ///
     /// ⛔ <c>nuint.MaxValue</c> FOR A NULL SESSION, not 0. A count cannot

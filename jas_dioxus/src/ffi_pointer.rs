@@ -151,6 +151,36 @@ pub unsafe extern "C" fn jas_tool_name(index: usize, out_len: *mut usize) -> *co
     id.as_ptr()
 }
 
+/// Row 528: the active tool's canonical cursor token, as static UTF-8 bytes
+/// plus a length.
+///
+/// ⛔ NO ALLOCATION AND NO `jas_free`. The token is `&'static str` from
+/// `canonical_cursor_token` (same ownership rule as [`jas_tool_name`]), so the
+/// shell copies what it needs and frees nothing. Returns NULL and writes 0 when
+/// `e` is NULL (fail-closed).
+///
+/// # Safety
+/// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
+/// `out_len` must be NULL or valid for one `usize` write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jas_canvas_cursor(e: *mut JasEngine, out_len: *mut usize) -> *const u8 {
+    let Some(engine) = (unsafe { e.as_ref() }) else {
+        if !out_len.is_null() { unsafe { *out_len = 0 }; }
+        return std::ptr::null();
+    };
+    let slot = engine.tool_slot();
+    let token = match slot.as_ref() {
+        Some((idx, tool)) => {
+            let id = TOOL_IDS.get(*idx).copied().unwrap_or(TOOL_IDS[0]);
+            let ov = tool.cursor_css_override();
+            crate::tools::yaml_tool::canonical_cursor_token(id, ov.as_deref())
+        }
+        None => crate::tools::yaml_tool::canonical_cursor_token(TOOL_IDS[0], None),
+    };
+    if !out_len.is_null() { unsafe { *out_len = token.len() }; }
+    token.as_ptr()
+}
+
 /// The [`TOOL_IDS`] index a `select_tool` routing id names: the id itself, or
 /// the anchor tools' short routing form (`add_anchor` → `add_anchor_point`,
 /// `ToolKind::panel_state_name`). None when no selectable tool has that id.
@@ -2219,5 +2249,106 @@ mod tests {
         assert!(unsafe { jas_tool_name(TOOL_IDS.len(), &mut n) }.is_null(),
                 "an out-of-range index returns NULL, not a wild pointer");
         assert_eq!(n, 0, "and writes a zero length beside it");
+    }
+
+    /// Row 528: `jas_canvas_cursor` is fail-closed on NULL and tracks the
+    /// active tool's dynamic state (Hand panning, Zoom Alt, Artboard hover and
+    /// drag handles/interior/empty, Type, Blob Brush).
+    #[test]
+    fn row528_jas_canvas_cursor_tracks_tool_and_pointer_state() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let read_cursor = |e: *mut JasEngine| -> Option<String> {
+            let mut len = usize::MAX;
+            let p = unsafe { jas_canvas_cursor(e, &mut len) };
+            if p.is_null() {
+                assert_eq!(len, 0, "NULL cursor must pair with zero length");
+                return None;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(p, len) };
+            Some(std::str::from_utf8(bytes).expect("UTF-8 cursor token").to_string())
+        };
+
+        assert_eq!(read_cursor(std::ptr::null_mut()), None, "NULL engine is fail-closed");
+
+        let e = jas_engine_new();
+        // Before any tool is selected, defaults to selection -> "arrow".
+        assert_eq!(read_cursor(e).as_deref(), Some("arrow"));
+
+        // Hand: idle -> open_hand, press -> grabbing, release -> open_hand.
+        let hand_idx = selectable_index("hand").expect("hand tool");
+        assert_eq!(unsafe { jas_set_tool(e, hand_idx) }, JasStatus::Ok);
+        assert_eq!(read_cursor(e).as_deref(), Some("open_hand"));
+        unsafe { jas_pointer_event(e, KIND_PRESS, 50.0, 50.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("grabbing"));
+        unsafe { jas_pointer_event(e, KIND_RELEASE, 80.0, 60.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("open_hand"));
+
+        // Zoom: idle -> zoom_in, alt move -> zoom-out, plain move -> zoom_in.
+        let zoom_idx = selectable_index("zoom").expect("zoom tool");
+        assert_eq!(unsafe { jas_set_tool(e, zoom_idx) }, JasStatus::Ok);
+        assert_eq!(read_cursor(e).as_deref(), Some("zoom_in"));
+        unsafe { jas_pointer_event(e, KIND_MOVE, 40.0, 40.0, MOD_ALT) };
+        assert_eq!(read_cursor(e).as_deref(), Some("zoom-out"));
+        unsafe { jas_pointer_event(e, KIND_MOVE, 45.0, 45.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("zoom_in"));
+
+        // Artboard: seed a single 200x200 artboard at (0, 0) and select it in
+        // the Artboards panel so its 8 resize handles are active.
+        let engine_ref = unsafe { &*e };
+        let mut ab = crate::document::artboard::Artboard::default_with_id("A".into());
+        ab.name = "Artboard 1".into();
+        ab.x = 0.0;
+        ab.y = 0.0;
+        ab.width = 200.0;
+        ab.height = 200.0;
+        engine_ref.with_model_mut(|m| {
+            let mut doc = m.document().clone();
+            doc.artboards = vec![ab.clone()];
+            m.with_txn(|m| m.set_document(doc));
+            m.zoom_level = 1.0;
+            m.view_offset_x = 0.0;
+            m.view_offset_y = 0.0;
+        });
+        let ab_idx = selectable_index("artboard").expect("artboard tool");
+        assert_eq!(unsafe { jas_set_tool(e, ab_idx) }, JasStatus::Ok);
+        assert_eq!(read_cursor(e).as_deref(), Some("crosshair"));
+
+        // Click inside artboard A to select it (real user path through FFI).
+        unsafe {
+            jas_pointer_event(e, KIND_PRESS, 100.0, 100.0, 0);
+            jas_pointer_event(e, KIND_RELEASE, 100.0, 100.0, 0);
+        }
+
+        // Hover empty, interior, alt+interior, and all four resize axes.
+        unsafe { jas_pointer_event(e, KIND_MOVE, 350.0, 350.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("crosshair"));
+        unsafe { jas_pointer_event(e, KIND_MOVE, 100.0, 100.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("move"));
+        unsafe { jas_pointer_event(e, KIND_MOVE, 100.0, 100.0, MOD_ALT) };
+        assert_eq!(read_cursor(e).as_deref(), Some("copy"));
+        unsafe { jas_pointer_event(e, KIND_MOVE, 0.0, 0.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("nwse-resize"));
+        unsafe { jas_pointer_event(e, KIND_MOVE, 200.0, 0.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("nesw-resize"));
+        unsafe { jas_pointer_event(e, KIND_MOVE, 100.0, 0.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("ns-resize"));
+        unsafe { jas_pointer_event(e, KIND_MOVE, 200.0, 100.0, 0) };
+        assert_eq!(read_cursor(e).as_deref(), Some("ew-resize"));
+
+        // Alt-press on interior enters duplicating_pending -> "copy".
+        unsafe { jas_pointer_event(e, KIND_PRESS, 100.0, 100.0, MOD_ALT) };
+        assert_eq!(read_cursor(e).as_deref(), Some("copy"));
+        unsafe { jas_pointer_event(e, KIND_RELEASE, 100.0, 100.0, MOD_ALT) };
+
+        // Native type tool -> "text"; blob_brush -> "none".
+        let type_idx = selectable_index("type").expect("type tool");
+        assert_eq!(unsafe { jas_set_tool(e, type_idx) }, JasStatus::Ok);
+        assert_eq!(read_cursor(e).as_deref(), Some("text"));
+
+        let blob_idx = selectable_index("blob_brush").expect("blob_brush tool");
+        assert_eq!(unsafe { jas_set_tool(e, blob_idx) }, JasStatus::Ok);
+        assert_eq!(read_cursor(e).as_deref(), Some("none"));
+
+        unsafe { jas_engine_free(e) };
     }
 }

@@ -1,0 +1,404 @@
+{
+  "description": "Row 528 shared cursor table: tool state -> canonical cursor token, and canonical cursor token -> shell cursor for Web (CSS), macOS (CanvasCursorKind), and Windows (WinUI 3 InputSystemCursorShape).",
+  "tool_states": [
+    {
+      "id": "hand_idle",
+      "tool": "hand",
+      "spec_cursor": "open_hand",
+      "state": { "mode": "idle" },
+      "expected": "open_hand"
+    },
+    {
+      "id": "hand_panning",
+      "tool": "hand",
+      "spec_cursor": "open_hand",
+      "state": { "mode": "panning" },
+      "expected": "grabbing"
+    },
+    {
+      "id": "zoom_idle",
+      "tool": "zoom",
+      "spec_cursor": "zoom_in",
+      "state": { "mode": "idle", "alt_held": false },
+      "expected": "zoom_in"
+    },
+    {
+      "id": "zoom_idle_alt",
+      "tool": "zoom",
+      "spec_cursor": "zoom_in",
+      "state": { "mode": "idle", "alt_held": true },
+      "expected": "zoom-out"
+    },
+    {
+      "id": "zoom_dragging",
+      "tool": "zoom",
+      "spec_cursor": "zoom_in",
+      "state": { "mode": "dragging", "alt_held": false },
+      "expected": "zoom_in"
+    },
+    {
+      "id": "zoom_dragging_alt",
+      "tool": "zoom",
+      "spec_cursor": "zoom_in",
+      "state": { "mode": "dragging", "alt_held": true },
+      "expected": "zoom-out"
+    },
+    {
+      "id": "artboard_idle_empty",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "empty", "alt_held": false },
+      "expected": "crosshair"
+    },
+    {
+      "id": "artboard_idle_empty_alt",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "empty", "alt_held": true },
+      "expected": "crosshair"
+    },
+    {
+      "id": "artboard_idle_interior",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "interior", "alt_held": false },
+      "expected": "move"
+    },
+    {
+      "id": "artboard_idle_interior_alt",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "interior", "alt_held": true },
+      "expected": "copy"
+    },
+    {
+      "id": "artboard_idle_handle_nw",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:nw", "alt_held": false },
+      "expected": "nwse-resize"
+    },
+    {
+      "id": "artboard_idle_handle_nw_alt",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:nw", "alt_held": true },
+      "expected": "nwse-resize"
+    },
+    {
+      "id": "artboard_idle_handle_se",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:se", "alt_held": false },
+      "expected": "nwse-resize"
+    },
+    {
+      "id": "artboard_idle_handle_ne",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:ne", "alt_held": false },
+      "expected": "nesw-resize"
+    },
+    {
+      "id": "artboard_idle_handle_sw",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:sw", "alt_held": false },
+      "expected": "nesw-resize"
+    },
+    {
+      "id": "artboard_idle_handle_n",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:n", "alt_held": false },
+      "expected": "ns-resize"
+    },
+    {
+      "id": "artboard_idle_handle_s",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:s", "alt_held": false },
+      "expected": "ns-resize"
+    },
+    {
+      "id": "artboard_idle_handle_e",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:e", "alt_held": false },
+      "expected": "ew-resize"
+    },
+    {
+      "id": "artboard_idle_handle_w",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:w", "alt_held": false },
+      "expected": "ew-resize"
+    },
+    {
+      "id": "artboard_idle_handle_unknown",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "handle:bogus", "alt_held": false },
+      "expected": "default"
+    },
+    {
+      "id": "artboard_idle_unclassified_fallback",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "hover_kind": "" },
+      "expected": "crosshair"
+    },
+    {
+      "id": "artboard_drag_moving_pending",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "moving_pending", "hover_kind": "empty" },
+      "expected": "move"
+    },
+    {
+      "id": "artboard_drag_moving",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "moving", "hover_kind": "empty" },
+      "expected": "move"
+    },
+    {
+      "id": "artboard_drag_duplicating_pending",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "duplicating_pending", "hover_kind": "empty" },
+      "expected": "copy"
+    },
+    {
+      "id": "artboard_drag_duplicating",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "duplicating", "hover_kind": "empty" },
+      "expected": "copy"
+    },
+    {
+      "id": "artboard_drag_creating",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "creating", "hover_kind": "interior" },
+      "expected": "crosshair"
+    },
+    {
+      "id": "artboard_drag_resizing_nw",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "nw" },
+      "expected": "nwse-resize"
+    },
+    {
+      "id": "artboard_drag_resizing_se",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "se" },
+      "expected": "nwse-resize"
+    },
+    {
+      "id": "artboard_drag_resizing_ne",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "ne" },
+      "expected": "nesw-resize"
+    },
+    {
+      "id": "artboard_drag_resizing_sw",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "sw" },
+      "expected": "nesw-resize"
+    },
+    {
+      "id": "artboard_drag_resizing_n",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "n" },
+      "expected": "ns-resize"
+    },
+    {
+      "id": "artboard_drag_resizing_s",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "s" },
+      "expected": "ns-resize"
+    },
+    {
+      "id": "artboard_drag_resizing_e",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "e" },
+      "expected": "ew-resize"
+    },
+    {
+      "id": "artboard_drag_resizing_w",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "w" },
+      "expected": "ew-resize"
+    },
+    {
+      "id": "artboard_drag_resizing_unknown",
+      "tool": "artboard",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "resizing", "hit_handle_pos": "" },
+      "expected": "default"
+    },
+    {
+      "id": "static_selection",
+      "tool": "selection",
+      "spec_cursor": "arrow",
+      "state": { "mode": "idle" },
+      "expected": "arrow"
+    },
+    {
+      "id": "static_partial_selection",
+      "tool": "partial_selection",
+      "spec_cursor": "hollow_arrow",
+      "state": { "mode": "idle" },
+      "expected": "hollow_arrow"
+    },
+    {
+      "id": "static_interior_selection",
+      "tool": "interior_selection",
+      "spec_cursor": "hollow_arrow_plus",
+      "state": { "mode": "idle" },
+      "expected": "hollow_arrow_plus"
+    },
+    {
+      "id": "static_eyedropper",
+      "tool": "eyedropper",
+      "spec_cursor": "eyedropper",
+      "state": {},
+      "expected": "eyedropper"
+    },
+    {
+      "id": "static_blob_brush",
+      "tool": "blob_brush",
+      "spec_cursor": "none",
+      "state": {},
+      "expected": "none"
+    },
+    {
+      "id": "static_rect",
+      "tool": "rect",
+      "spec_cursor": "crosshair",
+      "state": {},
+      "expected": "crosshair"
+    }
+  ],
+  "shell_mappings": {
+    "arrow": {
+      "web": "default",
+      "macos": "arrow",
+      "windows": "Arrow"
+    },
+    "default": {
+      "web": "default",
+      "macos": "arrow",
+      "windows": "Arrow"
+    },
+    "hollow_arrow": {
+      "web": "custom_svg",
+      "macos": "hollow_arrow",
+      "windows": "Arrow"
+    },
+    "hollow_arrow_plus": {
+      "web": "custom_svg",
+      "macos": "hollow_arrow_plus",
+      "windows": "Arrow"
+    },
+    "crosshair": {
+      "web": "crosshair",
+      "macos": "crosshair",
+      "windows": "Cross"
+    },
+    "eyedropper": {
+      "web": "crosshair",
+      "macos": "eyedropper",
+      "windows": "Cross"
+    },
+    "open_hand": {
+      "web": "grab",
+      "macos": "open_hand",
+      "windows": "Hand"
+    },
+    "grab": {
+      "web": "grab",
+      "macos": "open_hand",
+      "windows": "Hand"
+    },
+    "grabbing": {
+      "web": "grabbing",
+      "macos": "closed_hand",
+      "windows": "Hand"
+    },
+    "zoom_in": {
+      "web": "zoom-in",
+      "macos": "zoom_in",
+      "windows": "Cross"
+    },
+    "zoom-in": {
+      "web": "zoom-in",
+      "macos": "zoom_in",
+      "windows": "Cross"
+    },
+    "zoom_out": {
+      "web": "zoom-out",
+      "macos": "zoom_out",
+      "windows": "Cross"
+    },
+    "zoom-out": {
+      "web": "zoom-out",
+      "macos": "zoom_out",
+      "windows": "Cross"
+    },
+    "move": {
+      "web": "move",
+      "macos": "move",
+      "windows": "SizeAll"
+    },
+    "copy": {
+      "web": "copy",
+      "macos": "copy",
+      "windows": "SizeAll"
+    },
+    "nwse-resize": {
+      "web": "nwse-resize",
+      "macos": "nwse_resize",
+      "windows": "SizeNorthwestSoutheast"
+    },
+    "nesw-resize": {
+      "web": "nesw-resize",
+      "macos": "nesw_resize",
+      "windows": "SizeNortheastSouthwest"
+    },
+    "ns-resize": {
+      "web": "ns-resize",
+      "macos": "ns_resize",
+      "windows": "SizeNorthSouth"
+    },
+    "ew-resize": {
+      "web": "ew-resize",
+      "macos": "ew_resize",
+      "windows": "SizeWestEast"
+    },
+    "text": {
+      "web": "text",
+      "macos": "ibeam",
+      "windows": "IBeam"
+    },
+    "ibeam": {
+      "web": "text",
+      "macos": "ibeam",
+      "windows": "IBeam"
+    },
+    "none": {
+      "web": "none",
+      "macos": "hidden",
+      "windows": null
+    }
+  }
+}

@@ -978,6 +978,14 @@ internal sealed unsafe class Canvas : IDisposable
     internal Action<bool>? DocumentDirtyChanged { get; set; }
 
     /// <summary>
+    /// Row 528: the active tool's canonical cursor token changed. Raised on
+    /// the UI thread so <c>MainWindow</c> updates <c>CanvasCursorHost</c>.
+    /// </summary>
+    internal Action<string>? CursorChanged { get; set; }
+
+    private string? _lastCursor;
+
+    /// <summary>
     /// flask §556 finding H: the menu action a refused command chord names,
     /// posted to the UI thread for the menu item to run (`MainWindow.InvokeByKey`).
     /// </summary>
@@ -2267,6 +2275,8 @@ internal sealed unsafe class Canvas : IDisposable
             ApplyPanesRefresh(cause);
         }
 
+        RefreshCursor();
+
         if (dirty && _swapChain is not null)
         {
             // ONE frame per drain. That is what removes F-5: sixty frames per
@@ -2570,6 +2580,7 @@ internal sealed unsafe class Canvas : IDisposable
         {
             _report($"RUSTFAIL jas_set_tool({ToolIndex}) returned {toolStatus} {Tids()}");
         }
+        RefreshCursor();
 
         BindPanelFromRenderThread();
         LastStatus = $"attached {SurfaceLabel()} on {Adapter}";
@@ -4625,6 +4636,19 @@ internal sealed unsafe class Canvas : IDisposable
         if (_dirty == dirty) { return; }
         _dirty = dirty;
         PostToUi(() => DocumentDirtyChanged?.Invoke(dirty));
+    }
+
+    /// <summary>
+    /// Row 528: read the engine's canonical canvas cursor and push to the UI
+    /// thread only when it changed.
+    /// </summary>
+    private void RefreshCursor()
+    {
+        if (_engine == IntPtr.Zero) { return; }
+        var cursor = JasCore.ReadCanvasCursor(_engine);
+        if (cursor.Length == 0 || string.Equals(_lastCursor, cursor, StringComparison.Ordinal)) { return; }
+        _lastCursor = cursor;
+        PostToUi(() => CursorChanged?.Invoke(cursor));
     }
 
     private static string Sha256Of(string text)
