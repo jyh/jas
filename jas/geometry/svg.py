@@ -2976,14 +2976,36 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             opacity=opacity, transform=transform,
             name=name, id=eid, locked=locked)
 
+    def paired_radii() -> tuple[float, float]:
+        def opt_r(attr: str) -> float | None:
+            raw = node.get(attr)
+            if raw is None:
+                return None
+            s = raw.strip()
+            if not s or s.lower() == "auto":
+                return None
+            try:
+                v = float(s)
+            except ValueError:
+                return None
+            return v if math.isfinite(v) else None
+
+        rx_raw, ry_raw = opt_r("rx"), opt_r("ry")
+        if rx_raw is not None and ry_raw is None:
+            ry_raw = rx_raw
+        elif ry_raw is not None and rx_raw is None:
+            rx_raw = ry_raw
+        return (_pt(rx_raw or 0.0), _pt(ry_raw or 0.0))
+
     if tag == "rect":
+        rx, ry = paired_radii()
         return Rect(
             x=_pt(_safe_float(node.get("x"))),
             y=_pt(_safe_float(node.get("y"))),
             width=_pt(_safe_float(node.get("width"))),
             height=_pt(_safe_float(node.get("height"))),
-            rx=_pt(_safe_float(node.get("rx"))),
-            ry=_pt(_safe_float(node.get("ry"))),
+            rx=rx,
+            ry=ry,
             fill=fill, stroke=stroke, opacity=opacity, transform=transform,
             name=name, id=eid, locked=locked)
 
@@ -2999,11 +3021,12 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             name=name, id=eid, locked=locked)
 
     if tag == "ellipse":
+        rx, ry = paired_radii()
         return Ellipse(
             cx=_pt(_safe_float(node.get("cx"))),
             cy=_pt(_safe_float(node.get("cy"))),
-            rx=_pt(_safe_float(node.get("rx"))),
-            ry=_pt(_safe_float(node.get("ry"))),
+            rx=rx,
+            ry=ry,
             fill=fill, stroke=stroke, opacity=opacity, transform=transform,
             name=name, id=eid, locked=locked)
 

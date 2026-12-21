@@ -10719,6 +10719,20 @@ mod clip_path_and_mask_save_tests {
     }
 
     #[test]
+    fn svg_one_radius_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_radii/one_radius.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid one_radius.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 14);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
+            let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
+            assert_eq!(got, want, "{name}: parsed SVG differs from twin");
+        }
+    }
+
+    #[test]
     fn namedview_writes_real_sodipodi_namespace_and_reads_both() {
         use crate::document::artboard::Artboard;
         let doc = Document {

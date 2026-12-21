@@ -2960,6 +2960,23 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Row 591(b): `svg_radii/one_radius.json` — one-radius `<rect>`/`<ellipse>` and `currentColor`.
+@Test func svgOneRadiusCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_radii/one_radius.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): parsed SVG differs from twin")
+    }
+}
+
 @Test func namedviewWritesRealSodipodiNamespaceAndReadsBoth() {
     let doc = Document(
         layers: [Layer(children: [])],

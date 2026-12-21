@@ -635,7 +635,7 @@ private func settleNode(_ node: XMLElement, _ above: Above, root: Bool) {
         return
     case _ where shapeTags.contains(tag):
         plainLengths(node, here)
-        if tag == "rect" { bothCorners(node) }
+        if tag == "rect" || tag == "ellipse" { bothCorners(node) }
         if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
         writeNamed(node, here.named, paintNames)
         return
@@ -727,7 +727,7 @@ private func plainLengths(_ node: XMLElement, _ here: Above) {
     remake(node, "r") { length($0, here.diagonal, here.font) }
 }
 
-/// A rectangle that names one corner radius has both.
+/// A rectangle or ellipse that names one radius (or `auto` for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 private func bothCorners(_ node: XMLElement) {
     switch (node.said("rx"), node.said("ry")) {
     case let (v?, nil): node.say("ry", v)
