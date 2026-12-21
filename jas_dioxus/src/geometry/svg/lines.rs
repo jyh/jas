@@ -249,6 +249,17 @@ mod tests {
         assert_eq!(words(&svg_to_document(&document_to_svg(&d))), [("wwww wwww\nw".to_string(), false)]);
     }
 
+    /// A letter that is two in capitals moves no line: the places count the letters
+    /// the file holds, not those the canvas draws.
+    #[test]
+    fn a_letter_that_is_two_in_capitals_moves_no_line() {
+        let d = doc(&format!(r#"<text x="10" y="50" xml:space="preserve" text-transform="uppercase" {FOUR}>aß&#10;bcd&#10;e</text>"#));
+        assert_eq!(saved(&d), concat!(
+            r#"<tspan x="10" y="50">aß</tspan><tspan display="none">&#10;</tspan><tspan x="10" y="74">bcd</tspan>"#,
+            r#"<tspan display="none">&#10;</tspan><tspan x="10" y="98">e</tspan>"#));
+        assert_eq!(words(&svg_to_document(&document_to_svg(&d))), [("aß\nbcd\ne".to_string(), false)]);
+    }
+
     /// A styled run that wraps is cut at the wrap and is one run again.
     #[test]
     fn a_run_that_wraps_is_one_run_again() {
