@@ -154,3 +154,32 @@ def test_svg_saved_masks_roundtrip():
     assert old_r is not None and old_r.mask is None
     legacy_out = document_to_svg(legacy_doc)
     assert "<mask" not in legacy_out and "mask=" not in legacy_out
+
+
+def test_nested_svg_viewport_clip_details():
+    vis = svg_to_document(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">'
+        '<svg id="t" x="40" y="40" width="80" height="80" overflow="visible">'
+        '<rect x="-20" y="-20" width="160" height="160" fill="#e00"/></svg></svg>'
+    )
+    t, _ = _find_with_parent(vis.layers, "t")
+    assert t is not None and getattr(t, "mask", None) is None
+
+    meet = svg_to_document(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">'
+        '<svg id="t" x="20" y="40" width="160" height="80" viewBox="0 0 40 40">'
+        '<rect x="-30" y="0" width="100" height="40" fill="#e00"/></svg></svg>'
+    )
+    t, _ = _find_with_parent(meet.layers, "t")
+    assert t is not None and t.mask is not None and isinstance(t.mask.subtree, Rect)
+    r = t.mask.subtree
+    assert abs(r.x - (-15.0)) < 1e-3 and abs(r.y) < 1e-3 and abs(r.width - 60.0) < 1e-3 and abs(r.height - 30.0) < 1e-3
+
+    zero = svg_to_document(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">'
+        '<svg id="t" x="40" y="40" width="0" height="80">'
+        '<rect width="80" height="80" fill="#e00"/></svg></svg>'
+    )
+    t, _ = _find_with_parent(zero.layers, "t")
+    assert t is not None and t.mask is not None and isinstance(t.mask.subtree, Group)
+    assert len(t.mask.subtree.children) == 0

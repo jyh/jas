@@ -2519,7 +2519,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         let style_map = node.attrs.get("style").map(|s| parse_inline_style_map(s));
 
         let (svg_vp_tf, child_vp_w, child_vp_h, svg_clips) = if local == "svg" && depth > 0 {
-            let (tf, cw, ch) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, 16.0);
+            let (tf, cw, ch, _) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, 16.0);
             (tf, cw, ch, nested_svg_clips(&node.attrs, &style_map))
         } else {
             (None, vp_w, vp_h, false)
@@ -4490,12 +4490,67 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
     Some(Mask { subtree: Box::new(subtree), clip: true, invert: false, disabled: false, linked: true, unlink_transform: None })
 }
 
+fn resolve_vp_clip(node: &XmlNode) -> Option<Mask> {
+    let raw = node.attrs.get(foreign::VP_CLIP)?.trim();
+    if raw == "empty" {
+        return Some(Mask {
+            subtree: Box::new(Element::Group(GroupElem {
+                children: Vec::new(),
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+            })),
+            clip: true,
+            invert: false,
+            disabled: false,
+            linked: true,
+            unlink_transform: None,
+        });
+    }
+    let mut parts = raw.split_whitespace();
+    let cx: f64 = parts.next()?.parse().ok()?;
+    let cy: f64 = parts.next()?.parse().ok()?;
+    let cw: f64 = parts.next()?.parse().ok()?;
+    let ch: f64 = parts.next()?.parse().ok()?;
+    if !(cx.is_finite() && cy.is_finite() && cw.is_finite() && ch.is_finite() && cw > 0.0 && ch > 0.0) {
+        return None;
+    }
+    Some(Mask {
+        subtree: Box::new(Element::Rect(RectElem {
+            x: pt(cx),
+            y: pt(cy),
+            width: pt(cw),
+            height: pt(ch),
+            rx: 0.0,
+            ry: 0.0,
+            fill: Some(Fill::new(Color::new(1.0, 1.0, 1.0, 1.0))),
+            stroke: None,
+            fill_gradient: None,
+            stroke_gradient: None,
+            common: CommonProps::default(),
+        })),
+        clip: true,
+        invert: false,
+        disabled: false,
+        linked: true,
+        unlink_transform: None,
+    })
+}
+
 fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
-    let clip_mask = node
+    let explicit_clip = node
         .attrs
         .get("clip-path")
         .and_then(|v| paint_url_id(v))
         .and_then(|id| resolve_clip_path(id, &elem));
+
+    let clip_mask = match (resolve_vp_clip(node), explicit_clip) {
+        (Some(mut vp), Some(ex)) => {
+            vp.subtree.common_mut().mask = Some(Box::new(ex));
+            Some(vp)
+        }
+        (vp, ex) => vp.or(ex),
+    };
 
     let saved_mask = if let Some(id) = jas_attr(&node.attrs, "mask").and_then(|v| paint_url_id(v)) {
         resolve_mask_node(id, &elem, true)
@@ -10602,6 +10657,51 @@ mod clip_path_and_mask_save_tests {
         assert!(old_r.common().mask.is_none());
         let legacy_out = document_to_svg(&legacy_doc);
         assert!(!legacy_out.contains("<mask") && !legacy_out.contains("mask="));
+    }
+
+    #[test]
+    fn nested_svg_and_boxed_symbol_viewport_clip() {
+        // overflow="visible" disables viewport clipping.
+        let vis = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="40" y="40" width="80" height="80" overflow="visible"><rect x="-20" y="-20" width="160" height="160" fill="#e00"/></svg></svg>"##);
+        let (t, _) = find_with_parent(&vis.layers, "t").expect("t");
+        assert!(t.common().mask.is_none(), "overflow=visible must not clip");
+
+        // viewBox meet clips to the viewport (20..180, 40..120), NOT the viewBox (60..140).
+        // Under matrix(2,0,0,2,60,40), local clip rect is (-20, 0, 80, 40) px = (-15, 0, 60, 30) pt.
+        let meet = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="20" y="40" width="160" height="80" viewBox="0 0 40 40"><rect x="-30" y="0" width="100" height="40" fill="#e00"/></svg></svg>"##);
+        let (t, _) = find_with_parent(&meet.layers, "t").expect("t");
+        let m = t.common().mask.as_ref().expect("meet mask");
+        if let Element::Rect(r) = m.subtree.as_ref() {
+            assert!((r.x - (-15.0)).abs() < 1e-3 && r.y.abs() < 1e-3
+                && (r.width - 60.0).abs() < 1e-3 && (r.height - 30.0).abs() < 1e-3,
+                "unexpected meet clip rect: {:?}", (r.x, r.y, r.width, r.height));
+        } else {
+            panic!("expected Rect clip subtree");
+        }
+
+        // Boxed <symbol viewBox="..."> clips to its viewport by default.
+        let sym = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s" viewBox="0 0 40 40"><rect x="-10" y="-10" width="80" height="80" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##);
+        let (t, _) = find_with_parent(&sym.layers, "t").expect("t");
+        let m = t.common().mask.as_ref().expect("boxed symbol mask");
+        assert!(m.clip && !m.invert);
+        assert!(matches!(m.subtree.as_ref(), Element::Rect(r) if (r.width - 30.0).abs() < 1e-3 && (r.height - 30.0).abs() < 1e-3));
+
+        // Boxed <symbol overflow="visible"> does not clip.
+        let sym_vis = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s" viewBox="0 0 40 40" overflow="visible"><rect x="-10" y="-10" width="80" height="80" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##);
+        let (t, _) = find_with_parent(&sym_vis.layers, "t").expect("t");
+        assert!(t.common().mask.is_none(), "symbol overflow=visible must not clip");
+
+        // Unboxed <symbol> with explicit <use width/height> clips to that box.
+        let sym_wh = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s"><rect x="-20" y="-20" width="160" height="160" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##);
+        let (t, _) = find_with_parent(&sym_wh.layers, "t").expect("t");
+        let m = t.common().mask.as_ref().expect("sized symbol mask");
+        assert!(matches!(m.subtree.as_ref(), Element::Rect(r) if (r.width - 60.0).abs() < 1e-3 && (r.height - 60.0).abs() < 1e-3));
+
+        // Zero-width nested <svg> produces an empty clip mask.
+        let zero = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="40" y="40" width="0" height="80"><rect width="80" height="80" fill="#e00"/></svg></svg>"##);
+        let (t, _) = find_with_parent(&zero.layers, "t").expect("t");
+        let m = t.common().mask.as_ref().expect("zero-width mask");
+        assert!(matches!(m.subtree.as_ref(), Element::Group(g) if g.children.is_empty()));
     }
 
     #[test]

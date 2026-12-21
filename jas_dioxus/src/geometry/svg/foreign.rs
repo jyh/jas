@@ -181,6 +181,11 @@ const LIVE: u8 = 32;
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
 const OPENED: &str = "data-jas-opened";
+/// Internal transient attribute carrying a nested `<svg>` (or boxed `<symbol>`)
+/// viewport clip rect in post-viewBox local user units (`cx cy cw ch`, or
+/// `"empty"` when `width <= 0 || height <= 0`), consumed by
+/// `apply_clip_and_mask_attrs` (Row 592a).
+pub(super) const VP_CLIP: &str = "data-jas-vp-clip";
 
 /// An element a `<use>` can name.
 struct Named<'a> {
@@ -351,9 +356,15 @@ impl<'a> Opening<'a> {
         let tag = strip_ns(&copy.tag);
         // A copy that is still a use is a live one.
         if copy.children.is_empty() && !SHAPES.contains(&tag) && tag != "use" { *node = nothing(); return; }
-        // A symbol with a box is a drawing in a drawing, as large as the use
-        // says.
-        let boxed = tag == "svg" || (tag == "symbol" && copy.attrs.contains_key("viewBox"));
+        // A symbol with a box (viewBox or explicit width/height) is a drawing
+        // in a drawing, as large as the use says (Row 592a).
+        let boxed = tag == "svg"
+            || (tag == "symbol"
+                && (copy.attrs.contains_key("viewBox")
+                    || node.attrs.contains_key("width")
+                    || node.attrs.contains_key("height")
+                    || copy.attrs.contains_key("width")
+                    || copy.attrs.contains_key("height")));
         if boxed || tag == "symbol" { copy.tag = if boxed { "svg" } else { "g" }.into(); }
         for p in ["href", "xlink:href"] { node.attrs.remove(p); }
         for p in ["width", "height"] {
@@ -404,7 +415,12 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     // own.
     if !is_read(only) || only.attrs.contains_key("data-jas-live")
         || node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode")
-        || ["opacity", "mix-blend-mode", "display"].iter().any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p)) { return false; }
+        || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
+            .iter()
+            .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
+        || (strip_ns(&only.tag) == "svg"
+            && (node.attrs.contains_key("clip-path") || node.attrs.contains_key("mask")))
+    { return false; }
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
     open_font(&mut only);
@@ -635,7 +651,7 @@ pub(super) fn inner_svg_viewport(
     parent_w: f64,
     parent_h: f64,
     font: f64,
-) -> (Option<String>, f64, f64) {
+) -> (Option<String>, f64, f64, Option<[f64; 4]>) {
     let side = |p: &str, whole: f64, or: f64| attrs.get(p).and_then(|v| length(v, whole, font)).unwrap_or(or);
     let (x, y) = (side("x", parent_w, 0.0), side("y", parent_h, 0.0));
     let (w, h) = (side("width", parent_w, parent_w), side("height", parent_h, parent_h));
@@ -655,18 +671,35 @@ pub(super) fn inner_svg_viewport(
     }
     let tf = ((sx, sy, tx, ty) != (1.0, 1.0, 0.0, 0.0))
         .then(|| format!("matrix({sx},0,0,{sy},{tx},{ty})"));
-    (tf, cw, ch)
+    let clip = (w > 0.0 && h > 0.0 && sx > 0.0 && sy > 0.0)
+        .then(|| [(x - tx) / sx, (y - ty) / sy, w / sx, h / sy]);
+    (tf, cw, ch, clip)
 }
 
-/// A drawing in a drawing is a group, moved to its place and scaled so its
-/// `viewBox` fits (SVG 1.1 §7.8). What it would clip is kept.
+/// A drawing in a drawing is a group, moved to its place, scaled so its
+/// `viewBox` fits (SVG 1.1 §7.8), and clipped to its viewport edges unless
+/// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
-    let (tf, cw, ch) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font);
+    let (tf, cw, ch, clip) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font);
+    let style_map = node.attrs.get("style").map(|s| super::parse_inline_style_map(s));
+    let clips = super::nested_svg_clips(&node.attrs, &style_map);
     node.tag = "g".into();
     (here.wide, here.tall) = (cw, ch);
     if let Some(m) = tf {
         let outer = node.attrs.get("transform").map(|t| format!("{t} ")).unwrap_or_default();
         node.attrs.insert("transform".into(), format!("{outer}{m}"));
+    }
+    if clips {
+        match clip {
+            Some([cx, cy, rw, rh]) => {
+                node.attrs.insert(VP_CLIP.into(), format!("{cx} {cy} {rw} {rh}"));
+            }
+            None => {
+                node.attrs.insert(VP_CLIP.into(), "empty".into());
+            }
+        }
+    } else {
+        node.attrs.remove(VP_CLIP);
     }
 }
 

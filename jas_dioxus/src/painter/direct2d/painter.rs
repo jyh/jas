@@ -56,7 +56,7 @@ use windows_numerics::Matrix3x2;
 use super::{convert, geometry, text};
 use crate::geometry::element::Color;
 use crate::painter::{StrokeAlign, 
-    BlendMode, Brush, EllipseArc, FillRule, Mask, Painter, PathCommand, Rect, StrokeStyle,
+    BlendMode, Brush, EllipseArc, FillRule, LineCap, Mask, Painter, PathCommand, Rect, StrokeStyle,
     TextRun, Transform,
 };
 
@@ -1049,7 +1049,12 @@ impl<'a> Painter for Direct2DPainter<'a> {
 
     fn stroke_path(&mut self, path: &[PathCommand], brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
         let a = self.effective_alpha(paint_alpha);
-        let (br, pth, st) = (brush.clone(), path.to_vec(), stroke.clone());
+        let pth = if matches!(stroke.cap, LineCap::Round | LineCap::Square) {
+            crate::painter::open_zero_length_subpaths(path).into_owned()
+        } else {
+            path.to_vec()
+        };
+        let (br, st) = (brush.clone(), stroke.clone());
         self.blended_primitive(move |rt| {
             let Some(b) = Self::brush_on(rt, &br, a) else { return };
             let Ok(f) = (unsafe { rt.GetFactory() }) else { return };

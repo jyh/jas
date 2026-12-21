@@ -2837,14 +2837,52 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         _VISITING_MASKS.discard(mask_id)
 
 
+_VP_CLIP_ATTR = "data-jas-vp-clip"
+
+
+def _resolve_vp_clip(node: ET.Element) -> Mask | None:
+    raw = (node.get(_VP_CLIP_ATTR) or "").strip()
+    if not raw:
+        return None
+    if raw == "empty":
+        return Mask(
+            subtree=Group(children=()),
+            clip=True, invert=False, disabled=False, linked=True, unlink_transform=None,
+        )
+    parts = raw.split()
+    if len(parts) != 4:
+        return None
+    try:
+        cx, cy, cw, ch = (float(p) for p in parts)
+    except ValueError:
+        return None
+    if not (math.isfinite(cx) and math.isfinite(cy) and math.isfinite(cw) and math.isfinite(ch) and cw > 0.0 and ch > 0.0):
+        return None
+    rect = Rect(
+        x=_pt(cx), y=_pt(cy), width=_pt(cw), height=_pt(ch),
+        fill=Fill(color=RgbColor(1.0, 1.0, 1.0, 1.0), opacity=1.0), stroke=None,
+    )
+    return Mask(
+        subtree=rect,
+        clip=True, invert=False, disabled=False, linked=True, unlink_transform=None,
+    )
+
+
 def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
     styles = _inline_style_map(node)
     clip_val = styles.get("clip-path") or node.get("clip-path")
-    clip_mask: Mask | None = None
+    explicit_clip: Mask | None = None
     if clip_val:
         cid = _paint_url_id(clip_val)
         if cid:
-            clip_mask = _resolve_clip_path(cid, elem)
+            explicit_clip = _resolve_clip_path(cid, elem)
+    vp_clip = _resolve_vp_clip(node)
+    if vp_clip is not None and explicit_clip is not None:
+        clip_mask: Mask | None = dataclasses.replace(
+            vp_clip, subtree=with_mask(vp_clip.subtree, explicit_clip)
+        )
+    else:
+        clip_mask = vp_clip if vp_clip is not None else explicit_clip
     jas_mask_val = _jas_get(node, "mask")
     std_mask_val = styles.get("mask") or node.get("mask")
     saved_mask: Mask | None = None
@@ -3726,7 +3764,7 @@ def _flatten_view_box(attrib: dict[str, str]) -> tuple[float, float, float, floa
 
 def _flatten_inner_svg_viewport(
     attrib: dict[str, str], parent_w: float, parent_h: float, font: float = 16.0
-) -> tuple[str | None, float, float]:
+) -> tuple[str | None, float, float, tuple[float, float, float, float] | None]:
     def side(prop: str, whole: float, default: float) -> float:
         val = _flatten_svg_length_px(attrib.get(prop), whole, font)
         return val if val is not None else default
@@ -3761,7 +3799,12 @@ def _flatten_inner_svg_viewport(
         if (sx, sy, tx, ty) != (1.0, 1.0, 0.0, 0.0)
         else None
     )
-    return (tf, cw, ch)
+    clip = (
+        ((x - tx) / sx, (y - ty) / sy, w / sx, h / sy)
+        if (w > 0.0 and h > 0.0 and sx > 0.0 and sy > 0.0)
+        else None
+    )
+    return (tf, cw, ch, clip)
 
 
 def _flatten_first_drawn(children: list[ET.Element]) -> ET.Element | None:
@@ -3826,11 +3869,20 @@ def _settle_containers(root: ET.Element) -> None:
                 chosen = _flatten_first_drawn(list(node))
                 node[:] = [chosen] if chosen is not None else []
             elif local == "svg":
-                vp_tf, child_w, child_h = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+                vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+                style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
+                clips = _flatten_nested_svg_clips(node.attrib, style_map)
                 node.tag = g_tag
                 if vp_tf is not None:
                     outer = (node.attrib.get("transform") or "").strip()
                     node.attrib["transform"] = f"{outer} {vp_tf}" if outer else vp_tf
+                if clips:
+                    if vp_clip is not None:
+                        node.attrib[_VP_CLIP_ATTR] = f"{vp_clip[0]!r} {vp_clip[1]!r} {vp_clip[2]!r} {vp_clip[3]!r}"
+                    else:
+                        node.attrib[_VP_CLIP_ATTR] = "empty"
+                else:
+                    node.attrib.pop(_VP_CLIP_ATTR, None)
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):
             stack.append((child, depth + 1, child_in_text, child_w, child_h))
@@ -3896,7 +3948,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
 
         if local == "svg" and depth > 0:
-            vp_tf, child_w, child_h = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+            vp_tf, child_w, child_h, _ = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
             svg_clips = _flatten_nested_svg_clips(node.attrib, style_map)
         else:
             vp_tf, child_w, child_h, svg_clips = None, vp_w, vp_h, False

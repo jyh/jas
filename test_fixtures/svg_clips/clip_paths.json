@@ -103,6 +103,30 @@
       "expect_subtree_kind": "rect",
       "expect_child_count": 1,
       "expect_nested_mask": false
+    },
+    {
+      "name": "nested_svg_viewport_clip",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\" width=\"200\" height=\"200\"><svg id=\"t\" x=\"40\" y=\"40\" width=\"80\" height=\"80\"><rect x=\"-20\" y=\"-20\" width=\"160\" height=\"160\" fill=\"#e00\"/></svg></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "rect",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "nested_svg_viewbox_meet_clip",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\" width=\"200\" height=\"200\"><svg id=\"t\" x=\"20\" y=\"40\" width=\"160\" height=\"80\" viewBox=\"0 0 40 40\"><rect x=\"-30\" y=\"0\" width=\"100\" height=\"40\" fill=\"#e00\"/></svg></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "rect",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "nested_svg_with_explicit_clip_path",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\" width=\"200\" height=\"200\"><defs><clipPath id=\"c\"><circle cx=\"40\" cy=\"40\" r=\"30\"/></clipPath></defs><svg id=\"t\" x=\"40\" y=\"40\" width=\"80\" height=\"80\" clip-path=\"url(#c)\"><rect x=\"-20\" y=\"-20\" width=\"160\" height=\"160\" fill=\"#e00\"/></svg></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "rect",
+      "expect_child_count": 1,
+      "expect_nested_mask": true
     }
   ]
 }
