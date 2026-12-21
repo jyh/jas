@@ -141,10 +141,13 @@ def run_python(mode: str, svg_path: str) -> str:
     return result.stdout
 
 
+SWIFT_PACKAGE = os.path.join(REPO_ROOT, "JasSwift")
+
+
 def run_swift(mode: str, svg_path: str) -> str:
     result = subprocess.run(
-        ["swift", "run", "SvgRoundtrip", mode, svg_path],
-        cwd=os.path.join(REPO_ROOT, "JasSwift"),
+        [lane_report.swift_tool("SvgRoundtrip", SWIFT_PACKAGE), mode, svg_path],
+        cwd=SWIFT_PACKAGE,
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     if result.returncode != 0:

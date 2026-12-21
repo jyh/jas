@@ -61,8 +61,10 @@ Usage:
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import subprocess
 import sys
 from dataclasses import dataclass, field
 
@@ -125,6 +127,30 @@ class Lanes:
 def toolchain_available(lang: str, which=shutil.which) -> bool:
     tool = TOOLCHAIN.get(lang)
     return bool(tool and which(tool))
+
+
+_SWIFT_TOOLS: dict = {}
+
+
+def swift_tool(product: str, package: str, run=subprocess.run) -> str:
+    """The debug binary of a Swift product, built once in a run of a driver.
+
+    `swift run` plans the whole package again at every start: seconds for each of
+    729 comparisons, and in a fresh checkout the first call built inside its own
+    60 s timeout and was read as an error of the port. The build is asked here
+    once, so the binary is of this tree, and a build that fails says so.
+    """
+    if product not in _SWIFT_TOOLS:
+        ask = dict(cwd=package, capture_output=True, text=True, encoding="utf-8", timeout=1800)
+        built = run(["swift", "build", "--product", product], **ask)
+        if built.returncode != 0:
+            raise RuntimeError(f"swift build --product {product} failed: {built.stderr or built.stdout}")
+        where = run(["swift", "build", "--show-bin-path"], **ask)
+        binary = os.path.join(where.stdout.strip(), product)
+        if where.returncode != 0 or not os.path.isfile(binary):
+            raise RuntimeError(f"swift build left no {product} at {binary!r}: {where.stderr}")
+        _SWIFT_TOOLS[product] = binary
+    return _SWIFT_TOOLS[product]
 
 
 def unexercised_active_ports(lanes: Lanes, which=shutil.which):
@@ -697,12 +723,36 @@ def self_test() -> int:
           "(H) and it must be printed, not merely computed")
     check(liar.exit_code() == EXIT_FAILED, "(H) a lying total must exit non-zero")
 
+    # --- the Swift tool: built once, and a build that fails is never a tool ---
+    asked: list = []
+
+    def fake(rc, where):
+        def run(cmd, **_kw):
+            asked.append(cmd[-1])
+            out = where if cmd[-1] == "--show-bin-path" else ""
+            return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="no such module")
+        return run
+
+    here, me = os.path.split(os.path.abspath(__file__))
+    got = [swift_tool(me, here, run=fake(0, here + "\n")) for _ in range(3)]
+    check(got == [os.path.join(here, me)] * 3, f"(S) the tool is the file the build names: {got!r}")
+    check(asked == [me, "--show-bin-path"], f"(S) three uses must build ONCE, asked {asked!r}")
+    for label, runner, words in (("a build that fails", fake(1, here), "no such module"),
+                                 ("a build that leaves no file", fake(0, here), "left no")):
+        try:
+            swift_tool("absent-" + words, here, run=runner)
+            check(False, f"(S) {label} must raise")
+        except RuntimeError as e:
+            check(words in str(e), f"(S) {label} must say why, said {e}")
+    _SWIFT_TOOLS.clear()
+
     if bad:
         print("lane-report SELF-TEST: FAILED")
         for msg in bad:
             print(f"  {msg}")
         return 1
-    print("lane-report SELF-TEST: OK (8 report cases, 13 lane-arithmetic cases; "
+    print("lane-report SELF-TEST: OK (8 report cases, 13 lane-arithmetic cases, "
+          "4 of the Swift tool built once; "
           "oracle/comparison/relational split, zero-comparison banner, "
           "silent-lane warning, impossible-count invariant, headline-sum "
           "invariant, verdict line and all four exit paths proven)")

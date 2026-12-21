@@ -250,10 +250,13 @@ def run_rust(algo, fixture_path):
     return result.stdout
 
 
+SWIFT_PACKAGE = os.path.join(REPO_ROOT, "JasSwift")
+
+
 def run_swift(algo, fixture_path):
     result = subprocess.run(
-        ["swift", "run", "AlgorithmRoundtrip", algo, fixture_path],
-        cwd=os.path.join(REPO_ROOT, "JasSwift"),
+        [lane_report.swift_tool("AlgorithmRoundtrip", SWIFT_PACKAGE), algo, fixture_path],
+        cwd=SWIFT_PACKAGE,
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     if result.returncode != 0:

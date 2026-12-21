@@ -61,14 +61,17 @@ def run_rust(args: list[str]) -> str:
     return result.stdout
 
 
+SWIFT_PACKAGE = os.path.join(REPO_ROOT, "JasSwift")
+
+
 def run_swift(args: list[str]) -> str:
     result = subprocess.run(
         # Debug (not -c release) to match the algorithm/commutativity drivers
         # and the CI `swift build` pre-build — a roundtrip's output is
         # opt-level-independent, and release-only left the binary to compile
         # on-demand inside the 60s timeout (finding #25).
-        ["swift", "run", "WorkspaceRoundtrip"] + args,
-        cwd=os.path.join(REPO_ROOT, "JasSwift"),
+        [lane_report.swift_tool("WorkspaceRoundtrip", SWIFT_PACKAGE)] + args,
+        cwd=SWIFT_PACKAGE,
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     if result.returncode != 0:
