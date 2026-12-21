@@ -378,9 +378,15 @@ def _own_paint(elem: Element) -> str:
 
 
 def _blend_mode(node: ET.Element) -> BlendMode:
-    said = re.search(r"mix-blend-mode\s*:\s*([a-z-]+)", node.get("style", ""))
+    attr = (node.get("mix-blend-mode") or "").strip().lower()
+    if attr:
+        try:
+            return BlendMode(attr.replace("-", "_"))
+        except ValueError:
+            return BlendMode.NORMAL
+    said = re.search(r"mix-blend-mode\s*:\s*([a-z-]+)", node.get("style", ""), flags=re.IGNORECASE)
     try:
-        return BlendMode(said.group(1).replace("-", "_")) if said else BlendMode.NORMAL
+        return BlendMode(said.group(1).lower().replace("-", "_")) if said else BlendMode.NORMAL
     except ValueError:
         return BlendMode.NORMAL
 
@@ -3818,29 +3824,314 @@ def _flatten_first_drawn(children: list[ET.Element]) -> ET.Element | None:
     return can[0] if can else None
 
 
-def _apply_css_only(root: ET.Element) -> None:
-    """Apply simple `<style>` rules iteratively before deep flattening so
-    `class` rules are materialized before any deep container is opened."""
-    rules = _unread_collect_css_rules(root)
-    if not rules:
-        return
+# SVG 1.1 presentation attributes (§M.2), plus the CSS text properties this
+# codec reads as attributes on text and `mix-blend-mode`. Mirrors Rust
+# `PRESENTATION_PROPERTIES` and Swift `presentationProperties` (Row 619).
+_CSS_PRESENTATION_PROPERTIES: frozenset[str] = frozenset({
+    "alignment-baseline", "baseline-shift", "clip", "clip-path", "clip-rule",
+    "color", "color-interpolation", "color-interpolation-filters",
+    "color-profile", "color-rendering", "cursor", "direction", "display",
+    "dominant-baseline", "enable-background", "fill", "fill-opacity",
+    "fill-rule", "filter", "flood-color", "flood-opacity", "font",
+    "font-family", "font-size", "font-size-adjust", "font-stretch",
+    "font-style", "font-variant", "font-weight",
+    "glyph-orientation-horizontal", "glyph-orientation-vertical",
+    "image-rendering", "kerning", "letter-spacing", "lighting-color",
+    "marker", "marker-end", "marker-mid", "marker-start", "mask", "opacity",
+    "overflow", "pointer-events", "shape-rendering", "stop-color",
+    "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
+    "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+    "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
+    "text-rendering", "unicode-bidi", "visibility", "word-spacing",
+    "writing-mode",
+    "line-height", "text-align", "text-align-last", "text-indent",
+    "text-transform",
+    "mix-blend-mode",
+})
+
+_CSS_WIDE_KEYWORDS: frozenset[str] = frozenset({"inherit", "initial", "unset", "revert"})
+
+
+def _strip_css_comments(s: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        pos = s.find("/*", i)
+        if pos < 0:
+            out.append(s[i:])
+            break
+        out.append(s[i:pos])
+        end = s.find("*/", pos + 2)
+        if end < 0:
+            break
+        i = end + 2
+    return "".join(out)
+
+
+def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
+    """Parse `prop: value [!important]; ...`, keeping only presentation properties."""
+    out: list[tuple[str, str, bool]] = []
+    for item in body.split(";"):
+        colon = item.find(":")
+        if colon < 0:
+            continue
+        prop = item[:colon].strip().lower()
+        value = item[colon + 1:].strip()
+        important = False
+        bang = value.rfind("!")
+        if bang >= 0 and value[bang + 1:].strip().lower() == "important":
+            important = True
+            value = value[:bang].rstrip()
+        if not value or prop not in _CSS_PRESENTATION_PROPERTIES:
+            continue
+        out.append((prop, value, important))
+    return out
+
+
+def _strip_presentation_from_style(style: str) -> str:
+    kept: list[str] = []
+    for item in style.split(";"):
+        s = item.strip()
+        if not s:
+            continue
+        colon = s.find(":")
+        if colon < 0:
+            continue
+        prop = s[:colon].strip().lower()
+        if prop in _CSS_PRESENTATION_PROPERTIES:
+            continue
+        kept.append(s)
+    return "; ".join(kept)
+
+
+def _css_parse_ident(s: str) -> tuple[str, str] | None:
+    i = 0
+    n = len(s)
+    while i < n and (s[i].isascii() and (s[i].isalnum() or s[i] in "-_")):
+        i += 1
+    if i == 0 or s[0].isdigit():
+        return None
+    return (s[:i], s[i:])
+
+
+def _parse_css_selector(sel: str) -> tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int] | None:
+    """Parse one CSS selector into (steps, specificity_weight) mirroring Rust `parse_selector`."""
+    steps: list[tuple[str | None, str | None, tuple[str, ...], bool]] = []
+    weight = 0
+    rest = sel.strip()
+    if not rest:
+        return None
+    while True:
+        child = False
+        if steps and rest.startswith(">"):
+            child = True
+            rest = rest[1:].lstrip()
+        start_len = len(rest)
+        tag: str | None = None
+        elem_id: str | None = None
+        classes: list[str] = []
+        if rest.startswith("*"):
+            rest = rest[1:]
+        else:
+            parsed = _css_parse_ident(rest)
+            if parsed is not None:
+                tag, rest = parsed
+                weight += 1
+        while True:
+            if rest.startswith("."):
+                parsed = _css_parse_ident(rest[1:])
+                if parsed is None:
+                    return None
+                cls, rest = parsed
+                classes.append(cls)
+                weight += 1_000
+            elif rest.startswith("#"):
+                parsed = _css_parse_ident(rest[1:])
+                if parsed is None:
+                    return None
+                nid, rest = parsed
+                if elem_id is not None and elem_id != nid:
+                    return None
+                elem_id = nid
+                weight += 1_000_000
+            else:
+                break
+        if len(rest) == start_len:
+            return None
+        steps.append((tag, elem_id, tuple(classes), child))
+        gap = rest.lstrip()
+        if not gap:
+            return (steps, weight)
+        if len(gap) == len(rest) and not gap.startswith(">"):
+            return None
+        rest = gap
+
+
+def _css_step_matches(
+    step: tuple[str | None, str | None, tuple[str, ...], bool],
+    elem: tuple[str, str | None, frozenset[str]],
+) -> bool:
+    s_tag, s_id, s_classes, _ = step
+    e_tag, e_id, e_classes = elem
+    if s_tag is not None and s_tag != e_tag:
+        return False
+    if s_id is not None and s_id != e_id:
+        return False
+    return all(c in e_classes for c in s_classes)
+
+
+def _css_selects(
+    steps: list[tuple[str | None, str | None, tuple[str, ...], bool]],
+    elem: tuple[str, str | None, frozenset[str]],
+    above: list[tuple[str, str | None, frozenset[str]]],
+) -> bool:
+    if not steps:
+        return True
+    last = steps[-1]
+    if not _css_step_matches(last, elem):
+        return False
+    if len(steps) == 1:
+        return True
+    rest = steps[:-1]
+    nearest = max(0, len(above) - 1) if last[3] else 0
+    for i in range(len(above) - 1, nearest - 1, -1):
+        if _css_selects(rest, above[i], above[:i]):
+            return True
+    return False
+
+
+def _skip_css_at_rule(s: str) -> str:
+    """Skip one at-rule starting at `s[0] == '@'`: through `;` or balanced `{...}`."""
+    semi = s.find(";")
+    brace = s.find("{")
+    if semi >= 0 and (brace < 0 or semi < brace):
+        return s[semi + 1:]
+    if brace >= 0:
+        depth = 0
+        for idx in range(brace, len(s)):
+            c = s[idx]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    return s[idx + 1:]
+        return ""
+    return ""
+
+
+def _parse_css_stylesheet(
+    text: str,
+) -> list[tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int, list[tuple[str, str, bool]], int]]:
+    rest = _strip_css_comments(text)
+    rules: list[tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int, list[tuple[str, str, bool]], int]] = []
+    order = 0
+    while True:
+        rest = rest.lstrip()
+        if not rest:
+            break
+        if rest.startswith("@"):
+            rest = _skip_css_at_rule(rest)
+            continue
+        open_idx = rest.find("{")
+        if open_idx < 0:
+            break
+        close_idx = rest.find("}", open_idx)
+        if close_idx < 0:
+            break
+        selectors = rest[:open_idx]
+        decls = _parse_css_declarations(rest[open_idx + 1:close_idx])
+        for sel in selectors.split(","):
+            parsed = _parse_css_selector(sel)
+            if parsed is not None:
+                steps, weight = parsed
+                rules.append((steps, weight, decls, order))
+        order += 1
+        rest = rest[close_idx + 1:]
+    return rules
+
+
+def _collect_css_style_text(root: ET.Element) -> str:
+    chunks: list[str] = []
     stack: list[ET.Element] = [root]
     while stack:
         node = stack.pop()
-        tag = _strip_ns(node.tag)
-        elem_id = node.attrib.get("id", "")
-        classes = set((node.attrib.get("class") or "").split())
-        winners: dict[str, str] = {}
-        for sel, decls in rules:
-            if _unread_selector_matches(sel, tag, elem_id, classes):
-                winners.update(decls)
-        if winners:
-            inline_keys = set(_flatten_parse_style_map(node.attrib["style"]).keys()) if "style" in node.attrib else set()
-            for prop, val in winners.items():
-                if prop not in inline_keys:
-                    node.attrib[prop] = val
+        if _strip_ns(node.tag) == "style":
+            chunks.append("".join(node.itertext()))
+            chunks.append("\n")
         for child in reversed(list(node)):
             stack.append(child)
+    return "".join(chunks)
+
+
+def _apply_css_only(root: ET.Element) -> None:
+    """Apply `<style>` rules and inline `style` attributes iteratively,
+    matching Rust `apply_css_only` and Swift `applyCssOnly` (Row 619)."""
+    sheet = _collect_css_style_text(root)
+    rules = _parse_css_stylesheet(sheet) if sheet.strip() else []
+
+    # Iterative DFS maintaining ancestor list `above` (outermost first) so
+    # arbitrarily deep SVG trees never overflow Python's recursion limit.
+    above: list[tuple[str, str | None, frozenset[str]]] = []
+    # Stack entries: (node, entering) where entering=True processes node & pushes
+    # children, entering=False pops `above`.
+    stack: list[tuple[ET.Element, bool]] = [(root, True)]
+    while stack:
+        node, entering = stack.pop()
+        if not entering:
+            above.pop()
+            continue
+        winners: dict[str, tuple[tuple[int, int, int, int], str]] = {}
+
+        def offer(prop: str, key: tuple[int, int, int, int], value: str) -> None:
+            low = value.strip().lower()
+            if prop in ("fill", "stroke") and low not in _CSS_WIDE_KEYWORDS and not _is_valid_paint_value(value):
+                return
+            if prop in ("color", "stop-color") and low not in _CSS_WIDE_KEYWORDS and not _is_valid_color_value(value):
+                return
+            prev = winners.get(prop)
+            if prev is None or key > prev[0]:
+                winners[prop] = (key, value)
+
+        me: tuple[str, str | None, frozenset[str]] | None = None
+        if rules:
+            me = (
+                _strip_ns(node.tag),
+                node.attrib.get("id"),
+                frozenset((node.attrib.get("class") or "").split()),
+            )
+            for steps, weight, decls, order in rules:
+                if _css_selects(steps, me, above):
+                    for idx, (prop, val, important) in enumerate(decls):
+                        tier = 3 if important else 1
+                        offer(prop, (tier, weight, order, idx), val)
+
+        raw_style = node.attrib.get("style")
+        if raw_style is not None:
+            for idx, (prop, val, important) in enumerate(_parse_css_declarations(raw_style)):
+                tier = 4 if important else 2
+                offer(prop, (tier, 0, 0, idx), val)
+            rem = _strip_presentation_from_style(raw_style)
+            if rem:
+                node.attrib["style"] = rem
+            else:
+                node.attrib.pop("style", None)
+
+        for prop, (_, val) in winners.items():
+            node.attrib[prop] = val
+
+        for prop in ("display", "visibility", "mix-blend-mode"):
+            if prop in node.attrib:
+                node.attrib[prop] = node.attrib[prop].lower()
+
+        kids = list(node)
+        if kids:
+            if me is not None:
+                above.append(me)
+                stack.append((node, False))
+            for child in reversed(kids):
+                stack.append((child, True))
 
 
 def _settle_containers(root: ET.Element) -> None:
