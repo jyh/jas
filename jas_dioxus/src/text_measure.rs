@@ -181,6 +181,67 @@ pub fn face_measurer(f: &crate::algorithms::text_runs::RunFace) -> Box<dyn Fn(&s
         .unwrap_or_else(|| make_measurer(&font_string(f.style, f.weight, f.size, f.family), f.size))
 }
 
+#[cfg(test)]
+pub type TextOutliner = fn(&str, f64, &str, f64, f64, f64) -> Option<Vec<crate::geometry::element::PathCommand>>;
+
+#[cfg(test)]
+thread_local!(static TEST_OUTLINER: std::cell::Cell<Option<TextOutliner>> = const { std::cell::Cell::new(None) });
+
+/// Install a synthetic text-run outliner for host tests of the painter lowering.
+#[cfg(test)]
+pub fn with_test_outliner<R>(outliner: TextOutliner, draw: impl FnOnce() -> R) -> R {
+    struct Back(Option<TextOutliner>);
+    impl Drop for Back {
+        fn drop(&mut self) { TEST_OUTLINER.set(self.0); }
+    }
+    let _back = Back(TEST_OUTLINER.replace(Some(outliner)));
+    draw()
+}
+
+/// Whether this platform can outline a text run into vector paths (DirectWrite
+/// on Windows, or an installed test outliner on host).
+pub fn can_outline_text() -> bool {
+    #[cfg(all(feature = "d2d", windows))]
+    {
+        true
+    }
+    #[cfg(not(all(feature = "d2d", windows)))]
+    {
+        #[cfg(test)]
+        if TEST_OUTLINER.get().is_some() {
+            return true;
+        }
+        false
+    }
+}
+
+/// Extract vector path commands for a text run at its baseline origin `(x, y)`,
+/// used by the painter lowering for stroked text (row 578).
+pub fn try_text_run_outline(
+    font: &str,
+    size: f64,
+    text: &str,
+    letter_spacing: f64,
+    x: f64,
+    y: f64,
+) -> Option<Vec<crate::geometry::element::PathCommand>> {
+    #[cfg(test)]
+    if let Some(f) = TEST_OUTLINER.get() {
+        return f(font, size, text, letter_spacing, x, y);
+    }
+    #[cfg(all(feature = "d2d", windows))]
+    {
+        return crate::painter::direct2d::text::glyph_run_outline(
+            font, size, text, letter_spacing, x, y,
+        );
+    }
+    #[cfg(not(all(feature = "d2d", windows)))]
+    {
+        let _ = (font, size, text, letter_spacing, x, y);
+        None
+    }
+}
+
 /// A face of wider capitals that sets every two letters of the alphabet closer, for a
 /// test to lend ([`on_a_page`]): a host has none of its own.
 #[cfg(test)]

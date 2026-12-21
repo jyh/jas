@@ -2731,11 +2731,11 @@ def _rings_bbox(rings):
 
 
 def _is_resolver_live(node):
-    """True for resolver-backed live elements (``ReferenceElem``,
-    ``RecordedElem``, ``GeneratedElem``) — not ``CompoundShape``, which owns
-    its operands and reports its own ``geometric_bounds``. Duck-typed so
-    stand-in callers need not have ``jas/`` importable."""
-    return callable(getattr(node, "evaluate_with", None)) and not hasattr(node, "operands")
+    """True for live elements whose evaluation accepts a resolver
+    (``ReferenceElem``, ``RecordedElem``, ``GeneratedElem``,
+    ``CompoundShape`` — since a compound shape's operands may hold a live
+    copy). Duck-typed so stand-in callers need not have ``jas/`` importable."""
+    return callable(getattr(node, "evaluate_with", None))
 
 
 def _resolved_bounds_with(node, doc, resolver_box, leaf):

@@ -616,6 +616,36 @@ public struct Document: Equatable {
         }
         return Document(layers: newLayers, symbols: symbols, selectedLayer: selectedLayer, selection: selection, artboards: artboards, artboardOptions: artboardOptions, documentSetup: documentSetup, printPreferences: printPreferences)
     }
+
+    /// Return a new document with all `(path, element)` pairs replaced in a
+    /// single pass, copying each touched container's `children` array at most
+    /// once instead of once per path (row 569).
+    public func replaceElements(_ updates: [(ElementPath, Element)]) -> Document {
+        if updates.isEmpty { return self }
+        var newLayers = layers
+        var byLayer: [Int: [(ArraySlice<Int>, Element)]] = [:]
+        var layerOrder: [Int] = []
+        for (path, newElem) in updates {
+            guard let li = path.first else { fatalError("Path must be non-empty") }
+            if path.count == 1 {
+                guard case .layer(let l) = newElem else {
+                    fatalError("Replacing a layer requires a .layer element")
+                }
+                newLayers[li] = l
+                byLayer.removeValue(forKey: li)
+            } else {
+                if byLayer[li] == nil { layerOrder.append(li) }
+                byLayer[li, default: []].append((path.dropFirst(), newElem))
+            }
+        }
+        for li in layerOrder {
+            guard let layerUpdates = byLayer.removeValue(forKey: li) else { continue }
+            let layerElem = replaceManyInNode(.layer(newLayers[li]), layerUpdates)
+            guard case .layer(let l) = layerElem else { fatalError("unreachable") }
+            newLayers[li] = l
+        }
+        return Document(layers: newLayers, symbols: symbols, selectedLayer: selectedLayer, selection: selection, artboards: artboards, artboardOptions: artboardOptions, documentSetup: documentSetup, printPreferences: printPreferences)
+    }
     /// Return a new document with newElem inserted immediately after path.
     public func insertElementAfter(_ path: ElementPath, element newElem: Element) -> Document {
         guard !path.isEmpty else { fatalError("Path must be non-empty") }
@@ -914,6 +944,27 @@ private func replaceInGroup(_ node: Element, _ rest: [Int], _ newElem: Element) 
         children[rest[0]] = newElem
     } else {
         children[rest[0]] = replaceInGroup(children[rest[0]], Array(rest.dropFirst()), newElem)
+    }
+    return withChildren(node, children)
+}
+
+private func replaceManyInNode(_ node: Element, _ updates: [(ArraySlice<Int>, Element)]) -> Element {
+    var children = childrenOf(node)
+    var deeper: [Int: [(ArraySlice<Int>, Element)]] = [:]
+    var deeperOrder: [Int] = []
+    for (rest, newElem) in updates {
+        let idx = rest.first!
+        if rest.count == 1 {
+            children[idx] = newElem
+            deeper.removeValue(forKey: idx)
+        } else {
+            if deeper[idx] == nil { deeperOrder.append(idx) }
+            deeper[idx, default: []].append((rest.dropFirst(), newElem))
+        }
+    }
+    for idx in deeperOrder {
+        guard let sub = deeper.removeValue(forKey: idx) else { continue }
+        children[idx] = replaceManyInNode(children[idx], sub)
     }
     return withChildren(node, children)
 }
