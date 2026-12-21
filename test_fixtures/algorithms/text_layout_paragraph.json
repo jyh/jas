@@ -1732,6 +1732,75 @@
         ],
         "line_count": 2
       }
+    },
+    {
+      "name": "negative_first_line_indent_hangs",
+      "content": "ab cd ef",
+      "max_width": 80.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "paragraphs": [
+        {
+          "char_start": 0,
+          "char_end": 8,
+          "left_indent": 30.0,
+          "first_line_indent": -18.0
+        }
+      ],
+      "expected": {
+        "char_count": 8,
+        "glyphs": [
+          {
+            "idx": 0,
+            "line": 0,
+            "x": 12.0,
+            "right": 22.0
+          },
+          {
+            "idx": 1,
+            "line": 0,
+            "x": 22.0,
+            "right": 32.0
+          },
+          {
+            "idx": 2,
+            "line": 0,
+            "x": 32.0,
+            "right": 42.0
+          },
+          {
+            "idx": 3,
+            "line": 0,
+            "x": 42.0,
+            "right": 52.0
+          },
+          {
+            "idx": 4,
+            "line": 0,
+            "x": 52.0,
+            "right": 62.0
+          },
+          {
+            "idx": 5,
+            "line": 0,
+            "x": 62.0,
+            "right": 72.0
+          },
+          {
+            "idx": 6,
+            "line": 1,
+            "x": 30.0,
+            "right": 40.0
+          },
+          {
+            "idx": 7,
+            "line": 1,
+            "x": 40.0,
+            "right": 50.0
+          }
+        ],
+        "line_count": 2
+      }
     }
   ]
 }

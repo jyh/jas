@@ -1230,8 +1230,7 @@ fn draw_element_body(
             // attributes are pt — convert to px (1pt == 1px in the
             // canvas coordinate space we use). Alignment maps the
             // §Alignment sub-mapping per area / point text.
-            let segments = crate::algorithms::text_layout_paragraph::
-                build_segments_from_text(&e.tspans, &content_str, e.is_area_text());
+            let segments = crate::algorithms::text_runs::build_cased_segments(e, &content_str);
             // Tracking and kerning are IN the layout: each character's width
             // carries the advance `letterSpacing` draws with, so a tracked line
             // wraps and aligns at the width it is drawn at (the shared plan's

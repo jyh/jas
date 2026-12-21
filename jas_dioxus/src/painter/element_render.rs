@@ -671,8 +671,7 @@ fn emit_measured_lines(
     };
     let leading = crate::algorithms::text_runs::leading(e, size);
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
-    let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
-        &e.tspans, &content, e.is_area_text());
+    let segments = crate::algorithms::text_runs::build_cased_segments(e, &content);
     let widths = crate::algorithms::text_layout::letter_widths(&content, measure);
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
         &content, max_w, leading, &segments, measure, Some(&widths));

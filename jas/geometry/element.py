@@ -1331,17 +1331,22 @@ class Text(Element):
                 pass
         return (1.0, 0.0)
 
+    def _leading(self, size: float) -> float:
+        """Distance between baselines for an element drawn at ``size``."""
+        wrapper = next((t for t in self.tspans if t.jas_role == "paragraph"), None)
+        try:
+            return float(self.line_height.strip().removesuffix("pt"))
+        except ValueError:
+            auto = wrapper.jas_auto_leading if wrapper else None
+            return size * (120 if auto is None else auto) / 100
+
     def _point_text_height(self, lines: int) -> float:
         """From ``y`` to 0.2 of the size under the last baseline (TYPE_TOOL.md
         "Where the lines and the caret are"). Mirrors Rust ``point_text_height``."""
         scale, _ = self._baseline_shift()
         size = self.font_size * scale
         wrapper = next((t for t in self.tspans if t.jas_role == "paragraph"), None)
-        try:
-            leading = float(self.line_height.strip().removesuffix("pt"))
-        except ValueError:
-            auto = wrapper.jas_auto_leading if wrapper else None
-            leading = size * (120 if auto is None else auto) / 100
+        leading = self._leading(size)
         if wrapper is None:
             return self.font_size + (lines - 1) * leading
         # Paragraphs have space between them. No line of a point text wraps, so
@@ -1370,9 +1375,10 @@ class Text(Element):
     def bounds(self) -> tuple[float, float, float, float]:
         if self.is_area_text:
             return (self.x, self.y, self.width, self.height)
-        from algorithms.text_layout import is_nudged, moved_letters_box
-        if is_nudged(self):
-            left, top, width, height = moved_letters_box(self, self.face_measurer)
+        from algorithms.text_layout import moved_letters_box
+        moved = moved_letters_box(self, self.face_measurer)
+        if moved is not None:
+            left, top, width, height = moved
             return (self.x + left, self.y + top, width, height)
         # Treat self.y as the top of the run (matching the in-place
         # editor's rendering of (e.x, e.y) at the layout origin). Each line

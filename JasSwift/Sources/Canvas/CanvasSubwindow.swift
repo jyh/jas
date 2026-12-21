@@ -1168,6 +1168,8 @@ func letterSpacingPx(_ letterSpacing: String, _ kerning: String, fontSize: Doubl
 struct TextAsDrawn {
     /// The words as drawn, in the case the Character panel asks for.
     let content: String
+    /// Per-tspan displayed strings (aligned with `v.tspans`), whose joined text is `content`.
+    let shown: [String]
     let paragraphs: [ParagraphSegment]
     let layout: TextLayout
     let widths: [Double]
@@ -1304,12 +1306,17 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
     let effectiveFs = v.fontSize * sizeScale
     let measure = measurer ?? makeMeasurer(family: v.fontFamily, weight: v.fontWeight,
                                            style: v.fontStyle, size: effectiveFs)
-    // text_transform / font_variant: uppercase or lowercase the content
-    // before layout. Small-caps renders as uppercase for now.
-    let content = cased ? applyTextTransform(v.textTransform, v.fontVariant, v.content) : v.content
+    // text_transform / font_variant: uppercase or lowercase each tspan before
+    // layout (small-caps renders as uppercase for now). Counting `shown` keeps
+    // paragraph and tspan boundaries aligned even when a case transform changes
+    // the character count (e.g. "ß" -> "SS").
+    let shown = v.tspans.map { t in
+        cased ? applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content) : t.content
+    }
+    let content = shown.joined()
     // The paragraph wrappers' indents, spaces and alignment; none is one
     // default paragraph.
-    let paragraphs = buildParagraphSegments(tspans: v.tspans, content: content, isArea: v.isAreaText)
+    let paragraphs = buildParagraphSegments(tspans: v.tspans, content: content, isArea: v.isAreaText, shown: shown)
     // Each character in its own tspan's font, as it is drawn.
     let widths = measurer != nil ? [] : textPerCharWidths(
         v.tspans, element: v, sizeScale: sizeScale, cased: cased,
@@ -1334,8 +1341,8 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
         var cumDx = 0.0
         var at = 0
         let gs = layout.lines[0].glyphStart..<layout.lines[0].glyphEnd
-        for t in v.tspans where !t.content.isEmpty {
-            let n = t.content.count
+        for (t, text) in zip(v.tspans, shown) where !text.isEmpty {
+            let n = text.count
             cumDx += (t.dx ?? 0) * (t.fontSize ?? v.fontSize)
             if cumDx != 0 {
                 for g in gs where layout.glyphs[g].idx >= at && layout.glyphs[g].idx < at + n {
@@ -1347,7 +1354,7 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
         }
         if let last = gs.last { layout.lines[0].width = layout.glyphs[last].right }
     }
-    return TextAsDrawn(content: content, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
+    return TextAsDrawn(content: content, shown: shown, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
 }
 
 /// From a point text's `y` to 0.2 of its size under the last of its `lines`, its
@@ -1967,8 +1974,9 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
                 let mutable = NSMutableAttributedString()
                 var charPos = 0
-                for t in v.tspans {
-                    let len = t.content.unicodeScalars.count
+                for (t, shownText) in zip(v.tspans, drawn.shown) {
+                    let charsInT = Array(shownText)
+                    let len = charsInT.count
                     let tStart = charPos
                     let tEnd = charPos + len
                     charPos = tEnd
@@ -1977,11 +1985,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     if overlapStart >= overlapEnd { continue }
                     let localStart = overlapStart - tStart
                     let localEnd = overlapEnd - tStart
-                    let scalars = Array(t.content.unicodeScalars)
-                    let raw = String(String.UnicodeScalarView(scalars[localStart..<localEnd]))
-                    let effTT = t.textTransform ?? v.textTransform
-                    let effFV = t.fontVariant ?? v.fontVariant
-                    let portion = applyTextTransform(effTT, effFV, raw)
+                    let portion = String(charsInT[localStart..<localEnd])
                     let effFamily = t.fontFamily ?? v.fontFamily
                     let effSize = t.fontSize ?? effectiveFs
                     let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
@@ -2046,17 +2050,16 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
                 var charPos = 0
                 var strPos = 0
-                for t in v.tspans {
+                for (t, shownText) in zip(v.tspans, drawn.shown) {
+                    let charsInT = Array(shownText)
                     let tStart = charPos
-                    charPos += t.content.unicodeScalars.count
+                    charPos += charsInT.count
                     let s = max(line.start, tStart), e = min(line.end, charPos)
                     if s >= e { continue }
                     // This portion's slice of `lineStr`, which appends each
                     // portion's case-transformed text in tspan order.
-                    let own = String(String.UnicodeScalarView(
-                        Array(t.content.unicodeScalars)[(s - tStart)..<(e - tStart)]))
-                    let len = (applyTextTransform(t.textTransform ?? v.textTransform,
-                        t.fontVariant ?? v.fontVariant, own) as NSString).length
+                    let own = String(charsInT[(s - tStart)..<(e - tStart)])
+                    let len = (own as NSString).length
                     // The portion's own shift moves its baseline (y down), in the
                     // place of the attribute.
                     let mPiece = NSMutableAttributedString(
@@ -2152,7 +2155,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     ctx.restoreGState()
                 }
             }
-            for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad) {
+            for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad, shown: drawn.shown) {
                 ctx.saveGState()
                 ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
                 ctx.rotate(by: l.angle)
@@ -2180,8 +2183,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 if styled && lineStr.length > 0 {
                     hAttrs = lineStr.attributes(at: lineStr.length - 1, effectiveRange: nil)
                     var pos = 0
-                    for t in v.tspans {
-                        pos += t.content.unicodeScalars.count
+                    for (t, shownText) in zip(v.tspans, drawn.shown) {
+                        pos += shownText.count
                         if line.end <= pos {
                             hAngle = t.rotate.map { $0 * (Double.pi / 180) } ?? rotRad
                             break

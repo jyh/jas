@@ -11038,6 +11038,50 @@ pub(crate) mod tests {
         );
     }
 
+    // Runs test_fixtures/text_bounds/styled_point_text_bounds.json — point-text
+    // bounds for tracked, kerned, scaled, shifted, styled, uppercased, and
+    // paragraph-indented text across Rust, Swift, and Python.
+    #[test]
+    fn styled_point_text_bounds_follow_the_law() {
+        use crate::geometry::element::{CommonProps, Element, TextElem};
+        use crate::geometry::svg::svg_to_document;
+        let raw = read_fixture("text_bounds/styled_point_text_bounds.json");
+        let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let plain_cw = |size: f64| -> f64 {
+            let te = TextElem::from_string(
+                0.0, 0.0, "a", "Courier New", size, "normal", "normal", "none",
+                0.0, 0.0, None, None, CommonProps::default(),
+            );
+            Element::Text(te).bounds().2
+        };
+        let (cw30, cw21, cw60) = (plain_cw(30.0), plain_cw(21.0), plain_cw(60.0));
+        let cases = fx["cases"].as_array().unwrap();
+        assert!(cases.len() >= 9);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\"><g>{}</g></svg>",
+                c["svg"].as_str().unwrap()
+            );
+            let doc = svg_to_document(&svg);
+            let Element::Text(te) = doc.layers[0].children().unwrap()[0].as_ref() else {
+                panic!("{name}: expected Text element");
+            };
+            let (bx, by, bw, bh) = Element::Text(te.clone()).bounds();
+            let want_l = c["left_base"].as_f64().unwrap() + c["left_cw30"].as_f64().unwrap() * cw30;
+            let want_t = c["top"].as_f64().unwrap();
+            let want_w = c["width_base"].as_f64().unwrap()
+                + c["width_cw30"].as_f64().unwrap() * cw30
+                + c["width_cw21"].as_f64().unwrap() * cw21
+                + c["width_cw60"].as_f64().unwrap() * cw60;
+            let want_h = c["height"].as_f64().unwrap();
+            assert!((bx - want_l).abs() < 1e-4, "{name}: left {bx}, want {want_l}");
+            assert!((by - want_t).abs() < 1e-4, "{name}: top {by}, want {want_t}");
+            assert!((bw - want_w).abs() < 1e-4, "{name}: width {bw}, want {want_w}");
+            assert!((bh - want_h).abs() < 1e-4, "{name}: height {bh}, want {want_h}");
+        }
+    }
+
     // Runs test_fixtures/brush_overrides/effective_brush.json — the effective
     // brush a canvas draws a brushed path with (row 410): master brush with
     // the element's `stroke_brush_overrides` object layered over it, shallow.

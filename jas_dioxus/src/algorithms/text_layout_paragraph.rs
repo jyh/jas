@@ -128,6 +128,27 @@ pub fn build_segments_from_text(
     content: &str,
     is_area: bool,
 ) -> Vec<ParagraphSegment> {
+    build_segments_inner(tspans, None, content, is_area)
+}
+
+/// Like [`build_segments_from_text`], but counts each tspan's displayed
+/// character count from `shown` (after case transforms such as `"ß"` -> `"SS"`)
+/// so paragraph boundaries align with `content`.
+pub fn build_segments_from_shown(
+    tspans: &[Tspan],
+    shown: &[String],
+    content: &str,
+    is_area: bool,
+) -> Vec<ParagraphSegment> {
+    build_segments_inner(tspans, Some(shown), content, is_area)
+}
+
+fn build_segments_inner(
+    tspans: &[Tspan],
+    shown: Option<&[String]>,
+    content: &str,
+    is_area: bool,
+) -> Vec<ParagraphSegment> {
     let total_chars = content.chars().count();
     let mut segs: Vec<ParagraphSegment> = Vec::new();
     let mut cursor = 0usize;
@@ -135,8 +156,10 @@ pub fn build_segments_from_text(
     // Track "current open segment" so multiple body tspans inside
     // one paragraph collapse into a single segment.
     let mut current: Option<ParagraphSegment> = None;
-    for t in tspans {
-        let body_chars = t.content.chars().count();
+    for (ti, t) in tspans.iter().enumerate() {
+        let body_chars = shown
+            .and_then(|s| s.get(ti))
+            .map_or_else(|| t.content.chars().count(), |s| s.chars().count());
         if t.jas_role.as_deref() == Some("paragraph") {
             // Close the previous open segment at the current cursor.
             if let Some(mut seg) = current.take() {

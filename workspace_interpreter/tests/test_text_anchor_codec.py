@@ -431,3 +431,44 @@ def test_row575_python_text_bounds_and_layout_probes():
     # (12) line_height with trailing whitespace parses as pt, not Auto.
     h = Text(x=0, y=0, content="ab\ncd", font_size=20.0, line_height="40pt ").bounds()[3]
     assert abs(h - 60.0) < 1e-6, f"(12) line_height='40pt ' -> height={h}, want 60.0"
+
+
+def test_styled_point_text_bounds_follow_the_law():
+    """Runs test_fixtures/text_bounds/styled_point_text_bounds.json across all three ports."""
+    from geometry.element import Text
+
+    fixture_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "test_fixtures",
+        "text_bounds",
+        "styled_point_text_bounds.json",
+    )
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        fx = json.load(f)
+
+    def plain_cw(size: float) -> float:
+        return Text(x=0.0, y=0.0, content="a", font_family="Courier New", font_size=size).bounds()[2]
+
+    cw30, cw21, cw60 = plain_cw(30.0), plain_cw(21.0), plain_cw(60.0)
+    assert len(fx["cases"]) >= 9
+    for c in fx["cases"]:
+        name = c["name"]
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" '
+            f'viewBox="0 0 400 400" width="400" height="400"><g>{c["svg"]}</g></svg>'
+        )
+        doc = svg_to_document(svg)
+        bx, by, bw, bh = doc.layers[0].children[0].bounds()
+        want_l = c["left_base"] + c["left_cw30"] * cw30
+        want_t = c["top"]
+        want_w = (
+            c["width_base"]
+            + c["width_cw30"] * cw30
+            + c["width_cw21"] * cw21
+            + c["width_cw60"] * cw60
+        )
+        want_h = c["height"]
+        assert abs(bx - want_l) < 1e-4, f"{name}: left {bx}, want {want_l}"
+        assert abs(by - want_t) < 1e-4, f"{name}: top {by}, want {want_t}"
+        assert abs(bw - want_w) < 1e-4, f"{name}: width {bw}, want {want_w}"
+        assert abs(bh - want_h) < 1e-4, f"{name}: height {bh}, want {want_h}"

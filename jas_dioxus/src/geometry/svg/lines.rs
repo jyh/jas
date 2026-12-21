@@ -22,7 +22,7 @@
 
 use super::foreign::TEXT;
 use super::{escape_xml, fmt, px, strip_ns, XmlNode};
-use crate::algorithms::text_runs::layout_as_drawn;
+use crate::algorithms::text_runs::{layout_as_drawn, layout_as_drawn_uncased};
 use crate::geometry::element::TextElem;
 
 /// The mark on a text whose lines are placed.
@@ -50,7 +50,13 @@ pub(super) fn place(e: &TextElem, y: f64) -> Option<Placed> {
     if !e.is_area_text() && !paragraphs && !e.tspans.iter().any(|t| t.content.contains('\n')) {
         return None;
     }
-    let layout = layout_as_drawn(e, &crate::text_measure::face_measurer);
+    // A case transform that changes how many characters there are (e.g. "ß" ->
+    // "SS") is not laid out cased here: the places count the source characters
+    // the file holds. Mirrors Swift `SvgLines.swift`.
+    let mut layout = layout_as_drawn(e, &crate::text_measure::face_measurer);
+    if layout.char_count != e.content().chars().count() {
+        layout = layout_as_drawn_uncased(e, &crate::text_measure::face_measurer);
+    }
     let top = layout.lines.first()?.baseline_y;
     let lines: Vec<Line> = layout.lines.iter().map(|l| Line {
         start: l.start,
