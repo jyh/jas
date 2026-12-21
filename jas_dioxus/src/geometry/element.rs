@@ -1426,7 +1426,35 @@ impl TextPathElem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg(test)]
+thread_local! {
+    /// Optional test-only counter of `(calls, elements)` cloned by
+    /// `LayerElem::clone` and `GroupElem::clone`. Twin of Swift's
+    /// `Layer.childrenWriteCounter` for counting-based linearity tests.
+    static CONTAINER_CLONE_COUNTER: std::cell::Cell<Option<(usize, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` while counting every `LayerElem` and `GroupElem` clone (`calls`)
+/// and the total `children.len()` copied across those clones (`elements`).
+#[cfg(test)]
+pub(crate) fn count_container_clones<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+    let prev = CONTAINER_CLONE_COUNTER.with(|c| c.replace(Some((0, 0))));
+    let out = f();
+    let (calls, elements) = CONTAINER_CLONE_COUNTER.with(|c| c.replace(prev)).unwrap_or((0, 0));
+    (out, calls, elements)
+}
+
+#[cfg(test)]
+fn record_container_clone(len: usize) {
+    CONTAINER_CLONE_COUNTER.with(|c| {
+        if let Some((calls, elements)) = c.get() {
+            c.set(Some((calls + 1, elements + len)));
+        }
+    });
+}
+
+#[derive(Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct GroupElem {
     pub children: Vec<Rc<Element>>,
     pub common: CommonProps,
@@ -1442,7 +1470,20 @@ pub struct GroupElem {
     pub knockout_group: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+impl Clone for GroupElem {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        record_container_clone(self.children.len());
+        Self {
+            children: self.children.clone(),
+            common: self.common.clone(),
+            isolated_blending: self.isolated_blending,
+            knockout_group: self.knockout_group,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct LayerElem {
     pub children: Vec<Rc<Element>>,
     pub common: CommonProps,
@@ -1461,6 +1502,20 @@ pub struct LayerElem {
     /// [`normalize_layer_color`].
     #[serde(default)]
     pub color: Option<String>,
+}
+
+impl Clone for LayerElem {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        record_container_clone(self.children.len());
+        Self {
+            children: self.children.clone(),
+            common: self.common.clone(),
+            isolated_blending: self.isolated_blending,
+            knockout_group: self.knockout_group,
+            color: self.color.clone(),
+        }
+    }
 }
 
 /// A layer colour as stored: `#rrggbb` lowercased, or `None` for anything
@@ -3770,9 +3825,9 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
                 let max_x = layout.lines.iter().map(|l| l.width).fold(e.width, f64::max);
                 let min_y = layout.lines.iter().map(|l| l.top).fold(0.0_f64, f64::min);
                 let max_y = layout.lines.iter().map(|l| l.top + l.height).fold(e.height, f64::max);
-                round((e.x + min_x, e.y + min_y, max_x - min_x, max_y - min_y), 2.0 * em)
+                round((e.x + min_x, e.y + min_y, max_x - min_x, max_y - min_y), 2.0 * em + stroke_reach(e.stroke.as_ref(), 0.0))
             } else {
-                round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em)
+                round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em + stroke_reach(e.stroke.as_ref(), 0.0))
             }
         }
         Element::TextPath(e) => {
@@ -3785,7 +3840,7 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
                 let ls_em = crate::geometry::tspan::parse_em_as_thousandths(&e.letter_spacing).unwrap_or(0.0)
                     + crate::geometry::tspan::parse_em_as_thousandths(&e.kerning).unwrap_or(0.0);
                 let spacing = (ls_em * e.font_size / 1000.0).max(0.0);
-                round(path_bounds(&e.d), 2.0 * em + spacing)
+                round(path_bounds(&e.d), 2.0 * em + spacing + stroke_reach(e.stroke.as_ref(), 0.0))
             }
         }
         // The path's own bounds take a smooth or an arc segment for less than

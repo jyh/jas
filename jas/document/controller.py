@@ -1529,36 +1529,39 @@ class Controller:
         from document.together import moves_on_page, settle_copies
         from geometry.element import control_point_count
         doc = self._model.document
-        new_doc = doc
         # What moves whole, so a live copy that goes with its original goes no
         # further than it. Mirrors the Rust `move_selection`.
         moves = moves_on_page(doc, [
             (es.path, (dx, dy)) for es in doc.selection
             if selection_kind_is_all(es.kind, control_point_count(doc.get_element(es.path)))])
-        for es in doc.selection:
+        selected_paths = {es.path for es in doc.selection}
+        replacements: list[tuple[ElementPath, Element]] = []
+        new_selection = list(doc.selection)
+        selection_changed = False
+        for i, es in enumerate(doc.selection):
             # AN ANCESTOR IN THE SELECTION COVERS ITS DESCENDANTS (section
             # 16.4). Every entry is read from the pristine `doc` and written
             # back absolutely, so a descendant's write would land on top of
             # its ancestor's and strand it. The ancestor's own entry carries
             # the whole move. Mirrors the Rust and Swift `move_selection`.
-            if any(len(o.path) < len(es.path) and es.path[:len(o.path)] == o.path
-                   for o in doc.selection):
+            if any(es.path[:k] in selected_paths for k in range(len(es.path))):
                 continue
             elem = doc.get_element(es.path)
             ldx, ldy = _document_delta_to_local(
                 doc, es.path, dx, dy, elem, es.kind)
             new_elem = settle_copies(move_control_points(elem, es.kind, ldx, ldy), moves)
-            new_doc = new_doc.replace_element(es.path, new_elem)
+            replacements.append((es.path, new_elem))
             # A sample that PROMOTES the element (Rect -> Polygon) must carry
             # the control-point selection across the promotion, or the next
             # sample of the same drag addresses indices that no longer mean
             # what they did. Mirrors the Rust `move_selection`.
             kind = remap_cp_selection_after_move(elem, new_elem, es.kind)
             if kind != es.kind:
-                new_doc = replace(new_doc, selection=Selection(
-                    ElementSelection(path=e.path, kind=kind)
-                    if e.path == es.path else e
-                    for e in new_doc.selection))
+                new_selection[i] = ElementSelection(path=es.path, kind=kind)
+                selection_changed = True
+        new_doc = doc.replace_elements(replacements)
+        if selection_changed:
+            new_doc = replace(new_doc, selection=Selection(new_selection))
         self._model.edit_document(new_doc)
 
     def simplify_selection(self, precision: float) -> None:

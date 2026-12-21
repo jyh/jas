@@ -10,7 +10,7 @@
 use std::f64::consts::PI;
 
 use crate::geometry::element::{is_closed_shape, Element, FillRule, PathCommand, StrokeAlign, Visibility};
-use crate::geometry::live::{resolved_rings, ElementResolver, LiveVariant, Within, DEFAULT_PRECISION};
+use crate::geometry::live::{resolved_rings, ElementResolver, LiveVariant, Within};
 
 /// How far from a painted edge a click still hits, in document units.
 pub(crate) const HIT_TOLERANCE: f64 = 3.0;
@@ -182,15 +182,12 @@ fn outline(elem: &Element, resolver: &dyn ElementResolver) -> Option<Vec<Polylin
         Element::Polyline(e) => Some(vec![(e.points.clone(), false)]),
         Element::Polygon(e) => Some(vec![(e.points.clone(), true)]),
         Element::Path(e) => Some(path_subpaths(&e.d)),
-        Element::Live(LiveVariant::CompoundShape(cs)) => Some(
-            cs.evaluate(DEFAULT_PRECISION)
-                .into_iter()
-                .map(|ring| (ring, true))
-                .collect(),
-        ),
-        Element::Live(LiveVariant::Recorded(_) | LiveVariant::Generated(_)) => {
-            resolved_rings(elem, resolver).map(|rings| rings.into_iter().map(|ring| (ring, true)).collect())
-        }
+        Element::Live(
+            LiveVariant::CompoundShape(_)
+            | LiveVariant::Recorded(_)
+            | LiveVariant::Generated(_),
+        ) => resolved_rings(elem, resolver)
+            .map(|rings| rings.into_iter().map(|ring| (ring, true)).collect()),
         _ => None,
     }
 }
@@ -368,5 +365,34 @@ mod tests {
         }));
         assert!(painted_hit(&cs, 5.0, 5.0, Visibility::Preview, &crate::geometry::live::NullResolver));
         assert!(!painted_hit(&cs, 20.0, 20.0, Visibility::Preview, &crate::geometry::live::NullResolver), "the hole");
+    }
+
+    #[test]
+    fn a_compound_shape_holding_a_live_copy_resolves_box_hit_and_marquee() {
+        use super::painted_hit;
+        use crate::algorithms::hit_test::element_intersects_rect_with;
+        use crate::document::id_index::{rebuild_id_index, IndexResolver};
+        use crate::geometry::element::{resolved_bounds_with, Element, Visibility};
+        use crate::geometry::svg::svg_to_document;
+        let doc = svg_to_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="200pt" height="200pt" viewBox="0 0 200 200">
+                <defs><rect id="p" x="80" y="10" width="40" height="30" fill="rgb(255,0,0)" stroke="none"/></defs>
+                <g>
+                    <g data-jas-live="compound_shape" data-jas-operation="union" fill="rgb(255,0,0)" stroke="none">
+                        <use href="#p"/>
+                        <rect x="10" y="10" width="20" height="20" fill="rgb(255,0,0)" stroke="none"/>
+                    </g>
+                </g>
+            </svg>"##,
+        );
+        let cs = doc.layers[0].children().unwrap()[0].as_ref();
+        let index = rebuild_id_index(&doc);
+        let resolver = IndexResolver(&index);
+        let b = resolved_bounds_with(cs, &resolver, Element::bounds).expect("compound bounds");
+        assert!((b.0 - 10.0).abs() < 1e-6 && (b.1 - 10.0).abs() < 1e-6
+            && (b.2 - 110.0).abs() < 1e-6 && (b.3 - 30.0).abs() < 1e-6, "got {b:?}");
+        assert!(painted_hit(cs, 100.0, 25.0, Visibility::Preview, &resolver), "click inside live-copy operand");
+        assert!(!painted_hit(cs, 55.0, 25.0, Visibility::Preview, &resolver), "gap between operands");
+        assert!(element_intersects_rect_with(cs, 95.0, 20.0, 10.0, 10.0, &resolver), "marquee over live-copy operand");
     }
 }

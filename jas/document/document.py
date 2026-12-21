@@ -314,10 +314,11 @@ class Document:
         Mirrors Rust's ``geometry::element::resolved_bounds_with`` (with the
         ``Element::bounds`` leaf):
         - A live copy answers with what it draws (``ReferenceElem.drawn``).
-        - Any other resolver-backed live element (callable ``evaluate_with`` and no
-          ``operands``, so not ``CompoundShape``) evaluates with the document's
-          resolver (built lazily once per ``bounds()`` call) and returns the
-          bounding box of its points, or ``None`` when there are none.
+        - Any other live element with ``evaluate_with`` (including
+          ``CompoundShape``, whose operands may hold a live copy) evaluates
+          with the document's resolver (built lazily once per ``bounds()``
+          call) and returns the bounding box of its points, or ``None`` when
+          there are none.
         - A ``Group`` (and so a ``Layer``) unions its children's boxes without
           applying transforms, skipping ``None``s, and returns ``None`` when
           none occupies anything.
@@ -332,7 +333,7 @@ class Document:
             original = node.drawn(resolver_box[0])
             own = None if original is None else self._resolved_bounds(original, [Within(resolver_box[0], node.target)])
             return None if own is None else box_in_parent(original, own)
-        if callable(getattr(node, "evaluate_with", None)) and not hasattr(node, "operands"):
+        if callable(getattr(node, "evaluate_with", None)):
             from geometry.live import DEFAULT_PRECISION, resolver_from_document
             if resolver_box[0] is None:
                 resolver_box[0] = resolver_from_document(self)
@@ -582,6 +583,28 @@ class Document:
             new_layers[path[0]] = _replace_in_group(self.layers[path[0]], path[1:], new_elem)
         return dataclasses.replace(self, layers=tuple(new_layers))
 
+    def replace_elements(self, updates: list[tuple[ElementPath, Element]]) -> "Document":
+        """Return a new Document with all (path, elem) updates applied in one
+        pass, rebuilding each touched container's children tuple at most once."""
+        if not updates:
+            return self
+        new_layers = list(self.layers)
+        by_layer: dict[int, list[tuple[ElementPath, Element]]] = {}
+        for path, new_elem in updates:
+            if not path:
+                raise ValueError("Path must be non-empty")
+            li = path[0]
+            if len(path) == 1:
+                if not isinstance(new_elem, Layer):
+                    raise ValueError("Top-level element must be a Layer")
+                new_layers[li] = new_elem
+                by_layer.pop(li, None)
+            else:
+                by_layer.setdefault(li, []).append((path[1:], new_elem))
+        for li, layer_updates in by_layer.items():
+            new_layers[li] = _replace_many_in_group(new_layers[li], layer_updates)
+        return dataclasses.replace(self, layers=tuple(new_layers))
+
 
     def insert_element_after(self, path: ElementPath, new_elem: Element) -> "Document":
         """Return a new Document with new_elem inserted immediately after path."""
@@ -657,4 +680,22 @@ def _replace_in_group(node: _G, rest: ElementPath, new_elem: Element) -> _G:
     else:
         child = _expect_group(node.children[rest[0]], "in path")
         new_children[rest[0]] = _replace_in_group(child, rest[1:], new_elem)
+    return dataclasses.replace(node, children=tuple(new_children))
+
+
+def _replace_many_in_group(node: _G, updates: list[tuple[ElementPath, Element]]) -> _G:
+    """Recursively apply many (rest, new_elem) updates within a container,
+    rebuilding each touched container's children tuple at most once."""
+    new_children = list(node.children)
+    deeper: dict[int, list[tuple[ElementPath, Element]]] = {}
+    for rest, new_elem in updates:
+        idx = rest[0]
+        if len(rest) == 1:
+            new_children[idx] = new_elem
+            deeper.pop(idx, None)
+        else:
+            deeper.setdefault(idx, []).append((rest[1:], new_elem))
+    for idx, sub in deeper.items():
+        child = _expect_group(new_children[idx], "in path")
+        new_children[idx] = _replace_many_in_group(child, sub)
     return dataclasses.replace(node, children=tuple(new_children))
