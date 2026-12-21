@@ -123,9 +123,17 @@ mod browser {
     impl Listed {
         async fn file(&mut self) -> Option<Rc<FontFile>> {
             if self.file.is_none() {
-                let file = bytes_of(&self.face).await.and_then(|b| FontFile::read(&b, &self.name));
-                // A face that can be any weight is stored in one, and has that one's name.
-                self.file = Some(file.filter(|f| !f.varies() || f.name() == self.name).map(Rc::new));
+                let file = bytes_of(&self.face).await.and_then(|b| FontFile::read(&b, &self.name)).and_then(|f| {
+                    // A variable face read at its own PostScript name (or resolved to a
+                    // named instance by `FontFile::read`) is ready; otherwise instantiate
+                    // at the listed style's weight (`gvar`/`avar`).
+                    if !f.varies() || f.name() == self.name {
+                        Some(f)
+                    } else {
+                        f.at_name(&self.name).or_else(|| f.at_weight(self.style.weight))
+                    }
+                });
+                self.file = Some(file.map(Rc::new));
             }
             self.file.clone().flatten()
         }
@@ -190,10 +198,25 @@ mod browser {
                 for i in nearest(&all, family, asked) {
                     let has = all[i].style;
                     let Some(file) = all[i].file().await else { continue };
-                    if letters.iter().any(|c| file.glyph(*c).is_some()) && letters.iter().copied().chain(TELLING.chars()).all(|c| off(&file, c).is_none_or(|n| n < 1.0)) {
+                    let matches = |f: &FontFile| {
+                        letters.iter().any(|c| f.glyph(*c).is_some())
+                            && letters.iter().copied().chain(TELLING.chars()).all(|c| off(f, c).is_none_or(|n| n < 1.0))
+                    };
+                    if matches(&file) {
                         let (thicker, slant) = made(has, &file);
                         faces.push(PrintedFace { file, thicker, slant, only: None });
                         break 'own;
+                    }
+                    // If the browser listed only the base variable face or the run asks for a
+                    // continuous weight not listed as a named entry, try instancing at asked.0.
+                    if file.varies() {
+                        if let Some(inst) = file.at_weight(asked.0) {
+                            if matches(&inst) {
+                                let (thicker, slant) = made(Style { weight: asked.0, ..has }, &inst);
+                                faces.push(PrintedFace { file: Rc::new(inst), thicker, slant, only: None });
+                                break 'own;
+                            }
+                        }
                     }
                 }
             }

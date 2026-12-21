@@ -7,11 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-type Tag = [u8; 4];
+pub(crate) type Tag = [u8; 4];
 
 /// The tables a page needs of a font.
-pub const TABLES: [&Tag; 16] = [b"head", b"hhea", b"maxp", b"hmtx", b"cmap", b"OS/2", b"post", b"name",
-                                b"loca", b"glyf", b"cvt ", b"fpgm", b"prep", b"CFF ", b"fvar", b"sbix"];
+pub const TABLES: [&Tag; 19] = [b"head", b"hhea", b"maxp", b"hmtx", b"cmap", b"OS/2", b"post", b"name",
+                                b"loca", b"glyf", b"cvt ", b"fpgm", b"prep", b"CFF ", b"fvar", b"gvar", b"avar", b"HVAR", b"sbix"];
 
 fn u16_at(t: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(t.get(at..at.checked_add(2)?)?.try_into().ok()?))
@@ -26,18 +26,25 @@ fn u32_at(t: &[u8], at: usize) -> Option<usize> {
 }
 
 /// A face whose letters may be put in another file, and can be.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FontFile {
     tables: BTreeMap<Tag, Vec<u8>>,
     /// Where in `cmap` the letters are, and whether they are a symbol font's.
     letters: (usize, bool),
     glyphs: u16,
     cff: Option<Cff>,
+    /// Normalized variation coordinates (`fvar` + `avar`), empty at the default instance.
+    location: Vec<f64>,
+    /// PostScript name of an instanced variable face, if instantiated away from default.
+    instance_name: Option<String>,
+    /// CSS weight of an instanced variable face, if instantiated away from default.
+    weight_override: Option<u16>,
 }
 
 impl FontFile {
     /// The face of that PostScript name in a file or a collection of them; the first
-    /// where none has the name.
+    /// where none has the name. When a variable font holds a named instance matching
+    /// `name` (such as `Skia-Regular_Bold`), it is instantiated at that instance.
     pub fn read(file: &[u8], name: &str) -> Option<Self> {
         let face = |at: usize| {
             let n = u16_at(file, at.checked_add(4)?)? as usize;
@@ -49,15 +56,28 @@ impl FontFile {
             };
             Self::from_tables(table)
         };
-        if file.get(..4)? != b"ttcf" { return face(0); }
+        if file.get(..4)? != b"ttcf" {
+            let f = face(0)?;
+            return Some(if f.varies() && f.name() != name { f.at_name(name).unwrap_or(f) } else { f });
+        }
         let at: Vec<usize> = (0..u32_at(file, 8)?.min(256)).map_while(|i| u32_at(file, 12 + 4 * i)).collect();
-        at.iter().find_map(|a| face(*a).filter(|f| f.name() == name)).or_else(|| face(*at.first()?))
+        at.iter().find_map(|a| face(*a).filter(|f| f.name() == name))
+            .or_else(|| at.iter().find_map(|a| face(*a).and_then(|f| f.at_name(name))))
+            .or_else(|| face(*at.first()?))
     }
 
     /// The face whose tables `table` gives. None for one that may not be embedded, or
     /// that has no outlines of the two kinds.
     pub fn from_tables(mut table: impl FnMut(&Tag) -> Option<Vec<u8>>) -> Option<Self> {
-        let mut f = Self { tables: BTreeMap::new(), letters: (0, false), glyphs: 0, cff: None };
+        let mut f = Self {
+            tables: BTreeMap::new(),
+            letters: (0, false),
+            glyphs: 0,
+            cff: None,
+            location: Vec::new(),
+            instance_name: None,
+            weight_override: None,
+        };
         // What a face may be used for is asked before its outlines are fetched.
         for tag in [b"head", b"hhea", b"maxp", b"hmtx", b"cmap", b"OS/2"] {
             if let Some(t) = table(tag) { f.tables.insert(*tag, t); }
@@ -100,6 +120,9 @@ impl FontFile {
 
     /// The PostScript name.
     pub fn name(&self) -> String {
+        if let Some(name) = &self.instance_name {
+            return name.clone();
+        }
         let t = self.table(b"name");
         let texts = u16_at(t, 4).unwrap_or(0) as usize;
         let read = |at: usize| {
@@ -110,6 +133,46 @@ impl FontFile {
                 .map(|b| *b as char).filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect::<String>())
         };
         (0..u16_at(t, 2).unwrap_or(0) as usize).find_map(|i| read(6 + 12 * i)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Font".into())
+    }
+
+    /// Instantiate a variable TrueType face at a named instance matching `name`
+    /// (such as `"Skia-Regular_Bold"`). Returns `None` if not variable or no
+    /// named instance matches.
+    pub fn at_name(&self, name: &str) -> Option<Self> {
+        if self.cff.is_some() || !self.varies() {
+            return None;
+        }
+        let fvar = super::font_vary::parse_fvar(self.table(b"fvar"), self.table(b"name"))?;
+        let avar = self.tables.get(b"avar").map(Vec::as_slice);
+        let (coords, ps_name, weight) = super::font_vary::resolve_by_name(&fvar, avar, &self.name(), name)?;
+        Some(self.with_location(coords, ps_name, weight))
+    }
+
+    /// Instantiate a variable TrueType face at a CSS weight (e.g. 700 for bold).
+    /// Returns `None` if the face is not a TrueType variable font with a weight
+    /// axis or matching named instance.
+    pub fn at_weight(&self, weight: u16) -> Option<Self> {
+        if self.cff.is_some() || !self.varies() {
+            return None;
+        }
+        let fvar = super::font_vary::parse_fvar(self.table(b"fvar"), self.table(b"name"))?;
+        let avar = self.tables.get(b"avar").map(Vec::as_slice);
+        let (coords, ps_name, w) = super::font_vary::resolve_by_weight(&fvar, avar, &self.name(), weight)?;
+        Some(self.with_location(coords, ps_name, w))
+    }
+
+    fn with_location(&self, coords: Vec<f64>, ps_name: String, weight: u16) -> Self {
+        let mut out = self.clone();
+        if super::font_vary::is_default_location(&coords) {
+            out.location.clear();
+            out.instance_name = None;
+            out.weight_override = None;
+        } else {
+            out.location = coords;
+            out.instance_name = if ps_name.is_empty() { None } else { Some(ps_name) };
+            out.weight_override = Some(weight);
+        }
+        out
     }
 
     /// The glyph that draws a letter. None where the face has not the letter, or has
@@ -125,6 +188,11 @@ impl FontFile {
 
     /// How far a glyph moves the pen, in thousandths of the size.
     pub fn advance(&self, glyph: u16) -> f64 {
+        if !self.location.is_empty() {
+            if let Some((adv, _)) = super::font_vary::instanced_metrics(&self.tables, glyph, &self.location) {
+                return self.thousandths(f64::from(adv));
+            }
+        }
         let i = glyph.min(self.measured().unwrap_or(1) - 1) as usize;
         self.thousandths(u16_at(self.table(b"hmtx"), 4 * i).unwrap_or(0).into())
     }
@@ -135,7 +203,7 @@ impl FontFile {
     }
 
     pub fn weight(&self) -> u16 {
-        u16_at(self.table(b"OS/2"), 4).unwrap_or(400)
+        self.weight_override.unwrap_or_else(|| u16_at(self.table(b"OS/2"), 4).unwrap_or(400))
     }
 
     /// The number by which a page calls a glyph: a font ordered by character
@@ -182,24 +250,104 @@ impl FontFile {
             if g < self.glyphs && kept.insert(g) { open.extend(parts(self.outline(g).unwrap_or(&[]))); }
         }
         let count = *kept.last().expect("the first glyph") as usize + 1;
+        let instanced = !self.location.is_empty();
         let (mut glyf, mut loca) = (vec![], vec![0; 4]);
-        for g in 0..count as u16 {
-            if kept.contains(&g) { glyf.extend_from_slice(self.outline(g).unwrap_or(&[])); }
-            glyf.resize(glyf.len().next_multiple_of(4), 0);
-            loca.extend_from_slice(&(glyf.len() as u32).to_be_bytes());
-        }
-        let measured = (self.measured().unwrap_or(1) as usize).min(count);
-        let mut hmtx = self.table(b"hmtx").to_vec();
-        hmtx.truncate(4 * measured + 2 * (count - measured));
+        let (measured, hmtx, inst_bbox) = if instanced {
+            // Instantiate simple glyphs first so composite glyphs can compute tight bboxes.
+            let mut known_bboxes: BTreeMap<u16, (i16, i16, i16, i16)> = BTreeMap::new();
+            let mut built: BTreeMap<u16, super::font_vary::InstancedGlyph> = BTreeMap::new();
+            let mut composites: Vec<u16> = Vec::new();
+            for &g in &kept {
+                let is_comp = self.outline(g).and_then(|o| i16_at(o, 0)).is_some_and(|n| n < 0);
+                if is_comp {
+                    composites.push(g);
+                } else if let Some(ig) = super::font_vary::instance_glyph(&self.tables, g, &self.location, &known_bboxes) {
+                    if let Some(bb) = ig.bbox {
+                        known_bboxes.insert(g, bb);
+                    }
+                    built.insert(g, ig);
+                }
+            }
+            // Resolve composites (up to 4 passes for nested composites).
+            for _ in 0..4 {
+                let mut progress = false;
+                for &g in &composites {
+                    if let Some(ig) = super::font_vary::instance_glyph(&self.tables, g, &self.location, &known_bboxes) {
+                        if let Some(bb) = ig.bbox {
+                            if known_bboxes.insert(g, bb) != Some(bb) {
+                                progress = true;
+                            }
+                        }
+                        built.insert(g, ig);
+                    }
+                }
+                if !progress {
+                    break;
+                }
+            }
+            let inst_bbox = known_bboxes.values().copied().reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+            let def_measured = self.measured().unwrap_or(1) as usize;
+            let def_hmtx = self.table(b"hmtx");
+            let mut new_hmtx = Vec::with_capacity(4 * count);
+            for g in 0..count as u16 {
+                let (adv, lsb) = if let Some(ig) = built.get(&g) {
+                    glyf.extend_from_slice(&ig.bytes);
+                    (ig.advance, ig.lsb)
+                } else {
+                    if kept.contains(&g) {
+                        glyf.extend_from_slice(self.outline(g).unwrap_or(&[]));
+                    }
+                    let gi = (g as usize).min(def_measured - 1);
+                    let a = u16_at(def_hmtx, 4 * gi).unwrap_or(0);
+                    let l = if (g as usize) < def_measured {
+                        i16_at(def_hmtx, 4 * g as usize + 2).unwrap_or(0)
+                    } else {
+                        i16_at(def_hmtx, 4 * def_measured + 2 * (g as usize - def_measured)).unwrap_or(0)
+                    };
+                    (a, l)
+                };
+                glyf.resize(glyf.len().next_multiple_of(4), 0);
+                loca.extend_from_slice(&(glyf.len() as u32).to_be_bytes());
+                new_hmtx.extend_from_slice(&adv.to_be_bytes());
+                new_hmtx.extend_from_slice(&lsb.to_be_bytes());
+            }
+            (count, new_hmtx, inst_bbox)
+        } else {
+            for g in 0..count as u16 {
+                if kept.contains(&g) { glyf.extend_from_slice(self.outline(g).unwrap_or(&[])); }
+                glyf.resize(glyf.len().next_multiple_of(4), 0);
+                loca.extend_from_slice(&(glyf.len() as u32).to_be_bytes());
+            }
+            let measured = (self.measured().unwrap_or(1) as usize).min(count);
+            let mut hmtx = self.table(b"hmtx").to_vec();
+            hmtx.truncate(4 * measured + 2 * (count - measured));
+            (measured, hmtx, None)
+        };
         let with = |tag: &Tag, at: usize, n: u16| {
             let mut t = self.table(tag).to_vec();
             if let Some(bytes) = t.get_mut(at..at + 2) { bytes.copy_from_slice(&n.to_be_bytes()); }
             t
         };
-        let mut tables = vec![(*b"glyf", glyf), (*b"head", with(b"head", 50, 1)), (*b"hhea", with(b"hhea", 34, measured as u16)),
+        let mut head = with(b"head", 50, 1);
+        if let Some((x0, y0, x1, y1)) = inst_bbox {
+            if head.len() >= 44 {
+                let cx0 = i16_at(&head, 36).unwrap_or(x0).min(x0);
+                let cy0 = i16_at(&head, 38).unwrap_or(y0).min(y0);
+                let cx1 = i16_at(&head, 40).unwrap_or(x1).max(x1);
+                let cy1 = i16_at(&head, 42).unwrap_or(y1).max(y1);
+                head[36..38].copy_from_slice(&cx0.to_be_bytes());
+                head[38..40].copy_from_slice(&cy0.to_be_bytes());
+                head[40..42].copy_from_slice(&cx1.to_be_bytes());
+                head[42..44].copy_from_slice(&cy1.to_be_bytes());
+            }
+        }
+        let mut tables = vec![(*b"glyf", glyf), (*b"head", head), (*b"hhea", with(b"hhea", 34, measured as u16)),
                               (*b"hmtx", hmtx), (*b"loca", loca), (*b"maxp", with(b"maxp", 4, count as u16))];
-        for tag in [b"cvt ", b"fpgm", b"prep"] {
-            if let Some(t) = self.tables.get(tag) { tables.push((*tag, t.clone())); }
+        // Instanced outlines drop hinting bytecode, so omit stale cvt/fpgm/prep programs.
+        if !instanced {
+            for tag in [b"cvt ", b"fpgm", b"prep"] {
+                if let Some(t) = self.tables.get(tag) { tables.push((*tag, t.clone())); }
+            }
         }
         file_of(tables)
     }
@@ -272,7 +420,7 @@ fn glyph_in(list: &[u8], c: u32) -> Option<u16> {
 }
 
 /// What a page needs to know of outlines in the compact format (`CFF `).
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Cff {
     /// Each glyph's program, from where to where.
     programs: Vec<(usize, usize)>,
@@ -470,6 +618,129 @@ pub(crate) mod boxes {
         of.insert(*b"CFF ", cff);
         of
     }
+
+    /// A variable TrueType version of `tables()` with `fvar` (`wght` 400..900, named
+    /// Regular=400 and Bold=700), `avar` (0.6 -> 0.5), and `gvar` (sparse-point IUP on
+    /// `A`, composite component shift on `B`, and phantom advance delta on space).
+    /// At Bold (`wght=700`, `avar=0.5`):
+    /// - `A`: box (100..600, 0..750), advance 700
+    /// - `B`: composite of `A` at (350, 0) -> box (450..950, 0..750), advance 800
+    /// - `' '`: advance 350
+    pub fn variable_tables() -> BTreeMap<Tag, Vec<u8>> {
+        let mut of = tables();
+        // Rebuild `name` with PostScript name (6) and fvar instance names (256..259).
+        let entries: &[(u16, &str)] = &[
+            (6, "Boxes"),
+            (256, "Regular"),
+            (257, "Boxes-Regular"),
+            (258, "Bold"),
+            (259, "Boxes-Bold"),
+        ];
+        let str_off = 6 + 12 * entries.len();
+        let mut name = be(&[0, entries.len() as i32, str_off as i32]);
+        let mut pool = Vec::new();
+        for &(id, s) in entries {
+            let encoded: Vec<u8> = s.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            name.extend(be(&[3, 1, 0x409, id as i32, encoded.len() as i32, pool.len() as i32]));
+            pool.extend(encoded);
+        }
+        name.extend(pool);
+        of.insert(*b"name", name);
+
+        // `fvar`: 1 axis (`wght` 400..900), 2 named instances (Regular=400, Bold=700).
+        let fixed = |v: i32| ((v as u32) << 16).to_be_bytes();
+        let mut fvar = be(&[1, 0, 16, 2, 1, 20, 2, 10]);
+        fvar.extend(b"wght");
+        fvar.extend(fixed(400));
+        fvar.extend(fixed(400));
+        fvar.extend(fixed(900));
+        fvar.extend(be(&[0, 256]));
+        // Instance 0: Regular (400), ps=Boxes-Regular
+        fvar.extend(be(&[256, 0]));
+        fvar.extend(fixed(400));
+        fvar.extend(be(&[257]));
+        // Instance 1: Bold (700), ps=Boxes-Bold
+        fvar.extend(be(&[258, 0]));
+        fvar.extend(fixed(700));
+        fvar.extend(be(&[259]));
+        of.insert(*b"fvar", fvar);
+
+        // `avar`: map raw 0.6 (wght=700) -> 0.5 so Bold gets exactly half of peak deltas.
+        let avar = be(&[1, 0, 0, 1, 4, -16384, -16384, 0, 0, 9830, 8192, 16384, 16384]);
+        of.insert(*b"avar", avar);
+
+        // `gvar`: 1 shared peak tuple (+1.0), short offsets (flags=0).
+        let tuple_data = |pts: &[u8], dx: &[u8], dy: &[u8]| {
+            let mut serial = Vec::new();
+            serial.extend_from_slice(pts);
+            serial.extend_from_slice(dx);
+            serial.extend_from_slice(dy);
+            let mut out = be(&[1, 8, serial.len() as i32, 0x2000]);
+            out.extend(serial);
+            if out.len() % 2 != 0 {
+                out.push(0);
+            }
+            out
+        };
+        // Glyph 1 (`A`): touch p0 (0,0), p2 (+200,+100), p5 advance (+200,0); p1 & p3 via IUP.
+        let mut a_dx = vec![0x80, 0x41];
+        a_dx.extend(200i16.to_be_bytes());
+        a_dx.extend(200i16.to_be_bytes());
+        let g1 = tuple_data(&[3, 0x02, 0, 2, 3], &a_dx, &[0x02, 0, 100, 0]);
+        // Glyph 2 (`B`, composite): shift comp 0 (+100,0) and phantom p2 (+200,0).
+        let mut b_dx = vec![0x00, 100, 0x40];
+        b_dx.extend(200i16.to_be_bytes());
+        let g2 = tuple_data(&[2, 0x01, 0, 2], &b_dx, &[0x81]);
+        // Glyph 3 (` `, empty): shift phantom p1 advance (+100,0).
+        let g3 = tuple_data(&[1, 0x00, 1], &[0x00, 100], &[0x80]);
+
+        let glyph_datas: [&[u8]; 6] = [&[], &g1, &g2, &g3, &[], &[]];
+        let mut gvar = be(&[1, 0, 1, 1]);
+        gvar.extend(34u32.to_be_bytes()); // sharedTuplesOffset = 20 + 7*2
+        gvar.extend(be(&[6, 0])); // glyphCount=6, flags=0
+        gvar.extend(36u32.to_be_bytes()); // glyphVariationDataArrayOffset = 34 + 2
+        let mut off = 0usize;
+        for d in &glyph_datas {
+            gvar.extend(((off / 2) as u16).to_be_bytes());
+            off += d.len();
+        }
+        gvar.extend(((off / 2) as u16).to_be_bytes());
+        gvar.extend(16384i16.to_be_bytes()); // shared tuple 0: +1.0
+        for d in &glyph_datas {
+            gvar.extend_from_slice(d);
+        }
+        of.insert(*b"gvar", gvar);
+        of
+    }
+
+    /// Add an `HVAR` table overriding glyph 1's advance delta by `glyph1_delta` at peak +1.0.
+    pub fn with_hvar(mut of: BTreeMap<Tag, Vec<u8>>, glyph1_delta: i16) -> BTreeMap<Tag, Vec<u8>> {
+        // Header (20 bytes): major=1, minor=0, ivsOffset=20, advMapOffset=48, lsbMap=0, rsbMap=0.
+        // IVS at 20 (28 bytes):
+        //   format=1, varRegionListOff=12 (at 32), itemVarDataCount=1, dataOff[0]=22 (at 42)
+        //   RegionList at 32 (10 bytes): axisCount=1, regionCount=1, region0=(0, +1, +1)
+        //   VarData at 42 (10 bytes -> wait: itemCount=2, shortDeltaCount=1, regionIdxCount=1,
+        //     regionIdx[0]=0, row0=0i16, row1=glyph1_delta) -> 12 bytes (42..54)
+        // AdvMap at 54: format=0, entryFormat=0x00 (1-byte inner), mapCount=2, entries=[0, 1]
+        let mut hvar = be(&[1, 0]);
+        hvar.extend(20u32.to_be_bytes()); // itemVariationStoreOffset
+        hvar.extend(54u32.to_be_bytes()); // advanceWidthMappingOffset
+        hvar.extend(0u32.to_be_bytes());  // lsbMappingOffset
+        hvar.extend(0u32.to_be_bytes());  // rsbMappingOffset
+        // IVS (offset 20)
+        hvar.extend(be(&[1]));            // format=1
+        hvar.extend(12u32.to_be_bytes()); // variationRegionListOffset (20+12=32)
+        hvar.extend(be(&[1]));            // itemVariationDataCount=1
+        hvar.extend(22u32.to_be_bytes()); // itemVariationDataOffsets[0] (20+22=42)
+        // RegionList (offset 32)
+        hvar.extend(be(&[1, 1, 0, 16384, 16384]));
+        // ItemVariationData (offset 42)
+        hvar.extend(be(&[2, 1, 1, 0, 0, glyph1_delta as i32]));
+        // DeltaSetIndexMap (offset 54): glyph 0 -> 0, glyph 1 -> 1 (glyph1_delta), glyph 2+ -> 0.
+        hvar.extend([0, 0x00, 0, 3, 0, 1, 0]);
+        of.insert(*b"HVAR", hvar);
+        of
+    }
 }
 
 #[cfg(test)]
@@ -647,13 +918,17 @@ mod tests {
     #[test]
     fn a_damaged_font_is_no_crash() {
         let mut read = 0;
-        for of in [boxes::tables(), boxes::compact(false), boxes::compact(true)] {
+        for of in [boxes::tables(), boxes::compact(false), boxes::compact(true), boxes::variable_tables(), boxes::with_hvar(boxes::variable_tables(), 300)] {
             let good = file_of(of.into_iter().collect());
             let mut try_one = |bytes: &[u8]| {
                 let Some(f) = FontFile::read(bytes, "Boxes") else { return };
                 read += 1;
                 for c in [' ', 'A', 'B', '日', '\u{1f600}'] { f.glyph(c).map(|g| (f.advance(g), f.code(g))); }
                 (f.description(), f.cut(Some(&BTreeSet::from([2, 900]))), f.cut(None));
+                if let Some(b) = f.at_weight(700).or_else(|| f.at_name("Boxes-Bold")) {
+                    for c in [' ', 'A', 'B'] { b.glyph(c).map(|g| b.advance(g)); }
+                    let _ = b.cut(Some(&BTreeSet::from([1, 2, 3])));
+                }
             };
             for n in 0..good.len() { try_one(&good[..n]); }
             for i in 0..good.len() {
@@ -665,5 +940,120 @@ mod tests {
             }
         }
         assert!(read > 1000, "hardly a file was read: {read}");
+    }
+
+    /// A synthetic variable TrueType font exercises `fvar`, `avar`, `gvar` (sparse
+    /// points + IUP, composite component shift, empty-glyph phantom advance), `HVAR`
+    /// precedence, and static subset emission (`cut`).
+    #[test]
+    fn a_variable_font_instances_weight_avar_iup_composite_and_hvar() {
+        let raw = boxes::file_of_tables(boxes::variable_tables());
+        let reg = FontFile::read(&raw, "Boxes-Regular").expect("regular");
+        let bold = FontFile::read(&raw, "Boxes-Bold").expect("bold by name");
+        let bold_w = reg.at_weight(700).expect("bold by weight");
+        let black_w = reg.at_weight(900).expect("black by weight");
+        assert_eq!(bold.name(), "Boxes-Bold");
+        assert_eq!(bold.weight(), 700);
+        assert_eq!(bold_w.name(), "Boxes-Bold");
+        assert_eq!(black_w.weight(), 900);
+
+        // Advances: Regular (600, 700, 300), Bold via avar(0.6)=0.5 (700, 800, 350), Black (800, 900, 400).
+        for (f, want) in [(&reg, [600.0, 700.0, 300.0]), (&bold, [700.0, 800.0, 350.0]), (&bold_w, [700.0, 800.0, 350.0]), (&black_w, [800.0, 900.0, 400.0])] {
+            let got = ['A', 'B', ' '].map(|c| f.advance(f.glyph(c).unwrap()));
+            assert_eq!(got, want, "{}", f.name());
+        }
+
+        // Cut produces a static TrueType font carrying the instanced outlines, bboxes, and hmtx.
+        let cut = bold.cut(Some(&BTreeSet::from([1, 2, 3])));
+        let n = u16_at(&cut, 4).unwrap() as usize;
+        let mut t = boxes::tables();
+        for e in cut[12..12 + 16 * n].chunks(16) {
+            let (from, len) = (u32_at(e, 8).unwrap(), u32_at(e, 12).unwrap());
+            t.insert(e[..4].try_into().unwrap(), cut[from..from + len].to_vec());
+        }
+        let parsed = boxes::font(&t).expect("re-parse cut");
+        assert!(!parsed.varies(), "instanced cut drops fvar");
+        assert_eq!(parsed.advance(1), 700.0);
+        assert_eq!(parsed.advance(2), 800.0);
+        assert_eq!(parsed.advance(3), 350.0);
+        // Glyph 1 (`A`) bbox in cut glyf: (100, 0)..(600, 750) (verifies IUP on p1 and p3!).
+        let g1 = parsed.outline(1).expect("A outline");
+        assert_eq!((i16_at(g1, 2), i16_at(g1, 4), i16_at(g1, 6), i16_at(g1, 8)), (Some(100), Some(0), Some(600), Some(750)));
+        // Glyph 2 (`B`, composite) bbox in cut glyf: (450, 0)..(950, 750).
+        let g2 = parsed.outline(2).expect("B outline");
+        assert_eq!((i16_at(g2, 2), i16_at(g2, 4), i16_at(g2, 6), i16_at(g2, 8)), (Some(450), Some(0), Some(950), Some(750)));
+
+        // HVAR takes precedence over gvar phantom points when present:
+        // glyph 1 gets +300 * 0.5 = +150 (-> 750), glyph 2 gets HVAR delta 0 (-> 700, not gvar's 800).
+        let hvar_raw = boxes::file_of_tables(boxes::with_hvar(boxes::variable_tables(), 300));
+        let hvar_bold = FontFile::read(&hvar_raw, "Boxes-Bold").expect("hvar bold");
+        assert_eq!(hvar_bold.advance(1), 750.0);
+        assert_eq!(hvar_bold.advance(2), 700.0);
+    }
+
+    /// A variable font read for a named bold instance carries that instance's
+    /// widths and outlines (Row 613: Skia on macOS, verified against CoreText,
+    /// FreeType, and HarfBuzz).
+    #[test]
+    fn skia_bold_instance_has_bold_advances() {
+        let Ok(bytes) = std::fs::read("/System/Library/Fonts/Supplemental/Skia.ttf") else { return };
+        // Simple & empty glyphs match CoreText, FreeType, and HarfBuzz to <= 1 unit.
+        // Accented composites (é, ä, Å, ñ) match FreeType & HarfBuzz OpenType gvar phantom rules.
+        let cases: &[(&str, &[(char, f64)])] = &[
+            ("Skia-Regular", &[
+                ('S', 504.0), ('k', 525.0), ('i', 266.0), ('a', 514.0), (',', 260.0), (' ', 250.0),
+                ('t', 392.0), ('s', 407.0), ('o', 569.0), ('w', 803.0), ('n', 581.0), ('b', 554.0),
+                ('l', 267.0), ('d', 554.0), ('W', 1045.0), ('g', 551.0), ('m', 876.0), ('&', 731.0),
+                ('1', 381.0), ('é', 510.0), ('ä', 514.0), ('Å', 663.0), ('ñ', 581.0),
+            ]),
+            ("Skia-Regular_Bold", &[
+                ('S', 560.0), ('k', 575.0), ('i', 297.0), ('a', 551.0), (',', 304.0), (' ', 227.0),
+                ('t', 427.0), ('s', 449.0), ('o', 597.0), ('w', 837.0), ('n', 621.0), ('b', 590.0),
+                ('l', 297.0), ('d', 590.0), ('W', 1040.0), ('g', 588.0), ('m', 932.0), ('&', 784.0),
+                ('1', 427.0), ('é', 535.0), ('ä', 540.0), ('Å', 682.0), ('ñ', 603.0),
+            ]),
+            ("Skia-Regular_Black", &[
+                ('S', 634.0), ('k', 641.0), ('i', 337.0), ('a', 600.0), (',', 361.0), (' ', 195.0),
+                ('W', 1033.0), ('m', 1004.0),
+            ]),
+            ("Skia-Regular_Light", &[
+                ('S', 464.0), ('k', 477.0), ('i', 221.0), ('a', 469.0), (',', 211.0), (' ', 250.0),
+                ('W', 973.0), ('m', 836.0),
+            ]),
+        ];
+        for (ps, expected) in cases {
+            let f = FontFile::read(&bytes, ps).unwrap_or_else(|| panic!("read {ps}"));
+            assert_eq!(f.name(), *ps);
+            for &(c, want) in *expected {
+                let g = f.glyph(c).unwrap_or_else(|| panic!("{ps} glyph {c:?}"));
+                let got = f.advance(g).round();
+                assert!((got - want).abs() <= 1.0, "{ps} {c:?}: got {got}, want {want}");
+            }
+        }
+        // `at_weight(700)` resolves the same Bold instance as `Skia-Regular_Bold`, and `cut` preserves it.
+        let reg = FontFile::read(&bytes, "Skia-Regular").unwrap();
+        let bold_by_w = reg.at_weight(700).expect("Skia at_weight(700)");
+        assert_eq!(bold_by_w.name(), "Skia-Regular_Bold");
+        let used: BTreeSet<u16> = "Skia, its own boldéÅ".chars().filter_map(|c| bold_by_w.glyph(c)).collect();
+        let cut = bold_by_w.cut(Some(&used));
+        let re = FontFile::from_tables(|tag| {
+            let n = u16_at(&cut, 4)? as usize;
+            let dir = cut.get(12..12 + 16 * n)?;
+            let e = dir.chunks(16).find(|e| e[..4] == *tag)?;
+            Some(cut.get(u32_at(e, 8)?..u32_at(e, 8)? + u32_at(e, 12)?)?.to_vec())
+        });
+        // `cut` omits `cmap` (PDF uses Identity-H CIDs), so check hmtx & glyf directly via raw dir.
+        assert!(re.is_none()); // cmap omitted in PDF subset
+        let n = u16_at(&cut, 4).unwrap() as usize;
+        let tags: BTreeSet<[u8; 4]> = (0..n).map(|i| cut[12 + 16 * i..16 + 16 * i].try_into().unwrap()).collect();
+        for dropped in [b"fvar", b"gvar", b"cvt ", b"fpgm", b"prep"] {
+            assert!(!tags.contains(dropped), "instanced subset should drop {:?}", std::str::from_utf8(dropped));
+        }
+        let hmtx_e = cut[12..12 + 16 * n].chunks(16).find(|e| &e[..4] == b"hmtx").unwrap();
+        let hmtx = &cut[u32_at(hmtx_e, 8).unwrap()..u32_at(hmtx_e, 8).unwrap() + u32_at(hmtx_e, 12).unwrap()];
+        let units = f64::from(u16_at(bold_by_w.table(b"head"), 18).unwrap());
+        let g_s = bold_by_w.glyph('S').unwrap() as usize;
+        let cut_adv = (f64::from(u16_at(hmtx, 4 * g_s).unwrap()) * 1000.0 / units).round();
+        assert!((cut_adv - 560.0).abs() <= 1.0, "cut hmtx 'S' advance = {cut_adv}, want 560");
     }
 }
