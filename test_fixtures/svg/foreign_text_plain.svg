@@ -13,7 +13,7 @@
     <text x="10" y="160" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none">it’s — &amp;lt; a &lt; b</text>
     <text x="10" y="180" font-family="sans-serif" font-size="16" fill="rgb(255,0,0)" stroke="none" xml:space="preserve"><tspan>red</tspan></text>
     <text x="10" y="200" font-family="sans-serif" font-size="16" fill="rgb(255,0,0)" stroke="none" xml:space="preserve"><tspan>red </tspan><tspan font-weight="bold">too</tspan></text>
-    <text x="10" y="220" font-family="sans-serif" font-size="16" fill="rgb(0,0,255)" stroke="none" xml:space="preserve"><tspan>blue </tspan><tspan>red</tspan></text>
+    <text x="10" y="220" font-family="sans-serif" font-size="16" fill="rgb(0,0,255)" stroke="none" xml:space="preserve"><tspan>blue </tspan><tspan fill="rgb(255,0,0)">red</tspan></text>
     <text x="10" y="240" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none" inkscape:label="A note">words</text>
     <g>
       <text x="10" y="260" font-family="Arial" font-size="10" font-weight="bold" font-style="italic" fill="rgb(0,0,0)" stroke="none" text-anchor="middle">ab</text>

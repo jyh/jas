@@ -899,14 +899,14 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     foldSpaces(&runs, placed)
     runs.removeAll { $0.bare && $0.text.isEmpty }
     // Places along a path are the path's: the letters follow one another on it.
-    if ours || path != nil { writeText(node, path, here, runs); return }
+    if ours || path != nil { writeText(node, path, here, runs, ours); return }
     var lines = linesOf(runs, x, y)
     if let pitch = joinLines(&lines, here.font) { here.named["line-height"] = points(pitch, here) }
     if lines.count <= 1 {
         let line = lines.first ?? PlacedRuns(x: x, y: y, runs: [])
         node.say("x", fmtFull(line.x))
         node.say("y", fmtFull(line.y))
-        writeText(node, nil, here, line.runs)
+        writeText(node, nil, here, line.runs, false)
         return
     }
     // Letters in places no one text has are a text for each place.
@@ -920,7 +920,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         for (p, v) in each { t.say(p, v) }
         t.say("x", fmtFull(line.x))
         t.say("y", fmtFull(line.y))
-        writeText(t, nil, here, line.runs)
+        writeText(t, nil, here, line.runs, false)
         node.addChild(t)
     }
     for c in rest { c.detach(); node.addChild(c) }
@@ -1022,13 +1022,36 @@ private func joinLines(_ lines: inout [PlacedRuns], _ font: Double) -> Double? {
 }
 
 /// Write the runs and everything they take from above as this app writes a text.
-private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run]) {
+private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run], _ ours: Bool) {
     var named = here.named
-    // The model keeps one paint for a whole text. Where every letter wears the
-    // same, that is the text's, whichever element said it.
-    let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named) }
-    if let first = paints.first, paints.allSatisfy({ $0 == first }) {
-        for p in paintNames + ["color"] { named[p] = first[p] }
+    var runs = runs
+    if !ours {
+        let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named) }
+        if let first = paints.first, paints.allSatisfy({ $0 == first }) {
+            for p in paintNames + ["color"] { named[p] = first[p] }
+        }
+    }
+    if named["fill"] == nil { named["fill"] = black }
+    if !ours {
+        let textPaint = paintOf(named)
+        for i in runs.indices {
+            let rp = paintOf(runs[i].named)
+            let sameFill = rp["fill"] == textPaint["fill"] && rp["fill-opacity"] == textPaint["fill-opacity"]
+            if sameFill {
+                runs[i].attrs.removeValue(forKey: "fill")
+                runs[i].attrs.removeValue(forKey: "fill-opacity")
+            } else {
+                if let f = rp["fill"] {
+                    runs[i].attrs["fill"] = f
+                }
+                if let op = rp["fill-opacity"], (rp["fill"]?.lowercased() != "none") {
+                    runs[i].attrs["fill-opacity"] = op
+                } else {
+                    runs[i].attrs.removeValue(forKey: "fill-opacity")
+                }
+                runs[i].bare = false
+            }
+        }
     }
     let holder = path ?? node
     if runs.contains(where: { !$0.bare }) {
@@ -1040,7 +1063,6 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
     } else {
         holder.addChild(XMLNode.text(withStringValue: runs.map(\.text).joined()) as! XMLNode)
     }
-    if named["fill"] == nil { named["fill"] = black }
     writeNamed(node, named, paintNames + fontNames)
 }
 

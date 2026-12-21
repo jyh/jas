@@ -1960,6 +1960,7 @@ private func everyFieldTspan() -> Tspan {
     Tspan(
         id: 0, content: "Word",
         baselineShift: 3.5, dx: 0.25,
+        fill: .paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 0.5)),
         fontFamily: "Helvetica", fontSize: 12,
         fontStyle: "italic", fontVariant: "small-caps",
         fontWeight: "bold",
@@ -2002,7 +2003,9 @@ private func everyFieldTspan() -> Tspan {
     // ONE field alone on a text's only tspan, which the writer could take for
     // an override-free flat text: each survives.
     for one in [Tspan(content: "W", baselineShift: -2), Tspan(content: "W", textTransform: "uppercase"),
-                Tspan(content: "W", xmlLang: "de")] {
+                Tspan(content: "W", xmlLang: "de"),
+                Tspan(content: "W", fill: .paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 1.0))),
+                Tspan(content: "W", fill: .noFill)] {
         let d = svgToDocument(documentToSvg(Document(layers: [Layer(children: [
             .text(Text(x: 0, y: 20, tspans: [one], fontFamily: "sans-serif", fontSize: 16)),
         ])])))
@@ -3143,4 +3146,51 @@ private func visName(_ v: Visibility) -> String {
     #expect(abs(it.a - 3.0) < 1e-9 && abs(it.d - 3.0) < 1e-9)
     let ct = try #require(r.transform)
     #expect(abs(ct.b - 1.0) < 1e-9 && abs(ct.c - (-1.0)) < 1e-9 && abs(ct.e - 225.0) < 1e-6)
+}
+
+@Test func tspanFillPreservedAcrossMergeCopyIdentityOmitAndImport() throws {
+    let red = TspanFill.paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 0.5))
+    let blue = TspanFill.paint(Fill(color: .rgb(r: 0, g: 0, b: 1, a: 1), opacity: 1.0))
+    let a = Tspan(id: 0, content: "a", fill: nil)
+    let b = Tspan(id: 1, content: "b", fill: .noFill)
+    let c = Tspan(id: 2, content: "cd", fill: red)
+    let d = Tspan(id: 3, content: "e", fill: blue)
+    let e = Tspan(id: 4, content: "f", fill: blue)
+    // mergeTspans keeps differing fill states separate and merges equal fills.
+    let merged = mergeTspans([a, b, c, d, e])
+    #expect(merged.count == 4)
+    #expect(merged[0].fill == nil)
+    #expect(merged[1].fill == .noFill)
+    #expect(merged[2].fill == red)
+    #expect(merged[3].content == "ef" && merged[3].fill == blue)
+    // withContent (via copyTspanRange / reconcileTspanContent) preserves fill.
+    let copied = copyTspanRange([a, b, c], charStart: 1, charEnd: 3)
+    #expect(copied.count == 2)
+    #expect(copied[0].fill == .noFill && copied[1].fill == red)
+    // mergeTspanOverrides copies fill.
+    #expect(mergeTspanOverrides(a, c).fill == red)
+    // identityOmitTspan preserves fill.
+    let elem = Element.text(Text(x: 0, y: 0, tspans: [c], fontFamily: "sans-serif", fontSize: 12))
+    #expect(identityOmitTspan(c, elem).fill == red)
+    // Clipboard JSON round-trips all three states cleanly.
+    let clip = tspansToJsonClipboard([a, b, c])
+    let back = try #require(tspansFromJsonClipboard(clip))
+    #expect(back.count == 3)
+    #expect(back[0].fill == nil)
+    #expect(back[1].fill == .noFill)
+    #expect(back[2].fill == red)
+    // Foreign SVG import keeps differing range fills and fill="none".
+    let foreignSvg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">
+      <text x="10" y="30" fill="#00f">blue <tspan fill="#f00">red</tspan><tspan fill="none">gap</tspan></text>
+    </svg>
+    """
+    let doc = svgToDocument(foreignSvg)
+    guard case .text(let txt) = doc.layers[0].children[0] else {
+        Issue.record("expected Text"); return
+    }
+    #expect(txt.tspans.count == 3)
+    #expect(txt.tspans[0].fill == nil)
+    #expect(txt.tspans[1].fill == .paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 1.0)))
+    #expect(txt.tspans[2].fill == .noFill)
 }

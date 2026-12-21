@@ -39,6 +39,7 @@ semantically identical to a pre-Tspan text element.
 Tspan
   id:              TspanId                in-memory stable id, unique within the parent Text
   content:         string                 substring of the parent Text's content
+  fill:            TspanFill?             three-state: unset (inherit Text.fill), "none" (no fill), or Fill { color, opacity }
   font_family:     string?                overrides Text.font_family
   font_size:       float?                 overrides Text.font_size (pt)
   font_weight:     string?                "normal" or "bold"
@@ -253,9 +254,16 @@ so round-trips are byte-stable:
   font-weight="bold">42</tspan> items` imports as three tspans, the
   first and last overriding nothing. A link (`<a>`) among the
   letters is not an element of its own.
-- A tspan holds no paint. When every letter of a `<text>` wears the
-  same fill and stroke, the element takes them, whichever tspan said
-  them; when they differ, it keeps its own.
+- **Per-range `fill` is three-state** (unset / inherit · explicit `none` ·
+  a solid `Fill` paint with optional `fill-opacity`). Absent `fill` on a
+  `<tspan>` inherits the parent `<text>` element's fill (`"fill": null` in
+  canonical JSON); `fill="none"` suppresses the parent fill (`"fill": "none"`);
+  a colour value overrides it (`"fill": {"color": ..., "opacity": ...}`).
+  On import of another program's file, when every letter of a `<text>` wears
+  the same fill and stroke, the element takes them and the tspans inherit;
+  when runs differ in fill, each differing run keeps its own `fill` (with
+  `fill-opacity` if non-opaque) on its `<tspan>`. Underlines and text on a
+  path still take the element's own colour.
 - Custom attributes use the `jas:` namespace declared on the root
   `<svg>` as `xmlns:jas="urn:jas:1"`. The URN is non-resolving and
   versioned; bumping the trailing digit would signal a breaking

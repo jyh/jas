@@ -511,6 +511,17 @@ private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") |
 /// `tspanSvg` around its content already written as XML.
 private func tspanSvg(_ t: Tspan, around body: String) -> String {
     var attrs = ""
+    if let fill = t.fill {
+        switch fill {
+        case .noFill:
+            attrs += " fill=\"none\""
+        case .paint(let f):
+            attrs += " fill=\"\(colorStr(f.color))\""
+            if f.opacity < 1.0 {
+                attrs += " fill-opacity=\"\(fmt(f.opacity))\""
+            }
+        }
+    }
     if let v = t.fontFamily {
         attrs += " font-family=\"\(escapeXml(v))\""
     }
@@ -1924,12 +1935,22 @@ private func emValue(_ raw: String) -> Double? {
 
 /// A `<tspan>` as one or more Tspans (a multi-value `rotate` splits it), each
 /// carrying the per-range character attributes `tspanSvg` writes.
+private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
+    guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
+    if val.trimmingCharacters(in: .whitespaces).lowercased() == "none" {
+        return .noFill
+    }
+    return parseFill(node).map { .paint($0) }
+}
+
 private func parseTspan(_ node: XMLElement) -> [Tspan] {
     let a = { (name: String) in node.attribute(forName: name)?.stringValue }
+    let fill = parseTspanFill(node)
     return parseTspanLayout(node).map { t in
         mergeFields(t,
             baselineShift: .some(a("baseline-shift").flatMap(tspanBaselineShift)),
             dx: .some(a("dx").flatMap(emValue)),
+            fill: .some(fill),
             fontVariant: .some(a("font-variant")),
             jasAaMode: .some(a("jas:aa-mode")),
             jasFractionalWidths: .some(a("jas:fractional-widths").map { $0 == "true" }),
@@ -2143,6 +2164,7 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
         t = Tspan(
             id: UInt32(i), content: t.content,
             baselineShift: t.baselineShift, dx: t.dx,
+            fill: t.fill,
             fontFamily: t.fontFamily, fontSize: t.fontSize,
             fontStyle: t.fontStyle, fontVariant: t.fontVariant,
             fontWeight: t.fontWeight,

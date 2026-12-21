@@ -1485,6 +1485,8 @@ fn draw_laid_out_runs(
     }
     for line in &plan.lines {
         for r in &line.runs {
+            let eff_fill = e.tspans[r.tspan].effective_fill(&e.fill);
+            if eff_fill.is_none() && e.stroke.is_none() { continue; }
             // The plan resolves the run's size (a baseline shift scales it).
             let face = crate::algorithms::text_runs::tspan_face(e, &e.tspans[r.tspan]);
             ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: r.size, ..face }));
@@ -1494,22 +1496,21 @@ fn draw_laid_out_runs(
                 ctx.save();
                 ctx.translate(x, y).ok();
                 ctx.rotate(r.rotate.to_radians()).ok();
-                paint_text(ctx, &r.text, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+                paint_text(ctx, &r.text, 0.0, 0.0, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
                 ctx.restore();
             } else {
-                paint_text(ctx, &r.text, x, y, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+                paint_text(ctx, &r.text, x, y, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
             }
         }
     }
     if spaced {
         let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"), &js_sys::JsString::from("0px"));
     }
+    let elem_fill_op = apply_fill(ctx, e.fill.as_ref());
+    ctx.set_global_alpha(base_alpha * elem_fill_op);
     for d in &plan.decorations {
-        let color = match e.fill.as_ref() {
-            Some(f) => css_color(&f.color),
-            None => "currentColor".to_string(),
-        };
-        ctx.set_stroke_style_str(&color);
+        let Some(f) = e.fill.as_ref() else { continue };
+        ctx.set_stroke_style_str(&css_color(&f.color));
         ctx.set_line_width(d.thickness);
         ctx.begin_path();
         if d.rotate != 0.0 {
@@ -1587,6 +1588,7 @@ fn draw_segmented_text(
         // Conditional guarded save: `Some` only when this tspan needs its own
         // frame. Dropped explicitly below, at the site of the paired manual
         // restore() (see CtxSaveGuard).
+        let eff_fill = t.effective_fill(&e.fill);
         let tspan_guard = if has_rotate || has_transform {
             let guard = CtxSaveGuard::new(ctx);
             ctx.translate(cx, tspan_baseline).ok();
@@ -1596,18 +1598,22 @@ fn draw_segmented_text(
             if has_rotate {
                 ctx.rotate(rotate_rad).ok();
             }
-            paint_text(ctx, &t.content, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+            paint_text(ctx, &t.content, 0.0, 0.0, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
             Some(guard)
         } else {
-            paint_text(ctx, &t.content, cx, tspan_baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+            paint_text(ctx, &t.content, cx, tspan_baseline, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
             None
         };
 
         let w = crate::tools::text_measure::make_measurer(&font, eff_size)(&t.content);
         // In the tspan's own frame, so that a line turns with its letters.
         let (x, y) = if has_rotate || has_transform { (0.0, 0.0) } else { (cx, tspan_baseline) };
-        for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
-            draw_text_line(ctx, x, x + w, y + below, thick, e.fill.as_ref());
+        if let Some(ef) = e.fill.as_ref() {
+            let elem_fill_op = apply_fill(ctx, Some(ef));
+            ctx.set_global_alpha(base_alpha * elem_fill_op);
+            for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
+                draw_text_line(ctx, x, x + w, y + below, thick, Some(ef));
+            }
         }
         // Pop the tspan frame here rather than at the loop-body end, so the
         // guarded span is exactly the former save/restore span.

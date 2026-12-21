@@ -381,8 +381,8 @@ private func cgColor(_ stroke: Stroke) -> CGColor { cgColor(stroke.color, opacit
 /// under neighbor fills, and CoreText honours the context stroke via
 /// `kCTForegroundColorFromContextAttributeName`.
 private func drawTextLine(_ ctx: CGContext, _ attrStr: NSAttributedString, at pos: CGPoint,
-                          fill: Fill?, stroke: Stroke?) {
-    if fill != nil {
+                          fill: Fill?, stroke: Stroke?, hasTspanFill: Bool = false) {
+    if fill != nil || hasTspanFill {
         ctx.setTextDrawingMode(.fill)
         ctx.textPosition = pos
         CTLineDraw(CTLineCreateWithAttributedString(attrStr), ctx)
@@ -412,18 +412,19 @@ private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
         let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
         let face = resolveFace(family: t.fontFamily ?? v.fontFamily, weight: t.fontWeight ?? v.fontWeight,
                                italic: style == "italic" || style == "oblique", size: size)
-        let attrStr = NSAttributedString(string: t.content, attributes: face.attributes(color))
+        let effFill = t.effectiveFill(v.fill)
+        let attrStr = NSAttributedString(string: t.content, attributes: face.attributes(letterColor(effFill)))
         let letters = CTLineCreateWithAttributedString(attrStr)
-        return (t, size, attrStr, CTLineGetTypographicBounds(letters, nil, nil, nil))
+        return (t, size, effFill, attrStr, CTLineGetTypographicBounds(letters, nil, nil, nil))
     }
-    var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.3 })
-    for (t, size, attrStr, width) in ranges {
+    var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.4 })
+    for (t, size, effFill, attrStr, width) in ranges {
         x += (t.dx ?? 0) * size
         ctx.saveGState()
         ctx.translateBy(x: x, y: v.y + 0.8 * v.fontSize - (t.baselineShift ?? 0))
         applyTransform(ctx, t.transform)
         ctx.rotate(by: (t.rotate ?? 0) * (Double.pi / 180))
-        drawTextLine(ctx, attrStr, at: .zero, fill: v.fill, stroke: v.stroke)
+        drawTextLine(ctx, attrStr, at: .zero, fill: effFill, stroke: v.stroke)
         ctx.setFillColor(color.cgColor)
         for l in linesWorn(v.textDecoration, t, size) { ctx.fill(CGRect(x: 0, y: l.below - l.thick / 2, width: width, height: l.thick)) }
         ctx.restoreGState()
@@ -1985,7 +1986,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     let effSize = t.fontSize ?? effectiveFs
                     let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
                         ?? parentItalicFlag
-                    var pAttrs = resolveFace(family: effFamily, weight: t.fontWeight ?? v.fontWeight, italic: effItalic, size: effSize).attributes(color)
+                    let runColor = letterColor(t.effectiveFill(v.fill))
+                    var pAttrs = resolveFace(family: effFamily, weight: t.fontWeight ?? v.fontWeight, italic: effItalic, size: effSize).attributes(runColor)
                     if let bs = t.baselineShift, bs != 0 {
                         // + is UP (CHARACTER.md). CoreText's offset is in TEXT
                         // space, which `textMatrix` (d = -1) flips against
@@ -2090,11 +2092,12 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     }
                     for p in pieces {
                         guard let first = p.first, let last = p.last else { continue }
+                        let anyTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
                         if angle == 0 {
                             guard let x = glyphX(first.idx) else { continue }
                             let span = NSRange(location: first.r.location,
                                                length: last.r.location + last.r.length - first.r.location)
-                            drawTextLine(ctx, piece.attributedSubstring(from: span), at: CGPoint(x: x, y: portionY), fill: v.fill, stroke: v.stroke)
+                            drawTextLine(ctx, piece.attributedSubstring(from: span), at: CGPoint(x: x, y: portionY), fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
                             continue
                         }
                         for g in p {
@@ -2102,13 +2105,14 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                             ctx.saveGState()
                             ctx.translateBy(x: x, y: portionY)
                             ctx.rotate(by: angle)
-                            drawTextLine(ctx, piece.attributedSubstring(from: g.r), at: .zero, fill: v.fill, stroke: v.stroke)
+                            drawTextLine(ctx, piece.attributedSubstring(from: g.r), at: .zero, fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
                             ctx.restoreGState()
                         }
                     }
                 }
             } else if styled || (rotRad == 0.0 && !stretched) {
-                drawTextLine(ctx, lineStr, at: CGPoint(x: lineX, y: baselineY), fill: v.fill, stroke: v.stroke)
+                let anyTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
+                drawTextLine(ctx, lineStr, at: CGPoint(x: lineX, y: baselineY), fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
             } else if rotRad == 0.0 {
                 // Justified line: render word-by-word so each word
                 // lands at the x the composer computed (with stretched

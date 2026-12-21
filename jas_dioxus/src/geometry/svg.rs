@@ -2870,6 +2870,18 @@ fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
 /// [`tspan_svg`] around its content already written as XML.
 fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
     let mut attrs = String::new();
+    match &t.fill {
+        None => {}
+        Some(crate::geometry::tspan::TspanFill::None) => {
+            attrs.push_str(" fill=\"none\"");
+        }
+        Some(crate::geometry::tspan::TspanFill::Paint(f)) => {
+            attrs.push_str(&format!(" fill=\"{}\"", color_str(&f.color)));
+            if f.opacity < 1.0 {
+                attrs.push_str(&format!(" fill-opacity=\"{}\"", fmt(f.opacity)));
+            }
+        }
+    }
     if let Some(v) = &t.font_family {
         attrs.push_str(&format!(" font-family=\"{}\"", escape_xml(v)));
     }
@@ -3097,11 +3109,20 @@ fn em_value(s: &str) -> Option<f64> {
     s.trim().strip_suffix("em")?.trim().parse::<f64>().ok()
 }
 
+fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill> {
+    let val = node.attrs.get("fill")?;
+    if val.trim().eq_ignore_ascii_case("none") {
+        return Some(crate::geometry::tspan::TspanFill::None);
+    }
+    parse_fill(node).map(crate::geometry::tspan::TspanFill::Paint)
+}
+
 fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
     use crate::geometry::tspan::Tspan;
     let base = Tspan {
         id: 0,
         content: node.text.clone(),
+        fill: parse_tspan_fill(node),
         font_family: node.attrs.get("font-family").cloned(),
         font_size: node
             .attrs
@@ -8081,6 +8102,10 @@ mod tests {
             content: "Word".into(),
             baseline_shift: Some(3.5),
             dx: Some(0.25),
+            fill: Some(crate::geometry::tspan::TspanFill::Paint(Fill {
+                color: Color::rgb(1.0, 0.0, 0.0),
+                opacity: 0.5,
+            })),
             font_family: Some("Helvetica".into()),
             font_size: Some(12.0),
             font_style: Some("italic".into()),
@@ -8147,10 +8172,12 @@ mod tests {
         assert_eq!(Tspan { id: t.id, ..saved.tspans[0].clone() }, t, "saved: {}", document_to_svg(&doc));
         // And ONE field alone on a text's only tspan, which the writer could
         // otherwise take for an override-free flat text: each survives.
-        let alone: [(&str, Tspan); 3] = [
+        let alone: [(&str, Tspan); 5] = [
             ("baseline shift", Tspan { content: "W".into(), baseline_shift: Some(-2.0), ..Tspan::default_tspan() }),
             ("all caps", Tspan { content: "W".into(), text_transform: Some("uppercase".into()), ..Tspan::default_tspan() }),
             ("language", Tspan { content: "W".into(), xml_lang: Some("de".into()), ..Tspan::default_tspan() }),
+            ("fill paint", Tspan { content: "W".into(), fill: Some(crate::geometry::tspan::TspanFill::Paint(Fill::new(Color::rgb(1.0, 0.0, 0.0)))), ..Tspan::default_tspan() }),
+            ("fill none", Tspan { content: "W".into(), fill: Some(crate::geometry::tspan::TspanFill::None), ..Tspan::default_tspan() }),
         ];
         for (name, one) in alone {
             let d = svg_to_document(&tspan_svg_doc(&tspan_svg(&one)));
