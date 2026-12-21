@@ -36,7 +36,7 @@ pub type Faces = Rc<dyn Fn(&str) -> Vec<PrintedFace>>;
 struct Held {
     object: usize,
     file: Rc<FontFile>,
-    letters: BTreeMap<u16, char>,
+    letters: BTreeMap<u16, String>,
 }
 
 #[derive(Default)]
@@ -69,8 +69,8 @@ fn needs_its_neighbours(c: char) -> bool {
 }
 
 impl PdfBuilder {
-    /// The font's object and the number by which it calls the glyph of `c`.
-    pub(super) fn letter(&mut self, file: &Rc<FontFile>, glyph: u16, c: char) -> (usize, u16) {
+    /// The font's object and the number by which it calls the glyph of `text`.
+    pub(super) fn letter(&mut self, file: &Rc<FontFile>, glyph: u16, text: &str) -> (usize, u16) {
         let held = &mut self.letters.held;
         let i = held.iter().position(|h| Rc::ptr_eq(&h.file, file) || h.file == *file).unwrap_or(held.len());
         if i == self.letters.held.len() {
@@ -79,7 +79,14 @@ impl PdfBuilder {
         }
         let held = &mut self.letters.held[i];
         // One glyph may draw several letters, a space and one that does not break: the first is the plain one.
-        held.letters.entry(glyph).and_modify(|was| *was = c.min(*was)).or_insert(c);
+        held.letters
+            .entry(glyph)
+            .and_modify(|was| {
+                if text < was.as_str() {
+                    *was = text.to_string();
+                }
+            })
+            .or_insert_with(|| text.to_string());
         (held.object, file.code(glyph))
     }
 
@@ -96,7 +103,7 @@ impl PdfBuilder {
             let (kind, key, of) = if file.is_cff() { (0, "FontFile3", "/Subtype /CIDFontType0C".to_string()) } else { (2, "FontFile2", format!("/Length1 {}", bytes.len())) };
             let held = self.write_packed(&of, &bytes);
             let says = self.write_dict(&format!("<< /Type /FontDescriptor /FontName /{name} {} /{key} {held} 0 R >>", file.description()));
-            let mut codes: Vec<(u16, u16, char)> = letters.iter().map(|(g, c)| (file.code(*g), *g, *c)).collect();
+            let mut codes: Vec<(u16, u16, String)> = letters.iter().map(|(g, s)| (file.code(*g), *g, s.clone())).collect();
             codes.sort();
             let widths: String = codes.iter().map(|(code, g, _)| format!("{code} [{:.0}] ", file.advance(*g))).collect();
             let map = if kind == 2 { " /CIDToGIDMap /Identity" } else { "" };
@@ -109,14 +116,14 @@ impl PdfBuilder {
 }
 
 /// What each number says, so that a reader can search the page and copy from it.
-fn as_text(codes: &[(u16, u16, char)]) -> String {
+fn as_text(codes: &[(u16, u16, String)]) -> String {
     let mut out = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /jas-letters def\n/CMapType 2 def\n\
         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
     // A hundred at a time, as the format has it.
     for some in codes.chunks(100) {
         out += &format!("{} beginbfchar\n", some.len());
-        for (code, _, c) in some {
-            let text: String = c.encode_utf16(&mut [0; 2]).iter().map(|u| format!("{u:04X}")).collect();
+        for (code, _, s) in some {
+            let text: String = s.encode_utf16().map(|u| format!("{u:04X}")).collect();
             out += &format!("<{code:04X}> <{text}>\n");
         }
         out += "endbfchar\n";
@@ -135,11 +142,11 @@ mod tests {
     #[test]
     fn a_glyph_says_the_plainest_of_its_letters() {
         let face = || Rc::new(boxes::font(&boxes::tables()).unwrap());
-        for order in [[' ', '\u{a0}'], ['\u{a0}', ' ']] {
+        for order in [[" ", "\u{a0}"], ["\u{a0}", " "]] {
             let mut b = PdfBuilder::new();
-            let objects = order.map(|c| b.letter(&face(), 3, c).0);
+            let objects = order.map(|s| b.letter(&face(), 3, s).0);
             assert_eq!(objects[0], objects[1]);
-            assert_eq!(b.letters.held.iter().map(|h| h.letters.clone()).collect::<Vec<_>>(), [BTreeMap::from([(3, ' ')])]);
+            assert_eq!(b.letters.held.iter().map(|h| h.letters.clone()).collect::<Vec<_>>(), [BTreeMap::from([(3, " ".to_string())])]);
         }
     }
 
@@ -165,9 +172,12 @@ mod tests {
     /// The hundreds a list of letters is written in, and a letter past the first 65,536.
     #[test]
     fn what_the_numbers_say_is_written_a_hundred_at_a_time() {
-        let codes: Vec<(u16, u16, char)> = (0..150).map(|n| (n, n, 'a')).chain([(150, 150, '\u{1f600}')]).collect();
+        let codes: Vec<(u16, u16, String)> = (0..150)
+            .map(|n| (n, n, "a".to_string()))
+            .chain([(150, 150, "\u{1f600}".to_string()), (151, 151, "ffi".to_string())])
+            .collect();
         let said = as_text(&codes);
-        assert!(said.contains("100 beginbfchar\n<0000> <0061>\n") && said.contains("51 beginbfchar\n<0064> <0061>\n"), "{said}");
-        assert!(said.contains("<0096> <D83DDE00>\nendbfchar"), "{said}");
+        assert!(said.contains("100 beginbfchar\n<0000> <0061>\n") && said.contains("52 beginbfchar\n<0064> <0061>\n"), "{said}");
+        assert!(said.contains("<0096> <D83DDE00>\n<0097> <006600660069>\nendbfchar"), "{said}");
     }
 }

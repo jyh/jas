@@ -7,6 +7,7 @@ pub mod path_ops;
 pub mod pdf;
 pub mod font_file;
 mod font_vary;
+mod font_liga;
 pub(crate) mod pdf_faces;
 mod pdf_letters;
 mod pdf_painter;
