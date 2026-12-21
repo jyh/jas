@@ -98,7 +98,14 @@ private func inside(_ e: XMLElement) -> [XMLElement] {
 /// Whether any letters under `node` are given a place. (`dx` says none: this app
 /// writes a tspan's own.)
 func hasPlaces(_ node: XMLElement) -> Bool {
-    inside(node).contains { t in t.tag == "tspan" && ["x", "y", "dy"].contains { t.said($0) != nil } || hasPlaces(t) }
+    var stack = inside(node)
+    while let t = stack.popLast() {
+        if t.tag == "tspan", ["x", "y", "dy"].contains(where: { t.said($0) != nil }) {
+            return true
+        }
+        stack.append(contentsOf: inside(t))
+    }
+    return false
 }
 
 /// Take the places out of a text this app placed: its words again, in the
@@ -106,23 +113,41 @@ func hasPlaces(_ node: XMLElement) -> Bool {
 /// keeps the tspan that says so, and not its place. Outside a place a line end is
 /// an editor's indentation: the model's own are each in one.
 func takePlacesAway(_ node: XMLElement) {
-    if !isPlace(node) {
-        for c in node.children ?? [] where c.kind == .text {
+    struct Frame {
+        let elem: XMLElement
+        var children: [XMLElement]
+        var idx: Int
+    }
+    func stripIndent(_ e: XMLElement) {
+        guard !isPlace(e) else { return }
+        for c in e.children ?? [] where c.kind == .text {
             let words = (c.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
             if words.contains("\n"), words.allSatisfy(\.isWhitespace) { c.detach() }
         }
     }
-    for t in inside(node) {
-        takePlacesAway(t)
-        guard t.tag == "tspan", isPlace(t) else {
-            for p in ["x", "y"] { t.say(p, nil) }
-            continue
-        }
-        let at = t.index, words = t.children ?? []
-        t.detach()
-        for (i, c) in words.enumerated() {
-            c.detach()
-            node.insertChild(c, at: at + i)
+    stripIndent(node)
+    var stack = [Frame(elem: node, children: inside(node), idx: 0)]
+    while !stack.isEmpty {
+        let topIdx = stack.count - 1
+        if stack[topIdx].idx < stack[topIdx].children.count {
+            let t = stack[topIdx].children[stack[topIdx].idx]
+            stack[topIdx].idx += 1
+            stripIndent(t)
+            stack.append(Frame(elem: t, children: inside(t), idx: 0))
+        } else {
+            let done = stack.removeLast()
+            guard let parent = stack.last?.elem else { break }
+            let t = done.elem
+            guard t.tag == "tspan", isPlace(t) else {
+                for p in ["x", "y"] { t.say(p, nil) }
+                continue
+            }
+            let at = t.index, words = t.children ?? []
+            t.detach()
+            for (i, c) in words.enumerated() {
+                c.detach()
+                parent.insertChild(c, at: at + i)
+            }
         }
     }
 }

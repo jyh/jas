@@ -68,15 +68,10 @@ fn is_old_jas_svg(root: &XmlNode) -> bool {
     let mut has_ink_layer = false;
     let mut has_ink_meta = false;
 
-    fn walk(
-        node: &XmlNode,
-        has_jas: &mut bool,
-        has_ink_ns: &mut bool,
-        has_ink_layer: &mut bool,
-        has_ink_meta: &mut bool,
-    ) {
+    let mut stack: Vec<&XmlNode> = vec![root];
+    while let Some(node) = stack.pop() {
         if node.tag.starts_with("jas:") {
-            *has_jas = true;
+            has_jas = true;
         }
         let is_g = strip_ns(&node.tag) == "g";
         for (k, v) in &node.attrs {
@@ -85,24 +80,22 @@ fn is_old_jas_svg(root: &XmlNode) -> bool {
                 || k.starts_with("urn:jas:1:")
                 || k.starts_with("data-jas-")
             {
-                *has_jas = true;
+                has_jas = true;
             }
             if k.starts_with("xmlns:") && v == INKSCAPE_NS {
-                *has_ink_ns = true;
+                has_ink_ns = true;
             }
             if k == "inkscape:version" || k == "sodipodi:docname" {
-                *has_ink_meta = true;
+                has_ink_meta = true;
             }
             if is_g && k == "inkscape:groupmode" && v == "layer" {
-                *has_ink_layer = true;
+                has_ink_layer = true;
             }
         }
         for child in &node.children {
-            walk(child, has_jas, has_ink_ns, has_ink_layer, has_ink_meta);
+            stack.push(child);
         }
     }
-
-    walk(root, &mut has_jas, &mut has_ink_ns, &mut has_ink_layer, &mut has_ink_meta);
     has_jas || (has_ink_ns && has_ink_layer && !has_ink_meta)
 }
 
@@ -825,42 +818,45 @@ fn resolve_stop_color(raw: Option<&str>, current: Option<(Color, f64)>) -> (Colo
 }
 
 fn collect_std_gradients(
-    node: &XmlNode,
-    inherited_color: Option<(Color, f64)>,
+    root: &XmlNode,
+    init_color: Option<(Color, f64)>,
     out: &mut HashMap<String, StdGradientDef>,
 ) {
-    let here_color = node_current_color(node, inherited_color);
-    let tag = strip_ns(&node.tag);
-    if tag == "linearGradient" || tag == "radialGradient" {
-        if let Some(id) = node.attrs.get("id") {
-            let stops = node.children.iter()
-                .filter(|c| strip_ns(&c.tag) == "stop")
-                .filter_map(|c| {
-                    let raw = c.attrs.get("offset").map(String::as_str).unwrap_or("0");
-                    let offset = match raw.trim().strip_suffix('%') {
-                        Some(pct) => pct.trim().parse::<f64>().ok()? / 100.0,
-                        None => raw.trim().parse::<f64>().ok()?,
-                    }.clamp(0.0, 1.0);
-                    let stop_cur = node_current_color(c, here_color);
-                    let (color, color_alpha) = resolve_stop_color(
-                        c.attrs.get("stop-color").map(String::as_str),
-                        stop_cur,
-                    );
-                    let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0) * color_alpha;
-                    Some(GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
-                                        midpoint_to_next: 50.0 })
-                })
-                .collect();
-            out.insert(id.clone(), StdGradientDef {
-                radial: tag == "radialGradient",
-                user_space: node.attrs.get("gradientUnits").map(String::as_str) == Some("userSpaceOnUse"),
-                attrs: node.attrs.clone(),
-                stops,
-            });
+    let mut stack: Vec<(&XmlNode, Option<(Color, f64)>)> = vec![(root, init_color)];
+    while let Some((node, inherited_color)) = stack.pop() {
+        let here_color = node_current_color(node, inherited_color);
+        let tag = strip_ns(&node.tag);
+        if tag == "linearGradient" || tag == "radialGradient" {
+            if let Some(id) = node.attrs.get("id") {
+                let stops = node.children.iter()
+                    .filter(|c| strip_ns(&c.tag) == "stop")
+                    .filter_map(|c| {
+                        let raw = c.attrs.get("offset").map(String::as_str).unwrap_or("0");
+                        let offset = match raw.trim().strip_suffix('%') {
+                            Some(pct) => pct.trim().parse::<f64>().ok()? / 100.0,
+                            None => raw.trim().parse::<f64>().ok()?,
+                        }.clamp(0.0, 1.0);
+                        let stop_cur = node_current_color(c, here_color);
+                        let (color, color_alpha) = resolve_stop_color(
+                            c.attrs.get("stop-color").map(String::as_str),
+                            stop_cur,
+                        );
+                        let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0) * color_alpha;
+                        Some(GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
+                                            midpoint_to_next: 50.0 })
+                    })
+                    .collect();
+                out.insert(id.clone(), StdGradientDef {
+                    radial: tag == "radialGradient",
+                    user_space: node.attrs.get("gradientUnits").map(String::as_str) == Some("userSpaceOnUse"),
+                    attrs: node.attrs.clone(),
+                    stops,
+                });
+            }
         }
-    }
-    for c in &node.children {
-        collect_std_gradients(c, here_color, out);
+        for c in node.children.iter().rev() {
+            stack.push((c, here_color));
+        }
     }
 }
 
@@ -1821,12 +1817,56 @@ pub fn document_to_svg(doc: &Document) -> String {
 // ---------------------------------------------------------------------------
 
 /// Minimal XML element for SVG parsing.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct XmlNode {
     tag: String,
     attrs: HashMap<String, String>,
     children: Vec<XmlNode>,
     text: String,
+}
+
+impl Clone for XmlNode {
+    fn clone(&self) -> Self {
+        struct Frame<'a> {
+            tag: String,
+            attrs: HashMap<String, String>,
+            text: String,
+            remaining: std::slice::Iter<'a, XmlNode>,
+            children: Vec<XmlNode>,
+        }
+        let mut stack = vec![Frame {
+            tag: self.tag.clone(),
+            attrs: self.attrs.clone(),
+            text: self.text.clone(),
+            remaining: self.children.iter(),
+            children: Vec::with_capacity(self.children.len()),
+        }];
+        while let Some(top) = stack.last_mut() {
+            if let Some(c) = top.remaining.next() {
+                stack.push(Frame {
+                    tag: c.tag.clone(),
+                    attrs: c.attrs.clone(),
+                    text: c.text.clone(),
+                    remaining: c.children.iter(),
+                    children: Vec::with_capacity(c.children.len()),
+                });
+            } else {
+                let done = stack.pop().unwrap();
+                let built = XmlNode {
+                    tag: done.tag,
+                    attrs: done.attrs,
+                    children: done.children,
+                    text: done.text,
+                };
+                if let Some(parent) = stack.last_mut() {
+                    parent.children.push(built);
+                } else {
+                    return built;
+                }
+            }
+        }
+        unreachable!()
+    }
 }
 
 impl Drop for XmlNode {
@@ -4627,124 +4667,212 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
     }
 }
 
-fn parse_element(node: &XmlNode) -> Option<Element> {
-    let elem = if strip_ns(&node.tag) == "g" {
-        parse_group_element(node)
-    } else {
-        parse_element_body(node)
-    };
-    elem.map(|e| apply_gradient_attrs(node, e))
-        .map(|e| apply_clip_and_mask_attrs(node, e))
-}
-
-#[inline(never)]
-fn parse_group_element(node: &XmlNode) -> Option<Element> {
-    let common = parse_common(node);
-    if let Some(live) = kept::live(node, &common) {
-        return Some(live);
+fn parse_element(root: &XmlNode) -> Option<Element> {
+    if strip_ns(&root.tag) != "g" {
+        return parse_element_body(root)
+            .map(|e| apply_gradient_attrs(root, e))
+            .map(|e| apply_clip_and_mask_attrs(root, e));
     }
-    // Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign viewers
-    // beside `<g display="none" data-jas-transformed-source="true">` holding
-    // the original child. Parse ONLY the source child so the drawn fallback is
-    // ignored and the operation reopens whole.
-    if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed") {
-        if let Some(src_group) = node.children.iter().find(|c| {
-            strip_ns(&c.tag) == "g" && c.attrs.get("data-jas-transformed-source").map(|s| s.as_str()) == Some("true")
-        }) {
-            let mut src_children: Vec<Rc<Element>> = src_group.children.iter()
-                .filter_map(|c| parse_element(c).map(Rc::new))
-                .collect();
-            if src_children.len() == 1 {
-                let matrix = parse_matrix_attr(node, "data-jas-matrix")
-                    .or(common.transform)
-                    .unwrap_or(Transform::IDENTITY);
-                let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
-                let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
-                let mut t = crate::geometry::live::TransformedElem::new(src_children.remove(0), matrix, scale_strokes);
-                t.common = CommonProps { transform: own, ..common };
-                return Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)));
+
+    enum GroupKind {
+        Normal,
+        TransformedSource,
+    }
+
+    struct GFrame<'a> {
+        node: &'a XmlNode,
+        common: CommonProps,
+        kind: GroupKind,
+        remaining: std::slice::Iter<'a, XmlNode>,
+        children: Vec<Rc<Element>>,
+        worn_as_saved: Vec<Option<Transform>>,
+    }
+
+    fn finish_group(frame: GFrame<'_>) -> Option<Element> {
+        let node = frame.node;
+        let common = frame.common;
+        let mut children = frame.children;
+        let worn_as_saved = frame.worn_as_saved;
+        let raw = match frame.kind {
+            GroupKind::TransformedSource => {
+                if children.len() == 1 {
+                    let matrix = parse_matrix_attr(node, "data-jas-matrix")
+                        .or(common.transform)
+                        .unwrap_or(Transform::IDENTITY);
+                    let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
+                    let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
+                    let mut t = crate::geometry::live::TransformedElem::new(children.remove(0), matrix, scale_strokes);
+                    t.common = CommonProps { transform: own, ..common };
+                    Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
+                } else {
+                    None
+                }
+            }
+            GroupKind::Normal => {
+                if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("compound_shape") {
+                    let operation = match node.attrs.get("data-jas-operation").map(|s| s.as_str()) {
+                        Some("subtract_front") => crate::geometry::live::CompoundOperation::SubtractFront,
+                        Some("intersection") => crate::geometry::live::CompoundOperation::Intersection,
+                        Some("exclude") => crate::geometry::live::CompoundOperation::Exclude,
+                        _ => crate::geometry::live::CompoundOperation::Union,
+                    };
+                    let mut common = common;
+                    if !says_current_compound_schema(node) {
+                        common.transform = crate::geometry::live::without_carried_transform(
+                            common.transform, &worn_as_saved);
+                    }
+                    Some(Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
+                        crate::geometry::live::CompoundShape {
+                            operation, operands: children,
+                            fill: parse_fill(node), stroke: parse_stroke(node), common,
+                        },
+                    )))
+                } else if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed")
+                    && children.len() == 1
+                {
+                    let (matrix, own) = match parse_matrix_attr(node, "data-jas-matrix") {
+                        Some(m) => (m, parse_matrix_attr(node, "data-jas-own-transform")),
+                        None => (common.transform.unwrap_or(Transform::IDENTITY), None),
+                    };
+                    let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
+                    let mut t = crate::geometry::live::TransformedElem::new(children.remove(0), matrix, scale_strokes);
+                    t.common = CommonProps { transform: own, ..common };
+                    Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
+                } else {
+                    let group_mode = node.attrs.get("inkscape:groupmode").cloned();
+                    let iso = node.attrs.get("jas:isolated-blending").map(|v| v == "true").unwrap_or(false);
+                    let ko = node.attrs.get("jas:knockout-group").map(|v| v == "true").unwrap_or(false);
+                    if group_mode.as_deref() == Some("layer") {
+                        Some(Element::Layer(LayerElem {
+                            children, common, isolated_blending: iso, knockout_group: ko,
+                            color: normalize_layer_color(
+                                node.attrs.get("jas:layer-color").map(|s| s.as_str())),
+                        }))
+                    } else {
+                        Some(Element::Group(GroupElem {
+                            children, common, isolated_blending: iso, knockout_group: ko,
+                        }))
+                    }
+                }
+            }
+        };
+        raw.map(|e| apply_gradient_attrs(node, e))
+            .map(|e| apply_clip_and_mask_attrs(node, e))
+    }
+
+    fn start_group<'a>(node: &'a XmlNode) -> Result<GFrame<'a>, Option<Element>> {
+        let common = parse_common(node);
+        if let Some(live) = kept::live(node, &common) {
+            return Err(Some(live)
+                .map(|e| apply_gradient_attrs(node, e))
+                .map(|e| apply_clip_and_mask_attrs(node, e)));
+        }
+        if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed") {
+            if let Some(src_group) = node.children.iter().find(|c| {
+                strip_ns(&c.tag) == "g" && c.attrs.get("data-jas-transformed-source").map(|s| s.as_str()) == Some("true")
+            }) {
+                // Only use the transformed-source fast path when the source group
+                // parses to a single element; otherwise fall back to normal children.
+                if src_group.children.len() == 1 {
+                    return Ok(GFrame {
+                        node,
+                        common,
+                        kind: GroupKind::TransformedSource,
+                        remaining: src_group.children.iter(),
+                        children: Vec::with_capacity(1),
+                        worn_as_saved: Vec::new(),
+                    });
+                }
+                let src_children: Vec<Rc<Element>> = src_group.children.iter()
+                    .filter_map(|c| parse_element(c).map(Rc::new))
+                    .collect();
+                if src_children.len() == 1 {
+                    let mut src_children = src_children;
+                    let matrix = parse_matrix_attr(node, "data-jas-matrix")
+                        .or(common.transform)
+                        .unwrap_or(Transform::IDENTITY);
+                    let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
+                    let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
+                    let mut t = crate::geometry::live::TransformedElem::new(src_children.remove(0), matrix, scale_strokes);
+                    t.common = CommonProps { transform: own, ..common };
+                    return Err(Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
+                        .map(|e| apply_gradient_attrs(node, e))
+                        .map(|e| apply_clip_and_mask_attrs(node, e)));
+                }
+            }
+        }
+        Ok(GFrame {
+            node,
+            common,
+            kind: GroupKind::Normal,
+            remaining: node.children.iter(),
+            children: Vec::new(),
+            worn_as_saved: Vec::new(),
+        })
+    }
+
+    let first = match start_group(root) {
+        Ok(f) => f,
+        Err(done) => return done,
+    };
+    let mut stack = vec![first];
+    while let Some(top) = stack.last_mut() {
+        if let Some(child) = top.remaining.next() {
+            if strip_ns(&child.tag) == "g" {
+                match start_group(child) {
+                    Ok(frame) => stack.push(frame),
+                    Err(Some(elem)) => {
+                        top.worn_as_saved.push(match &elem {
+                            Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
+                            _ => elem.transform().copied(),
+                        });
+                        top.children.push(Rc::new(elem));
+                    }
+                    Err(None) => {}
+                }
+            } else if let Some(elem) = parse_element_body(child)
+                .map(|e| apply_gradient_attrs(child, e))
+                .map(|e| apply_clip_and_mask_attrs(child, e))
+            {
+                top.worn_as_saved.push(match &elem {
+                    Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
+                    _ => elem.transform().copied(),
+                });
+                top.children.push(Rc::new(elem));
+            }
+        } else {
+            let done = stack.pop().unwrap();
+            let child_node = done.node;
+            let built = match finish_group(done) {
+                Some(e) => Some(e),
+                None if matches!(child_node.attrs.get("data-jas-live").map(|s| s.as_str()), Some("transformed")) => {
+                    // TransformedSource produced != 1 child; retry as normal group.
+                    stack.push(GFrame {
+                        node: child_node,
+                        common: parse_common(child_node),
+                        kind: GroupKind::Normal,
+                        remaining: child_node.children.iter(),
+                        children: Vec::new(),
+                        worn_as_saved: Vec::new(),
+                    });
+                    continue;
+                }
+                None => None,
+            };
+            if let Some(parent) = stack.last_mut() {
+                if let Some(elem) = built {
+                    parent.worn_as_saved.push(match &elem {
+                        Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child_node),
+                        _ => elem.transform().copied(),
+                    });
+                    parent.children.push(Rc::new(elem));
+                }
+            } else {
+                return built;
             }
         }
     }
-    let mut children = Vec::new();
-    // What each child wears AS SAVED: a compound shape of the old
-    // schema has had its own transform rewritten by the time it is a
-    // child.
-    let mut worn_as_saved = Vec::new();
-    for child in &node.children {
-        if let Some(elem) = parse_element(child) {
-            worn_as_saved.push(match &elem {
-                Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
-                _ => elem.transform().copied(),
-            });
-            children.push(Rc::new(elem));
-        }
-    }
-    // A live compound shape is <g data-jas-live="compound_shape">
-    // (REFERENCE_GRAPH.md Phase 2): rebuild it instead of demoting to
-    // a plain Group. Operation comes from data-jas-operation.
-    if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("compound_shape") {
-        let operation = match node.attrs.get("data-jas-operation").map(|s| s.as_str()) {
-            Some("subtract_front") => crate::geometry::live::CompoundOperation::SubtractFront,
-            Some("intersection") => crate::geometry::live::CompoundOperation::Intersection,
-            Some("exclude") => crate::geometry::live::CompoundOperation::Exclude,
-            _ => crate::geometry::live::CompoundOperation::Union,
-        };
-        let mut common = common;
-        if !says_current_compound_schema(node) {
-            common.transform = crate::geometry::live::without_carried_transform(
-                common.transform, &worn_as_saved);
-        }
-        return Some(Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
-            crate::geometry::live::CompoundShape {
-                operation, operands: children,
-                fill: parse_fill(node), stroke: parse_stroke(node), common,
-            },
-        )));
-    }
-    // A Transformed wrapper is <g data-jas-live="transformed"> around
-    // exactly ONE child (route 4). Its `transform` is W·M; the split
-    // rides `data-jas-matrix` (M) and `data-jas-own-transform` (W).
-    // Without the split (a hand-written file) the whole `transform`
-    // is the matrix and there is no wrapper transform: the same
-    // picture. Any other child count is not a wrapper and falls
-    // through to a plain group.
-    if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed")
-        && children.len() == 1
-    {
-        let (matrix, own) = match parse_matrix_attr(node, "data-jas-matrix") {
-            Some(m) => (m, parse_matrix_attr(node, "data-jas-own-transform")),
-            None => (common.transform.unwrap_or(Transform::IDENTITY), None),
-        };
-        let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
-        let mut t = crate::geometry::live::TransformedElem::new(children.remove(0), matrix, scale_strokes);
-        t.common = CommonProps { transform: own, ..common };
-        return Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)));
-    }
-    // Layer detection: only inkscape:groupmode="layer"
-    // promotes a <g> to a Layer. inkscape:label alone is a
-    // Group name (the new common.name path); the parser
-    // already populated common.name from inkscape:label
-    // earlier in parse_common.
-    let group_mode = node.attrs.get("inkscape:groupmode").cloned();
-    // common.name is already populated from inkscape:label
-    // by parse_common; both Layer and Group inherit it from there.
-    // The two container-only flags ride workspace-private attributes
-    // (see `container_blend_attrs`); absent means false, so every
-    // pre-existing file still reads exactly as it was authored.
-    let iso = node.attrs.get("jas:isolated-blending").map(|v| v == "true").unwrap_or(false);
-    let ko = node.attrs.get("jas:knockout-group").map(|v| v == "true").unwrap_or(false);
-    if group_mode.as_deref() == Some("layer") {
-        Some(Element::Layer(LayerElem {
-            children, common, isolated_blending: iso, knockout_group: ko,
-            color: normalize_layer_color(
-                node.attrs.get("jas:layer-color").map(|s| s.as_str())),
-        }))
-    } else {
-        Some(Element::Group(GroupElem {
-            children, common, isolated_blending: iso, knockout_group: ko,
-        }))
-    }
+    None
 }
 
 #[inline(never)]
@@ -5440,6 +5568,10 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let _miter = DefaultMiterScope::enter(if is_old_jas_svg(&root) { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     foreign::settle(&mut root, root_unit);
+    // Row 574: `<use>` expansion during `foreign::settle` can compose shallow
+    // definitions into >64 nested groups; flatten a second time (fast no-op
+    // when depth <= 64).
+    flatten_deep_groups(&mut root);
     let _unit = UserUnitScope::enter(root_unit);
     let _gradients = StdGradientScope::enter(&root);
     let _masks = SvgMasksScope::enter(&root);
@@ -10498,6 +10630,102 @@ mod damaged_path_data_tests {
             })
             .expect("spawn 1 MiB test thread");
         handle.join().expect("10,000 nested groups thread panicked");
+    }
+
+    /// Row 574: `<use>` chains (both expanded and self-painted live copies)
+    /// that compose shallow definitions past depth 64, plus 10,000 nested
+    /// non-container XML tags (`<defs>`, `<unknown>`, `<tspan>`, `<symbol>`),
+    /// must open, draw, click (`hit_test` + `hit_test_deep`), export PDF,
+    /// save, and reopen on a 2 MiB stack without overflowing.
+    #[test]
+    fn svg_row574_use_chains_and_deep_non_containers_open_paint_click_save() {
+        use crate::interpreter::doc_primitives::{hit_test, hit_test_deep, register_document};
+        use crate::interpreter::expr_types::Value;
+
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let h = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100pt" height="100pt" viewBox="0 0 100 100">"#;
+
+                // 1. Expanded <use> chain (50 links x 45 groups = 2,250 groups after settle).
+                let mut defs_exp = format!(
+                    r#"<g id="v0" opacity="0.999">{}<rect x="10" y="10" width="20" height="20"/><rect x="80" y="80" width="1" height="1"/>{}</g>"#,
+                    r#"<g opacity="0.999">"#.repeat(45),
+                    "</g>".repeat(45),
+                );
+                for i in 1..50 {
+                    defs_exp.push_str(&format!(
+                        r##"<g id="v{i}" opacity="0.999">{}<use href="#v{prev}"/><rect x="80" y="80" width="1" height="1"/>{}</g>"##,
+                        r#"<g opacity="0.999">"#.repeat(45),
+                        "</g>".repeat(45),
+                        prev = i - 1,
+                    ));
+                }
+                let use_exp_svg = format!(r##"{h}<defs>{defs_exp}</defs><use href="#v49"/></svg>"##);
+
+                // 2. Self-painted live <use> chain (30 hops x 58 groups = 1,740 effective depth).
+                let mut defs_live = format!(
+                    r#"<g id="s0" opacity="0.999">{}<rect x="10" y="10" width="20" height="20" fill="rgb(255,0,0)" stroke="none"/><rect x="80" y="80" width="1" height="1" fill="rgb(0,0,255)" stroke="none"/>{}</g>"#,
+                    r#"<g opacity="0.999">"#.repeat(58),
+                    "</g>".repeat(58),
+                );
+                for i in 1..31 {
+                    defs_live.push_str(&format!(
+                        r##"<g id="s{i}" opacity="0.999">{}<use href="#s{prev}"/><rect x="80" y="80" width="1" height="1" fill="rgb(0,0,255)" stroke="none"/>{}</g>"##,
+                        r#"<g opacity="0.999">"#.repeat(58),
+                        "</g>".repeat(58),
+                        prev = i - 1,
+                    ));
+                }
+                let live_use_svg = format!(r##"{h}<defs>{defs_live}</defs><use href="#s30"/></svg>"##);
+
+                for (label, svg) in [("use_expand_opacity", &use_exp_svg), ("live_use_1800", &live_use_svg)] {
+                    let doc = open_svg_document(svg);
+                    assert!(max_container_depth(&doc) <= 64, "{label}: depth > 64");
+                    let mut rec = crate::painter::recording::RecordingPainter::new();
+                    crate::document::paint::emit_document(&mut rec, &doc, 0.25);
+                    assert!(!rec.commands().is_empty(), "{label}: paint emitted no commands");
+                    let pdf = crate::geometry::pdf::document_to_pdf(&doc);
+                    assert!(pdf.starts_with(b"%PDF-"), "{label}: PDF failed");
+                    let (h1, h2) = {
+                        let _g = register_document(doc.clone());
+                        (hit_test(15.0, 15.0), hit_test_deep(15.0, 15.0))
+                    };
+                    assert!(matches!(h1, Value::Path(_)), "{label}: hit_test missed: {h1:?}");
+                    assert!(matches!(h2, Value::Path(_)), "{label}: hit_test_deep missed: {h2:?}");
+                    let saved = document_to_svg(&doc);
+                    let reopened = open_svg_document(&saved);
+                    assert!(max_container_depth(&reopened) <= 64, "{label}: reopened depth > 64");
+                }
+
+                // 3. 10,000 nested non-container tags (<defs>, <foo>, <symbol>, <tspan>).
+                let n = 10_000usize;
+                for tag in ["defs", "foo", "symbol"] {
+                    let svg = format!(
+                        "{h}{}<rect width=\"10\" height=\"10\"/>{}</svg>",
+                        format!("<{tag}>").repeat(n),
+                        format!("</{tag}>").repeat(n),
+                    );
+                    let doc = open_svg_document(&svg);
+                    assert!(max_container_depth(&doc) <= 64);
+                    let pdf = crate::geometry::pdf::document_to_pdf(&doc);
+                    assert!(pdf.starts_with(b"%PDF-"), "10k <{tag}> PDF failed");
+                    let saved = document_to_svg(&doc);
+                    assert!(!saved.is_empty());
+                }
+                let tspan_svg = format!(
+                    "{h}<text>{}hi{}</text></svg>",
+                    "<tspan>".repeat(n),
+                    "</tspan>".repeat(n),
+                );
+                let tdoc = open_svg_document(&tspan_svg);
+                let tpdf = crate::geometry::pdf::document_to_pdf(&tdoc);
+                assert!(tpdf.starts_with(b"%PDF-"), "10k <tspan> PDF failed");
+                let tsaved = document_to_svg(&tdoc);
+                assert!(tsaved.contains("hi"), "10k <tspan> lost text content");
+            })
+            .expect("spawn 2 MiB test thread");
+        handle.join().expect("row 574 thread panicked");
     }
 }
 

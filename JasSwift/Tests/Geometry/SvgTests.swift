@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import JasLib
@@ -2741,6 +2742,96 @@ private func visName(_ v: Visibility) -> String {
         let rRects = walkDocWithCtm(cReopened).filter { if case .rect = $0.0 { return true }; return false }
         #expect(rRects.count == 1, "10k <\(tag)> reopened rect count")
     }
+}
+
+/// Row 574: shipped-app open, paint (`CGContext` bitmap), click (`docHitTest` +
+/// `docHitTestDeep`), PDF, and save/reopen on 10,000 nested `<g>`, 64 kept real
+/// `<g>` (transform, opacity/drawApart, clipPath), `<use>` expansion chains
+/// (expanded & live), and 10,000 nested non-container tags.
+@Test @MainActor func svgRow574OpenPaintClickSaveDeepGroupsAndUseChains() throws {
+    let h = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64pt\" height=\"64pt\" viewBox=\"0 0 64 64\">"
+    let leaf = "<rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>"
+    let sib = "<rect x=\"50\" y=\"50\" width=\"1\" height=\"1\" fill=\"rgb(0,0,255)\" stroke=\"none\"/>"
+
+    func check(_ label: String, _ svg: String, expectHit: Bool) throws {
+        let doc = svgToDocument(svg)
+        #expect(maxContainerDepth(doc) <= 64, "\(label): depth > 64")
+        let w = 64, hh = 64
+        var buf = [UInt8](repeating: 0, count: w * hh * 4)
+        let ctx = try #require(CGContext(
+            data: &buf, width: w, height: hh, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        // Flip y to match canvas coordinates (origin top-left).
+        ctx.translateBy(x: 0, y: CGFloat(hh))
+        ctx.scaleBy(x: 1, y: -1)
+        withCanvasRefResolver(DocResolver(doc)) {
+            for layer in doc.layers {
+                drawElement(ctx, .layer(layer))
+            }
+        }
+        if expectHit {
+            let alpha = buf[(15 * w + 15) * 4 + 3]
+            #expect(alpha > 0, "\(label): painted rect at (15,15) had alpha 0")
+            let reg = registerDocument(doc)
+            defer { _ = reg }
+            let h1 = docHitTest(15, 15)
+            let h2 = docHitTestDeep(15, 15)
+            if case .path = h1 {} else { Issue.record("\(label): docHitTest missed: \(h1)") }
+            if case .path = h2 {} else { Issue.record("\(label): docHitTestDeep missed: \(h2)") }
+        }
+        let pdf = documentToPdf(doc)
+        #expect(pdf.starts(with: Data("%PDF-".utf8)), "\(label): PDF export failed")
+        let saved = documentToSvg(doc)
+        #expect(!saved.isEmpty, "\(label): save empty")
+    }
+
+    // 1. 10,000 nested <g>
+    try check("10k_g", h + String(repeating: "<g>", count: 10_000) + leaf + String(repeating: "</g>", count: 10_000) + "</svg>", expectHit: true)
+
+    // 2. 64 kept real <g> with transform, opacity (drawApart), and clip-path
+    try check("64_tf_g",
+              h + String(repeating: "<g transform=\"translate(0,0)\">", count: 64) + leaf
+                + String(repeating: sib + "</g>", count: 64) + "</svg>",
+              expectHit: true)
+    try check("64_opacity_g",
+              h + String(repeating: "<g opacity=\"0.995\">", count: 64) + leaf
+                + String(repeating: sib + "</g>", count: 64) + "</svg>",
+              expectHit: true)
+    try check("64_clip_g",
+              h + "<defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"64\" height=\"64\"/></clipPath></defs>"
+                + String(repeating: "<g clip-path=\"url(#c)\">", count: 64) + leaf
+                + String(repeating: sib + "</g>", count: 64) + "</svg>",
+              expectHit: true)
+
+    // 3. Expanded <use> chain (50 x 45 = 2,250 groups after settle)
+    var defsExp = "<g id=\"v0\" opacity=\"0.999\">" + String(repeating: "<g opacity=\"0.999\">", count: 45)
+        + "<rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/>" + sib + String(repeating: "</g>", count: 45) + "</g>"
+    for i in 1..<50 {
+        defsExp += "<g id=\"v\(i)\" opacity=\"0.999\">" + String(repeating: "<g opacity=\"0.999\">", count: 45)
+            + "<use href=\"#v\(i - 1)\"/>" + sib + String(repeating: "</g>", count: 45) + "</g>"
+    }
+    try check("use_expand_opacity", h + "<defs>" + defsExp + "</defs><use href=\"#v49\"/></svg>", expectHit: true)
+
+    // 4. Live self-painted <use> chain (30 x 58 = 1,740 effective depth)
+    var defsLive = "<g id=\"s0\" opacity=\"0.999\">" + String(repeating: "<g opacity=\"0.999\">", count: 58)
+        + leaf + sib + String(repeating: "</g>", count: 58) + "</g>"
+    for i in 1..<31 {
+        defsLive += "<g id=\"s\(i)\" opacity=\"0.999\">" + String(repeating: "<g opacity=\"0.999\">", count: 58)
+            + "<use href=\"#s\(i - 1)\"/>" + sib + String(repeating: "</g>", count: 58) + "</g>"
+    }
+    try check("live_use_1800", h + "<defs>" + defsLive + "</defs><use href=\"#s30\"/></svg>", expectHit: true)
+
+    // 5. 10,000 nested non-container tags (<defs>, <foo>, <symbol>, <tspan>)
+    for tag in ["defs", "foo", "symbol"] {
+        try check("10k_\(tag)",
+                  h + String(repeating: "<\(tag)>", count: 10_000) + leaf + String(repeating: "</\(tag)>", count: 10_000) + "</svg>",
+                  expectHit: false)
+    }
+    try check("10k_tspan",
+              h + "<text>" + String(repeating: "<tspan>", count: 10_000) + "hi" + String(repeating: "</tspan>", count: 10_000) + "</text></svg>",
+              expectHit: false)
 }
 
 /// Row 607 PR A: `svg_clips/clip_paths.json` — `<clipPath>` on opening and saved `<mask>` round-trip.

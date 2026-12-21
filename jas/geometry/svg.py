@@ -1641,57 +1641,61 @@ def _rgb_to_hex(r: float, g: float, b: float) -> str:
 
 
 def _collect_std_gradients(
-    node: ET.Element,
-    inherited_color: tuple[RgbColor, float] | None,
+    root: ET.Element,
+    init_color: tuple[RgbColor, float] | None,
     out: dict[str, dict],
 ) -> None:
-    here_color = _node_current_color_rgb(node, inherited_color)
-    tag = _strip_ns(node.tag)
-    if tag in ("linearGradient", "radialGradient"):
-        gid = node.get("id")
-        if gid:
-            stops: list[GradientStop] = []
-            for c in node:
-                if _strip_ns(c.tag) != "stop":
-                    continue
-                raw_off = (c.get("offset") or "0").strip()
-                try:
-                    if raw_off.endswith("%"):
-                        off = float(raw_off[:-1].strip()) / 100.0
+    stack: list[tuple[ET.Element, tuple[RgbColor, float] | None]] = [(root, init_color)]
+    while stack:
+        node, inherited_color = stack.pop()
+        here_color = _node_current_color_rgb(node, inherited_color)
+        tag = _strip_ns(node.tag)
+        if tag in ("linearGradient", "radialGradient"):
+            gid = node.get("id")
+            if gid:
+                stops: list[GradientStop] = []
+                for c in node:
+                    if _strip_ns(c.tag) != "stop":
+                        continue
+                    raw_off = (c.get("offset") or "0").strip()
+                    try:
+                        if raw_off.endswith("%"):
+                            off = float(raw_off[:-1].strip()) / 100.0
+                        else:
+                            off = float(raw_off)
+                    except ValueError:
+                        continue
+                    if not math.isfinite(off):
+                        continue
+                    off = min(max(off, 0.0), 1.0)
+                    stop_cur = _node_current_color_rgb(c, here_color)
+                    c_style = _inline_style_map(c)
+                    sc_raw = c_style.get("stop-color", c.get("stop-color"))
+                    so_raw = c_style.get("stop-opacity", c.get("stop-opacity"))
+                    col, col_alpha = _resolve_stop_color(sc_raw, stop_cur)
+                    r, g, b, _ = col.to_rgba()
+                    op = min(max(_safe_float(so_raw, 1.0), 0.0), 1.0) * col_alpha
+                    stops.append(GradientStop(
+                        color=_rgb_to_hex(r, g, b),
+                        location=off * 100.0,
+                        opacity=op * 100.0,
+                        midpoint_to_next=50.0,
+                    ))
+                attrs: dict[str, str] = {}
+                for k, v in node.attrib.items():
+                    if k == f"{{{_XLINK_NS}}}href":
+                        attrs["xlink:href"] = v
                     else:
-                        off = float(raw_off)
-                except ValueError:
-                    continue
-                if not math.isfinite(off):
-                    continue
-                off = min(max(off, 0.0), 1.0)
-                stop_cur = _node_current_color_rgb(c, here_color)
-                c_style = _inline_style_map(c)
-                sc_raw = c_style.get("stop-color", c.get("stop-color"))
-                so_raw = c_style.get("stop-opacity", c.get("stop-opacity"))
-                col, col_alpha = _resolve_stop_color(sc_raw, stop_cur)
-                r, g, b, _ = col.to_rgba()
-                op = min(max(_safe_float(so_raw, 1.0), 0.0), 1.0) * col_alpha
-                stops.append(GradientStop(
-                    color=_rgb_to_hex(r, g, b),
-                    location=off * 100.0,
-                    opacity=op * 100.0,
-                    midpoint_to_next=50.0,
-                ))
-            attrs: dict[str, str] = {}
-            for k, v in node.attrib.items():
-                if k == f"{{{_XLINK_NS}}}href":
-                    attrs["xlink:href"] = v
-                else:
-                    attrs[_strip_ns(k)] = v
-            out[gid] = {
-                "radial": tag == "radialGradient",
-                "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
-                "attrs": attrs,
-                "stops": stops,
-            }
-    for child in node:
-        _collect_std_gradients(child, here_color, out)
+                        attrs[_strip_ns(k)] = v
+                out[gid] = {
+                    "radial": tag == "radialGradient",
+                    "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
+                    "attrs": attrs,
+                    "stops": stops,
+                }
+        children = list(node)
+        for child in reversed(children):
+            stack.append((child, here_color))
 
 
 def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
