@@ -26,8 +26,8 @@ fn u32_at(t: &[u8], at: usize) -> Option<u32> {
 
 /// Apply standard ligatures to a shaped glyph run `(text, glyph_id, width_pt)`.
 ///
-/// Prefers OpenType `GSUB` `liga` when `gsub` yields at least one ligature
-/// lookup; otherwise falls back to Apple AAT `morx` Type-2 ligatures.
+/// Where the font has both tables `morx` alone is read, as HarfBuzz (a browser's
+/// shaper) and Core Text do; `GSUB` `liga` where it has no `morx`.
 /// Substituted glyphs must satisfy `valid(gid)` (in range and drawable).
 pub(crate) fn ligate_run(
     gsub: &[u8],
@@ -38,16 +38,10 @@ pub(crate) fn ligate_run(
     if items.len() < 2 {
         return items;
     }
-    if !gsub.is_empty() {
-        let lookups = parse_gsub_liga_lookups(gsub);
-        if !lookups.is_empty() {
-            return apply_gsub_lookups(&lookups, items, &valid);
-        }
-    }
-    if !morx.is_empty() {
+    if matches!(u16_at(morx, 0), Some(2 | 3)) {
         return apply_morx_ligatures(morx, items, &valid);
     }
-    items
+    apply_gsub_lookups(&parse_gsub_liga_lookups(gsub), items, &valid)
 }
 
 // ---------------------------------------------------------------------------
@@ -69,7 +63,7 @@ fn parse_gsub_liga_lookups(gsub: &[u8]) -> Vec<LigaLookup> {
         return Vec::new();
     }
 
-    let feature_indices = collect_script_feature_indices(gsub, script_off);
+    let feature_indices = collect_script_feature_indices(gsub, script_off).unwrap_or_default();
     let lookup_indices = collect_liga_lookup_indices(gsub, feature_off, &feature_indices);
     if lookup_indices.is_empty() {
         return Vec::new();
@@ -100,7 +94,7 @@ fn parse_gsub_liga_lookups(gsub: &[u8]) -> Vec<LigaLookup> {
 }
 
 /// Collect feature indices referenced by `DFLT` or `latn` `defaultLangSys`.
-/// Empty means fall back to scanning all `liga` records in `FeatureList`.
+/// None for a font that names neither: it says nothing of Latin letters.
 fn collect_script_feature_indices(gsub: &[u8], script_off: usize) -> Option<BTreeSet<usize>> {
     let count = u16_at(gsub, script_off)? as usize;
     let mut picked: Option<usize> = None;
@@ -140,16 +134,14 @@ fn collect_script_feature_indices(gsub: &[u8], script_off: usize) -> Option<BTre
 fn collect_liga_lookup_indices(
     gsub: &[u8],
     feature_off: usize,
-    allowed: &Option<BTreeSet<usize>>,
+    allowed: &BTreeSet<usize>,
 ) -> Vec<usize> {
     let Some(fcount) = u16_at(gsub, feature_off).map(usize::from) else {
         return Vec::new();
     };
     let mut seen = BTreeSet::new();
     for i in 0..fcount.min(1024) {
-        if let Some(allow) = allowed
-            && !allow.contains(&i)
-        {
+        if !allowed.contains(&i) {
             continue;
         }
         let Some(rec) = feature_off.checked_add(2).and_then(|o| o.checked_add(6 * i)) else {
@@ -795,6 +787,46 @@ mod tests {
             (" ".into(), 3, 2.5),
             ("ff".into(), 9, 6.0),
         ]);
+    }
+
+    fn an_ffi() -> Vec<(String, u16, f64)> {
+        vec![("f".into(), 1, 3.0), ("f".into(), 1, 3.0), ("i".into(), 2, 2.0)]
+    }
+
+    /// A font that names neither its Latin script nor a default one says nothing of
+    /// Latin letters: HarfBuzz joins none of `office` in Laila, whose scripts are those
+    /// of India.
+    #[test]
+    fn a_script_the_font_does_not_name_joins_nothing() {
+        let joined = |gsub: &[u8]| ligate_run(gsub, &[], an_ffi(), |g| g > 0 && g < 20).len() == 1;
+        let mut gsub = synth_gsub_ext_cov2();
+        assert_eq!(&gsub[12..16], b"latn");
+        assert!(joined(&gsub), "control: its Latin script");
+        gsub[12..16].copy_from_slice(b"DFLT");
+        assert!(joined(&gsub), "control: the default script");
+        gsub[12..16].copy_from_slice(b"dev2");
+        assert!(!joined(&gsub), "another script alone");
+        gsub[12..16].copy_from_slice(b"DFLT");
+        gsub[18..20].copy_from_slice(&[0, 0]);
+        assert!(!joined(&gsub), "a default script with no language of its own");
+    }
+
+    /// Where a font has both tables `morx` speaks, as in HarfBuzz and Core Text: what
+    /// `GSUB` alone would join stays apart.
+    #[test]
+    fn a_font_with_both_tables_is_read_by_morx() {
+        let gsub = synth_gsub_ext_cov2();
+        // One chain, with nothing in it.
+        let morx = [0u8, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0];
+        let run = |morx: &[u8]| ligate_run(&gsub, morx, an_ffi(), |g| g > 0 && g < 20).len();
+        assert_eq!((run(&[]), run(&morx), run(&[0xff; 24])), (1, 3, 1), "no morx, a morx, and bytes that are none");
+        // Futura Bold has an ffi in GSUB and none in morx: `hb-shape` gives o f fi c e.
+        if let Ok(bytes) = std::fs::read("/System/Library/Fonts/Supplemental/Futura.ttc")
+            && let Some(font) = FontFile::read(&bytes, "Futura-Bold")
+        {
+            let items = "office".chars().map(|c| (c.to_string(), font.glyph(c).unwrap(), 5.0)).collect();
+            assert_eq!(font.ligate(items).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["o", "f", "fi", "c", "e"]);
+        }
     }
 
     #[test]
