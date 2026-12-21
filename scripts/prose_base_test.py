@@ -38,11 +38,11 @@ def block(path, D):
 
 
 def git(cwd, *a, inp=None):
-    return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, check=True, input=inp).stdout.strip()
+    return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True, input=inp).stdout.strip()
 
 
 def commit(cwd, msg, fname, text):
-    with open(os.path.join(cwd, fname), "w") as f:
+    with open(os.path.join(cwd, fname), "w", encoding="utf-8", newline="") as f:
         f.write(text + "\n")
     git(cwd, "add", fname); git(cwd, "commit", "-q", "-m", msg)
     return git(cwd, "rev-parse", "HEAD")
@@ -59,7 +59,7 @@ def scenario(D):
                       GIT_CEILING_DIRECTORIES=td)
     stub = os.path.join(td, "bin"); os.makedirs(stub)
     for py in ("python", "python3"):
-        with open(os.path.join(stub, py), "w") as f:
+        with open(os.path.join(stub, py), "w", encoding="utf-8", newline="") as f:
             f.write('#!/bin/bash\nprintf "%s\\n" "$*" >> "$PYLOG"\nexit 0\n')
         os.chmod(os.path.join(stub, py), 0o755)
     try:
@@ -88,10 +88,10 @@ def scenario(D):
             e = dict(os.environ, PYLOG=log, PATH=stub + ":" + os.environ["PATH"])
             # a child bash sources $BASH_ENV (on a workstation it can put a real python ahead of the stub); the runner's shell has neither
             e.pop("BASH_ENV", None); e.pop("ENV", None)
-            r = subprocess.run(["bash", "-e", "-c", pb[0]], cwd=w, env=e, capture_output=True, text=True)
-            bases = re.findall(r"--base (\S+)", open(log).read()) if os.path.exists(log) else []
+            r = subprocess.run(["bash", "-e", "-c", pb[0]], cwd=w, env=e, capture_output=True, text=True, encoding="utf-8")
+            bases = re.findall(r"--base (\S+)", open(log, encoding="utf-8").read()) if os.path.exists(log) else []
             res = subprocess.run(["git", "rev-parse", "--verify", "--quiet", bases[0] + "^{commit}"], cwd=w,
-                                 capture_output=True, text=True).stdout.strip() if len(bases) == 1 else ""
+                                 capture_output=True, text=True, encoding="utf-8").stdout.strip() if len(bases) == 1 else ""
             got = f"rc{r.returncode}:{('refs/remotes/origin/' + D) if res == want_mb else (res[:12] or 'unresolved')}"
             if decoy: git(w, decoy[0], "-d" if decoy[0] == T else "-D", f"origin/{D}")
             ok = got == f"rc0:refs/remotes/origin/{D}"
