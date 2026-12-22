@@ -2380,7 +2380,12 @@ pub(crate) mod tests {
     }
 
     fn drawn_page(pdf: &[u8]) -> Option<(usize, Vec<u8>)> {
-        let out = of_a_reader("pdftoppm", &["-r", "72", "-f", "1", "-l", "1", "-"], pdf)?;
+        drawn_page_at(1, pdf)
+    }
+
+    /// The same page at `dots` pixels a point.
+    fn drawn_page_at(dots: usize, pdf: &[u8]) -> Option<(usize, Vec<u8>)> {
+        let out = of_a_reader("pdftoppm", &["-r", &(72 * dots).to_string(), "-f", "1", "-l", "1", "-"], pdf)?;
         // P6, width, height, 255, then three bytes a pixel.
         let mut at = 0;
         let mut word = || {
@@ -2644,10 +2649,14 @@ pub(crate) mod tests {
         let red = row.chunks(3).filter(|p| *p == [220, 20, 60]).count();
         if width != 160 || red != 120 { wrong.push(format!("the bleed: {red} of {width} across are red, want 120 of 160")); }
         compared += 1;
+        // This reader paints a pixel of a gradient in the colour of the pixel's top
+        // left corner, where the corpus has the colour in the middle: half a pixel
+        // is 10 of 255 on a steep one. At four dots a point one of them has its
+        // corner in that middle.
         for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
-            let Some((width, px)) = printed_page(&doc) else { return };
+            let Some((width, px)) = drawn_page_at(4, &crate::geometry::pdf::document_to_pdf(&doc)) else { return };
             wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
-                let i = (y as usize * width + x as usize) * 3;
+                let i = ((4 * y as usize + 2) * width + 4 * x as usize + 2) * 3;
                 [px[i], px[i + 1], px[i + 2]]
             }));
             compared += 1;

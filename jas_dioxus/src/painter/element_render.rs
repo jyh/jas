@@ -77,7 +77,7 @@ use crate::geometry::element::{
 
 use super::capability::{Capability, Caps};
 use super::{
-    BlendMode, Brush, ColorStop, EllipseArc, LinearGradient, Mask, Painter, RadialGradient, Rect, StrokeStyle,
+    Again, BlendMode, Brush, ColorStop, EllipseArc, LinearGradient, Mask, Painter, RadialGradient, Rect, StrokeStyle,
     TextRun,
 };
 
@@ -1447,6 +1447,7 @@ impl<'a> OpaqueShape<'a> {
             Brush::Solid(c) => Brush::Solid(Self::color(c)),
             Brush::Linear(g) => Brush::Linear(LinearGradient { stops: Self::stops(&g.stops), ..g.clone() }),
             Brush::Radial(g) => Brush::Radial(RadialGradient { stops: Self::stops(&g.stops), ..g.clone() }),
+            Brush::Again(a) => Brush::Again(Box::new(Again { one: Self::brush(&a.one), ..**a })),
         }
     }
 

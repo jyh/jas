@@ -136,7 +136,7 @@ fn a_repeated_gradient_is_said_as_far_as_the_shape_is_painted() {
         rec.commands().iter().find_map(|c| match c {
             Command::FillRect { brush, .. } | Command::StrokeRect { brush, .. } | Command::FillPath { brush, .. } if !matches!(brush, Brush::Solid(_)) => Some(brush.clone()),
             _ => None,
-        }).expect("a gradient")
+        }).map(|b| match b { Brush::Again(a) => a.said(), b => b }).expect("a gradient")
     };
     let stops = |last: f64| [0.0, last].map(|location| GradientStop { location, ..radial_grad().stops[0] }).to_vec();
     // The box's line is 141.4 long, so one length is 14.1 and the box from 0 to 100 has 7.07 of them.

@@ -289,7 +289,10 @@ part to what the contract has:
 
 - *Focus*: the contract's radial is two circles, the first of radius 0 on the
   focus.
-- *Repeat and reflect*: more stops. The end of the gradient is moved out, by
+- *Repeat and reflect*: the brush is one length of the gradient, whether it
+  mirrors, and how many lengths are painted. Direct2D repeats a gradient by
+  itself and draws the one length. The gradients of the other painters only pad,
+  so theirs is one with more stops: its end is moved out, by
   whole lengths, until it passes the farthest corner that is painted, and the
   stops are said again in each length, turned round in every second one for
   `reflect`. For a radial with a focus the end circle moves along the line from
@@ -313,6 +316,8 @@ Stops said again are exact in Chrome: on a line of 1,024 pixels it drew 256
 lengths with no pixel wrong. CoreGraphics reads a gradient at 1,040 places,
 however it is said, so there a colour may stand up to a thousandth of the painted
 width from its place: within 2 of 255 up to 16 lengths, 8 at 64 and 31 at 256.
+Direct2D reads one from a smaller table, and stops said again were 8 of 255 out at
+five lengths. That is why it draws the one length and repeats it.
 
 **How it is known to be right.** `test_fixtures/svg_gradients/radial_fields.json`
 is the wire form and the rule of old files. `test_fixtures/paint/radials.json` is

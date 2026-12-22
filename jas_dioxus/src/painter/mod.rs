@@ -337,6 +337,20 @@ pub enum Brush {
     Solid(Color),
     Linear(LinearGradient),
     Radial(RadialGradient),
+    Again(Box<Again>),
+}
+
+/// A gradient that goes on past its ends: `one` length of it, its stops from 0 to
+/// 1, drawn again on both sides, and turned round in every second length where it
+/// `mirror`s. All that is painted lies in the lengths `from` up to `to`; `one` is
+/// number 0. A backend whose gradients repeat by themselves draws `one`; one whose
+/// gradients only pad draws [`Again::said`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Again {
+    pub one: Brush,
+    pub mirror: bool,
+    pub from: i64,
+    pub to: i64,
 }
 
 /// Stroke geometry. `dash` is the pattern (empty = solid); there is NO dash

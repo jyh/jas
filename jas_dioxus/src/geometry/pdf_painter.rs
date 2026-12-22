@@ -194,7 +194,7 @@ impl<'a> PdfPainter<'a> {
                 if inside { colour += &format!("{rgb}rg\n"); }
                 if edge { colour += &format!("{rgb}RG\n"); }
             }
-            Brush::Linear(_) | Brush::Radial(_) => {
+            Brush::Linear(_) | Brush::Radial(_) | Brush::Again(_) => {
                 let Some((stops, shading, whole)) = shading_of(brush) else { return };
                 match whole {
                     Some(a) => alpha *= a,
@@ -623,6 +623,7 @@ fn arc_path(a: &EllipseArc) -> Vec<PathCommand> {
 /// where it is one alpha. None for one that paints nothing.
 fn shading_of(brush: &Brush) -> Option<(Vec<ColorStop>, String, Option<f64>)> {
     let (kind, coords, stops) = match brush {
+        Brush::Again(a) => return shading_of(&a.said()),
         Brush::Linear(g) if (g.x0, g.y0) != (g.x1, g.y1) => (2, vec![g.x0, g.y0, g.x1, g.y1], &g.stops),
         Brush::Radial(g) if (g.x0, g.y0, g.r0) != (g.x1, g.y1, g.r1) => (3, vec![g.x0, g.y0, g.r0, g.x1, g.y1, g.r1], &g.stops),
         _ => return None,
