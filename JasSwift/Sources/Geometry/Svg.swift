@@ -5001,7 +5001,7 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool) -> Bool 
     if nonNegative && v < 0.0 { return false }
     let unit = String(decoding: bytes[i..<bytes.count], as: UTF8.self).lowercased()
     switch unit {
-    case "", "px", "in", "cm", "mm", "pt", "pc", "em", "rem", "ex", "ch", "%":
+    case "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%":
         return true
     default:
         return false
@@ -5090,9 +5090,75 @@ private func cssTrim(_ s: Substring) -> String {
 
 /// `prop: value; ...` — a rule body or an inline `style`. Presentation
 /// properties only; names are case-insensitive.
+private func splitCssDeclarationsTopLevel(_ body: String) -> [Substring] {
+    var items: [Substring] = []
+    var start = body.startIndex
+    var quote: Character? = nil
+    var escaped = false
+    var paren = 0
+    var i = body.startIndex
+    while i < body.endIndex {
+        let ch = body[i]
+        if let q = quote {
+            if escaped {
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == q {
+                quote = nil
+            }
+        } else if ch == "'" || ch == "\"" {
+            quote = ch
+        } else if ch == "(" {
+            paren += 1
+        } else if ch == ")" && paren > 0 {
+            paren -= 1
+        } else if ch == ";" && paren == 0 {
+            items.append(body[start..<i])
+            start = body.index(after: i)
+        }
+        i = body.index(after: i)
+    }
+    items.append(body[start..<body.endIndex])
+    return items
+}
+
+private func findCssBlockEnd(_ s: Substring, from open: Substring.Index) -> Substring.Index? {
+    var quote: Character? = nil
+    var escaped = false
+    var paren = 0
+    var brace = 0
+    var i = open
+    while i < s.endIndex {
+        let ch = s[i]
+        if let q = quote {
+            if escaped {
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == q {
+                quote = nil
+            }
+        } else if ch == "'" || ch == "\"" {
+            quote = ch
+        } else if ch == "(" {
+            paren += 1
+        } else if ch == ")" && paren > 0 {
+            paren -= 1
+        } else if ch == "{" && paren == 0 {
+            brace += 1
+        } else if ch == "}" && paren == 0 {
+            brace -= 1
+            if brace == 0 { return i }
+        }
+        i = s.index(after: i)
+    }
+    return nil
+}
+
 private func parseCssDeclarations(_ body: String) -> [CssDecl] {
     var out: [CssDecl] = []
-    for item in body.split(separator: ";", omittingEmptySubsequences: false) {
+    for item in splitCssDeclarationsTopLevel(body) {
         guard let colon = item.firstIndex(of: ":") else { continue }
         let prop = cssTrim(item[..<colon]).lowercased()
         var value = cssTrim(item[item.index(after: colon)...])
@@ -5186,16 +5252,18 @@ private func parseStyleSheet(_ text: String) -> [CssRule] {
             rest = skipAtRule(rest)
             continue
         }
-        guard let open = rest.firstIndex(of: "{"),
-              let close = rest[open...].firstIndex(of: "}") else { break }
-        let decls = parseCssDeclarations(String(rest[rest.index(after: open)..<close]))
+        guard let open = rest.firstIndex(of: "{") else { break }
+        let close = findCssBlockEnd(rest, from: open)
+        let body: Substring = close.map { rest[rest.index(after: open)..<$0] } ?? rest[rest.index(after: open)...]
+        let decls = parseCssDeclarations(String(body))
         for sel in rest[..<open].split(separator: ",", omittingEmptySubsequences: false) {
             if let (steps, weight) = parseSelector(sel) {
                 rules.append(CssRule(steps: steps, weight: weight, decls: decls, order: order))
             }
         }
         order += 1
-        rest = rest[rest.index(after: close)...]
+        guard let c = close else { break }
+        rest = rest[rest.index(after: c)...]
     }
     return rules
 }

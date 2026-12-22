@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — flat 3D CSS transforms, `Q` unit, EOF-closed CSS transform functions, and `transform: inherit` (every app)
+
+**Affects:** Imported SVG files using flat 3D CSS `transform` functions (`translate3d`, `translateZ`, `rotateZ`, `scale3d`, `scaleZ`, `rotate3d`, `matrix3d`), quarter-millimetre `q`/`Q` lengths, an unclosed `)` at the end of a CSS `transform` value, or `transform: inherit`.
+
+**What changed.** Previously, any 3D function name (e.g. `translate3d(5px,6px,0)`, `rotateZ(20deg)`, `translateZ(0)`) caused the entire CSS `transform` list to be rejected, `q`/`Q` lengths were refused, an unclosed trailing `)` in CSS `transform` was rejected, and `transform: inherit` kept the element's SVG `transform` attribute instead of inheriting its parent's transform (`none` on root children). All three SVG readers (Python, Rust, Swift) now project flat 3D CSS transform functions to 2D, convert `q`/`Q` (`1q = 1/4 mm`), auto-close EOF-truncated CSS transform functions per CSS Syntax 3 §5.4.8, and resolve `transform: inherit` from the parent element, matching Chrome.
+
+**Pinned by:** `test_fixtures/svg_css/css_transform.json` (14 new twin cases, floor 81, read by Python `test_svg_css_transform_corpus`, Rust `svg_css_transform_corpus`, and Swift `svgCssTransformCorpus`).
+
 ## 2026-12-22 — a cut, a copy or an undo typed in a text box acts on the text (web)
 
 **Affects:** The web app, with the caret in a panel's or a dialog's text box.

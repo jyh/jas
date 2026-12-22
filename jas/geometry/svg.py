@@ -4615,6 +4615,7 @@ def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) ->
         "in": 96.0,
         "cm": 96.0 / 2.54,
         "mm": 96.0 / 25.4,
+        "q": 96.0 / 101.6,
         "pt": 96.0 / 72.0,
         "pc": 16.0,
     }.get(unit)
@@ -4780,6 +4781,8 @@ def _parse_css_length_or_pct(raw: str, whole: float, font: float, allow_unitless
         out = v * (96.0 / 2.54)
     elif u == "mm":
         out = v * (96.0 / 25.4)
+    elif u == "q":
+        out = v * (96.0 / 101.6)
     elif u == "pt":
         out = v * (96.0 / 72.0)
     elif u == "pc":
@@ -4837,12 +4840,12 @@ def _parse_css_scale_arg(raw: str) -> float | None:
 def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float) -> tuple[bool, Transform | None]:
     """Parse a CSS `transform` value in user units.
     Returns `(True, Transform)` on valid function list, `(True, None)` on
-    `none`/`initial`/`unset`/`revert`, and `(False, None)` on invalid syntax."""
+    `none`/`initial`/`unset`/`revert`/`inherit`, and `(False, None)` on invalid syntax."""
     rest = _trim_svg_ws(val)
     if not rest:
         return (False, None)
     low = rest.lower() if rest.isascii() else ""
-    if low in ("none", "initial", "unset", "revert"):
+    if low in ("none", "initial", "unset", "revert", "inherit"):
         return (True, None)
     acc: Transform | None = None
     while rest:
@@ -4850,12 +4853,16 @@ def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float)
         if open_i <= 0:
             return (False, None)
         name_raw = rest[:open_i]
-        if not name_raw.isascii() or not name_raw.isalpha():
+        if not name_raw.isascii() or not name_raw[0].isalpha() or not name_raw.isalnum():
             return (False, None)
         close_i = rest.find(")", open_i + 1)
         if close_i < 0:
-            return (False, None)
-        inner = rest[open_i + 1:close_i]
+            # CSS Syntax 3 §5.4.8: EOF closes an unclosed function at the end.
+            inner = rest[open_i + 1:]
+            next_rest = ""
+        else:
+            inner = rest[open_i + 1:close_i]
+            next_rest = _trim_svg_ws(rest[close_i + 1:])
         if "(" in inner:
             return (False, None)
         parts = [_trim_svg_ws(p) for p in inner.split(",")]
@@ -4867,10 +4874,22 @@ def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float)
             if any(x is None for x in nums):
                 return (False, None)
             f = Transform(a=nums[0], b=nums[1], c=nums[2], d=nums[3], e=nums[4], f=nums[5])
+        elif name == "matrix3d" and len(parts) == 16:
+            nums = [_parse_svg_number_strict(p) for p in parts]
+            if any(x is None for x in nums):
+                return (False, None)
+            f = Transform(a=nums[0], b=nums[1], c=nums[4], d=nums[5], e=nums[12], f=nums[13])
         elif name == "translate" and len(parts) in (1, 2):
             tx = _parse_css_length_or_pct(parts[0], ref_w, font, False)
             ty = _parse_css_length_or_pct(parts[1], ref_h, font, False) if len(parts) == 2 else 0.0
             if tx is None or ty is None:
+                return (False, None)
+            f = Transform.translate(tx, ty)
+        elif name == "translate3d" and len(parts) == 3:
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False)
+            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False)
+            tz = _parse_css_length_only(parts[2], font, False)
+            if tx is None or ty is None or tz is None:
                 return (False, None)
             f = Transform.translate(tx, ty)
         elif name == "translatex" and len(parts) == 1:
@@ -4883,10 +4902,22 @@ def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float)
             if ty is None:
                 return (False, None)
             f = Transform.translate(0.0, ty)
+        elif name == "translatez" and len(parts) == 1:
+            tz = _parse_css_length_only(parts[0], font, False)
+            if tz is None:
+                return (False, None)
+            f = Transform()
         elif name == "scale" and len(parts) in (1, 2):
             sx = _parse_css_scale_arg(parts[0])
             sy = _parse_css_scale_arg(parts[1]) if len(parts) == 2 else sx
             if sx is None or sy is None:
+                return (False, None)
+            f = Transform.scale(sx, sy)
+        elif name == "scale3d" and len(parts) == 3:
+            sx = _parse_css_scale_arg(parts[0])
+            sy = _parse_css_scale_arg(parts[1])
+            sz = _parse_css_scale_arg(parts[2])
+            if sx is None or sy is None or sz is None:
                 return (False, None)
             f = Transform.scale(sx, sy)
         elif name == "scalex" and len(parts) == 1:
@@ -4899,11 +4930,39 @@ def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float)
             if sy is None:
                 return (False, None)
             f = Transform.scale(1.0, sy)
-        elif name == "rotate" and len(parts) == 1:
+        elif name == "scalez" and len(parts) == 1:
+            sz = _parse_css_scale_arg(parts[0])
+            if sz is None:
+                return (False, None)
+            f = Transform()
+        elif name in ("rotate", "rotatez") and len(parts) == 1:
             deg = _parse_css_angle_deg(parts[0])
             if deg is None:
                 return (False, None)
             f = Transform.rotate(deg)
+        elif name == "rotate3d" and len(parts) == 4:
+            rx_v = _parse_svg_number_strict(parts[0])
+            ry_v = _parse_svg_number_strict(parts[1])
+            rz_v = _parse_svg_number_strict(parts[2])
+            deg = _parse_css_angle_deg(parts[3])
+            if rx_v is None or ry_v is None or rz_v is None or deg is None:
+                return (False, None)
+            norm = math.sqrt(rx_v * rx_v + ry_v * ry_v + rz_v * rz_v)
+            if norm == 0.0:
+                f = Transform()
+            else:
+                ux, uy, uz = rx_v / norm, ry_v / norm, rz_v / norm
+                rad = math.radians(deg)
+                c_v, s_v = math.cos(rad), math.sin(rad)
+                omc = 1.0 - c_v
+                f = Transform(
+                    a=c_v + ux * ux * omc,
+                    b=ux * uy * omc + uz * s_v,
+                    c=ux * uy * omc - uz * s_v,
+                    d=c_v + uy * uy * omc,
+                    e=0.0,
+                    f=0.0,
+                )
         elif name == "skew" and len(parts) in (1, 2):
             ax = _parse_css_angle_deg(parts[0])
             ay = _parse_css_angle_deg(parts[1]) if len(parts) == 2 else 0.0
@@ -4935,7 +4994,7 @@ def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float)
         if not all(math.isfinite(x) for x in (f.a, f.b, f.c, f.d, f.e, f.f)):
             return (False, None)
         acc = f if acc is None else acc.multiply(f)
-        rest = _trim_svg_ws(rest[close_i + 1:])
+        rest = next_rest
     return (True, acc)
 
 
@@ -5142,7 +5201,14 @@ def _node_needs_bbox_transform(node: ET.Element) -> bool:
     return tb in ("fill-box", "stroke-box")
 
 
-def _settle_transform(node: ET.Element, ref_w: float, ref_h: float, font: float, unit: float) -> None:
+def _settle_transform(
+    node: ET.Element,
+    ref_w: float,
+    ref_h: float,
+    font: float,
+    unit: float,
+    parent_tf: Transform | None = None,
+) -> None:
     """Resolve CSS `transform`, `transform-origin`, and `transform-box` into a plain SVG `transform` attribute."""
     if not any(k in node.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS):
         return
@@ -5161,12 +5227,15 @@ def _settle_transform(node: ET.Element, ref_w: float, ref_h: float, font: float,
 
     tf: Transform | None
     if css_tf is not None:
-        ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font)
-        if ok:
-            tf = parsed
+        if _trim_svg_ws(css_tf).lower() == "inherit":
+            tf = parent_tf
         else:
-            raw_attr = node.attrib.get("transform")
-            tf = _parse_transform_str(raw_attr, scale_lengths=False) if raw_attr is not None else None
+            ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font)
+            if ok:
+                tf = parsed
+            else:
+                raw_attr = node.attrib.get("transform")
+                tf = _parse_transform_str(raw_attr, scale_lengths=False) if raw_attr is not None else None
     else:
         raw_attr = node.attrib.get("transform")
         tf = _parse_transform_str(raw_attr, scale_lengths=False) if raw_attr is not None else None
@@ -5192,7 +5261,7 @@ _CSS_GEOMETRY_PROPERTIES: frozenset[str] = frozenset({
     "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d",
 })
 _CSS_GEOMETRY_LENGTH_UNITS: frozenset[str] = frozenset({
-    "", "px", "in", "cm", "mm", "pt", "pc", "em", "rem", "ex", "ch", "%",
+    "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%",
 })
 
 
@@ -5328,10 +5397,72 @@ def _strip_css_comments(s: str) -> str:
     return "".join(out)
 
 
+def _split_css_declarations_top_level(body: str) -> list[str]:
+    """Split CSS declarations on top-level `;` only (outside quotes and `(...)`,
+    per CSS Syntax 3 §5.4.7–§5.4.8 so an unclosed `(` swallows `;`)."""
+    items: list[str] = []
+    start = 0
+    quote = ""
+    escaped = False
+    paren = 0
+    for i, ch in enumerate(body):
+        if quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == ";" and paren == 0:
+            items.append(body[start:i])
+            start = i + 1
+    items.append(body[start:])
+    return items
+
+
+def _find_css_block_end(s: str, open_idx: int) -> int | None:
+    """Find matching `}` for `{` at `open_idx`, ignoring quotes and `(...)`
+    blocks (CSS Syntax 3 §5.4.7–§5.4.8). Returns `None` if closed by EOF."""
+    quote = ""
+    escaped = False
+    paren = 0
+    brace = 0
+    for i in range(open_idx, len(s)):
+        ch = s[i]
+        if quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "{" and paren == 0:
+            brace += 1
+        elif ch == "}" and paren == 0:
+            brace -= 1
+            if brace == 0:
+                return i
+    return None
+
+
 def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
     """Parse `prop: value [!important]; ...`, keeping only presentation properties."""
     out: list[tuple[str, str, bool]] = []
-    for item in body.split(";"):
+    for item in _split_css_declarations_top_level(body):
         colon = item.find(":")
         if colon < 0:
             continue
@@ -5496,17 +5627,18 @@ def _parse_css_stylesheet(
         open_idx = rest.find("{")
         if open_idx < 0:
             break
-        close_idx = rest.find("}", open_idx)
-        if close_idx < 0:
-            break
+        close_idx = _find_css_block_end(rest, open_idx)
         selectors = rest[:open_idx]
-        decls = _parse_css_declarations(rest[open_idx + 1:close_idx])
+        body = rest[open_idx + 1:] if close_idx is None else rest[open_idx + 1:close_idx]
+        decls = _parse_css_declarations(body)
         for sel in selectors.split(","):
             parsed = _parse_css_selector(sel)
             if parsed is not None:
                 steps, weight = parsed
                 rules.append((steps, weight, decls, order))
         order += 1
+        if close_idx is None:
+            break
         rest = rest[close_idx + 1:]
     return rules
 
@@ -6323,7 +6455,7 @@ def _round_half_away(v: float) -> float:
 
 
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "keep_spaces", "hidden", "unit")
+    __slots__ = ("named", "wide", "tall", "font", "keep_spaces", "hidden", "unit", "parent_tf")
 
     def __init__(
         self,
@@ -6334,6 +6466,7 @@ class _SettleAbove:
         keep_spaces: bool,
         hidden: bool,
         unit: float,
+        parent_tf: Transform | None = None,
     ) -> None:
         self.named = named
         self.wide = wide
@@ -6342,11 +6475,12 @@ class _SettleAbove:
         self.keep_spaces = keep_spaces
         self.hidden = hidden
         self.unit = unit
+        self.parent_tf = parent_tf
 
     def clone(self) -> "_SettleAbove":
         return _SettleAbove(
             dict(self.named), self.wide, self.tall, self.font,
-            self.keep_spaces, self.hidden, self.unit,
+            self.keep_spaces, self.hidden, self.unit, self.parent_tf,
         )
 
 
@@ -6872,7 +7006,7 @@ def _settle_node(
     while stack:
         is_exit, node, is_node_root, in_text, above = stack.pop()
         if is_exit:
-            _settle_transform(node, above.wide, above.tall, above.font, above.unit)
+            _settle_transform(node, above.wide, above.tall, above.font, above.unit, above.parent_tf)
             continue
         while True:
             here = above.clone()
@@ -6895,7 +7029,7 @@ def _settle_node(
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
             if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.parent_tf)
             if local == "use" or opened == "":
                 _move_to_place(node, here.wide, here.tall, here.font)
             if opened is not None:
@@ -6938,7 +7072,7 @@ def _settle_node(
                 here.wide, here.tall = 1.0, 1.0
             elif local == "text":
                 _settle_text(node, here, g_tag, text_tag, tspan_tag)
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.parent_tf)
                 continue
             elif local in _SETTLE_SHAPES:
                 diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
@@ -6963,14 +7097,20 @@ def _settle_node(
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS)
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.parent_tf)
                 continue
 
         if "data-jas-live" in node.attrib:
             here.named.clear()
 
         if not is_node_root and _node_needs_bbox_transform(node):
-            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit)))
+            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.parent_tf)))
+
+        if is_node_root:
+            here.parent_tf = None
+        else:
+            raw_own_tf = node.attrib.get("transform")
+            here.parent_tf = _parse_transform_str(raw_own_tf, scale_lengths=False) if raw_own_tf is not None else None
 
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):

@@ -170,6 +170,7 @@ pub(super) fn length(s: &str, whole: f64, font: f64) -> Option<f64> {
         "in" => v * 96.0,
         "cm" => v * (96.0 / 2.54),
         "mm" => v * (96.0 / 25.4),
+        "q" => v * (96.0 / 101.6),
         "pt" => v * (96.0 / 72.0),
         "pc" => v * 16.0,
         "em" | "rem" => v * font,
@@ -723,6 +724,8 @@ struct Above {
     hidden: bool,
     /// Points in a user unit.
     unit: f64,
+    /// Parent element's settled 2D transform (for CSS `transform: inherit`).
+    parent_tf: Option<Transform>,
 }
 
 /// Settle a whole file, its style sheet already applied.
@@ -735,7 +738,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
         }
     };
     open_uses(root);
-    settle_node(root, &Above { named: HashMap::new(), wide, tall, font: 16.0, keep_spaces: false, hidden: false, unit }, true, 0);
+    settle_node(root, &Above { named: HashMap::new(), wide, tall, font: 16.0, keep_spaces: false, hidden: false, unit, parent_tf: None }, true, 0);
 }
 
 pub(super) fn view_box(node: &XmlNode) -> Option<[f64; 4]> {
@@ -788,6 +791,7 @@ fn parse_css_length_or_pct(raw: &str, whole: f64, font: f64, allow_unitless: boo
         "in" => v * 96.0,
         "cm" => v * (96.0 / 2.54),
         "mm" => v * (96.0 / 25.4),
+        "q" => v * (96.0 / 101.6),
         "pt" => v * (96.0 / 72.0),
         "pc" => v * 16.0,
         "em" | "rem" => v * font,
@@ -831,7 +835,7 @@ fn parse_css_scale_arg(raw: &str) -> Option<f64> {
 }
 
 /// Parse a CSS `transform` value in user units.
-/// `None` = invalid syntax; `Some(None)` = `none`/`initial`/`unset`/`revert`;
+/// `None` = invalid syntax; `Some(None)` = `none`/`initial`/`unset`/`revert`/`inherit`;
 /// `Some(Some(t))` = valid composed transform.
 fn parse_css_transform_list(val: &str, ref_w: f64, ref_h: f64, font: f64) -> Option<Option<Transform>> {
     let mut rest = trim_svg_ws(val);
@@ -839,7 +843,7 @@ fn parse_css_transform_list(val: &str, ref_w: f64, ref_h: f64, font: f64) -> Opt
     if rest.is_ascii()
         && matches!(
             rest.to_ascii_lowercase().as_str(),
-            "none" | "initial" | "unset" | "revert"
+            "none" | "initial" | "unset" | "revert" | "inherit"
         )
     {
         return Some(None);
@@ -849,11 +853,20 @@ fn parse_css_transform_list(val: &str, ref_w: f64, ref_h: f64, font: f64) -> Opt
         let open = rest.find('(')?;
         if open == 0 { return None; }
         let name_raw = &rest[..open];
-        if !name_raw.is_ascii() || !name_raw.bytes().all(|b| b.is_ascii_alphabetic()) {
+        if !name_raw.is_ascii()
+            || !name_raw.as_bytes()[0].is_ascii_alphabetic()
+            || !name_raw.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
             return None;
         }
-        let close = rest[open + 1..].find(')')? + open + 1;
-        let inner = &rest[open + 1..close];
+        let (inner, next_rest) = match rest[open + 1..].find(')') {
+            Some(rel) => {
+                let close = open + 1 + rel;
+                (&rest[open + 1..close], trim_svg_ws(&rest[close + 1..]))
+            }
+            // CSS Syntax 3 §5.4.8: EOF closes an unclosed function at the end.
+            None => (&rest[open + 1..], ""),
+        };
         if inner.contains('(') { return None; }
         let parts: Vec<&str> = inner.split(',').map(trim_svg_ws).collect();
         if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
@@ -869,21 +882,70 @@ fn parse_css_transform_list(val: &str, ref_w: f64, ref_h: f64, font: f64) -> Opt
                 e: parse_svg_number_strict(e)?,
                 f: parse_svg_number_strict(f)?,
             },
+            ("matrix3d", m) if m.len() == 16 => {
+                let mut nums = [0.0f64; 16];
+                for (dst, s) in nums.iter_mut().zip(m.iter()) {
+                    *dst = parse_svg_number_strict(s)?;
+                }
+                Transform { a: nums[0], b: nums[1], c: nums[4], d: nums[5], e: nums[12], f: nums[13] }
+            }
             ("translate", [p0]) => Transform::translate(parse_css_length_or_pct(p0, ref_w, font, false)?, 0.0),
             ("translate", [p0, p1]) => Transform::translate(
                 parse_css_length_or_pct(p0, ref_w, font, false)?,
                 parse_css_length_or_pct(p1, ref_h, font, false)?,
             ),
+            ("translate3d", [p0, p1, p2]) => {
+                let tx = parse_css_length_or_pct(p0, ref_w, font, false)?;
+                let ty = parse_css_length_or_pct(p1, ref_h, font, false)?;
+                let _tz = parse_css_length_only(p2, font, false)?;
+                Transform::translate(tx, ty)
+            }
             ("translatex", [p0]) => Transform::translate(parse_css_length_or_pct(p0, ref_w, font, false)?, 0.0),
             ("translatey", [p0]) => Transform::translate(0.0, parse_css_length_or_pct(p0, ref_h, font, false)?),
+            ("translatez", [p0]) => {
+                let _tz = parse_css_length_only(p0, font, false)?;
+                Transform::default()
+            }
             ("scale", [p0]) => {
                 let s = parse_css_scale_arg(p0)?;
                 Transform::scale(s, s)
             }
             ("scale", [p0, p1]) => Transform::scale(parse_css_scale_arg(p0)?, parse_css_scale_arg(p1)?),
+            ("scale3d", [p0, p1, p2]) => {
+                let sx = parse_css_scale_arg(p0)?;
+                let sy = parse_css_scale_arg(p1)?;
+                let _sz = parse_css_scale_arg(p2)?;
+                Transform::scale(sx, sy)
+            }
             ("scalex", [p0]) => Transform::scale(parse_css_scale_arg(p0)?, 1.0),
             ("scaley", [p0]) => Transform::scale(1.0, parse_css_scale_arg(p0)?),
-            ("rotate", [p0]) => Transform::rotate(parse_css_angle_deg(p0)?),
+            ("scalez", [p0]) => {
+                let _sz = parse_css_scale_arg(p0)?;
+                Transform::default()
+            }
+            ("rotate" | "rotatez", [p0]) => Transform::rotate(parse_css_angle_deg(p0)?),
+            ("rotate3d", [p0, p1, p2, p3]) => {
+                let rx_v = parse_svg_number_strict(p0)?;
+                let ry_v = parse_svg_number_strict(p1)?;
+                let rz_v = parse_svg_number_strict(p2)?;
+                let deg = parse_css_angle_deg(p3)?;
+                let norm = (rx_v * rx_v + ry_v * ry_v + rz_v * rz_v).sqrt();
+                if norm == 0.0 {
+                    Transform::default()
+                } else {
+                    let (ux, uy, uz) = (rx_v / norm, ry_v / norm, rz_v / norm);
+                    let (s_v, c_v) = deg.to_radians().sin_cos();
+                    let omc = 1.0 - c_v;
+                    Transform {
+                        a: c_v + ux * ux * omc,
+                        b: ux * uy * omc + uz * s_v,
+                        c: ux * uy * omc - uz * s_v,
+                        d: c_v + uy * uy * omc,
+                        e: 0.0,
+                        f: 0.0,
+                    }
+                }
+            }
             ("skew", [p0]) => {
                 let kx = parse_css_angle_deg(p0)?.to_radians().tan();
                 if !kx.is_finite() { return None; }
@@ -916,7 +978,7 @@ fn parse_css_transform_list(val: &str, ref_w: f64, ref_h: f64, font: f64) -> Opt
             None => f,
             Some(a) => a.multiply(&f),
         });
-        rest = trim_svg_ws(&rest[close + 1..]);
+        rest = next_rest;
     }
     Some(acc)
 }
@@ -1120,7 +1182,7 @@ fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
     any_box.then_some((min_x, min_y, max_x - min_x, max_y - min_y))
 }
 
-fn settle_transform(node: &mut XmlNode, ref_w: f64, ref_h: f64, font: f64, unit: f64) {
+fn settle_transform(node: &mut XmlNode, ref_w: f64, ref_h: f64, font: f64, unit: f64, parent_tf: Option<Transform>) {
     if !CSS_TRANSFORM_PENDING_ATTRS.iter().any(|k| node.attrs.contains_key(*k)) {
         return;
     }
@@ -1137,9 +1199,13 @@ fn settle_transform(node: &mut XmlNode, ref_w: f64, ref_h: f64, font: f64, unit:
     };
 
     let tf = if let Some(css) = css_tf {
-        match parse_css_transform_list(&css, rw, rh, font) {
-            Some(parsed) => parsed,
-            None => node.attrs.get("transform").and_then(|v| parse_transform_str(v, false)),
+        if trim_svg_ws(&css).eq_ignore_ascii_case("inherit") {
+            parent_tf
+        } else {
+            match parse_css_transform_list(&css, rw, rh, font) {
+                Some(parsed) => parsed,
+                None => node.attrs.get("transform").and_then(|v| parse_transform_str(v, false)),
+            }
         }
     } else {
         node.attrs.get("transform").and_then(|v| parse_transform_str(v, false))
@@ -1171,14 +1237,14 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
     struct SFrame {
         elem: Option<XmlNode>,
         here: Above,
-        outer_ref: Option<(f64, f64, f64, f64)>,
+        outer_ref: Option<(f64, f64, f64, f64, Option<Transform>)>,
         remaining: std::vec::IntoIter<XmlNode>,
         done: Vec<XmlNode>,
     }
 
     // Settle a single node's own attributes/tag. Returns `Some((here, outer_ref))`
     // when its children should be settled iteratively, or `None` when settled as a leaf.
-    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<(f64, f64, f64, f64)>)> {
+    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<(f64, f64, f64, f64, Option<Transform>)>)> {
         loop {
             let mut here = above.clone();
             open_font(node);
@@ -1200,7 +1266,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                 }
             }
             if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && !node_needs_bbox_transform(node) {
-                settle_transform(node, here.wide, here.tall, here.font, here.unit);
+                settle_transform(node, here.wide, here.tall, here.font, here.unit, here.parent_tf);
             }
             if tag == "use" || opened.as_deref() == Some("") { move_to_place(node, &here); }
             if opened.is_some() {
@@ -1217,6 +1283,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             }
             let outer_wide = here.wide;
             let outer_tall = here.tall;
+            let outer_parent_tf = here.parent_tf;
             match tag.as_str() {
                 "a" => node.tag = "g".into(),
                 "switch" => {
@@ -1234,9 +1301,9 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     here.tall = 1.0;
                 }
                 "text" => {
-                    let (rw, rh, rf, ru) = (here.wide, here.tall, here.font, here.unit);
+                    let (rw, rh, rf, ru, rpt) = (here.wide, here.tall, here.font, here.unit, here.parent_tf);
                     settle_text(node, here);
-                    settle_transform(node, rw, rh, rf, ru);
+                    settle_transform(node, rw, rh, rf, ru, rpt);
                     return None;
                 }
                 t if SHAPES.contains(&t) => {
@@ -1244,15 +1311,20 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     if matches!(t, "rect" | "ellipse") { both_corners(node); }
                     if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
                     write_named(node, &here.named, PAINT);
-                    settle_transform(node, here.wide, here.tall, here.font, here.unit);
+                    settle_transform(node, here.wide, here.tall, here.font, here.unit, here.parent_tf);
                     return None;
                 }
                 _ => {}
             }
             // A live shape's paint is its wrapper's and goes no further.
             if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
+            here.parent_tf = if is_root {
+                None
+            } else {
+                node.attrs.get("transform").and_then(|v| parse_transform_str(v, false))
+            };
             let outer_ref = (!is_root && node_needs_bbox_transform(node))
-                .then_some((outer_wide, outer_tall, here.font, here.unit));
+                .then_some((outer_wide, outer_tall, here.font, here.unit, outer_parent_tf));
             return Some((here, outer_ref));
         }
     }
@@ -1271,8 +1343,8 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             let parent_here = top.here.clone();
             if let Some((child_here, outer_ref)) = settle_one(&mut child, &parent_here, false, soft_depth) {
                 if child.children.is_empty() {
-                    if let Some((ow, oh, of, ou)) = outer_ref {
-                        settle_transform(&mut child, ow, oh, of, ou);
+                    if let Some((ow, oh, of, ou, opt)) = outer_ref {
+                        settle_transform(&mut child, ow, oh, of, ou, opt);
                     }
                     top.done.push(child);
                 } else {
@@ -1293,8 +1365,8 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             if let Some(parent) = stack.last_mut() {
                 if let Some(mut el) = done.elem {
                     el.children = done.done;
-                    if let Some((ow, oh, of, ou)) = done.outer_ref {
-                        settle_transform(&mut el, ow, oh, of, ou);
+                    if let Some((ow, oh, of, ou, opt)) = done.outer_ref {
+                        settle_transform(&mut el, ow, oh, of, ou, opt);
                     }
                     parent.done.push(el);
                 }

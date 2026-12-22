@@ -6172,7 +6172,7 @@ fn is_valid_css_geometry_length(raw: &str, non_negative: bool) -> bool {
     let unit = &s[i..];
     matches!(
         unit.to_ascii_lowercase().as_str(),
-        "" | "px" | "in" | "cm" | "mm" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%"
+        "" | "px" | "in" | "cm" | "mm" | "q" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%"
     )
 }
 
@@ -6262,11 +6262,80 @@ fn strip_css_comments(s: &str) -> String {
     out
 }
 
+/// Split CSS declarations on top-level `;` only (outside quotes and `(...)`,
+/// per CSS Syntax 3 §5.4.7–§5.4.8 so an unclosed `(` swallows `;`).
+fn split_css_declarations_top_level(body: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut paren = 0usize;
+    for (i, b) in body.bytes().enumerate() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            b'(' => paren += 1,
+            b')' if paren > 0 => paren -= 1,
+            b';' if paren == 0 => {
+                items.push(&body[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&body[start..]);
+    items
+}
+
+/// Find the matching `}` for `{` at `open` in `s`, ignoring quotes and `(...)`
+/// blocks (CSS Syntax 3 §5.4.7–§5.4.8). Returns `None` if closed by EOF.
+fn find_css_block_end(s: &str, open: usize) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut paren = 0usize;
+    let mut brace = 0usize;
+    for (off, b) in s[open..].bytes().enumerate() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            b'(' => paren += 1,
+            b')' if paren > 0 => paren -= 1,
+            b'{' if paren == 0 => brace += 1,
+            b'}' if paren == 0 => {
+                brace -= 1;
+                if brace == 0 {
+                    return Some(open + off);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// `prop: value; ...` — the body of a rule, or an inline `style`. Keeps only
 /// presentation properties; property names are case-insensitive.
 fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
     let mut out = Vec::new();
-    for item in body.split(';') {
+    for item in split_css_declarations_top_level(body) {
         let Some(colon) = item.find(':') else { continue };
         let prop = item[..colon].trim().to_ascii_lowercase();
         let mut value = item[colon + 1..].trim();
@@ -6378,16 +6447,23 @@ fn parse_stylesheet(text: &str) -> Vec<CssRule> {
             continue;
         }
         let Some(open) = rest.find('{') else { break };
-        let Some(close) = rest[open..].find('}') else { break };
+        let close = find_css_block_end(rest, open);
         let selectors = &rest[..open];
-        let decls = std::rc::Rc::new(parse_css_declarations(&rest[open + 1..open + close]));
+        let body = match close {
+            Some(c) => &rest[open + 1..c],
+            None => &rest[open + 1..],
+        };
+        let decls = std::rc::Rc::new(parse_css_declarations(body));
         for sel in selectors.split(',') {
             if let Some((steps, weight)) = parse_selector(sel) {
                 rules.push(CssRule { steps, weight, decls: decls.clone(), order });
             }
         }
         order += 1;
-        rest = &rest[open + close + 1..];
+        match close {
+            Some(c) => rest = &rest[c + 1..],
+            None => break,
+        }
     }
     rules
 }
@@ -12229,7 +12305,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 67);
+        assert!(cases.len() >= 81);
         each_twin(cases);
     }
 

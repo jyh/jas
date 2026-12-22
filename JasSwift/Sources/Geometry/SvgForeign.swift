@@ -290,6 +290,7 @@ func length(_ s: String, _ whole: Double, _ font: Double) -> Double? {
     case "in": out = v * 96
     case "cm": out = v * (96 / 2.54)
     case "mm": out = v * (96 / 25.4)
+    case "q": out = v * (96 / 101.6)
     case "pt": out = v * (96.0 / 72.0)
     case "pc": out = v * 16
     case "em", "rem": out = v * font
@@ -767,6 +768,8 @@ private struct Above {
     var hidden = false
     /// Points in a user unit.
     var unit: Double
+    /// Parent element's settled 2D transform (for CSS `transform: inherit`).
+    var parentTf: Transform? = nil
 
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
@@ -848,6 +851,7 @@ private func parseCssLengthOrPct(_ raw: String, _ whole: Double, _ font: Double,
     case "in": out = v * 96.0
     case "cm": out = v * (96.0 / 2.54)
     case "mm": out = v * (96.0 / 25.4)
+    case "q": out = v * (96.0 / 101.6)
     case "pt": out = v * (96.0 / 72.0)
     case "pc": out = v * 16.0
     case "em", "rem": out = v * font
@@ -898,7 +902,7 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
     if rest.isEmpty { return nil }
     if isAsciiOnly(rest) {
         let low = rest.lowercased()
-        if low == "none" || low == "initial" || low == "unset" || low == "revert" {
+        if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
     }
@@ -907,11 +911,23 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
         guard let open = rest.firstIndex(of: "("), open > rest.startIndex else { return nil }
         let nameRaw = String(rest[..<open])
         guard isAsciiOnly(nameRaw),
-              nameRaw.utf8.allSatisfy({ ($0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "z")) || ($0 >= UInt8(ascii: "A") && $0 <= UInt8(ascii: "Z")) })
+              nameRaw.utf8.allSatisfy({
+                  ($0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "z"))
+                  || ($0 >= UInt8(ascii: "A") && $0 <= UInt8(ascii: "Z"))
+                  || ($0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9"))
+              })
         else { return nil }
         let afterOpen = rest.index(after: open)
-        guard let close = rest[afterOpen...].firstIndex(of: ")") else { return nil }
-        let inner = String(rest[afterOpen..<close])
+        let inner: String
+        let nextRest: String
+        if let close = rest[afterOpen...].firstIndex(of: ")") {
+            inner = String(rest[afterOpen..<close])
+            nextRest = trimSvgWs(String(rest[rest.index(after: close)...]))
+        } else {
+            // CSS Syntax 3 §5.4.8: EOF closes an open function at end of value.
+            inner = String(rest[afterOpen...])
+            nextRest = ""
+        }
         if inner.contains("(") { return nil }
         let parts = inner.split(separator: ",", omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
         if parts.isEmpty || parts.contains(where: { $0.isEmpty }) { return nil }
@@ -926,6 +942,14 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
                   let e = parseSvgNumberStrict(parts[4]),
                   let ff = parseSvgNumberStrict(parts[5]) else { return nil }
             f = Transform(a: a, b: b, c: c, d: d, e: e, f: ff)
+        case ("matrix3d", 16):
+            var m = [Double]()
+            m.reserveCapacity(16)
+            for p in parts {
+                guard let v = parseSvgNumberStrict(p) else { return nil }
+                m.append(v)
+            }
+            f = Transform(a: m[0], b: m[1], c: m[4], d: m[5], e: m[12], f: m[13])
         case ("translate", 1):
             guard let tx = parseCssLengthOrPct(parts[0], refW, font, allowUnitless: false) else { return nil }
             f = .translate(tx, 0)
@@ -933,17 +957,30 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
             guard let tx = parseCssLengthOrPct(parts[0], refW, font, allowUnitless: false),
                   let ty = parseCssLengthOrPct(parts[1], refH, font, allowUnitless: false) else { return nil }
             f = .translate(tx, ty)
+        case ("translate3d", 3):
+            guard let tx = parseCssLengthOrPct(parts[0], refW, font, allowUnitless: false),
+                  let ty = parseCssLengthOrPct(parts[1], refH, font, allowUnitless: false),
+                  parseCssLengthOnly(parts[2], font, allowUnitless: false) != nil else { return nil }
+            f = .translate(tx, ty)
         case ("translatex", 1):
             guard let tx = parseCssLengthOrPct(parts[0], refW, font, allowUnitless: false) else { return nil }
             f = .translate(tx, 0)
         case ("translatey", 1):
             guard let ty = parseCssLengthOrPct(parts[0], refH, font, allowUnitless: false) else { return nil }
             f = .translate(0, ty)
+        case ("translatez", 1):
+            guard parseCssLengthOnly(parts[0], font, allowUnitless: false) != nil else { return nil }
+            f = .identity
         case ("scale", 1):
             guard let s = parseCssScaleArg(parts[0]) else { return nil }
             f = .scale(s, s)
         case ("scale", 2):
             guard let sx = parseCssScaleArg(parts[0]), let sy = parseCssScaleArg(parts[1]) else { return nil }
+            f = .scale(sx, sy)
+        case ("scale3d", 3):
+            guard let sx = parseCssScaleArg(parts[0]),
+                  let sy = parseCssScaleArg(parts[1]),
+                  parseCssScaleArg(parts[2]) != nil else { return nil }
             f = .scale(sx, sy)
         case ("scalex", 1):
             guard let sx = parseCssScaleArg(parts[0]) else { return nil }
@@ -951,9 +988,33 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
         case ("scaley", 1):
             guard let sy = parseCssScaleArg(parts[0]) else { return nil }
             f = .scale(1, sy)
-        case ("rotate", 1):
+        case ("scalez", 1):
+            guard parseCssScaleArg(parts[0]) != nil else { return nil }
+            f = .identity
+        case ("rotate", 1), ("rotatez", 1):
             guard let deg = parseCssAngleDeg(parts[0]) else { return nil }
             f = .rotate(deg)
+        case ("rotate3d", 4):
+            guard let x = parseSvgNumberStrict(parts[0]),
+                  let y = parseSvgNumberStrict(parts[1]),
+                  let z = parseSvgNumberStrict(parts[2]),
+                  let deg = parseCssAngleDeg(parts[3]) else { return nil }
+            let norm = (x * x + y * y + z * z).squareRoot()
+            if norm == 0.0 || !norm.isFinite {
+                f = .identity
+            } else {
+                let ux = x / norm, uy = y / norm, uz = z / norm
+                let rad = deg * (Double.pi / 180.0)
+                let c = cos(rad), s = sin(rad), t = 1.0 - c
+                f = Transform(
+                    a: t * ux * ux + c,
+                    b: t * ux * uy + s * uz,
+                    c: t * ux * uy - s * uz,
+                    d: t * uy * uy + c,
+                    e: 0.0,
+                    f: 0.0
+                )
+            }
         case ("skew", 1):
             guard let ax = parseCssAngleDeg(parts[0]) else { return nil }
             let kx = tan(ax * (Double.pi / 180.0))
@@ -982,7 +1043,7 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
             return nil
         }
         acc = acc.map { $0.multiply(f) } ?? f
-        rest = trimSvgWs(String(rest[rest.index(after: close)...]))
+        rest = nextRest
     }
     return acc.map { .matrix($0) }
 }
@@ -1179,7 +1240,7 @@ private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) 
     return anyBox ? (minX, minY, maxX - minX, maxY - minY) : nil
 }
 
-private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ unit: Double) {
+private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ unit: Double, _ parentTf: Transform?) {
     guard cssTransformPendingAttrs.contains(where: { node.said($0) != nil }) else { return }
     let cssTf = node.said(cssTransformAttr); node.say(cssTransformAttr, nil)
     let cssOrigin = node.said(cssTransformOriginAttr); node.say(cssTransformOriginAttr, nil)
@@ -1196,10 +1257,15 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
 
     let tfOpt: Transform?
     if let css = cssTf {
-        switch parseCssTransformList(css, rw, rh, font) {
-        case .some(.clear): tfOpt = nil
-        case .some(.matrix(let m)): tfOpt = m
-        case .none: tfOpt = node.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
+        let trimmedCss = trimSvgWs(css)
+        if isAsciiOnly(trimmedCss) && trimmedCss.lowercased() == "inherit" {
+            tfOpt = parentTf
+        } else {
+            switch parseCssTransformList(css, rw, rh, font) {
+            case .some(.clear): tfOpt = nil
+            case .some(.matrix(let m)): tfOpt = m
+            case .none: tfOpt = node.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
+            }
         }
     } else {
         tfOpt = node.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
@@ -1228,19 +1294,20 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
 private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
     enum Step {
         case enter(XMLElement, Above, Bool)
-        case exit(XMLElement, Double, Double, Double, Double)
+        case exit(XMLElement, Double, Double, Double, Double, Transform?)
     }
     var stack: [Step] = [.enter(root, rootAbove, isRoot)]
     while let step = stack.popLast() {
         switch step {
-        case .exit(let node, let ow, let oh, let of, let ou):
-            settleTransform(node, ow, oh, of, ou)
+        case .exit(let node, let ow, let oh, let of, let ou, let opt):
+            settleTransform(node, ow, oh, of, ou, opt)
             continue
         case .enter(let node, let above, let nodeIsRoot):
             var here = above
             var settledLeaf = false
             var outerWide = above.wide
             var outerTall = above.tall
+            var outerParentTf = above.parentTf
             while true {
                 here = above
                 openFont(node)
@@ -1264,7 +1331,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     }
                 }
                 if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && !nodeNeedsBBoxTransform(node) {
-                    settleTransform(node, here.wide, here.tall, here.font, here.unit)
+                    settleTransform(node, here.wide, here.tall, here.font, here.unit, here.parentTf)
                 }
                 if tag == "use" || opened == "" { moveToPlace(node, here) }
                 if opened != nil {
@@ -1277,6 +1344,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
                 outerWide = here.wide
                 outerTall = here.tall
+                outerParentTf = here.parentTf
                 switch tag {
                 case "a": node.name = "g"
                 case "switch":
@@ -1286,14 +1354,14 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 case "svg" where !nodeIsRoot: openInnerDrawing(node, &here)
                 case "text":
                     settleText(node, here)
-                    settleTransform(node, here.wide, here.tall, here.font, here.unit)
+                    settleTransform(node, here.wide, here.tall, here.font, here.unit, here.parentTf)
                     settledLeaf = true
                 case _ where shapeTags.contains(tag):
                     plainLengths(node, here)
                     if tag == "rect" || tag == "ellipse" { bothCorners(node) }
                     if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
                     writeNamed(node, here.named, paintNames)
-                    settleTransform(node, here.wide, here.tall, here.font, here.unit)
+                    settleTransform(node, here.wide, here.tall, here.font, here.unit, here.parentTf)
                     settledLeaf = true
                 default: break
                 }
@@ -1309,12 +1377,13 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     }
                     // A live shape's paint is its wrapper's and goes no further.
                     if node.said("data-jas-live") != nil { here.named = [:] }
+                    here.parentTf = nodeIsRoot ? nil : node.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
                 }
                 break
             }
             if !settledLeaf {
                 if !nodeIsRoot && nodeNeedsBBoxTransform(node) {
-                    stack.append(.exit(node, outerWide, outerTall, here.font, here.unit))
+                    stack.append(.exit(node, outerWide, outerTall, here.font, here.unit, outerParentTf))
                 }
                 if let kids = node.children {
                     for child in kids.reversed() {
