@@ -61,9 +61,26 @@ impl<'a> Numbers<'a> {
         self.s
     }
 
+    /// Past the white space here, with at most one comma in it.
+    pub(super) fn one_comma(&mut self) {
+        let s = self.s.trim_start_matches(super::SVG_WS);
+        self.s = s.strip_prefix(',').unwrap_or(s).trim_start_matches(super::SVG_WS);
+    }
+
+    /// Whether nothing is left, not even a separator.
+    pub(super) fn is_done(&self) -> bool {
+        self.s.is_empty()
+    }
+
     /// The next number; `None`, with nothing taken, when there is none.
     pub(super) fn next(&mut self) -> Option<f64> {
-        let b = self.rest().as_bytes();
+        self.rest();
+        self.next_here()
+    }
+
+    /// The number that starts right here, with no separator before it.
+    pub(super) fn next_here(&mut self) -> Option<f64> {
+        let b = self.s.as_bytes();
         let digits = |mut i: usize| { while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; } i };
         let start = usize::from(matches!(b.first(), Some(b'-' | b'+')));
         let mut end = digits(start);

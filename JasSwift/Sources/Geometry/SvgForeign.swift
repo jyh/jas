@@ -205,9 +205,23 @@ struct SvgNumbers {
         mutating get { skipSeparators(); return i < b.count ? b[i] : nil }
     }
 
+    /// Past the white space here, with at most one comma in it.
+    mutating func oneComma() {
+        while Self.isSpace(at(i)) { i += 1 }
+        if at(i) == 44 { i += 1 }
+        while Self.isSpace(at(i)) { i += 1 }
+    }
+    /// Whether nothing is left, not even a separator.
+    var isDone: Bool { i >= b.count }
+
     /// The next number; `nil`, with nothing taken, when there is none.
     mutating func next() -> Double? {
         skipSeparators()
+        return nextHere()
+    }
+
+    /// The number that starts right here, with no separator before it.
+    mutating func nextHere() -> Double? {
         let start = i + (at(i) == 45 || at(i) == 43 ? 1 : 0)
         var end = digits(start)
         var any = end > start

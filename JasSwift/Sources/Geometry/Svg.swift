@@ -3032,18 +3032,21 @@ func splitSvgTokens(_ s: String, comma: Bool = false, slash: Bool = false) -> [S
     return out
 }
 
-/// Parse an SVG `viewBox` (`min-x min-y width height`) using SVG ASCII whitespace
-/// and commas, rejecting non-strict numbers, underscores, U+00A0, and non-positive size.
+/// The four numbers of a `viewBox`, or `nil` when it cannot be read. Between
+/// two numbers stands white space with at most one comma in it, or nothing
+/// where the next number can only be the next number (`0-5`). Any other thing
+/// in it, a fifth number too, makes the whole box unreadable, and so does a
+/// size below zero: a browser draws as if there were no box. A browser draws
+/// nothing at all in a box of size zero; an editor opens what is in it.
 func parseViewBox(_ v: String) -> [Double]? {
-    let parts = splitSvgTokens(v, comma: true)
-    guard parts.count == 4 else { return nil }
+    var left = SvgNumbers(trimSvgWs(v))
     var nums: [Double] = []
-    nums.reserveCapacity(4)
-    for tok in parts {
-        guard let n = parseSvgNumberStrict(tok) else { return nil }
+    for i in 0..<4 {
+        if i > 0 { left.oneComma() }
+        guard let n = left.nextHere() else { return nil }
         nums.append(n)
     }
-    return (nums[2] > 0 && nums[3] > 0) ? nums : nil
+    return (left.isDone && nums[2] > 0 && nums[3] > 0) ? nums : nil
 }
 
 /// Parse an untrimmed SVG/CSS finite ASCII number (`[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`).

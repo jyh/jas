@@ -128,6 +128,22 @@ fn absolute_length_px(s: &str) -> Option<f64> {
     foreign::length(s, f64::NAN, f64::NAN).filter(|v| v.is_finite())
 }
 
+/// The four numbers of a `viewBox`, or `None` when it cannot be read. Between
+/// two numbers stands white space with at most one comma in it, or nothing
+/// where the next number can only be the next number (`0-5`). Any other thing
+/// in it, a fifth number too, makes the whole box unreadable, and so does a
+/// size below zero: a browser draws as if there were no box. A browser draws
+/// nothing at all in a box of size zero; an editor opens what is in it.
+pub(super) fn parse_view_box(v: &str) -> Option<[f64; 4]> {
+    let mut left = foreign::Numbers::new(trim_svg_ws(v));
+    let mut nums = [0.0f64; 4];
+    for (i, n) in nums.iter_mut().enumerate() {
+        if i > 0 { left.one_comma(); }
+        *n = left.next_here()?;
+    }
+    (left.is_done() && nums[2] > 0.0 && nums[3] > 0.0).then_some(nums)
+}
+
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
 /// `viewBox` (SVG 1.1 §7.7). With no `viewBox`, user units are px whatever
 /// the root size says. With both axes sized, the default
@@ -138,20 +154,6 @@ fn absolute_length_px(s: &str) -> Option<f64> {
 /// not a shift of it: coordinates keep their values, which is also what
 /// jas's own writer relies on (it emits a viewBox whose origin is the
 /// drawing's bounds and whose size equals the unitless root size, k = 1 px).
-/// Parse an SVG `viewBox` (`min-x min-y width height`) using SVG ASCII
-/// whitespace and commas, rejecting non-strict numbers, underscores, U+00A0,
-/// and non-positive width/height.
-pub(super) fn parse_view_box(v: &str) -> Option<[f64; 4]> {
-    let mut nums = [0.0f64; 4];
-    let mut n = 0usize;
-    for tok in v.split([',', ' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()) {
-        if n == 4 { return None; }
-        nums[n] = parse_svg_number_strict(tok)?;
-        n += 1;
-    }
-    (n == 4 && nums[2] > 0.0 && nums[3] > 0.0).then_some(nums)
-}
-
 fn root_user_unit_pt(root: &XmlNode) -> f64 {
     let Some(vb) = root.attrs.get("viewBox").and_then(|v| parse_view_box(v)) else {
         return PX_TO_PT;
@@ -11864,7 +11866,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 47);
+        assert!(cases.len() >= 55);
         each_twin(cases);
     }
 

@@ -1888,6 +1888,7 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
 
 _TF_NUM_RE = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _TF_SEP_RE = re.compile(r"[ \t\n\f\r,]*")
+_ONE_COMMA_RE = re.compile(r"[ \t\n\f\r]*,?[ \t\n\f\r]*")
 
 
 def _parse_svg_numbers_all(s: str) -> list[float] | None:
@@ -1978,20 +1979,25 @@ def _absolute_length_px(s: str) -> float | None:
 
 
 def _parse_view_box(vb_raw: str | None) -> tuple[float, float, float, float] | None:
-    """Parse an SVG `viewBox` (`min-x min-y width height`) using SVG ASCII whitespace
-    and commas, rejecting non-strict numbers, underscores, U+00A0, and non-positive size."""
-    if not vb_raw:
-        return None
-    parts = [tok for tok in re.split(r"[, \t\n\f\r]+", vb_raw) if tok]
-    if len(parts) != 4:
-        return None
+    """The four numbers of a `viewBox`, or None when it cannot be read. Between
+    two numbers stands white space with at most one comma in it, or nothing
+    where the next number can only be the next number (`0-5`). Any other thing
+    in it, a fifth number too, makes the whole box unreadable, and so does a
+    size below zero: a browser draws as if there were no box. A browser draws
+    nothing at all in a box of size zero; an editor opens what is in it."""
+    s = _trim_svg_ws(vb_raw or "")
+    pos = 0
     vb: list[float] = []
-    for tok in parts:
-        v = _parse_svg_number_strict(tok)
+    for i in range(4):
+        if i > 0:
+            pos = _ONE_COMMA_RE.match(s, pos).end()
+        m = _TF_NUM_RE.match(s, pos)
+        v = _parse_svg_number_strict(m.group(0)) if m else None
         if v is None:
             return None
         vb.append(v)
-    if vb[2] > 0.0 and vb[3] > 0.0:
+        pos = m.end()
+    if pos == len(s) and vb[2] > 0.0 and vb[3] > 0.0:
         return (vb[0], vb[1], vb[2], vb[3])
     return None
 
