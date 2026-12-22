@@ -528,8 +528,8 @@
     },
     {
       "name": "transform_nbsp_around_or_inside_is_ignored",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"\u00a0translate(5 6)\"/><rect width=\"20\" height=\"20\" transform=\"translate(5 6)\u00a0\"/><rect width=\"20\" height=\"20\" transform=\"translate(5\u00a06)\"/></svg>",
-      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/></svg>"
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"\u00a0translate(5 6)\"/><rect width=\"20\" height=\"20\" transform=\"translate(5 6)\u00a0\"/><rect width=\"20\" height=\"20\" transform=\"translate(5\u00a06)\"/><rect width=\"20\" height=\"20\" transform=\"translate(\u00a05 6)\"/><rect width=\"20\" height=\"20\" transform=\"translate(5 6\u00a0)\"/><rect width=\"20\" height=\"20\" transform=\"translate\u00a0(5 6)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/></svg>"
     },
     {
       "name": "transform_valid_single_comma_packed_sign_and_dot",
@@ -538,8 +538,8 @@
     },
     {
       "name": "instance_transform_unclosed_or_trailing_junk_is_ignored",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g><rect id=\"s1\" width=\"10\" height=\"10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10) x\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10))\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,,0,1,0,10)\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10)\"/></g></svg>",
-      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g><rect id=\"s1\" width=\"10\" height=\"10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10)\"/></g></svg>"
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g><rect id=\"s1\" width=\"10\" height=\"10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10) x\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10))\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,,0,1,0,10)\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10)\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\" matrix(1,0,0,1,0,10) \"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g><rect id=\"s1\" width=\"10\" height=\"10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10)\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10)\"/></g></svg>"
     },
     {
       "name": "inline_size_without_px_is_ignored",
