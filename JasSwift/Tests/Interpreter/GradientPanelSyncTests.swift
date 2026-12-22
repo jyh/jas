@@ -67,6 +67,70 @@ private func modelWithRect(_ r: Element) -> Model {
     #expect((gradientPanelLiveOverrides(model: model)["preview_state"] as? Bool) == false)
 }
 
+/// A click on a tile of a gradient library, by what the shipped tile does: the
+/// selection takes the whole gradient, in one step, and the panel shows it, also
+/// where nothing is selected (GRADIENT.md, GRADIENT_TILE). Every tile of every
+/// library that ships, and one that stands off to a side. Rust twins:
+/// `a_gradient_tile_gives_the_whole_gradient_in_the_web_app` and, by the engine's
+/// own door, `a_tapped_gradient_tile_gives_the_selection_the_whole_gradient`.
+/// (The view's tap calls `handleWidgetClick`, which runs these effects; no test
+/// taps the view.)
+@Test func aGradientTileGivesTheWholeGradient() throws {
+    func tile(_ v: Any) -> [String: Any]? {
+        if let d = v as? [String: Any] {
+            if d["type"] as? String == "gradient_tile" { return d }
+            for x in d.values { if let t = tile(x) { return t } }
+        }
+        for x in v as? [Any] ?? [] { if let t = tile(x) { return t } }
+        return nil
+    }
+    let panel = try #require(WorkspaceData.load()?.panel("gradient_panel_content"))
+    let behavior = try #require(tile(panel)?["behavior"] as? [[String: Any]])
+    let effects = try #require(behavior.first?["effects"] as? [Any])
+    var gradients: [[String: Any]] = [[
+        "name": "Off to a side", "type": "radial", "angle": 30, "aspect_ratio": 50, "radius": 70, "center_x": 0.25,
+        "spread_method": "reflect", "method": "classic", "dither": false,
+        "stops": [["color": "#ff0000", "opacity": 100, "location": 0],
+                  ["color": "#00ff00", "opacity": 40, "location": 30, "midpoint_to_next": 20],
+                  ["color": "#0000ff", "opacity": 100, "location": 90]]
+    ]]
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("workspace/gradients")
+    for id in ["neutrals", "simple_radial", "spectrums"] {
+        let file = try Data(contentsOf: root.appendingPathComponent("\(id).json"))
+        let library = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
+        gradients += try #require(library["gradients"] as? [[String: Any]])
+    }
+    #expect(gradients.count >= 13, "the libraries shrank")
+    func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+    for said in gradients {
+        let name = said["name"] as? String ?? "", stops = try #require(said["stops"] as? [[String: Any]])
+        for selected in [true, false] {
+            let model = modelWithRect(rectWithFillGradient(nil))
+            if !selected { Controller(model: model).setSelection([]) }
+            let store = model.stateStore
+            store.set("fill_on_top", true)
+            runEffects(effects, ctx: ["g": said], store: store, platformEffects: alignPlatformEffects(model: model), model: model)
+            #expect(store.getPanel("gradient_panel_content", "type") as? String == said["type"] as? String, "\(name): the panel")
+            #expect((store.getPanel("gradient_panel_content", "stops") as? [Any])?.count == stops.count, "\(name): the panel's stops")
+            guard selected else { #expect(model.document.getElement([0, 0]).fillGradient == nil, "\(name): nothing selected"); continue }
+            let g = try #require(model.document.getElement([0, 0]).fillGradient, "\(name): no gradient")
+            #expect(g.type.rawValue == said["type"] as? String, "\(name)")
+            #expect(g.angle == num(said["angle"]) && g.aspectRatio == num(said["aspect_ratio"]), "\(name): \(g)")
+            #expect(g.radius == num(said["radius"]) ?? 100 && g.centerX == num(said["center_x"]) ?? 0.5, "\(name): \(g)")
+            #expect(g.spreadMethod.rawValue == said["spread_method"] as? String ?? "pad", "\(name): \(g)")
+            #expect(g.stops.count == stops.count, "\(name): \(g.stops)")
+            for (stop, want) in zip(g.stops, stops) {
+                #expect(stop.color.lowercased() == want["color"] as? String, "\(name): \(stop)")
+                #expect(stop.opacity == num(want["opacity"]) && stop.location == num(want["location"]), "\(name): \(stop)")
+                #expect(stop.midpointToNext == num(want["midpoint_to_next"]) ?? 50, "\(name): \(stop)")
+            }
+            model.undo()
+            #expect(model.document.getElement([0, 0]).fillGradient == nil, "\(name): one step back")
+        }
+    }
+}
+
 @Test func theSlidersWholeListKeyWritesTheSelectionsStops() {
     // WIDGET_EVENTS.md §The stops kind: a finished slider gesture sets
     // `gradient_stops`, which the selection takes whole (from the seed here,

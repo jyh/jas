@@ -54,7 +54,10 @@ from and write to this value; no synchronization protocol is needed.
 - `GRADIENT_TILE` — a gradient `color_swatch`-equivalent tile rendered
   once per gradient in the active library. Single-click applies the
   tile's gradient value to the active attribute of the selected
-  elements (copying the value per the template-store model).
+  elements (copying the value per the template-store model): the whole
+  gradient, its stops too, and where a radial stands and how far it goes.
+  It is one write (`gradient_value`), and so one step back. A mixed selection
+  takes it whole on each member. With nothing selected the panel shows it.
 
 - `FILL_STROKE_WIDGET` — the shared fill/stroke widget template. Same
   visual behaviour as the toolbar widget, except single-click only
@@ -280,9 +283,8 @@ written before this. Its number was a radius: it is read as
 drew, as `0`. Such a document draws as it always has, and a gradient that uses
 nothing new keeps its bytes. The rule is in the one reader of each language
 (`parse_gradient` and its twins), so a stored session and the clipboard have it
-too. A gradient library does not go through that reader: its tiles set the
-panel's fields. The rule is said once more where a saved library is loaded, in
-step 4.
+too, and so has a gradient library, whose tiles give their whole gradient through
+it.
 
 **How it is drawn.** The Painter contract does not grow. A builder lowers each
 part to what the contract has:
@@ -340,7 +342,8 @@ says:
    and write them.
 3. `spread_method`, in the painters, the importer and the exporter.
 4. The panel's *Aspect Ratio* and *Angle* act on a radial, as this page says,
-   and a library's radial brings its `radius`.
+   and a library's radial brings its `radius`. (Both are built: the painters read
+   the fields that the panel writes, and a tile gives its whole gradient.)
    The centre, focus and radius are the Gradient tool's handles
    (`GRADIENT_TOOL.md`), one handle to a field.
 

@@ -1210,8 +1210,25 @@ public let gradientRenderKeys: Set<String> = [
     "gradient_method", "gradient_dither", "gradient_stroke_sub_mode",
 ]
 
+/// The key whose value is a whole gradient, as a library holds it: its stops too,
+/// and where a radial stands (GRADIENT.md, GRADIENT_TILE). A library's tile sets it.
+/// It is apart from the six, which a caller with no single key applies together.
+/// Mirrors `gradient_host::VALUE_KEY`.
+public let gradientValueKey = "gradient_value"
+
 public func isGradientRenderKey(_ key: String) -> Bool {
-    gradientRenderKeys.contains(key)
+    gradientRenderKeys.contains(key) || key == gradientValueKey
+}
+
+/// A library's gradient: the canonical form but for its colours, which are the
+/// YAML's `#rrggbb`. As a `set` writes it: a whole object is its JSON text in the
+/// expression language. Nil without two stops. One from before there was a radius
+/// reads as such a document does. Mirrors `gradient_host::gradient_from_library`.
+func gradientFromLibrary(_ value: Any?) -> Gradient? {
+    let object: Any? = (value as? String).map { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } ?? value
+    guard let said = object as? [String: Any],
+          let stops = gradientStopsFromJSON(said["stops"]), stops.count >= 2 else { return nil }
+    return parseGradient(said)?.with(stops: stops)
 }
 
 /// The global keys the two stop combos and the trash button `set`, with the
@@ -1657,6 +1674,7 @@ func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradie
         guard let v = value as? Bool else { return nil }; out.dither = v
     case "gradient_stroke_sub_mode":
         guard let v = (value as? String).flatMap(StrokeSubMode.init(rawValue:)) else { return nil }; out.strokeSubMode = v
+    case gradientValueKey: return gradientFromLibrary(value)
     default: return nil
     }
     return out
@@ -1689,8 +1707,14 @@ public func gradientPanelLiveOverrides(model: Model) -> [String: Any] {
     case .uniform(let u): g = u; preview = false
     case .solid(let c): g = seedGradient(c); preview = true
     }
-    return [
-        "preview_state": preview,
+    var out = gradientPanelValues(g)
+    out["preview_state"] = preview
+    return out
+}
+
+/// The panel's fields that show `g`. Mirrors `gradient_host::panel_values`.
+func gradientPanelValues(_ g: Gradient) -> [String: Any] {
+    [
         "type": g.type.rawValue,
         "angle": g.angle,
         "aspect_ratio": g.aspectRatio,
@@ -1721,6 +1745,10 @@ public func gradientPanelLiveOverrides(model: Model) -> [String: Any] {
 /// stop list, against the spec's seed table.
 public func applyGradientPanelToSelection(store: StateStore, controller: Controller, key: String? = nil) {
     let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
+    // The panel shows a tile's gradient also where nothing is selected.
+    if key == gradientValueKey, let whole = gradientFromLibrary(store.get(gradientValueKey)) {
+        for (field, value) in gradientPanelValues(whole) { store.setPanel("gradient_panel_content", field, value) }
+    }
     var g: Gradient
     switch selectionGradient(controller.model.document, fillOnTop: fillOnTop) {
     case .empty: return

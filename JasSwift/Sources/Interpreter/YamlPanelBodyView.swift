@@ -2402,16 +2402,7 @@ struct YamlElementView: View {
         gradientTileBody(
             sz: sz, stops: stops, gtype: gtype, angle: angle
         )
-        .onTapGesture {
-            if let behaviors = element["behavior"] as? [[String: Any]] {
-                for b in behaviors where (b["event"] as? String) == "click" {
-                    if let action = b["action"] as? String {
-                        let params = (b["params"] as? [String: Any]) ?? [:]
-                        onWidgetAction?(action, params)
-                    }
-                }
-            }
-        }
+        .onTapGesture { handleWidgetClick() }
     }
 
     @ViewBuilder
