@@ -69,6 +69,9 @@ private func run(_ what: String, again: (x: Double, y: Double), tool: @autoclosu
                     _ = tool.onKeyEvent(ctx, "Home", KeyMods())
                 }
                 if let s = st["type"] as? String { type(s) }
+                if let keys = st["keys"] as? [String] {
+                    for k in keys { _ = tool.onKeyEvent(ctx, k, KeyMods()) }
+                }
                 if let action = st["do"] as? String {
                     let before = pb.changeCount
                     let chord = try #require(commandChord(action), "\(action) has a command chord")

@@ -1,5 +1,5 @@
 {
-  "_comment": "Row 532 (TYPE_TOOL.md, Edit commands while typing). With the Type tool, a click on empty canvas opens a session and `typed` is typed. Each step is then an Edit command (`do`, an action id of workspace/menubar.yaml) or letters (`type`), or `save` (the document is saved, and typing goes on), or `reopen` (Escape, then a click on the text and Home). A reader runs every case TWICE, once sending each command as its key (workspace/shortcuts.yaml) and once as its menu item, and both must give `text`, the session's text, and the enabled state of Undo and Redo. `clipboard` is what a Copy or Cut put on the system clipboard (null: nothing); a paste reads the last one. The session stays open throughout, so a letter typed after a command lands at the caret the command left.",
+  "_comment": "Row 532 (TYPE_TOOL.md, Edit commands while typing). With the Type tool, a click on empty canvas opens a session and `typed` is typed. Each step is then an Edit command (`do`, an action id of workspace/menubar.yaml), raw key events (`keys`, e.g. ArrowLeft/ArrowRight/Backspace/Delete or single-key letters), letters (`type`), or `save` (the document is saved, and typing goes on), or `reopen` (Escape, then a click on the text and Home). A reader runs every case TWICE, once sending each command as its key (workspace/shortcuts.yaml) and once as its menu item, and both must give `text`, the session's text, and the enabled state of Undo and Redo. `clipboard` is what a Copy or Cut put on the system clipboard (null: nothing); a paste reads the last one. The session stays open throughout, so a letter typed after a command lands at the caret the command left.",
   "cases": [
     {"name": "undo_takes_back_one_letter_and_typing_goes_on", "typed": "abc", "steps": [
       {"do": "undo", "text": "ab", "can_undo": true, "can_redo": true},
@@ -54,6 +54,15 @@
       {"do": "undo", "text": "abc", "can_undo": false, "can_redo": false},
       {"do": "redo", "text": "abc", "can_undo": false, "can_redo": false},
       {"type": "d", "text": "dabc", "can_undo": true, "can_redo": false},
-      {"do": "undo", "text": "abc", "can_undo": false, "can_redo": true}]}
+      {"do": "undo", "text": "abc", "can_undo": false, "can_redo": true}]},
+    {"name": "decomposed_accent_arrow_backspace_and_delete", "typed": "ae\u0301b", "steps": [
+      {"keys": ["ArrowLeft", "Backspace"], "text": "ab", "can_undo": true, "can_redo": false},
+      {"type": "e\u0301", "keys": ["ArrowLeft", "Delete"], "text": "ab", "can_undo": true, "can_redo": false},
+      {"type": "e\u0301", "keys": ["ArrowLeft", "ArrowRight"], "text": "ae\u0301b", "can_undo": true, "can_redo": false},
+      {"type": "x", "text": "ae\u0301xb", "can_undo": true, "can_redo": false}]},
+    {"name": "family_emoji_arrow_backspace_and_delete", "typed": "a\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67b", "steps": [
+      {"keys": ["ArrowLeft", "ArrowLeft", "ArrowRight", "Backspace"], "text": "ab", "can_undo": true, "can_redo": false},
+      {"do": "undo", "text": "a\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67b", "can_undo": true, "can_redo": true},
+      {"keys": ["ArrowLeft", "Delete"], "text": "ab", "can_undo": true, "can_redo": false}]}
   ]
 }

@@ -8165,6 +8165,11 @@ mod tests {
                         dispatch(e, r#"{"key":"Home"}"#);
                     }
                     if let Some(t) = st["type"].as_str() { typed(t); }
+                    if let Some(keys) = st["keys"].as_array() {
+                        for k in keys {
+                            dispatch(e, &serde_json::json!({"key": k.as_str().unwrap()}).to_string());
+                        }
+                    }
                     if let Some(action) = st["do"].as_str() {
                         let mut req = if door == "key" {
                             let k = chord(action);
