@@ -280,24 +280,15 @@ impl Painter for PdfPainter<'_> {
 
     fn stroke_path(&mut self, path: &[PathCommand], brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
         // Row 629: PDF (ISO 32000-1 §8.4.3.3) paints zero-length subpaths only
-        // for round caps (`1 J`), leaving square caps (`2 J`) blank. Split them
-        // out and fill axis-aligned `w × w` squares to match SVG / Chrome.
-        if stroke.cap == LineCap::Square && stroke.width > 0.0 && stroke.width.is_finite() {
-            let (kept, dots) = crate::painter::split_zero_length_subpaths(path);
-            if !dots.is_empty() {
-                if !kept.is_empty() {
-                    self.stroke(stroke, brush, paint_alpha, |out| push_path(out, &kept));
-                }
-                let r = stroke.width * 0.5;
-                self.fill(FillRule::NonZero, brush, paint_alpha, |out| {
-                    for (x, y) in dots {
-                        push_rect(out, &Rect { x: x - r, y: y - r, w: stroke.width, h: stroke.width });
-                    }
-                });
-                return;
-            }
-        }
-        self.stroke(stroke, brush, paint_alpha, |out| push_path(out, path));
+        // for round caps (`1 J`), leaving square caps (`2 J`) blank. Open square
+        // dots as tiny horizontal segments so PDF strokes them as upright
+        // `w × w` squares in the same single stroke pass.
+        let opened = if stroke.cap == LineCap::Square {
+            crate::painter::open_zero_length_subpaths(path, stroke.cap, stroke.width)
+        } else {
+            std::borrow::Cow::Borrowed(path)
+        };
+        self.stroke(stroke, brush, paint_alpha, |out| push_path(out, &opened));
     }
 
     fn fill_rect(&mut self, rect: Rect, brush: &Brush, paint_alpha: f64) {

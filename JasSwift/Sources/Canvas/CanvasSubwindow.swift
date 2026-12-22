@@ -855,15 +855,15 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
         let width = side == .center ? stroke.width : stroke.width * 2
         let expanded = dashes ? DashRenderer.expandDashedStroke(path: drawn, dashArray: stroke.dashPattern, alignAnchors: true).flatMap { $0 } : drawn
         // Row 629: CoreGraphics strokes a zero-length square-cap subpath as a
-        // 45-degree rotated diamond instead of an axis-aligned square. Strip
-        // zero-length subpaths before stroking and fill `w × w` squares to
-        // match SVG 2 §13.5.4 / Chrome across both Mac canvas and Mac PDF.
-        let (kept, squareDots): ([PathCommand], [(Double, Double)]) =
-            (cap == .square && width > 0 && width.isFinite) ? splitZeroLengthSubpaths(expanded) : (expanded, [])
+        // 45-degree rotated diamond instead of an axis-aligned square. Open
+        // zero-length square-cap subpaths into tiny horizontal segments so
+        // CoreGraphics strokes upright `w × w` squares in the same single pass.
+        let (opened, openedChanged): ([PathCommand], Bool) =
+            (cap == .square && width > 0 && width.isFinite) ? openZeroLengthSquareSubpaths(expanded, width: width) : (expanded, false)
         let lines: CGPath
-        if dashes || cut != nil || !squareDots.isEmpty {
+        if dashes || cut != nil || openedChanged {
             let path = CGMutablePath()
-            buildCGPath(path, kept)
+            buildCGPath(path, opened)
             lines = path
         } else {
             lines = shape.exact
@@ -880,29 +880,14 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
             ctx.addRect(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
             ctx.clip(using: .evenOdd)
         }
-        if !kept.isEmpty {
-            setStroke(ctx, stroke, width: width, cap: cap)
-            ctx.addPath(lines)
-            if let gradient {
-                // The outline of the line is new geometry, wound one way all round.
-                ctx.replacePathWithStrokedPath()
-                fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
-            } else {
-                ctx.strokePath()
-            }
-        }
-        if !squareDots.isEmpty {
-            let r = width * 0.5
-            ctx.beginPath()
-            for (x, y) in squareDots {
-                ctx.addRect(CGRect(x: x - r, y: y - r, width: width, height: width))
-            }
-            if let gradient {
-                fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
-            } else {
-                ctx.setFillColor(cgColor(stroke))
-                ctx.fillPath()
-            }
+        setStroke(ctx, stroke, width: width, cap: cap)
+        ctx.addPath(lines)
+        if let gradient {
+            // The outline of the line is new geometry, wound one way all round.
+            ctx.replacePathWithStrokedPath()
+            fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
+        } else {
+            ctx.strokePath()
         }
         ctx.restoreGState()
     }
@@ -1129,21 +1114,21 @@ private func buildCGPath(_ path: CGMutablePath, _ cmds: [PathCommand]) {
     }
 }
 
-/// Partition `cmds` into non-zero subpaths (kept for stroking) and the anchor
-/// points of zero-length subpaths that have at least one segment or close
-/// (`M x y L x y`, `M x y Z`, `M x y L x y Z`, degenerate curves/arcs).
-/// Mirrors Rust `painter::split_zero_length_subpaths`.
-private func splitZeroLengthSubpaths(_ cmds: [PathCommand]) -> ([PathCommand], [(Double, Double)]) {
+/// Open zero-length subpaths that have at least one segment or close into a
+/// tiny horizontal segment `[moveTo(x - h, y), lineTo(x + h, y)]` (`h = width * 1e-4`)
+/// so CoreGraphics strokes an upright `w × w` square in the same single stroke
+/// pass. Mirrors Rust `painter::open_zero_length_subpaths` for `LineCap::Square`.
+private func openZeroLengthSquareSubpaths(_ cmds: [PathCommand], width: Double) -> ([PathCommand], Bool) {
     let eps = 1e-9
+    let h = width * 1e-4
     func same(_ a: (Double, Double), _ x: Double, _ y: Double) -> Bool {
         hypot(x - a.0, y - a.1) <= eps
     }
-    var kept: [PathCommand]? = nil
-    var dots: [(Double, Double)] = []
+    var out: [PathCommand]? = nil
     var i = 0
     while i < cmds.count {
         guard case .moveTo(let sx, let sy) = cmds[i] else {
-            kept?.append(cmds[i])
+            out?.append(cmds[i])
             i += 1
             continue
         }
@@ -1190,21 +1175,25 @@ private func splitZeroLengthSubpaths(_ cmds: [PathCommand]) -> ([PathCommand], [
             }
         }
         if hasSeg && zero {
-            dots.append(start)
-            if kept == nil {
-                kept = Array(cmds[..<subStart])
+            if out == nil {
+                out = Array(cmds[..<subStart])
             }
+            out?.append(.moveTo(sx - h, sy))
+            out?.append(.lineTo(sx + h, sy))
             if i < cmds.count {
                 if case .moveTo = cmds[i] {
                 } else {
-                    kept?.append(.moveTo(sx, sy))
+                    out?.append(.moveTo(sx, sy))
                 }
             }
-        } else if kept != nil {
-            kept?.append(contentsOf: cmds[subStart..<i])
+        } else if out != nil {
+            out?.append(contentsOf: cmds[subStart..<i])
         }
     }
-    return (kept ?? cmds, dots)
+    if let out {
+        return (out, true)
+    }
+    return (cmds, false)
 }
 
 // MARK: - Character-panel attribute parsing (mirrors Rust / OCaml / Python canvas)

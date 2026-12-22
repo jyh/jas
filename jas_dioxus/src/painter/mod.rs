@@ -371,13 +371,27 @@ pub fn normalized_dash_phase(dash: &[f64], offset: f64) -> f64 {
 }
 
 /// Normalize zero-length stroked subpaths (including closed `M x y Z` and
-/// degenerate curves) into open `[MoveTo(x, y), LineTo(x, y)]` subpaths so
-/// backends like Direct2D — which draw end caps on open zero-length segments
-/// (`D2D1_FIGURE_END_OPEN`) but suppress caps on `D2D1_FIGURE_END_CLOSED` —
-/// paint round/square dots matching SVG 2 §13.5.4 / Chrome / CoreGraphics.
-pub fn open_zero_length_subpaths(path: &[PathCommand]) -> std::borrow::Cow<'_, [PathCommand]> {
+/// degenerate curves) so every backend paints SVG 2 §13.5.4 caps in a single
+/// stroke pass without double-painting overlaps:
+/// - `LineCap::Round`: rewrite closed/degenerate dots to open
+///   `[MoveTo(x, y), LineTo(x, y)]` (Direct2D draws round caps on open
+///   zero-length figures but suppresses them on closed ones).
+/// - `LineCap::Square`: open every zero-length dot to a horizontal segment of
+///   length `width * 2e-4` (`[MoveTo(x - h, y), LineTo(x + h, y)]`, `h = width * 1e-4`)
+///   so PDF, Direct2D, CoreGraphics, and Canvas2D each draw an upright `w × w`
+///   square by their own square-cap rule, faded once with the rest of the stroke.
+/// - `LineCap::Butt` (or non-positive/non-finite width): unchanged.
+pub fn open_zero_length_subpaths(
+    path: &[PathCommand],
+    cap: LineCap,
+    width: f64,
+) -> std::borrow::Cow<'_, [PathCommand]> {
+    if cap == LineCap::Butt || !(width > 0.0 && width.is_finite()) {
+        return std::borrow::Cow::Borrowed(path);
+    }
     const EPS: f64 = 1e-9;
     let same = |a: (f64, f64), x: f64, y: f64| (x - a.0).hypot(y - a.1) <= EPS;
+    let h = if cap == LineCap::Square { width * 1e-4 } else { 0.0 };
 
     let mut out: Option<Vec<PathCommand>> = None;
     let mut i = 0;
@@ -457,11 +471,12 @@ pub fn open_zero_length_subpaths(path: &[PathCommand]) -> std::borrow::Cow<'_, [
                 i += 1;
             }
         }
-        let already_simple_open_line = !closed && simple_open_line && sub_end == sub_start + 2;
+        let already_simple_open_line =
+            h == 0.0 && !closed && simple_open_line && sub_end == sub_start + 2;
         if has_seg && zero && !already_simple_open_line {
             let v = out.get_or_insert_with(|| path[..sub_start].to_vec());
-            v.push(PathCommand::MoveTo { x: sx, y: sy });
-            v.push(PathCommand::LineTo { x: sx, y: sy });
+            v.push(PathCommand::MoveTo { x: sx - h, y: sy });
+            v.push(PathCommand::LineTo { x: sx + h, y: sy });
             if i < path.len() && !matches!(path[i], PathCommand::MoveTo { .. }) {
                 v.push(PathCommand::MoveTo { x: sx, y: sy });
             }
@@ -473,104 +488,6 @@ pub fn open_zero_length_subpaths(path: &[PathCommand]) -> std::borrow::Cow<'_, [
         Some(v) => std::borrow::Cow::Owned(v),
         None => std::borrow::Cow::Borrowed(path),
     }
-}
-
-/// Partition `path` into non-zero subpaths (kept for stroking) and the anchor
-/// points of zero-length subpaths that have at least one segment or close
-/// (`M x y L x y`, `M x y Z`, `M x y L x y Z`, degenerate curves/arcs).
-///
-/// Backends whose stroke operator either drops zero-length square-cap subpaths
-/// (PDF `2 J`, Direct2D `D2D1_CAP_STYLE_SQUARE`) or rotates them (CoreGraphics)
-/// strip them out before stroking and fill an axis-aligned `w × w` square
-/// centred on each returned point, matching SVG 2 §13.5.4 / Chrome without
-/// double-painting semi-transparent strokes.
-pub fn split_zero_length_subpaths(path: &[PathCommand]) -> (std::borrow::Cow<'_, [PathCommand]>, Vec<(f64, f64)>) {
-    const EPS: f64 = 1e-9;
-    let same = |a: (f64, f64), x: f64, y: f64| (x - a.0).hypot(y - a.1) <= EPS;
-
-    let mut out: Option<Vec<PathCommand>> = None;
-    let mut dots: Vec<(f64, f64)> = Vec::new();
-    let mut i = 0;
-    while i < path.len() {
-        let PathCommand::MoveTo { x: sx, y: sy } = path[i] else {
-            if let Some(ref mut v) = out {
-                v.push(path[i]);
-            }
-            i += 1;
-            continue;
-        };
-        let start = (sx, sy);
-        let sub_start = i;
-        i += 1;
-        let mut has_seg = false;
-        let mut closed = false;
-        let mut zero = true;
-        while i < path.len() {
-            match path[i] {
-                PathCommand::MoveTo { .. } => break,
-                PathCommand::ClosePath => {
-                    has_seg = true;
-                    closed = true;
-                    i += 1;
-                    break;
-                }
-                PathCommand::LineTo { x, y } | PathCommand::SmoothQuadTo { x, y } => {
-                    has_seg = true;
-                    if !same(start, x, y) {
-                        zero = false;
-                    }
-                    i += 1;
-                }
-                PathCommand::QuadTo { x1, y1, x, y } => {
-                    has_seg = true;
-                    if !same(start, x1, y1) || !same(start, x, y) {
-                        zero = false;
-                    }
-                    i += 1;
-                }
-                PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
-                    has_seg = true;
-                    if !same(start, x1, y1) || !same(start, x2, y2) || !same(start, x, y) {
-                        zero = false;
-                    }
-                    i += 1;
-                }
-                PathCommand::SmoothCurveTo { x2, y2, x, y } => {
-                    has_seg = true;
-                    if !same(start, x2, y2) || !same(start, x, y) {
-                        zero = false;
-                    }
-                    i += 1;
-                }
-                PathCommand::ArcTo { x, y, .. } => {
-                    has_seg = true;
-                    if !same(start, x, y) {
-                        zero = false;
-                    }
-                    i += 1;
-                }
-            }
-        }
-        if closed {
-            while i < path.len() && matches!(path[i], PathCommand::ClosePath) {
-                i += 1;
-            }
-        }
-        if has_seg && zero {
-            dots.push(start);
-            let v = out.get_or_insert_with(|| path[..sub_start].to_vec());
-            if i < path.len() && !matches!(path[i], PathCommand::MoveTo { .. }) {
-                v.push(PathCommand::MoveTo { x: sx, y: sy });
-            }
-        } else if let Some(ref mut v) = out {
-            v.extend_from_slice(&path[sub_start..i]);
-        }
-    }
-    let kept = match out {
-        Some(v) => std::borrow::Cow::Owned(v),
-        None => std::borrow::Cow::Borrowed(path),
-    };
-    (kept, dots)
 }
 
 // ---------------------------------------------------------------------------

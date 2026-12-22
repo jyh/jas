@@ -22,11 +22,11 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
-## 2026-12-21 — a line of no length with square caps draws an axis-aligned square (every app)
+## 2026-12-21 — a line of no length with square caps draws an axis-aligned square (#1464, every app)
 
 **Affects:** SVG files with a zero-length `<line>` or `<path>` subpath (open or closed) stroked with `stroke-linecap="square"`.
 
-**What changed.** Direct2D and PDF left zero-length square-cap subpaths blank, and CoreGraphics rotated them into a 45-degree diamond. Every backend now splits zero-length square-cap subpaths out before stroking and paints an axis-aligned square of side `stroke-width` centred on the point, matching Web Canvas and Chrome.
+**What changed.** Direct2D and PDF left zero-length square-cap subpaths blank, and CoreGraphics rotated them into a 45-degree diamond. Every backend now opens zero-length square-cap subpaths into a tiny horizontal segment before stroking so each draws an upright `stroke-width × stroke-width` square in the same single stroke pass (faded once without double-painting overlaps), matching Chrome.
 
 **Pinned by:** `test_fixtures/paint/strokes.json` (`a_zero_length_line_with_square_caps`, `a_zero_length_path_with_square_caps`, `a_zero_length_closed_path_with_square_caps`, `a_zero_length_line_with_square_caps_faded`) and `split_zero_length_subpaths_extracts_dots_and_keeps_real_subpaths`.
 

@@ -1049,39 +1049,16 @@ impl<'a> Painter for Direct2DPainter<'a> {
 
     fn stroke_path(&mut self, path: &[PathCommand], brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
         let a = self.effective_alpha(paint_alpha);
-        let (pth, square_dots) = match stroke.cap {
-            LineCap::Round => (crate::painter::open_zero_length_subpaths(path).into_owned(), Vec::new()),
-            // Row 629: Direct2D drops zero-length subpaths under square caps
-            // because there is no tangent. Strip them out and paint axis-aligned
-            // `w × w` squares inside the same blended primitive.
-            LineCap::Square if stroke.width > 0.0 && stroke.width.is_finite() => {
-                let (kept, dots) = crate::painter::split_zero_length_subpaths(path);
-                (kept.into_owned(), dots)
-            }
-            _ => (path.to_vec(), Vec::new()),
-        };
+        let pth = crate::painter::open_zero_length_subpaths(path, stroke.cap, stroke.width).into_owned();
         let (br, st) = (brush.clone(), stroke.clone());
         self.blended_primitive(move |rt| {
             let Some(b) = Self::brush_on(rt, &br, a) else { return };
-            if !pth.is_empty() {
-                let Ok(f) = (unsafe { rt.GetFactory() }) else { return };
-                // A stroked path carries no fill rule; NonZero is the contract
-                // default and the rule is irrelevant to stroking.
-                if let Ok(Some(g)) = geometry::build(&f, &pth, FillRule::NonZero) {
-                    let ss = Self::stroke_style_on(rt, &st, st.width);
-                    unsafe { rt.DrawGeometry(&g, &b, st.width as f32, ss.as_ref()) };
-                }
-            }
-            if !square_dots.is_empty() {
-                let r = st.width * 0.5;
-                for (x, y) in square_dots {
-                    unsafe {
-                        rt.FillRectangle(
-                            &d2d_rect(Rect { x: x - r, y: y - r, w: st.width, h: st.width }),
-                            &b,
-                        )
-                    };
-                }
+            let Ok(f) = (unsafe { rt.GetFactory() }) else { return };
+            // A stroked path carries no fill rule; NonZero is the contract
+            // default and the rule is irrelevant to stroking.
+            if let Ok(Some(g)) = geometry::build(&f, &pth, FillRule::NonZero) {
+                let ss = Self::stroke_style_on(rt, &st, st.width);
+                unsafe { rt.DrawGeometry(&g, &b, st.width as f32, ss.as_ref()) };
             }
         });
     }
