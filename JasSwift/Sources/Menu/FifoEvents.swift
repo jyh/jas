@@ -57,7 +57,7 @@ public enum FifoEvents {
         "down": (125, "\u{F701}"), "up": (126, "\u{F700}"),
         "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
         "a": (0, "a"), "c": (8, "c"), "d": (2, "d"), "v": (9, "v"),
-        "x": (7, "x"), "z": (6, "z"),
+        "g": (5, "g"), "x": (7, "x"), "z": (6, "z"),
     ]
 
     public static var keyNames: [String] { keys.keys.sorted() }
