@@ -46,3 +46,18 @@ def test_radial_fields_corpus():
         if Gradient.from_json(c["read"]) != g or Gradient.from_json(g.to_json()) != g:
             wrong.append(f"{c['name']}: the model's own JSON says otherwise")
     assert not wrong, "\n".join(wrong)
+
+
+def test_lenient_gradient_json_corpus():
+    path = os.path.join(REPO_ROOT, "test_fixtures", "svg_gradients", "lenient_json.json")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) >= 6
+    wrong = []
+    for c in cases:
+        g = parse_gradient(c["read"])
+        got = gradient_json(g)
+        if got != c["written"]:
+            wrong.append(f"{c['name']}:\n  got ={got}\n  want={c['written']}")
+    assert not wrong, "\n".join(wrong)

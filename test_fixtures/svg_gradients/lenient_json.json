@@ -1,0 +1,102 @@
+{
+  "_doc": "Lenient JSON gradient parsing (item 22): JSON booleans are not numbers, JSON numbers are not booleans, and any non-null `radius` value counts as `says_radius = true` (preventing legacy from_before conversion). Claimed by Python, Rust, and Swift.",
+  "cases": [
+    {
+      "name": "bool_in_gradient_numeric_fields",
+      "read": {
+        "type": "radial",
+        "angle": true,
+        "aspect_ratio": true,
+        "method": "classic",
+        "dither": false,
+        "stroke_sub_mode": "within",
+        "radius": true,
+        "center_x": true,
+        "center_y": false,
+        "focus_x": true,
+        "focus_y": false,
+        "stops": [
+          {"color": {"space": "rgb", "r": 1, "g": 0, "b": 0, "a": 1}, "location": true, "opacity": true, "midpoint_to_next": true}
+        ],
+        "nodes": [
+          {"x": true, "y": false, "color": {"space": "rgb", "r": 0, "g": 0, "b": 1, "a": 1}, "opacity": true, "spread": true}
+        ]
+      },
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[{\"color\":{\"a\":1.0,\"b\":1.0,\"g\":0.0,\"r\":0.0,\"space\":\"rgb\"},\"opacity\":100.0,\"spread\":25.0,\"x\":0.0,\"y\":0.0}],\"stops\":[{\"color\":{\"a\":1.0,\"b\":0.0,\"g\":0.0,\"r\":1.0,\"space\":\"rgb\"},\"location\":0.0,\"midpoint_to_next\":50.0,\"opacity\":100.0}],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "number_in_gradient_bool_dither",
+      "read": {
+        "type": "linear",
+        "angle": 15.0,
+        "aspect_ratio": 100.0,
+        "method": "classic",
+        "dither": 1,
+        "stroke_sub_mode": "within",
+        "stops": [],
+        "nodes": []
+      },
+      "written": "{\"angle\":15.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"linear\"}"
+    },
+    {
+      "name": "non_numeric_array_radius_is_said",
+      "read": {
+        "type": "radial",
+        "angle": -205.0,
+        "aspect_ratio": 345.0,
+        "method": "classic",
+        "dither": false,
+        "stroke_sub_mode": "within",
+        "radius": [],
+        "stops": [],
+        "nodes": []
+      },
+      "written": "{\"angle\":-205.0,\"aspect_ratio\":345.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"radius\":100.0,\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "non_numeric_object_radius_is_said",
+      "read": {
+        "type": "radial",
+        "angle": -205.0,
+        "aspect_ratio": 345.0,
+        "method": "classic",
+        "dither": false,
+        "stroke_sub_mode": "within",
+        "radius": {},
+        "stops": [],
+        "nodes": []
+      },
+      "written": "{\"angle\":-205.0,\"aspect_ratio\":345.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"radius\":100.0,\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "non_numeric_string_radius_is_said",
+      "read": {
+        "type": "radial",
+        "angle": 30.0,
+        "aspect_ratio": 50.0,
+        "method": "classic",
+        "dither": false,
+        "stroke_sub_mode": "within",
+        "radius": "bad",
+        "stops": [],
+        "nodes": []
+      },
+      "written": "{\"angle\":30.0,\"aspect_ratio\":50.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"radius\":100.0,\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "null_radius_is_not_said",
+      "read": {
+        "type": "radial",
+        "angle": 45.0,
+        "aspect_ratio": 150.0,
+        "method": "classic",
+        "dither": false,
+        "stroke_sub_mode": "within",
+        "radius": null,
+        "stops": [],
+        "nodes": []
+      },
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"radius\":150.0,\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    }
+  ]
+}

@@ -38,6 +38,24 @@ import CoreGraphics
     }
 }
 
+@Test func lenientGradientJsonCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_gradients/lenient_json.json"))
+    let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 6)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let g = try #require(parseGradient(c["read"]))
+        let got = gradientJson(g)
+        let want = try #require(c["written"] as? String)
+        #expect(got == want, "\(name):\n  got =\(got)\n  want=\(want)")
+    }
+}
+
 /// The model's own JSON (`Codable`) says the same, and reads an old radial as
 /// what it was.
 @Test func aGradientsOwnJsonKeepsItsPlace() throws {
