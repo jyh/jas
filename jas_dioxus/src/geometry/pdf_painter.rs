@@ -505,33 +505,41 @@ impl PdfPainter<'_> {
         let widths = crate::algorithms::text_layout::letter_widths(text, &*measure);
         let (mut at, mut x) = (0, *x);
         let letters: Vec<_> = letters.into_iter().zip(drawn).collect();
-        for piece in letters.chunk_by(|a, b| (a.0.1.map(|l| l.0), a.1) == (b.0.1.map(|l| l.0), b.1)) {
-            let widths = &widths[at..at + piece.len()];
-            let mut wide: f64 = widths.iter().sum();
-            let part: String = piece.iter().map(|l| l.0.0).collect();
+        type Letter = ((char, Option<(usize, u16)>), bool);
+        let face = |l: &Letter| l.0.1.map(|of| of.0);
+        // A sign made of several is one picture, whichever of them a face has.
+        for piece in letters.chunk_by(|a, b| a.1 == b.1 && (a.1 || face(a) == face(b))) {
             if let (Some(pictures), true) = (&pictures, piece[0].1) {
-                // Several signs that are one picture are as wide as it is, and not as each.
-                wide = measure(&part);
+                let part: String = piece.iter().map(|l| l.0.0).collect();
                 if self.drawn(pictures, (font, *size, &part, *letter_spacing), (x, *y), how) {
-                    (at, x) = (at + piece.len(), x + wide + letter_spacing * part.graphemes(true).count() as f64);
+                    // Several signs that are one picture are as wide as it is, and not as each.
+                    x += measure(&part) + letter_spacing * part.graphemes(true).count() as f64;
+                    at += piece.len();
                     continue;
                 }
             }
-            match piece[0].0.1 {
-                None => self.standard(font, *size, &part, *letter_spacing, Some(wide), (x, *y), how),
-                Some((face, _)) => {
-                    let mut shaped: Vec<(String, u16, f64)> = piece
-                        .iter()
-                        .zip(widths)
-                        .map(|(((c, l), _), w)| (c.to_string(), l.expect("of this face").1, w + letter_spacing))
-                        .collect();
-                    if *letter_spacing == 0.0 {
-                        shaped = faces[face].file.ligate(shaped);
+            for piece in piece.chunk_by(|a, b| face(a) == face(b)) {
+                let widths = &widths[at..at + piece.len()];
+                let wide: f64 = widths.iter().sum();
+                match face(&piece[0]) {
+                    None => {
+                        let part: String = piece.iter().map(|l| l.0.0).collect();
+                        self.standard(font, *size, &part, *letter_spacing, Some(wide), (x, *y), how);
                     }
-                    self.own(&faces[face], *size, &shaped, (x, *y), how);
+                    Some(face) => {
+                        let mut shaped: Vec<(String, u16, f64)> = piece
+                            .iter()
+                            .zip(widths)
+                            .map(|(((c, l), _), w)| (c.to_string(), l.expect("of this face").1, w + letter_spacing))
+                            .collect();
+                        if *letter_spacing == 0.0 {
+                            shaped = faces[face].file.ligate(shaped);
+                        }
+                        self.own(&faces[face], *size, &shaped, (x, *y), how);
+                    }
                 }
+                (at, x) = (at + piece.len(), x + wide + letter_spacing * piece.len() as f64);
             }
-            (at, x) = (at + piece.len(), x + wide + letter_spacing * piece.len() as f64);
         }
     }
 
