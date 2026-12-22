@@ -168,7 +168,8 @@ content:
     - type: container
       id: cp_swatches_row
       layout: row
-      style: { gap: 2, alignment: center }
+      # 13 squares of 16, a rule of 1 and 13 gaps of 1 are 222: the dock's 224.
+      style: { gap: 1, alignment: center }
       children:
 
         # None shortcut

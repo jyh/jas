@@ -381,7 +381,7 @@
         "type": "select",
         "id": "op_mode",
         "kind": "select",
-        "col": 4,
+        "col": 5,
         "visible": true,
         "dyn_visible": false,
         "bind": [
@@ -414,7 +414,7 @@
         "type": "number_input",
         "id": "op_opacity",
         "kind": "number_input",
-        "col": 4,
+        "col": 3,
         "visible": true,
         "dyn_visible": false,
         "bind": [
@@ -2112,7 +2112,7 @@
               "id": "lib1"
             }
           ],
-          "thumbnail_size": 24
+          "thumbnail_size": "small"
         },
         "data": {
           "brush_libraries": {
@@ -7239,7 +7239,7 @@
               "id": "lib1"
             }
           ],
-          "thumbnail_size": 16
+          "thumbnail_size": "small"
         },
         "data": {
           "swatch_libraries": {
@@ -10009,7 +10009,7 @@
       "ctx": {
         "panel": {
           "active_library_id": "lib1",
-          "thumbnail_size": 32
+          "thumbnail_size": "large"
         },
         "data": {
           "gradient_libraries": {
@@ -10065,11 +10065,14 @@
         "type": "text",
         "id": "",
         "kind": "text",
-        "col": 2,
+        "col": 3,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "color",
+          "font_size"
+        ]
       },
       {
         "path": [
@@ -10079,23 +10082,7 @@
         "type": "select",
         "id": "grad_library_dropdown",
         "kind": "select",
-        "col": 8,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [
-          "value"
-        ],
-        "style": []
-      },
-      {
-        "path": [
-          0,
-          2
-        ],
-        "type": "select",
-        "id": "grad_size_dropdown",
-        "kind": "select",
-        "col": 2,
+        "col": 9,
         "visible": true,
         "dyn_visible": false,
         "bind": [
@@ -10106,6 +10093,52 @@
       {
         "path": [
           1
+        ],
+        "type": "row",
+        "id": "grad_size_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "type": "select",
+        "id": "grad_size_dropdown",
+        "kind": "select",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2
         ],
         "type": "container",
         "id": "grad_tiles_row",
@@ -10120,7 +10153,7 @@
       },
       {
         "path": [
-          1,
+          2,
           0
         ],
         "type": "gradient_tile",
@@ -10136,7 +10169,7 @@
       },
       {
         "path": [
-          1,
+          2,
           1
         ],
         "type": "gradient_tile",
@@ -10152,7 +10185,7 @@
       },
       {
         "path": [
-          1,
+          2,
           2
         ],
         "type": "gradient_tile",
@@ -10168,7 +10201,7 @@
       },
       {
         "path": [
-          1,
+          2,
           3
         ],
         "type": "gradient_tile",
@@ -10184,7 +10217,7 @@
       },
       {
         "path": [
-          1,
+          2,
           4
         ],
         "type": "gradient_tile",
@@ -10200,7 +10233,7 @@
       },
       {
         "path": [
-          1,
+          2,
           5
         ],
         "type": "gradient_tile",
@@ -10216,7 +10249,7 @@
       },
       {
         "path": [
-          1,
+          2,
           6
         ],
         "type": "gradient_tile",
@@ -10232,7 +10265,7 @@
       },
       {
         "path": [
-          1,
+          2,
           7
         ],
         "type": "gradient_tile",
@@ -10248,7 +10281,7 @@
       },
       {
         "path": [
-          2
+          3
         ],
         "type": "separator",
         "id": "",
@@ -10261,7 +10294,7 @@
       },
       {
         "path": [
-          3
+          4
         ],
         "type": "row",
         "id": "grad_main_row",
@@ -10274,7 +10307,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0
         ],
         "type": "container",
@@ -10292,7 +10325,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0,
           0
         ],
@@ -10313,7 +10346,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0,
           1
         ],
@@ -10334,7 +10367,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0,
           2
         ],
@@ -10352,7 +10385,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0,
           3
         ],
@@ -10370,7 +10403,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0,
           4
         ],
@@ -10388,7 +10421,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0,
           4,
           0
@@ -10406,7 +10439,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0,
           4,
           1
@@ -10424,7 +10457,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0,
           4,
           2
@@ -10442,7 +10475,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1
         ],
         "type": "container",
@@ -10458,7 +10491,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           0
         ],
@@ -10473,7 +10506,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           0,
           0
@@ -10485,11 +10518,14 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "color",
+          "font_size"
+        ]
       },
       {
         "path": [
-          3,
+          4,
           1,
           0,
           1
@@ -10505,7 +10541,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           0,
           1,
@@ -10524,7 +10560,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           0,
           1,
@@ -10543,7 +10579,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           0,
           1,
@@ -10562,7 +10598,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           1
         ],
@@ -10577,7 +10613,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           1,
           0
@@ -10589,11 +10625,14 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "color",
+          "font_size"
+        ]
       },
       {
         "path": [
-          3,
+          4,
           1,
           1,
           1
@@ -10609,7 +10648,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           1,
           1,
@@ -10628,7 +10667,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           1,
           1,
@@ -10647,7 +10686,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           1,
           1,
@@ -10666,7 +10705,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           2
         ],
@@ -10681,7 +10720,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           2,
           0
@@ -10697,7 +10736,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           2,
           1
@@ -10715,7 +10754,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           3
         ],
@@ -10730,7 +10769,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           3,
           0
@@ -10746,7 +10785,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           3,
           1
@@ -10764,7 +10803,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           4
         ],
@@ -10779,7 +10818,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           4,
           0
@@ -10791,11 +10830,14 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "color",
+          "font_size"
+        ]
       },
       {
         "path": [
-          3,
+          4,
           1,
           4,
           1
@@ -10813,7 +10855,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           5
         ],
@@ -10828,7 +10870,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           5,
           0
@@ -10844,7 +10886,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1,
           5,
           1
@@ -10862,7 +10904,7 @@
       },
       {
         "path": [
-          4
+          5
         ],
         "type": "row",
         "id": "grad_stops_row",
@@ -10875,7 +10917,7 @@
       },
       {
         "path": [
-          4,
+          5,
           0
         ],
         "type": "icon_button",
@@ -10889,7 +10931,7 @@
       },
       {
         "path": [
-          4,
+          5,
           1
         ],
         "type": "gradient_slider",
@@ -10907,7 +10949,7 @@
       },
       {
         "path": [
-          4,
+          5,
           2
         ],
         "type": "icon_button",
@@ -10923,7 +10965,7 @@
       },
       {
         "path": [
-          5
+          6
         ],
         "type": "row",
         "id": "grad_stop_props_row",
@@ -10936,7 +10978,7 @@
       },
       {
         "path": [
-          5,
+          6,
           0
         ],
         "type": "icon_button",
@@ -10952,7 +10994,7 @@
       },
       {
         "path": [
-          5,
+          6,
           1
         ],
         "type": "container",
@@ -10968,7 +11010,7 @@
       },
       {
         "path": [
-          5,
+          6,
           1,
           0
         ],
@@ -10983,7 +11025,7 @@
       },
       {
         "path": [
-          5,
+          6,
           1,
           0,
           0
@@ -10995,11 +11037,14 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "color",
+          "font_size"
+        ]
       },
       {
         "path": [
-          5,
+          6,
           1,
           0,
           1
@@ -11018,7 +11063,7 @@
       },
       {
         "path": [
-          5,
+          6,
           1,
           1
         ],
@@ -11033,7 +11078,7 @@
       },
       {
         "path": [
-          5,
+          6,
           1,
           1,
           0
@@ -11045,11 +11090,14 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "color",
+          "font_size"
+        ]
       },
       {
         "path": [
-          5,
+          6,
           1,
           1,
           1
@@ -13927,6 +13975,3632 @@
           "height",
           "width"
         ]
+      }
+    ]
+  },
+  {
+    "name": "gradient_panel_content",
+    "function": "widget_tree",
+    "args": {
+      "panel": "gradient_panel_content",
+      "ctx": {
+        "panel": {
+          "active_library_id": "lib1",
+          "thumbnail_size": "small"
+        },
+        "data": {
+          "gradient_libraries": {
+            "lib1": {
+              "gradients": [
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {}
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "grad_content",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "row",
+        "id": "grad_presets_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "type": "select",
+        "id": "grad_library_dropdown",
+        "kind": "select",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "row",
+        "id": "grad_size_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "type": "select",
+        "id": "grad_size_dropdown",
+        "kind": "select",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2
+        ],
+        "type": "container",
+        "id": "grad_tiles_row",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          2,
+          0
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          2
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          4
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          5
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          6
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          7
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3
+        ],
+        "type": "separator",
+        "id": "",
+        "kind": "separator",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4
+        ],
+        "type": "row",
+        "id": "grad_main_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "min_height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          0
+        ],
+        "type": "color_swatch",
+        "id": "grad_fill_swatch",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "z_index"
+        ],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          1
+        ],
+        "type": "color_swatch",
+        "id": "grad_stroke_swatch",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "z_index"
+        ],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_swap_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          3
+        ],
+        "type": "icon_button",
+        "id": "grad_reset_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          4
+        ],
+        "type": "container",
+        "id": "grad_mode_btns",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "position"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          4,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_solid_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          4,
+          1
+        ],
+        "type": "icon_button",
+        "id": "grad_gradient_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          4,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_none_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1,
+          0
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_linear_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
+          1
+        ],
+        "type": "icon_button",
+        "id": "grad_radial_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_freeform_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_stroke_within_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
+          1
+        ],
+        "type": "icon_button",
+        "id": "grad_stroke_along_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_stroke_across_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          2
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          2,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          2,
+          1
+        ],
+        "type": "combo_box",
+        "id": "grad_angle_combo",
+        "kind": "combo_box",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          3
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          3,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          3,
+          1
+        ],
+        "type": "combo_box",
+        "id": "grad_aspect_combo",
+        "kind": "combo_box",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          4
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          4,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1,
+          4,
+          1
+        ],
+        "type": "select",
+        "id": "grad_method_dropdown",
+        "kind": "select",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          5
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          5,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          5,
+          1
+        ],
+        "type": "checkbox",
+        "id": "grad_dither_checkbox",
+        "kind": "checkbox",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          5
+        ],
+        "type": "row",
+        "id": "grad_stops_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          5,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_add_to_swatches_button",
+        "kind": "icon_button",
+        "col": 2,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          5,
+          1
+        ],
+        "type": "gradient_slider",
+        "id": "grad_slider",
+        "kind": "gradient_slider",
+        "col": 8,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_midpoint_index",
+          "selected_stop_index",
+          "stops"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          5,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_trash_button",
+        "kind": "icon_button",
+        "col": 2,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          6
+        ],
+        "type": "row",
+        "id": "grad_stop_props_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_eyedropper_button",
+        "kind": "icon_button",
+        "col": 2,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 10,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          6,
+          1,
+          0
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          1,
+          0,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          6,
+          1,
+          0,
+          1
+        ],
+        "type": "combo_box",
+        "id": "grad_stop_opacity_combo",
+        "kind": "combo_box",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled",
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          1,
+          1
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          1,
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          6,
+          1,
+          1,
+          1
+        ],
+        "type": "combo_box",
+        "id": "grad_stop_location_combo",
+        "kind": "combo_box",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled",
+          "value"
+        ],
+        "style": []
+      }
+    ]
+  },
+  {
+    "name": "gradient_panel_content",
+    "function": "widget_tree",
+    "args": {
+      "panel": "gradient_panel_content",
+      "ctx": {
+        "panel": {
+          "active_library_id": "lib1",
+          "thumbnail_size": "medium"
+        },
+        "data": {
+          "gradient_libraries": {
+            "lib1": {
+              "gradients": [
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {}
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "grad_content",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "row",
+        "id": "grad_presets_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1
+        ],
+        "type": "select",
+        "id": "grad_library_dropdown",
+        "kind": "select",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "row",
+        "id": "grad_size_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "type": "select",
+        "id": "grad_size_dropdown",
+        "kind": "select",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2
+        ],
+        "type": "container",
+        "id": "grad_tiles_row",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          2,
+          0
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          2
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          4
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          5
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          6
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          2,
+          7
+        ],
+        "type": "gradient_tile",
+        "id": "",
+        "kind": "gradient_tile",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "gradient"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3
+        ],
+        "type": "separator",
+        "id": "",
+        "kind": "separator",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4
+        ],
+        "type": "row",
+        "id": "grad_main_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "min_height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          0
+        ],
+        "type": "color_swatch",
+        "id": "grad_fill_swatch",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "z_index"
+        ],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          1
+        ],
+        "type": "color_swatch",
+        "id": "grad_stroke_swatch",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "z_index"
+        ],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_swap_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          3
+        ],
+        "type": "icon_button",
+        "id": "grad_reset_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          4
+        ],
+        "type": "container",
+        "id": "grad_mode_btns",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "position"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          4,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_solid_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          4,
+          1
+        ],
+        "type": "icon_button",
+        "id": "grad_gradient_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          0,
+          4,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_none_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1,
+          0
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_linear_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
+          1
+        ],
+        "type": "icon_button",
+        "id": "grad_radial_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          0,
+          1,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_freeform_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_stroke_within_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
+          1
+        ],
+        "type": "icon_button",
+        "id": "grad_stroke_along_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          1,
+          1,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_stroke_across_button",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          2
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          2,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          2,
+          1
+        ],
+        "type": "combo_box",
+        "id": "grad_angle_combo",
+        "kind": "combo_box",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          3
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          3,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          3,
+          1
+        ],
+        "type": "combo_box",
+        "id": "grad_aspect_combo",
+        "kind": "combo_box",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          4
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          4,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          4,
+          1,
+          4,
+          1
+        ],
+        "type": "select",
+        "id": "grad_method_dropdown",
+        "kind": "select",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          5
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          5,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          4,
+          1,
+          5,
+          1
+        ],
+        "type": "checkbox",
+        "id": "grad_dither_checkbox",
+        "kind": "checkbox",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "checked"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          5
+        ],
+        "type": "row",
+        "id": "grad_stops_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          5,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_add_to_swatches_button",
+        "kind": "icon_button",
+        "col": 2,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          5,
+          1
+        ],
+        "type": "gradient_slider",
+        "id": "grad_slider",
+        "kind": "gradient_slider",
+        "col": 8,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_midpoint_index",
+          "selected_stop_index",
+          "stops"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          5,
+          2
+        ],
+        "type": "icon_button",
+        "id": "grad_trash_button",
+        "kind": "icon_button",
+        "col": 2,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          6
+        ],
+        "type": "row",
+        "id": "grad_stop_props_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          0
+        ],
+        "type": "icon_button",
+        "id": "grad_eyedropper_button",
+        "kind": "icon_button",
+        "col": 2,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 10,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          6,
+          1,
+          0
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          1,
+          0,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          6,
+          1,
+          0,
+          1
+        ],
+        "type": "combo_box",
+        "id": "grad_stop_opacity_combo",
+        "kind": "combo_box",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled",
+          "value"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          1,
+          1
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          6,
+          1,
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 3,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          6,
+          1,
+          1,
+          1
+        ],
+        "type": "combo_box",
+        "id": "grad_stop_location_combo",
+        "kind": "combo_box",
+        "col": 9,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled",
+          "value"
+        ],
+        "style": []
+      }
+    ]
+  },
+  {
+    "name": "swatches_panel_content",
+    "function": "widget_tree",
+    "args": {
+      "panel": "swatches_panel_content",
+      "ctx": {
+        "panel": {
+          "open_libraries": [
+            {
+              "id": "lib1"
+            }
+          ],
+          "thumbnail_size": "medium"
+        },
+        "data": {
+          "swatch_libraries": {
+            "lib1": {
+              "name": "Default",
+              "swatches": [
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {}
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "sp_content",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex_shrink",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0
+        ],
+        "type": "color_swatch",
+        "id": "sp_fill_swatch",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "z_index"
+        ],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1
+        ],
+        "type": "color_swatch",
+        "id": "sp_stroke_swatch",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "z_index"
+        ],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          2
+        ],
+        "type": "icon_button",
+        "id": "sp_swap_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          3
+        ],
+        "type": "icon_button",
+        "id": "sp_reset_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          4
+        ],
+        "type": "container",
+        "id": "sp_mode_btns",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "position"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          4,
+          0
+        ],
+        "type": "icon_button",
+        "id": "sp_solid_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          4,
+          1
+        ],
+        "type": "icon_button",
+        "id": "sp_gradient_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          4,
+          2
+        ],
+        "type": "icon_button",
+        "id": "sp_none_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          2
+        ],
+        "type": "row",
+        "id": "sp_recent_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          2,
+          0
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_0",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_1",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          2
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_2",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_3",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          4
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_4",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          5
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_5",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          6
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_6",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          7
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_7",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          8
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_8",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          9
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_9",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          3
+        ],
+        "type": "container",
+        "id": "sp_swatch_tiles",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex",
+          "overflow_y"
+        ]
+      },
+      {
+        "path": [
+          3,
+          0
+        ],
+        "type": "disclosure",
+        "id": "",
+        "kind": "disclosure",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "collapsed"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          0
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          1
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          2
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          3
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          4
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          5
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          6
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          7
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          8
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          9
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      }
+    ]
+  },
+  {
+    "name": "swatches_panel_content",
+    "function": "widget_tree",
+    "args": {
+      "panel": "swatches_panel_content",
+      "ctx": {
+        "panel": {
+          "open_libraries": [
+            {
+              "id": "lib1"
+            }
+          ],
+          "thumbnail_size": "large"
+        },
+        "data": {
+          "swatch_libraries": {
+            "lib1": {
+              "name": "Default",
+              "swatches": [
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {}
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "sp_content",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex_shrink",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0
+        ],
+        "type": "color_swatch",
+        "id": "sp_fill_swatch",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "z_index"
+        ],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1
+        ],
+        "type": "color_swatch",
+        "id": "sp_stroke_swatch",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "z_index"
+        ],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          2
+        ],
+        "type": "icon_button",
+        "id": "sp_swap_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          3
+        ],
+        "type": "icon_button",
+        "id": "sp_reset_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "position",
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          4
+        ],
+        "type": "container",
+        "id": "sp_mode_btns",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "position"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          4,
+          0
+        ],
+        "type": "icon_button",
+        "id": "sp_solid_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          4,
+          1
+        ],
+        "type": "icon_button",
+        "id": "sp_gradient_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          4,
+          2
+        ],
+        "type": "icon_button",
+        "id": "sp_none_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "row",
+        "id": "",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          2
+        ],
+        "type": "row",
+        "id": "sp_recent_row",
+        "kind": "row",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          2,
+          0
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_0",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_1",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          2
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_2",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_3",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          4
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_4",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          5
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_5",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          6
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_6",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          7
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_7",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          8
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_8",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          2,
+          9
+        ],
+        "type": "color_swatch",
+        "id": "sp_recent_9",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          3
+        ],
+        "type": "container",
+        "id": "sp_swatch_tiles",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex",
+          "overflow_y"
+        ]
+      },
+      {
+        "path": [
+          3,
+          0
+        ],
+        "type": "disclosure",
+        "id": "",
+        "kind": "disclosure",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "collapsed"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          0
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          1
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          2
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          3
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          4
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          5
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          6
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          7
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          8
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          3,
+          0,
+          0,
+          9
+        ],
+        "type": "color_swatch",
+        "id": "sp_swatch_tile",
+        "kind": "color_swatch",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "color",
+          "selected_in"
+        ],
+        "style": []
       }
     ]
   }

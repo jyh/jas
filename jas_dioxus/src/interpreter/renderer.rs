@@ -214,12 +214,30 @@ fn render_el_settled(
     }
 }
 
-/// Render children of an element.
+/// The class of the cell that a LEAF stands in, when it is one of a 12-column
+/// row's cells (`col` in a `row`); none for a container, which carries its own
+/// class, and none outside a row, where `col` says nothing (row 647: a leaf's
+/// `col` was read by nobody, so in the Gradient panel every label stood on a
+/// line above its field).
+fn leaf_cell_class(parent: &serde_json::Value, child: &serde_json::Value) -> Option<String> {
+    let kind = |v: &serde_json::Value| v.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    if kind(parent) != "row" || matches!(kind(child).as_str(), "container" | "row" | "col") {
+        return None;
+    }
+    child.get("col").and_then(|c| c.as_u64()).map(|n| format!("col-{n}"))
+}
+
+/// Render children of an element. A leaf in a row's cell stands in the middle
+/// of the row's height, as it does on the Mac.
 fn render_children(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Vec<Element> {
     let mut elements = Vec::new();
     if let Some(children) = el.get("children").and_then(|c| c.as_array()) {
         for child in children {
-            elements.push(render_el(child, ctx, rctx));
+            let drawn = render_el(child, ctx, rctx);
+            elements.push(match leaf_cell_class(el, child) {
+                Some(class) => rsx! { div { class: "{class}", style: "align-self:center;min-width:0;", {drawn} } },
+                None => drawn,
+            });
         }
     }
     if let Some(content) = el.get("content") {
@@ -4220,11 +4238,24 @@ fn classify_bind(bind_expr: &str) -> BindTarget {
 
 // ── Element renderers ────────────────────────────────────────
 
+/// The CSS that lays a container's children out. A cell of a 12-column row
+/// (`col`) stands as Bootstrap's class places it, and its children stack as
+/// blocks; but a cell that says `layout: row` is a row all the same (row 647:
+/// the Gradient panel's Type and Stroke buttons stood in a column).
+fn container_flow(el: &serde_json::Value) -> &'static str {
+    let etype = el.get("type").and_then(|t| t.as_str()).unwrap_or("container");
+    let row = el.get("layout").and_then(|l| l.as_str()) == Some("row");
+    let cell = el.get("col").and_then(|c| c.as_u64()).is_some();
+    match (cell, etype == "row", row) {
+        (true, true, _) | (true, false, false) => "",
+        (_, false, false) => "display:flex;flex-direction:column;",
+        _ => "display:flex;flex-direction:row;",
+    }
+}
+
 fn render_container(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     let id = get_id(el);
-    let layout = el.get("layout").and_then(|l| l.as_str()).unwrap_or("column");
     let etype = el.get("type").and_then(|t| t.as_str()).unwrap_or("container");
-    let dir = if layout == "row" || etype == "row" { "row" } else { "column" };
     let base_style = build_style(el, ctx);
     // bind.background — Artboards panel rows use this to highlight
     // the panel-selected rows from `active_document.artboards_panel_selection_ids`.
@@ -4279,12 +4310,7 @@ fn render_container(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
         .map_or(false, |m| m.contains_key("color"));
     let color_default = if has_color { "" } else { "color:var(--jas-text,#ccc);" };
     let visible = is_visible(el, ctx);
-    let flex_dir = if !col_class.is_empty() {
-        // col elements don't override display — Bootstrap handles it
-        String::new()
-    } else {
-        format!("display:flex;flex-direction:{dir};")
-    };
+    let flex_dir = container_flow(el);
     // A container may carry its own `behavior` list — the brush tile is a
     // `type: container` with click (select + set stroke_brush + apply) and
     // double_click (open options). Wire those the same way icon_button /
@@ -7302,35 +7328,27 @@ impl SwatchBorder {
     }
 }
 
+/// A swatch's side in pixels: its named size (B.9, `panel_layout::named_size`,
+/// as a library's swatches say it), else its `style.size` (the recent colours
+/// and the other fixed swatches), else 16.
+fn swatch_px(el: &serde_json::Value, ctx: &serde_json::Value) -> u64 {
+    super::panel_layout::named_size(el, ctx)
+        .map(|n| n as u64)
+        .or_else(|| el.get("style")?.get("size")?.as_u64())
+        .unwrap_or(16)
+}
+
+/// A gradient tile's side in pixels: its named size (B.9), else large.
+fn gradient_tile_px(el: &serde_json::Value, ctx: &serde_json::Value) -> i64 {
+    super::panel_layout::named_size(el, ctx).unwrap_or(64)
+}
+
 fn render_color_swatch(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on its root (a `div` needs a role,
     // or ARIA drops the name).
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
-    // Size resolution: top-level `size: "<small|medium|large>"` (used by
-    // library swatches whose size follows panel.thumbnail_size) takes
-    // precedence over `style: { size: N }` (used by the fixed-size
-    // recent-colors row and other tile widgets). Element-level
-    // attributes aren't auto-interpolated, so resolve `{{...}}` templates
-    // here.
-    let size: u64 = if let Some(raw) = el.get("size").and_then(|v| v.as_str()) {
-        let resolved = if raw.contains("{{") {
-            expr::eval_text(raw, ctx)
-        } else {
-            raw.to_string()
-        };
-        match resolved.as_str() {
-            "small" => 16,
-            "medium" => 32,
-            "large" => 64,
-            _ => 16,
-        }
-    } else {
-        el.get("style")
-            .and_then(|s| s.get("size"))
-            .and_then(|s| s.as_u64())
-            .unwrap_or(16)
-    };
+    let size = swatch_px(el, ctx);
 
     // The colour and the "is this an explicit none" answer, decided by
     // `swatch_color_bind` — pulled out so it is testable without a DOM (this
@@ -7473,8 +7491,7 @@ fn render_gradient_tile(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -
     // or ARIA drops the name).
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
-    let size_key = el.get("size").and_then(|v| v.as_str()).unwrap_or("large");
-    let sz: i64 = match size_key { "small" => 16, "medium" => 32, _ => 64 };
+    let sz = gradient_tile_px(el, ctx);
 
     let gradient_expr = el.get("bind")
         .and_then(|b| b.get("gradient"))
@@ -19192,6 +19209,91 @@ mod control_fits_cell_tests {
         let s = number_input_style("width:135px;");
         assert!(has(&s, "max-width", "100%") && has(&s, "box-sizing", "border-box"), "{s}");
         assert!(s.ends_with("width:135px;"), "the declared width still comes last: {s}");
+    }
+}
+
+/// Rows 645 and 647: what the running app showed in the Gradient panel. The
+/// size menu changed nothing (the tile read the raw text of its template), and
+/// the Type and Stroke buttons stood in a column (a cell lost `layout: row`).
+#[cfg(test)]
+mod tile_and_cell_tests {
+    use super::{container_flow, gradient_tile_px, leaf_cell_class, swatch_px};
+    use serde_json::{json, Value};
+
+    /// Every node of the shipped panels that `keep` takes, in any depth.
+    fn shipped(keep: &dyn Fn(&Value) -> bool) -> Vec<Value> {
+        fn walk(v: &Value, keep: &dyn Fn(&Value) -> bool, out: &mut Vec<Value>) {
+            if keep(v) { out.push(v.clone()); }
+            match v {
+                Value::Object(m) => m.values().for_each(|c| walk(c, keep, out)),
+                Value::Array(a) => a.iter().for_each(|c| walk(c, keep, out)),
+                _ => {}
+            }
+        }
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let mut out = Vec::new();
+        for p in ["gradient_panel_content", "swatches_panel_content", "magic_wand_panel_content", "paragraph_panel_content"] {
+            walk(ws.panel(p).unwrap(), keep, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn the_shipped_tiles_take_the_size_the_menu_names() {
+        let tiles = shipped(&|v| v["type"] == "gradient_tile");
+        let swatches = shipped(&|v| v["type"] == "color_swatch" && v["size"].is_string());
+        assert_eq!((tiles.len(), swatches.len()), (1, 1), "the two tiles that name a size");
+        for (name, px) in [("small", 16), ("medium", 32), ("large", 64)] {
+            let ctx = json!({"panel": {"thumbnail_size": name}});
+            assert_eq!((gradient_tile_px(&tiles[0], &ctx), swatch_px(&swatches[0], &ctx)), (px, px as u64), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_tile_that_names_no_size_keeps_its_own() {
+        let none = json!({});
+        assert_eq!(gradient_tile_px(&json!({"type": "gradient_tile"}), &none), 64);
+        assert_eq!(swatch_px(&json!({"type": "color_swatch"}), &none), 16);
+        assert_eq!(swatch_px(&json!({"type": "color_swatch", "style": {"size": 20}}), &none), 20);
+        assert_eq!(swatch_px(&json!({"type": "color_swatch", "size": "medium", "style": {"size": 20}}), &none), 32);
+    }
+
+    #[test]
+    fn a_leaf_in_a_row_stands_in_its_column() {
+        let rows = shipped(&|v| v["type"] == "row");
+        let mut cells = 0;
+        for row in &rows {
+            for child in row["children"].as_array().into_iter().flatten() {
+                let leaf = !matches!(child["type"].as_str(), Some("container" | "row" | "col") | None);
+                let want = child["col"].as_u64().filter(|_| leaf).map(|n| format!("col-{n}"));
+                cells += usize::from(want.is_some());
+                assert_eq!(leaf_cell_class(row, child), want, "{child}");
+            }
+        }
+        assert!(cells >= 22, "the shipped leaves that are cells: {cells}");
+        // Outside a row a column says nothing, and a container brings its own class.
+        let leaf = json!({"type": "text", "col": 3});
+        assert_eq!(leaf_cell_class(&json!({"type": "row"}), &leaf).as_deref(), Some("col-3"));
+        assert_eq!(leaf_cell_class(&json!({"type": "container", "layout": "row"}), &leaf), None);
+        assert_eq!(leaf_cell_class(&json!({"type": "row"}), &json!({"type": "container", "col": 9})), None);
+        assert_eq!(leaf_cell_class(&json!({"type": "row"}), &json!({"type": "text"})), None);
+    }
+
+    #[test]
+    fn a_cell_that_is_a_row_lays_its_children_in_a_row() {
+        let cells = shipped(&|v| v["type"] == "container" && v["layout"] == "row" && v["col"].is_u64());
+        assert!(cells.len() >= 12, "the shipped cells that are rows: {}", cells.len());
+        for c in &cells {
+            assert_eq!(container_flow(c), "display:flex;flex-direction:row;", "{c}");
+        }
+        // The controls: a plain cell and a 12-column row that is a cell keep Bootstrap's flow, and
+        // a container outside a row is a column unless it says otherwise.
+        assert_eq!(container_flow(&json!({"type": "container", "col": 9})), "");
+        assert_eq!(container_flow(&json!({"type": "container", "col": 9, "layout": "column"})), "");
+        assert_eq!(container_flow(&json!({"type": "row", "col": 9})), "");
+        assert_eq!(container_flow(&json!({"type": "container"})), "display:flex;flex-direction:column;");
+        assert_eq!(container_flow(&json!({"type": "container", "layout": "row"})), "display:flex;flex-direction:row;");
+        assert_eq!(container_flow(&json!({"type": "row"})), "display:flex;flex-direction:row;");
     }
 }
 

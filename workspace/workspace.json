@@ -15196,7 +15196,7 @@
             "id": "cp_swatches_row",
             "layout": "row",
             "style": {
-              "gap": 2,
+              "gap": 1,
               "alignment": "center"
             },
             "children": [
@@ -17053,12 +17053,16 @@
               {
                 "type": "text",
                 "content": "Presets:",
-                "col": 2
+                "col": 3,
+                "style": {
+                  "font_size": 10,
+                  "color": "{{theme.colors.text}}"
+                }
               },
               {
                 "id": "grad_library_dropdown",
                 "type": "select",
-                "col": 8,
+                "col": 9,
                 "summary": "Active gradient library",
                 "description": "Single-select. Phase 3 ships three seed libraries; Phase 9 wires a dynamic list discovered from workspace/gradients/*.json plus the per-document Document Library.\n",
                 "bind": {
@@ -17078,11 +17082,26 @@
                     "label": "Simple Radial"
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "id": "grad_size_row",
+            "children": [
+              {
+                "type": "text",
+                "content": "Size:",
+                "col": 3,
+                "style": {
+                  "font_size": 10,
+                  "color": "{{theme.colors.text}}"
+                }
               },
               {
                 "id": "grad_size_dropdown",
                 "type": "select",
-                "col": 2,
+                "col": 9,
                 "summary": "Thumbnail size",
                 "bind": {
                   "value": "panel.thumbnail_size"
@@ -17354,7 +17373,11 @@
                       {
                         "type": "text",
                         "content": "Type:",
-                        "col": 3
+                        "col": 3,
+                        "style": {
+                          "font_size": 10,
+                          "color": "{{theme.colors.text}}"
+                        }
                       },
                       {
                         "type": "container",
@@ -17423,7 +17446,11 @@
                       {
                         "type": "text",
                         "content": "Stroke:",
-                        "col": 3
+                        "col": 3,
+                        "style": {
+                          "font_size": 10,
+                          "color": "{{theme.colors.text}}"
+                        }
                       },
                       {
                         "type": "container",
@@ -17556,7 +17583,11 @@
                       {
                         "type": "text",
                         "content": "Method:",
-                        "col": 3
+                        "col": 3,
+                        "style": {
+                          "font_size": 10,
+                          "color": "{{theme.colors.text}}"
+                        }
                       },
                       {
                         "id": "grad_method_dropdown",
@@ -17752,7 +17783,11 @@
                       {
                         "type": "text",
                         "content": "Opacity:",
-                        "col": 3
+                        "col": 3,
+                        "style": {
+                          "font_size": 10,
+                          "color": "{{theme.colors.text}}"
+                        }
                       },
                       {
                         "id": "grad_stop_opacity_combo",
@@ -17794,7 +17829,11 @@
                       {
                         "type": "text",
                         "content": "Location:",
-                        "col": 3
+                        "col": 3,
+                        "style": {
+                          "font_size": 10,
+                          "color": "{{theme.colors.text}}"
+                        }
                       },
                       {
                         "id": "grad_stop_location_combo",
@@ -19262,7 +19301,7 @@
               {
                 "id": "op_mode",
                 "type": "select",
-                "col": 4,
+                "col": 5,
                 "summary": "Blend mode",
                 "description": "Blend mode for the selection. Sixteen modes grouped into six sections by separator.\n",
                 "bind": {
@@ -19352,7 +19391,7 @@
               {
                 "id": "op_opacity",
                 "type": "number_input",
-                "col": 4,
+                "col": 3,
                 "summary": "Opacity",
                 "description": "Numeric opacity for the selection, 0-100%.",
                 "min": 0,
