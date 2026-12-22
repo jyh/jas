@@ -2340,6 +2340,24 @@ private func everyFieldTspan() -> Tspan {
     }
 }
 
+/// Shared standard SVG gradient stop-offset and cut-stop color quantization corpus
+/// (`svg_gradients/stop_offsets_and_cut_color.json`).
+@Test func svgStopOffsetsAndCutColorCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_gradients/stop_offsets_and_cut_color.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 7)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): differs from twin")
+    }
+}
+
 /// Row 606: bare `url(#id)` on fill or stroke has an empty fallback and must not
 /// print an "unrecognized SVG color value" warning to stdout.
 @Test func svgUrlPaintEmitsNoStdoutWarning() throws {
@@ -2427,6 +2445,24 @@ private func everyFieldTspan() -> Tspan {
         let line2Template = try #require(textNodes[1]["content"] as? String)
         let line2 = evaluateText(line2Template, context: ctx)
         #expect(line2 == "If you save over it, they will be gone.")
+    }
+}
+
+/// Shared empty-SVG layer-name corpus (`svg_open_notice/empty_svg_layer.json`).
+@Test func svgEmptySvgLayerNameCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/empty_svg_layer.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 3)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let doc = svgToDocument(try #require(c["svg"] as? String))
+        #expect(doc.layers.count == 1, "\(name): expected 1 layer")
+        #expect(doc.layers[0].children.isEmpty, "\(name): expected empty layer")
+        #expect(doc.layers[0].name == (c["expected_layer_name"] as? String), "\(name): layer name mismatch")
     }
 }
 
@@ -3108,7 +3144,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 14)
+    #expect(cases.count >= 35)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3159,12 +3195,36 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_radii/one_radius.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 14)
+    #expect(cases.count >= 18)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed SVG differs from twin")
+    }
+}
+
+/// Shared save-idempotence corpus (`svg_radii/save_idempotence.json`):
+/// `-0` prints as `0`, sub-4dp corner radii are omitted, and equal-printing ellipse radii write `<circle>`.
+@Test func svgSaveIdempotenceCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_radii/save_idempotence.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 9)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let save1 = documentToSvg(svgToDocument(try #require(c["svg"] as? String)))
+        for needle in try #require(c["must_contain"] as? [String]) {
+            #expect(save1.contains(needle), "\(name): missing \(needle) in:\n\(save1)")
+        }
+        for needle in try #require(c["must_not_contain"] as? [String]) {
+            #expect(!save1.contains(needle), "\(name): unexpected \(needle) in:\n\(save1)")
+        }
+        let save2 = documentToSvg(svgToDocument(save1))
+        #expect(save2 == save1, "\(name): save2 != save1")
     }
 }
 

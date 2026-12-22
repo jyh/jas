@@ -571,6 +571,16 @@ after the BOX, and the hex row and colour bar overlapped the mode buttons (flask
 the Windows dock, #363). The overlap gate had excluded Color and Swatches for exactly this
 reason, filed as future work.
 
+### B.4 to B.6 and a template (2026-12-22)
+
+`style.width`, `style.min_width`, `style.height` and `style.min_height` may each be a
+template (`"{{if panel.thumbnail_size == 'large' then 96 else 48}}"`), of a leaf or of a
+container. It is evaluated in the node's scope, as a bound text is, and read as the number
+it yields; a template that yields no number is no declaration. The two widths have read
+one since the Layers row's indent; the two heights took the kind's height without a word
+until the Brushes panel's tiles, whose size follows their menu, asked for one. Arms:
+`test_panel_layout_height_template.py` and its two ports.
+
 ### B.9 A leaf's `style.size` (ruled 2026-10-12 by the port owner)
 
 A leaf's `style.size`, a number, is its width AND its height (`int(size)` each). It

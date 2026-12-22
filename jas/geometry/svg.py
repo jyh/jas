@@ -16,7 +16,7 @@ from geometry.normalize import dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
-    CompoundShape, CurveTo, Element, clear_ids,
+    CompoundShape, CurveTo, Element, clear_ids, flatten_path_commands, _arc_lengths,
     Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
@@ -39,7 +39,7 @@ def _fmt(v: float) -> str:
     """Format a float, stripping trailing zeros."""
     s = f"{v:.4f}"
     s = s.rstrip("0").rstrip(".")
-    return s
+    return "0" if s == "-0" else s
 
 
 def _color_str(c: Color) -> str:
@@ -784,11 +784,14 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case Rect(x=x, y=y, width=w, height=h, rx=rx, ry=ry,
                   fill=fill, stroke=stroke, opacity=opacity, transform=transform,
                   name=name, id=eid):
-            rxy = ""
-            if rx > 0:
-                rxy += f' rx="{_fmt(_px(rx))}"'
-            if ry > 0:
-                rxy += f' ry="{_fmt(_px(ry))}"'
+            # Both or neither: a reader takes one alone for both.
+            rx_text = _fmt(_px(rx))
+            ry_text = _fmt(_px(ry))
+            rxy = (
+                f' rx="{rx_text}" ry="{ry_text}"'
+                if rx_text != "0" or ry_text != "0"
+                else ""
+            )
             return (f'{indent}<rect x="{_fmt(_px(x))}" y="{_fmt(_px(y))}"'
                     f' width="{_fmt(_px(w))}" height="{_fmt(_px(h))}"'
                     f'{rxy}'
@@ -808,19 +811,22 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case Ellipse(cx=cx, cy=cy, rx=rx, ry=ry,
                      fill=fill, stroke=stroke, opacity=opacity, transform=transform,
                      name=name, id=eid):
-            # ONE ROUND KIND: the tag is RE-DERIVED, not stored. Equal radii
-            # emit <circle>, so a file's circles survive a round trip. The
+            # ONE ROUND KIND: the tag is RE-DERIVED, not stored. Equal printed
+            # radii emit <circle>, so a file's circles survive a round trip and
+            # sub-4dp differences do not flip tags on the next save. The
             # mirror is a rewrite we accept: a deliberate <ellipse rx=5 ry=5>
             # comes back out as <circle>. The transform is not consulted.
             # Mirrors the Rust `element_svg` Ellipse arm.
-            if rx == ry:
+            rx_text = _fmt(_px(rx))
+            ry_text = _fmt(_px(ry))
+            if rx_text == ry_text:
                 return (f'{indent}<circle cx="{_fmt(_px(cx))}" cy="{_fmt(_px(cy))}"'
-                        f' r="{_fmt(_px(rx))}"'
+                        f' r="{rx_text}"'
                         f'{_fill_attrs(fill)}{_stroke_attrs(stroke)}'
                         f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                         f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}/>')
             return (f'{indent}<ellipse cx="{_fmt(_px(cx))}" cy="{_fmt(_px(cy))}"'
-                    f' rx="{_fmt(_px(rx))}" ry="{_fmt(_px(ry))}"'
+                    f' rx="{rx_text}" ry="{ry_text}"'
                     f'{_fill_attrs(fill)}{_stroke_attrs(stroke)}'
                     f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                     f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}/>')
@@ -1353,16 +1359,55 @@ def _pt(v: float) -> float:
     return v * _USER_UNIT_SCALE
 
 
-def _safe_float(s: str | None, default: float = 0.0) -> float:
-    """Parse a string as float, returning default on failure. ``inf`` and
-    ``nan`` parse, and a size without an end is no size."""
-    if s is None:
-        return default
+_SVG_WS = " \t\n\x0c\r"
+_SVG_NUMBER_RE = re.compile(
+    r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+)
+
+
+def _trim_svg_ws(s: str) -> str:
+    """Trim SVG/CSS ASCII whitespace ONLY (space, tab, LF, FF, CR).
+    Non-ASCII whitespace such as U+00A0 makes a number unreadable in Chrome."""
+    return s.strip(_SVG_WS)
+
+
+def _parse_svg_number_strict(s: str) -> float | None:
+    """Parse an untrimmed SVG/CSS finite ASCII number (no underscores, no
+    non-ASCII digits, no NaN/inf, no surrounding whitespace)."""
+    # fullmatch: `$` also matches before a last line feed.
+    if not _SVG_NUMBER_RE.fullmatch(s):
+        return None
     try:
         n = float(s)
-    except (ValueError, TypeError):
-        return default
-    return n if math.isfinite(n) else default
+    except ValueError:
+        return None
+    return n if math.isfinite(n) else None
+
+
+def _parse_svg_number(s: str | None) -> float | None:
+    """Parse an SVG numeric attribute value: trims SVG ASCII whitespace and
+    applies the strict finite ASCII number grammar."""
+    if s is None:
+        return None
+    return _parse_svg_number_strict(_trim_svg_ws(s))
+
+
+def _parse_svg_number_or_pct(s: str | None) -> float | None:
+    """Parse an SVG number or percentage (`50%` -> 0.5). A space before `%`
+    (`50 %`) is rejected because the prefix is parsed without re-trimming."""
+    if s is None:
+        return None
+    t = _trim_svg_ws(s)
+    if t.endswith("%"):
+        v = _parse_svg_number_strict(t[:-1])
+        return v / 100.0 if v is not None else None
+    return _parse_svg_number_strict(t)
+
+
+def _safe_float(s: str | None, default: float = 0.0) -> float:
+    """Parse a string as a finite SVG ASCII float, returning default on failure."""
+    n = _parse_svg_number(s)
+    return n if n is not None else default
 
 
 _NAMED_COLORS: dict[str, tuple[int, int, int]] = {
@@ -1872,9 +1917,9 @@ def _resolve_stop_color(raw: str | None, current: tuple[RgbColor, float] | None)
 
 
 def _rgb_to_hex(r: float, g: float, b: float) -> str:
-    ri = int(round(min(max(r, 0.0), 1.0) * 255.0))
-    gi = int(round(min(max(g, 0.0), 1.0) * 255.0))
-    bi = int(round(min(max(b, 0.0), 1.0) * 255.0))
+    ri = int(math.floor(min(max(r, 0.0), 1.0) * 255.0 + 0.5))
+    gi = int(math.floor(min(max(g, 0.0), 1.0) * 255.0 + 0.5))
+    bi = int(math.floor(min(max(b, 0.0), 1.0) * 255.0 + 0.5))
     return f"#{ri:02x}{gi:02x}{bi:02x}"
 
 
@@ -1892,20 +1937,13 @@ def _collect_std_gradients(
             gid = node.get("id")
             if gid:
                 stops: list[GradientStop] = []
+                prev_off = 0.0
                 for c in node:
                     if _strip_ns(c.tag) != "stop":
                         continue
-                    raw_off = (c.get("offset") or "0").strip()
-                    try:
-                        if raw_off.endswith("%"):
-                            off = float(raw_off[:-1].strip()) / 100.0
-                        else:
-                            off = float(raw_off)
-                    except ValueError:
-                        continue
-                    if not math.isfinite(off):
-                        continue
-                    off = min(max(off, 0.0), 1.0)
+                    off = _parse_svg_number_or_pct(c.get("offset") or "0")
+                    off = max(min(max(off if off is not None else 0.0, 0.0), 1.0), prev_off)
+                    prev_off = off
                     stop_cur = _node_current_color_rgb(c, here_color)
                     c_style = _inline_style_map(c)
                     sc_raw = c_style.get("stop-color", c.get("stop-color"))
@@ -2106,25 +2144,18 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
         raw = attrs.get(k)
         if raw is None:
             return d
-        v = raw.strip()
-        try:
-            if v.endswith("%"):
-                return float(v[:-1].strip()) / 100.0
-            return float(v)
-        except ValueError:
-            return d
+        v = _parse_svg_number_or_pct(raw)
+        return v if v is not None else d
 
     def _len_usu(k: str, default_frac: float, ref_pt: float) -> float:
         raw = attrs.get(k)
         if raw is None:
             return default_frac * ref_pt
-        v = raw.strip()
-        if v.endswith("%"):
-            try:
-                return (float(v[:-1].strip()) / 100.0) * ref_pt
-            except ValueError:
-                return default_frac * ref_pt
-        px = _absolute_length_px(v)
+        t = _trim_svg_ws(raw)
+        if t.endswith("%"):
+            v = _parse_svg_number_strict(t[:-1])
+            return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
+        px = _absolute_length_px(t)
         return _pt(px) if px is not None else default_frac * ref_pt
 
     if not defn["radial"]:
@@ -2721,8 +2752,7 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
                 pass
     jas_role = _jas_get(node, "role")
     def _opt_float(s):
-        try: return float(s) if s is not None else None
-        except ValueError: return None
+        return _parse_svg_number(s)
     def _opt_bool(s):
         return None if s is None else (s == "true")
     def _parse_tspan_baseline_shift(raw):
@@ -3157,24 +3187,20 @@ def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float,
         raw = m_node.get(k)
         if raw is None:
             return default
-        s = raw.strip()
-        if s.endswith("%"):
-            return _safe_float(s[:-1].strip(), default * 100.0) / 100.0
-        return _safe_float(s, default)
+        v = _parse_svg_number_or_pct(raw)
+        return v if v is not None else default
 
     def len_usu(k: str, default_frac: float, ref_pt: float) -> float:
         raw = m_node.get(k)
         if raw is None:
             return default_frac * ref_pt
-        s = raw.strip()
-        if s.endswith("%"):
-            return (_safe_float(s[:-1].strip(), default_frac * 100.0) / 100.0) * ref_pt
-        try:
-            v = float(s)
-            if math.isfinite(v):
-                return _pt(v)
-        except ValueError:
-            pass
+        t = _trim_svg_ws(raw)
+        if t.endswith("%"):
+            v = _parse_svg_number_strict(t[:-1])
+            return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
+        v = _parse_svg_number_strict(t)
+        if v is not None:
+            return _pt(v)
         return default_frac * ref_pt
 
     if usu:
@@ -3425,17 +3451,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
 
     def paired_radii() -> tuple[float, float]:
         def opt_r(attr: str) -> float | None:
-            raw = node.get(attr)
-            if raw is None:
-                return None
-            s = raw.strip()
-            if not s or s.lower() == "auto":
-                return None
-            try:
-                v = float(s)
-            except ValueError:
-                return None
-            return v if math.isfinite(v) else None
+            return _parse_svg_number(node.get(attr))
 
         rx_raw, ry_raw = opt_r("rx"), opt_r("ry")
         if rx_raw is not None and ry_raw is None:
@@ -3548,12 +3564,18 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     "".join(t.content for t in tp_tspans)
                     if tp_tspans else (child.text or "")
                 )
-                offset_str = child.get("startOffset", "0")
-                start_offset = 0.0
+                # A share of the path's length. This app writes a percentage;
+                # an SVG file may give a distance along the path (bare user
+                # units or an absolute length), matching Rust and Swift.
+                offset_str = _trim_svg_ws(child.get("startOffset") or "0")
                 if offset_str.endswith("%"):
-                    start_offset = _safe_float(offset_str[:-1]) / 100.0
+                    start_offset = (_parse_svg_number_strict(offset_str[:-1]) or 0.0) / 100.0
                 else:
-                    start_offset = _safe_float(offset_str)
+                    along_px = _absolute_length_px(offset_str)
+                    along = _pt(along_px if along_px is not None else 0.0)
+                    pts = flatten_path_commands(d)
+                    total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
+                    start_offset = (along / total) if total > 0.0 else 0.0
                 tp = TextPath(
                     d=d, content=tp_content, start_offset=start_offset,
                     font_family=ff, font_size=fs,
@@ -4143,12 +4165,8 @@ def _flatten_strip_style_prop(style: str, prop: str) -> str:
 
 
 def _flatten_parse_opacity(raw: str) -> float | None:
-    t = raw.strip()
-    try:
-        v = float(t[:-1].strip()) / 100.0 if t.endswith("%") else float(t)
-    except ValueError:
-        return None
-    if not math.isfinite(v):
+    v = _parse_svg_number_or_pct(raw)
+    if v is None:
         return None
     return max(0.0, min(1.0, v))
 
@@ -4202,25 +4220,28 @@ def _flatten_nested_svg_clips(attrib: dict[str, str], style_map: dict[str, str] 
 def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) -> float | None:
     if raw is None:
         return None
-    s = raw.strip()
+    s = _trim_svg_ws(raw)
     if not s:
         return None
-    m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z%]*)", s)
+    m = re.fullmatch(r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)([ \t\n\x0c\r]*)([a-zA-Z%]*)", s)
     if not m:
         return None
-    try:
-        v = float(m.group(1))
-    except ValueError:
+    v = _parse_svg_number_strict(m.group(1))
+    if v is None:
         return None
-    if not math.isfinite(v):
-        return None
-    unit = m.group(2).lower()
+    sep = m.group(2)
+    unit = m.group(3).lower()
     if unit == "%":
-        return v * whole / 100.0
+        if sep:
+            return None
+        out = v * whole / 100.0
+        return out if math.isfinite(out) else None
     if unit in ("em", "rem"):
-        return v * font
+        out = v * font
+        return out if math.isfinite(out) else None
     if unit in ("ex", "ch"):
-        return v * font * 0.5
+        out = v * font * 0.5
+        return out if math.isfinite(out) else None
     per = {
         "": 1.0,
         "px": 1.0,
@@ -4230,7 +4251,10 @@ def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) ->
         "pt": 96.0 / 72.0,
         "pc": 16.0,
     }.get(unit)
-    return v * per if per is not None else None
+    if per is None:
+        return None
+    out = v * per
+    return out if math.isfinite(out) else None
 
 
 def _flatten_view_box(attrib: dict[str, str]) -> tuple[float, float, float, float] | None:
@@ -4644,10 +4668,7 @@ _SETTLE_FONT_SIZE_KEYWORDS = {
 
 
 def _settle_is_plain_float(s: str) -> bool:
-    try:
-        return math.isfinite(float(s))
-    except ValueError:
-        return False
+    return _parse_svg_number_strict(s) is not None
 
 
 def _settle_font_size(raw: str, parent: float) -> float | None:
@@ -4756,7 +4777,7 @@ def _settle_remake(node: ET.Element, prop: str, read_fn) -> None:
     raw = node.attrib.get(prop)
     if raw is None:
         return
-    s = raw.strip()
+    s = _trim_svg_ws(raw)
     if _settle_is_plain_float(s) or s.lower() in _CSS_WIDE_KEYWORDS:
         return
     v = read_fn(s)
@@ -5413,7 +5434,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
         raw = node.attrib.get(p)
         if raw is None:
             continue
-        vs = raw.strip()
+        vs = _trim_svg_ws(raw)
         low = vs.lower()
         if low in _SETTLE_TAKES:
             continue
@@ -5932,6 +5953,14 @@ def _settle_node(
                     _settle_remake(node, p, lambda s, h=here.tall, f=here.font: _flatten_svg_length_px(s, h, f))
                 _settle_remake(node, "r", lambda s, d=diagonal, f=here.font: _flatten_svg_length_px(s, d, f))
                 if local in ("rect", "ellipse"):
+                    for attr in ("rx", "ry"):
+                        raw_r = node.attrib.get(attr)
+                        if raw_r is not None:
+                            try:
+                                if float(raw_r.strip()) < 0.0:
+                                    node.attrib.pop(attr, None)
+                            except ValueError:
+                                pass
                     rx_v = node.attrib.get("rx")
                     ry_v = node.attrib.get("ry")
                     if rx_v is not None and ry_v is None:
@@ -6388,7 +6417,7 @@ def svg_to_document(svg: str) -> Document:
         root = ET.fromstring(svg)
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
-        return Document(layers=(Layer(children=()),))
+        return Document(layers=(Layer(name="Layer", children=()),))
     _apply_css_only(root)
     _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
@@ -6463,7 +6492,7 @@ def svg_to_document(svg: str) -> Document:
                     layers[-1] = dataclasses.replace(
                         layers[-1], children=layers[-1].children + (elem,))
         if not layers:
-            layers = [Layer(children=())]
+            layers = [Layer(name="Layer", children=())]
         return dedupe_element_ids(normalize_document(Document(
             layers=tuple(layers),
             symbols=tuple(symbols),

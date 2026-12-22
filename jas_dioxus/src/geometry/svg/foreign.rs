@@ -101,21 +101,47 @@ impl<'a> Numbers<'a> {
 /// A length in user units: a number, one with a unit, or a percentage of
 /// `whole`. `None` for a word (`auto`) and for a unit this cannot read.
 pub(super) fn length(s: &str, whole: f64, font: f64) -> Option<f64> {
-    let mut n = Numbers::new(s);
-    let v = n.next()?;
-    let per = match n.rest().trim().to_ascii_lowercase().as_str() {
-        "" | "px" => 1.0,
-        "in" => 96.0,
-        "cm" => 96.0 / 2.54,
-        "mm" => 96.0 / 25.4,
-        "pt" => 96.0 / 72.0,
-        "pc" => 16.0,
-        "em" | "rem" => font,
-        "ex" | "ch" => font / 2.0,
-        "%" => return Some(v * whole / 100.0),
+    let t = super::trim_svg_ws(s);
+    let b = t.as_bytes();
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let int_start = i;
+    while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+    let mut any = i > int_start;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let frac_start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+        any |= i > frac_start;
+    }
+    if !any { return None; }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        if matches!(b.get(j), Some(b'+' | b'-')) { j += 1; }
+        let exp_start = j;
+        while b.get(j).is_some_and(u8::is_ascii_digit) { j += 1; }
+        if j > exp_start { i = j; }
+    }
+    let v = super::parse_svg_number_strict(&t[..i])?;
+    let raw_unit = &t[i..];
+    if raw_unit == "%" {
+        let out = v * whole / 100.0;
+        return out.is_finite().then_some(out);
+    }
+    // Space before `%` (`50 %`) is unreadable; named units keep ASCII-ws tolerance
+    // (`a_font_size_with_a_unit_reads_as_the_same_length_without_one`).
+    let unit = super::trim_svg_ws(raw_unit);
+    let out = match unit.to_ascii_lowercase().as_str() {
+        "" | "px" => v,
+        "in" => v * 96.0,
+        "cm" => v * (96.0 / 2.54),
+        "mm" => v * (96.0 / 25.4),
+        "pt" => v * (96.0 / 72.0),
+        "pc" => v * 16.0,
+        "em" | "rem" => v * font,
+        "ex" | "ch" => v * (font / 2.0),
         _ => return None,
     };
-    Some(v * per)
+    out.is_finite().then_some(out)
 }
 
 /// A font size, in user units, inside a parent's.
@@ -832,7 +858,7 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
         if let Some(each) = each { node.attrs.insert("stroke-dasharray".into(), each.join(" ")); }
     }
     for p in PAINT.iter().chain(FONT).copied().chain(["color"]) {
-        let Some(v) = node.attrs.get(p).map(|v| v.trim()) else { continue };
+        let Some(v) = node.attrs.get(p).map(|v| super::trim_svg_ws(v)) else { continue };
         let low = v.to_ascii_lowercase();
         match low.as_str() {
             "inherit" | "unset" | "revert" => {}
@@ -870,8 +896,8 @@ fn plain(said: &str, v: f64) -> String {
 
 /// Make one attribute a number; a word in its place leaves the default.
 fn remake(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64>) {
-    let Some(s) = node.attrs.get(p).map(|s| s.trim().to_string()) else { return };
-    if s.parse::<f64>().is_ok() || matches!(s.as_str(), "inherit" | "unset" | "revert" | "initial") { return; }
+    let Some(s) = node.attrs.get(p).map(|s| super::trim_svg_ws(s).to_string()) else { return };
+    if super::parse_svg_number_strict(&s).is_some() || matches!(s.as_str(), "inherit" | "unset" | "revert" | "initial") { return; }
     match read(&s) {
         Some(v) => { node.attrs.insert(p.to_string(), v.to_string()); }
         None => { node.attrs.remove(p); }
@@ -886,8 +912,14 @@ fn plain_lengths(node: &mut XmlNode, here: &Above) {
     remake(node, "r", |s| length(s, diagonal, here.font));
 }
 
-/// A rectangle or ellipse that names one radius (or `auto` for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
+/// A rectangle or ellipse that names one radius (or `auto` or a negative
+/// value for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 fn both_corners(node: &mut XmlNode) {
+    for p in ["rx", "ry"] {
+        if node.attrs.get(p).and_then(|s| s.trim().parse::<f64>().ok()).is_some_and(|v| v < 0.0) {
+            node.attrs.remove(p);
+        }
+    }
     match (node.attrs.get("rx").cloned(), node.attrs.get("ry").cloned()) {
         (Some(v), None) => { node.attrs.insert("ry".into(), v); }
         (None, Some(v)) => { node.attrs.insert("rx".into(), v); }

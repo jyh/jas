@@ -118,9 +118,46 @@ extension EnvironmentValues {
     }
 }
 
+/// Row 648: the width of the place that the shared plan gave a widget
+/// (`pathBLayer`); nil in a panel or dialog that SwiftUI lays out.
+private struct PlannedWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var plannedWidth: CGFloat? {
+        get { self[PlannedWidthKey.self] }
+        set { self[PlannedWidthKey.self] = newValue }
+    }
+}
+
+/// Row 648: a text field's border and type. The system's rounded border takes 12
+/// points of a field's width, which a place of 35 (a dash) or 45 (an indent)
+/// has not got: the value is drawn past the edge and reads as cut or blank. A
+/// field in so narrow a place has the combo's thin border, and smaller type.
+private struct PanelFieldLook: ViewModifier {
+    @Environment(\.plannedWidth) private var plannedWidth
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let w = plannedWidth, w < 60 {
+            content
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .padding(.horizontal, 2)
+                .padding(.vertical, 3)
+                .overlay(RoundedRectangle(cornerRadius: 3)
+                    .stroke(SwiftUI.Color(white: 0.33), lineWidth: 1))
+        } else {
+            content.textFieldStyle(.roundedBorder)
+        }
+    }
+}
+
 /// Renders a YAML element tree as a SwiftUI view.
 struct YamlElementView: View {
     @Environment(\.onMenuRequest) private var onMenuRequest
+    @Environment(\.plannedWidth) private var plannedWidth
     let element: [String: Any]
     let context: [String: Any]
     var model: Model?
@@ -404,7 +441,11 @@ struct YamlElementView: View {
             // template's `action: open_color_picker` behaviour.
             // Without this, the bypass shipped an empty closure and
             // double-click was a silent no-op.
-            FillStrokeWidget(
+            //
+            // Row 648: the squares alone; the three mode buttons below them are
+            // the template's own, drawn and pressed as any button is.
+            VStack(alignment: .leading, spacing: 2) {
+              FillStrokeWidget(
                 model: model ?? Model(),
                 onDoubleClick: { [weak storeRef = model?.stateStore] forFill in
                     guard let m = model, let store = storeRef else { return }
@@ -418,7 +459,19 @@ struct YamlElementView: View {
                         store: store, model: m
                     )
                 }
-            )
+              )
+              if let modes = Self.modeButtons(element) {
+                YamlElementView(
+                    element: modes, context: context, model: model,
+                    panelId: panelId, onWidgetAction: onWidgetAction,
+                    theme: theme, flyoutIconDefault: flyoutIconDefault,
+                    onDialogWrite: onDialogWrite,
+                    onStoreDialogOpened: onStoreDialogOpened,
+                    onStoreDialogClosed: onStoreDialogClosed,
+                    onToolOptionsRequest: onToolOptionsRequest
+                )
+              }
+            }
         } else {
             let etype = element["type"] as? String ?? "placeholder"
             // Row 332: ONE rule for every decoration kind, read from the
@@ -433,6 +486,13 @@ struct YamlElementView: View {
                 renderLeaf(etype)
             }
         }
+    }
+
+    /// The `fill_stroke_widget` template's row of mode buttons (Color, Gradient,
+    /// None), or nil when the template has none.
+    static func modeButtons(_ template: [String: Any]) -> [String: Any]? {
+        (template["children"] as? [[String: Any]])?
+            .first { ($0["id"] as? String)?.hasSuffix("mode_btns") ?? false }
     }
 
     /// The leaf and container dispatch: the view for an element of kind
@@ -883,12 +943,7 @@ struct YamlElementView: View {
 
     /// A container style dimension as points, or nil when absent or
     /// non-numeric (e.g. "100%"). Used to fixed-size styled boxes.
-    private func containerNumericDim(_ v: Any?) -> CGFloat? {
-        if let n = v as? CGFloat { return n }
-        if let n = v as? Double { return CGFloat(n) }
-        if let n = v as? Int { return CGFloat(n) }
-        return nil
-    }
+    private func containerNumericDim(_ v: Any?) -> CGFloat? { styleDimension(v, context) }
 
     /// Padding (points) declared on a container's style, used to inset content
     /// from a group-box border. 0 when absent.
@@ -1123,7 +1178,13 @@ struct YamlElementView: View {
     /// the hiding is `bodyContent`'s one rule for every decoration kind, so
     /// this view carries no accessibility modifier of its own.
     private func renderIcon() -> some View {
-        let name = element["name"] as? String ?? ""
+        // A plain icon's `bind.icon` when it has one (the Brushes panel's rows,
+        // whose icon is their brush's type), else its `name`.
+        let name: String = {
+            if let e = (element["bind"] as? [String: Any])?["icon"] as? String,
+               case .string(let s) = evaluate(e, context: context) { return s }
+            return element["name"] as? String ?? ""
+        }()
         let style = element["style"] as? [String: Any] ?? [:]
         let w: CGFloat = {
             if let n = style["width"] as? CGFloat { return n }
@@ -1298,6 +1359,10 @@ struct YamlElementView: View {
         }
         return staticIcon
     }
+
+    /// What a field that fills its column leaves free at its right: nothing in a
+    /// planned place.
+    private var columnGap: CGFloat { plannedWidth == nil ? 24 : 0 }
 
     /// Evaluate `bind.disabled` if present; returns `false` when
     /// absent so click remains wired.
@@ -1629,8 +1694,9 @@ struct YamlElementView: View {
                 widgetEvents?.commit(element, text: newVal)
             }
         )
-            .frame(maxWidth: fillsParent ? .infinity : 45)
-            .textFieldStyle(.roundedBorder)
+            .modifier(PanelFieldLook())
+            .frame(maxWidth: fillsParent || plannedWidth != nil ? .infinity : 45)
+            .disabled(evalBindDisabled())
             // Let the typed text follow the window color scheme, which now
             // tracks the active appearance (JasApp .preferredColorScheme): the
             // rounded-border field background is light under a light theme and
@@ -1638,8 +1704,9 @@ struct YamlElementView: View {
             // legible in both. (Previously this forced .black, which became
             // dark-on-dark once the field background turned dark.)
             // When filling the parent column, leave a trailing gap so
-            // the input doesn't crowd the next col-2 icon to its right.
-            .padding(.trailing, fillsParent ? 24 : 0)
+            // the input doesn't crowd the next col-2 icon to its right. A
+            // planned field's neighbours have places of their own (row 648).
+            .padding(.trailing, fillsParent ? columnGap : 0)
     }
 
     // MARK: - Text Input
@@ -1686,7 +1753,8 @@ struct YamlElementView: View {
                 : nil,
             autofocus: (element["autofocus"] as? Bool) ?? false
         )
-            .textFieldStyle(.roundedBorder)
+            .modifier(PanelFieldLook())
+            .disabled(evalBindDisabled())
             // Text follows the window color scheme (see renderNumberInput):
             // legible on the light field under a light theme and the dark field
             // under a dark theme.
@@ -1739,7 +1807,8 @@ struct YamlElementView: View {
             commit: { newVal in widgetEvents?.commit(element, text: newVal) }
         )
             .id(stableId)
-            .textFieldStyle(.roundedBorder)
+            .modifier(PanelFieldLook())
+            .disabled(evalBindDisabled())
             // Text follows the window color scheme (see renderNumberInput):
             // legible on the light field under a light theme and the dark field
             // under a dark theme.
@@ -2774,125 +2843,14 @@ struct YamlElementView: View {
             .frame(width: CGFloat(sz), height: CGFloat(sz))
     }
 
-    /// A brush tip / stroke preview drawn from the enclosing tile's `brush`
-    /// loop variable. Calligraphic draws a nib ellipse — `size` scales the
-    /// display diameter, `roundness` flattens the minor axis, `angle` rotates
-    /// it; other types fall back to an empty box until their preview lands.
-    /// Manual-floor GUI (widget_tree pins only the `brush_preview` kind).
+    /// The enclosing tile's `brush` on a short demo stroke, at the leaf's own
+    /// size (``BrushPreview``; a brush with no drawing leaves the tile empty).
     @ViewBuilder
     private func renderBrushPreview() -> some View {
-        let brush = context["brush"] as? [String: Any] ?? [:]
-        if (brush["type"] as? String) == "calligraphic" {
-            let size = Double(containerNumericDim(brush["size"]) ?? 5)
-            let roundness = Double(containerNumericDim(brush["roundness"]) ?? 100)
-            let angle = Double(containerNumericDim(brush["angle"]) ?? 0)
-            let major = min(max(size * 2.8, 4.0), 30.0)
-            let minor = min(max(major * (roundness / 100.0), 1.5), major)
-            let color: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-            SwiftUI.Ellipse()
-                .fill(color)
-                .frame(width: CGFloat(major), height: CGFloat(minor))
-                .rotationEffect(.degrees(angle))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if (brush["type"] as? String) == "art", let art = artBrushForPreview(brush) {
-            // Art: warp the artwork along a short horizontal path across the
-            // tile — a stroke sample (reuses artAlongPath, so the thumbnail
-            // exercises the canvas algorithm).
-            let color: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-            let polys = artAlongPath([.moveTo(5, 20), .lineTo(35, 20)], art)
-            SwiftUI.Path { p in
-                for poly in polys where poly.count >= 3 {
-                    p.move(to: CGPoint(x: poly[0][0], y: poly[0][1]))
-                    for pt in poly.dropFirst() { p.addLine(to: CGPoint(x: pt[0], y: pt[1])) }
-                    p.closeSubpath()
-                }
-            }
-            .fill(color)
-            .frame(width: 40, height: 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if (brush["type"] as? String) == "pattern", let pat = patternBrushForPreview(brush) {
-            // Pattern: tile the side artwork along a short horizontal path.
-            let color: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-            let polys = patternAlongPath([.moveTo(4, 20), .lineTo(36, 20)], pat)
-            SwiftUI.Path { p in
-                for poly in polys where poly.count >= 3 {
-                    p.move(to: CGPoint(x: poly[0][0], y: poly[0][1]))
-                    for pt in poly.dropFirst() { p.addLine(to: CGPoint(x: pt[0], y: pt[1])) }
-                    p.closeSubpath()
-                }
-            }
-            .fill(color)
-            .frame(width: 40, height: 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if (brush["type"] as? String) == "bristle" {
-            // Bristle: stroke the offset bristle lines with per-bristle opacity.
-            let color: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-            let br = BristleBrush(size: containerNumericDim(brush["size"]).map(Double.init) ?? 3.0,
-                                  density: containerNumericDim(brush["density"]).map(Double.init) ?? 50.0,
-                                  thickness: containerNumericDim(brush["thickness"]).map(Double.init) ?? 30.0,
-                                  opacity: containerNumericDim(brush["opacity"]).map(Double.init) ?? 30.0,
-                                  strokeWeight: 6.0)
-            let lines = bristleStroke([.moveTo(4, 20), .lineTo(36, 20)], br)
-            SwiftUI.Path { p in
-                for line in lines where line.count >= 2 {
-                    p.move(to: CGPoint(x: line[0][0], y: line[0][1]))
-                    for pt in line.dropFirst() { p.addLine(to: CGPoint(x: pt[0], y: pt[1])) }
-                }
-            }
-            .stroke(color.opacity(br.alpha()),
-                    style: StrokeStyle(lineWidth: br.lineWidth(), lineCap: .round))
-            .frame(width: 40, height: 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            SwiftUI.Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    /// Build a PatternBrush for the tile preview (fixed ribbon height).
-    private func patternBrushForPreview(_ brush: [String: Any]) -> PatternBrush? {
-        guard let tiles = brush["tiles"] as? [String: Any],
-              let side = tiles["side"] as? [String: Any],
-              let width = containerNumericDim(side["width"]).map(Double.init),
-              let height = containerNumericDim(side["height"]).map(Double.init),
-              let polysAny = side["polygons"] as? [Any] else { return nil }
-        let polys: [[[Double]]] = polysAny.compactMap { polyAny in
-            guard let poly = polyAny as? [Any] else { return nil }
-            return poly.compactMap { ptAny -> [Double]? in
-                guard let pt = ptAny as? [Any], pt.count >= 2,
-                      let x = containerNumericDim(pt[0]).map(Double.init),
-                      let y = containerNumericDim(pt[1]).map(Double.init) else { return nil }
-                return [x, y]
-            }
-        }
-        return PatternBrush(tileWidth: width, tileHeight: height, side: polys,
-                            scale: 100.0,
-                            spacing: containerNumericDim(brush["spacing"]).map(Double.init) ?? 0.0,
-                            flipAcross: (brush["flip_across"] as? Bool) ?? false,
-                            flipAlong: (brush["flip_along"] as? Bool) ?? false,
-                            strokeWeight: 10.0)
-    }
-
-    /// Build an ArtBrush for the tile preview (fixed ribbon height, the
-    /// brush's own artwork + flips). Mirrors the canvas artFromJson parse.
-    private func artBrushForPreview(_ brush: [String: Any]) -> ArtBrush? {
-        guard let aw = brush["artwork"] as? [String: Any],
-              let width = containerNumericDim(aw["width"]).map(Double.init),
-              let height = containerNumericDim(aw["height"]).map(Double.init),
-              let polysAny = aw["polygons"] as? [Any] else { return nil }
-        let artwork: [[[Double]]] = polysAny.compactMap { polyAny in
-            guard let poly = polyAny as? [Any] else { return nil }
-            return poly.compactMap { ptAny -> [Double]? in
-                guard let pt = ptAny as? [Any], pt.count >= 2,
-                      let x = containerNumericDim(pt[0]).map(Double.init),
-                      let y = containerNumericDim(pt[1]).map(Double.init) else { return nil }
-                return [x, y]
-            }
-        }
-        return ArtBrush(artworkWidth: width, artworkHeight: height, artwork: artwork,
-                        scale: 100.0,
-                        flipAcross: (brush["flip_across"] as? Bool) ?? false,
-                        flipAlong: (brush["flip_along"] as? Bool) ?? false,
-                        strokeWeight: 14.0)
+        let style = element["style"] as? [String: Any] ?? [:]
+        BrushPreviewView(brush: context["brush"] as? [String: Any] ?? [:],
+                         color: theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary)
+            .frame(width: containerNumericDim(style["width"]), height: containerNumericDim(style["height"]))
     }
 
     // MARK: - icon_button_group / reference_point_widget (added 2026-07-29)
@@ -3181,7 +3139,7 @@ struct YamlElementView: View {
         }
         .labelsHidden()
         if fillsParent {
-            picker.frame(maxWidth: .infinity).padding(.trailing, 24)
+            picker.frame(maxWidth: .infinity).padding(.trailing, columnGap)
         } else {
             NaturalWidthInItsPlace { picker }
         }
@@ -3364,6 +3322,8 @@ struct YamlElementView: View {
             )) {
                 SwiftUI.Text(label)
                     .foregroundColor(labelColor)
+                    // An explicit colour is not dimmed with its box.
+                    .opacity(isDisabled ? 0.5 : 1)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -3469,7 +3429,7 @@ struct YamlElementView: View {
             // level-2 driver reads AXEnabled.
             .disabled(evalBindDisabled())
         if fillsParent {
-            combo.frame(maxWidth: .infinity).padding(.trailing, 24)
+            combo.frame(maxWidth: .infinity).padding(.trailing, columnGap)
         } else {
             combo.frame(minWidth: 60).fixedSize(horizontal: true, vertical: false)
         }
@@ -5121,6 +5081,7 @@ struct YamlPanelBodyView: View {
                     onStoreDialogOpened: onStoreDialogOpened,
                     onStoreDialogClosed: onStoreDialogClosed
                 )
+                .environment(\.plannedWidth, CGFloat(leaf.w))
                 .frame(width: CGFloat(leaf.w), height: CGFloat(leaf.h), alignment: .topLeading)
                 .offset(x: CGFloat(leaf.x), y: CGFloat(leaf.y))
             }
@@ -5203,12 +5164,27 @@ private func styleNumber(_ element: [String: Any], _ key: String) -> CGFloat? {
     ((element["style"] as? [String: Any])?[key] as? NSNumber).map { CGFloat($0.doubleValue) }
 }
 
+/// A style dimension in points: a number, or a template that yields one in this
+/// scope (row 648: a brush tile's width and height follow its menu), as the
+/// shared plan reads it. nil for anything else, `"100%"` included.
+func styleDimension(_ v: Any?, _ context: [String: Any]) -> CGFloat? {
+    if let n = v as? CGFloat { return n }
+    if let n = v as? Double { return CGFloat(n) }
+    if let n = v as? Int { return CGFloat(n) }
+    if let s = PanelLayout.dim(v, context) as? String, (v as? String)?.contains("{{") == true {
+        return Double(s.trimmingCharacters(in: .whitespaces)).flatMap { $0.isFinite ? CGFloat($0) : nil }
+    }
+    return nil
+}
+
 /// The width of one tile of a wrapping `foreach`, from its template.
 func wrapTileWidth(_ template: [String: Any], _ context: [String: Any]) -> CGFloat {
     switch template["type"] as? String {
     case "gradient_tile": return gradientTileSide(template, context)
     case "color_swatch": return swatchSide(template, context)
-    default: return styleNumber(template, "size") ?? styleNumber(template, "width") ?? 16
+    default:
+        let style = template["style"] as? [String: Any]
+        return styleDimension(style?["size"], context) ?? styleDimension(style?["width"], context) ?? 16
     }
 }
 

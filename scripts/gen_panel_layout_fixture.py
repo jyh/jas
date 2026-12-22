@@ -133,11 +133,14 @@ _GRADIENT_CTX = {
 # brushes + swatches: outer column foreach over open libraries -> a disclosure
 # section per library -> inner WRAP foreach of brush/swatch tiles.
 _BRUSHES_CTX = {
-    "panel": {"open_libraries": [{"id": "lib1"}], "thumbnail_size": "small"},
+    # Row 648: a type that the menu's "Show ... Brushes" leaves out has no tile.
+    "panel": {"open_libraries": [{"id": "lib1"}], "thumbnail_size": "small", "view_mode": "thumbnail",
+              "category_filter": ["calligraphic", "art"], "selected_library": "lib1", "selected_brushes": ["f3"]},
     "data": {"brush_libraries": {"lib1": {"name": "Calligraphic", "brushes": [
-        {"name": "5 pt Round", "slug": "r5"},
-        {"name": "3 pt Flat", "slug": "f3"},
-        {"name": "Tapered", "slug": "tp"},
+        {"name": "5 pt Round", "slug": "r5", "type": "calligraphic"},
+        {"name": "Loose", "slug": "sc", "type": "scatter"},
+        {"name": "3 pt Flat", "slug": "f3", "type": "calligraphic"},
+        {"name": "Tapered", "slug": "tp", "type": "art"},
     ]}}},
 }
 
@@ -179,7 +182,12 @@ SEED = [
     (f"{panel}@{size}", f"{panel}_panel_content", 228, _AVAIL_H,
      {**_CTX[panel], "panel": {**_CTX[panel]["panel"], "thumbnail_size": size}})
     for panel, size in (("gradient", "small"), ("gradient", "medium"),
-                        ("swatches", "medium"), ("swatches", "large"))
+                        ("swatches", "medium"), ("swatches", "large"),
+                        ("brushes", "medium"), ("brushes", "large"))
+] + [
+    # Row 648: the panel's other view, a row per brush.
+    ("brushes@list", "brushes_panel_content", 228, _AVAIL_H,
+     {**_BRUSHES_CTX, "panel": {**_BRUSHES_CTX["panel"], "view_mode": "list"}}),
 ]
 
 # Layout panes, at the size the layout declares (`default_position`). The

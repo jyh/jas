@@ -18,7 +18,7 @@ def test_svg_css_cascade_corpus():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 14)
+    _each_twin(SPELLINGS_PATH, 35)
 
 
 def _each_twin(path, floor):

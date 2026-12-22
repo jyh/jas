@@ -245,22 +245,49 @@ struct SvgNumbers {
 /// A length in user units: a number, one with a unit, or a percentage of
 /// `whole`. `nil` for a word (`auto`) and for a unit this cannot read.
 func length(_ s: String, _ whole: Double, _ font: Double) -> Double? {
-    var n = SvgNumbers(s)
-    guard let v = n.next() else { return nil }
-    let per: Double
-    switch trimmed(n.rest).lowercased() {
-    case "", "px": per = 1
-    case "in": per = 96
-    case "cm": per = 96 / 2.54
-    case "mm": per = 96 / 25.4
-    case "pt": per = 96.0 / 72.0
-    case "pc": per = 16
-    case "em", "rem": per = font
-    case "ex", "ch": per = font / 2
-    case "%": return v * whole / 100
+    let t = trimSvgWs(s)
+    let b = Array(t.utf8)
+    let n = b.count
+    var i = (n > 0 && (b[0] == 43 || b[0] == 45)) ? 1 : 0
+    let intStart = i
+    while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+    var any = i > intStart
+    if i < n && b[i] == 46 {
+        i += 1
+        let fracStart = i
+        while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+        any = any || (i > fracStart)
+    }
+    guard any else { return nil }
+    if i < n && (b[i] == 101 || b[i] == 69) {
+        var j = i + 1
+        if j < n && (b[j] == 43 || b[j] == 45) { j += 1 }
+        let expStart = j
+        while j < n && b[j] >= 48 && b[j] <= 57 { j += 1 }
+        if j > expStart { i = j }
+    }
+    guard let v = parseSvgNumberStrict(String(decoding: b[0..<i], as: UTF8.self)) else { return nil }
+    let rawUnit = String(decoding: b[i..<n], as: UTF8.self)
+    if rawUnit == "%" {
+        let out = v * whole / 100
+        return out.isFinite ? out : nil
+    }
+    // Space before `%` (`50 %`) is unreadable; named units keep ASCII-ws tolerance
+    // (`aFontSizeWithAUnitReadsAsTheSameLengthWithoutOne`).
+    let unit = trimSvgWs(rawUnit).lowercased()
+    let out: Double
+    switch unit {
+    case "", "px": out = v
+    case "in": out = v * 96
+    case "cm": out = v * (96 / 2.54)
+    case "mm": out = v * (96 / 25.4)
+    case "pt": out = v * (96.0 / 72.0)
+    case "pc": out = v * 16
+    case "em", "rem": out = v * font
+    case "ex", "ch": out = v * (font / 2)
     default: return nil
     }
-    return v * per
+    return out.isFinite ? out : nil
 }
 
 /// A font size, in user units, inside a parent's.
@@ -859,7 +886,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         if each.count == words.count { node.say("stroke-dasharray", each.map(fmtFull).joined(separator: " ")) }
     }
     for p in paintNames + fontNames + ["color"] {
-        guard let v = node.said(p).map(trimmed) else { continue }
+        guard let v = node.said(p).map(trimSvgWs) else { continue }
         let low = v.lowercased()
         switch low {
         case "inherit", "unset", "revert": break
@@ -890,7 +917,7 @@ private func plainSize(_ node: XMLElement, _ parent: Double) -> Double? {
 
 /// Make one attribute a number; a word in its place leaves the default.
 private func remake(_ node: XMLElement, _ p: String, _ read: (String) -> Double?) {
-    guard let s = node.said(p).map(trimmed), Double(s) == nil,
+    guard let s = node.said(p).map(trimSvgWs), parseSvgNumberStrict(s) == nil,
           !["inherit", "unset", "revert", "initial"].contains(s) else { return }
     node.say(p, read(s).map(fmtFull))
 }
@@ -902,8 +929,14 @@ private func plainLengths(_ node: XMLElement, _ here: Above) {
     remake(node, "r") { length($0, here.diagonal, here.font) }
 }
 
-/// A rectangle or ellipse that names one radius (or `auto` for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
+/// A rectangle or ellipse that names one radius (or `auto` or a negative
+/// value for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 private func bothCorners(_ node: XMLElement) {
+    for p in ["rx", "ry"] {
+        if let s = node.said(p), let v = Double(trimmed(s)), v < 0 {
+            node.removeAttribute(forName: p)
+        }
+    }
     switch (node.said("rx"), node.said("ry")) {
     case let (v?, nil): node.say("ry", v)
     case let (nil, v?): node.say("rx", v)

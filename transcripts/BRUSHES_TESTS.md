@@ -219,9 +219,10 @@ If any P0 here fails, stop and flag.
               expanded; one brush tile rendered ("5 pt. Oval").
       — last: —
 
-- [ ] **BRP-011** [wired] Default library has 1 Calligraphic brush.
+- [ ] **BRP-011** [wired] Default library has nine brushes.
       Do: Count rendered tiles under the Default Brushes disclosure.
-      Expect: 1 tile (Phase 1 seed). Hover shows "5 pt. Oval".
+      Expect: 9 tiles: six Calligraphic, one Art, one Pattern, one
+              Bristle.
       — last: —
 
 - [ ] **BRP-012** [wired] Brush tile thumbnail rendering shape.
@@ -377,8 +378,8 @@ If any P0 here fails, stop and flag.
 - [ ] **BRP-083** [wired] List View switches to icon + name rows.
       Do: Menu → List View.
       Expect: Each row shows `[16×16 type-indicator icon] [name text,
-              flex] [optional badge]`; thumbnail-size radio dimmed
-              (disabled when view_mode == list).
+              flex]`; thumbnail-size radio dimmed (disabled when
+              view_mode == list).
       — last: —
 
 - [ ] **BRP-084** [wired] Switching back to Thumbnail View restores tiles.

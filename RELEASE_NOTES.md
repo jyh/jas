@@ -22,6 +22,22 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — an SVG file's untidy numbers are read as a browser reads them (every app)
+
+**Affects:** SVG files from other programs, or edited by hand, in which a number has a space
+or a line break beside it, a gradient's stop says no readable `offset`, or a corner radius is
+negative or no number.
+
+**What changed.** A shape with `x=" 7 "` stood at 0, and any place, size or opacity written so
+took its default; it is read now. A space before a percent sign, a no-break space, and `inf`
+or `nan` are not numbers. A gradient's stop with no readable offset was dropped and now stands
+at 0, or at the stop before it, and a stop that goes back stands at the one before it. A
+negative or unreadable corner radius takes the other one. A gradient that was cut to a shape
+holds its end colours in 8 bits, so on the web they can differ by less than one step of 255.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json`, `svg_radii/one_radius.json` and
+`svg_gradients/stop_offsets_and_cut_color.json`, which every app and the reference read.
+
 ## 2026-12-22 — words left out of an underline stay out of it when the file is opened again (every app) (#1483)
 
 **Affects:** drawings we saved, with a text that is underlined or struck through but for

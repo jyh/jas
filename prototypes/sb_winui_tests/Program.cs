@@ -786,6 +786,10 @@ static class Program
         Eq("preview: no viewbox is no drawing", "(null)", ShowPreview(PanelWire.Preview(null, "<ellipse/>")));
         Eq("preview: an empty svg is no drawing", "(null)", ShowPreview(PanelWire.Preview("0 0 40 40", "")));
         Eq("preview: a blank viewbox is no drawing", "(null)", ShowPreview(PanelWire.Preview("  ", "<ellipse/>")));
+        // Row 648: a brush's stroke fills its tile; a glyph is an inset square.
+        Eq("picture: a stroke takes its whole leaf", "(94, 30)", PanelWire.PictureSize(94, 30, whole: true).ToString());
+        Eq("picture: a glyph is a square, 2 in from each side", "(12, 12)", PanelWire.PictureSize(20, 16, whole: false).ToString());
+        Eq("picture: a glyph in a tiny leaf keeps its side", "(4, 4)", PanelWire.PictureSize(9, 4, whole: false).ToString());
         // Row 52 (jas 910): an element_preview's `thumbnail.svg` is ONE WHOLE
         // SVG DOCUMENT, drawn as sent: never wrapped (its namespaces are its
         // own) and never recoloured (the element keeps its colours).
