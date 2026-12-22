@@ -7705,6 +7705,53 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// Row 664 (Item 33): the Opacity panel's `op_preview` and `op_mask_preview`
+    /// placeholder leaves carry `static.preview` (`content`/`mask`) and
+    /// `display["thumbnail.svg"]` built from the selection's artwork / mask /
+    /// empty-mask glyph — never bracketed placeholder words.
+    #[test]
+    fn opacity_panel_plan_carries_preview_thumbnails() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const OP: &str = "opacity_panel_content";
+        let e = engine_on("two_rects.svg");
+
+        // Nothing selected: content is empty white tile, mask is empty-mask glyph.
+        let p0 = leaf(e, OP, "op_preview");
+        let m0 = leaf(e, OP, "op_mask_preview");
+        assert_eq!(p0["static"]["preview"], "content");
+        assert_eq!(m0["static"]["preview"], "mask");
+        let p0_svg = p0["display"]["thumbnail.svg"].as_str().expect("op_preview thumbnail.svg");
+        let m0_svg = m0["display"]["thumbnail.svg"].as_str().expect("op_mask_preview thumbnail.svg");
+        assert!(p0_svg.contains("#ffffff") && !p0_svg.contains("<circle"), "empty content tile: {p0_svg}");
+        assert!(m0_svg.contains("<circle") && m0_svg.contains("<line"), "empty-mask glyph: {m0_svg}");
+
+        // Select first rect: content draws <rect>, mask still empty-mask glyph.
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let p1_svg = leaf(e, OP, "op_preview")["display"]["thumbnail.svg"]
+            .as_str().expect("selected op_preview thumbnail.svg").to_string();
+        assert!(p1_svg.contains("<rect") && p1_svg.contains("#ffffff"), "content shows first selected rect: {p1_svg}");
+
+        // Make mask (default clip=true): mask preview shows black ground.
+        let _ = behave(e, OP, r#"{"widget":"op_make_mask","event":"click"}"#);
+        let m1_svg = leaf(e, OP, "op_mask_preview")["display"]["thumbnail.svg"]
+            .as_str().expect("masked op_mask_preview thumbnail.svg").to_string();
+        assert!(m1_svg.contains("#000000") && !m1_svg.contains("<line"), "clipping mask uses black ground: {m1_svg}");
+
+        // Disable mask (Shift-click): mask preview dims to one-third strength via opacity on group.
+        let _ = behave(e, OP, r#"{"widget":"op_mask_preview","event":"click","shift":true}"#);
+        let m2_svg = leaf(e, OP, "op_mask_preview")["display"]["thumbnail.svg"]
+            .as_str().expect("disabled mask thumbnail.svg").to_string();
+        assert!(m2_svg.contains("opacity=\"0.3333\""), "disabled mask dims via group opacity: {m2_svg}");
+
+        // Turn Clip off: mask preview ground switches to white.
+        let _ = behave(e, OP, r#"{"widget":"op_clip","event":"change","value":false}"#);
+        let m3_svg = leaf(e, OP, "op_mask_preview")["display"]["thumbnail.svg"]
+            .as_str().expect("unclipped mask thumbnail.svg").to_string();
+        assert!(m3_svg.contains("#ffffff") && !m3_svg.contains("#000000"), "unclipped mask uses white ground: {m3_svg}");
+
+        unsafe { jas_engine_free(e) };
+    }
+
     /// Row 173: EVERY LIVE CHARACTER MENU ITEM RUNS IN THE ENGINE. Until 11-19
     /// the five toggles read `UnknownAction` through the panel door: they named
     /// commands only the web's and the Mac's native dispatch knew, while
