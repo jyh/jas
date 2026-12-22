@@ -5772,7 +5772,7 @@ fn remap_gradients(
     }
 }
 
-fn path_erase_at_rect(
+pub(crate) fn path_erase_at_rect(
     model: &mut Model,
     last_x: f64, last_y: f64,
     x: f64, y: f64,
