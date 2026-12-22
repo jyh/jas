@@ -4850,6 +4850,11 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool) -> Bool 
 /// Mirrors Rust `resolve_css_geometry_value`.
 private func resolveCssGeometryValue(_ prop: String, _ raw: String) -> String? {
     let s = trimSvgWs(raw)
+    // None of the ten is handed down, so `unset` and `revert` are the first value
+    // too. `inherit` asks for the parent's and is not read.
+    if ["initial", "unset", "revert"].contains(s.lowercased()) {
+        return prop == "d" ? "" : ["x", "y", "cx", "cy", "r"].contains(prop) ? "0" : "auto"
+    }
     if prop == "d" { return parseCssPathD(s) }
     if (prop == "width" || prop == "height" || prop == "rx" || prop == "ry") && s.lowercased() == "auto" {
         return "auto"

@@ -4633,6 +4633,10 @@ def _is_valid_css_geometry_length(raw: str, non_negative: bool) -> bool:
 
 def _resolve_css_geometry_value(prop: str, raw: str) -> str | None:
     s = _trim_svg_ws(raw)
+    # None of the ten is handed down, so `unset` and `revert` are the first value
+    # too. `inherit` asks for the parent's and is not read.
+    if s.lower() in ("initial", "unset", "revert"):
+        return "" if prop == "d" else "0" if prop in ("x", "y", "cx", "cy", "r") else "auto"
     if prop == "d":
         return _parse_css_path_d(s)
     if prop in ("width", "height", "rx", "ry") and s.lower() == "auto":

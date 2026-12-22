@@ -5989,6 +5989,11 @@ fn is_valid_css_geometry_length(raw: &str, non_negative: bool) -> bool {
 /// Validate and normalize one CSS geometry property value for `node.attrs`.
 fn resolve_css_geometry_value(prop: &str, raw: &str) -> Option<String> {
     let s = trim_svg_ws(raw);
+    // None of the ten is handed down, so `unset` and `revert` are the first value
+    // too. `inherit` asks for the parent's and is not read.
+    if matches!(s.to_ascii_lowercase().as_str(), "initial" | "unset" | "revert") {
+        return Some(match prop { "d" => "", "x" | "y" | "cx" | "cy" | "r" => "0", _ => "auto" }.to_string());
+    }
     if prop == "d" {
         return parse_css_path_d(s);
     }
