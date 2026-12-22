@@ -5322,6 +5322,7 @@ mod tests {
 
     #[test]
     fn ffi_panel_ctx_resolves_all_three_appearances() {
+        let _counters = crate::ffi_instr::test_lock::lock();
         let ws = Workspace::load().unwrap();
         let e = engine_with(Model::new(crate::document::document::Document::default(), None));
         let eng = unsafe { &*e };
