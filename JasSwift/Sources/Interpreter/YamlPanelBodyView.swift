@@ -118,9 +118,46 @@ extension EnvironmentValues {
     }
 }
 
+/// Row 648: the width of the place that the shared plan gave a widget
+/// (`pathBLayer`); nil in a panel or dialog that SwiftUI lays out.
+private struct PlannedWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var plannedWidth: CGFloat? {
+        get { self[PlannedWidthKey.self] }
+        set { self[PlannedWidthKey.self] = newValue }
+    }
+}
+
+/// Row 648: a text field's border and type. The system's rounded border takes 12
+/// points of a field's width, which a place of 35 (a dash) or 45 (an indent)
+/// has not got: the value is drawn past the edge and reads as cut or blank. A
+/// field in so narrow a place has the combo's thin border, and smaller type.
+private struct PanelFieldLook: ViewModifier {
+    @Environment(\.plannedWidth) private var plannedWidth
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let w = plannedWidth, w < 60 {
+            content
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .padding(.horizontal, 2)
+                .padding(.vertical, 3)
+                .overlay(RoundedRectangle(cornerRadius: 3)
+                    .stroke(SwiftUI.Color(white: 0.33), lineWidth: 1))
+        } else {
+            content.textFieldStyle(.roundedBorder)
+        }
+    }
+}
+
 /// Renders a YAML element tree as a SwiftUI view.
 struct YamlElementView: View {
     @Environment(\.onMenuRequest) private var onMenuRequest
+    @Environment(\.plannedWidth) private var plannedWidth
     let element: [String: Any]
     let context: [String: Any]
     var model: Model?
@@ -404,7 +441,11 @@ struct YamlElementView: View {
             // template's `action: open_color_picker` behaviour.
             // Without this, the bypass shipped an empty closure and
             // double-click was a silent no-op.
-            FillStrokeWidget(
+            //
+            // Row 648: the squares alone; the three mode buttons below them are
+            // the template's own, drawn and pressed as any button is.
+            VStack(alignment: .leading, spacing: 2) {
+              FillStrokeWidget(
                 model: model ?? Model(),
                 onDoubleClick: { [weak storeRef = model?.stateStore] forFill in
                     guard let m = model, let store = storeRef else { return }
@@ -418,7 +459,19 @@ struct YamlElementView: View {
                         store: store, model: m
                     )
                 }
-            )
+              )
+              if let modes = Self.modeButtons(element) {
+                YamlElementView(
+                    element: modes, context: context, model: model,
+                    panelId: panelId, onWidgetAction: onWidgetAction,
+                    theme: theme, flyoutIconDefault: flyoutIconDefault,
+                    onDialogWrite: onDialogWrite,
+                    onStoreDialogOpened: onStoreDialogOpened,
+                    onStoreDialogClosed: onStoreDialogClosed,
+                    onToolOptionsRequest: onToolOptionsRequest
+                )
+              }
+            }
         } else {
             let etype = element["type"] as? String ?? "placeholder"
             // Row 332: ONE rule for every decoration kind, read from the
@@ -433,6 +486,13 @@ struct YamlElementView: View {
                 renderLeaf(etype)
             }
         }
+    }
+
+    /// The `fill_stroke_widget` template's row of mode buttons (Color, Gradient,
+    /// None), or nil when the template has none.
+    static func modeButtons(_ template: [String: Any]) -> [String: Any]? {
+        (template["children"] as? [[String: Any]])?
+            .first { ($0["id"] as? String)?.hasSuffix("mode_btns") ?? false }
     }
 
     /// The leaf and container dispatch: the view for an element of kind
@@ -1299,6 +1359,10 @@ struct YamlElementView: View {
         return staticIcon
     }
 
+    /// What a field that fills its column leaves free at its right: nothing in a
+    /// planned place.
+    private var columnGap: CGFloat { plannedWidth == nil ? 24 : 0 }
+
     /// Evaluate `bind.disabled` if present; returns `false` when
     /// absent so click remains wired.
     private func evalBindDisabled() -> Bool {
@@ -1629,8 +1693,9 @@ struct YamlElementView: View {
                 widgetEvents?.commit(element, text: newVal)
             }
         )
-            .frame(maxWidth: fillsParent ? .infinity : 45)
-            .textFieldStyle(.roundedBorder)
+            .modifier(PanelFieldLook())
+            .frame(maxWidth: fillsParent || plannedWidth != nil ? .infinity : 45)
+            .disabled(evalBindDisabled())
             // Let the typed text follow the window color scheme, which now
             // tracks the active appearance (JasApp .preferredColorScheme): the
             // rounded-border field background is light under a light theme and
@@ -1638,8 +1703,9 @@ struct YamlElementView: View {
             // legible in both. (Previously this forced .black, which became
             // dark-on-dark once the field background turned dark.)
             // When filling the parent column, leave a trailing gap so
-            // the input doesn't crowd the next col-2 icon to its right.
-            .padding(.trailing, fillsParent ? 24 : 0)
+            // the input doesn't crowd the next col-2 icon to its right. A
+            // planned field's neighbours have places of their own (row 648).
+            .padding(.trailing, fillsParent ? columnGap : 0)
     }
 
     // MARK: - Text Input
@@ -1686,7 +1752,8 @@ struct YamlElementView: View {
                 : nil,
             autofocus: (element["autofocus"] as? Bool) ?? false
         )
-            .textFieldStyle(.roundedBorder)
+            .modifier(PanelFieldLook())
+            .disabled(evalBindDisabled())
             // Text follows the window color scheme (see renderNumberInput):
             // legible on the light field under a light theme and the dark field
             // under a dark theme.
@@ -1739,7 +1806,8 @@ struct YamlElementView: View {
             commit: { newVal in widgetEvents?.commit(element, text: newVal) }
         )
             .id(stableId)
-            .textFieldStyle(.roundedBorder)
+            .modifier(PanelFieldLook())
+            .disabled(evalBindDisabled())
             // Text follows the window color scheme (see renderNumberInput):
             // legible on the light field under a light theme and the dark field
             // under a dark theme.
@@ -3181,7 +3249,7 @@ struct YamlElementView: View {
         }
         .labelsHidden()
         if fillsParent {
-            picker.frame(maxWidth: .infinity).padding(.trailing, 24)
+            picker.frame(maxWidth: .infinity).padding(.trailing, columnGap)
         } else {
             NaturalWidthInItsPlace { picker }
         }
@@ -3364,6 +3432,8 @@ struct YamlElementView: View {
             )) {
                 SwiftUI.Text(label)
                     .foregroundColor(labelColor)
+                    // An explicit colour is not dimmed with its box.
+                    .opacity(isDisabled ? 0.5 : 1)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -3469,7 +3539,7 @@ struct YamlElementView: View {
             // level-2 driver reads AXEnabled.
             .disabled(evalBindDisabled())
         if fillsParent {
-            combo.frame(maxWidth: .infinity).padding(.trailing, 24)
+            combo.frame(maxWidth: .infinity).padding(.trailing, columnGap)
         } else {
             combo.frame(minWidth: 60).fixedSize(horizontal: true, vertical: false)
         }
@@ -5121,6 +5191,7 @@ struct YamlPanelBodyView: View {
                     onStoreDialogOpened: onStoreDialogOpened,
                     onStoreDialogClosed: onStoreDialogClosed
                 )
+                .environment(\.plannedWidth, CGFloat(leaf.w))
                 .frame(width: CGFloat(leaf.w), height: CGFloat(leaf.h), alignment: .topLeading)
                 .offset(x: CGFloat(leaf.x), y: CGFloat(leaf.y))
             }
