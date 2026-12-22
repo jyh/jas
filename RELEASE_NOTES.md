@@ -32,7 +32,10 @@ negative or no number.
 took its default; it is read now. A space before a percent sign, a no-break space, and `inf`
 or `nan` are not numbers. A gradient's stop with no readable offset was dropped and now stands
 at 0, or at the stop before it, and a stop that goes back stands at the one before it. A
-negative or unreadable corner radius takes the other one. A gradient that was cut to a shape
+negative or unreadable corner radius takes the other one. The same rule reads the page's
+`viewBox`, a dash pattern, a colour in `rgb()` or `hsl()`, and the numbers on a text's words:
+a page whose `viewBox` numbers touch (`0-5 100 100`) opens at its size, and one with a stray
+comma is read as a page without a `viewBox`, as a browser does. A gradient that was cut to a shape
 holds its end colours in 8 bits, so on the web they can differ by less than one step of 255.
 
 **Pinned by:** `test_fixtures/svg_css/spellings.json`, `svg_radii/one_radius.json` and
