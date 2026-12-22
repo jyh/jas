@@ -22,6 +22,19 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — words left out of an underline stay out of it when the file is opened again (every app) (#1483)
+
+**Affects:** drawings we saved, with a text that is underlined or struck through but for
+some of its words.
+
+**What changed.** The words without the line were saved as if they said nothing of it, so
+they took the text's own line when the file was opened again. They are saved with
+`text-decoration="none"` now. **Take the line off those words once more and save the file
+again to mend it:** the old file does not say which they were.
+
+**Pinned by:** `tspan_text_decoration_none_preserved_on_save` (Rust) and its twins in Swift
+and in the reference.
+
 ## 2026-12-21 — a live copy with its own fill draws every letter of a coloured text in that fill (every app) (#1455)
 
 **Affects:** SVG files with a `<use>` (live copy) that carries its own `fill` over a
