@@ -1631,5 +1631,81 @@ class Row579InstanceTransformSvgTest(absltest.TestCase):
         self.assertAlmostEqual(r.transform.e, 225.0, places=6)
 
 
+class Row626CssAndGroupInheritanceTest(absltest.TestCase):
+    """Row 626: the Python reference inherits paint/stroke/visibility from
+    enclosing groups and parses unit lengths on stroke-width like Rust/Swift."""
+
+    def test_group_inherits_visibility_fill_opacity_and_stroke_props(self):
+        from geometry.element import LineCap, Visibility
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<g visibility="hidden" fill="#ff0000" fill-opacity="0.5"'
+            ' stroke="#0000ff" stroke-width="3px" stroke-linecap="round"'
+            ' stroke-dasharray="4 2">'
+            '  <rect id="r1" x="1" y="2" width="30" height="20"/>'
+            '  <rect id="r2" x="1" y="2" width="30" height="20" visibility="visible"'
+            '        stroke-width="x" stroke-dasharray="none"/>'
+            '</g>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r1, r2 = doc.layers[0].children
+        self.assertEqual(r1.visibility, Visibility.INVISIBLE)
+        self.assertAlmostEqual(r1.fill.opacity, 0.5, places=6)
+        self.assertAlmostEqual(r1.stroke.width, 3.0 * 0.75, places=6)
+        self.assertEqual(r1.stroke.linecap, LineCap.ROUND)
+        self.assertEqual(len(r1.stroke.dash_pattern), 2)
+        self.assertAlmostEqual(r1.stroke.dash_pattern[0], 4.0 * 0.75, places=6)
+        self.assertAlmostEqual(r1.stroke.dash_pattern[1], 2.0 * 0.75, places=6)
+        # Child overrides visibility back to visible, drops dasharray with `none`,
+        # and ignores invalid stroke-width="x" (keeping the group's 3px).
+        self.assertEqual(r2.visibility, Visibility.PREVIEW)
+        self.assertAlmostEqual(r2.stroke.width, 3.0 * 0.75, places=6)
+        self.assertEqual(r2.stroke.dash_pattern, ())
+
+    def test_stroke_width_with_px_unit_without_group(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<style>rect { stroke: #0000ff; stroke-width: 3px; }</style>'
+            '<rect x="1" y="2" width="30" height="20"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r = doc.layers[0].children[0]
+        self.assertAlmostEqual(r.stroke.width, 3.0 * 0.75, places=6)
+
+    def test_initial_keyword_percent_opacity_and_px_dash_units(self):
+        from geometry.element import LineCap, Visibility
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<g visibility="hidden" fill="#ff0000" fill-opacity="50%"'
+            ' stroke="#0000ff" stroke-width="2px" stroke-linecap="square"'
+            ' stroke-dasharray="6px 2px" stroke-dashoffset="4px">'
+            '  <rect id="inherited" x="0" y="0" width="10" height="10"/>'
+            '  <rect id="reset" x="0" y="0" width="10" height="10"'
+            '        visibility="initial" fill-opacity="initial" stroke-linecap="initial"/>'
+            '</g>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        layer = doc.layers[0]
+        # Group visibility="hidden" hides shapes inside it, not the group itself.
+        self.assertEqual(layer.visibility, Visibility.PREVIEW)
+        r_inh, r_rst = layer.children
+        self.assertEqual(r_inh.visibility, Visibility.INVISIBLE)
+        self.assertAlmostEqual(r_inh.fill.opacity, 0.5, places=6)
+        self.assertEqual(r_inh.stroke.linecap, LineCap.SQUARE)
+        self.assertEqual(len(r_inh.stroke.dash_pattern), 2)
+        self.assertAlmostEqual(r_inh.stroke.dash_pattern[0], 6.0 * 0.75, places=6)
+        self.assertAlmostEqual(r_inh.stroke.dash_pattern[1], 2.0 * 0.75, places=6)
+        self.assertAlmostEqual(r_inh.stroke.dash_offset, 4.0 * 0.75, places=6)
+        # `initial` resets inherited properties to defaults.
+        self.assertEqual(r_rst.visibility, Visibility.PREVIEW)
+        self.assertAlmostEqual(r_rst.fill.opacity, 1.0, places=6)
+        self.assertEqual(r_rst.stroke.linecap, LineCap.BUTT)
+
+
 if __name__ == "__main__":
     absltest.main()
