@@ -4252,10 +4252,15 @@ fn parse_transform_str(val: &str, scale_lengths: bool) -> Option<Transform> {
     // sign of a zero entry, and a saved matrix must reopen bit-exactly.
     let len = |v: f64| if scale_lengths { pt(v) } else { v };
     let mut acc: Option<Transform> = None;
-    let mut rest = val.trim();
+    let mut rest = trim_svg_ws(val);
     while !rest.is_empty() {
+        if acc.is_some() {
+            let after_ws = rest.trim_start_matches(SVG_WS);
+            rest = after_ws.strip_prefix(',').unwrap_or(after_ws).trim_start_matches(SVG_WS);
+            if rest.is_empty() { return None; }
+        }
         let open = rest.find('(')?;
-        let name = rest[..open].trim().trim_start_matches(',').trim();
+        let name = rest[..open].trim_end_matches(SVG_WS);
         let close = rest[open..].find(')')? + open;
         let args = foreign::Numbers::new(&rest[open + 1..close]).all()?;
         let f = match (name, args.as_slice()) {
@@ -4274,7 +4279,7 @@ fn parse_transform_str(val: &str, scale_lengths: bool) -> Option<Transform> {
             None => f,
             Some(a) => a.multiply(&f),
         });
-        rest = rest[close + 1..].trim_start().trim_start_matches(',').trim_start();
+        rest = &rest[close + 1..];
     }
     acc
 }
@@ -4293,24 +4298,12 @@ fn says_current_compound_schema(node: &XmlNode) -> bool {
 /// instance transform (data-jas-instance-transform); e/f are converted from px
 /// to pt to match the common transform attr (SYMBOLS.md §4 / Fork F2).
 fn parse_matrix_attr(node: &XmlNode, attr: &str) -> Option<Transform> {
-    let val = node.attrs.get(attr)?;
-    if val.starts_with("matrix(") {
-        let inner = val.trim_start_matches("matrix(").trim_end_matches(')');
-        let mut parts = [0.0f64; 6];
-        let mut n = 0usize;
-        for tok in inner.split([',', ' ', '\t', '\n', '\x0C', '\r']).filter(|s| !s.is_empty()) {
-            if n == 6 { return None; }
-            parts[n] = parse_svg_number_strict(tok)?;
-            n += 1;
-        }
-        if n == 6 {
-            return Some(Transform {
-                a: parts[0], b: parts[1], c: parts[2], d: parts[3],
-                e: pt(parts[4]), f: pt(parts[5]),
-            });
-        }
-    }
-    None
+    let val = trim_svg_ws(node.attrs.get(attr)?);
+    let inner = val.strip_prefix("matrix(")?.strip_suffix(')')?;
+    if inner.contains(')') { return None; }
+    let parts = foreign::Numbers::new(inner).all()?;
+    let [a, b, c, d, e, f] = parts.as_slice() else { return None; };
+    Some(Transform { a: *a, b: *b, c: *c, d: *d, e: pt(*e), f: pt(*f) })
 }
 
 fn parse_opacity(node: &XmlNode) -> f64 {
@@ -4350,7 +4343,7 @@ fn parse_common(node: &XmlNode) -> CommonProps {
 }
 
 fn parse_points(s: &str) -> Vec<(f64, f64)> {
-    foreign::Numbers::new(s).list().chunks_exact(2).map(|p| (pt(p[0]), pt(p[1]))).collect()
+    foreign::Numbers::new(s).points_list().chunks_exact(2).map(|p| (pt(p[0]), pt(p[1]))).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -5908,13 +5901,12 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             let mut tw = 0.0;
             if let Some(style) = node.attrs.get("style")
                 && let Some(pos) = style.find("inline-size:") {
-                    let rest = &style[pos + 12..];
-                    let num_str: String = trim_svg_ws(rest).chars()
-                        .take_while(|c| c.is_ascii_digit() || *c == '.')
-                        .collect();
-                    if let Some(v) = parse_svg_number_strict(&num_str) {
-                        tw = pt(v);
-                    }
+                    let rest = trim_svg_ws(&style[pos + 12..]);
+                    let num_len = rest.bytes().take_while(|b| b.is_ascii_digit() || *b == b'.').count();
+                    if rest[num_len..].starts_with("px")
+                        && let Some(v) = parse_svg_number_strict(&rest[..num_len]) {
+                            tw = pt(v);
+                        }
                 }
             let said = jas_attr(&node.attrs, "box-height").and_then(|h| parse_svg_number(h)).filter(|h| *h > 0.0);
             let th = if tw > 0.0 && let Some(h) = said { pt(h) } else if tw > 0.0 {
@@ -12166,7 +12158,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 99);
+        assert!(cases.len() >= 111);
         each_twin(cases);
     }
 

@@ -2817,13 +2817,29 @@ private func parseTransformString(_ val: String, scaleLengths: Bool) -> Transfor
     // onto the identity would compute `1*(-0) + 0*1 = +0` and lose the sign
     // of a zero entry, and a saved matrix must reopen bit-exactly.
     func len(_ v: Double) -> Double { scaleLengths ? toPt(v) : v }
+    func isSvgWsChar(_ c: Character) -> Bool {
+        c.unicodeScalars.allSatisfy { s in
+            s == " " || s == "\t" || s == "\n" || s == "\u{0C}" || s == "\r"
+        }
+    }
     var acc: Transform? = nil
-    var rest = Substring(val).drop(while: { $0.isWhitespace })
+    var rest = Substring(trimSvgWs(val))
     while !rest.isEmpty {
+        if acc != nil {
+            rest = rest.drop(while: isSvgWsChar)
+            if rest.first == "," { rest = rest.dropFirst() }
+            rest = rest.drop(while: isSvgWsChar)
+            if rest.isEmpty { return nil }
+        }
         guard let open = rest.firstIndex(of: "("),
               let close = rest[open...].firstIndex(of: ")") else { return nil }
-        let name = rest[..<open].trimmingCharacters(in: .whitespacesAndNewlines)
-            .drop(while: { $0 == "," }).trimmingCharacters(in: .whitespacesAndNewlines)
+        var nameEnd = open
+        while nameEnd > rest.startIndex {
+            let prev = rest.index(before: nameEnd)
+            if !isSvgWsChar(rest[prev]) { break }
+            nameEnd = prev
+        }
+        let name = String(rest[..<nameEnd])
         guard let args = SvgNumbers(rest[rest.index(after: open)..<close]).all() else { return nil }
         let f: Transform
         switch (name, args.count) {
@@ -2842,7 +2858,6 @@ private func parseTransformString(_ val: String, scaleLengths: Bool) -> Transfor
         }
         acc = acc.map { $0.multiply(f) } ?? f
         rest = rest[rest.index(after: close)...]
-            .drop(while: { $0.isWhitespace || $0 == "," })
     }
     return acc
 }
@@ -2861,17 +2876,11 @@ private func saysCurrentCompoundSchema(_ node: XMLElement) -> Bool {
 /// instance transform (data-jas-instance-transform); e/f are converted from px
 /// to pt to match the render CTM (`transform`) attr (SYMBOLS.md §4 / Fork F2).
 func parseMatrixAttr(_ node: XMLElement, _ attr: String) -> Transform? {
-    guard let val = node.attribute(forName: attr)?.stringValue else { return nil }
-    guard val.hasPrefix("matrix(") else { return nil }
-    let inner = String(val.dropFirst(7).dropLast(1))
-    let raw = splitSvgTokens(inner, comma: true)
-    guard raw.count == 6 else { return nil }
-    var parts: [Double] = []
-    parts.reserveCapacity(6)
-    for tok in raw {
-        guard let v = parseSvgNumberStrict(tok) else { return nil }
-        parts.append(v)
-    }
+    guard let raw = node.attribute(forName: attr)?.stringValue else { return nil }
+    let val = trimSvgWs(raw)
+    guard val.hasPrefix("matrix("), val.hasSuffix(")") else { return nil }
+    let inner = val.dropFirst(7).dropLast(1)
+    guard !inner.contains(")"), let parts = SvgNumbers(inner).all(), parts.count == 6 else { return nil }
     return Transform(a: parts[0], b: parts[1], c: parts[2],
                      d: parts[3], e: toPt(parts[4]), f: toPt(parts[5]))
 }
@@ -2881,7 +2890,7 @@ private func parseOpacity(_ node: XMLElement) -> Double {
 }
 
 private func parsePoints(_ s: String) -> [(Double, Double)] {
-    let v = SvgNumbers(s).list()
+    let v = SvgNumbers(s).pointsList()
     return stride(from: 0, to: v.count - 1, by: 2).map { (toPt(v[$0]), toPt(v[$0 + 1])) }
 }
 

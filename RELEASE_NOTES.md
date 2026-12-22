@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — SVG transform lists, `points` lists, `data-jas-instance-transform`, and `inline-size` follow browser grammar (every app)
+
+**Affects:** SVG files with stray commas or non-breaking spaces in `transform="..."`, unreadable tokens or stray commas in `<polygon>`/`<polyline>` `points`, malformed `data-jas-instance-transform`, or unitless `inline-size` in `style="..."`.
+
+**What changed.** Transform lists now reject doubled, leading, or trailing commas (inside arguments or between functions) and non-ASCII whitespace such as U+00A0, matching Chrome; `data-jas-instance-transform` requires a closed `matrix(...)` with no trailing text or stray commas across all three readers; unitless `inline-size: 40` is ignored in Rust as in Python and Swift; and `<polygon>`/`<polyline>` `points` drops the entire list on any invalid token, leading comma, or doubled comma (while keeping valid pairs when a list ends with an odd valid number or a single trailing comma).
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (read by Rust, Swift, and Python).
+
 ## 2026-12-22 — a number that ends in a point is no number, and a path in CSS is taken whole or not at all (every app)
 
 **Affects:** SVG files edited by hand, or from other programs, with a number such as `30.`

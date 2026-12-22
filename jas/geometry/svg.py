@@ -2015,15 +2015,17 @@ _ONE_COMMA_RE = re.compile(r"[ \t\n\f\r]*,?[ \t\n\f\r]*")
 
 
 def _parse_svg_numbers_all(s: str) -> list[float] | None:
-    """Parse an SVG number list, rejecting any non-numeric trailing/interleaved tokens."""
+    """Parse a strict SVG number list (ASCII SVG whitespace only, at most one
+    comma between numbers, no leading or trailing comma), returning None on any
+    syntax error."""
+    t = _trim_svg_ws(s)
     args: list[float] = []
     pos = 0
-    n = len(s)
-    while True:
-        pos = _TF_SEP_RE.match(s, pos).end()
-        if pos >= n:
-            return args
-        m = _TF_NUM_RE.match(s, pos)
+    n = len(t)
+    while pos < n:
+        if args:
+            pos = _ONE_COMMA_RE.match(t, pos).end()
+        m = _TF_NUM_RE.match(t, pos)
         if not m:
             return None
         v = _parse_svg_number_strict(m.group(0))
@@ -2031,23 +2033,30 @@ def _parse_svg_numbers_all(s: str) -> list[float] | None:
             return None
         args.append(v)
         pos = m.end()
+    return args
 
 
 def _parse_transform_str(val: str, scale_lengths: bool = True) -> Transform | None:
-    """Parse an SVG transform list (matrix, translate, scale, rotate, skewX, skewY)."""
+    """Parse an SVG transform list (matrix, translate, scale, rotate, skewX, skewY)
+    matching Chrome's grammar: ASCII SVG whitespace only, at most one comma
+    between functions, and no leading or trailing comma."""
     def _len(v: float) -> float:
         return _pt(v) if scale_lengths else v
 
     acc: Transform | None = None
-    rest = val.strip()
+    rest = _trim_svg_ws(val)
     while rest:
+        if acc is not None:
+            rest = rest[_ONE_COMMA_RE.match(rest).end():]
+            if not rest:
+                return None
         open_i = rest.find("(")
         if open_i < 0:
             return None
         close_i = rest.find(")", open_i)
         if close_i < 0:
             return None
-        name = rest[:open_i].strip().lstrip(",").strip()
+        name = rest[:open_i].rstrip(_SVG_WS)
         inner = rest[open_i + 1:close_i]
         args = _parse_svg_numbers_all(inner)
         if args is None:
@@ -2072,7 +2081,7 @@ def _parse_transform_str(val: str, scale_lengths: bool = True) -> Transform | No
         else:
             return None
         acc = f if acc is None else acc.multiply(f)
-        rest = rest[close_i + 1:].lstrip().lstrip(",").lstrip()
+        rest = rest[close_i + 1:]
     return acc
 
 
@@ -2664,14 +2673,16 @@ def _parse_matrix_attr(node: ET.Element, attr: str) -> Transform | None:
     val = node.get(attr)
     if val is None:
         return None
-    m = re.match(r"matrix\(([^)]+)\)", val)
-    if m:
-        raw_parts = [x for x in re.split(r"[, \t\n\f\r]+", m.group(1)) if x]
-        if len(raw_parts) == 6:
-            parts = [_parse_svg_number_strict(x) for x in raw_parts]
-            if all(v is not None for v in parts):
-                return Transform(a=parts[0], b=parts[1], c=parts[2],
-                                 d=parts[3], e=_pt(parts[4]), f=_pt(parts[5]))
+    t = _trim_svg_ws(val)
+    if not (t.startswith("matrix(") and t.endswith(")")):
+        return None
+    inner = t[7:-1]
+    if ")" in inner:
+        return None
+    parts = _parse_svg_numbers_all(inner)
+    if parts is not None and len(parts) == 6:
+        return Transform(a=parts[0], b=parts[1], c=parts[2],
+                         d=parts[3], e=_pt(parts[4]), f=_pt(parts[5]))
     return None
 
 
@@ -2679,26 +2690,25 @@ def _parse_opacity(node: ET.Element) -> float:
     return _safe_float(node.get("opacity"), 1.0)
 
 
-_SVG_NUMBER_STEP_RE = re.compile(r"[ \t\r\n\f,]*([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)")
-
-
 def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
     """Parse an SVG `points` attribute into `(x, y)` pairs in points.
 
-    Scans consecutive SVG numbers separated by whitespace, commas, or signs,
-    stopping at the first non-number token and dropping any odd trailing
-    coordinate (mirroring Rust `parse_points` / `foreign::Numbers`)."""
+    Matches Chrome: any unreadable token, leading comma, or doubled comma drops
+    the entire list; an odd trailing valid number or one trailing comma keeps
+    every complete pair."""
+    t = _trim_svg_ws(s)
     nums: list[float] = []
     pos = 0
-    while pos < len(s):
-        m = _SVG_NUMBER_STEP_RE.match(s, pos)
+    n = len(t)
+    while pos < n:
+        m = _TF_NUM_RE.match(t, pos)
         if not m:
-            break
-        v = _parse_svg_number_strict(m.group(1))
+            return ()
+        v = _parse_svg_number_strict(m.group(0))
         if v is None:
-            break
+            return ()
         nums.append(v)
-        pos = m.end()
+        pos = _ONE_COMMA_RE.match(t, m.end()).end()
     return tuple((_pt(nums[i]), _pt(nums[i + 1])) for i in range(0, len(nums) - 1, 2))
 
 
