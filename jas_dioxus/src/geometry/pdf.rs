@@ -1561,6 +1561,11 @@ mod tests {
                 }
                 assert_eq!((s.contains("0 0 1 RG\n"), s.contains("1 0 0 rg\n")), (true, inside), "{place}, {fill}");
             }
+            // An edge of no width is none: on a page a width of 0 is the thinnest line there is.
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 200" width="400" height="200">{}</svg>"#,
+                body.replace("FILL", r#"fill="rgb(255,0,0)""#).replace(r#"stroke-width="2""#, r#"stroke-width="0""#));
+            let s = String::from_utf8_lossy(&in_standard_faces(&crate::geometry::svg::svg_to_document(&svg))).into_owned();
+            assert_eq!((s.contains("1 0 0 rg\n"), s.contains(" Tr\n")), (true, false), "{place}, with an edge of no width\n{s}");
         }
     }
 
