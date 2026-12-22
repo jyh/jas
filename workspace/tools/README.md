@@ -9,13 +9,17 @@ complete example is `selection.yaml`.
 
 ## Status
 
-The tool-dispatcher runtime is implemented in all four native apps
-(jas_dioxus, JasSwift, jas_ocaml, jas). Each app has its own
-`tool_files` baseline of native tools (Type / TypeOnPath per
-NATIVE_BOUNDARY.md §6); every other tool here is YAML-driven.
+The tool-dispatcher runtime is implemented in the two active apps
+(jas_dioxus, JasSwift) and in the two frozen ones (jas_ocaml, jas).
+Each app has its own `tool_files` baseline of native tools (Type /
+TypeOnPath per NATIVE_BOUNDARY.md §6); every other tool here is
+YAML-driven.
 
-The Flask app does not yet implement a tool dispatcher. Tool YAMLs
-remain design-only on the Flask side; see `FLASK_PARITY.md` §15.
+The Flask app, the reference renderer, has a dispatcher of its own
+(`jas_flask/static/js/engine/tools.mjs`): it reads these files and runs
+their handlers over its canvas. It has none of the `doc.pan.*` and
+`doc.zoom.*` effects, so the Hand and Zoom tools do not move the view
+there.
 
 Adding a new tool spec here does NOT automatically register the
 tool — each native app must add the tool kind to its enum/registry
