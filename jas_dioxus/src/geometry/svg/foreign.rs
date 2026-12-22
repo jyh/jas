@@ -187,10 +187,11 @@ const OPENED: &str = "data-jas-opened";
 /// `apply_clip_and_mask_attrs` (Row 592a).
 pub(super) const VP_CLIP: &str = "data-jas-vp-clip";
 /// Internal transient marker for an unsized no-`viewBox` `<symbol>` whose
-/// `overflow` clips (Row 627): `open_inner_drawing` emits `VP_CLIP` prefixed
-/// with `"soft "` so `parse_element` clips only if its drawing crosses the
-/// `[0, 0, 100%, 100%]` viewport edge and otherwise unfolds single-child
-/// symbols without adding a group or mask.
+/// `overflow` clips (Row 627): `finalize_use` opens it as `<g>` (the main road)
+/// with this mark; `settle_one` probes a settled clone in the symbol's own
+/// coordinate space before the `<use>`'s transform/clip/mask are laid on it and
+/// promotes it to `<svg>` (clipped inner drawing) only when its drawing crosses
+/// `[0, 0, wide, tall]` (capped at depth 8).
 const SOFT_VP_CLIP: &str = "data-jas-soft-vp-clip";
 
 /// An element a `<use>` can name.
@@ -334,7 +335,7 @@ impl<'a> Opening<'a> {
             let sized = [&use_node, &copy].iter().any(|n| n.attrs.contains_key("width") || n.attrs.contains_key("height"));
             let cuts = || super::nested_svg_clips(&copy.attrs, &copy.attrs.get("style").map(|s| super::parse_inline_style_map(s)));
             let soft_cut = tag == "symbol" && !copy.attrs.contains_key("viewBox") && !sized && cuts();
-            let boxed = tag == "svg" || (tag == "symbol" && (copy.attrs.contains_key("viewBox") || sized && cuts())) || soft_cut;
+            let boxed = tag == "svg" || (tag == "symbol" && (copy.attrs.contains_key("viewBox") || sized && cuts()));
             if boxed || tag == "symbol" { copy.tag = if boxed { "svg" } else { "g" }.into(); }
             if soft_cut { copy.attrs.insert(SOFT_VP_CLIP.into(), String::new()); }
             for p in ["href", "xlink:href"] { use_node.attrs.remove(p); }
@@ -666,7 +667,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
         }
     };
     open_uses(root);
-    settle_node(root, &Above { named: HashMap::new(), wide, tall, font: 16.0, keep_spaces: false, hidden: false, unit }, true);
+    settle_node(root, &Above { named: HashMap::new(), wide, tall, font: 16.0, keep_spaces: false, hidden: false, unit }, true, 0);
 }
 
 pub(super) fn view_box(node: &XmlNode) -> Option<[f64; 4]> {
@@ -678,7 +679,7 @@ pub(super) fn view_box_attrs(attrs: &HashMap<String, String>) -> Option<[f64; 4]
     (v[2] > 0.0 && v[3] > 0.0).then_some(v)
 }
 
-fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool) {
+fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth: usize) {
     struct SFrame {
         elem: Option<XmlNode>,
         here: Above,
@@ -688,7 +689,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool) {
 
     // Settle a single node's own attributes/tag. Returns `Some(here)` when its
     // children should be settled iteratively, or `None` when settled as a leaf.
-    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool) -> Option<Above> {
+    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<Above> {
         loop {
             let mut here = above.clone();
             open_font(node);
@@ -697,6 +698,18 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool) {
             // Here it is known what a use's place is a part of, and what the shapes it
             // opened into take.
             let opened = node.attrs.remove(OPENED);
+            if opened.as_deref() == Some("")
+                && node.children.len() == 1
+                && node.children[0].attrs.remove(SOFT_VP_CLIP).is_some()
+            {
+                if soft_depth < 8 && here.wide > 0.0 && here.tall > 0.0 {
+                    let mut probe = node.children[0].clone();
+                    settle_node(&mut probe, &here, false, soft_depth + 1);
+                    if super::soft_symbol_crosses_viewport(&probe, here.wide, here.tall) {
+                        node.children[0].tag = "svg".into();
+                    }
+                }
+            }
             if tag == "use" || opened.as_deref() == Some("") { move_to_place(node, &here); }
             if opened.is_some() {
                 node.attrs.insert(OPENED.into(), "placed".into());
@@ -745,7 +758,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool) {
         }
     }
 
-    let Some(root_here) = settle_one(root, root_above, is_root) else { return };
+    let Some(root_here) = settle_one(root, root_above, is_root, soft_depth) else { return };
     let root_kids = std::mem::take(&mut root.children);
     let mut stack = vec![SFrame {
         elem: None,
@@ -756,7 +769,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool) {
     while let Some(top) = stack.last_mut() {
         if let Some(mut child) = top.remaining.next() {
             let parent_here = top.here.clone();
-            if let Some(child_here) = settle_one(&mut child, &parent_here, false) {
+            if let Some(child_here) = settle_one(&mut child, &parent_here, false, soft_depth) {
                 if child.children.is_empty() {
                     top.done.push(child);
                 } else {
@@ -937,7 +950,6 @@ pub(super) fn inner_svg_viewport(
 /// `viewBox` fits (SVG 1.1 §7.8), and clipped to its viewport edges unless
 /// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
-    let soft = node.attrs.remove(SOFT_VP_CLIP).is_some();
     let (tf, cw, ch, clip) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font);
     let style_map = node.attrs.get("style").map(|s| super::parse_inline_style_map(s));
     let clips = super::nested_svg_clips(&node.attrs, &style_map);
@@ -949,9 +961,6 @@ fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
     }
     if clips {
         match clip {
-            Some([cx, cy, rw, rh]) if soft => {
-                node.attrs.insert(VP_CLIP.into(), format!("soft {cx} {cy} {rw} {rh}"));
-            }
             Some([cx, cy, rw, rh]) => {
                 node.attrs.insert(VP_CLIP.into(), format!("{cx} {cy} {rw} {rh}"));
             }

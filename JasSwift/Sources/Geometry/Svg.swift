@@ -3200,7 +3200,13 @@ private func maxTransformScale(_ tf: Transform?) -> Double {
 }
 
 private func maxStrokePad(_ elem: Element) -> Double {
-    let ownPad = elem.stroke.map { $0.width * 0.5 * max($0.miterLimit, 1.0) } ?? 0.0
+    let ownPad = elem.stroke.map { s -> Double in
+        let half = s.width * 0.5
+        switch s.linejoin {
+        case .miter: return half * max(s.miterLimit, 1.0)
+        case .round, .bevel: return half
+        }
+    } ?? 0.0
     let childPad: Double
     switch elem {
     case .group(let g):
@@ -3230,71 +3236,35 @@ private func elementFitsInRect(_ elem: Element, rx: Double, ry: Double, rw: Doub
     }
 }
 
-private func unwrapSoftSymbolGroup(_ elem: Element) -> Element {
-    guard case .group(let g) = elem,
-          g.children.count == 1,
-          g.mask == nil, !g.locked, !g.isolatedBlending, !g.knockoutGroup else {
-        return elem
-    }
-    let only = g.children[0]
-    if case .live = only { return elem }
-    if (g.opacity < 1.0 && only.opacity < 1.0)
-        || (g.opacity < 1.0 && only.blendMode != .normal)
-        || (g.blendMode != .normal && only.blendMode != .normal)
-        || (g.visibility != .preview && only.visibility != .preview)
-        || (g.id != nil && only.id != nil)
-        || (g.name != nil && only.name != nil) {
-        return elem
-    }
-    var child = only
-    if let gt = g.transform {
-        child = child.withTransformPremultiplied(gt)
-    }
-    if child.id == nil, let gid = g.id { child = child.withId(gid) }
-    if child.name == nil, let gname = g.name { child = child.withName(gname) }
-    if g.opacity < 1.0 { child = child.withCommon(opacity: g.opacity) }
-    if g.blendMode != .normal { child = child.withCommon(blendMode: g.blendMode) }
-    if g.visibility != .preview { child = child.withVisibility(g.visibility) }
-    return child
+func softSymbolCrossesViewport(_ node: XMLElement, wide: Double, tall: Double) -> Bool {
+    guard let elem = parseElement(node) else { return false }
+    return !elementFitsInRect(elem, rx: 0.0, ry: 0.0, rw: toPt(wide), rh: toPt(tall))
 }
 
-private func resolveVpClip(_ node: XMLElement, _ elem: Element) -> (Mask?, Bool) {
+private func resolveVpClip(_ node: XMLElement) -> Mask? {
     guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue?
         .trimmingCharacters(in: .whitespacesAndNewlines),
-          !raw.isEmpty else { return (nil, false) }
+          !raw.isEmpty else { return nil }
     if raw == "empty" {
-        return (Mask(subtreeElement: .group(Group(children: [])),
-                     clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil), false)
+        return Mask(subtreeElement: .group(Group(children: [])),
+                    clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
     }
-    let soft: Bool
-    let rest: Substring
-    if raw.hasPrefix("soft ") {
-        soft = true
-        rest = raw.dropFirst(5)
-    } else {
-        soft = false
-        rest = raw[...]
-    }
-    let parts = rest.split(whereSeparator: { $0.isWhitespace }).compactMap { Double($0) }
+    let parts = raw.split(whereSeparator: { $0.isWhitespace }).compactMap { Double($0) }
     guard parts.count == 4,
           parts.allSatisfy({ $0.isFinite }),
-          parts[2] > 0, parts[3] > 0 else { return (nil, false) }
-    let (rx, ry, rw, rh) = (toPt(parts[0]), toPt(parts[1]), toPt(parts[2]), toPt(parts[3]))
-    if soft && elementFitsInRect(elem, rx: rx, ry: ry, rw: rw, rh: rh) {
-        return (nil, true)
-    }
+          parts[2] > 0, parts[3] > 0 else { return nil }
     let rect = Element.rect(Rect(
-        x: rx, y: ry, width: rw, height: rh,
+        x: toPt(parts[0]), y: toPt(parts[1]), width: toPt(parts[2]), height: toPt(parts[3]),
         fill: Fill(color: .white, opacity: 1.0), stroke: nil
     ))
-    return (Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil), false)
+    return Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
 }
 
 private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Element {
     let explicitClip: Mask? = node.attribute(forName: "clip-path")?.stringValue
         .flatMap(paintUrlId)
         .flatMap { resolveClipPath($0, target: elem) }
-    let (vpClip, softUnclipped) = resolveVpClip(node, elem)
+    let vpClip = resolveVpClip(node)
     let clipMask: Mask?
     if var vp = vpClip, let ex = explicitClip {
         vp = Mask(subtreeElement: withMask(vp.subtreeElement, mask: ex),
@@ -3314,7 +3284,7 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     }
     switch (clipMask, savedMask) {
     case (nil, nil):
-        return softUnclipped ? unwrapSoftSymbolGroup(elem) : elem
+        return elem
     case (let cm?, nil):
         return withMask(elem, mask: cm)
     case (nil, let sm?):
@@ -4360,7 +4330,12 @@ public func svgToDocument(_ svg: String) -> Document {
     applyCssOnly(root)
     flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
-    settleForeignSvg(root, unit: rootUserUnitPt(root))
+    let unit = rootUserUnitPt(root)
+    SvgImportUnit.$ptPerUnit.withValue(unit) {
+        SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
+            settleForeignSvg(root, unit: unit)
+        }
+    }
     // Row 574: `<use>` expansion during `settleForeignSvg` can compose shallow
     // definitions into >64 nested groups; flatten a second time (fast no-op
     // when depth <= 64).
@@ -4370,7 +4345,7 @@ public func svgToDocument(_ svg: String) -> Document {
     resolveStdGradientHrefs(&gradients)
     let maskDefs = MaskDefsState()
     collectMaskDefs(root, into: maskDefs)
-    return SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root)) {
+    return SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
                 SvgStdGradients.$viewportPt.withValue(rootViewportPt(root)) {

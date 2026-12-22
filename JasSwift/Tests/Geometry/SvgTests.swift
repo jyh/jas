@@ -3078,7 +3078,9 @@ private func visName(_ v: Visibility) -> String {
     }
 
     for ov in ["visible", "auto"] {
-        let doc = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s" overflow="## + ov + ##""><rect x="-10" y="-10" width="60" height="60" fill="#000"/></symbol></defs><use id="t" href="#s" x="30" y="30"/></svg>"##)
+        let raw = ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s" overflow="OV"><rect x="-10" y="-10" width="60" height="60" fill="#000"/></symbol></defs><use id="t" href="#s" x="30" y="30"/></svg>"##
+            .replacingOccurrences(of: "OV", with: ov)
+        let doc = svgToDocument(raw)
         let el = try #require(findId(doc.layers.map { .layer($0) }, "t"))
         #expect(el.mask == nil, "overflow=\(ov) must not clip")
     }
@@ -3090,6 +3092,27 @@ private func visName(_ v: Visibility) -> String {
         // expected bare Path
     } else {
         Issue.record("in-bounds single-child unsized symbol must fold to bare Path, got \(fitEl)")
+    }
+
+    let roundJoin = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="15" y="15" width="70" height="70" fill="none" stroke="#000" stroke-width="10" stroke-linejoin="round" stroke-miterlimit="10"/></symbol></defs><use id="t" href="#s"/></svg>"##)
+    let rjEl = try #require(findId(roundJoin.layers.map { .layer($0) }, "t"))
+    #expect(rjEl.mask == nil, "round-join stroke well inside edge must not clip")
+}
+
+/// Row 627: `svg_symbols/unsized_symbols.json` — in-bounds unsized no-viewBox `<symbol>` parity.
+@Test func svgUnsizedSymbolsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_symbols/unsized_symbols.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 10)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): in-bounds unsized symbol differs from overflow=visible twin")
     }
 }
 

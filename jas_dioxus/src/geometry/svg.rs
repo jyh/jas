@@ -4763,7 +4763,13 @@ fn max_transform_scale(tf: Option<Transform>) -> f64 {
 fn max_stroke_pad(elem: &Element) -> f64 {
     let own_pad = elem
         .stroke()
-        .map(|s| s.width * 0.5 * s.miter_limit.max(1.0))
+        .map(|s| {
+            let half = s.width * 0.5;
+            match s.linejoin {
+                LineJoin::Miter => half * s.miter_limit.max(1.0),
+                LineJoin::Round | LineJoin::Bevel => half,
+            }
+        })
         .unwrap_or(0.0);
     let child_pad = match elem {
         Element::Group(g) => g.children.iter().map(|c| max_stroke_pad(c)).fold(0.0, f64::max),
@@ -4804,107 +4810,60 @@ fn element_fits_in_rect(elem: &Element, rx: f64, ry: f64, rw: f64, rh: f64) -> b
     }
 }
 
-fn unwrap_soft_symbol_group(elem: Element) -> Element {
-    let Element::Group(g) = &elem else { return elem };
-    if g.children.len() != 1
-        || g.common.mask.is_some()
-        || g.common.locked
-        || g.isolated_blending
-        || g.knockout_group
-    {
-        return elem;
-    }
-    let only = &g.children[0];
-    if matches!(only.as_ref(), Element::Live(_))
-        || (g.common.opacity < 1.0 && only.common().opacity < 1.0)
-        || (g.common.opacity < 1.0 && only.common().mode != BlendMode::Normal)
-        || (g.common.mode != BlendMode::Normal && only.common().mode != BlendMode::Normal)
-        || (g.common.visibility != Visibility::Preview && only.common().visibility != Visibility::Preview)
-        || (g.common.id.is_some() && only.common().id.is_some())
-        || (g.common.name.is_some() && only.common().name.is_some())
-    {
-        return elem;
-    }
-    let mut child = (**only).clone();
-    let gc = &g.common;
-    let cc = child.common_mut();
-    cc.transform = match (gc.transform, cc.transform) {
-        (Some(a), Some(b)) => Some(a.multiply(&b)),
-        (a, b) => a.or(b),
+fn soft_symbol_crosses_viewport(node: &XmlNode, wide: f64, tall: f64) -> bool {
+    let Some(elem) = parse_element(node) else {
+        return false;
     };
-    if cc.id.is_none() { cc.id = gc.id.clone(); }
-    if cc.name.is_none() { cc.name = gc.name.clone(); }
-    if gc.opacity < 1.0 { cc.opacity = gc.opacity; }
-    if gc.mode != BlendMode::Normal { cc.mode = gc.mode; }
-    if gc.visibility != Visibility::Preview { cc.visibility = gc.visibility; }
-    child
+    !element_fits_in_rect(&elem, 0.0, 0.0, pt(wide), pt(tall))
 }
 
-fn resolve_vp_clip(node: &XmlNode, elem: &Element) -> (Option<Mask>, bool) {
-    let Some(raw) = node.attrs.get(foreign::VP_CLIP).map(|s| s.trim()) else {
-        return (None, false);
-    };
+fn resolve_vp_clip(node: &XmlNode) -> Option<Mask> {
+    let raw = node.attrs.get(foreign::VP_CLIP).map(|s| s.trim())?;
     if raw == "empty" {
-        return (
-            Some(Mask {
-                subtree: Box::new(Element::Group(GroupElem {
-                    children: Vec::new(),
-                    common: CommonProps::default(),
-                    isolated_blending: false,
-                    knockout_group: false,
-                })),
-                clip: true,
-                invert: false,
-                disabled: false,
-                linked: true,
-                unlink_transform: None,
-            }),
-            false,
-        );
-    }
-    let (soft, rest) = match raw.strip_prefix("soft ") {
-        Some(r) => (true, r.trim()),
-        None => (false, raw),
-    };
-    let mut parts = rest.split_whitespace();
-    let (Some(cx), Some(cy), Some(cw), Some(ch)) = (
-        parts.next().and_then(|s| s.parse::<f64>().ok()),
-        parts.next().and_then(|s| s.parse::<f64>().ok()),
-        parts.next().and_then(|s| s.parse::<f64>().ok()),
-        parts.next().and_then(|s| s.parse::<f64>().ok()),
-    ) else {
-        return (None, false);
-    };
-    if !(cx.is_finite() && cy.is_finite() && cw.is_finite() && ch.is_finite() && cw > 0.0 && ch > 0.0) {
-        return (None, false);
-    }
-    let (rx, ry, rw, rh) = (pt(cx), pt(cy), pt(cw), pt(ch));
-    if soft && element_fits_in_rect(elem, rx, ry, rw, rh) {
-        return (None, true);
-    }
-    (
-        Some(Mask {
-            subtree: Box::new(Element::Rect(RectElem {
-                x: rx,
-                y: ry,
-                width: rw,
-                height: rh,
-                rx: 0.0,
-                ry: 0.0,
-                fill: Some(Fill::new(Color::new(1.0, 1.0, 1.0, 1.0))),
-                stroke: None,
-                fill_gradient: None,
-                stroke_gradient: None,
+        return Some(Mask {
+            subtree: Box::new(Element::Group(GroupElem {
+                children: Vec::new(),
                 common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
             })),
             clip: true,
             invert: false,
             disabled: false,
             linked: true,
             unlink_transform: None,
-        }),
-        false,
-    )
+        });
+    }
+    let mut parts = raw.split_whitespace();
+    let (cx, cy, cw, ch) = (
+        parts.next()?.parse::<f64>().ok()?,
+        parts.next()?.parse::<f64>().ok()?,
+        parts.next()?.parse::<f64>().ok()?,
+        parts.next()?.parse::<f64>().ok()?,
+    );
+    if !(cx.is_finite() && cy.is_finite() && cw.is_finite() && ch.is_finite() && cw > 0.0 && ch > 0.0) {
+        return None;
+    }
+    Some(Mask {
+        subtree: Box::new(Element::Rect(RectElem {
+            x: pt(cx),
+            y: pt(cy),
+            width: pt(cw),
+            height: pt(ch),
+            rx: 0.0,
+            ry: 0.0,
+            fill: Some(Fill::new(Color::new(1.0, 1.0, 1.0, 1.0))),
+            stroke: None,
+            fill_gradient: None,
+            stroke_gradient: None,
+            common: CommonProps::default(),
+        })),
+        clip: true,
+        invert: false,
+        disabled: false,
+        linked: true,
+        unlink_transform: None,
+    })
 }
 
 fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
@@ -4914,8 +4873,7 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
         .and_then(|v| paint_url_id(v))
         .and_then(|id| resolve_clip_path(id, &elem));
 
-    let (vp_clip, soft_unclipped) = resolve_vp_clip(node, &elem);
-    let clip_mask = match (vp_clip, explicit_clip) {
+    let clip_mask = match (resolve_vp_clip(node), explicit_clip) {
         (Some(mut vp), Some(ex)) => {
             vp.subtree.common_mut().mask = Some(Box::new(ex));
             Some(vp)
@@ -4973,7 +4931,7 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
             elem.common_mut().mask = Some(Box::new(sm));
             elem
         }
-        (None, None) => if soft_unclipped { unwrap_soft_symbol_group(elem) } else { elem },
+        (None, None) => elem,
     }
 }
 
@@ -5877,12 +5835,12 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     flatten_deep_groups(&mut root);
     let _miter = DefaultMiterScope::enter(if is_old_jas_svg(&root) { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
+    let _unit = UserUnitScope::enter(root_unit);
     foreign::settle(&mut root, root_unit);
     // Row 574: `<use>` expansion during `foreign::settle` can compose shallow
     // definitions into >64 nested groups; flatten a second time (fast no-op
     // when depth <= 64).
     flatten_deep_groups(&mut root);
-    let _unit = UserUnitScope::enter(root_unit);
     let _gradients = StdGradientScope::enter(&root);
     let _masks = SvgMasksScope::enter(&root);
     let artboards = parse_artboards(&root);
@@ -11309,6 +11267,26 @@ mod clip_path_and_mask_save_tests {
         let (t, _) = find_with_parent(&fit.layers, "t").expect("t");
         assert!(t.common().mask.is_none(), "in-bounds unsized symbol must not gain a mask");
         assert!(matches!(t, Element::Path(_)), "in-bounds single-child unsized symbol must fold to bare Path, got {:?}", t);
+
+        // Thick round-join stroke 1.5 widths inside the edge must NOT trigger clipping
+        // (miter limit applies only to miter joins).
+        let round_join = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="15" y="15" width="70" height="70" fill="none" stroke="#000" stroke-width="10" stroke-linejoin="round" stroke-miterlimit="10"/></symbol></defs><use id="t" href="#s"/></svg>"##);
+        let (t, _) = find_with_parent(&round_join.layers, "t").expect("t");
+        assert!(t.common().mask.is_none(), "round-join stroke well inside edge must not clip");
+    }
+
+    #[test]
+    fn svg_unsized_symbols_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/unsized_symbols.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid unsized_symbols.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 10);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
+            let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
+            assert_eq!(got, want, "{name}: in-bounds unsized symbol differs from overflow=visible twin");
+        }
     }
 
     #[test]

@@ -495,7 +495,6 @@ private final class Opening {
             let softCut = copy.tag == "symbol" && copy.said("viewBox") == nil && !sized && cuts
             let boxed = copy.tag == "svg"
                 || (copy.tag == "symbol" && (copy.said("viewBox") != nil || sized && cuts))
-                || softCut
             if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
             if softCut { copy.say(svgSoftVpClipAttr, "") }
             for p in ["href", "xlink:href"] { useNode.removeAttribute(forName: p) }
@@ -746,7 +745,7 @@ func viewBox(_ node: XMLElement) -> [Double]? {
     return v
 }
 
-private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool) {
+private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
     var stack: [(XMLElement, Above, Bool)] = [(root, rootAbove, isRoot)]
     while let (node, above, nodeIsRoot) = stack.popLast() {
         var here = above
@@ -759,6 +758,20 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             // Here it is known what a use's place is a part of, and what the shapes it
             // opened into take.
             let opened = node.said(openedMark)
+            if opened == "" {
+                let kids = elements(node)
+                if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
+                    let copy = kids[0]
+                    copy.say(svgSoftVpClipAttr, nil)
+                    if softDepth < 8, here.wide > 0, here.tall > 0 {
+                        let probe = cloneXmlElement(copy, stripIds: false)
+                        settleNode(probe, here, root: false, softDepth: softDepth + 1)
+                        if softSymbolCrossesViewport(probe, wide: here.wide, tall: here.tall) {
+                            copy.name = "svg"
+                        }
+                    }
+                }
+            }
             if tag == "use" || opened == "" { moveToPlace(node, here) }
             if opened != nil {
                 node.say(openedMark, "placed")
@@ -944,8 +957,6 @@ func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font
 /// `viewBox` fits (SVG 1.1 §7.8), and clipped to its viewport edges unless
 /// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 private func openInnerDrawing(_ node: XMLElement, _ here: inout Above) {
-    let soft = node.said(svgSoftVpClipAttr) != nil
-    node.say(svgSoftVpClipAttr, nil)
     let vp = innerSvgViewport(node, parentW: here.wide, parentH: here.tall, font: here.font)
     let styleMap = node.said("style").map(flattenParseStyleMap)
     let clips = nestedSvgClips(node, styleMap)
@@ -957,8 +968,7 @@ private func openInnerDrawing(_ node: XMLElement, _ here: inout Above) {
     }
     if clips {
         if let c = vp.clip {
-            let prefix = soft ? "soft " : ""
-            node.say(svgVpClipAttr, "\(prefix)\(fmtFull(c[0])) \(fmtFull(c[1])) \(fmtFull(c[2])) \(fmtFull(c[3]))")
+            node.say(svgVpClipAttr, "\(fmtFull(c[0])) \(fmtFull(c[1])) \(fmtFull(c[2])) \(fmtFull(c[3]))")
         } else {
             node.say(svgVpClipAttr, "empty")
         }
