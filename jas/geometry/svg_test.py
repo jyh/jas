@@ -1631,5 +1631,29 @@ class Row579InstanceTransformSvgTest(absltest.TestCase):
         self.assertAlmostEqual(r.transform.e, 225.0, places=6)
 
 
+class RgbPercentAndHslColorTest(absltest.TestCase):
+    """`_parse_color` supports percentage `rgb()`, space/slash CSS Color 4 syntax, and `hsl()`."""
+
+    def test_rgb_percent_and_space_and_hsl_colors(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<rect width="10" height="10" fill="rgb(40%, 60%, 100%)" stroke="rgb(0% 0% 0% / 50%)"/>'
+            '<rect width="10" height="10" fill="hsl(120deg 100% 50%)" stroke="none"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r0, r1 = doc.layers[0].children
+        self.assertIsNotNone(r0.fill)
+        self.assertAlmostEqual(r0.fill.color.r, 0.4, places=6)
+        self.assertAlmostEqual(r0.fill.color.g, 0.6, places=6)
+        self.assertAlmostEqual(r0.fill.color.b, 1.0, places=6)
+        self.assertIsNotNone(r0.stroke)
+        self.assertAlmostEqual(r0.stroke.opacity, 0.5, places=6)
+        self.assertIsNotNone(r1.fill)
+        self.assertAlmostEqual(r1.fill.color.r, 0.0, places=6)
+        self.assertAlmostEqual(r1.fill.color.g, 1.0, places=6)
+        self.assertAlmostEqual(r1.fill.color.b, 0.0, places=6)
+
+
 if __name__ == "__main__":
     absltest.main()

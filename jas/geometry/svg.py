@@ -1426,17 +1426,30 @@ def _parse_color_opt(s: str) -> Color | None:
         except ValueError:
             return None
         return None
-    m = re.fullmatch(r"rgba?\(([^)]+)\)", s, re.IGNORECASE)
+    m = re.fullmatch(r"(rgba?|hsla?)\s*\(([^)]+)\)", s, re.IGNORECASE)
     if m:
-        parts = [p.strip() for p in m.group(1).split(",")]
+        kind = m.group(1).lower()
+        parts = [p for p in re.split(r"[, \t/]+", m.group(2).strip()) if p]
         if len(parts) < 3:
             return None
+        def _part(idx: int, whole: float) -> float:
+            tok = parts[idx]
+            if tok.endswith("%"):
+                return float(tok[:-1]) / 100.0
+            return float(tok) / whole
         try:
-            r = int(parts[0]) / 255.0
-            g = int(parts[1]) / 255.0
-            b = int(parts[2]) / 255.0
-            a = float(parts[3]) if len(parts) > 3 else 1.0
-            return RgbColor(r, g, b, a)
+            a = _part(3, 1.0) if len(parts) > 3 else 1.0
+            if kind in ("rgb", "rgba"):
+                return RgbColor(_part(0, 255.0), _part(1, 255.0), _part(2, 255.0), a)
+            if kind in ("hsl", "hsla"):
+                hue_s = parts[0][:-3] if parts[0].endswith("deg") else parts[0]
+                hue = float(hue_s) % 360.0
+                sat = max(0.0, min(1.0, _part(1, 100.0)))
+                light = max(0.0, min(1.0, _part(2, 100.0)))
+                def _at(n: float) -> float:
+                    k = (n + hue / 30.0) % 12.0
+                    return light - sat * min(light, 1.0 - light) * max(-1.0, min(1.0, min(k - 3.0, 9.0 - k)))
+                return RgbColor(_at(0.0), _at(8.0), _at(4.0), a)
         except ValueError:
             return None
     return None
