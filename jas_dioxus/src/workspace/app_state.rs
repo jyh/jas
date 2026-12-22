@@ -473,6 +473,36 @@ pub(crate) struct GradientPanelState {
     /// The slider's press snapshot (WIDGET_EVENTS.md §The stops kind), or
     /// null when no stop or midpoint is held.
     pub press: serde_json::Value,
+    /// The whole gradient that a library's tile set last (`gradient_host::VALUE_KEY`).
+    pub value: serde_json::Value,
+}
+
+impl GradientPanelState {
+    /// Show `g`: its fields and its stops, with a selected stop that it has.
+    pub(crate) fn show(&mut self, g: &crate::geometry::element::Gradient) {
+        use crate::geometry::element::{GradientMethod, GradientType, StrokeSubMode};
+        self.gtype = match g.gtype {
+            GradientType::Linear => "linear",
+            GradientType::Radial => "radial",
+            GradientType::Freeform => "freeform",
+        }.into();
+        self.angle = g.angle;
+        self.aspect_ratio = g.aspect_ratio;
+        self.method = match g.method {
+            GradientMethod::Classic => "classic",
+            GradientMethod::Smooth => "smooth",
+            GradientMethod::Points => "points",
+            GradientMethod::Lines => "lines",
+        }.into();
+        self.dither = g.dither;
+        self.stroke_sub_mode = match g.stroke_sub_mode {
+            StrokeSubMode::Within => "within",
+            StrokeSubMode::Along => "along",
+            StrokeSubMode::Across => "across",
+        }.into();
+        self.stops = g.stops.clone();
+        self.selected_stop_index = self.selected_stop_index.min(self.stops.len() as i64 - 1);
+    }
 }
 
 impl Default for GradientPanelState {
@@ -502,6 +532,7 @@ impl Default for GradientPanelState {
             thumbnail_size: "large".into(),
             preview_state: false,
             press: serde_json::Value::Null,
+            value: serde_json::Value::Null,
         }
     }
 }
@@ -1492,6 +1523,7 @@ impl AppState {
                 "gradient_method" => json!(gp.method),
                 "gradient_dither" => json!(gp.dither),
                 "gradient_stroke_sub_mode" => json!(gp.stroke_sub_mode),
+                gh::VALUE_KEY => gp.value.clone(),
                 _ => return None,
             })
         };
@@ -1588,35 +1620,10 @@ impl AppState {
             SelectionGradient::Solid(c) => (gradient_host::seed_gradient(c), true),
         };
         let gp = &mut self.gradient_panel;
-        gp.gtype = match g.gtype {
-            GradientType::Linear => "linear",
-            GradientType::Radial => "radial",
-            GradientType::Freeform => "freeform",
-        }.into();
-        gp.angle = g.angle;
-        gp.aspect_ratio = g.aspect_ratio;
-        gp.method = match g.method {
-            GradientMethod::Classic => "classic",
-            GradientMethod::Smooth => "smooth",
-            GradientMethod::Points => "points",
-            GradientMethod::Lines => "lines",
-        }.into();
-        gp.dither = g.dither;
-        gp.stroke_sub_mode = match g.stroke_sub_mode {
-            StrokeSubMode::Within => "within",
-            StrokeSubMode::Along => "along",
-            StrokeSubMode::Across => "across",
-        }.into();
-        gp.stops = g.stops;
+        gp.show(&g);
         if seeded {
             gp.selected_stop_index = 0;
             gp.selected_midpoint_index = -1;
-        } else {
-            // Clamp the selected-stop index to the new stops length.
-            let len = gp.stops.len() as i64;
-            if gp.selected_stop_index >= len {
-                gp.selected_stop_index = (len - 1).max(0);
-            }
         }
         gp.preview_state = seeded;
     }

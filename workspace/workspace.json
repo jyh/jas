@@ -17137,32 +17137,7 @@
                   "effects": [
                     {
                       "set": {
-                        "gradient_type": "g.type"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_angle": "g.angle"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_aspect_ratio": "g.aspect_ratio"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_method": "g.method"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_dither": "g.dither"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_stroke_sub_mode": "g.stroke_sub_mode"
+                        "gradient_value": "g"
                       }
                     }
                   ]

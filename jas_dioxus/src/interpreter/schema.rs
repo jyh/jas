@@ -162,6 +162,8 @@ pub fn get_entry(key: &str) -> Option<SchemaEntry> {
         "gradient_method" => Some(SchemaEntry::new(Enum(GRADIENT_METHOD_VALUES), false, true)),
         "gradient_dither" => Some(SchemaEntry::new(Bool, false, true)),
         "gradient_stroke_sub_mode" => Some(SchemaEntry::new(Enum(GRADIENT_STROKE_SUB_MODE_VALUES), false, true)),
+        // A whole gradient, as its JSON, from a library's tile (gradient_host::VALUE_KEY).
+        "gradient_value" => Some(SchemaEntry::new(String, false, true)),
         // The stop keys (gradient_host::STOP_KEYS): the two combos and the trash.
         "gradient_stop_opacity" => Some(SchemaEntry::new(Number, false, true)),
         "gradient_stop_location" => Some(SchemaEntry::new(Number, false, true)),
