@@ -1631,5 +1631,83 @@ class Row579InstanceTransformSvgTest(absltest.TestCase):
         self.assertAlmostEqual(r.transform.e, 225.0, places=6)
 
 
+class Row638RootPageScaleTest(absltest.TestCase):
+    @staticmethod
+    def _drawing(root_attrs: str) -> str:
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" {root_attrs}>'
+            '<rect id="r" x="10" y="2" width="5" height="3" fill="#000000" '
+            'stroke="#111111" stroke-width="0.5" stroke-dasharray="1 2" stroke-dashoffset="0.25"/>'
+            '<g transform="translate(1,0)">'
+            '<line x1="0" y1="0" x2="4" y2="0" stroke="#000000"/>'
+            '<circle cx="3" cy="3" r="1" fill="#000000"/>'
+            '<text x="4" y="4" font-size="2">hi</text>'
+            '</g></svg>'
+        )
+
+    def _assert_scaled(self, doc, k: float):
+        children = doc.layers[0].children
+        r = children[0]
+        self.assertAlmostEqual(r.x, 10.0 * k, places=6)
+        self.assertAlmostEqual(r.y, 2.0 * k, places=6)
+        self.assertAlmostEqual(r.width, 5.0 * k, places=6)
+        self.assertAlmostEqual(r.height, 3.0 * k, places=6)
+        self.assertIsNotNone(r.stroke)
+        self.assertAlmostEqual(r.stroke.width, 0.5 * k, places=6)
+        self.assertEqual(len(r.stroke.dash_pattern), 2)
+        self.assertAlmostEqual(r.stroke.dash_pattern[0], 1.0 * k, places=6)
+        self.assertAlmostEqual(r.stroke.dash_pattern[1], 2.0 * k, places=6)
+        self.assertAlmostEqual(r.stroke.dash_offset, 0.25 * k, places=6)
+        g = doc.layers[1]
+        self.assertIsNotNone(g.transform)
+        self.assertAlmostEqual(g.transform.e, 1.0 * k, places=6)
+        self.assertAlmostEqual(g.transform.f, 0.0, places=6)
+        line, circle, text = g.children
+        self.assertAlmostEqual(line.x2, 4.0 * k, places=6)
+        self.assertAlmostEqual(circle.cx, 3.0 * k, places=6)
+        self.assertAlmostEqual(circle.rx, 1.0 * k, places=6)
+        self.assertAlmostEqual(text.x, 4.0 * k, places=6)
+        self.assertAlmostEqual(text.font_size, 2.0 * k, places=6)
+
+    def test_pt_root_over_viewbox_scales_by_four_thirds(self):
+        # width="64pt" height="64pt" viewBox="0 0 64 64" -> 1 user unit = 1 pt (4/3 of 0.75).
+        doc = svg_to_document(self._drawing('width="64pt" height="64pt" viewBox="0 0 64 64"'))
+        self._assert_scaled(doc, 1.0)
+
+    def test_inch_mm_and_every_absolute_unit(self):
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="2in" height="1in" viewBox="0 0 20 10"')),
+            2.0 * 72.0 / 20.0,
+        )
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="100mm" height="50mm" viewBox="0 0 100 50"')),
+            72.0 / 25.4,
+        )
+        for w in ("1in", "2.54cm", "25.4mm", "72pt", "6pc", "96px", "96"):
+            doc = svg_to_document(self._drawing(f'width="{w}" height="{w}" viewBox="0 0 10 10"'))
+            self.assertAlmostEqual(doc.layers[0].children[0].x, 10.0 * 7.2, places=5, msg=w)
+
+    def test_mismatched_aspect_no_viewbox_and_scope_restores(self):
+        # Smaller axis scale wins (xMidYMid meet).
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="2in" height="2in" viewBox="0 0 20 10"')),
+            2.0 * 72.0 / 20.0,
+        )
+        # Unitless matching viewBox with non-zero origin keeps 0.75 pt and origin.
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="420" height="267" viewBox="-54 50.6 420 267"')),
+            0.75,
+        )
+        # No viewBox: user units are px whatever root width says.
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="5in" height="3in"')),
+            0.75,
+        )
+        # Round-trip through document_to_svg preserves scaled pt geometry.
+        doc = svg_to_document(self._drawing('width="2in" height="1in" viewBox="0 0 20 10"'))
+        again = svg_to_document(document_to_svg(doc))
+        self._assert_scaled(again, 2.0 * 72.0 / 20.0)
+
+
 if __name__ == "__main__":
     absltest.main()
