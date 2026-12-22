@@ -134,12 +134,15 @@ public func applyTextTransform(_ tt: String, _ fv: String, _ content: String) ->
     return content
 }
 
-/// Bidirectional index map between source characters (what `TextEditSession`
-/// edits) and drawn characters (what `TextLayout` / `PathTextLayout` lays out)
-/// under per-tspan `textTransform` / `fontVariant` (Row 625, e.g. `"ß"` -> `"SS"`).
-/// Mirrors Rust `text_runs::CaseMap`.
+/// Where a place in the text (what `TextEditSession` edits) is among the letters
+/// that are drawn (what `TextLayout` / `PathTextLayout` lays out), and back, under
+/// each tspan's `textTransform` / `fontVariant` (row 625: `"ß"` is drawn `"SS"`).
+/// The text is counted in Unicode scalars, as the session and the tspans count it;
+/// the layout counts letters, and an accent typed apart is part of its letter
+/// (row 636). Mirrors Rust `text_runs::CaseMap`.
 public struct CaseMap {
-    private let srcToDrawn: [Int]
+    /// Of every letter, and of the end: where it starts in the text and in what is drawn.
+    private let starts: [(source: Int, drawn: Int)]
 
     public init(text: Text) {
         self.init(tspans: text.tspans, textTransform: text.textTransform, fontVariant: text.fontVariant)
@@ -150,36 +153,39 @@ public struct CaseMap {
     }
 
     public init(tspans: [Tspan], textTransform: String, fontVariant: String) {
-        var map: [Int] = []
-        var drawn = 0
+        var map: [(source: Int, drawn: Int)] = []
+        var source = 0, drawn = 0
         for t in tspans {
             let tt = t.textTransform ?? textTransform
             let fv = t.fontVariant ?? fontVariant
             for ch in t.content {
-                map.append(drawn)
+                map.append((source, drawn))
+                source += ch.unicodeScalars.count
                 drawn += applyTextTransform(tt, fv, String(ch)).count
             }
         }
-        map.append(drawn)
-        self.srcToDrawn = map
+        map.append((source, drawn))
+        self.starts = map
     }
 
-    public func toDrawn(_ src: Int) -> Int {
-        let clamped = max(0, min(src, srcToDrawn.count - 1))
-        return srcToDrawn[clamped]
-    }
-
-    public func toSource(_ drawn: Int) -> Int {
-        let last = srcToDrawn.count - 1
-        var lo = 0, hi = srcToDrawn.count
+    /// The last letter that starts at or before `n`, by one of the two counts.
+    private func last(_ count: KeyPath<(source: Int, drawn: Int), Int>, atOrBefore n: Int) -> Int {
+        var lo = 0, hi = starts.count
         while lo < hi {
             let mid = (lo + hi) / 2
-            if srcToDrawn[mid] <= drawn { lo = mid + 1 } else { hi = mid }
+            if starts[mid][keyPath: count] <= n { lo = mid + 1 } else { hi = mid }
         }
-        if lo == 0 { return 0 }
-        let i = lo - 1
-        if i >= last { return last }
-        let a = srcToDrawn[i], b = srcToDrawn[i + 1]
-        return (drawn - a) < (b - drawn) ? i : i + 1
+        return max(0, lo - 1)
+    }
+
+    /// From inside a letter, its start.
+    public func toDrawn(_ source: Int) -> Int { starts[last(\.source, atOrBefore: source)].drawn }
+
+    /// From inside a letter that became two or three, the nearer end of it.
+    public func toSource(_ drawn: Int) -> Int {
+        let i = last(\.drawn, atOrBefore: drawn)
+        guard i + 1 < starts.count else { return starts[i].source }
+        let (a, b) = (starts[i], starts[i + 1])
+        return drawn - a.drawn < b.drawn - drawn ? a.source : b.source
     }
 }

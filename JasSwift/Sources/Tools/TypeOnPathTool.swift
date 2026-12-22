@@ -294,9 +294,10 @@ class TypeOnPathTool: CanvasTool {
         }
         if let new = newTspans {
             replaceElementTspans(ctx, path: s.path, tspans: new)
+            let pastedScalars = text.unicodeScalars.count
             s.setContent(concatTspanContent(new),
-                         insertion: s.insertion + text.count,
-                         anchor: s.insertion + text.count)
+                         insertion: s.insertion + pastedScalars,
+                         anchor: s.insertion + pastedScalars)
             s.blinkEpochMs = nowMs()
             ctx.requestUpdate()
             return true
@@ -386,16 +387,16 @@ class TypeOnPathTool: CanvasTool {
             s.deleteForward()
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "ArrowLeft":
-            s.setInsertion(s.insertion - 1, extend: mods.shift)
+            s.setInsertion(prevGraphemeScalar(s.content, s.insertion), extend: mods.shift)
             bump(); ctx.requestUpdate(); return true
         case "ArrowRight":
-            s.setInsertion(s.insertion + 1, extend: mods.shift)
+            s.setInsertion(nextGraphemeScalar(s.content, s.insertion), extend: mods.shift)
             bump(); ctx.requestUpdate(); return true
         case "Home":
             s.setInsertion(0, extend: mods.shift)
             bump(); ctx.requestUpdate(); return true
         case "End":
-            s.setInsertion(s.content.count, extend: mods.shift)
+            s.setInsertion(s.content.unicodeScalars.count, extend: mods.shift)
             bump(); ctx.requestUpdate(); return true
         default:
             if key.count == 1 && !cmd {

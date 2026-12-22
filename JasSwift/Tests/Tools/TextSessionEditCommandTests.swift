@@ -1057,6 +1057,13 @@ private func pathLetters() -> Double {
     let three = CaseMap(tspans: [Tspan(id: 0, content: "ﬃ")], textTransform: "uppercase", fontVariant: "normal")
     #expect(three.toDrawn(1) == 3 && three.toSource(0) == 0 && three.toSource(1) == 0 && three.toSource(2) == 1 && three.toSource(3) == 1)
 
+    // A letter that becomes two, then an accent typed apart (two scalars, one letter): the
+    // text is counted in scalars, as the session counts it, and the drawing in letters.
+    let both = CaseMap(tspans: [Tspan(id: 0, content: "ße\u{301}a")], textTransform: "uppercase", fontVariant: "normal")
+    #expect((0...4).map(both.toDrawn) == [0, 2, 2, 3, 4], "\((0...4).map(both.toDrawn))")
+    #expect((0...4).map(both.toSource) == [0, 1, 1, 3, 4], "\((0...4).map(both.toSource))")
+    #expect(both.toDrawn(-1) == 0 && both.toDrawn(9) == 4 && both.toSource(-1) == 0 && both.toSource(9) == 4)
+
     // 2. Mid-line ArrowUp / ArrowDown on "ßab\nßab" in capitals.
     let udSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">ßab\nßab</text></g></svg>"
     let udDoc = svgToDocument(udSvg)

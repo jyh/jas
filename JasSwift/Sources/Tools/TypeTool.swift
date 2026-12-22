@@ -250,9 +250,10 @@ class TypeTool: CanvasTool {
         }
         if let new = newTspans {
             replaceElementTspans(ctx, path: s.path, tspans: new)
+            let pastedScalars = text.unicodeScalars.count
             s.setContent(concatTspanContent(new),
-                         insertion: s.insertion + text.count,
-                         anchor: s.insertion + text.count)
+                         insertion: s.insertion + pastedScalars,
+                         anchor: s.insertion + pastedScalars)
             s.blinkEpochMs = nowMs()
             ctx.requestUpdate()
             return true
@@ -356,10 +357,10 @@ class TypeTool: CanvasTool {
             s.deleteForward()
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "ArrowLeft":
-            s.setInsertion(s.insertion - 1, extend: mods.shift)
+            s.setInsertion(prevGraphemeScalar(s.content, s.insertion), extend: mods.shift)
             bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate(); return true
         case "ArrowRight":
-            s.setInsertion(s.insertion + 1, extend: mods.shift)
+            s.setInsertion(nextGraphemeScalar(s.content, s.insertion), extend: mods.shift)
             bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate(); return true
         case "ArrowUp", "ArrowDown":
             if let (t, lay) = buildLayout(ctx) {
