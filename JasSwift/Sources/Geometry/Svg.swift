@@ -1089,7 +1089,9 @@ private func pointPaintAt(_ out: String, _ key: String, _ id: String) -> String 
 /// During an export, write each of the element's linear or radial gradients
 /// as a standard element and point its paint at it (I1b-2b).
 private func addStandardGradients(_ elem: Element, _ out: String) -> String {
-    guard let box = SvgExportDefs.box else { return out }
+    // The box is asked of a copy of the element, a group's children with it, so
+    // only for an element that has a gradient.
+    guard let box = SvgExportDefs.box, elem.fillGradient != nil || elem.strokeGradient != nil else { return out }
     let bbox = gradientBBox(quantizeElemForSvgBounds(elem))
     var out = out
     for (key, g) in [("fill", elem.fillGradient), ("stroke", elem.strokeGradient)] {

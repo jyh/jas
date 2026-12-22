@@ -1182,7 +1182,9 @@ fn point_paint_at(out: &str, key: &str, id: &str) -> String {
 /// as a standard element and point its paint at it (I1b-2b).
 fn add_standard_gradients(elem: &Element, out: String) -> String {
     let active = EXPORT_DEFS.with(|c| c.borrow().is_some());
-    if !active {
+    // The box is asked of a copy of the element, a group's children with it, so
+    // only for an element that has a gradient.
+    if !active || (elem.fill_gradient().is_none() && elem.stroke_gradient().is_none()) {
         return out;
     }
     let q_elem = quantize_elem_for_svg_bounds(elem);
