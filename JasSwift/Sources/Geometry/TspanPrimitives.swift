@@ -632,25 +632,41 @@ public func splitTspanRange(_ tspans: [Tspan],
 
 // MARK: - merge
 
-/// Merge adjacent tspans with identical resolved override sets. Empty-
-/// content tspans are dropped unconditionally. The surviving (left)
-/// tspan keeps its id; the right tspan's id is dropped.
+/// Whether `t` marks where a paragraph starts and carries the paragraph's
+/// attributes. It is empty, except in files that write the paragraph's letters
+/// into it.
+public func isParagraphMarker(_ t: Tspan) -> Bool { t.jasRole == "paragraph" }
+
+/// Merge adjacent tspans with identical resolved override sets, and drop the
+/// empty ones, but for the marker of a paragraph that has letters: it carries
+/// the paragraph's attributes, and nothing is merged across it. The surviving
+/// (left) tspan keeps its id; the right tspan's id is dropped.
 ///
-/// Preserves the "at least one tspan" invariant: if every tspan would
-/// collapse to empty, returns `[Tspan.defaultTspan()]`.
+/// A text with no letters keeps its first marker, if it has one, and one empty
+/// tspan (the "at least one tspan" invariant).
 public func mergeTspans(_ tspans: [Tspan]) -> [Tspan] {
-    let filtered = tspans.filter { !$0.content.isEmpty }
-    if filtered.isEmpty { return [Tspan.defaultTspan()] }
+    if tspans.allSatisfy({ $0.content.isEmpty }) {
+        guard let marker = tspans.first(where: isParagraphMarker) else { return [Tspan.defaultTspan()] }
+        return [marker, withId(Tspan.defaultTspan(), id: marker.id + 1)]
+    }
 
     var result: [Tspan] = []
-    result.reserveCapacity(filtered.count)
-    for t in filtered {
-        if let prev = result.last, tspanAttrsEqual(prev, t) {
+    result.reserveCapacity(tspans.count)
+    // Only a marker is ever empty in the result.
+    func dropBareMarker() {
+        if let last = result.last, last.content.isEmpty { result.removeLast() }
+    }
+    for t in tspans {
+        let marker = isParagraphMarker(t)
+        if t.content.isEmpty && !marker { continue }
+        if marker { dropBareMarker() }
+        if !marker, let prev = result.last, !isParagraphMarker(prev), tspanAttrsEqual(prev, t) {
             result[result.count - 1] = withContent(prev, content: prev.content + t.content)
         } else {
             result.append(t)
         }
     }
+    dropBareMarker()
     return result
 }
 
@@ -741,7 +757,8 @@ public func insertTspansAt(
     for t in original {
         let scalars = Array(t.content.unicodeScalars)
         let tEnd = cursor + scalars.count
-        if tEnd <= pos {
+        let nextParagraph = scalars.isEmpty && pos > 0 && cursor == pos
+        if tEnd <= pos && !nextParagraph {
             before.append(t)
         } else if cursor >= pos {
             after.append(t)
@@ -826,6 +843,7 @@ public func reconcileTspanContent(_ original: [Tspan], _ newContent: String) -> 
         var absorbed = false
         for i in 0..<result.count {
             let tLen = result[i].content.utf8.count
+            if tLen == 0 && isParagraphMarker(result[i]) { continue }
             if pos <= tLen {
                 let content = result[i].content
                 let beforeEnd = content.utf8.index(content.startIndex, offsetBy: pos)
@@ -838,11 +856,8 @@ public func reconcileTspanContent(_ original: [Tspan], _ newContent: String) -> 
             pos -= tLen
         }
         if !absorbed {
-            if let last = result.last {
-                result[result.count - 1] = withContent(last, content: last.content + newMiddle)
-            } else {
-                result.append(Tspan(id: 0, content: newMiddle))
-            }
+            // A paragraph's marker and nothing else.
+            result.append(Tspan(id: (result.map(\.id).max() ?? 0) + 1, content: newMiddle))
         }
         return mergeTspans(result)
     }

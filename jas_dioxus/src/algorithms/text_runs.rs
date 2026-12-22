@@ -272,7 +272,9 @@ pub enum DecorationKind {
 }
 
 /// One decoration line, relative to the element's origin: a horizontal
-/// stroke from `x0` to `x1` at `y`, `thickness` wide, in the element's fill.
+/// stroke from `x0` to `x1` at `y`, `thickness` wide, in the fill of whoever
+/// declares `text-decoration` (the tspan's effective fill when the tspan
+/// overrides `text_decoration`, else the element's fill).
 /// Under a turned glyph the stroke is that one glyph's, turned by `rotate`
 /// degrees about the glyph's baseline origin `(x0, origin_y)`, as its run is.
 #[derive(Debug, Clone, PartialEq)]
@@ -287,6 +289,9 @@ pub struct Decoration {
     /// The baseline the stroke is offset from (its run's, after any shift):
     /// the pivot's y when `rotate` is not 0.
     pub origin_y: f64,
+    /// The fill paint for this decoration line (row 624: the declaring
+    /// tspan's effective fill when `t.text_decoration.is_some()`, else `e.fill`).
+    pub fill: Option<crate::geometry::element::Fill>,
 }
 
 /// Whether tspan `t` draws `kind`: its own tokens when it overrides (an
@@ -334,17 +339,18 @@ fn decorations(
     for (line, &shift) in layout.lines.iter().zip(shifts) {
         let glyphs = &layout.glyphs[line.glyph_start.min(layout.glyphs.len())..line.glyph_end.min(layout.glyphs.len())];
         for kind in [DecorationKind::Underline, DecorationKind::LineThrough] {
-            // (x0, x1, size, run dy, angle): one piece of contiguous decorated
-            // characters of one size and shift; a change of either starts a
-            // new piece, and a turned glyph is a piece of its own.
-            type Piece = (f64, f64, f64, f64, f64);
+            // (x0, x1, size, run dy, angle, fill): one piece of contiguous
+            // decorated characters of one size, shift, and decoration fill; a
+            // change of any starts a new piece, and a turned glyph is a piece
+            // of its own.
+            type Piece = (f64, f64, f64, f64, f64, Option<crate::geometry::element::Fill>);
             let mut span: Option<Piece> = None;
             let close = |span: &mut Option<Piece>, out: &mut Vec<Decoration>| {
-                if let Some((x0, x1, size, rdy, angle)) = span.take() {
+                if let Some((x0, x1, size, rdy, angle, fill)) = span.take() {
                     let origin_y = line.baseline_y + rdy;
                     out.push(Decoration {
                         kind, x0: x0 + shift, x1: x1 + shift, y: origin_y + place(kind, size),
-                        thickness: (size * 0.07).max(1.0), rotate: angle, origin_y,
+                        thickness: (size * 0.07).max(1.0), rotate: angle, origin_y, fill,
                     });
                 }
             };
@@ -360,13 +366,24 @@ fn decorations(
                 let size = t.map_or(e.font_size * scale, |t| run_face(e, &e.tspans[t], scale).size);
                 let rdy = t.map_or(0.0, |t| -e.tspans[t].baseline_shift.unwrap_or(0.0));
                 let angle = t.and_then(|t| e.tspans[t].rotate).unwrap_or(element_angle);
-                match span {
-                    Some((x0, x1, s, d, 0.0)) if s == size && d == rdy && angle == 0.0 => {
-                        span = Some((x0, x1.max(g.right), s, d, 0.0))
+                let deco_fill = t.map_or_else(
+                    || e.fill.clone(),
+                    |t| {
+                        let ts = &e.tspans[t];
+                        if ts.text_decoration.is_some() {
+                            ts.effective_fill(&e.fill)
+                        } else {
+                            e.fill.clone()
+                        }
+                    },
+                );
+                match &mut span {
+                    Some((_x0, x1, s, d, a, f)) if *a == 0.0 && *s == size && *d == rdy && angle == 0.0 && *f == deco_fill => {
+                        *x1 = x1.max(g.right);
                     }
                     _ => {
                         close(&mut span, &mut out);
-                        span = Some((g.x, g.right, size, rdy, angle));
+                        span = Some((g.x, g.right, size, rdy, angle, deco_fill));
                     }
                 }
             }

@@ -1505,10 +1505,10 @@ fn draw_laid_out_runs(
     if spaced {
         let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"), &js_sys::JsString::from("0px"));
     }
-    let elem_fill_op = apply_fill(ctx, e.fill.as_ref());
-    ctx.set_global_alpha(base_alpha * elem_fill_op);
     for d in &plan.decorations {
-        let Some(f) = e.fill.as_ref() else { continue };
+        let Some(f) = d.fill.as_ref() else { continue };
+        let deco_op = apply_fill(ctx, Some(f));
+        ctx.set_global_alpha(base_alpha * deco_op);
         ctx.set_stroke_style_str(&css_color(&f.color));
         ctx.set_line_width(d.thickness);
         ctx.begin_path();
@@ -1607,11 +1607,12 @@ fn draw_segmented_text(
         let w = crate::tools::text_measure::make_measurer(&font, eff_size)(&t.content);
         // In the tspan's own frame, so that a line turns with its letters.
         let (x, y) = if has_rotate || has_transform { (0.0, 0.0) } else { (cx, tspan_baseline) };
-        if let Some(ef) = e.fill.as_ref() {
-            let elem_fill_op = apply_fill(ctx, Some(ef));
-            ctx.set_global_alpha(base_alpha * elem_fill_op);
+        let deco_fill = if t.text_decoration.is_some() { eff_fill.as_ref() } else { e.fill.as_ref() };
+        if let Some(df) = deco_fill {
+            let deco_fill_op = apply_fill(ctx, Some(df));
+            ctx.set_global_alpha(base_alpha * deco_fill_op);
             for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
-                draw_text_line(ctx, x, x + w, y + below, thick, Some(ef));
+                draw_text_line(ctx, x, x + w, y + below, thick, Some(df));
             }
         }
         // Pop the tspan frame here rather than at the loop-body end, so the

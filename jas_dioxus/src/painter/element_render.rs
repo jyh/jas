@@ -515,40 +515,40 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
             );
         }
     }
-    // The plan's decoration lines and list markers keep the element's own fill.
-    if let Some(f) = e.fill.as_ref() {
+    // Row 624: each decoration line takes the fill of whoever declares
+    // `text-decoration` (carried on `d.fill`); list markers keep `e.fill`.
+    for d in &plan.decorations {
+        let Some(f) = d.fill.as_ref() else { continue };
         let brush = Brush::Solid(f.color);
-        for d in &plan.decorations {
-            let line = StrokeStyle {
-                width: d.thickness,
-                cap: crate::geometry::element::LineCap::Butt,
-                join: crate::geometry::element::LineJoin::Miter,
-                miter: 10.0,
-                dash: Vec::new(),
-                dash_offset: 0.0,
-            };
-            if d.rotate != 0.0 {
-                // A turned glyph's piece, in its run's frame: `translate(x0,
-                // baseline) · rotate(θ)`, the stroke at its offset from there.
-                let (sin, cos) = d.rotate.to_radians().sin_cos();
-                p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: e.x + d.x0, f: e.y + d.origin_y });
-                let off = d.y - d.origin_y;
-                p.stroke_path(
-                    &[PathCommand::MoveTo { x: 0.0, y: off }, PathCommand::LineTo { x: d.x1 - d.x0, y: off }],
-                    &brush,
-                    &line,
-                    eff * f.opacity,
-                );
-                p.pop_state();
-                continue;
-            }
+        let line = StrokeStyle {
+            width: d.thickness,
+            cap: crate::geometry::element::LineCap::Butt,
+            join: crate::geometry::element::LineJoin::Miter,
+            miter: 10.0,
+            dash: Vec::new(),
+            dash_offset: 0.0,
+        };
+        if d.rotate != 0.0 {
+            // A turned glyph's piece, in its run's frame: `translate(x0,
+            // baseline) · rotate(θ)`, the stroke at its offset from there.
+            let (sin, cos) = d.rotate.to_radians().sin_cos();
+            p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: e.x + d.x0, f: e.y + d.origin_y });
+            let off = d.y - d.origin_y;
             p.stroke_path(
-                &[PathCommand::MoveTo { x: e.x + d.x0, y: e.y + d.y }, PathCommand::LineTo { x: e.x + d.x1, y: e.y + d.y }],
+                &[PathCommand::MoveTo { x: 0.0, y: off }, PathCommand::LineTo { x: d.x1 - d.x0, y: off }],
                 &brush,
                 &line,
                 eff * f.opacity,
             );
+            p.pop_state();
+            continue;
         }
+        p.stroke_path(
+            &[PathCommand::MoveTo { x: e.x + d.x0, y: e.y + d.y }, PathCommand::LineTo { x: e.x + d.x1, y: e.y + d.y }],
+            &brush,
+            &line,
+            eff * f.opacity,
+        );
     }
     for m in plan.markers {
         emit_text_piece(
@@ -827,10 +827,11 @@ fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextEl
             e.stroke.as_ref(),
             eff,
         );
-        if let (Some(width), Some(ef)) = (width, e.fill.as_ref()) {
-            let brush = Brush::Solid(ef.color);
+        let deco_fill = if t.text_decoration.is_some() { rf.as_ref() } else { e.fill.as_ref() };
+        if let (Some(width), Some(df)) = (width, deco_fill) {
+            let brush = Brush::Solid(df.color);
             for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, size) {
-                emit_text_line(p, sx, sx + width, sy + below, thick, &brush, eff * ef.opacity);
+                emit_text_line(p, sx, sx + width, sy + below, thick, &brush, eff * df.opacity);
             }
         }
         if framed { p.pop_state(); }

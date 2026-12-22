@@ -146,9 +146,11 @@ layer, group, align, distribute, …) never receive a tspan.
 4. No tspan is nested inside another tspan. The tree is one level
    deep: `Text → [Tspan, Tspan, …]`. SVG inputs with nested tspans
    are flattened on import.
-5. A tspan's `content` is an arbitrary substring — it may be empty
-   (useful transiently during edits) but should be merged away on
-   commit.
+5. A tspan's `content` is an arbitrary substring. An empty tspan is
+   merged away on commit, with one exception: a **paragraph's
+   marker** (`jas_role: "paragraph"`, `transcripts/PARAGRAPH.md`) is
+   empty and carries the paragraph's attributes, and stays as long as
+   the paragraph has letters.
 6. **Tspan ids are unique within a single `Text` element.** Ids are
    a monotonic `u32` scoped to the parent `Text`; `0` is reserved
    for the initial tspan of a freshly created or freshly imported
@@ -262,8 +264,14 @@ so round-trips are byte-stable:
   On import of another program's file, when every letter of a `<text>` wears
   the same fill and stroke, the element takes them and the tspans inherit;
   when runs differ in fill, each differing run keeps its own `fill` (with
-  `fill-opacity` if non-opaque) on its `<tspan>`. Underlines and text on a
-  path still take the element's own colour.
+  `fill-opacity` if non-opaque) on its `<tspan>`. An underline or strike-through
+  takes the fill colour and opacity of whoever declares `text-decoration`: the
+  element's `fill` when inherited (`text_decoration: null` on the `<tspan>`),
+  the `<tspan>`'s effective `fill` when the `<tspan>` declares `text-decoration`,
+  and one of each where both declare it (matching Chrome; where both declare
+  the same line, a browser draws the text's line under the word's whereas here
+  the word's replaces it, which differs only when the word's fill is non-opaque
+  or its size differs). Text on a path still takes the element's own colour.
 - Custom attributes use the `jas:` namespace declared on the root
   `<svg>` as `xmlns:jas="urn:jas:1"`. The URN is non-resolving and
   versioned; bumping the trailing digit would signal a breaking
@@ -356,12 +364,48 @@ Returns a new `Text` in which, for each adjacent pair of tspans
 with identical full resolved attribute sets, the pair has been
 replaced by a single tspan whose `content` is the concatenation.
 The surviving (left) tspan keeps its id; the right tspan's id is
-dropped. Empty-content tspans are merged away unconditionally
-(their attributes cannot be observed without content).
+dropped. An empty tspan is merged away (its attributes cannot be
+observed without content), unless it is a paragraph's marker:
+
+- The marker of a paragraph that has letters stays, and no two
+  tspans are merged across it. A marker that has letters of its own
+  (some files write them there) is merged with nothing either.
+- The marker of a paragraph with no letters goes with them, as such
+  a paragraph draws nothing.
 
 After `merge`, `text'` still satisfies the "at least one tspan"
 invariant: a `text` whose concatenated content is empty returns a
-`text'` with exactly one empty-content tspan.
+`text'` with exactly one empty-content tspan, after the text's first
+marker if it has one. So a text whose letters are all deleted keeps
+its first paragraph's attributes for the letters typed next.
+
+`test_fixtures/algorithms/tspan_merge.json` holds the cases.
+
+### Put edited letters back
+
+`reconcile(text, new_content) → text'`
+
+Returns `text` with `new_content` as its letters: what a text-edit
+session does with every key. The letters that did not change, at the
+start and at the end, keep their tspans. The changed ones go to the
+first tspan they touch, and to the one on their left at a boundary.
+A paragraph's marker takes no letters: one typed at the very start
+goes to the first tspan after it, and one typed between two
+paragraphs ends the first. Letters deleted across a marker join the
+two paragraphs, and the first one's marker stays. `merge` follows.
+
+`test_fixtures/algorithms/tspan_reconcile.json` holds the cases.
+
+### Insert tspans
+
+`insert(text, char_pos, tspans) → text'`
+
+Returns `text` with `tspans` put in at `char_pos`, each with a fresh
+id: what a paste does. A tspan with `char_pos` inside it is split. At
+a paragraph's end they go before the next marker, as a letter typed
+there does. `merge` follows.
+
+`test_fixtures/algorithms/tspan_insert.json` holds the cases.
 
 ### Concatenate contents
 
@@ -568,8 +612,9 @@ It is extended as follows:
   with zero-width selection. It is consumed on the next insertion,
   which creates a new tspan if needed. This state lives only in
   the in-memory `TextEditSession`; it is **not** persisted to the
-  document. An empty-content tspan is never used to carry it —
-  empty tspans are merged away on every commit per Invariant #5.
+  document. An empty-content tspan is never used to carry it: an
+  empty tspan that is no paragraph's marker is merged away on every
+  commit per Invariant #5.
   Saving a document with a pending next-typed-character state
   drops that state; on reload, the caret (and the pending state
   with it) are gone, and the user starts fresh.
@@ -612,7 +657,9 @@ Algorithm for applying an attribute `a = v` to a character range
 
 1. `text = split_range(text, char_start, char_end)` — now the
    targeted tspans are contiguous and exactly cover the range.
-2. For each targeted tspan, set `tspan.a = v` (override).
+2. For each targeted tspan, set `tspan.a = v` (override). A
+   paragraph's marker inside the range is passed over: it holds no
+   letter.
 3. Apply the identity-omission rule: if any targeted tspan's new
    override now equals the parent's effective value, set it to
    null.

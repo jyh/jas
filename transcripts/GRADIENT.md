@@ -229,10 +229,9 @@ Three types, selected via `LINEAR_BUTTON` / `RADIAL_BUTTON` /
 
 ### Where a radial stands, and how far a gradient goes
 
-*Designed 2026-12-21, in four steps (below). Steps 1 and 2 are built: every codec
-keeps the fields, the apps draw a radial by them, and a file of another program
-opens with its centre, its focus and its oval. `spread_method` is kept and not
-drawn yet, nor read from another program's file.*
+*Designed 2026-12-21, in four steps (below). The first three are built: every codec
+keeps the fields, the apps draw a gradient by them, and a file of another program
+opens with its centre, its focus, its oval and its spread.*
 
 A radial of another program has a centre, a focus, a radius, an oval and a
 turn, and any gradient may repeat or mirror past its end. The model had a
