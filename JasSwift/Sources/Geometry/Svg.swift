@@ -4760,6 +4760,104 @@ private let presentationProperties: Set<String> = [
     "mix-blend-mode",
 ]
 
+/// SVG 2 geometry properties (§4.2). Mirrors Rust `GEOMETRY_PROPERTIES`.
+private let geometryProperties: Set<String> = [
+    "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d",
+]
+
+private func cssGeometryApplies(_ tag: String, _ prop: String) -> Bool {
+    switch prop {
+    case "x", "y", "width", "height":
+        return tag == "rect" || tag == "svg" || tag == "image" || tag == "foreignObject" || tag == "use"
+    case "cx", "cy":
+        return tag == "circle" || tag == "ellipse"
+    case "r":
+        return tag == "circle"
+    case "rx", "ry":
+        return tag == "rect" || tag == "ellipse"
+    case "d":
+        return tag == "path"
+    default:
+        return false
+    }
+}
+
+/// Unwrap CSS `d` (`path('...')`, `path("...")`, or `none`). Mirrors Rust `parse_css_path_d`.
+private func parseCssPathD(_ raw: String) -> String? {
+    let s = trimSvgWs(raw)
+    if s.lowercased() == "none" { return "" }
+    guard s.count >= 6, s.prefix(5).lowercased() == "path(", s.last == ")" else { return nil }
+    let inner = trimSvgWs(String(s.dropFirst(5).dropLast()))
+    guard inner.count >= 2, let quote = inner.first, (quote == "'" || quote == "\""), inner.last == quote else {
+        return nil
+    }
+    var out = ""
+    let body = inner.dropFirst().dropLast()
+    var i = body.startIndex
+    while i < body.endIndex {
+        let c = body[i]
+        i = body.index(after: i)
+        if c == "\\" {
+            guard i < body.endIndex else { return nil }
+            out.append(body[i])
+            i = body.index(after: i)
+        } else if c == quote {
+            return nil
+        } else {
+            out.append(c)
+        }
+    }
+    return out
+}
+
+/// Validate a CSS geometry length (number with optional unit directly attached).
+/// Mirrors Rust `is_valid_css_geometry_length`.
+private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool) -> Bool {
+    let s = trimSvgWs(raw)
+    let bytes = Array(s.utf8)
+    var i = 0
+    if i < bytes.count && (bytes[i] == 43 || bytes[i] == 45) { i += 1 }
+    let intStart = i
+    while i < bytes.count && bytes[i] >= 48 && bytes[i] <= 57 { i += 1 }
+    var any = i > intStart
+    if i < bytes.count && bytes[i] == 46 {
+        i += 1
+        let fracStart = i
+        while i < bytes.count && bytes[i] >= 48 && bytes[i] <= 57 { i += 1 }
+        any = any || (i > fracStart)
+    }
+    if !any { return false }
+    if i < bytes.count && (bytes[i] == 101 || bytes[i] == 69) {
+        var j = i + 1
+        if j < bytes.count && (bytes[j] == 43 || bytes[j] == 45) { j += 1 }
+        let expStart = j
+        while j < bytes.count && bytes[j] >= 48 && bytes[j] <= 57 { j += 1 }
+        if j > expStart { i = j }
+    }
+    let numStr = String(decoding: bytes[0..<i], as: UTF8.self)
+    guard let v = parseSvgNumberStrict(numStr) else { return false }
+    if nonNegative && v < 0.0 { return false }
+    let unit = String(decoding: bytes[i..<bytes.count], as: UTF8.self).lowercased()
+    switch unit {
+    case "", "px", "in", "cm", "mm", "pt", "pc", "em", "rem", "ex", "ch", "%":
+        return true
+    default:
+        return false
+    }
+}
+
+/// Validate and normalize one CSS geometry property value for `node`.
+/// Mirrors Rust `resolve_css_geometry_value`.
+private func resolveCssGeometryValue(_ prop: String, _ raw: String) -> String? {
+    let s = trimSvgWs(raw)
+    if prop == "d" { return parseCssPathD(s) }
+    if (prop == "width" || prop == "height" || prop == "rx" || prop == "ry") && s.lowercased() == "auto" {
+        return "auto"
+    }
+    let nonNegative = (prop == "width" || prop == "height" || prop == "r" || prop == "rx" || prop == "ry")
+    return isValidCssGeometryLength(s, nonNegative: nonNegative) ? s : nil
+}
+
 private struct CssDecl {
     let prop: String
     let value: String
@@ -4837,7 +4935,7 @@ private func parseCssDeclarations(_ body: String) -> [CssDecl] {
             important = true
             value = cssTrim(value[..<bang])
         }
-        if value.isEmpty || !presentationProperties.contains(prop) { continue }
+        if value.isEmpty || (!presentationProperties.contains(prop) && !geometryProperties.contains(prop)) { continue }
         out.append(CssDecl(prop: prop, value: value, important: important))
     }
     return out
@@ -4972,8 +5070,16 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
         case .exit(let pushed):
             if pushed { _ = above.popLast() }
         case .enter(let node):
+            let tag = node.localName ?? node.name ?? ""
             var winners: [String: (CssKey, String)] = [:]
             func offer(_ prop: String, _ key: CssKey, _ value: String) {
+                if geometryProperties.contains(prop) {
+                    guard cssGeometryApplies(tag, prop),
+                          let norm = resolveCssGeometryValue(prop, value) else { return }
+                    if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
+                    winners[prop] = (key, norm)
+                    return
+                }
                 if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
                 if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
                 if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
@@ -4982,7 +5088,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
             var pushedAbove = false
             if !rules.isEmpty {
                 let me = CssElement(
-                    tag: node.localName ?? node.name ?? "", id: node.said("id"),
+                    tag: tag, id: node.said("id"),
                     classes: Set((node.said("class") ?? "").split(whereSeparator: \.isWhitespace).map(String.init)))
                 for rule in rules where cssSelects(rule.steps[...], me, above[...]) {
                     for (i, d) in rule.decls.enumerated() {

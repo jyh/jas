@@ -3246,6 +3246,24 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Item 31: `svg_css/css_geometry.json` — CSS geometry properties (`x`, `y`,
+/// `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, `d`) across all three ports.
+@Test func svgCssGeometryCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_geometry.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 25)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): parsed CSS geometry differs from attribute-only twin")
+    }
+}
+
 /// Row 591(b): `svg_radii/one_radius.json` — one-radius `<rect>`/`<ellipse>` and `currentColor`.
 @Test func svgOneRadiusCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)

@@ -54,7 +54,7 @@
     <rect id="r9" x="180" y="0" width="10" height="10" class="st6 late" fill="#444444"/>
     <!-- a second <style> element, outside <defs> -->
     <rect x="200" y="0" width="10" height="10" class="second" fill="#555555"/>
-    <!-- geometry and transform are not presentation properties -->
+    <!-- SVG 2 geometry x wins from the sheet; transform is not read from CSS yet -->
     <rect x="220" y="0" width="10" height="10" class="geo" fill="#666666"/>
     <!-- a class rule outranks a presentation attribute for a length, too -->
     <rect x="0" y="40" width="10" height="10" class="st0" stroke-width="9"/>
