@@ -146,7 +146,8 @@ pub(super) fn length(s: &str, whole: f64, font: f64) -> Option<f64> {
 
 /// A font size, in user units, inside a parent's.
 fn font_size(s: &str, parent: f64) -> Option<f64> {
-    match s.trim() {
+    let t = super::trim_svg_ws(s);
+    match t.to_ascii_lowercase().as_str() {
         "xx-small" => Some(9.0),
         "x-small" => Some(10.0),
         "small" => Some(13.0),
@@ -156,7 +157,7 @@ fn font_size(s: &str, parent: f64) -> Option<f64> {
         "xx-large" => Some(32.0),
         "smaller" => Some(parent / 1.2),
         "larger" => Some(parent * 1.2),
-        s => length(s, parent, parent),
+        _ => length(t, parent, parent),
     }
 }
 
@@ -853,9 +854,10 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
     remake(node, "stroke-width", |s| length(s, diagonal, font));
     remake(node, "stroke-dashoffset", |s| length(s, diagonal, font));
     if let Some(list) = node.attrs.get("stroke-dasharray").filter(|s| s.contains(|c: char| c == '%' || c.is_ascii_alphabetic())) {
-        let each: Option<Vec<String>> = list.split(|c: char| c == ',' || c.is_ascii_whitespace())
-            .filter(|t| !t.is_empty()).map(|t| length(t, diagonal, font).map(|v| v.to_string())).collect();
-        if let Some(each) = each { node.attrs.insert("stroke-dasharray".into(), each.join(" ")); }
+        if let Some(toks) = super::split_comma_wsp(list) {
+            let each: Option<Vec<String>> = toks.into_iter().map(|t| length(t, diagonal, font).map(|v| v.to_string())).collect();
+            if let Some(each) = each { node.attrs.insert("stroke-dasharray".into(), each.join(" ")); }
+        }
     }
     for p in PAINT.iter().chain(FONT).copied().chain(["color"]) {
         let Some(v) = node.attrs.get(p).map(|v| super::trim_svg_ws(v)) else { continue };

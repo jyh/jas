@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — SVG dash lists, tspan rotations, font-size keywords, and CSS colours match browser grammar (every app)
+
+**Affects:** SVG files with stray commas in `stroke-dasharray`, comma- or sign-packed tspan `rotate` lists, mixed-case `font-size` keywords, malformed `rgb()`/`hsl()` separators, or non-hex characters inside `#` colours.
+
+**What changed.** `stroke-dasharray` now drops lists with leading, trailing, or consecutive commas to a solid line; tspan `rotate` reads comma-separated and packed-sign lists (`20,40`, `20-40`) and drops the whole list on any invalid token; `font-size` keywords (`LARGE`, `Smaller`, `XX-Small`) are read case-insensitively; `rgb()`/`rgba()`/`hsl()`/`hsla()` reject whitespace before `(`, mixed commas/spaces, stray commas, more than four arguments, and misplaced `/`; and `#` hex colours accept ASCII hex digits only.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (read by Rust, Swift, and Python).
+
 ## 2026-12-22 — an SVG file's untidy numbers are read as a browser reads them (every app)
 
 **Affects:** SVG files from other programs, or edited by hand, in which a number has a space

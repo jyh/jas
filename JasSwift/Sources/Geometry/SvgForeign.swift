@@ -292,7 +292,8 @@ func length(_ s: String, _ whole: Double, _ font: Double) -> Double? {
 
 /// A font size, in user units, inside a parent's.
 private func fontSize(_ s: String, _ parent: Double) -> Double? {
-    switch trimmed(s) {
+    let t = trimSvgWs(s)
+    switch t.lowercased() {
     case "xx-small": return 9
     case "x-small": return 10
     case "small": return 13
@@ -302,7 +303,7 @@ private func fontSize(_ s: String, _ parent: Double) -> Double? {
     case "xx-large": return 32
     case "smaller": return parent / 1.2
     case "larger": return parent * 1.2
-    default: return length(s, parent, parent)
+    default: return length(t, parent, parent)
     }
 }
 
@@ -881,9 +882,10 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     remake(node, "stroke-width") { length($0, diagonal, font) }
     remake(node, "stroke-dashoffset") { length($0, diagonal, font) }
     if let list = node.said("stroke-dasharray"), list.contains(where: { $0 == "%" || $0.isASCII && $0.isLetter }) {
-        let words = list.split(whereSeparator: { $0 == "," || $0.isWhitespace })
-        let each = words.compactMap { length(String($0), diagonal, font) }
-        if each.count == words.count { node.say("stroke-dasharray", each.map(fmtFull).joined(separator: " ")) }
+        if let words = splitCommaWsp(list) {
+            let each = words.compactMap { length($0, diagonal, font) }
+            if each.count == words.count { node.say("stroke-dasharray", each.map(fmtFull).joined(separator: " ")) }
+        }
     }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimSvgWs) else { continue }

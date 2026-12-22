@@ -2215,24 +2215,120 @@ func svgNamedColor(_ name: String) -> Color? {
 }
 
 /// rgb(), rgba(), hsl(), hsla(): commas or spaces, and any part by percent.
+/// Split an SVG comma-or-whitespace separated token list (`stroke-dasharray`),
+/// refusing leading, trailing, or consecutive commas. Mirrors Rust `split_comma_wsp`.
+func splitCommaWsp(_ raw: String) -> [String]? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return [] }
+    if s.first == "," { return nil }
+    var out: [String] = []
+    var rest = Substring(s)
+    func isSvgWs(_ c: Character) -> Bool { c == " " || c == "\t" || c == "\n" || c == "\r" }
+    while !rest.isEmpty {
+        let tok = rest.prefix(while: { $0 != "," && !isSvgWs($0) })
+        if tok.isEmpty { return nil }
+        out.append(String(tok))
+        rest = rest.dropFirst(tok.count).drop(while: isSvgWs)
+        if rest.isEmpty { break }
+        if rest.first == "," {
+            rest = rest.dropFirst().drop(while: isSvgWs)
+            if rest.isEmpty || rest.first == "," { return nil }
+        }
+    }
+    return out
+}
+
+/// Parse an SVG `<list-of-numbers>` (`rotate`, etc.). Mirrors Rust `parse_svg_number_list`.
+private func parseSvgNumberList(_ raw: String) -> [Double]? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return [] }
+    let bytes = Array(s.utf8)
+    var i = 0
+    func isWs(_ b: UInt8) -> Bool { b == 32 || b == 9 || b == 10 || b == 13 }
+    if bytes[i] == 44 { return nil }
+    var out: [Double] = []
+    while i < bytes.count {
+        let start = i
+        if bytes[i] == 43 || bytes[i] == 45 { i += 1 }
+        let intStart = i
+        while i < bytes.count && bytes[i] >= 48 && bytes[i] <= 57 { i += 1 }
+        var any = i > intStart
+        if i < bytes.count && bytes[i] == 46 {
+            i += 1
+            let fracStart = i
+            while i < bytes.count && bytes[i] >= 48 && bytes[i] <= 57 { i += 1 }
+            any = any || (i > fracStart)
+        }
+        if !any { return nil }
+        if i < bytes.count && (bytes[i] == 101 || bytes[i] == 69) {
+            var j = i + 1
+            if j < bytes.count && (bytes[j] == 43 || bytes[j] == 45) { j += 1 }
+            let expStart = j
+            while j < bytes.count && bytes[j] >= 48 && bytes[j] <= 57 { j += 1 }
+            if j > expStart { i = j }
+        }
+        let numStr = String(decoding: bytes[start..<i], as: UTF8.self)
+        guard let v = parseSvgNumberStrict(numStr) else { return nil }
+        out.append(v)
+        while i < bytes.count && isWs(bytes[i]) { i += 1 }
+        if i >= bytes.count { break }
+        if bytes[i] == 44 {
+            i += 1
+            while i < bytes.count && isWs(bytes[i]) { i += 1 }
+            if i >= bytes.count || bytes[i] == 44 { return nil }
+        }
+    }
+    return out
+}
+
+/// Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`).
+/// Mirrors Rust `parse_css_color_args`.
+private func parseCssColorArgs(_ inner: Substring) -> [String]? {
+    let rawBody = inner.hasSuffix(")") ? inner.dropLast() : inner
+    if rawBody.contains(")") { return nil }
+    let body = trimSvgWs(String(rawBody))
+    if body.isEmpty { return nil }
+    func isSvgWs(_ c: Character) -> Bool { c == " " || c == "\t" || c == "\n" || c == "\r" }
+    if body.contains(",") {
+        if body.contains("/") { return nil }
+        let parts = body.split(separator: ",", omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
+        if (parts.count != 3 && parts.count != 4)
+            || parts.contains(where: { $0.isEmpty || $0.contains(where: \.isWhitespace) }) {
+            return nil
+        }
+        return parts
+    } else if body.contains("/") {
+        let halves = body.split(separator: "/", omittingEmptySubsequences: false)
+        guard halves.count == 2 else { return nil }
+        let lhs = halves[0].split(whereSeparator: isSvgWs).map(String.init)
+        let rhs = halves[1].split(whereSeparator: isSvgWs).map(String.init)
+        guard lhs.count == 3 && rhs.count == 1 else { return nil }
+        return [lhs[0], lhs[1], lhs[2], rhs[0]]
+    } else {
+        let parts = body.split(whereSeparator: isSvgWs).map(String.init)
+        guard parts.count == 3 else { return nil }
+        return parts
+    }
+}
+
 private func colorFunction(_ s: String) -> Color? {
     guard let open = s.firstIndex(of: "(") else { return nil }
-    var inner = s[s.index(after: open)...]
-    while inner.hasSuffix(")") { inner = inner.dropLast() }
-    let parts = inner.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "/" }).map(String.init)
-    guard parts.count >= 3 else { return nil }
+    let kind = String(s[..<open]).lowercased()
+    guard kind == "rgb" || kind == "rgba" || kind == "hsl" || kind == "hsla" else { return nil }
+    guard let parts = parseCssColorArgs(s[s.index(after: open)...]) else { return nil }
     /// Swift reads `nan` and `inf` as numbers; a colour has none of them.
-    func number(_ s: String) -> Double? { parseSvgNumber(s) }
+    func number(_ s: String) -> Double? { parseSvgNumberStrict(s) }
     func part(_ i: Int, _ whole: Double) -> Double? {
         parts[i].hasSuffix("%") ? number(String(parts[i].dropLast())).map { $0 / 100 } : number(parts[i]).map { $0 / whole }
     }
     guard let a = parts.count > 3 ? part(3, 1) : 1 else { return nil }
-    switch s[..<open].trimmingCharacters(in: .whitespaces).lowercased() {
+    switch kind {
     case "rgb", "rgba":
         guard let r = part(0, 255), let g = part(1, 255), let b = part(2, 255) else { return nil }
         return Color(r: r, g: g, b: b, a: a)
     case "hsl", "hsla":
-        guard let turn = number(parts[0].hasSuffix("deg") ? String(parts[0].dropLast(3)) : parts[0]),
+        let hueStr = parts[0].lowercased().hasSuffix("deg") ? String(parts[0].dropLast(3)) : parts[0]
+        guard let turn = number(hueStr),
               let sat = part(1, 100).map({ min(max($0, 0), 1) }), let light = part(2, 100).map({ min(max($0, 0), 1) })
         else { return nil }
         let rest = turn.truncatingRemainder(dividingBy: 360)
@@ -2248,16 +2344,20 @@ private func colorFunction(_ s: String) -> Color? {
 }
 
 private func parseColorOpt(_ s: String) -> Color? {
-    let s = s.trimmingCharacters(in: .whitespaces)
+    let s = trimSvgWs(s)
     let low = s.lowercased()
     if low == "none" { return nil }
     // Named SVG/CSS Color 4 colors
     if let (r, g, b) = namedColors[low] {
         return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
     }
-    // Hex colors: #RGB, #RGBA, #RRGGBB, #RRGGBBAA
+    // Hex colors: #RGB, #RGBA, #RRGGBB, #RRGGBBAA (ASCII hex digits only)
     if s.hasPrefix("#") {
         let hex = String(s.dropFirst())
+        let isHex = hex.utf8.allSatisfy {
+            ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 70) || ($0 >= 97 && $0 <= 102)
+        }
+        guard isHex else { return nil }
         if hex.count == 3 {
             let chars = Array(hex)
             guard let r = UInt8(String(repeating: chars[0], count: 2), radix: 16),
@@ -2399,10 +2499,7 @@ private func parseTspanLayout(_ node: XMLElement) -> [Tspan] {
             .sorted()
     }
     let rotateVals: [Double] = (node.attribute(forName: "rotate")?.stringValue)
-        .map { raw in
-            raw.split(whereSeparator: { $0.isWhitespace })
-                .compactMap { Double($0) }
-        } ?? []
+        .flatMap(parseSvgNumberList) ?? []
     let jasRole = node.attribute(forName: "jas:role")?.stringValue
     let jasLeftIndent = (node.attribute(forName: "jas:left-indent")?.stringValue)
         .flatMap(Double.init)
@@ -2654,11 +2751,13 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     // mirrors the Rust ceiling, which is a fixed [f64; 6].
     var dashPattern: [Double] = []
     let dashRaw = (node.attribute(forName: "stroke-dasharray")?.stringValue ?? "")
-    if dashRaw.trimmingCharacters(in: .whitespaces) != "none" {
-        for tok in dashRaw.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" }) {
-            if dashPattern.count == 6 { break }
-            guard let v = Double(tok) else { dashPattern = []; break }
-            dashPattern.append(toPt(v))
+    if trimSvgWs(dashRaw).lowercased() != "none",
+       let toks = splitCommaWsp(dashRaw) {
+        for tok in toks {
+            guard let v = parseSvgNumberStrict(tok) else { dashPattern = []; break }
+            if dashPattern.count < 6 {
+                dashPattern.append(toPt(v))
+            }
         }
     }
     let dashOffsetRaw = attrF(node, "stroke-dashoffset", 0.0)
