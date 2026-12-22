@@ -46,6 +46,14 @@ here.*
 
 **Pinned by:** `test_fixtures/svg_css/spellings.json` (read by Rust, Swift, and Python).
 
+## 2026-12-22 — invalid CSS and presentation attribute values no longer clobber good attributes or inherited values, and CSS strings keep `/*...*/`, `}`, and `;` (every app)
+
+**Affects:** Imported SVG files where a CSS declaration (`style="..."` or `<style>`) or child presentation attribute carries an invalid value (trailing decimal point, negative non-negative length, out-of-range `font-weight`, unknown keyword, invalid `font-family`), or where a `<style>` / `style` quoted string contains `/*...*/`, `}`, `;`, or an unescaped line end.
+
+**What changed.** Previously, invalid CSS values overwrote valid presentation attributes, invalid child attributes overwrote inherited parent values across 20 presentation properties (stroke widths/dashes/miter-limits/caps/joins, opacities, fill-rule, font-size/weight/style/variant/family, letter-spacing, text-anchor, text-decoration, baseline-shift, dominant-baseline), `<style>` comment stripping deleted `/*...*/` inside quoted strings, `}` and `;` inside quoted strings prematurely closed rules and split declarations, `d:path('...')` accepted unescaped bare line ends, uppercase CSS keywords were not lowercased for downstream readers, CSS values trimmed U+00A0, opacities outside `[0, 1]` were left unclamped, and lengths with spaces before units were accepted on attributes. All three SVG readers (Python, Rust, Swift) now validate and normalize presentation property values (including CSS `text-decoration` shorthand extraction, lowercasing accepted keywords while preserving family names/URLs/IDs, clamping opacity to `[0, 1]`, ASCII-only whitespace trimming, and rejecting `dominant-baseline: text-top`/`text-bottom` and space-before-unit lengths), scan CSS comments/rules/declarations with CSS Syntax 3 string awareness, and reject bare line ends inside `d:path('...')`, matching Chrome. By choice, the SVG `font-family` **attribute** keeps any non-blank name (such as `Source Sans 3` or `.SF NS`) so drawings previously saved by our apps without quotes reopen with their font intact, while CSS `font-family` (`style` / `<style>`) enforces Chrome's strict grammar.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (42 new twin cases, floor 153, read by Python `test_svg_spellings_corpus`, Rust `svg_spellings_corpus`, and Swift `svgSpellingsCorpus`).
+
 ## 2026-12-22 — letter-spacing follows each grapheme cluster, not each codepoint (every app and PDF)
 
 **Affects:** Saved drawings with non-zero `letter-spacing` (or numeric `kerning`) on text containing multi-codepoint grapheme clusters — decomposed accents (`e` + combining acute), Hebrew vowel points, ZWJ emoji sequences, or Indic conjuncts (`क्षि`).

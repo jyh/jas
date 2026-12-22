@@ -6134,7 +6134,7 @@ fn parse_css_path_d(raw: &str) -> Option<String> {
             } else {
                 out.push(esc);
             }
-        } else if c == qchar {
+        } else if c == qchar || matches!(c, '\n' | '\r' | '\x0C') {
             return None;
         } else {
             out.push(c);
@@ -6248,34 +6248,104 @@ fn css_selects(steps: &[CssStep], e: &CssElement, above: &[CssElement]) -> bool 
     (nearest..above.len()).rev().any(|i| css_selects(rest, &above[i], &above[..i]))
 }
 
-fn strip_css_comments(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(pos) = rest.find("/*") {
-        out.push_str(&rest[..pos]);
-        match rest[pos + 2..].find("*/") {
-            Some(end) => rest = &rest[pos + 2 + end + 2..],
-            None => return out, // an unclosed comment runs to the end
+/// Byte index just past a CSS quoted string starting at `s[start]` (`'` or `"`).
+/// Follows CSS Syntax 3 §4.3.5: backslash escapes the next char (or CRLF);
+/// an unescaped line end terminates a `<bad-string-token>` before the line end;
+/// EOF closes the string.
+fn css_string_end(s: &str, start: usize) -> usize {
+    let b = s.as_bytes();
+    let quote = b[start];
+    let mut i = start + 1;
+    let n = b.len();
+    while i < n {
+        match b[i] {
+            b'\\' => {
+                if i + 1 < n {
+                    if b[i + 1] == b'\r' && i + 2 < n && b[i + 2] == b'\n' {
+                        i += 3;
+                    } else if let Some(ch) = s[i + 1..].chars().next() {
+                        i += 1 + ch.len_utf8();
+                    } else {
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            c if c == quote => return i + 1,
+            b'\n' | b'\r' | b'\x0C' => return i,
+            _ => i += 1,
         }
     }
-    out.push_str(rest);
+    n
+}
+
+fn strip_css_comments(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 0;
+    let mut copy_from = 0;
+    while i < n {
+        if b[i] == b'\'' || b[i] == b'"' {
+            i = css_string_end(s, i);
+        } else if b[i] == b'/' && i + 1 < n && b[i + 1] == b'*' {
+            out.push_str(&s[copy_from..i]);
+            match s[i + 2..].find("*/") {
+                Some(end) => {
+                    i = i + 2 + end + 2;
+                    copy_from = i;
+                }
+                None => return out,
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&s[copy_from..]);
     out
+}
+
+/// Split a CSS declaration list on `;` outside quoted strings and parentheses.
+fn split_css_declarations(body: &str) -> Vec<String> {
+    let clean = strip_css_comments(body);
+    let b = clean.as_bytes();
+    let n = b.len();
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    let mut paren = 0usize;
+    while i < n {
+        match b[i] {
+            b'\'' | b'"' => i = css_string_end(&clean, i),
+            b'(' => { paren += 1; i += 1; }
+            b')' => { paren = paren.saturating_sub(1); i += 1; }
+            b';' if paren == 0 => {
+                items.push(clean[start..i].to_string());
+                start = i + 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    items.push(clean[start..].to_string());
+    items
 }
 
 /// `prop: value; ...` — the body of a rule, or an inline `style`. Keeps only
 /// presentation properties; property names are case-insensitive.
 fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
     let mut out = Vec::new();
-    for item in body.split(';') {
+    for item in split_css_declarations(body) {
         let Some(colon) = item.find(':') else { continue };
-        let prop = item[..colon].trim().to_ascii_lowercase();
-        let mut value = item[colon + 1..].trim();
+        let prop = trim_svg_ws(&item[..colon]).to_ascii_lowercase();
+        let mut value = trim_svg_ws(&item[colon + 1..]);
         let mut important = false;
         if let Some(bang) = value.rfind('!')
-            && value[bang + 1..].trim().eq_ignore_ascii_case("important")
+            && trim_svg_ws(&value[bang + 1..]).eq_ignore_ascii_case("important")
         {
             important = true;
-            value = value[..bang].trim_end();
+            value = trim_svg_ws(&value[..bang]);
         }
         if value.is_empty()
             || (!PRESENTATION_PROPERTIES.contains(&prop.as_str())
@@ -6335,32 +6405,48 @@ fn parse_selector(sel: &str) -> Option<(Vec<CssStep>, usize)> {
     }
 }
 
+/// Find matching `}` for `s[open] == '{'`, skipping quoted strings.
+/// Returns `(body_end, next_start)`. Unclosed blocks auto-close at EOF.
+fn find_css_block_end(s: &str, open: usize) -> (usize, usize) {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut depth = 1usize;
+    let mut i = open + 1;
+    while i < n {
+        match b[i] {
+            b'\'' | b'"' => i = css_string_end(s, i),
+            b'{' => { depth += 1; i += 1; }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (i, i + 1);
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    (n, n)
+}
+
 /// Skip one at-rule starting at `s[0] == '@'`: through its `;`, or through its
 /// balanced `{...}` block, whichever comes first.
 fn skip_at_rule(s: &str) -> &str {
-    let semi = s.find(';');
-    let brace = s.find('{');
-    match (semi, brace) {
-        (Some(sc), Some(b)) if sc < b => &s[sc + 1..],
-        (Some(sc), None) => &s[sc + 1..],
-        (_, Some(b)) => {
-            let mut depth = 0usize;
-            for (i, c) in s[b..].char_indices() {
-                match c {
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return &s[b + i + 1..];
-                        }
-                    }
-                    _ => {}
-                }
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 1;
+    while i < n {
+        match b[i] {
+            b'\'' | b'"' => i = css_string_end(s, i),
+            b';' => return &s[i + 1..],
+            b'{' => {
+                let (_, next) = find_css_block_end(s, i);
+                return &s[next..];
             }
-            ""
+            _ => i += 1,
         }
-        (None, None) => "",
     }
+    ""
 }
 
 fn parse_stylesheet(text: &str) -> Vec<CssRule> {
@@ -6377,19 +6463,352 @@ fn parse_stylesheet(text: &str) -> Vec<CssRule> {
             rest = skip_at_rule(rest);
             continue;
         }
-        let Some(open) = rest.find('{') else { break };
-        let Some(close) = rest[open..].find('}') else { break };
+        let b = rest.as_bytes();
+        let mut i = 0;
+        let mut open = None;
+        while i < b.len() {
+            match b[i] {
+                b'\'' | b'"' => i = css_string_end(rest, i),
+                b'{' => { open = Some(i); break; }
+                _ => i += 1,
+            }
+        }
+        let Some(open) = open else { break };
+        let (close, next) = find_css_block_end(rest, open);
         let selectors = &rest[..open];
-        let decls = std::rc::Rc::new(parse_css_declarations(&rest[open + 1..open + close]));
+        let decls = std::rc::Rc::new(parse_css_declarations(&rest[open + 1..close]));
         for sel in selectors.split(',') {
             if let Some((steps, weight)) = parse_selector(sel) {
                 rules.push(CssRule { steps, weight, decls: decls.clone(), order });
             }
         }
         order += 1;
-        rest = &rest[open + close + 1..];
+        rest = &rest[next..];
     }
     rules
+}
+
+fn is_svg_ws_char(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r')
+}
+
+fn parse_css_alpha(raw: &str) -> Option<f64> {
+    foreign::parse_css_scale_arg(raw)
+}
+
+fn is_valid_css_dasharray(raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return false; }
+    if s.eq_ignore_ascii_case("none") { return true; }
+    let Some(toks) = split_comma_wsp(s) else { return false };
+    !toks.is_empty() && toks.into_iter().all(|t| is_valid_css_geometry_length(t, true))
+}
+
+fn is_valid_css_font_weight(raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return false; }
+    if matches!(s.to_ascii_lowercase().as_str(), "normal" | "bold" | "bolder" | "lighter") {
+        return true;
+    }
+    parse_svg_number_strict(s).is_some_and(|v| (1.0..=1000.0).contains(&v))
+}
+
+fn is_valid_css_font_style(raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    let low = s.to_ascii_lowercase();
+    if matches!(low.as_str(), "normal" | "italic" | "oblique") {
+        return true;
+    }
+    if low.starts_with("oblique") && s.as_bytes().get(7).is_some_and(|b| is_svg_ws_char(*b as char)) {
+        return foreign::parse_css_angle_deg(&s[7..]).is_some_and(|a| (-90.0..=90.0).contains(&a));
+    }
+    false
+}
+
+fn split_css_ws_tokens(s: &str) -> Vec<&str> {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        while i < n && is_svg_ws_char(b[i] as char) {
+            i += 1;
+        }
+        if i >= n { break; }
+        let start = i;
+        let mut depth = 0usize;
+        while i < n {
+            match b[i] {
+                b'(' => depth += 1,
+                b')' if depth > 0 => depth -= 1,
+                c if depth == 0 && is_svg_ws_char(c as char) => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(&s[start..i]);
+    }
+    out
+}
+
+fn is_valid_css_decoration_thickness(tok: &str) -> bool {
+    let low = tok.to_ascii_lowercase();
+    if matches!(low.as_str(), "auto" | "from-font") {
+        return true;
+    }
+    let Some((v, unit)) = foreign::split_css_number_and_unit(tok) else { return false };
+    if v < 0.0 { return false; }
+    let u = unit.to_ascii_lowercase();
+    if u.is_empty() {
+        return v == 0.0;
+    }
+    matches!(u.as_str(), "px" | "in" | "cm" | "mm" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%")
+}
+
+/// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
+/// returning canonical lowercase space-joined line words or `"none"`.
+fn parse_css_text_decoration(raw: &str) -> Option<String> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    let toks = split_css_ws_tokens(s);
+    if toks.is_empty() { return None; }
+    let mut has_none = false;
+    let mut lines: Vec<&'static str> = Vec::new();
+    let mut has_style = false;
+    let mut has_thickness = false;
+    let mut has_color = false;
+    for tok in toks {
+        let low = tok.to_ascii_lowercase();
+        match low.as_str() {
+            "none" => {
+                if has_none || !lines.is_empty() { return None; }
+                has_none = true;
+            }
+            "underline" | "overline" | "line-through" | "blink" => {
+                let canon = match low.as_str() {
+                    "underline" => "underline",
+                    "overline" => "overline",
+                    "line-through" => "line-through",
+                    _ => "blink",
+                };
+                if has_none || lines.contains(&canon) { return None; }
+                lines.push(canon);
+            }
+            "solid" | "double" | "dotted" | "dashed" | "wavy" => {
+                if has_style { return None; }
+                has_style = true;
+            }
+            _ if is_valid_css_decoration_thickness(tok) => {
+                if has_thickness { return None; }
+                has_thickness = true;
+            }
+            _ if low == "currentcolor" || is_valid_color_value(tok) => {
+                if has_color { return None; }
+                has_color = true;
+            }
+            _ => return None,
+        }
+    }
+    Some(if lines.is_empty() { "none".to_string() } else { lines.join(" ") })
+}
+
+fn is_css_ident_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_' || !c.is_ascii()
+}
+
+fn is_css_ident_char(c: char) -> bool {
+    is_css_ident_start(c) || c.is_ascii_digit() || c == '-'
+}
+
+fn is_valid_css_ident(tok: &str) -> bool {
+    let mut chars = tok.chars();
+    let Some(first) = chars.next() else { return false };
+    match first {
+        '-' => {
+            let Some(second) = chars.next() else { return false };
+            match second {
+                '-' => {}
+                '\\' => {
+                    let Some(esc) = chars.next() else { return false };
+                    if matches!(esc, '\n' | '\r' | '\x0C') { return false; }
+                }
+                c if is_css_ident_start(c) => {}
+                _ => return false,
+            }
+        }
+        '\\' => {
+            let Some(esc) = chars.next() else { return false };
+            if matches!(esc, '\n' | '\r' | '\x0C') { return false; }
+        }
+        c if is_css_ident_start(c) => {}
+        _ => return false,
+    }
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let Some(esc) = chars.next() else { return false };
+            if matches!(esc, '\n' | '\r' | '\x0C') { return false; }
+        } else if !is_css_ident_char(c) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_valid_css_font_family(raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return false; }
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut items: Vec<&str> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < n {
+        match b[i] {
+            b'\'' | b'"' => {
+                let end = css_string_end(s, i);
+                if end < n && matches!(b[end], b'\n' | b'\r' | b'\x0C') {
+                    return false;
+                }
+                i = end;
+            }
+            b',' => {
+                items.push(&s[start..i]);
+                start = i + 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    items.push(&s[start..]);
+    for item in items {
+        let t = trim_svg_ws(item);
+        if t.is_empty() { return false; }
+        let tb = t.as_bytes();
+        if tb[0] == b'\'' || tb[0] == b'"' {
+            let end = css_string_end(t, 0);
+            if end < tb.len() && matches!(tb[end], b'\n' | b'\r' | b'\x0C') {
+                return false;
+            }
+            if !trim_svg_ws(&t[end..]).is_empty() {
+                return false;
+            }
+        } else {
+            if t.contains('\'') || t.contains('"') {
+                return false;
+            }
+            let toks: Vec<&str> = t.split(is_svg_ws_char).filter(|w| !w.is_empty()).collect();
+            if toks.is_empty() { return false; }
+            if toks.len() == 1
+                && matches!(
+                    toks[0].to_ascii_lowercase().as_str(),
+                    "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default"
+                )
+            {
+                return false;
+            }
+            if !toks.into_iter().all(is_valid_css_ident) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Validate and normalize one CSS/SVG presentation property value against Chrome's
+/// grammar (Row 702). Lowercases accepted keywords while preserving family names,
+/// URLs, and IDs. For the SVG `font-family` attribute (`is_css == false`), any
+/// non-blank value is preserved so files saved by our apps with unquoted names
+/// like `Source Sans 3` or `.SF NS` reopen with their font intact.
+fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool, is_css: bool) -> Option<String> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    let low = s.to_ascii_lowercase();
+    if allow_css_wide && matches!(low.as_str(), "inherit" | "initial" | "unset" | "revert") {
+        return Some(low);
+    }
+    match prop {
+        "fill" | "stroke" => is_valid_paint_value(s).then(|| s.to_string()),
+        "color" | "stop-color" | "flood-color" | "lighting-color" => is_valid_color_value(s).then(|| s.to_string()),
+        "transform" => foreign::is_valid_css_transform(s).then(|| s.to_string()),
+        "transform-origin" => foreign::is_valid_css_transform_origin(s).then(|| s.to_string()),
+        "transform-box" => foreign::is_valid_css_transform_box(s).then_some(low),
+        "opacity" | "fill-opacity" | "stroke-opacity" | "stop-opacity" | "flood-opacity" => {
+            let v = parse_css_alpha(s)?;
+            let clamped = v.clamp(0.0, 1.0);
+            if clamped != v || parse_svg_number_strict(s).is_none() {
+                Some(clamped.to_string())
+            } else {
+                Some(s.to_string())
+            }
+        }
+        "stroke-width" => is_valid_css_geometry_length(s, true).then(|| s.to_string()),
+        "stroke-dashoffset" => is_valid_css_geometry_length(s, false).then(|| s.to_string()),
+        "stroke-miterlimit" => parse_svg_number_strict(s).filter(|&v| v >= 0.0).map(|_| s.to_string()),
+        "stroke-dasharray" => {
+            if low == "none" { Some("none".to_string()) }
+            else { is_valid_css_dasharray(s).then(|| s.to_string()) }
+        }
+        "stroke-linecap" => matches!(low.as_str(), "butt" | "round" | "square").then_some(low),
+        "stroke-linejoin" => matches!(low.as_str(), "miter" | "round" | "bevel").then_some(low),
+        "fill-rule" | "clip-rule" => matches!(low.as_str(), "nonzero" | "evenodd").then_some(low),
+        "font-size" => {
+            if matches!(
+                low.as_str(),
+                "xx-small" | "x-small" | "small" | "medium" | "large"
+                    | "x-large" | "xx-large" | "xxx-large" | "smaller" | "larger"
+            ) {
+                Some(low)
+            } else {
+                is_valid_css_geometry_length(s, true).then(|| s.to_string())
+            }
+        }
+        "font-weight" => is_valid_css_font_weight(s).then_some(low),
+        "font-style" => is_valid_css_font_style(s).then_some(low),
+        "letter-spacing" | "word-spacing" => {
+            if low == "normal" { Some("normal".to_string()) }
+            else { is_valid_css_geometry_length(s, false).then(|| s.to_string()) }
+        }
+        "text-anchor" => matches!(low.as_str(), "start" | "middle" | "end").then_some(low),
+        "text-decoration" => parse_css_text_decoration(s),
+        "font-variant" => matches!(
+            low.as_str(),
+            "normal" | "none" | "small-caps" | "all-small-caps"
+                | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps"
+        ).then_some(low),
+        "baseline-shift" => {
+            if matches!(low.as_str(), "baseline" | "sub" | "super") { Some(low) }
+            else { is_valid_css_geometry_length(s, false).then(|| s.to_string()) }
+        }
+        "dominant-baseline" => matches!(
+            low.as_str(),
+            "auto" | "alphabetic" | "ideographic" | "middle" | "central" | "mathematical"
+                | "hanging" | "use-script" | "no-change" | "reset-size"
+                | "text-before-edge" | "text-after-edge"
+        ).then_some(low),
+        "font-family" => {
+            if !is_css { Some(s.to_string()) }
+            else { is_valid_css_font_family(s).then(|| s.to_string()) }
+        }
+        "display" => matches!(
+            low.as_str(),
+            "inline" | "block" | "list-item" | "inline-block" | "table" | "inline-table"
+                | "table-row-group" | "table-header-group" | "table-footer-group" | "table-row"
+                | "table-column-group" | "table-column" | "table-cell" | "table-caption"
+                | "none" | "flex" | "inline-flex" | "grid" | "inline-grid" | "contents" | "flow-root"
+        ).then_some(low),
+        "visibility" => matches!(low.as_str(), "visible" | "hidden" | "collapse").then_some(low),
+        "mix-blend-mode" => matches!(
+            low.as_str(),
+            "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten"
+                | "color-dodge" | "color-burn" | "hard-light" | "soft-light" | "difference"
+                | "exclusion" | "hue" | "saturation" | "color" | "luminosity"
+        ).then_some(low),
+        "writing-mode" => matches!(
+            low.as_str(),
+            "horizontal-tb" | "vertical-rl" | "vertical-lr" | "lr" | "lr-tb" | "rl" | "rl-tb" | "tb" | "tb-rl"
+        ).then_some(low),
+        _ => Some(s.to_string()),
+    }
 }
 
 fn collect_style_text(root: &XmlNode, out: &mut String) {
@@ -6423,24 +6842,22 @@ fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement], o
             }
             return;
         }
-        if (prop == "fill" || prop == "stroke") && !is_css_wide_keyword(value) && !is_valid_paint_value(value) {
-            return;
-        }
-        if (prop == "color" || prop == "stop-color") && !is_css_wide_keyword(value) && !is_valid_color_value(value) {
-            return;
-        }
-        if prop == "transform" && !foreign::is_valid_css_transform(value) {
-            return;
-        }
-        if prop == "transform-origin" && !foreign::is_valid_css_transform_origin(value) {
-            return;
-        }
-        if prop == "transform-box" && !foreign::is_valid_css_transform_box(value) {
-            return;
-        }
+        let norm = if prop == "transform" {
+            if !foreign::is_valid_css_transform(value) { return; }
+            value.to_string()
+        } else if prop == "transform-origin" {
+            if !foreign::is_valid_css_transform_origin(value) { return; }
+            value.to_string()
+        } else if prop == "transform-box" {
+            if !foreign::is_valid_css_transform_box(value) { return; }
+            trim_svg_ws(value).to_ascii_lowercase()
+        } else {
+            let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return };
+            n
+        };
         let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
         if better {
-            winners.insert(prop.to_string(), (key, value.to_string()));
+            winners.insert(prop.to_string(), (key, norm));
         }
     };
     let me = if !rules.is_empty() {
@@ -9277,7 +9694,8 @@ mod tests {
         assert_ne!(text("9", "9"), bare, "the reader must see the attribute at all");
         assert_eq!(text("16px", "16px"), bare, "px is a user unit");
         assert_eq!(text("12pt", "12pt"), bare, "12pt is 16px");
-        assert_eq!(text(" 16px ", "16 px"), bare, "whitespace around and inside");
+        assert_eq!(text(" 16px ", " 16px "), bare, "whitespace around");
+        assert_eq!(text("16 px", "16 px"), (bare.0, None), "space before unit is invalid");
         // Off the element's 16 default, which a dropped unit falls back to.
         assert_eq!(text("12px", "12px"), text("12", "12"), "px off the default");
         assert_eq!(text("9pt", "9pt"), text("12", "12"), "9pt is 12px, off the default");
@@ -12220,7 +12638,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 111);
+        assert!(cases.len() >= 153);
         each_twin(cases);
     }
 

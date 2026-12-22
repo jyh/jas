@@ -66,13 +66,11 @@ class Color:
 
     @staticmethod
     def from_hex(s: str) -> "Color | None":
-        """Parse a hex string (optional # prefix). Accepts both
-        6-char (``rrggbb``) and 3-char shorthand (``rgb`` → ``rrggbb``).
-        Returns None on invalid input.
+        """Parse a 6-char hex string (optional single # prefix).
+        Returns None on invalid input. Mirrors Rust `Color::from_hex` and Swift `Color.fromHex`.
         """
-        s = s.lstrip("#")
-        if len(s) == 3:
-            s = s[0] * 2 + s[1] * 2 + s[2] * 2
+        if s.startswith("#"):
+            s = s[1:]
         # `int` alone also takes a sign, a space and a digit of another script.
         if len(s) != 6 or not all(c in "0123456789abcdefABCDEF" for c in s):
             return None
