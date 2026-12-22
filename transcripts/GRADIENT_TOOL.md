@@ -48,9 +48,12 @@ document when worked on:
 - **Linear-gradient handles** — start point, end point, rotational
   grip. Drag start/end to set the gradient vector; rotate via the grip
   modifies `angle`; stretching the vector modifies `aspect_ratio`.
-- **Radial-gradient handles** — center point, outer radius handle,
-  optional focal-point handle, major/minor axis handles when
-  `aspect_ratio ≠ 100%`.
+- **Radial-gradient handles** — one handle to a field of `GRADIENT.md`
+  (*Where a radial stands, and how far a gradient goes*): the center point
+  (`center_x`, `center_y`), the end of the first half-axis (`radius` by its
+  distance, `angle` by its direction), the end of the second
+  (`aspect_ratio`), and the focal point (`focus_x`, `focus_y`), which stands
+  on the center until it is dragged off it.
 - **Freeform-gradient nodes** — primary manipulation UI for freeform
   gradients (the panel's stops strip is disabled for freeform).
   Click-to-add nodes; drag nodes to reposition; Delete key removes.
@@ -65,8 +68,9 @@ document when worked on:
   bounding-box-normalized coords (0–1 within the element's bbox) or
   document-absolute coords. Bbox-normalized is the natural fit for
   stored gradients that survive transforms; document-absolute is the
-  natural fit for a "linked" world-space gradient. Pick one as default
-  with a link/unlink toggle comparable to opacity-mask linking.
+  natural fit for a "linked" world-space gradient. A radial's are
+  bounding-box-normalized (2026-12-21), as a freeform node's are. A
+  link/unlink toggle, comparable to opacity-mask linking, is still open.
 - **Tool registration** — the tool's entry in `workspace/tools.yaml`
   (or equivalent), keyboard accelerator, toolbar icon.
 
