@@ -756,7 +756,7 @@ pub fn insert_tspans_at(
     for t in original {
         let t_len = t.content.chars().count();
         let t_end = cursor + t_len;
-        let next_paragraph = t_len == 0 && pos > 0 && cursor == pos && is_paragraph_marker(t);
+        let next_paragraph = t_len == 0 && pos > 0 && cursor == pos;
         if t_end <= pos && !next_paragraph {
             before.push(t.clone());
         } else if cursor >= pos {

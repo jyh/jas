@@ -54,6 +54,25 @@
         ]}
     },
     {
+      "name": "letters_pasted_inside_a_paragraph_stay_in_it",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "at": 1, "insert": [
+          {"id": 0, "content": "X", "font_weight": "bold"}
+        ]},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "o"},
+          {"id": 4, "content": "X", "font_weight": "bold"},
+          {"id": 5, "content": "ne"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ]}
+    },
+    {
       "name": "letters_pasted_in_an_empty_paragraph",
       "input": {"tspans": [
           {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},

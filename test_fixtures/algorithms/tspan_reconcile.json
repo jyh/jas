@@ -136,6 +136,17 @@
         ]}
     },
     {
+      "name": "letters_typed_in_a_marker_with_letters_are_its_own",
+      "input": {"tspans": [
+          {"id": 0, "content": "ab", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "cd"}
+        ], "content": "aXbcd"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "aXb", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "cd"}
+        ]}
+    },
+    {
       "name": "all_letters_replaced_are_the_first_paragraph",
       "input": {"tspans": [
           {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},

@@ -153,15 +153,26 @@
       "name": "a_marker_with_letters_of_its_own_is_merged_with_nothing",
       "_doc": "Some files write a paragraph's letters into its marker.",
       "input": {"tspans": [
-          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 0, "content": "x"},
           {"id": 1, "content": "ab", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
           {"id": 2, "content": "cd", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
           {"id": 3, "content": "ef"}
         ]},
       "expected": {"tspans": [
+          {"id": 0, "content": "x"},
           {"id": 1, "content": "ab", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
           {"id": 2, "content": "cd", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
           {"id": 3, "content": "ef"}
+        ]}
+    },
+    {
+      "name": "an_empty_marker_before_a_marker_with_letters_goes",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "ab", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0}
+        ]},
+      "expected": {"tspans": [
+          {"id": 1, "content": "ab", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0}
         ]}
     }
   ]

@@ -757,7 +757,7 @@ public func insertTspansAt(
     for t in original {
         let scalars = Array(t.content.unicodeScalars)
         let tEnd = cursor + scalars.count
-        let nextParagraph = scalars.isEmpty && pos > 0 && cursor == pos && isParagraphMarker(t)
+        let nextParagraph = scalars.isEmpty && pos > 0 && cursor == pos
         if tEnd <= pos && !nextParagraph {
             before.append(t)
         } else if cursor >= pos {

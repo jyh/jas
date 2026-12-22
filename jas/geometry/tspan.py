@@ -944,7 +944,7 @@ def insert_tspans_at(original: list[Tspan], char_pos: int,
     for t in original:
         t_len = len(t.content)
         t_end = cursor + t_len
-        if t_end <= pos and not (t_len == 0 and 0 < pos == cursor and is_paragraph_marker(t)):
+        if t_end <= pos and not (t_len == 0 and 0 < pos == cursor):
             before.append(t)
         elif cursor >= pos:
             after.append(t)
@@ -1105,8 +1105,7 @@ def merge(tspans: list[Tspan]) -> list[Tspan]:
             continue
         if marker:
             drop_bare_marker()
-        if (result and not marker and not is_paragraph_marker(result[-1])
-                and _attrs_equal(result[-1], t)):
+        if result and not marker and _attrs_equal(result[-1], t):
             result[-1] = replace(result[-1], content=result[-1].content + t.content)
         else:
             result.append(t)
