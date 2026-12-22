@@ -266,8 +266,10 @@ so round-trips are byte-stable:
   takes the fill colour and opacity of whoever declares `text-decoration`: the
   element's `fill` when inherited (`text_decoration: null` on the `<tspan>`),
   the `<tspan>`'s effective `fill` when the `<tspan>` declares `text-decoration`,
-  and one of each where both declare it (matching Chrome). Text on a path still
-  takes the element's own colour.
+  and one of each where both declare it (matching Chrome; where both declare
+  the same line, a browser draws the text's line under the word's whereas here
+  the word's replaces it, which differs only when the word's fill is non-opaque
+  or its size differs). Text on a path still takes the element's own colour.
 - Custom attributes use the `jas:` namespace declared on the root
   `<svg>` as `xmlns:jas="urn:jas:1"`. The URN is non-resolving and
   versioned; bumping the trailing digit would signal a breaking

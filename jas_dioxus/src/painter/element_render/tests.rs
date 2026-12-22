@@ -4086,9 +4086,19 @@ fn row624_decoration_colour_follows_whoever_declares_text_decoration() {
             vec![(Brush::Solid(blue), 1.0), (Brush::Solid(red), 0.5), (Brush::Solid(blue), 1.0)],
             "both declare underline"
         );
-        // 4. Segmented (`dx`) path: word declares line-through -> red at 0.5 opacity.
-        let nudged = make(Some(Fill::new(blue)), "none", Some(vec!["line-through".into()]), Some(0.5));
+        // 4. Segmented (`dx`) path (point text: width=0, height=0): word declares
+        //    line-through -> red at 0.5 opacity; text declares underline -> blue
+        //    across all three non-empty runs (kills "always word's fill").
+        let mut nudged = make(Some(Fill::new(blue)), "none", Some(vec!["line-through".into()]), Some(0.5));
+        (nudged.width, nudged.height) = (0.0, 0.0);
         assert_eq!(deco_brushes(&nudged), vec![(Brush::Solid(red), 0.5)], "segmented dx word declares strike");
+        let mut nudged_text = make(Some(Fill::new(blue)), "underline", None, Some(0.5));
+        (nudged_text.width, nudged_text.height) = (0.0, 0.0);
+        assert_eq!(
+            deco_brushes(&nudged_text),
+            vec![(Brush::Solid(blue), 1.0), (Brush::Solid(blue), 1.0), (Brush::Solid(blue), 1.0)],
+            "segmented dx text declares underline"
+        );
         // 5. Unfilled text (`fill: None`): coloured word's own underline still draws in red.
         let unfilled = make(None, "none", Some(vec!["underline".into()]), None);
         assert_eq!(deco_brushes(&unfilled), vec![(Brush::Solid(red), 0.5)], "unfilled text with coloured underlined word");
