@@ -108,10 +108,17 @@ impl TypeOnPathTool {
         })
     }
 
+    /// Caret position `(x, y, angle)` along the path in the element's own frame.
+    pub(crate) fn caret_pos(&self, model: &Model) -> Option<(f64, f64, f64)> {
+        let (tp, lay) = self.build_layout(model)?;
+        let cm = crate::algorithms::text_runs::CaseMap::for_text_path(&tp);
+        lay.cursor_pos(cm.to_drawn(self.session.as_ref()?.insertion))
+    }
+
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
-        let Some((_, lay)) = self.build_layout(model) else { return 0; };
+        let Some((tp, lay)) = self.build_layout(model) else { return 0; };
         let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
-        lay.hit_test(x, y)
+        crate::algorithms::text_runs::CaseMap::for_text_path(&tp).to_source(lay.hit_test(x, y))
     }
 
     fn sync_to_model(&self, model: &mut Model) {
@@ -745,8 +752,10 @@ impl CanvasTool for TypeOnPathTool {
 
         // Selection: highlight each glyph in the selected range with a
         // small rotated rectangle around its center.
+        let cm = crate::algorithms::text_runs::CaseMap::for_text_path(&tp);
         if session.has_selection() {
-            let (lo, hi) = session.selection_range();
+            let (src_lo, src_hi) = session.selection_range();
+            let (lo, hi) = (cm.to_drawn(src_lo), cm.to_drawn(src_hi));
             ctx.set_fill_style_str(&sel_color);
             for g in &lay.glyphs {
                 if g.idx < lo || g.idx >= hi { continue; }
@@ -762,7 +771,7 @@ impl CanvasTool for TypeOnPathTool {
 
         // Caret.
         if cursor_visible(session.blink_epoch_ms)
-            && let Some((cx, cy, angle)) = lay.cursor_pos(session.insertion) {
+            && let Some((cx, cy, angle)) = lay.cursor_pos(cm.to_drawn(session.insertion)) {
                 // The caret's rotated frame pops at the end of this branch.
         // ⭐ ROW DU: the CtxSaveGuard is GONE, not forgotten. It scoped a
         // canvas save/restore to the end of this body; `OverlayCtx::finish()`
@@ -1186,4 +1195,44 @@ mod tests {
     // How deep a press searches was open until row 535 (2026-12-18), and a probe
     // here and two in Swift pinned the two ports' different depths. It is any
     // depth now, as the Type tool's is: `test_fixtures/text_session/opening.json`.
+
+    /// Row 625: on a path in capitals (`straße` -> `STRASSE`), pressing at the
+    /// end of the drawn letters types after `e`, pressing on the left half of
+    /// the final `E` types before `e`, and the caret after `straße` stands at
+    /// the end of the drawn letters.
+    #[test]
+    fn row625_path_caret_and_press_after_sharp_s_in_capitals() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let mut model = Model::new(doc, None);
+        let Element::TextPath(tp) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no textpath") };
+        let mut tool = TypeOnPathTool::new();
+        tool.begin_session_existing(&mut model, vec![0, 0], &tp, 6);
+        let (_, lay) = tool.build_layout(&model).unwrap();
+        let (end_x, end_y, _) = lay.cursor_pos(7).unwrap();
+        let (cx, cy, _) = tool.caret_pos(&model).unwrap();
+        assert!(
+            (cx - end_x).abs() < 1e-4 && (cy - end_y).abs() < 1e-4,
+            "path caret after 'straße' in capitals must stand at drawn end ({end_x}, {end_y}), got ({cx}, {cy})"
+        );
+
+        // Press at the end of "STRASSE" -> types after 'e'.
+        tool.on_press(&mut model, end_x - 1.0, end_y, false, false);
+        tool.on_release(&mut model, end_x - 1.0, end_y, false, false);
+        tool.on_key_event(&mut model, "!", KeyMods::default());
+        let Element::TextPath(after_end) = model.document().get_element(&vec![0, 0]).unwrap() else { panic!("no textpath") };
+        assert_eq!(after_end.content(), "straße!", "press at end of path text must type after last letter");
+
+        // Fresh session: press on the left edge of final 'E' (glyph 6) -> types before 'e'.
+        let doc2 = crate::geometry::svg::svg_to_document(svg);
+        let mut model2 = Model::new(doc2, None);
+        let mut tool2 = TypeOnPathTool::new();
+        let g6 = &lay.glyphs[6];
+        let e_left_x = g6.cx - g6.width * 0.4;
+        tool2.on_press(&mut model2, e_left_x, g6.cy, false, false);
+        tool2.on_release(&mut model2, e_left_x, g6.cy, false, false);
+        tool2.on_key_event(&mut model2, "!", KeyMods::default());
+        let Element::TextPath(after_mid) = model2.document().get_element(&vec![0, 0]).unwrap() else { panic!("no textpath") };
+        assert_eq!(after_mid.content(), "straß!e", "press on left half of final 'E' on path must type before 'e'");
+    }
 }

@@ -376,6 +376,78 @@ fn decorations(
     out
 }
 
+/// Bidirectional index map between source characters (what `TextEditSession`
+/// edits) and drawn characters (what `TextLayout` / `PathTextLayout` lays out)
+/// under per-tspan `text_transform` / `font_variant` (Row 625, e.g. `"ß"` -> `"SS"`).
+#[derive(Debug, Clone)]
+pub struct CaseMap {
+    /// Length `src_len + 1`: `src_to_drawn[i]` is the drawn-character index
+    /// where source character `i` begins, and `src_to_drawn[src_len]` is the
+    /// total drawn-character count.
+    src_to_drawn: Vec<usize>,
+}
+
+impl CaseMap {
+    pub fn for_text(e: &crate::geometry::element::TextElem) -> Self {
+        Self::from_tspans(&e.tspans, &e.text_transform, &e.font_variant)
+    }
+
+    pub fn for_text_path(tp: &crate::geometry::element::TextPathElem) -> Self {
+        Self::from_tspans(&tp.tspans, &tp.text_transform, &tp.font_variant)
+    }
+
+    fn from_tspans(
+        tspans: &[crate::geometry::tspan::Tspan],
+        transform: &str,
+        variant: &str,
+    ) -> Self {
+        let mut src_to_drawn = Vec::new();
+        let mut drawn = 0usize;
+        for t in tspans {
+            let tt = t.text_transform.as_deref().unwrap_or(transform);
+            let fv = t.font_variant.as_deref().unwrap_or(variant);
+            let upper = tt == "uppercase" || fv == "small-caps";
+            let lower = !upper && tt == "lowercase";
+            for ch in t.content.chars() {
+                src_to_drawn.push(drawn);
+                drawn += if upper {
+                    ch.to_uppercase().count()
+                } else if lower {
+                    ch.to_lowercase().count()
+                } else {
+                    1
+                };
+            }
+        }
+        src_to_drawn.push(drawn);
+        Self { src_to_drawn }
+    }
+
+    /// Map a source cursor boundary (`0..=src_len`) to its drawn cursor boundary.
+    pub fn to_drawn(&self, src: usize) -> usize {
+        self.src_to_drawn[src.min(self.src_to_drawn.len() - 1)]
+    }
+
+    /// Map a drawn cursor boundary (`0..=drawn_len`) back to the nearest source
+    /// cursor boundary (`0..=src_len`). Exact boundaries round-trip; a hit
+    /// inside a multi-character expansion (e.g. between the two `'S'`s of
+    /// `"ß"` -> `"SS"`) snaps to the nearer source boundary.
+    pub fn to_source(&self, drawn: usize) -> usize {
+        let last = self.src_to_drawn.len() - 1;
+        let idx = self.src_to_drawn.partition_point(|&d| d <= drawn);
+        if idx == 0 {
+            return 0;
+        }
+        let i = idx - 1;
+        if i >= last {
+            return last;
+        }
+        let lo = self.src_to_drawn[i];
+        let hi = self.src_to_drawn[i + 1];
+        if drawn - lo < hi - drawn { i } else { i + 1 }
+    }
+}
+
 /// A tspan's text with its case transform applied: the tspan's own
 /// `text_transform` / `font_variant` over the element's; uppercase and small
 /// caps upper-case, lowercase lower-cases. Mirrors Swift's `applyTextTransform`
@@ -481,7 +553,8 @@ pub fn moved_ranges(
         if t.content.is_empty() { continue; }
         let face = tspan_face(e, t);
         let m = measurer(&face);
-        let ws = letter_widths(&t.content, &*m);
+        let shown = cased(e, t);
+        let ws = letter_widths(&shown, &*m);
         let width: f64 = ws.iter().sum();
         let dx_px = t.dx.unwrap_or(0.0) * face.size;
         let end = at + ws.len();

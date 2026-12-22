@@ -96,11 +96,12 @@ impl TypeTool {
     pub(crate) fn caret(&self, model: &Model) -> Option<((f64, f64), (f64, f64))> {
         let (t, lay) = self.build_layout(model)?;
         let insertion = self.session.as_ref()?.insertion;
+        let drawn_pos = crate::algorithms::text_runs::CaseMap::for_text(&t).to_drawn(insertion);
         if crate::algorithms::text_runs::is_nudged(&t) {
             let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
-            return Some(crate::algorithms::text_runs::moved_caret(&t, &ranges, insertion));
+            return Some(crate::algorithms::text_runs::moved_caret(&t, &ranges, drawn_pos));
         }
-        let (x, baseline, _) = lay.cursor_xy(insertion);
+        let (x, baseline, _) = lay.cursor_xy(drawn_pos);
         let size = t.font_size * crate::algorithms::text_runs::baseline_shift(&t).map_or(1.0, |(s, _)| s);
         let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
         let cx = t.x + x * h;
@@ -122,12 +123,13 @@ impl TypeTool {
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((t, lay)) = self.build_layout(model) else { return 0; };
         let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
+        let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
         if crate::algorithms::text_runs::is_nudged(&t) {
             let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
-            return crate::algorithms::text_runs::moved_hit_test(&t, &ranges, x, y);
+            return cm.to_source(crate::algorithms::text_runs::moved_hit_test(&t, &ranges, x, y));
         }
         let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
-        lay.hit_test((x - t.x) / h, (y - t.y) / v)
+        cm.to_source(lay.hit_test((x - t.x) / h, (y - t.y) / v))
     }
 
     /// Re-apply the session's content to the model document, as one change of
@@ -593,31 +595,35 @@ impl CanvasTool for TypeTool {
                 return true;
             }
             "ArrowUp" | "ArrowDown" => {
-                let Some((_, lay)) = self.build_layout(model) else { return true; };
+                let Some((t, lay)) = self.build_layout(model) else { return true; };
+                let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
                 let s = self.session.as_mut().unwrap();
-                let new_pos = if key == "ArrowUp" {
-                    lay.cursor_up(s.insertion)
+                let drawn = cm.to_drawn(s.insertion);
+                let next_drawn = if key == "ArrowUp" {
+                    lay.cursor_up(drawn)
                 } else {
-                    lay.cursor_down(s.insertion)
+                    lay.cursor_down(drawn)
                 };
-                s.set_insertion(new_pos, mods.shift);
+                s.set_insertion(cm.to_source(next_drawn), mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
             }
             "Home" => {
-                let Some((_, lay)) = self.build_layout(model) else { return true; };
+                let Some((t, lay)) = self.build_layout(model) else { return true; };
+                let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
                 let s = self.session.as_mut().unwrap();
-                let line = lay.line_for_cursor(s.insertion);
-                let new_pos = lay.lines[line].start;
+                let line = lay.line_for_cursor(cm.to_drawn(s.insertion));
+                let new_pos = cm.to_source(lay.lines[line].start);
                 s.set_insertion(new_pos, mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
             }
             "End" => {
-                let Some((_, lay)) = self.build_layout(model) else { return true; };
+                let Some((t, lay)) = self.build_layout(model) else { return true; };
+                let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
                 let s = self.session.as_mut().unwrap();
-                let line = lay.line_for_cursor(s.insertion);
-                let new_pos = lay.lines[line].end;
+                let line = lay.line_for_cursor(cm.to_drawn(s.insertion));
+                let new_pos = cm.to_source(lay.lines[line].end);
                 s.set_insertion(new_pos, mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
@@ -739,7 +745,9 @@ impl CanvasTool for TypeTool {
 
         // Selection rectangles.
         if session.has_selection() {
-            let (lo, hi) = session.selection_range();
+            let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
+            let (src_lo, src_hi) = session.selection_range();
+            let (lo, hi) = (cm.to_drawn(src_lo), cm.to_drawn(src_hi));
             ctx.set_fill_style_str(&sel_color);
             if crate::algorithms::text_runs::is_nudged(&t) {
                 let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
@@ -1851,5 +1859,61 @@ cd</text>"#;
         }
 
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// Row 625: after a letter that expands to two in capitals (`ß` -> `SS`),
+    /// the caret at the end of `straße` stands at the end of its line, a press
+    /// there types after the last letter, and a press before the final `E`
+    /// types before `e` (not after it).
+    #[test]
+    fn row625_caret_and_press_after_sharp_s_in_capitals() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let mut model = Model::new(doc, None);
+        let Element::Text(t) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
+        let mut tool = TypeTool::new();
+        // Open session with caret after the last source char ("straße" = 6 chars, "STRASSE" = 7 drawn chars).
+        tool.begin_session_existing(&mut model, vec![0, 0], &t, 6);
+        let (_, lay) = tool.build_layout(&model).unwrap();
+        let line_end_x = t.x + lay.lines[0].width;
+        let ((cx, _), _) = tool.caret(&model).unwrap();
+        assert!(
+            (cx - line_end_x).abs() < 1e-4,
+            "caret after 'straße' in capitals must stand at end of line ({line_end_x}), got {cx}"
+        );
+
+        // Press at the end of the line -> types after 'e'.
+        let mid_y = t.y + lay.lines[0].top + lay.lines[0].height * 0.5;
+        tool.on_press(&mut model, line_end_x - 1.0, mid_y, false, false);
+        tool.on_release(&mut model, line_end_x - 1.0, mid_y, false, false);
+        tool.on_key_event(&mut model, "!", KeyMods::default());
+        let Element::Text(after_end) = model.document().get_element(&vec![0, 0]).unwrap() else { panic!("no text") };
+        assert_eq!(after_end.content(), "straße!", "press at end of line must type after last letter");
+
+        // Fresh session: press at the start of the last letter 'E' (glyph 6 of "STRASSE") -> types before 'e'.
+        let doc2 = crate::geometry::svg::svg_to_document(svg);
+        let mut model2 = Model::new(doc2, None);
+        let mut tool2 = TypeTool::new();
+        let e_left_x = t.x + lay.glyphs[6].x + 1.0;
+        tool2.on_press(&mut model2, e_left_x, mid_y, false, false);
+        tool2.on_release(&mut model2, e_left_x, mid_y, false, false);
+        tool2.on_key_event(&mut model2, "!", KeyMods::default());
+        let Element::Text(after_mid) = model2.document().get_element(&vec![0, 0]).unwrap() else { panic!("no text") };
+        assert_eq!(after_mid.content(), "straß!e", "press on left edge of final 'E' must type before 'e'");
+
+        // Multi-line Home/End and ArrowUp/ArrowDown keep source indices exact across `ß` -> `SS`.
+        let multi_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">straße\nstraße</text></g></svg>";
+        let mut model3 = Model::new(crate::geometry::svg::svg_to_document(multi_svg), None);
+        let Element::Text(t3) = model3.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
+        let mut tool3 = TypeTool::new();
+        tool3.begin_session_existing(&mut model3, vec![0, 0], &t3, 0);
+        tool3.on_key_event(&mut model3, "End", KeyMods::default());
+        assert_eq!(tool3.session().unwrap().insertion, 6, "End on line 1 lands at source index 6 (after 'e')");
+        tool3.on_key_event(&mut model3, "ArrowDown", KeyMods::default());
+        assert_eq!(tool3.session().unwrap().insertion, 13, "ArrowDown from end of line 1 lands at end of line 2 (source index 13)");
+        tool3.on_key_event(&mut model3, "Home", KeyMods::default());
+        assert_eq!(tool3.session().unwrap().insertion, 7, "Home on line 2 lands at source index 7 (start of line 2)");
+        tool3.on_key_event(&mut model3, "ArrowUp", KeyMods::default());
+        assert_eq!(tool3.session().unwrap().insertion, 0, "ArrowUp from start of line 2 lands at source index 0");
     }
 }

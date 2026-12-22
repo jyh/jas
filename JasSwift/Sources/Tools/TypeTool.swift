@@ -67,11 +67,12 @@ class TypeTool: CanvasTool {
     func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
         guard let s = session, let (t, lay) = buildLayout(ctx),
               let (x, y) = pointInElement(ctx.document, s.path, x, y) else { return 0 }
+        let cm = CaseMap(text: t)
         if isNudged(t) {
-            return movedHitTest(t, movedRanges(t), x, y)
+            return cm.toSource(movedHitTest(t, movedRanges(t), x, y))
         }
         let scale = letterScale(t)
-        return lay.hitTest((x - t.x) / scale.h, (y - t.y) / scale.v)
+        return cm.toSource(lay.hitTest((x - t.x) / scale.h, (y - t.y) / scale.v))
     }
 
     /// The caret's line `(top, bottom)` in the text's own frame, while one is being typed.
@@ -361,23 +362,27 @@ class TypeTool: CanvasTool {
             s.setInsertion(s.insertion + 1, extend: mods.shift)
             bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate(); return true
         case "ArrowUp", "ArrowDown":
-            if let (_, lay) = buildLayout(ctx) {
-                let np = key == "ArrowUp" ? lay.cursorUp(s.insertion) : lay.cursorDown(s.insertion)
-                s.setInsertion(np, extend: mods.shift)
+            if let (t, lay) = buildLayout(ctx) {
+                let cm = CaseMap(text: t)
+                let drawn = cm.toDrawn(s.insertion)
+                let nextDrawn = key == "ArrowUp" ? lay.cursorUp(drawn) : lay.cursorDown(drawn)
+                s.setInsertion(cm.toSource(nextDrawn), extend: mods.shift)
                 bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
             }
             return true
         case "Home":
-            if let (_, lay) = buildLayout(ctx) {
-                let lineNo = lay.lineForCursor(s.insertion)
-                s.setInsertion(lay.lines[lineNo].start, extend: mods.shift)
+            if let (t, lay) = buildLayout(ctx) {
+                let cm = CaseMap(text: t)
+                let lineNo = lay.lineForCursor(cm.toDrawn(s.insertion))
+                s.setInsertion(cm.toSource(lay.lines[lineNo].start), extend: mods.shift)
                 bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
             }
             return true
         case "End":
-            if let (_, lay) = buildLayout(ctx) {
-                let lineNo = lay.lineForCursor(s.insertion)
-                s.setInsertion(lay.lines[lineNo].end, extend: mods.shift)
+            if let (t, lay) = buildLayout(ctx) {
+                let cm = CaseMap(text: t)
+                let lineNo = lay.lineForCursor(cm.toDrawn(s.insertion))
+                s.setInsertion(cm.toSource(lay.lines[lineNo].end), extend: mods.shift)
                 bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
             }
             return true
@@ -423,7 +428,9 @@ class TypeTool: CanvasTool {
 
         // Selection highlight
         if s.hasSelection {
-            let (lo, hi) = s.selectionRange
+            let cm = CaseMap(text: t)
+            let (srcLo, srcHi) = s.selectionRange
+            let (lo, hi) = (cm.toDrawn(srcLo), cm.toDrawn(srcHi))
             cgCtx.setFillColor(CGColor(srgbRed: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
             if isNudged(t) {
                 for r in movedRanges(t) {

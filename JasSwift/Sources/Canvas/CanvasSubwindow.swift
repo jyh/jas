@@ -1213,7 +1213,8 @@ func movedRanges(_ v: Text) -> [MovedRange] {
         let m = makeMeasurer(family: t.fontFamily ?? v.fontFamily,
                              weight: t.fontWeight ?? v.fontWeight,
                              style: t.fontStyle ?? v.fontStyle, size: size)
-        let ws = letterWidths(t.content, m)
+        let shown = applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content)
+        let ws = letterWidths(shown, m)
         let width = ws.reduce(0, +)
         let dxPx = (t.dx ?? 0) * size
         let end = at + ws.count
@@ -1434,10 +1435,11 @@ func movedLettersBox(_ v: Text) -> (left: Double, top: Double, width: Double, he
 /// Where the caret is drawn in the text's own frame: its top and bottom points.
 /// Mirrors Rust `TypeTool::caret`.
 func caretLine(_ v: Text, _ layout: TextLayout, _ insertion: Int) -> (top: (Double, Double), bottom: (Double, Double)) {
+    let drawnPos = CaseMap(text: v).toDrawn(insertion)
     if isNudged(v) {
-        return movedCaret(v, movedRanges(v), insertion)
+        return movedCaret(v, movedRanges(v), drawnPos)
     }
-    let (x, baseline, _) = layout.cursorXY(insertion)
+    let (x, baseline, _) = layout.cursorXY(drawnPos)
     let size = v.fontSize * parseBaselineShift(v.baselineShift, fontSize: v.fontSize).0, scale = letterScale(v)
     let cx = v.x + x * scale.h
     return ((cx, v.y + (baseline - 0.8 * size) * scale.v), (cx, v.y + (baseline + 0.2 * size) * scale.v))

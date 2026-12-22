@@ -935,3 +935,84 @@ private func pathLetters() -> Double {
         }
     }
 }
+
+/// Row 625: in both type tools (`TypeTool` and `TypeOnPathTool`), after a letter
+/// that expands to two in capitals (`ß` -> `SS`), the caret after `straße` stands
+/// at the end of its line, a press there types after the last letter, and a press
+/// on the left half of the final `E` types before `e`.
+@Test func row625CaretAndPressAfterSharpSInCapitals() throws {
+    // 1. TypeTool
+    let textSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#
+    let doc = svgToDocument(textSvg)
+    let model = Model(document: doc), ctx = context(model)
+    guard case .text(let t) = doc.getElement([0, 0]) else { Issue.record("no text"); return }
+    let lay = anchored(t, textAsDrawn(t).layout)
+    let lineEndX = t.x + lay.lines[0].width
+    let midY = t.y + lay.lines[0].top + lay.lines[0].height * 0.5
+    let tool = TypeTool()
+    click(tool, ctx, (lineEndX - 1.0, midY))
+    let s = try #require(tool.currentSession)
+    s.setInsertion(6, extend: false)
+    let (top, _) = try #require(tool.caret(ctx))
+    #expect(abs(top.0 - lineEndX) < 1e-4, "TypeTool caret after 'straße' in capitals must stand at end of line (\(lineEndX)), got \(top.0)")
+
+    click(tool, ctx, (lineEndX - 1.0, midY))
+    _ = tool.onKeyEvent(ctx, "!", KeyMods())
+    if case .text(let afterEnd) = model.document.getElement([0, 0]) {
+        #expect(afterEnd.content == "straße!", "TypeTool press at end of line must type after last letter")
+    }
+
+    let model2 = Model(document: svgToDocument(textSvg)), ctx2 = context(model2)
+    let tool2 = TypeTool()
+    let eLeftX = t.x + lay.glyphs[6].x + 1.0
+    click(tool2, ctx2, (eLeftX, midY))
+    _ = tool2.onKeyEvent(ctx2, "!", KeyMods())
+    if case .text(let afterMid) = model2.document.getElement([0, 0]) {
+        #expect(afterMid.content == "straß!e", "TypeTool press on left half of final 'E' must type before 'e'")
+    }
+
+    // Multi-line Home/End and ArrowUp/ArrowDown keep source indices exact across `ß` -> `SS`.
+    let multiSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">straße\nstraße</text></g></svg>"
+    let model3 = Model(document: svgToDocument(multiSvg)), ctx3 = context(model3)
+    let tool3 = TypeTool()
+    click(tool3, ctx3, (t.x + 1.0, midY))
+    let s3 = try #require(tool3.currentSession)
+    s3.setInsertion(0, extend: false)
+    _ = tool3.onKeyEvent(ctx3, "End", KeyMods())
+    #expect(s3.insertion == 6, "End on line 1 lands at source index 6 (after 'e')")
+    _ = tool3.onKeyEvent(ctx3, "ArrowDown", KeyMods())
+    #expect(s3.insertion == 13, "ArrowDown from end of line 1 lands at end of line 2 (source index 13)")
+    _ = tool3.onKeyEvent(ctx3, "Home", KeyMods())
+    #expect(s3.insertion == 7, "Home on line 2 lands at source index 7 (start of line 2)")
+    _ = tool3.onKeyEvent(ctx3, "ArrowUp", KeyMods())
+    #expect(s3.insertion == 0, "ArrowUp from start of line 2 lands at source index 0")
+
+    // 2. TypeOnPathTool
+    let pathSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#
+    let pDoc = svgToDocument(pathSvg)
+    guard case .textPath(let tp) = pDoc.getElement([0, 0]) else { Issue.record("no textPath"); return }
+    let pLay = layoutPathLetters(tp.d, startOffset: tp.startOffset, fontSize: tp.fontSize, widths: textPerCharWidths(tp.tspans, element: tp))
+    let endPos = try #require(pLay.cursorPos(7))
+
+    let pModel = Model(document: pDoc), pCtx = context(pModel)
+    let pTool = TypeOnPathTool()
+    click(pTool, pCtx, (endPos.0 - 1.0, endPos.1))
+    let ps = try #require(pTool.currentSession)
+    ps.setInsertion(6, extend: false)
+    let pCaret = try #require(pTool.caretPos(pCtx))
+    #expect(abs(pCaret.0 - endPos.0) < 1e-4 && abs(pCaret.1 - endPos.1) < 1e-4,
+            "TypeOnPathTool caret after 'straße' in capitals must stand at drawn end (\(endPos.0), \(endPos.1)), got (\(pCaret.0), \(pCaret.1))")
+    _ = pTool.onKeyEvent(pCtx, "!", KeyMods())
+    if case .textPath(let afterEnd) = pModel.document.getElement([0, 0]) {
+        #expect(afterEnd.content == "straße!", "TypeOnPathTool press at end of path text must type after last letter")
+    }
+
+    let pModel2 = Model(document: svgToDocument(pathSvg)), pCtx2 = context(pModel2)
+    let pTool2 = TypeOnPathTool()
+    let g6 = pLay.glyphs[6]
+    click(pTool2, pCtx2, (g6.cx - g6.width * 0.4, g6.cy))
+    _ = pTool2.onKeyEvent(pCtx2, "!", KeyMods())
+    if case .textPath(let afterMid) = pModel2.document.getElement([0, 0]) {
+        #expect(afterMid.content == "straß!e", "TypeOnPathTool press on left half of final 'E' must type before 'e'")
+    }
+}

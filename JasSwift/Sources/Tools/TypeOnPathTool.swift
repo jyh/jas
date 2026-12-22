@@ -14,14 +14,6 @@ private let offsetHandleRadius: Double = 5.0
 private func nowMs() -> Double { textEditNowMs() }
 private func cursorVisible(_ epochMs: Double) -> Bool { textEditCursorVisible(epochMs) }
 
-private struct PathRender {
-    let d: [PathCommand]
-    let startOffset: Double
-    let fontSize: Double
-    let fill: Fill?
-    let stroke: Stroke?
-}
-
 class TypeOnPathTool: CanvasTool {
     var dragStart: (Double, Double)?
     var dragEnd: (Double, Double)?
@@ -39,21 +31,25 @@ class TypeOnPathTool: CanvasTool {
 
     var currentSession: TextEditSession? { session }
 
-    private func buildLayout(_ ctx: ToolContext) -> (PathRender, PathTextLayout)? {
+    private func buildLayout(_ ctx: ToolContext) -> (TextPath, PathTextLayout)? {
         guard let s = session, s.target == .textPath else { return nil }
         guard pathIsValid(ctx.document, s.path) else { return nil }
-        guard case .textPath(let tp) = ctx.document.getElement(s.path) else { return nil }
+        guard case .textPath(var tp) = ctx.document.getElement(s.path) else { return nil }
+        if tp.content != s.content { tp = tp.withTspans([Tspan(id: 0, content: s.content)]) }
         let lay = layoutPathLetters(tp.d, startOffset: tp.startOffset, fontSize: tp.fontSize,
                                     widths: textPerCharWidths(tp.tspans, element: tp))
-        let pr = PathRender(d: tp.d, startOffset: tp.startOffset,
-                            fontSize: tp.fontSize, fill: tp.fill, stroke: tp.stroke)
-        return (pr, lay)
+        return (tp, lay)
+    }
+
+    func caretPos(_ ctx: ToolContext) -> (Double, Double, Double)? {
+        guard let s = session, let (tp, lay) = buildLayout(ctx) else { return nil }
+        return lay.cursorPos(CaseMap(textPath: tp).toDrawn(s.insertion))
     }
 
     private func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
-        guard let s = session, let (_, lay) = buildLayout(ctx),
+        guard let s = session, let (tp, lay) = buildLayout(ctx),
               let (x, y) = pointInElement(ctx.document, s.path, x, y) else { return 0 }
-        return lay.hitTest(x, y)
+        return CaseMap(textPath: tp).toSource(lay.hitTest(x, y))
     }
 
     private func syncToModel(_ ctx: ToolContext) {
@@ -475,16 +471,18 @@ class TypeOnPathTool: CanvasTool {
         }
 
         // Editing overlay: selection highlight + caret
-        guard let s = session, let (pr, lay) = buildLayout(ctx) else { return }
+        guard let s = session, let (tp, lay) = buildLayout(ctx) else { return }
+        let cm = CaseMap(textPath: tp)
         let place = onCanvas(ctx.model, s.path)
-        let (up, down) = (-pr.fontSize * 0.8, pr.fontSize * 0.2)
+        let (up, down) = (-tp.fontSize * 0.8, tp.fontSize * 0.2)
         // A point `along` the curve and `below` it at a letter's own angle.
         func at(_ p: (x: Double, y: Double, angle: Double), _ along: Double, _ below: Double) -> CGPoint {
             place(p.x + cos(p.angle) * along - sin(p.angle) * below, p.y + sin(p.angle) * along + cos(p.angle) * below)
         }
 
         if s.hasSelection {
-            let (lo, hi) = s.selectionRange
+            let (srcLo, srcHi) = s.selectionRange
+            let (lo, hi) = (cm.toDrawn(srcLo), cm.toDrawn(srcHi))
             cgCtx.setFillColor(CGColor(srgbRed: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
             for g in lay.glyphs where g.idx >= lo && g.idx < hi && !g.overflow {
                 let (p, half) = ((g.cx, g.cy, g.angle), g.width / 2)
@@ -494,10 +492,10 @@ class TypeOnPathTool: CanvasTool {
             }
         }
 
-        if cursorVisible(s.blinkEpochMs), let p = lay.cursorPos(s.insertion) {
+        if cursorVisible(s.blinkEpochMs), let p = lay.cursorPos(cm.toDrawn(s.insertion)) {
             let color: Color
-            if let f = pr.fill { color = f.color }
-            else if let st = pr.stroke { color = st.color }
+            if let f = tp.fill { color = f.color }
+            else if let st = tp.stroke { color = st.color }
             else { color = Color(r: 0, g: 0, b: 0) }
             let (cr, cg, cb, _) = color.toRgba()
             cgCtx.setStrokeColor(CGColor(srgbRed: cr, green: cg, blue: cb, alpha: 1.0))
