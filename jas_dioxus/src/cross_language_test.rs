@@ -9746,6 +9746,7 @@ pub(crate) mod tests {
                                opacity: 50.0, location: 100.0, midpoint_to_next: 50.0 },
             ],
             nodes: vec![],
+            ..Gradient::default()
         })
     }
 

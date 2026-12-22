@@ -14292,6 +14292,7 @@ mod tests {
                 GradientStop { color: Color::rgb(0.0, 0.0, 1.0), opacity: 100.0, location: 100.0, midpoint_to_next: 50.0 },
             ],
             nodes: Vec::new(),
+            ..Gradient::default()
         };
         let mut st = AppState::new();
         st.fill_on_top = true;
@@ -14760,6 +14761,7 @@ mod tests {
                 GradientStop { color: Color::WHITE, opacity: 100.0, location: 100.0, midpoint_to_next: 50.0 },
             ],
             nodes: Vec::new(),
+            ..Gradient::default()
         };
         let mut st = AppState::new();
         st.fill_on_top = true;
@@ -17134,6 +17136,7 @@ mod tests {
                 GradientStop { color: Color::rgb(0.0, 0.0, 1.0), opacity: 100.0, location: 100.0, midpoint_to_next: 50.0 },
             ],
             nodes: Vec::new(),
+            ..Gradient::default()
         };
         let addr = crate::workspace::workspace::PanelAddr {
             group: crate::workspace::workspace::GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },

@@ -229,10 +229,11 @@ Three types, selected via `LINEAR_BUTTON` / `RADIAL_BUTTON` /
 
 ### Where a radial stands, and how far a gradient goes
 
-*Designed 2026-12-21; not built. Until it is, every app draws a radial as a
-circle on the middle of the element's box, with
-`max(width, height) / 2 × aspect_ratio / 100` as its radius, and reads no
-`angle` for it. That is not what the section above says.*
+*Designed 2026-12-21, in four steps (below). Step 1 is built: the fields are in
+the model, and every codec keeps them. Until step 2, every app draws a radial as
+a circle on the middle of the element's box, with
+`max(width, height) / 2 × radius / 100 × aspect_ratio / 100` as its radius, and
+reads no `angle` for it. That is not what the section above says.*
 
 A radial of another program has a centre, a focus, a radius, an oval and a
 turn, and any gradient may repeat or mirror past its end. The model had a
@@ -640,6 +641,7 @@ When the value is a gradient object:
 | `gradient.type`            | `linear` / `radial` / `freeform` | required          |
 | `gradient.angle`           | number (−180..+180)      | `0` (linear/radial only)  |
 | `gradient.aspect_ratio`    | number (1–1000, percent) | `100` (linear/radial only)|
+| `gradient.radius`, `.center_x`, `.center_y`, `.focus_x`, `.focus_y`, `.spread_method` | see *Where a radial stands, and how far a gradient goes* | each omitted at its default |
 | `gradient.method`          | `classic` / `smooth` / `points` / `lines` | per-type default |
 | `gradient.dither`          | boolean                  | `false`                   |
 | `gradient.stroke_sub_mode` | `within` / `along` / `across` | `within` (stroke only) |

@@ -48,6 +48,11 @@ a commit in the PR declares why, on its own line: `Baseline-Refreeze: <item>: <r
 cause: `selection.drag` was re-frozen once because the app had been wrong, and once because the box's desktop moved
 the window. The declaration makes that a named act a reviewer reads, never a silent one.
 
+A baseline is written by the running app and never by hand. When an item's golden moves while no Windows box is there to
+freeze it again, `e2e_baselines/awaiting_refreeze.json` names the item and the golden it waits for; the harness
+self-test (audit C) then lets the frozen document differ from that golden alone, and the nightly fails the item until it
+is frozen. The commit that freezes it takes the row out: audit C fails a row that nothing needs.
+
 **A change to what is drawn has its release note.** `RELEASE_NOTES.md` has an entry for every change to what a saved
 document renders. A PR that changes a file of a painting corpus (`test_fixtures/paint/`, `svg_*/`, `text_bounds/`,
 `brush_overrides/`), or an existing file of `svg/` or `expected/`, adds an entry, or a commit in it says why none is

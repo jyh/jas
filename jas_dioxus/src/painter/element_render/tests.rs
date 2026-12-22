@@ -12,7 +12,7 @@
 //! `cargo test -p jas_dioxus regenerate_reference_goldens -- --ignored`.
 
 use super::{
-    element_needs_legacy, emit_element, emit_shape, subtree_needs_legacy,
+    element_needs_legacy, emit_element, emit_shape, resolve_gradient, subtree_needs_legacy,
 };
 use crate::painter::capability::{Capability, Caps};
 use crate::painter::recording::Command;
@@ -79,6 +79,29 @@ fn radial_grad() -> Box<Gradient> {
         ],
         ..Gradient::default()
     })
+}
+
+/// A radial is a circle on the middle of the box, as wide as its two numbers
+/// say together, and one from a file of before is as wide as it was.
+#[test]
+fn a_radials_circle_is_as_wide_as_its_numbers_say() {
+    let bbox = (10.0, 20.0, 40.0, 30.0);
+    let radius = |g: &Gradient| match resolve_gradient(g, bbox) {
+        Some(crate::painter::Brush::Radial(r)) => {
+            assert_eq!((r.x0, r.y0, r.r0, r.x1, r.y1), (30.0, 35.0, 0.0, 30.0, 35.0));
+            r.r1
+        }
+        other => panic!("a radial, not {other:?}"),
+    };
+    // Half the longer side is 20.
+    for (percent, aspect_ratio, want) in [(100.0, 100.0, 20.0), (50.0, 100.0, 10.0), (100.0, 150.0, 30.0), (50.0, 150.0, 15.0), (0.0, 100.0, 0.2)] {
+        let g = Gradient { radius: percent, aspect_ratio, ..*radial_grad() };
+        assert!((radius(&g) - want).abs() < 1e-9, "{percent} and {aspect_ratio}: {}", radius(&g));
+    }
+    let mut old: serde_json::Value = serde_json::from_str(&crate::geometry::test_json::gradient_json(&radial_grad())).unwrap();
+    old["aspect_ratio"] = serde_json::json!(150.0);
+    let old = crate::geometry::test_json::parse_gradient(&old).expect("a gradient");
+    assert!((radius(&old) - 30.0).abs() < 1e-9, "a file of before: {}", radius(&old));
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64, f: Option<Fill>, s: Option<Stroke>) -> Element {

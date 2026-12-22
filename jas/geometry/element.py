@@ -372,6 +372,14 @@ class StrokeSubMode(Enum):
     ACROSS = "across"
 
 
+class SpreadMethod(Enum):
+    """What a linear or a radial gradient does past its last stop, as SVG's
+    `spreadMethod` (GRADIENT.md)."""
+    PAD = "pad"
+    REFLECT = "reflect"
+    REPEAT = "repeat"
+
+
 @dataclass(frozen=True)
 class GradientStop:
     """A single color stop inside a linear/radial gradient.
@@ -407,9 +415,43 @@ class Gradient:
     stroke_sub_mode: StrokeSubMode = StrokeSubMode.WITHIN
     stops: tuple[GradientStop, ...] = ()
     nodes: tuple[GradientNode, ...] = ()
+    # Where a radial stands: its first half-axis in percent of half the longer
+    # side of the box (`aspect_ratio` is the second in percent of the first),
+    # its centre and its focus as fractions of the box. No focus is the centre.
+    radius: float = 100.0
+    center_x: float = 0.5
+    center_y: float = 0.5
+    focus_x: float | None = None
+    focus_y: float | None = None
+    spread_method: SpreadMethod = SpreadMethod.PAD
+
+    def placed(self) -> list[tuple[str, float]]:
+        """The numbers of a radial's place that are written: each that is not
+        its default, and the radius of an oval always. A radial with an
+        aspect ratio and no radius is one from before there was a radius
+        (`from_before`)."""
+        oval = self.type == GradientType.RADIAL and self.aspect_ratio != 100.0
+        return [(k, v) for k, v, said in (
+            ("radius", self.radius, self.radius != 100.0 or oval),
+            ("center_x", self.center_x, self.center_x != 0.5),
+            ("center_y", self.center_y, self.center_y != 0.5),
+            ("focus_x", self.focus_x, self.focus_x is not None),
+            ("focus_y", self.focus_y, self.focus_y is not None),
+        ) if said]
+
+    def from_before(self, says_radius: bool) -> "Gradient":
+        """This gradient as it was meant. Until 2026-12 a radial's aspect ratio
+        was its radius, and nothing drew its angle (GRADIENT.md, *A file from
+        before*)."""
+        if says_radius or self.type != GradientType.RADIAL or self.aspect_ratio == 100.0:
+            return self
+        return dataclasses.replace(self, radius=self.aspect_ratio, aspect_ratio=100.0, angle=0.0)
 
     def to_json(self) -> dict:
+        spread = {} if self.spread_method == SpreadMethod.PAD else {"spread_method": self.spread_method.value}
         return {
+            **dict(self.placed()),
+            **spread,
             "type": self.type.value,
             "angle": self.angle,
             "aspect_ratio": self.aspect_ratio,
@@ -443,6 +485,7 @@ class Gradient:
             method=GradientMethod(data.get("method", "classic")),
             dither=bool(data.get("dither", False)),
             stroke_sub_mode=StrokeSubMode(data.get("stroke_sub_mode", "within")),
+            **gradient_place(data),
             stops=tuple(
                 GradientStop(
                     color=s["color"],
@@ -462,7 +505,24 @@ class Gradient:
                 )
                 for n in data.get("nodes") or []
             ),
-        )
+        ).from_before(says_radius="radius" in data)
+
+
+def gradient_place(data: dict) -> dict:
+    """The fields of a `Gradient` that say where a radial stands and how far a
+    gradient goes, out of its JSON. A spread nobody knows is a pad."""
+    def number(key: str, default: float | None) -> float | None:
+        v = data.get(key)
+        return default if v is None else float(v)
+    spread = data.get("spread_method")
+    return {
+        "radius": number("radius", 100.0),
+        "center_x": number("center_x", 0.5),
+        "center_y": number("center_y", 0.5),
+        "focus_x": number("focus_x", None),
+        "focus_y": number("focus_y", None),
+        "spread_method": next((s for s in SpreadMethod if s.value == spread), SpreadMethod.PAD),
+    }
 
 
 @dataclass(frozen=True)

@@ -2676,23 +2676,83 @@ function Get-SbProbeDoc([string]$Body) {
     if ($sha -cne $rec) { return $null }
     $got
 }
-Test-Case 'audit C: every baseline''s live document passes the read-back comparator against its golden (the whole baseline corpus)' {
-    $dirs = @(Get-ChildItem (Join-Path $aRoot 'prototypes\sb_winui\e2e_baselines') -Directory)
+# A golden can move while the Windows box is off. Its record is then the old
+# document, and nobody may write a new one by hand: it says what the running app
+# said. `e2e_baselines/awaiting_refreeze.json` names such an item with the first
+# 16 of its golden's sha-256. An item it names may differ; one that passes, one
+# whose golden has moved again, and one that is no baseline are each a failure.
+function Get-SbDocAudit([string]$Scripts, [string]$Baselines) {
     $bad = New-Object System.Collections.Generic.List[string]; $n = 0
+    $await = @{}
+    $af = Join-Path $Baselines 'awaiting_refreeze.json'
+    if (Test-Path $af) {
+        $aj = [System.IO.File]::ReadAllText($af, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        foreach ($e in @($aj.items)) { $await[$e.item] = $e.golden_sha }
+    }
+    $dirs = @(Get-ChildItem $Baselines -Directory)
     foreach ($d in $dirs) {
-        $sc = Join-Path $aRoot "test_fixtures\input_scripts\$($d.Name).json"
+        $sc = Join-Path $Scripts "$($d.Name).json"
         $pf = Join-Path $d.FullName 'probe.json'
         if (-not (Test-Path $sc) -or -not (Test-Path $pf)) { $bad.Add("$($d.Name):missing"); continue }
         $s = [System.IO.File]::ReadAllText($sc, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
         $got = Get-SbProbeDoc ([System.IO.File]::ReadAllText($pf, [System.Text.Encoding]::UTF8))
         if ($null -eq $got) { $bad.Add("$($d.Name):no doc slice matching doc_sha"); continue }
-        $want = [System.IO.File]::ReadAllText((Join-Path $aRoot "test_fixtures\input_scripts\$($s.expected_json)"), [System.Text.Encoding]::UTF8)
+        $want = [System.IO.File]::ReadAllText((Join-Path $Scripts $s.expected_json), [System.Text.Encoding]::UTF8)
         $n++
         $v = Compare-SbReadBack -Got $got -Want $want
-        if ($v -notlike 'PASS*') { $bad.Add("$($d.Name):$v") }
+        if (-not $await.ContainsKey($d.Name)) {
+            if ($v -notlike 'PASS*') { $bad.Add("$($d.Name):$v") }
+            continue
+        }
+        $sha = $await[$d.Name]
+        $await.Remove($d.Name)
+        $now = [BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($want))).Replace('-', '').ToLowerInvariant().Substring(0, 16)
+        if ($v -like 'PASS*') { $bad.Add("$($d.Name):awaits a refreeze and needs none") }
+        elseif ($now -cne $sha) { $bad.Add("$($d.Name):awaits a refreeze for the golden $sha and it is $now") }
     }
+    foreach ($k in @($await.Keys)) { $bad.Add("$($k):awaits a refreeze and is no baseline") }
     "compared=$(if ($n -ge 100) { 'corpus' } else { $n }) failed=$($bad.Count)$(if ($bad.Count) { ' ' + (($bad | Select-Object -First 3) -join ' | ') })"
+}
+Test-Case 'audit C: every baseline''s live document passes the read-back comparator against its golden (the whole baseline corpus)' {
+    Get-SbDocAudit (Join-Path $aRoot 'test_fixtures\input_scripts') (Join-Path $aRoot 'prototypes\sb_winui\e2e_baselines')
 } 'compared=corpus failed=0'
+# One item of the corpus whose golden is moved on purpose, so the only thing that
+# varies between these cases is what the ledger says of it.
+function Get-SbAwaitCase([bool]$MoveGolden, [string]$LedgerItem, [string]$LedgerSha) {
+    $t = Join-Path ([System.IO.Path]::GetTempPath()) ('sb-await-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $ts = Join-Path $t 'scripts'; $tb = Join-Path $t 'baselines'; $ti = Join-Path $tb 'align.bottom'
+        New-Item -ItemType Directory -Force -Path $ts, $ti | Out-Null
+        Copy-Item (Join-Path $aRoot 'prototypes\sb_winui\e2e_baselines\align.bottom\probe.json') $ti
+        $from = Join-Path $aRoot 'test_fixtures\input_scripts'
+        Copy-Item (Join-Path $from 'align.bottom.json') $ts
+        $golden = [System.IO.File]::ReadAllText((Join-Path $from 'align.bottom.expected.json'), [System.Text.Encoding]::UTF8)
+        if ($MoveGolden) { $golden = $golden.Replace('"selected_layer":0', '"selected_layer":7') }
+        [System.IO.File]::WriteAllText((Join-Path $ts 'align.bottom.expected.json'), $golden)
+        $sha = [BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($golden))).Replace('-', '').ToLowerInvariant().Substring(0, 16)
+        if ($LedgerItem) {
+            $rec = if ($LedgerSha) { $LedgerSha } else { $sha }
+            [System.IO.File]::WriteAllText((Join-Path $tb 'awaiting_refreeze.json'), '{"items":[{"item":"' + $LedgerItem + '","golden_sha":"' + $rec + '"}]}')
+        }
+        $r = Get-SbDocAudit $ts $tb
+        if ($r.Contains('FAIL(')) { $r.Substring(0, $r.IndexOf('FAIL(') + 4) } else { $r.Replace($sha, 'NOW') }
+    } finally { Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue }
+}
+Test-Case 'audit C: CONTROL -- an item whose golden stands passes, and one whose golden moved fails' {
+    (Get-SbAwaitCase $false '' '') + ' / ' + (Get-SbAwaitCase $true '' '')
+} 'compared=1 failed=0 / compared=1 failed=1 align.bottom:FAIL'
+Test-Case 'audit C: a moved golden that the ledger names by its sha awaits its refreeze' {
+    Get-SbAwaitCase $true 'align.bottom' ''
+} 'compared=1 failed=0'
+Test-Case 'audit C: a golden that moved again is not the one the ledger names' {
+    Get-SbAwaitCase $true 'align.bottom' '0000000000000000'
+} 'compared=1 failed=1 align.bottom:awaits a refreeze for the golden 0000000000000000 and it is NOW'
+Test-Case 'audit C: a ledger row outlives its refreeze' {
+    Get-SbAwaitCase $false 'align.bottom' ''
+} 'compared=1 failed=1 align.bottom:awaits a refreeze and needs none'
+Test-Case 'audit C: a ledger row names no baseline' {
+    Get-SbAwaitCase $false 'align.botom' ''
+} 'compared=1 failed=1 align.botom:awaits a refreeze and is no baseline'
 
 # E. jas STATUS-flask 1047 item 3 (row 293's twin): the input scripts and the
 # e2e baselines are ONE population. Audit C fails a baseline with no script;

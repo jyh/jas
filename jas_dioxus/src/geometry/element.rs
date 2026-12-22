@@ -395,6 +395,17 @@ pub enum StrokeSubMode {
     Across,
 }
 
+/// What a linear or a radial gradient does past its last stop, as SVG's
+/// `spreadMethod`. See GRADIENT.md.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpreadMethod {
+    #[default]
+    Pad,
+    Reflect,
+    Repeat,
+}
+
 /// A single color stop inside a linear/radial gradient.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GradientStop {
@@ -440,7 +451,8 @@ pub struct Gradient {
     /// Angle in degrees, −180..+180. Linear/radial only. Default 0.
     #[serde(default)]
     pub angle: f64,
-    /// Aspect ratio as a percentage, 1–1000. Linear/radial only.
+    /// Aspect ratio as a percentage, 1–1000. Linear/radial only: a radial's
+    /// second half-axis in percent of its first ([`Self::radius`]).
     /// 100 = isotropic (circle for radial). Default 100.
     #[serde(default = "default_aspect_ratio")]
     pub aspect_ratio: f64,
@@ -457,10 +469,32 @@ pub struct Gradient {
     /// Nodes for freeform gradients. Empty for linear/radial.
     #[serde(default)]
     pub nodes: Vec<GradientNode>,
+    /// A radial's first half-axis, in percent of half the longer side of the
+    /// box. Default 100. (GRADIENT.md, *Where a radial stands*.)
+    #[serde(default = "default_aspect_ratio")]
+    pub radius: f64,
+    /// A radial's centre, as fractions of the box. Default the middle.
+    #[serde(default = "default_center")]
+    pub center_x: f64,
+    #[serde(default = "default_center")]
+    pub center_y: f64,
+    /// Where a radial's first stop is, as fractions of the box. None is the
+    /// centre.
+    #[serde(default)]
+    pub focus_x: Option<f64>,
+    #[serde(default)]
+    pub focus_y: Option<f64>,
+    /// What a linear or a radial does past its last stop.
+    #[serde(default)]
+    pub spread_method: SpreadMethod,
 }
 
 fn default_aspect_ratio() -> f64 {
     100.0
+}
+
+fn default_center() -> f64 {
+    0.5
 }
 
 impl Default for Gradient {
@@ -474,11 +508,49 @@ impl Default for Gradient {
             stroke_sub_mode: StrokeSubMode::default(),
             stops: Vec::new(),
             nodes: Vec::new(),
+            radius: 100.0,
+            center_x: 0.5,
+            center_y: 0.5,
+            focus_x: None,
+            focus_y: None,
+            spread_method: SpreadMethod::default(),
         }
     }
 }
 
 impl Gradient {
+    /// The numbers of a radial's place that are written: each that is not its
+    /// default, and the radius of an oval always. A radial with an aspect ratio
+    /// and no radius is one from before there was a radius
+    /// ([`Self::from_before`]).
+    pub(crate) fn placed(&self) -> Vec<(&'static str, f64)> {
+        let oval = self.gtype == GradientType::Radial && self.aspect_ratio != 100.0;
+        let mut out = Vec::new();
+        if self.radius != 100.0 || oval { out.push(("radius", self.radius)); }
+        if self.center_x != 0.5 { out.push(("center_x", self.center_x)); }
+        if self.center_y != 0.5 { out.push(("center_y", self.center_y)); }
+        if let Some(x) = self.focus_x { out.push(("focus_x", x)); }
+        if let Some(y) = self.focus_y { out.push(("focus_y", y)); }
+        out
+    }
+
+    /// This gradient as it was meant. Until 2026-12 a radial's aspect ratio was
+    /// its radius, and nothing drew its angle (GRADIENT.md, *A file from
+    /// before*).
+    pub(crate) fn from_before(self, says_radius: bool) -> Self {
+        if says_radius || self.gtype != GradientType::Radial || self.aspect_ratio == 100.0 {
+            return self;
+        }
+        Gradient { radius: self.aspect_ratio, aspect_ratio: 100.0, angle: 0.0, ..self }
+    }
+
+    /// The radius of the circle that a radial is drawn as on a box `w` by `h`.
+    /// The oval is not drawn yet: its two numbers make one circle, as they did
+    /// when they were one (GRADIENT.md, the four steps).
+    pub(crate) fn circle_radius(&self, w: f64, h: f64) -> f64 {
+        (w.max(h) / 2.0) * (self.radius / 100.0 * self.aspect_ratio / 100.0).max(0.01)
+    }
+
     /// The seed table's gradient (GRADIENT.md §Promotion to gradient): from a
     /// solid colour `C`, `[C@0, #ffffff@100]`; from none,
     /// `[#000000@0, #ffffff@100]`; linear, 0°, 100 %, classic, no dither,
@@ -4453,6 +4525,7 @@ mod tests {
                 },
             ],
             nodes: Vec::new(),
+            ..Gradient::default()
         };
         let json = serde_json::to_string(&g).unwrap();
         let parsed: Gradient = serde_json::from_str(&json).unwrap();
@@ -4474,6 +4547,7 @@ mod tests {
                 GradientStop { color: Color::rgb(0.0, 0.0, 0.0), opacity:   0.0, location: 100.0, midpoint_to_next: 50.0 },
             ],
             nodes: Vec::new(),
+            ..Gradient::default()
         };
         let json = serde_json::to_string(&g).unwrap();
         let parsed: Gradient = serde_json::from_str(&json).unwrap();
@@ -4494,6 +4568,7 @@ mod tests {
                 GradientNode { x: 0.25, y: 0.25, color: Color::rgb(1.0, 0.0, 0.0), opacity: 100.0, spread: 30.0 },
                 GradientNode { x: 0.75, y: 0.75, color: Color::rgb(0.0, 0.0, 1.0), opacity: 100.0, spread: 25.0 },
             ],
+            ..Gradient::default()
         };
         let json = serde_json::to_string(&g).unwrap();
         let parsed: Gradient = serde_json::from_str(&json).unwrap();
@@ -4526,6 +4601,7 @@ mod tests {
                 GradientStop { color: Color::rgb(0.0, 0.0, 1.0), opacity: 100.0, location: 100.0, midpoint_to_next: 50.0 },
             ],
             nodes: Vec::new(),
+            ..Gradient::default()
         };
         let el = RectElem {
             x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,

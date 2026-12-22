@@ -901,8 +901,7 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
             GradientStop(color: $0.color, opacity: $0.opacity, location: ($0.location * 1e9).rounded() / 1e9,
                          midpointToNext: $0.midpointToNext)
         }
-        return Gradient(type: .linear, angle: angle, aspectRatio: 100, method: .classic, dither: false,
-                        strokeSubMode: .within, stops: stops, nodes: [])
+        return Gradient(type: .linear, angle: angle, stops: stops)
     }
     let half = max(bw, bh) / 2
     let r: Double
@@ -912,9 +911,8 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
     } else {
         r = numObb("r", 0.5) * max(bw, bh)
     }
-    let aspect = half > 0 ? min(max(100 * r / half, 1), 1000) : 100
-    return Gradient(type: .radial, angle: 0, aspectRatio: aspect, method: .classic, dither: false,
-                    strokeSubMode: .within, stops: def.stops, nodes: [])
+    let radius = half > 0 ? min(max(100 * r / half, 1), 1000) : 100
+    return Gradient(type: .radial, stops: def.stops, radius: radius)
 }
 
 /// The standard gradient elements the export in progress has written, so
@@ -953,7 +951,7 @@ private func standardGradientXml(_ id: String, _ g: Gradient, _ bbox: GradientBB
         let (dx, dy) = (cos(rad) * hd, -sin(rad) * hd)
         xml = "    <linearGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" x1=\"\(fmtFull(px(cx - dx)))\" y1=\"\(fmtFull(px(cy - dy)))\" x2=\"\(fmtFull(px(cx + dx)))\" y2=\"\(fmtFull(px(cy + dy)))\">\n"
     } else {
-        let r = (max(bw, bh) / 2) * max(g.aspectRatio / 100, 0.01)
+        let r = g.circleRadius(bw, bh)
         xml = "    <radialGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" cx=\"\(fmtFull(px(cx)))\" cy=\"\(fmtFull(px(cy)))\" r=\"\(fmtFull(px(r)))\">\n"
     }
     for st in g.stops {

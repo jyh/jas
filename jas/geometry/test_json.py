@@ -24,7 +24,7 @@ from geometry.element import (
     CompoundOperation, CompoundShape, RecordedElem, ReferenceElem,
     GeneratedElem, LiveElement, TransformedElem,
     BlendMode, FillRule, Gradient, GradientMethod, GradientNode, GradientStop,
-    GradientType, Mask, StrokeAlign, StrokeSubMode, StrokeWidthPoint,
+    GradientType, Mask, SpreadMethod, StrokeAlign, StrokeSubMode, StrokeWidthPoint, gradient_place,
 )
 from geometry.normalize import dedupe_element_ids
 
@@ -246,6 +246,10 @@ def gradient_json(g: Gradient) -> str:
         s_o.num("opacity", st.opacity)
         stops.append(s_o.build())
     o.raw("stops", _json_array(stops))
+    for key, value in g.placed():
+        o.num(key, value)
+    if g.spread_method != SpreadMethod.PAD:
+        o.str("spread_method", g.spread_method.value)
     o.str("stroke_sub_mode", g.stroke_sub_mode.value)
     o.str("type", g.type.value)
     return o.build()
@@ -1145,6 +1149,7 @@ def parse_gradient(v) -> Gradient | None:
         dither=bool(v.get("dither", False)),
         stroke_sub_mode=_enum_or(StrokeSubMode, v.get("stroke_sub_mode"),
                                  StrokeSubMode.WITHIN),
+        **gradient_place(v),
         stops=tuple(
             GradientStop(color="#" + _parse_color(st["color"]).to_hex(),
                          location=float(st.get("location", 0.0)),
@@ -1157,7 +1162,7 @@ def parse_gradient(v) -> Gradient | None:
                          opacity=float(n.get("opacity", 100.0)),
                          spread=float(n.get("spread", 25.0)))
             for n in v.get("nodes") or []),
-    )
+    ).from_before(says_radius="radius" in v)
 
 
 def _parse_mask(v) -> Mask | None:

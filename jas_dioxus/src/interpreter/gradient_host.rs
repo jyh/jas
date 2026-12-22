@@ -1053,6 +1053,56 @@ mod tests {
         assert_eq!(fill_gradient(&m, 0), Some(held));
     }
 
+    /// Every way the panel edits a gradient changes what it names and nothing
+    /// else: a radial keeps its radius, its centre, its focus and its spread.
+    /// Uniform and mixed. Swift twin: `anEditOfAGradientKeepsWhereItStands`.
+    #[test]
+    fn an_edit_of_a_gradient_keeps_where_it_stands() {
+        use crate::geometry::element::{GradientMethod, SpreadMethod, StrokeSubMode};
+        let stop = |color, location, midpoint_to_next| GradientStop { color, opacity: 90.0, location, midpoint_to_next };
+        let a = Gradient {
+            gtype: GradientType::Radial, angle: 15.0, aspect_ratio: 60.0, method: GradientMethod::Smooth, dither: true,
+            stroke_sub_mode: StrokeSubMode::Along, nodes: Vec::new(),
+            stops: vec![stop(RED, 0.0, 40.0), stop(BLUE, 50.0, 60.0), stop(Color::WHITE, 100.0, 50.0)],
+            radius: 120.0, center_x: 0.3, center_y: 0.7, focus_x: Some(0.4), focus_y: Some(0.6),
+            spread_method: SpreadMethod::Repeat,
+        };
+        let b = Gradient { center_x: 0.1, focus_x: None, ..a.clone() };
+        type Edit = Box<dyn Fn(&mut Model)>;
+        let field = |key: &'static str, value: Value| -> (&'static str, Edit) {
+            (key, Box::new(move |m| assert!(apply_render_key(m, true, key, &value), "{key}")))
+        };
+        let edits: Vec<(&str, Edit)> = vec![
+            ("the slider's list", Box::new(|m| assert!(apply_stops(m, true, &stops_to_json(&seed_gradient(None).stops))))),
+            ("a stop's opacity", Box::new(|m| { apply_stop_edit(m, true, "opacity", &json!(33.0), 1).unwrap(); })),
+            ("a midpoint", Box::new(|m| apply_midpoint_edit(m, true, &json!(10.0), 0).unwrap())),
+            field("gradient_type", json!("linear")),
+            field("gradient_angle", json!(77.0)),
+            field("gradient_aspect_ratio", json!(45.0)),
+            field("gradient_method", json!("classic")),
+            field("gradient_dither", json!(false)),
+            field("gradient_stroke_sub_mode", json!("within")),
+        ];
+        for (label, held) in [("one gradient", [&a, &a]), ("two gradients", [&a, &b])] {
+            for (name, edit) in &edits {
+                let shapes = held.iter().map(|g| {
+                    let mut e = rect(Some(BLUE));
+                    if let crate::geometry::element::Element::Rect(r) = &mut e { r.fill_gradient = Some(Box::new((*g).clone())); }
+                    e
+                }).collect();
+                let mut m = model_with(shapes, &[0, 1]);
+                edit(&mut m);
+                for (i, was) in held.iter().enumerate() {
+                    let now = fill_gradient(&m, i).expect("a gradient");
+                    let at = format!("{label}, {name}, member {i}");
+                    assert_ne!(&now, *was, "{at}: the edit did nothing, so this asks nothing");
+                    let place = |g: &Gradient| (g.radius, g.center_x, g.center_y, g.focus_x, g.focus_y, g.spread_method);
+                    assert_eq!(place(&now), place(was), "{at}");
+                }
+            }
+        }
+    }
+
     /// GRADIENT.md §Multi-selection: "Each control is evaluated independently"
     /// and "any edit applies to every element": on a MIXED selection a field
     /// commit sets THAT FIELD on each member's own gradient, and a member with

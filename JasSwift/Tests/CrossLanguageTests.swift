@@ -132,14 +132,23 @@ private func withoutJasGradients(_ svg: String) -> String {
 /// I1b-2b, the twin of Rust's `…_is_saved_as_a_standard_one…` arms: a jas
 /// gradient is ALSO written as a standard SVG gradient, so with the `jas:`
 /// record stripped, re-importing gives back the angle and stops (linear, on a
-/// stroked non-square rect) and the aspect (radial, on a stroke). Tolerance
+/// stroked non-square rect) and the radius (radial, on a stroke). Tolerance
 /// 1e-3 for the root's four-decimal viewBox, as the Rust arm explains.
+/// A radius, an aspect ratio and both: each is one circle until the oval is
+/// drawn, and the file says that circle.
 @Test func svgJasGradientIsSavedAsAStandardOne() {
+    for (radius, aspectRatio, circle) in [(70.0, 100.0, 70.0), (100.0, 70.0, 70.0), (80.0, 50.0, 40.0)] {
+        savedAsAStandardGradient(radius: radius, aspectRatio: aspectRatio, circle: circle)
+    }
+}
+
+private func savedAsAStandardGradient(radius: Double, aspectRatio: Double, circle: Double) {
     let lin = Gradient(type: .linear, angle: 30, aspectRatio: 100, method: .classic, dither: false, strokeSubMode: .within,
                        stops: [GradientStop(color: "#ff0000", opacity: 100, location: 20),
                                GradientStop(color: "#0000ff", opacity: 40, location: 80)], nodes: [])
-    let rad = Gradient(type: .radial, angle: 0, aspectRatio: 70, method: .classic, dither: false, strokeSubMode: .within,
-                       stops: [GradientStop(color: "#00ff00", location: 0), GradientStop(color: "#ff00ff", location: 100)], nodes: [])
+    let rad = Gradient(type: .radial, aspectRatio: aspectRatio,
+                       stops: [GradientStop(color: "#00ff00", location: 0), GradientStop(color: "#ff00ff", location: 100)],
+                       radius: radius)
     let a = Element.rect(Rect(x: 10, y: 20, width: 60, height: 30, fill: Fill(color: Color(r: 1, g: 0, b: 0)),
                               stroke: Stroke(color: .black, width: 6), fillGradient: lin))
     let b = Element.rect(Rect(x: 0, y: 80, width: 40, height: 20, fill: nil,
@@ -159,7 +168,8 @@ private func withoutJasGradients(_ svg: String) -> String {
                 "no stop at \(want.location) in \(String(describing: g1?.stops.map { $0.location }))")
     }
     let g2 = kids.count > 1 ? kids[1].strokeGradient : nil
-    #expect(g2?.type == .radial && abs((g2?.aspectRatio ?? 0) - 70) < 1e-3, "\(String(describing: g2))")
+    #expect(g2?.type == .radial && abs((g2?.radius ?? 0) - circle) < 1e-3 && g2?.aspectRatio == 100,
+            "\(String(describing: g2))")
     let none = documentToSvg(Document(layers: [Layer(children: [.rect(Rect(x: 1, y: 2, width: 3, height: 4))])], artboards: []))
     #expect(!none.contains("Gradient") && !none.contains("url("), "the control: no gradient, no standard element")
 }

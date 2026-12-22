@@ -1643,24 +1643,23 @@ func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradie
         default: return nil
         }
     }
-    var (t, a, r, m, d, sub) = (g.type, g.angle, g.aspectRatio, g.method, g.dither, g.strokeSubMode)
+    var out = g
     switch key {
     case "gradient_type":
-        guard let v = (value as? String).flatMap(GradientType.init(rawValue:)) else { return nil }; t = v
+        guard let v = (value as? String).flatMap(GradientType.init(rawValue:)) else { return nil }; out.type = v
     case "gradient_angle":
-        guard let v = num(value) else { return nil }; a = v
+        guard let v = num(value) else { return nil }; out.angle = v
     case "gradient_aspect_ratio":
-        guard let v = num(value) else { return nil }; r = v
+        guard let v = num(value) else { return nil }; out.aspectRatio = v
     case "gradient_method":
-        guard let v = (value as? String).flatMap(GradientMethod.init(rawValue:)) else { return nil }; m = v
+        guard let v = (value as? String).flatMap(GradientMethod.init(rawValue:)) else { return nil }; out.method = v
     case "gradient_dither":
-        guard let v = value as? Bool else { return nil }; d = v
+        guard let v = value as? Bool else { return nil }; out.dither = v
     case "gradient_stroke_sub_mode":
-        guard let v = (value as? String).flatMap(StrokeSubMode.init(rawValue:)) else { return nil }; sub = v
+        guard let v = (value as? String).flatMap(StrokeSubMode.init(rawValue:)) else { return nil }; out.strokeSubMode = v
     default: return nil
     }
-    return Gradient(type: t, angle: a, aspectRatio: r, method: m, dither: d,
-                    strokeSubMode: sub, stops: g.stops, nodes: g.nodes)
+    return out
 }
 
 /// The Gradient panel's fields as the SELECTION holds them, for the dock's
@@ -1735,24 +1734,21 @@ public func applyGradientPanelToSelection(store: StateStore, controller: Control
         // The slider's finished gesture: the whole list (WIDGET_EVENTS.md
         // §The stops kind), as `gradient_host::apply_stops`.
         guard let stops = gradientStopsFromJSON(store.get(gradientStopsKey)), stops.count >= 2 else { return }
-        g = Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
-                     dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes)
+        g = g.with(stops: stops)
     } else if let key = key, let field = gradientStopKeys[key] {
         // A stop combo: the selected stop of the same base, by the stop-edit
         // law; the panel's selected index follows the stop.
         let index = (store.getPanel("gradient_panel_content", "selected_stop_index") as? NSNumber)?.intValue ?? -1
         guard let (stops, moved) = stopKeyEdit(g.stops, index: index, field: field,
                                             value: store.get(key)) else { return }
-        g = Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
-                     dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes)
+        g = g.with(stops: stops)
         store.setPanel("gradient_panel_content", "selected_stop_index", moved)
     } else if key == gradientMidpointKey {
         // The Location combo on a midpoint: the selected pair, by the slider
         // law's drag_midpoint; the selection does not move.
         let pair = (store.getPanel("gradient_panel_content", "selected_midpoint_index") as? NSNumber)?.intValue ?? -1
         guard let stops = dragMidpoint(g.stops, pair: pair, location: store.get(gradientMidpointKey)) else { return }
-        g = Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
-                     dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes)
+        g = g.with(stops: stops)
     } else {
         let keys = key.map { [$0] } ?? gradientRenderKeys.sorted().filter { store.get($0) != nil }
         for k in keys {
@@ -1794,21 +1790,18 @@ private func applyGradientPanelToMixed(store: StateStore, controller: Controller
     let edit: (Gradient) -> Gradient
     if key == gradientStopsKey {
         guard let stops = gradientStopsFromJSON(store.get(gradientStopsKey)), stops.count >= 2 else { return }
-        edit = { g in Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
-                               dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes) }
+        edit = { g in g.with(stops: stops) }
     } else if let key = key, let field = gradientStopKeys[key] {
         guard let first = firstMemberGradient(controller.model.document, fillOnTop: fillOnTop) else { return }
         let index = (store.getPanel("gradient_panel_content", "selected_stop_index") as? NSNumber)?.intValue ?? -1
         guard let (stops, moved) = stopKeyEdit(first.stops, index: index, field: field, value: store.get(key)) else { return }
         store.setPanel("gradient_panel_content", "selected_stop_index", moved)
-        edit = { g in Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
-                               dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes) }
+        edit = { g in g.with(stops: stops) }
     } else if key == gradientMidpointKey {
         guard let first = firstMemberGradient(controller.model.document, fillOnTop: fillOnTop) else { return }
         let pair = (store.getPanel("gradient_panel_content", "selected_midpoint_index") as? NSNumber)?.intValue ?? -1
         guard let stops = dragMidpoint(first.stops, pair: pair, location: store.get(gradientMidpointKey)) else { return }
-        edit = { g in Gradient(type: g.type, angle: g.angle, aspectRatio: g.aspectRatio, method: g.method,
-                               dither: g.dither, strokeSubMode: g.strokeSubMode, stops: stops, nodes: g.nodes) }
+        edit = { g in g.with(stops: stops) }
     } else {
         let keys = key.map { [$0] } ?? gradientRenderKeys.sorted().filter { store.get($0) != nil }
         guard keys.contains(where: { settingGradientField(seedGradient(nil), $0, store.get($0)) != nil }) else { return }

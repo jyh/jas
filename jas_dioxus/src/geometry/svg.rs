@@ -883,7 +883,7 @@ fn paint_url_id(v: &str) -> Option<&str> {
 /// In `userSpaceOnUse`, `%` lengths (including omitted SVG defaults `x1=0%`,
 /// `y1=0%`, `x2=100%`, `y2=0%`, `r=50%`) resolve against the SVG viewport.
 /// RADIAL is re-centred on the bbox (JYH 2026-07-26: the model has no anchor),
-/// and its radius maps to `aspect_ratio`. `href` inheritance is resolved before
+/// and its radius maps to `radius`. `href` inheritance is resolved before
 /// this runs (I1b-3, `resolve_std_gradient_hrefs`). `spreadMethod` and
 /// `fx`/`fy` wait on a model ruling.
 fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Option<Gradient> {
@@ -996,8 +996,8 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
     } else {
         num_obb("r", 0.5) * bw.max(bh)
     };
-    let aspect_ratio = if half > 0.0 { (100.0 * r / half).clamp(1.0, 1000.0) } else { 100.0 };
-    Some(Gradient { gtype: GradientType::Radial, aspect_ratio, stops: def.stops.clone(), ..Gradient::default() })
+    let radius = if half > 0.0 { (100.0 * r / half).clamp(1.0, 1000.0) } else { 100.0 };
+    Some(Gradient { gtype: GradientType::Radial, radius, stops: def.stops.clone(), ..Gradient::default() })
 }
 
 struct ExportDefsState {
@@ -1035,7 +1035,7 @@ impl Drop for ExportDefsScope {
 /// `bbox` (pt), or `None` for a freeform gradient or fewer than two stops,
 /// which the painter does not draw either. The geometry is the painter's
 /// (`element_render::resolve_gradient`): linear from `centre - hd*u` to
-/// `centre + hd*u`, radial on the centre with `r = max(w,h)/2 * aspect/100`,
+/// `centre + hd*u`, radial on the centre with [`Gradient::circle_radius`],
 /// in the element's own user space. A stop's opacity is the painter's too:
 /// the stop's `opacity` when it is not 100, else the colour's alpha.
 /// Coordinates are written at full precision, because the importer inverts
@@ -1055,7 +1055,7 @@ fn standard_gradient_xml(id: &str, g: &Gradient, bbox: (f64, f64, f64, f64)) -> 
                     id, fmt_full(px(cx - dx)), fmt_full(px(cy - dy)), fmt_full(px(cx + dx)), fmt_full(px(cy + dy)))
         }
         _ => {
-            let r = (bw.max(bh) / 2.0) * (g.aspect_ratio / 100.0).max(0.01);
+            let r = g.circle_radius(bw, bh);
             format!("<radialGradient id=\"{}\" gradientUnits=\"userSpaceOnUse\" cx=\"{}\" cy=\"{}\" r=\"{}\">",
                     id, fmt_full(px(cx)), fmt_full(px(cy)), fmt_full(px(r)))
         }
@@ -7038,7 +7038,7 @@ mod tests {
 
     /// I1b-2: a bare `stroke="url(#g)"` keeps its Stroke (the width lives
     /// there) and gains a radial stroke gradient, re-centred, with the radius
-    /// mapped to `aspect_ratio` and the stops' offsets and opacities kept.
+    /// mapped to `radius` and the stops' offsets and opacities kept.
     #[test]
     fn a_standard_radial_stroke_gradient_imports_with_its_stroke() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
@@ -7055,7 +7055,8 @@ mod tests {
         assert_eq!(g.gtype, GradientType::Radial);
         // r = 0.25 of max(w, h) = a quarter of the box; the jas radius is
         // max(w, h)/2 * aspect/100, so aspect = 50.
-        assert!((g.aspect_ratio - 50.0).abs() < 1e-9, "aspect {}", g.aspect_ratio);
+        assert!((g.radius - 50.0).abs() < 1e-9, "radius {}", g.radius);
+        assert_eq!(g.aspect_ratio, 100.0);
         assert_eq!(g.stops.len(), 2);
         assert!((g.stops[0].location - 20.0).abs() < 1e-9 && (g.stops[0].opacity - 50.0).abs() < 1e-9);
         assert!(r.fill.is_none() && r.fill_gradient.is_none(), "fill=none stays none");
@@ -7204,13 +7205,17 @@ mod tests {
     }
 
     /// I1b-2b: a radial gradient is saved centred on the painter's box with
-    /// the radius the painter draws, so it re-imports with the same aspect.
+    /// the radius the painter draws, so it re-imports with the same radius.
     /// It is on a STROKE, which is written `stroke="url(#…) <colour>"`.
     #[test]
     fn a_radial_stroke_gradient_is_saved_as_a_standard_one() {
+        // A radius, an aspect ratio and both: each is one circle until the oval
+        // is drawn, and the file says that circle.
+        for (radius, aspect_ratio, want) in [(70.0, 100.0, 70.0), (100.0, 70.0, 70.0), (80.0, 50.0, 40.0)] {
         let g = Gradient {
             gtype: GradientType::Radial,
-            aspect_ratio: 70.0,
+            radius,
+            aspect_ratio,
             stops: vec![
                 GradientStop { color: Color::rgb(0.0, 1.0, 0.0), opacity: 100.0, location: 0.0, midpoint_to_next: 50.0 },
                 GradientStop { color: Color::rgb(1.0, 0.0, 1.0), opacity: 100.0, location: 100.0, midpoint_to_next: 50.0 },
@@ -7232,7 +7237,9 @@ mod tests {
         let got = layer.children[0].stroke_gradient().expect("a radial gradient");
         assert_eq!(got.gtype, GradientType::Radial);
         // 1e-3, for the root-precision floor the linear arm above documents.
-        assert!((got.aspect_ratio - 70.0).abs() < 1e-3, "aspect {}", got.aspect_ratio);
+        assert!((got.radius - want).abs() < 1e-3, "radius {}, not {want}", got.radius);
+        assert_eq!(got.aspect_ratio, 100.0);
+        }
     }
 
     /// The control for I1b-2b: a document with no gradient writes no standard
@@ -10366,13 +10373,9 @@ mod damaged_path_data_tests {
                 }
             } else {
                 assert_eq!(g.gtype, GradientType::Radial, "{name}: expected radial");
-                let want_ar = c["expected_aspect_ratio"].as_f64().unwrap();
-                assert!(
-                    (g.aspect_ratio - want_ar).abs() < 1e-1,
-                    "{name}: aspect_ratio={:.4}, expected {:.4}",
-                    g.aspect_ratio,
-                    want_ar
-                );
+                let want = c["expected_radius"].as_f64().unwrap();
+                assert!((g.radius - want).abs() < 1e-1, "{name}: radius={:.4}, expected {want:.4}", g.radius);
+                assert_eq!(g.aspect_ratio, 100.0, "{name}: a circle");
             }
         }
     }
