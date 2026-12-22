@@ -719,3 +719,73 @@ def test_justify_retries_with_looser_max_ratio_when_strict_fails():
                 assert lr > box_w - 20.0, \
                     f"box_w={box_w} line 0 (body): expected stretched ≈{box_w}; got {lr}"
                 break
+
+
+def test_letter_widths_measures_by_grapheme_cluster_not_codepoint():
+    """Row 703: multi-scalar grapheme clusters (Indic conjuncts, ZWJ emoji,
+    Thai marks, decomposed accents) are measured whole by cluster pairs, as wide
+    as Chrome 159 has them, with the cluster width on its first scalar."""
+    from algorithms.text_layout import letter_widths
+
+    # Joining measurer modelled on Chrome 159 Arial 30px (`widths.html`).
+    table = {
+        "क्षि": 30.7,
+        "हि": 23.4,
+        "न्दी": 32.0,
+        "हिन्दी": 55.4,
+        "👨\u200d👩\u200d👧": 30.0,
+        "👨\u200d👩\u200d👧a": 46.7,
+        "a": 16.7,
+        "น้ำ": 34.1,
+        "f": 8.3,
+        "e\u0301": 16.7,
+        "s": 15.0,
+        "fe\u0301": 24.5,   # -0.5 kern across cluster boundary
+        "e\u0301s": 30.7,   # -1.0 kern across cluster boundary
+        " ": 8.0,
+        "क्षि ": 38.7,
+        " क्षि": 38.7,
+        "\n": 0.0,
+    }
+
+    def join_measure(s: str) -> float:
+        if s in table:
+            return table[s]
+        # Broken partial clusters measure wide, as DirectWrite/HarfBuzz/Chrome do.
+        return sum(0.0 if c in ("\n", "\u200d") else 18.0 for c in s)
+
+    # 1. Indic conjunct (4 scalars, 1 cluster): whole width on first scalar, 0 on rest.
+    w_kshi = letter_widths("क्षि", join_measure)
+    assert len(w_kshi) == 4
+    assert abs(w_kshi[0] - 30.7) < 1e-6 and w_kshi[1:] == [0.0, 0.0, 0.0], w_kshi
+    lay_kshi = layout("क्षि", 0.0, 30.0, join_measure)
+    carets = [lay_kshi.cursor_xy(i)[0] for i in range(5)]
+    assert [round(x, 1) for x in carets] == [0.0, 30.7, 30.7, 30.7, 30.7], carets
+
+    # 2. ZWJ family emoji + 'a' (6 scalars, 2 clusters): 46.7 total, not 106.7.
+    w_fam = letter_widths("👨\u200d👩\u200d👧a", join_measure)
+    assert len(w_fam) == 6
+    assert abs(sum(w_fam) - 46.7) < 1e-6, w_fam
+    assert abs(w_fam[0] - 30.0) < 1e-6 and w_fam[1:5] == [0.0, 0.0, 0.0, 0.0], w_fam
+
+    # 3. Hindi word (6 scalars, 2 clusters): the width stands on the first scalar.
+    w_hi = letter_widths("हिन्दी", join_measure)
+    assert [round(x, 1) for x in w_hi] == [23.4, 0.0, 32.0, 0.0, 0.0, 0.0], w_hi
+
+    # 4. Thai stacked marks (3 scalars, 1 cluster): 34.1 whole.
+    w_thai = letter_widths("น้ำ", join_measure)
+    assert [round(x, 1) for x in w_thai] == [34.1, 0.0, 0.0], w_thai
+
+    # 5. Kerning across grapheme cluster boundary with decomposed accent.
+    w_kern = letter_widths("fe\u0301s", join_measure)
+    assert [round(x, 1) for x in w_kern] == [7.8, 15.7, 0.0, 15.0], w_kern
+
+    # 6. Area wrapping keeps each conjunct intact on its own line (40px box).
+    lay_wrap = layout("क्षि क्षि", 40.0, 30.0, join_measure)
+    assert len(lay_wrap.lines) == 2
+    assert (lay_wrap.lines[0].start, lay_wrap.lines[0].end) == (0, 5)
+    assert (lay_wrap.lines[1].start, lay_wrap.lines[1].end) == (5, 9)
+
+    # 7. Hard line break does not pair across '\n'.
+    w_nl = letter_widths("क्षि\nक्षि", join_measure)
+    assert [round(x, 1) for x in w_nl] == [30.7, 0.0, 0.0, 0.0, 0.0, 30.7, 0.0, 0.0, 0.0], w_nl

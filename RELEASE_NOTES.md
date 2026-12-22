@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — non-plain text layout measures by extended grapheme cluster, not Unicode scalar (Rust and Python reference)
+
+**Affects:** Saved drawings containing multi-codepoint grapheme clusters — Indic conjuncts (`क्षि`, `हिन्दी`), ZWJ emoji (`👨‍👩‍👧`), Thai combining stacks (`น้ำ`), or decomposed accents (`é`) — in non-plain text (letter-spaced lines, multi-tspan lines, area text wrapping, centred/right-aligned lines, type on a path, or PDF glyph placement).
+
+**What changed.** `letter_widths` previously measured adjacent pairs of Unicode scalars, causing a multi-scalar grapheme cluster to measure much wider than its shaped glyph (e.g., `👨‍👩‍👧a` 106.7 px vs 46.7 px, `क्षि` 48.4 px vs 30.7 px in Chrome Arial 30), shifting bounds, alignment, wrapping, and carets (Mac Swift already iterated grapheme-cluster `Character`s). Rust (`algorithms/text_layout.rs`) and Python (`jas/algorithms/text_layout.py`) now measure adjacent pairs of extended grapheme clusters (UAX #29), placing each cluster's width on its first scalar and `0.0` on the rest. Where letters are drawn one by one (a turned text, type on a path) the web and Windows draw each with its marks, as the Mac did, and a printed page sets a mark (a Thai vowel) on its letter.
+
+**Pinned by:** `letter_widths_measures_by_grapheme_cluster_not_codepoint` (Rust and Python), `letterWidthsMeasuresByGraphemeCluster` (Swift), and `a_letter_of_several_characters_is_drawn_whole_on_a_path`, `a_letter_of_several_characters_is_turned_whole`, `a_flat_turned_letter_of_several_characters_is_drawn_whole` and `the_marks_of_a_letter_stand_on_it` (Rust).
+
 ## 2026-12-22 — a cut, a copy or an undo typed in a text box acts on the text (web)
 
 **Affects:** The web app, with the caret in a panel's or a dialog's text box.
@@ -37,6 +45,14 @@ here.*
 **What changed.** Transform lists now reject doubled, leading, or trailing commas (inside arguments or between functions) and non-ASCII whitespace such as U+00A0, matching Chrome; `data-jas-instance-transform` requires a closed `matrix(...)` with no trailing text or stray commas across all three readers; unitless `inline-size: 40` is ignored in Rust as in Python and Swift; and `<polygon>`/`<polyline>` `points` drops the entire list on any invalid token, leading comma, or doubled comma (while keeping valid pairs when a list ends with an odd valid number or a single trailing comma).
 
 **Pinned by:** `test_fixtures/svg_css/spellings.json` (read by Rust, Swift, and Python).
+
+## 2026-12-22 — invalid CSS and presentation attribute values no longer clobber good attributes or inherited values, and CSS strings keep `/*...*/`, `}`, and `;` (every app)
+
+**Affects:** Imported SVG files where a CSS declaration (`style="..."` or `<style>`) or child presentation attribute carries an invalid value (trailing decimal point, negative non-negative length, out-of-range `font-weight`, unknown keyword, invalid `font-family`), or where a `<style>` / `style` quoted string contains `/*...*/`, `}`, `;`, or an unescaped line end.
+
+**What changed.** Previously, invalid CSS values overwrote valid presentation attributes, invalid child attributes overwrote inherited parent values across 20 presentation properties (stroke widths/dashes/miter-limits/caps/joins, opacities, fill-rule, font-size/weight/style/variant/family, letter-spacing, text-anchor, text-decoration, baseline-shift, dominant-baseline), `<style>` comment stripping deleted `/*...*/` inside quoted strings, `}` and `;` inside quoted strings prematurely closed rules and split declarations, `d:path('...')` accepted unescaped bare line ends, uppercase CSS keywords were not lowercased for downstream readers, CSS values trimmed U+00A0, opacities outside `[0, 1]` were left unclamped, and lengths with spaces before units were accepted on attributes. All three SVG readers (Python, Rust, Swift) now validate and normalize presentation property values (including CSS `text-decoration` shorthand extraction, lowercasing accepted keywords while preserving family names/URLs/IDs, clamping opacity to `[0, 1]`, ASCII-only whitespace trimming, and rejecting `dominant-baseline: text-top`/`text-bottom` and space-before-unit lengths), scan CSS comments/rules/declarations with CSS Syntax 3 string awareness, and reject bare line ends inside `d:path('...')`, matching Chrome. By choice, the SVG `font-family` **attribute** keeps any non-blank name (such as `Source Sans 3` or `.SF NS`) so drawings previously saved by our apps without quotes reopen with their font intact, while CSS `font-family` (`style` / `<style>`) enforces Chrome's strict grammar.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (42 new twin cases, floor 153, read by Python `test_svg_spellings_corpus`, Rust `svg_spellings_corpus`, and Swift `svgSpellingsCorpus`).
 
 ## 2026-12-22 — letter-spacing follows each grapheme cluster, not each codepoint (every app and PDF)
 

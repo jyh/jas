@@ -148,12 +148,17 @@ all ask one layout, so they cannot disagree about where a letter is.
   shift, and the horizontal and vertical scale. It runs from 0.8 of
   the size above the baseline to 0.2 below. On a line with no letter
   it stands where the first one would.
-- **A letter is as wide as the line grows by it.** A face sets some pairs
-  closer (AV) and some as one sign (fi), and a line is drawn so; a letter
-  is measured with the one after it, less that one alone, so the letters
-  of a line are together as wide as the line. The last letter of a range
-  or before a line break is as wide as it is alone. Type along a path is
-  set the same way. (Windows neither measures nor draws such pairs yet.)
+- **A letter is as wide as the line grows by it.** Here a letter is an
+  extended grapheme cluster (UAX #29) — a multi-codepoint conjunct
+  (`क्षि`), ZWJ emoji (`👨‍👩‍👧`), Thai mark stack (`น้ำ`), or decomposed
+  accent (`é`) is measured whole rather than by pairs of Unicode scalars,
+  with its width standing on its first scalar, and it is drawn whole
+  where letters are drawn one by one (turned, or along a path). A face sets some pairs closer (AV) and some
+  as one sign (fi), and a line is drawn so; a letter is measured with
+  the one after it, less that one alone, so the letters of a line are
+  together as wide as the line. The last letter of a range or before a
+  line break is as wide as it is alone. Type along a path is set the
+  same way. (Windows neither measures nor draws such pairs yet.)
 - **A press goes to the nearest gap between two letters** of the line
   it is on. A line reaches down to the top of the next, and so does
   the highlight of its selected letters.

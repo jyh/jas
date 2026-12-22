@@ -24,7 +24,14 @@ def test_svg_css_geometry_corpus():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 111)
+    _each_twin(SPELLINGS_PATH, 153)
+
+
+def test_color_from_hex_rejects_short_and_multi_hash():
+    from geometry.element import Color
+    assert Color.from_hex("#f0a") is None
+    assert Color.from_hex("###ff0000") is None
+    assert Color.from_hex("#ff0000") is not None
 
 
 def test_svg_css_transform_corpus():

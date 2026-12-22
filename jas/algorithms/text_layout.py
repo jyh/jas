@@ -155,10 +155,17 @@ class HyphenOpts:
 
 
 def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
-    """How much a line grows by each letter of ``text``: a letter with the one
-    after it, less that one alone, as a face sets some pairs closer and some as
-    one sign (TYPE_TOOL.md, "Where the lines and the caret are"). The last one,
-    and one before a line break, is as wide as it is alone."""
+    """How much a line grows by each extended grapheme cluster (UAX #29) of
+    ``text``: a cluster with the one after it, less that one alone, as a face
+    sets some pairs closer and some as one sign (TYPE_TOOL.md, "Where the lines
+    and the caret are"). The last cluster, and one before a line break, is as
+    wide as it is alone. Each cluster's width stands on its first Unicode
+    scalar and ``0.0`` on the rest, so that no line is broken inside one."""
+    ends = grapheme_end_indices(text)
+    if not ends:
+        return []
+    starts = [0, *(e + 1 for e in ends[:-1])]
+    clusters = [text[s:e + 1] for s, e in zip(starts, ends)]
     said: dict[str, float] = {}
 
     def of(s: str) -> float:
@@ -166,8 +173,17 @@ def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
             said[s] = measure(s)
         return said[s]
 
-    return [of(a) if b in ("", "\n") else of(a + b) - of(b)
-            for a, b in zip(text, [*text[1:], ""])]
+    out: list[float] = []
+    for i, a in enumerate(clusters):
+        b = clusters[i + 1] if i + 1 < len(clusters) else ""
+        if a in ("\n", "\r\n") or b in ("", "\n", "\r\n"):
+            w = of(a)
+        else:
+            w = of(a + b) - of(b)
+        out.append(w)
+        if len(a) > 1:
+            out.extend([0.0] * (len(a) - 1))
+    return out
 
 
 # The classes of Unicode 17 (UAX #29) that `unicodedata` does not give, as the Rust app's

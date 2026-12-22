@@ -216,21 +216,74 @@ impl Default for ParagraphSegment {
     }
 }
 
-/// How much a line grows by each letter of `text`: a letter with the one after it,
-/// less that one alone, as a face sets some pairs closer and some as one sign
-/// (TYPE_TOOL.md, "Where the lines and the caret are"). The last one, and one before a
-/// line break, is as wide as it is alone.
-pub fn letter_widths(text: &str, measure: &Measurer<'_>) -> Vec<f64> {
-    let mut said = std::collections::HashMap::<(char, Option<char>), f64>::new();
-    let mut of = |a: char, b: Option<char>| *said.entry((a, b)).or_insert_with(|| measure(&std::iter::once(a).chain(b).collect::<String>()));
-    let mut rest = text.chars().peekable();
-    std::iter::from_fn(|| {
-        let a = rest.next()?;
-        Some(match rest.peek() {
-            Some(&b) if b != '\n' => of(a, Some(b)) - of(b, None),
-            _ => of(a, None),
+/// How much a line grows by each extended grapheme cluster (UAX #29) of `text`:
+/// a cluster with the one after it, less that one alone, as a face sets some
+/// pairs closer and some as one sign (TYPE_TOOL.md, "Where the lines and the
+/// caret are"). The last cluster, and one before a line break, is as wide as it
+/// is alone. Each cluster's width stands on its first Unicode scalar and `0.0`
+/// on the remaining scalars of the cluster (conjuncts, ZWJ emoji, combining
+/// marks), so that no line is broken inside one.
+pub fn letter_widths<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<f64> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut said = std::collections::HashMap::<(&'a str, Option<&'a str>), f64>::new();
+    let mut of = |a: &'a str, b: Option<&'a str>| {
+        *said.entry((a, b)).or_insert_with(|| match b {
+            Some(b) => {
+                let mut pair = String::with_capacity(a.len() + b.len());
+                pair.push_str(a);
+                pair.push_str(b);
+                measure(&pair)
+            }
+            None => measure(a),
         })
-    }).collect()
+    };
+    let clusters: Vec<&str> = text.graphemes(true).collect();
+    let mut out = Vec::with_capacity(text.chars().count());
+    for (i, &a) in clusters.iter().enumerate() {
+        let w = match clusters.get(i + 1) {
+            Some(&b) if a != "\n" && a != "\r\n" && b != "\n" && b != "\r\n" => {
+                of(a, Some(b)) - of(b, None)
+            }
+            _ => of(a, None),
+        };
+        let n = a.chars().count();
+        if n > 0 {
+            out.push(w);
+            out.resize(out.len() + n - 1, 0.0);
+        }
+    }
+    out
+}
+
+/// The letters of `text` (its extended grapheme clusters, UAX #29), each with the number
+/// of the character it begins at: what is drawn one by one (a turned text, type on a
+/// path) is drawn a letter at a time, as the marks of one stand nowhere alone.
+pub fn letters(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    text.graphemes(true).scan(0, |at, letter| {
+        let begins = *at;
+        *at += letter.chars().count();
+        Some((begins, letter))
+    })
+}
+
+/// [`letter_widths`] shared out inside each letter, for what sets a line one character at
+/// a time (the glyphs of a printed page): a mark stands after what it is set on, where
+/// the letter had come to without it. The letters are as wide as they were.
+pub fn character_widths(text: &str, mut widths: Vec<f64>, measure: &Measurer<'_>) -> Vec<f64> {
+    for (begins, letter) in letters(text) {
+        let ends = letter.char_indices().map(|(byte, _)| byte).skip(1);
+        let mut left = widths[begins];
+        let (mut at, mut came_to) = (begins, 0.0);
+        for end in ends {
+            let to = measure(&letter[..end]);
+            widths[at] = to - came_to;
+            left -= to - came_to;
+            (at, came_to) = (at + 1, to);
+        }
+        widths[at] = left;
+    }
+    widths
 }
 
 /// Add `spacing` once per extended grapheme cluster (UAX #29), on the last
@@ -2624,5 +2677,82 @@ mod tests {
         // assert nothing rather than fail. The corpus parity test
         // (Phase 11) is the authoritative hyphenation check.
         let _ = differs;
+    }
+
+    /// Each mark of a letter stands where the letter had come to without it, and the last
+    /// has what is left of the letter's width, the next letter's pull on it included.
+    #[test]
+    fn a_letters_width_is_shared_out_among_its_characters() {
+        let wide = |s: &str| s.chars().map(|c| match c { 'e' => 10.0, '\u{301}' => 2.0, '\u{323}' => 3.0, _ => 7.0 }).sum::<f64>()
+            - if s.ends_with("AV") || s.ends_with("\u{323}V") { 1.0 } else { 0.0 };
+        let text = "AVe\u{301}\u{323}Ve";
+        let whole = letter_widths(text, &wide);
+        assert_eq!(whole, [6.0, 7.0, 14.0, 0.0, 0.0, 7.0, 10.0]);
+        assert_eq!(character_widths(text, whole, &wide), [6.0, 7.0, 10.0, 2.0, 2.0, 7.0, 10.0]);
+    }
+
+    #[test]
+    fn letter_widths_measures_by_grapheme_cluster_not_codepoint() {
+        // Row 703: joining measurer modelled on Chrome 159 Arial 30px (`widths.html`).
+        // Whole clusters and adjacent cluster pairs measure at their shaped widths;
+        // broken partial clusters measure wide, as DirectWrite/HarfBuzz/Chrome do.
+        let join = |s: &str| -> f64 {
+            match s {
+                "क्षि" => 30.7,
+                "हि" => 23.4,
+                "न्दी" => 32.0,
+                "हिन्दी" => 55.4,
+                "👨\u{200d}👩\u{200d}👧" => 30.0,
+                "👨\u{200d}👩\u{200d}👧a" => 46.7,
+                "a" => 16.7,
+                "น้ำ" => 34.1,
+                "f" => 8.3,
+                "e\u{0301}" => 16.7,
+                "s" => 15.0,
+                "fe\u{0301}" => 24.5, // -0.5 kern across cluster boundary
+                "e\u{0301}s" => 30.7, // -1.0 kern across cluster boundary
+                " " => 8.0,
+                "क्षि " => 38.7,
+                " क्षि" => 38.7,
+                "\n" => 0.0,
+                other => other.chars().map(|c| if c == '\n' || c == '\u{200d}' { 0.0 } else { 18.0 }).sum(),
+            }
+        };
+
+        // 1. Indic conjunct (4 scalars, 1 cluster): width on first scalar, 0 on rest.
+        let w_kshi = letter_widths("क्षि", &join);
+        assert_eq!(w_kshi.len(), 4);
+        assert!((w_kshi[0] - 30.7).abs() < 1e-6 && w_kshi[1..] == [0.0, 0.0, 0.0], "{w_kshi:?}");
+        let lay_kshi = layout("क्षि", 0.0, 30.0, &join);
+        let carets: Vec<f64> = (0..=4).map(|i| (lay_kshi.cursor_xy(i).0 * 10.0).round() / 10.0).collect();
+        assert_eq!(carets, vec![0.0, 30.7, 30.7, 30.7, 30.7]);
+
+        // 2. ZWJ family emoji + 'a' (6 scalars, 2 clusters): 46.7 total, not 106.7.
+        let w_fam = letter_widths("👨\u{200d}👩\u{200d}👧a", &join);
+        assert_eq!(w_fam.len(), 6);
+        assert!((w_fam.iter().sum::<f64>() - 46.7).abs() < 1e-6, "{w_fam:?}");
+        assert!((w_fam[0] - 30.0).abs() < 1e-6 && w_fam[1..5] == [0.0, 0.0, 0.0, 0.0], "{w_fam:?}");
+
+        // 3. Hindi word (6 scalars, 2 clusters).
+        let w_hi: Vec<f64> = letter_widths("हिन्दी", &join).into_iter().map(|x| (x * 10.0).round() / 10.0).collect();
+        assert_eq!(w_hi, vec![23.4, 0.0, 32.0, 0.0, 0.0, 0.0]);
+
+        // 4. Thai stacked marks (3 scalars, 1 cluster).
+        let w_thai: Vec<f64> = letter_widths("น้ำ", &join).into_iter().map(|x| (x * 10.0).round() / 10.0).collect();
+        assert_eq!(w_thai, vec![34.1, 0.0, 0.0]);
+
+        // 5. Kerning across grapheme cluster boundary with decomposed accent.
+        let w_kern: Vec<f64> = letter_widths("fe\u{0301}s", &join).into_iter().map(|x| (x * 10.0).round() / 10.0).collect();
+        assert_eq!(w_kern, vec![7.8, 15.7, 0.0, 15.0]);
+
+        // 6. Area wrapping keeps each conjunct intact in a 40px box.
+        let lay_wrap = layout("क्षि क्षि", 40.0, 30.0, &join);
+        assert_eq!(lay_wrap.lines.len(), 2);
+        assert_eq!((lay_wrap.lines[0].start, lay_wrap.lines[0].end), (0, 5));
+        assert_eq!((lay_wrap.lines[1].start, lay_wrap.lines[1].end), (5, 9));
+
+        // 7. Hard line break does not pair across '\n'.
+        let w_nl: Vec<f64> = letter_widths("क्षि\nक्षि", &join).into_iter().map(|x| (x * 10.0).round() / 10.0).collect();
+        assert_eq!(w_nl, vec![30.7, 0.0, 0.0, 0.0, 0.0, 30.7, 0.0, 0.0, 0.0]);
     }
 }

@@ -1324,14 +1324,15 @@ fn draw_element_body(
                     paint_text(ctx, "-", hyph_x, baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                 }
                 if rotate_rad != 0.0 {
-                    // Per-glyph rotation: each glyph turns about its own
-                    // place on the line. fill_text takes only a whole
-                    // string, so one character at a time.
-                    for (ch, g) in s.chars().zip(line_glyphs) {
+                    // Per-glyph rotation: each letter, its marks with it, turns
+                    // about its own place on the line. fill_text takes only a
+                    // whole string, so one letter at a time.
+                    for (begins, letter) in crate::algorithms::text_layout::letters(s) {
+                        let Some(g) = line_glyphs.get(begins) else { break };
                         let _ctx_guard = CtxSaveGuard::new(ctx);
                         ctx.translate(x0 + g.x, baseline).ok();
                         ctx.rotate(rotate_rad).ok();
-                        paint_text(ctx, &ch.to_string(), 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+                        paint_text(ctx, letter, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                     }
                 }
                 if has_underline || has_strike {

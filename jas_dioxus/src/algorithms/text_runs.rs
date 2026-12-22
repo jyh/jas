@@ -15,7 +15,7 @@
 //! tspan's font, weight, style and decoration itself, with its own fallback
 //! to the element's.
 
-use crate::algorithms::text_layout::{letter_widths, TextLayout};
+use crate::algorithms::text_layout::{letter_widths, letters, TextLayout};
 
 /// One run: `text` drawn at `x` (relative to the element's origin, as the
 /// layout's glyph x is) in tspan `tspan`'s attributes.
@@ -134,7 +134,7 @@ pub fn lines_worn(element: &str, t: &crate::geometry::tspan::Tspan, size: f64) -
         .map(|(_, below)| (below * size, (size * 0.07).max(1.0))).collect()
 }
 
-/// One letter of a type on a path.
+/// One letter of a type on a path, with every mark that is part of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PathLetter<'a> {
     pub text: String,
@@ -177,8 +177,10 @@ pub fn along_path<'a>(
         let face = over(base.clone(), t);
         let measure = measurer(&face)?;
         let lines = lines_worn(&e.text_decoration, t, face.size);
-        for ((c, width), spacing) in shown.chars().zip(letter_widths(shown, &*measure)).zip(after.by_ref()) {
-            let text = c.to_string();
+        let widths = letter_widths(shown, &*measure);
+        for (begins, letter) in letters(shown) {
+            let (text, width) = (letter.to_string(), widths[begins]);
+            let spacing: f64 = after.by_ref().take(letter.chars().count()).sum();
             let middle = (at + width / 2.0) / total;
             // None is past a path of no length, as no number is.
             if !(middle <= 1.0) { return Some(out); }
@@ -339,6 +341,12 @@ fn decorations(
     element_angle: f64,
 ) -> Vec<Decoration> {
     let owner = |i: usize| ranges.iter().position(|&(a, b)| a <= i && i < b);
+    // Which characters begin a letter of their range, as they are drawn.
+    let mut begins = vec![false; chars.len()];
+    for &(a, b) in ranges {
+        let text: String = chars[a..b].iter().collect();
+        for (k, _) in letters(&text) { begins[a + k] = true; }
+    }
     // A decoration line at `size`: its offset from the baseline and thickness.
     let place = |kind: DecorationKind, size: f64| match kind {
         DecorationKind::Underline => size * 0.12,
@@ -350,8 +358,8 @@ fn decorations(
         for kind in [DecorationKind::Underline, DecorationKind::LineThrough] {
             // (x0, x1, size, run dy, angle, fill): one piece of contiguous
             // decorated characters of one size, shift, and decoration fill; a
-            // change of any starts a new piece, and a turned glyph is a piece
-            // of its own.
+            // change of any starts a new piece, and a turned letter is a piece
+            // of its own, its marks with it.
             type Piece = (f64, f64, f64, f64, f64, Option<crate::geometry::element::Fill>);
             let mut span: Option<Piece> = None;
             let close = |span: &mut Option<Piece>, out: &mut Vec<Decoration>| {
@@ -387,7 +395,7 @@ fn decorations(
                     },
                 );
                 match &mut span {
-                    Some((_x0, x1, s, d, a, f)) if *a == 0.0 && *s == size && *d == rdy && angle == 0.0 && *f == deco_fill => {
+                    Some((_x0, x1, s, d, a, f)) if *a == angle && (angle == 0.0 || !begins[g.idx]) && *s == size && *d == rdy && *f == deco_fill => {
                         *x1 = x1.max(g.right);
                     }
                     _ => {
@@ -890,23 +898,20 @@ fn word_runs(runs: &[TextRun], glyphs: &[crate::algorithms::text_layout::Glyph])
 }
 
 /// `runs` with every run whose angle (`angle_of` its tspan: its own rotation,
-/// else the element's) is not 0 cut into one run per character,
-/// each at its glyph's x (plus the line's anchor `shift`) and carrying the
-/// angle. A one-character run (the synthetic hyphen among them) keeps the x
-/// it already has; a character the layout placed no glyph for drops, as in
-/// [`line_runs`].
+/// else the element's) is not 0 cut into one run per letter (a mark is part of
+/// its letter), each at its glyph's x (plus the line's anchor `shift`) and carrying the
+/// angle; the synthetic hyphen has its glyph too. A letter the layout placed no glyph
+/// for drops, as in [`line_runs`].
 fn per_glyph(runs: Vec<TextRun>, angle_of: &dyn Fn(usize) -> f64, glyphs: &[crate::algorithms::text_layout::Glyph], shift: f64) -> Vec<TextRun> {
     let mut out = Vec::new();
     for r in runs {
         let angle = angle_of(r.tspan);
         if angle == 0.0 {
             out.push(r);
-        } else if r.text.chars().count() == 1 {
-            out.push(TextRun { rotate: angle, ..r });
         } else {
-            for (k, c) in r.text.chars().enumerate() {
+            for (k, letter) in letters(&r.text) {
                 if let Some(g) = glyphs.iter().find(|g| g.idx == r.start + k) {
-                    out.push(TextRun { text: c.to_string(), x: g.x + shift, start: r.start + k, rotate: angle, ..r.clone() });
+                    out.push(TextRun { text: letter.to_string(), x: g.x + shift, start: r.start + k, rotate: angle, ..r.clone() });
                 }
             }
         }
@@ -945,7 +950,7 @@ fn push_word(out: &mut Vec<TextRun>, text: String, start: usize, tspan: usize, g
 /// the advance), and a point text's anchor (each line, with its decorations,
 /// moved by `anchor_shift` of its own width; the markers stay at their indent),
 /// a tspan's own baseline shift (its runs' `dy`), and a tspan's own rotation
-/// (its runs cut per character, each carrying `rotate`), and the element's
+/// (its runs cut per letter, each carrying `rotate`), and the element's
 /// rotation the same way, a tspan's own overriding it. `None` also when the
 /// element's rotation does not read. A scale is the renderer's frame.
 /// `None` also when the shift or the spacing does not read.
@@ -1011,7 +1016,7 @@ pub fn plan(
             r.dy = -e.tspans[r.tspan].baseline_shift.unwrap_or(0.0);
             r.x += shift;
         }
-        // A rotated tspan's runs, cut into one run per character at the
+        // A rotated tspan's runs, cut into one run per letter at the
         // layout's own glyph x: each glyph turns about its baseline origin
         // and the pen advances un-rotated (TSPAN.md "Rotation").
         let angle = |t: usize| e.tspans[t].rotate.unwrap_or(element_angle);
@@ -1065,6 +1070,63 @@ mod tests {
         let edges: Vec<f64> = widths.iter().scan(0.0, |at, w| { *at += w; Some(*at - w) }).collect();
         assert_eq!(drawn.iter().map(|l| l.spacing).collect::<Vec<_>>(), [0.0, 7.5, 7.5, 7.5], "once after each letter, to the bit");
         for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
+    }
+
+    /// Every letter as wide as `size`, however many characters it is made of; what is only
+    /// a part of one stands on a circle of its own, as a face sets it.
+    fn whole_letters(size: f64) -> Box<dyn Fn(&str) -> f64> {
+        use unicode_segmentation::UnicodeSegmentation;
+        Box::new(move |s| s.graphemes(true).count() as f64 * size)
+    }
+
+    /// A letter made of several characters (an accent, a conjunct, a family) is one sign:
+    /// it is drawn whole on a path, once, spaced once, and underlined once.
+    #[test]
+    fn a_letter_of_several_characters_is_drawn_whole_on_a_path() {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\"><text font-family=\"Arial\" font-size=\"20\" letter-spacing=\"0.5em\" text-decoration=\"underline\"><textPath path=\"M0,50 L400,50\">e\u{301}क्षि<tspan font-size=\"40\">👨\u{200d}👩\u{200d}👧x</tspan></textPath></text></svg>";
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else { panic!("a text on a path") };
+        let drawn = along_path(&e, &|f| Some(whole_letters(f.size))).unwrap();
+        // 15 and 30 pt, 7.5 after each.
+        let got: Vec<_> = drawn.iter().map(|l| (l.text.as_str(), l.x, l.width, l.spacing, l.lines.len())).collect();
+        assert_eq!(got, [("e\u{301}", 7.5, 15.0, 7.5, 1), ("क्षि", 30.0, 15.0, 7.5, 1),
+                         ("👨\u{200d}👩\u{200d}👧", 60.0, 30.0, 7.5, 1), ("x", 97.5, 30.0, 7.5, 1)]);
+    }
+
+    /// The same where a letter is turned: it turns about its own origin as one, and so
+    /// does its piece of a line.
+    #[test]
+    fn a_letter_of_several_characters_is_turned_whole() {
+        let mut e = styled_area(0.0);
+        e.height = 0.0;
+        e.letter_spacing = "0.5em".into();
+        e.text_decoration = "underline".into();
+        e.tspans = vec![tspan("ab", None), tspan("e\u{301}क्षिx", Some("bold")), tspan("cd", None)];
+        e.tspans[1].rotate = Some(30.0);
+        let got = plan(&e, &|f| Some(whole_letters(f.size))).unwrap();
+        let runs: Vec<_> = got.lines[0].runs.iter().map(|r| (r.text.as_str(), r.x, r.start, r.rotate)).collect();
+        assert_eq!(runs, [("ab", 0.0, 0, 0.0), ("e\u{301}", 60.0, 2, 30.0), ("क्षि", 90.0, 4, 30.0), ("x", 120.0, 8, 30.0), ("cd", 150.0, 9, 0.0)]);
+        let lines: Vec<_> = got.decorations.iter().map(|d| (d.x0, d.x1, d.rotate)).collect();
+        assert_eq!(lines, [(0.0, 60.0, 0.0), (60.0, 90.0, 30.0), (90.0, 120.0, 30.0), (120.0, 150.0, 30.0), (150.0, 210.0, 0.0)]);
+    }
+
+    /// A word broken in a turned range has its hyphen where a flat one has it, turned.
+    #[test]
+    fn a_turned_words_hyphen_stands_where_a_flat_ones_does() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        for align in [None, Some("justify".to_string())] {
+            let mut e = styled_area(160.0);
+            e.tspans = vec![e.tspans[0].clone(), tspan("go ", None), tspan("information", Some("bold"))];
+            e.tspans[0].jas_hyphenate = Some(true);
+            e.tspans[0].text_align = align;
+            let hyphen = |e: &TextElem| {
+                let p = plan(e, &faces(&seen)).unwrap();
+                p.lines.iter().find_map(|l| l.runs.last().filter(|r| r.text == "-").map(|r| (r.x, r.start, r.rotate))).expect("a hyphen")
+            };
+            let (x, start, _) = hyphen(&e);
+            e.tspans[2].rotate = Some(30.0);
+            assert_eq!(hyphen(&e), (x, start, 30.0), "{:?}", e.tspans[0].text_align);
+        }
     }
 
     /// Three tspans, "aa " + "BBBB" (wide) + " cc", wrapping at 120: line 1
