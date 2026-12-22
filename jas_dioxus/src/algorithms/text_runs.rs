@@ -900,17 +900,14 @@ fn word_runs(runs: &[TextRun], glyphs: &[crate::algorithms::text_layout::Glyph])
 /// `runs` with every run whose angle (`angle_of` its tspan: its own rotation,
 /// else the element's) is not 0 cut into one run per letter (a mark is part of
 /// its letter), each at its glyph's x (plus the line's anchor `shift`) and carrying the
-/// angle. A run of one letter (the synthetic hyphen among them) keeps the x
-/// it already has; a letter the layout placed no glyph for drops, as in
-/// [`line_runs`].
+/// angle; the synthetic hyphen has its glyph too. A letter the layout placed no glyph
+/// for drops, as in [`line_runs`].
 fn per_glyph(runs: Vec<TextRun>, angle_of: &dyn Fn(usize) -> f64, glyphs: &[crate::algorithms::text_layout::Glyph], shift: f64) -> Vec<TextRun> {
     let mut out = Vec::new();
     for r in runs {
         let angle = angle_of(r.tspan);
         if angle == 0.0 {
             out.push(r);
-        } else if letters(&r.text).nth(1).is_none() {
-            out.push(TextRun { rotate: angle, ..r });
         } else {
             for (k, letter) in letters(&r.text) {
                 if let Some(g) = glyphs.iter().find(|g| g.idx == r.start + k) {
@@ -1104,13 +1101,32 @@ mod tests {
         e.height = 0.0;
         e.letter_spacing = "0.5em".into();
         e.text_decoration = "underline".into();
-        e.tspans = vec![tspan("ab", None), tspan("e\u{301}क्षिx", Some("bold"))];
+        e.tspans = vec![tspan("ab", None), tspan("e\u{301}क्षिx", Some("bold")), tspan("cd", None)];
         e.tspans[1].rotate = Some(30.0);
         let got = plan(&e, &|f| Some(whole_letters(f.size))).unwrap();
         let runs: Vec<_> = got.lines[0].runs.iter().map(|r| (r.text.as_str(), r.x, r.start, r.rotate)).collect();
-        assert_eq!(runs, [("ab", 0.0, 0, 0.0), ("e\u{301}", 60.0, 2, 30.0), ("क्षि", 90.0, 4, 30.0), ("x", 120.0, 8, 30.0)]);
+        assert_eq!(runs, [("ab", 0.0, 0, 0.0), ("e\u{301}", 60.0, 2, 30.0), ("क्षि", 90.0, 4, 30.0), ("x", 120.0, 8, 30.0), ("cd", 150.0, 9, 0.0)]);
         let lines: Vec<_> = got.decorations.iter().map(|d| (d.x0, d.x1, d.rotate)).collect();
-        assert_eq!(lines, [(0.0, 60.0, 0.0), (60.0, 90.0, 30.0), (90.0, 120.0, 30.0), (120.0, 150.0, 30.0)]);
+        assert_eq!(lines, [(0.0, 60.0, 0.0), (60.0, 90.0, 30.0), (90.0, 120.0, 30.0), (120.0, 150.0, 30.0), (150.0, 210.0, 0.0)]);
+    }
+
+    /// A word broken in a turned range has its hyphen where a flat one has it, turned.
+    #[test]
+    fn a_turned_words_hyphen_stands_where_a_flat_ones_does() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        for align in [None, Some("justify".to_string())] {
+            let mut e = styled_area(160.0);
+            e.tspans = vec![e.tspans[0].clone(), tspan("go ", None), tspan("information", Some("bold"))];
+            e.tspans[0].jas_hyphenate = Some(true);
+            e.tspans[0].text_align = align;
+            let hyphen = |e: &TextElem| {
+                let p = plan(e, &faces(&seen)).unwrap();
+                p.lines.iter().find_map(|l| l.runs.last().filter(|r| r.text == "-").map(|r| (r.x, r.start, r.rotate))).expect("a hyphen")
+            };
+            let (x, start, _) = hyphen(&e);
+            e.tspans[2].rotate = Some(30.0);
+            assert_eq!(hyphen(&e), (x, start, 30.0), "{:?}", e.tspans[0].text_align);
+        }
     }
 
     /// Three tspans, "aa " + "BBBB" (wide) + " cc", wrapping at 120: line 1

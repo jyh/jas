@@ -5083,11 +5083,19 @@ fn a_flat_turned_letter_of_several_characters_is_drawn_whole() {
     t.tspans[0].content = "e\u{301}क्षिx".into();
     let x = t.x;
     let mut rec = RecordingPainter::new();
-    crate::text_measure::on_a_page(whole, || emit_element(&mut rec, &Element::Text(t), 1.0));
+    // Windows measures by its own face whatever a test lends: each letter stands past the
+    // widths of those before it and a spacing of 5 for each.
+    let after = crate::text_measure::on_a_page(whole, || {
+        let measure = crate::text_measure::try_make_measurer("normal normal Arial", 20.0).unwrap();
+        let widths = crate::algorithms::text_layout::letter_widths("e\u{301}क्षिx", &*measure);
+        emit_element(&mut rec, &Element::Text(t), 1.0);
+        (widths[0] + 5.0, widths[0] + 5.0 + widths[2] + 5.0)
+    });
+    if !cfg!(all(feature = "d2d", windows)) { assert_eq!(after, (25.0, 50.0)); }
     let at: Vec<f64> = rec.commands().iter().filter_map(|c| if let Command::PushState { transform } = c { Some(transform.e - x) } else { None }).collect();
     let drawn: Vec<&str> = rec.commands().iter().filter_map(|c| match c {
         Command::DrawTextRun { run: TextRun::FastRun { text, .. }, .. } => Some(text.as_str()),
         _ => None,
     }).collect();
-    assert_eq!((drawn, at), (vec!["e\u{301}", "क्षि", "x"], vec![0.0, 25.0, 50.0]), "{:?}", rec.commands());
+    assert_eq!((drawn, at), (vec!["e\u{301}", "क्षि", "x"], vec![0.0, after.0, after.1]), "{:?}", rec.commands());
 }

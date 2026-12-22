@@ -2679,6 +2679,18 @@ mod tests {
         let _ = differs;
     }
 
+    /// Each mark of a letter stands where the letter had come to without it, and the last
+    /// has what is left of the letter's width, the next letter's pull on it included.
+    #[test]
+    fn a_letters_width_is_shared_out_among_its_characters() {
+        let wide = |s: &str| s.chars().map(|c| match c { 'e' => 10.0, '\u{301}' => 2.0, '\u{323}' => 3.0, _ => 7.0 }).sum::<f64>()
+            - if s.ends_with("AV") || s.ends_with("\u{323}V") { 1.0 } else { 0.0 };
+        let text = "AVe\u{301}\u{323}Ve";
+        let whole = letter_widths(text, &wide);
+        assert_eq!(whole, [6.0, 7.0, 14.0, 0.0, 0.0, 7.0, 10.0]);
+        assert_eq!(character_widths(text, whole, &wide), [6.0, 7.0, 10.0, 2.0, 2.0, 7.0, 10.0]);
+    }
+
     #[test]
     fn letter_widths_measures_by_grapheme_cluster_not_codepoint() {
         // Row 703: joining measurer modelled on Chrome 159 Arial 30px (`widths.html`).

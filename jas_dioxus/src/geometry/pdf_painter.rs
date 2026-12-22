@@ -875,7 +875,9 @@ mod tests {
     use super::*;
 
     /// A letter made of several characters is as wide as the drawing has it, and each mark
-    /// of it stands after what it is set on, not past the whole (a Thai vowel).
+    /// of it stands after what it is set on, not past the whole (a Thai vowel). Not on
+    /// Windows, which measures by its own face whatever a test lends.
+    #[cfg(not(all(feature = "d2d", windows)))]
     #[test]
     fn the_marks_of_a_letter_stand_on_it() {
         use crate::geometry::font_file::boxes;
