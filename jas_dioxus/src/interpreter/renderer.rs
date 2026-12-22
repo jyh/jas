@@ -5874,6 +5874,13 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     }
 }
 
+/// A text field's inline style, then the element's own declared style. Until
+/// row 666 the field worked its style out and gave it to nobody: it was the
+/// browser's white, at the browser's width, in every panel and dialog.
+fn text_input_style(style: &str) -> String {
+    format!("min-width:0;max-width:100%;box-sizing:border-box;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);padding:1px 4px;{style}")
+}
+
 fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
@@ -5994,6 +6001,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
             key: "{dom_key}",
             id: "{id}",
             r#type: "text",
+            style: "{visibility_style}{text_input_style(&style)}",
             placeholder: "{placeholder}",
             initial_value: "{value}",
             autofocus: autofocus,
@@ -19495,6 +19503,22 @@ mod tile_and_cell_tests {
 #[cfg(test)]
 mod path_b_scrollbar_tests {
     use super::{path_b_avail_w, planned_leaf_node, planned_leaf_style, PATH_B_DOCK_W};
+
+    /// Row 666: a text field wears the theme and its own declared style, and is
+    /// hidden when its spec says so.
+    #[test]
+    fn a_text_field_wears_the_theme_and_its_own_style() {
+        let src = include_str!("renderer.rs");
+        let at = src.find("\nfn render_text_input(").expect("the text field's renderer");
+        let field = &src[at..at + src[at..].find("\n}\n").unwrap()];
+        assert_eq!(field.matches("        input {").count(), 1);
+        assert_eq!(field.matches("style: \"{visibility_style}{text_input_style(&style)}\",").count(), 1);
+        let s = super::text_input_style("width:64px;");
+        assert!(s.ends_with("width:64px;"), "its own style comes last: {s}");
+        for part in ["background-color:var(--jas-", "color:var(--jas-text", "border-top-color:var(--jas-border", "max-width:100%"] {
+            assert!(s.contains(part), "{part} is not in {s}");
+        }
+    }
 
     /// Row 666: a text button wears the theme: both of its forms name the class,
     /// and the stylesheet gives that class a face, its words and its edge, each a
