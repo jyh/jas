@@ -61,7 +61,9 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
 
 @Test func aNumberEndsWhereTheNextCanOnlyBegin() {
     #expect(SvgNumbers("1-2.5.5,+3e1 4e-1").all() == [1, -2.5, 0.5, 30, 0.4])
-    #expect(SvgNumbers(" 5. .5 ").all() == [5, 0.5])
+    #expect(SvgNumbers(" 5.0 .5 ").all() == [5, 0.5])
+    // A point wants a digit after it: a list with `5.` in it is no list.
+    #expect(SvgNumbers(" 5. .5 ").all() == nil)
     #expect(SvgNumbers("").all() == [])
     #expect(SvgNumbers("1 2px").all() == nil)
     #expect(SvgNumbers("1 2 x 3").list() == [1, 2])
