@@ -42,13 +42,46 @@ def _fmt(v: float) -> str:
     return "0" if s == "-0" else s
 
 
+def fmt_matrix_entry(v: float) -> str:
+    """Matrix-multiplier spelling rule (mirrors Rust ``fmt_matrix_entry`` and
+    Swift ``fmtMatrixEntry``): no exponent notation, always one decimal point,
+    shortest round-trip digit string, ``-0.0`` preserved.
+    """
+    v = float(v)
+    if not math.isfinite(v):
+        return _fmt(v)
+    s = repr(v)
+    if "e" not in s and "E" not in s:
+        return s if "." in s else s + ".0"
+    mantissa, exp_s = s.lower().split("e", 1)
+    exp = int(exp_s)
+    neg = mantissa.startswith("-")
+    if neg or mantissa.startswith("+"):
+        mantissa = mantissa[1:]
+    if "." in mantissa:
+        int_digits, frac_digits = mantissa.split(".", 1)
+    else:
+        int_digits, frac_digits = mantissa, ""
+    digits = int_digits + frac_digits
+    point_at = len(int_digits) + exp
+    if point_at <= 0:
+        out = "0." + ("0" * (-point_at)) + digits
+    elif point_at >= len(digits):
+        out = digits + ("0" * (point_at - len(digits))) + ".0"
+    else:
+        out = digits[:point_at] + "." + digits[point_at:]
+    return "-" + out if neg else out
+
+
 def _color_str(c: Color) -> str:
     r_val, g_val, b_val, a_val = c.to_rgba()
     r = int(round(r_val * 255))
     g = int(round(g_val * 255))
     b = int(round(b_val * 255))
     if a_val < 1.0:
-        return f"rgba({r},{g},{b},{_fmt(a_val)})"
+        fa = _fmt(a_val)
+        if fa != "1":
+            return f"rgba({r},{g},{b},{fa})"
     return f"rgb({r},{g},{b})"
 
 
@@ -57,7 +90,9 @@ def _fill_attrs(fill: Fill | None) -> str:
         return ' fill="none"'
     s = f' fill="{_color_str(fill.color)}"'
     if fill.opacity < 1.0:
-        s += f' fill-opacity="{_fmt(fill.opacity)}"'
+        fo = _fmt(fill.opacity)
+        if fo != "1":
+            s += f' fill-opacity="{fo}"'
     return s
 
 
@@ -71,7 +106,9 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
     if stroke.linejoin != LineJoin.MITER:
         parts.append(f' stroke-linejoin="{stroke.linejoin.value}"')
     if stroke.opacity < 1.0:
-        parts.append(f' stroke-opacity="{_fmt(stroke.opacity)}"')
+        so = _fmt(stroke.opacity)
+        if so != "1":
+            parts.append(f' stroke-opacity="{so}"')
     # Standard SVG presentation attributes. Dash lengths ride the same pt -> px
     # conversion as stroke-width; the miter limit is a ratio and is unitless.
     # SVG defaults an omitted stroke-miterlimit to 4 while this app defaults
@@ -83,7 +120,9 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
         parts.append(' stroke-dasharray="'
                      + ",".join(_fmt(_px(v)) for v in stroke.dash_pattern) + '"')
     if stroke.dash_offset != 0.0 and math.isfinite(stroke.dash_offset):
-        parts.append(f' stroke-dashoffset="{_fmt(_px(stroke.dash_offset))}"')
+        doff = _fmt(_px(stroke.dash_offset))
+        if doff not in ("0", "-0"):
+            parts.append(f' stroke-dashoffset="{doff}"')
     parts.append(f' stroke-miterlimit="{_fmt(stroke.miter_limit)}"')
     # Workspace-private attribute — see DASH_ALIGN.md §Persistence.
     # Identity-omitted when False; round-trips through jas-authored
@@ -97,9 +136,12 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
 
 
 def _matrix_value(t: Transform) -> str:
-    """Format a Transform in ``matrix(a,b,c,d,e,f)`` with e/f in px."""
-    return (f"matrix({_fmt(t.a)},{_fmt(t.b)},{_fmt(t.c)},"
-            f"{_fmt(t.d)},{_fmt(_px(t.e))},{_fmt(_px(t.f))})")
+    """Format a Transform in ``matrix(a,b,c,d,e,f)`` with full-precision
+    multipliers (a..d) and 4dp px translations (e, f). Mirrors Rust
+    ``matrix_value`` and Swift ``matrixValue``."""
+    return (f"matrix({fmt_matrix_entry(t.a)},{fmt_matrix_entry(t.b)},"
+            f"{fmt_matrix_entry(t.c)},{fmt_matrix_entry(t.d)},"
+            f"{_fmt(_px(t.e))},{_fmt(_px(t.f))})")
 
 
 def _transform_attr(t: Transform | None) -> str:
@@ -116,14 +158,14 @@ def _instance_transform_attr(t: Transform | None) -> str:
     existing <use> fixtures stay byte-identical."""
     if t is None:
         return ""
-    return (f' data-jas-instance-transform="matrix({_fmt(t.a)},{_fmt(t.b)},'
-            f'{_fmt(t.c)},{_fmt(t.d)},{_fmt(_px(t.e))},{_fmt(_px(t.f))})"')
+    return f' data-jas-instance-transform="{_matrix_value(t)}"'
 
 
 def _opacity_attr(opacity: float) -> str:
     if opacity >= 1.0:
         return ""
-    return f' opacity="{_fmt(opacity)}"'
+    op = _fmt(opacity)
+    return "" if op == "1" else f' opacity="{op}"'
 
 
 def _name_attr(name: str | None) -> str:
@@ -1269,12 +1311,152 @@ def _print_preferences_to_xml(p, indent: str) -> str:
     )
 
 
+def _q_pt(v: float) -> float:
+    """Quantize a pt coordinate through the 4dp px writer spelling so
+    ``document_to_svg``'s root ``viewBox`` reflects the saved geometry and
+    ``save2 == save1``."""
+    if not math.isfinite(v):
+        return v
+    return float(_fmt(_px(v))) * _PX_TO_PT
+
+
+def _q_transform(t: Transform | None) -> Transform | None:
+    if t is None:
+        return None
+    return Transform(t.a, t.b, t.c, t.d, _q_pt(t.e), _q_pt(t.f))
+
+
+def _q_stroke(s: Stroke | None) -> Stroke | None:
+    if s is None:
+        return None
+    return dataclasses.replace(s, width=_q_pt(s.width))
+
+
+def _q_path_cmds(cmds: tuple) -> tuple:
+    out = []
+    for c in cmds:
+        match c:
+            case MoveTo(x=x, y=y):
+                out.append(MoveTo(_q_pt(x), _q_pt(y)))
+            case LineTo(x=x, y=y):
+                out.append(LineTo(_q_pt(x), _q_pt(y)))
+            case CurveTo(x1=x1, y1=y1, x2=x2, y2=y2, x=x, y=y):
+                out.append(CurveTo(_q_pt(x1), _q_pt(y1), _q_pt(x2), _q_pt(y2), _q_pt(x), _q_pt(y)))
+            case SmoothCurveTo(x2=x2, y2=y2, x=x, y=y):
+                out.append(SmoothCurveTo(_q_pt(x2), _q_pt(y2), _q_pt(x), _q_pt(y)))
+            case QuadTo(x1=x1, y1=y1, x=x, y=y):
+                out.append(QuadTo(_q_pt(x1), _q_pt(y1), _q_pt(x), _q_pt(y)))
+            case SmoothQuadTo(x=x, y=y):
+                out.append(SmoothQuadTo(_q_pt(x), _q_pt(y)))
+            case ArcTo(rx=rx, ry=ry, x_rotation=rot, large_arc=la, sweep=sw, x=x, y=y):
+                qrot = float(_fmt(rot)) if math.isfinite(rot) else rot
+                out.append(ArcTo(_q_pt(rx), _q_pt(ry), qrot, la, sw, _q_pt(x), _q_pt(y)))
+            case _:
+                out.append(c)
+    return tuple(out)
+
+
+def _quantize_elem_for_svg_bounds(root):
+    """Iteratively quantize 4dp-serialized geometry fields of an element tree."""
+    stack: list = [("visit", root)]
+    done: list = []
+    while stack:
+        tag, node = stack.pop()
+        if tag == "visit":
+            match node:
+                case Layer(children=ch) | Group(children=ch):
+                    stack.append(("rebuild_children", (node, len(ch))))
+                    for child in reversed(ch):
+                        stack.append(("visit", child))
+                case CompoundShape(operands=ops):
+                    stack.append(("rebuild_operands", (node, len(ops))))
+                    for op in reversed(ops):
+                        stack.append(("visit", op))
+                case TransformedElem(child=ch):
+                    stack.append(("rebuild_transformed", node))
+                    stack.append(("visit", ch))
+                case Line(x1=x1, y1=y1, x2=x2, y2=y2, stroke=st, transform=tr):
+                    done.append(dataclasses.replace(
+                        node, x1=_q_pt(x1), y1=_q_pt(y1), x2=_q_pt(x2), y2=_q_pt(y2),
+                        stroke=_q_stroke(st), transform=_q_transform(tr)))
+                case Rect(x=x, y=y, width=w, height=h, rx=rx, ry=ry, stroke=st, transform=tr):
+                    done.append(dataclasses.replace(
+                        node, x=_q_pt(x), y=_q_pt(y), width=_q_pt(w), height=_q_pt(h),
+                        rx=_q_pt(rx), ry=_q_pt(ry),
+                        stroke=_q_stroke(st), transform=_q_transform(tr)))
+                case Circle(cx=cx, cy=cy, r=r, stroke=st, transform=tr):
+                    done.append(dataclasses.replace(
+                        node, cx=_q_pt(cx), cy=_q_pt(cy), r=_q_pt(r),
+                        stroke=_q_stroke(st), transform=_q_transform(tr)))
+                case Ellipse(cx=cx, cy=cy, rx=rx, ry=ry, stroke=st, transform=tr):
+                    done.append(dataclasses.replace(
+                        node, cx=_q_pt(cx), cy=_q_pt(cy), rx=_q_pt(rx), ry=_q_pt(ry),
+                        stroke=_q_stroke(st), transform=_q_transform(tr)))
+                case Polyline(points=pts, stroke=st, transform=tr) | Polygon(points=pts, stroke=st, transform=tr):
+                    qpts = tuple((_q_pt(px_), _q_pt(py_)) for px_, py_ in pts)
+                    done.append(dataclasses.replace(
+                        node, points=qpts, stroke=_q_stroke(st), transform=_q_transform(tr)))
+                case Path(d=cmds, stroke=st, transform=tr):
+                    done.append(dataclasses.replace(
+                        node, d=_q_path_cmds(cmds), stroke=_q_stroke(st), transform=_q_transform(tr)))
+                case Text(x=x, y=y, font_size=fs, tspans=tspans, stroke=st, transform=tr):
+                    qtspans = tuple(
+                        dataclasses.replace(ts, font_size=_q_pt(ts.font_size))
+                        if ts.font_size is not None else ts
+                        for ts in tspans
+                    )
+                    q_fs = _q_pt(fs)
+                    q_y = _q_pt(y + fs * 0.8) - q_fs * 0.8
+                    qw = _q_pt(node.width) if node.width is not None else None
+                    done.append(dataclasses.replace(
+                        node, x=_q_pt(x), y=q_y, font_size=q_fs,
+                        width=qw, tspans=qtspans, stroke=_q_stroke(st), transform=_q_transform(tr)))
+                case TextPath(d=cmds, font_size=fs, tspans=tspans, stroke=st, transform=tr):
+                    qtspans = tuple(
+                        dataclasses.replace(ts, font_size=_q_pt(ts.font_size))
+                        if ts.font_size is not None else ts
+                        for ts in tspans
+                    )
+                    done.append(dataclasses.replace(
+                        node, d=_q_path_cmds(cmds), font_size=_q_pt(fs),
+                        tspans=qtspans, stroke=_q_stroke(st), transform=_q_transform(tr)))
+                case ReferenceElem(transform=tr, instance_transform=itr):
+                    done.append(dataclasses.replace(
+                        node, transform=_q_transform(tr), instance_transform=_q_transform(itr)))
+                case _:
+                    done.append(node)
+        elif tag == "rebuild_children":
+            orig, count = node
+            new_ch = tuple(done[-count:]) if count else ()
+            if count:
+                del done[-count:]
+            done.append(dataclasses.replace(orig, children=new_ch, transform=_q_transform(orig.transform)))
+        elif tag == "rebuild_operands":
+            orig, count = node
+            new_ops = tuple(done[-count:]) if count else ()
+            if count:
+                del done[-count:]
+            done.append(dataclasses.replace(orig, operands=new_ops, transform=_q_transform(orig.transform)))
+        elif tag == "rebuild_transformed":
+            new_ch = done.pop()
+            done.append(dataclasses.replace(
+                node, child=new_ch, matrix=_q_transform(node.matrix),
+                transform=_q_transform(node.transform)))
+    return done[0]
+
+
+def _quantize_doc_for_svg_bounds(doc: Document) -> Document:
+    layers = tuple(_quantize_elem_for_svg_bounds(l) for l in doc.layers)
+    symbols = tuple(_quantize_elem_for_svg_bounds(m) for m in doc.symbols) if doc.symbols else doc.symbols
+    return dataclasses.replace(doc, layers=layers, symbols=symbols)
+
+
 def document_to_svg(doc: Document) -> str:
     """Convert a Document to an SVG string."""
     from document.document_setup import DocumentSetup
     from document.print_preferences import PrintPreferences
 
-    bx, by, bw, bh = doc.bounds()
+    bx, by, bw, bh = _quantize_doc_for_svg_bounds(doc).bounds()
     vb = (f"{_fmt(_px(bx))} {_fmt(_px(by))} "
           f"{_fmt(_px(bw))} {_fmt(_px(bh))}")
     setup_default = doc.document_setup == DocumentSetup()
