@@ -272,15 +272,25 @@ pub fn route_key(name: &str, mods: crate::tools::tool::KeyMods,
         }
         return KeyRoute::ToolKey(key);
     }
-    let mut chars = name.chars();
-    let (Some(ch), None) = (chars.next(), chars.next()) else { return KeyRoute::BadKey };
-    // A tool editing text takes every character and chord first, as on the
+    if !crate::tools::text_edit::is_single_grapheme(name) {
+        return KeyRoute::BadKey;
+    }
+    let single_scalar = {
+        let mut chars = name.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => Some(c),
+            _ => None,
+        }
+    };
+    // A tool editing text takes every character (including a multi-scalar
+    // extended grapheme cluster such as `e\u{0301}`) and chord first, as on the
     // web (`workspace/keyboard.rs`), except Cmd+V: the paste takes the
     // clipboard path so the tool receives the clipboard's text.
-    let paste = mods.ctrl && (ch == 'v' || ch == 'V');
+    let paste = mods.ctrl && matches!(single_scalar, Some('v' | 'V'));
     if !paste && tool_takes(name) {
         return KeyRoute::ToolChar(name.to_string());
     }
+    let Some(ch) = single_scalar else { return KeyRoute::Unhandled };
     let chord = KeyChord::new(&ch.to_string(), mods.ctrl, mods.shift, mods.alt, false);
     let Some(cmd) = resolve_key(&chord) else { return KeyRoute::Unhandled };
     // W5-3c: a COMMAND chord acts only where the engine can do the action

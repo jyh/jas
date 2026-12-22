@@ -63,6 +63,10 @@
     {"name": "family_emoji_arrow_backspace_and_delete", "typed": "a\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67b", "steps": [
       {"keys": ["ArrowLeft", "ArrowLeft", "ArrowRight", "Backspace"], "text": "ab", "can_undo": true, "can_redo": false},
       {"do": "undo", "text": "a\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67b", "can_undo": true, "can_redo": true},
-      {"keys": ["ArrowLeft", "Delete"], "text": "ab", "can_undo": true, "can_redo": false}]}
+      {"keys": ["ArrowLeft", "Delete"], "text": "ab", "can_undo": true, "can_redo": false}]},
+    {"name": "combining_grapheme_delivered_as_single_key", "typed": "a", "steps": [
+      {"keys": ["e\u0301"], "text": "ae\u0301", "can_undo": true, "can_redo": false},
+      {"keys": ["ArrowLeft", "Delete"], "text": "a", "can_undo": true, "can_redo": false},
+      {"do": "undo", "text": "ae\u0301", "can_undo": true, "can_redo": true}]}
   ]
 }
