@@ -69,12 +69,6 @@ impl<'a> Numbers<'a> {
         Numbers { s }
     }
 
-    /// What is left after the separators.
-    pub(super) fn rest(&mut self) -> &'a str {
-        self.s = self.s.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
-        self.s
-    }
-
     /// Past the white space here, with at most one comma in it.
     pub(super) fn one_comma(&mut self) {
         let s = self.s.trim_start_matches(super::SVG_WS);
@@ -86,13 +80,8 @@ impl<'a> Numbers<'a> {
         self.s.is_empty()
     }
 
-    /// The next number; `None`, with nothing taken, when there is none.
-    pub(super) fn next(&mut self) -> Option<f64> {
-        self.rest();
-        self.next_here()
-    }
-
-    /// The number that starts right here, with no separator before it.
+    /// The number that starts right here, with no separator before it; `None`,
+    /// with nothing taken, when there is none.
     pub(super) fn next_here(&mut self) -> Option<f64> {
         let b = self.s.as_bytes();
         let digits = |mut i: usize| { while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; } i };
@@ -117,15 +106,30 @@ impl<'a> Numbers<'a> {
         Some(v)
     }
 
-    /// Every number up to the first thing that is not one.
-    pub(super) fn list(mut self) -> Vec<f64> {
-        std::iter::from_fn(|| self.next()).collect()
+    /// Every number with at most one comma between numbers (no leading or
+    /// trailing comma, ASCII SVG whitespace only), or `None` on any fault.
+    pub(super) fn all(self) -> Option<Vec<f64>> {
+        let mut left = Numbers::new(super::trim_svg_ws(self.s));
+        let mut v = Vec::new();
+        while !left.is_done() {
+            if !v.is_empty() { left.one_comma(); }
+            v.push(left.next_here()?);
+        }
+        Some(v)
     }
 
-    /// Every number, or `None` when anything else is there.
-    pub(super) fn all(mut self) -> Option<Vec<f64>> {
-        let v: Vec<f64> = std::iter::from_fn(|| self.next()).collect();
-        self.rest().is_empty().then_some(v)
+    /// Every number of a `points` list: ASCII SVG whitespace only, at most one
+    /// comma between numbers, at most one trailing comma after the last number,
+    /// and NO leading comma; any fault drops the whole list.
+    pub(super) fn points_list(self) -> Vec<f64> {
+        let mut left = Numbers::new(super::trim_svg_ws(self.s));
+        let mut v = Vec::new();
+        while !left.is_done() {
+            let Some(n) = left.next_here() else { return Vec::new(); };
+            v.push(n);
+            left.one_comma();
+        }
+        v
     }
 }
 
@@ -1046,7 +1050,7 @@ fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
             (x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs())
         }
         "polyline" | "polygon" => {
-            let nums = Numbers::new(node.attrs.get("points").map(String::as_str).unwrap_or("")).list();
+            let nums = Numbers::new(node.attrs.get("points").map(String::as_str).unwrap_or("")).points_list();
             if nums.len() < 2 { return None; }
             let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
             let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -2002,7 +2006,14 @@ mod tests {
         assert_eq!(all(" 5. .5 "), None);
         assert_eq!(all(""), Some(vec![]));
         assert_eq!(all("1 2px"), None);
-        assert_eq!(Numbers::new("1 2 x 3").list(), [1.0, 2.0]);
+        // A `points` list may end with one comma, and a fault drops all of it.
+        let points = |s| Numbers::new(s).points_list();
+        assert_eq!(points(" 1,2 3-4 , "), [1.0, 2.0, 3.0, -4.0]);
+        for fault in ["1 2 x 3", "1 2 3.", "1,,2", ",1 2", "1 2,,"] {
+            assert_eq!(points(fault), [0.0; 0], "{fault}");
+            assert_eq!(all(fault), None, "{fault}");
+        }
+        assert_eq!(all("1 2,"), None);
         // An `e` with no number after it is a unit's.
         assert_eq!(length("2em", 0.0, 10.0), Some(20.0));
         assert_eq!(length("auto", 0.0, 10.0), None);

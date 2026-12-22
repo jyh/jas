@@ -495,6 +495,66 @@
       "name": "a_rotate_list_with_a_number_that_ends_in_a_point",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><text x=\"10\" y=\"50\"><tspan rotate=\"45.\">Hi</tspan></text></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><text x=\"10\" y=\"50\"><tspan>Hi</tspan></text></svg>"
+    },
+    {
+      "name": "transform_double_comma_inside_args_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"translate(5,,6)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "transform_leading_comma_inside_args_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"translate(,5 6)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "transform_trailing_comma_inside_args_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"translate(5 6,)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "transform_double_comma_between_functions_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"translate(5 6),,translate(1 1)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "transform_leading_comma_before_first_function_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\",translate(5 6)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "transform_trailing_comma_after_last_function_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"translate(5 6),\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "transform_nbsp_around_or_inside_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"\u00a0translate(5 6)\"/><rect width=\"20\" height=\"20\" transform=\"translate(5 6)\u00a0\"/><rect width=\"20\" height=\"20\" transform=\"translate(5\u00a06)\"/><rect width=\"20\" height=\"20\" transform=\"translate(\u00a05 6)\"/><rect width=\"20\" height=\"20\" transform=\"translate(5 6\u00a0)\"/><rect width=\"20\" height=\"20\" transform=\"translate\u00a0(5 6)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/><rect width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "transform_valid_single_comma_packed_sign_and_dot",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"translate (5-6) , translate(5.5.5)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" transform=\"translate(5 -6) translate(5.5 0.5)\"/></svg>"
+    },
+    {
+      "name": "instance_transform_unclosed_or_trailing_junk_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g><rect id=\"s1\" width=\"10\" height=\"10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10) x\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10))\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,,0,1,0,10)\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10)\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\" matrix(1,0,0,1,0,10) \"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g><rect id=\"s1\" width=\"10\" height=\"10\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10)\"/><g data-jas-live=\"reference\" data-jas-target=\"s1\" data-jas-instance-transform=\"matrix(1,0,0,1,0,10)\"/></g></svg>"
+    },
+    {
+      "name": "inline_size_without_px_is_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g><text x=\"10\" y=\"20\" style=\"inline-size: 40; white-space: pre-wrap;\">hello</text><text x=\"10\" y=\"50\" style=\"inline-size: 40px; white-space: pre-wrap;\">hello</text></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g><text x=\"10\" y=\"20\">hello</text><text x=\"10\" y=\"50\" style=\"inline-size: 40px; white-space: pre-wrap;\">hello</text></g></svg>"
+    },
+    {
+      "name": "points_invalid_word_drops_whole_list",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><polyline points=\"10,10 90,10 90,60 x\"/><polyline points=\"10,10 90,10 90,60 10.,60\"/><polyline points=\"10,10 90,10 90,60 10,60.\"/><polyline points=\"10,10 90,10 90,60,,10,60\"/><polyline points=\"10,10 90,10 90,60 10 60x\"/><polyline points=\"10,10 90,10 90,60 1e 5\"/><polyline points=\"10,10 90,10 90,60 5em,6\"/><polyline points=\",10,10 90,10 90,60\"/><polygon points=\"10,10 90,10 90,60,,\"/><polygon points=\"10,10 90,10 90,60\u00a0\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><polyline points=\"\"/><polyline points=\"\"/><polyline points=\"\"/><polyline points=\"\"/><polyline points=\"\"/><polyline points=\"\"/><polyline points=\"\"/><polyline points=\"\"/><polygon points=\"\"/><polygon points=\"\"/></svg>"
+    },
+    {
+      "name": "points_odd_last_number_and_single_trailing_comma_keep_pairs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><polyline points=\"10,10 90,10 90,60 10\"/><polyline points=\"10,10 90,10 90,60 10,\"/><polyline points=\"10,10 90,10 90,60,\"/><polygon points=\"10,10 90,10 90-60\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><polyline points=\"10,10 90,10 90,60\"/><polyline points=\"10,10 90,10 90,60\"/><polyline points=\"10,10 90,10 90,60\"/><polygon points=\"10,10 90,10 90 -60\"/></svg>"
     }
   ]
 }

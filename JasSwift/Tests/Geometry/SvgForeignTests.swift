@@ -66,7 +66,13 @@ private let svgFixtures = URL(fileURLWithPath: #filePath)
     #expect(SvgNumbers(" 5. .5 ").all() == nil)
     #expect(SvgNumbers("").all() == [])
     #expect(SvgNumbers("1 2px").all() == nil)
-    #expect(SvgNumbers("1 2 x 3").list() == [1, 2])
+    // A `points` list may end with one comma, and a fault drops all of it.
+    #expect(SvgNumbers(" 1,2 3-4 , ").pointsList() == [1, 2, 3, -4])
+    for fault in ["1 2 x 3", "1 2 3.", "1,,2", ",1 2", "1 2,,"] {
+        #expect(SvgNumbers(fault).pointsList() == [], "\(fault)")
+        #expect(SvgNumbers(fault).all() == nil, "\(fault)")
+    }
+    #expect(SvgNumbers("1 2,").all() == nil)
 }
 
 /// Numbers after a close belong to no command: the reader stops at the fault (matching Chrome).
