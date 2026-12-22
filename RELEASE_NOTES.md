@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — non-plain text layout measures by extended grapheme cluster, not Unicode scalar (Rust and Python reference)
+
+**Affects:** Saved drawings containing multi-codepoint grapheme clusters — Indic conjuncts (`क्षि`, `हिन्दी`), ZWJ emoji (`👨‍👩‍👧`), Thai combining stacks (`น้ำ`), or decomposed accents (`é`) — in non-plain text (letter-spaced lines, multi-tspan lines, area text wrapping, centred/right-aligned lines, type on a path, or PDF glyph placement).
+
+**What changed.** `letter_widths` previously measured adjacent pairs of Unicode scalars, causing a multi-scalar grapheme cluster to measure much wider than its shaped glyph (e.g., `👨‍👩‍👧a` 106.7 px vs 46.7 px, `क्षि` 48.4 px vs 30.7 px in Chrome Arial 30), shifting bounds, alignment, wrapping, and carets (Mac Swift already iterated grapheme-cluster `Character`s). Rust (`algorithms/text_layout.rs`) and Python (`jas/algorithms/text_layout.py`) now measure adjacent pairs of extended grapheme clusters (UAX #29), placing each cluster's width on its first scalar and `0.0` on the rest so caret positions inside a cluster match Chrome.
+
+**Pinned by:** `letter_widths_measures_by_grapheme_cluster_not_codepoint` (Rust and Python) and `letterWidthsMeasuresByGraphemeCluster` (Swift).
+
 ## 2026-12-22 — letter-spacing follows each grapheme cluster, not each codepoint (every app and PDF)
 
 **Affects:** Saved drawings with non-zero `letter-spacing` (or numeric `kerning`) on text containing multi-codepoint grapheme clusters — decomposed accents (`e` + combining acute), Hebrew vowel points, ZWJ emoji sequences, or Indic conjuncts (`क्षि`).

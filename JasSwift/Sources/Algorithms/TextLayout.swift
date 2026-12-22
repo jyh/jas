@@ -82,7 +82,11 @@ public func letterWidths(_ text: String, _ measure: (String) -> Double) -> [Doub
     }
     let chars = Array(text)
     return chars.indices.map { i in
-        guard i + 1 < chars.count, chars[i + 1] != "\n" else { return of(String(chars[i])) }
+        guard i + 1 < chars.count,
+              chars[i] != "\n", chars[i] != "\r\n",
+              chars[i + 1] != "\n", chars[i + 1] != "\r\n" else {
+            return of(String(chars[i]))
+        }
         return of(String([chars[i], chars[i + 1]])) - of(String(chars[i + 1]))
     }
 }
