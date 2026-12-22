@@ -25,11 +25,11 @@
 //!
 //! # What it does NOT do
 //!
-//! - **RADIAL is not remapped.** A radial gradient's centre is forced to the
-//!   bbox centre and the model has nowhere to record an anchor, so a fragment
-//!   necessarily re-centres. JYH accepted the recentre (2026-07-26); a
-//!   "gradient anchor" field is banked as a separate stone. Callers must not
-//!   route radial through here.
+//! - **RADIAL** is remapped by [`remap_radial_gradient`]: its oval's centre,
+//!   focus and first half-axis are re-expressed in `fragment`'s box fractions
+//!   (`center_x`, `center_y`, `focus_x`, `focus_y`, `radius`) so `place_on`
+//!   draws the exact same oval on `fragment` without touching `stops`,
+//!   `angle`, `aspect_ratio` or `spread_method` (row 633).
 //! - **FREEFORM is not remapped.** Freeform gradients carry nodes, not stops,
 //!   and `resolve_gradient` returns `None` for them — nothing is painted, so
 //!   there is nothing to preserve.
@@ -40,7 +40,7 @@
 //!   ever honours midpoints, a clipped first or last segment will need its
 //!   midpoint recomputed and this note is the place that says so.
 
-use crate::geometry::element::{Color, GradientStop};
+use crate::geometry::element::{Color, Gradient, GradientStop};
 
 /// A bounding box as `(x, y, w, h)` — the same shape
 /// `painter::element_render::resolve_gradient` receives.
@@ -184,5 +184,36 @@ pub fn cut_to_line(remapped: &[GradientStop]) -> Vec<GradientStop> {
         location: 100.0,
         midpoint_to_next: remapped[remapped.len() - 1].midpoint_to_next,
     });
+    out
+}
+
+/// Re-express a RADIAL gradient authored against `parent` onto `fragment` so
+/// `place_on(fragment)` places the exact same oval (same centre, focus, first
+/// half-axis, aspect ratio, angle, stops and spread method) in local space
+/// (row 633).
+///
+/// Returns `g` unchanged when there is nothing to preserve (fewer than two
+/// stops, identical boxes, or a degenerate zero-span box). On a 1D fragment
+/// where one axis has zero extent (`fw == 0` or `fh == 0`), that axis's
+/// fractional coordinates are left untouched so no division by zero occurs.
+pub fn remap_radial_gradient(g: &Gradient, parent: BBox, fragment: BBox) -> Gradient {
+    if g.stops.len() < 2 || parent == fragment {
+        return g.clone();
+    }
+    let (px, py, pw, ph) = parent;
+    let (fx, fy, fw, fh) = fragment;
+    let parent_span = pw.max(ph);
+    let frag_span = fw.max(fh);
+    if parent_span <= 0.0 || frag_span <= 0.0 {
+        return g.clone();
+    }
+    let map_x = |t: f64| if fw > 0.0 { (px + pw * t - fx) / fw } else { t };
+    let map_y = |t: f64| if fh > 0.0 { (py + ph * t - fy) / fh } else { t };
+    let mut out = g.clone();
+    out.center_x = map_x(g.center_x);
+    out.center_y = map_y(g.center_y);
+    out.focus_x = g.focus_x.map(map_x);
+    out.focus_y = g.focus_y.map(map_y);
+    out.radius = g.radius * (parent_span / frag_span);
     out
 }

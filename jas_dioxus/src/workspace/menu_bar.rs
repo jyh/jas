@@ -1148,6 +1148,12 @@ mod tests {
                         });
                     }
                     if let Some(s) = step["type"].as_str() { typed(&mut st, s); }
+                    if let Some(keys) = step["keys"].as_array() {
+                        for k in keys {
+                            let ks = k.as_str().unwrap();
+                            run(&mut st, &mut |t, m| { t.on_key_event(m, ks, KeyMods::default()); });
+                        }
+                    }
                     if let Some(action) = step["do"].as_str() {
                         crate::tools::take_copied_text();
                         if action == "paste" {

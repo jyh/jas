@@ -1804,6 +1804,7 @@ impl AppState {
         if let Some(tool) = tab.tools.get(&self.active_tool) {
             let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(&ctx);
             let mut octx = crate::painter::overlay_ctx::OverlayCtx::new(&mut painter);
+            tool.set_document_facts(&self.artboard_tool_facts());
             tool.draw_overlay(&tab.model, &mut octx);
             octx.finish();
         }

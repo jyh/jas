@@ -1,3 +1,4 @@
+import class AppKit.NSBitmapImageRep
 import Testing
 import Foundation
 @testable import JasLib
@@ -327,4 +328,48 @@ private func makeCtx(model: Model) -> ToolContext {
         doc: doc, mode: "resizing", hitId: "A", dupSourceId: "", panelSelection: ["A"],
         handlePos: "se", docPress: (200, 200), docCursor: (260, 250), shiftHeld: false, altHeld: false)
     #expect(rResize.count == 1 && rResize[0] == (0, 0, 260, 250))
+}
+
+/// The frame shows the artboard that is selected NOW (row 643). The tool was handed the
+/// panel's facts before an event only, so the frame after an Alt-drag, or after a click in
+/// the Artboards panel, had the handles of before. Rust twin: step 7 of
+/// `the_artboard_tool_on_the_pointer_route_sees_and_writes_the_panel_selection`.
+@MainActor @Test func theHandlesAreOnTheArtboardSelectedWhenTheFrameIsDrawn() throws {
+    let model = Model(document: Document(layers: [Layer(name: "Layer", children: [])], selectedLayer: 0, selection: [], artboards: [
+        Artboard(id: "aaaa0000", name: "One", x: 20, y: 20, width: 100, height: 60),
+        Artboard(id: "bbbb0000", name: "Two", x: 200, y: 150, width: 100, height: 60)]))
+    let view = CanvasNSView()
+    view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+    (model.viewportW, model.viewportH, model.zoomLevel, model.viewOffsetX, model.viewOffsetY) = (400, 300, 1, 0, 0)
+    view.document = model.document
+    view.controller = Controller(model: model)
+    view.onToolRead = { .artboard }
+    let store = model.stateStore
+    store.initPanel("artboards", defaults: WorkspaceData.load()?.panelStateDefaults("artboards_panel_content") ?? [:])
+    /// Whether the south-east corner of each has a handle: its blue rim is 3 to 5 points off the corner.
+    /// Drawn at `scale` pixels a point, not at the screen's: at 1, a CI runner's, the rim is a pixel
+    /// that is part white, and the first form of this test found no handle there.
+    func handled(_ scale: Int) throws -> [Bool] {
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 400 * scale, pixelsHigh: 300 * scale, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let k = Double(scale)
+        return model.document.artboards.map { ab in
+            (-6...6).contains { dx in
+                guard let c = rep.colorAt(x: Int((ab.x + ab.width + Double(dx)) * k), y: Int((ab.y + ab.height + 2) * k))?.usingColorSpace(.sRGB)
+                else { return false }
+                return c.blueComponent - c.redComponent > 0.4
+            }
+        }
+    }
+    for scale in [1, 2] {
+        store.setPanel("artboards", "artboards_panel_selection", [String]())
+        #expect(try handled(scale) == [false, false], "at \(scale)x, the control: nothing is selected")
+        store.setPanel("artboards", "artboards_panel_selection", ["bbbb0000"])
+        #expect(try handled(scale) == [false, true], "at \(scale)x, a choice in the panel, and no event on the canvas")
+        store.setPanel("artboards", "artboards_panel_selection", ["aaaa0000"])
+        #expect(try handled(scale) == [true, false], "at \(scale)x")
+    }
 }

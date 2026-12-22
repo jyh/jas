@@ -422,29 +422,24 @@ private func eraseAtRect(_ model: Model, lastX: Double, lastY: Double,
             "the fragment's far end is the ramp colour at t=\(t), got \(g0.stops[1].color) \u{2014} an un-remapped fragment would report 0000ff")
 }
 
-/// A RADIAL gradient is NOT remapped, and its stops come through a severing
-/// erase unchanged. Twin of Rust's
-/// `gradient_split_leaves_a_radial_gradient_alone`.
-///
-/// This is the ruled behaviour, not an oversight: a radial gradient's centre is
-/// forced to the element's bbox centre and the model has nowhere to record an
-/// anchor, so a fragment necessarily re-centres. JYH accepted the recentre
-/// (2026-07-26); "gradient anchor" is a separate stone. What this vector
-/// forbids is running the LINEAR remap on it anyway.
-///
-/// Same geometry as the linear vector above, so the ONLY difference is `type`:
-/// drop the linear-only guard and this fragment's 80 moves to 100.
-@Test func gradientSplitLeavesARadialGradientAlone() throws {
+/// Row 633: a RADIAL gradient keeps its stops untouched (the linear stop remap
+/// must never run on it) while remapping its oval placement (`centerX`,
+/// `centerY`, `focusX`, `focusY`, `radius`) onto each fragment's local box so
+/// `place(on:)` draws the exact same oval as before the cut. Twin of Rust's
+/// `gradient_split_remaps_radial_place_and_keeps_stops`.
+@Test func gradientSplitRemapsRadialPlaceAndKeepsStops() throws {
     let stops = [
         GradientStop(color: "ff0000", opacity: 100, location: 0),
         GradientStop(color: "0000ff", opacity: 100, location: 80),
     ]
+    let ramp = Gradient(type: .radial, angle: 25, aspectRatio: 60, stops: stops,
+                        radius: 90, centerX: 0.3, centerY: 0.5, focusX: 0.2, focusY: nil)
+    let parentElem = Element.path(Path(d: [.moveTo(0, 0), .lineTo(120, 0)],
+                                       fillGradient: ramp, fillRule: .nonzero))
+    let pb = parentElem.bounds
+    let parentPlace = ramp.place(on: (pb.x, pb.y, pb.width, pb.height))
     let model = Model(document: Document(
-        layers: [Layer(children: [
-            .path(Path(d: [.moveTo(0, 0), .lineTo(120, 0)],
-                       fillGradient: Gradient(type: .radial, angle: 0, stops: stops),
-                       fillRule: .nonzero)),
-        ])],
+        layers: [Layer(children: [parentElem])],
         selectedLayer: 0, selection: []))
     withCorpusIdCounter {
         eraseAtRect(model, lastX: 60, lastY: 0, x: 60, y: 0, eraserSize: 1)
@@ -453,10 +448,17 @@ private func eraseAtRect(_ model: Model, lastX: Double, lastY: Double,
             "the bite at x = 60 severs the segment in two")
     for i in 0..<2 {
         let frag = try #require(pathAt(model, [0, i]))
+        let fb = Element.path(frag).bounds
         let g = try #require(frag.fillGradient)
         #expect(g.type == .radial)
         #expect(g.stops == stops,
                 "fragment \(i): a radial gradient's stops are untouched \u{2014} the 80 would become 100 under the linear remap")
+        #expect(g.focusY == nil, "fragment \(i): absent focusY stays nil")
+        let fp = g.place(on: (fb.x, fb.y, fb.width, fb.height))
+        #expect(abs(fp.center.x - parentPlace.center.x) < 1e-9, "fragment \(i) center.x")
+        #expect(abs(fp.focus.x - parentPlace.focus.x) < 1e-9, "fragment \(i) focus.x")
+        #expect(abs(fp.first - parentPlace.first) < 1e-9, "fragment \(i) first radius")
+        #expect(fp.ratio == parentPlace.ratio && fp.angle == parentPlace.angle)
     }
 }
 

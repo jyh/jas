@@ -2364,7 +2364,9 @@ fn run_doc_effect(
         "doc.artboard.duplicate_apply" | "doc.artboard.duplicate_commit" => {
             if let serde_json::Value::Object(args) = spec {
                 let drag = ArtboardDrag::read(args, store, ctx);
-                artboard_duplicate(model, store, &drag, name == "doc.artboard.duplicate_commit");
+                let commit = name == "doc.artboard.duplicate_commit";
+                let copy = artboard_duplicate(model, store, &drag, commit);
+                if let Some(id) = copy.filter(|_| commit) { artboard_select_only(store, id); }
             }
         }
         "doc.artboard.move_apply" | "doc.artboard.move_commit" => {
@@ -2385,7 +2387,7 @@ fn run_doc_effect(
                 let y1 = eval_number(args.get("y1"), store, ctx);
                 let x2 = eval_number(args.get("x2"), store, ctx);
                 let y2 = eval_number(args.get("y2"), store, ctx);
-                artboard_create_commit(model, x1, y1, x2, y2);
+                if let Some(id) = artboard_create_commit(model, x1, y1, x2, y2) { artboard_select_only(store, id); }
             }
         }
         "doc.artboard.probe_hit" => {
@@ -5051,14 +5053,18 @@ fn duplicate_artboard_subtree(
 /// §Alt-drag duplicate, one frame: the original stays where it is; its copy,
 /// and a copy of each element it alone contains, stand at the drag's
 /// displacement (recursing into straddling groups leaf-by-leaf per Row 530).
-fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag, commit: bool) {
+///
+/// Answers with the copy's id: at the release it is the selected artboard
+/// (§Selection coupling).
+fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag, commit: bool) -> Option<String> {
     use crate::document::artboard::{next_artboard_name, Artboard};
     use crate::geometry::element::{Element, LayerElem};
     use std::rc::Rc;
     let (Some(source_id), Some(copy_id)) =
         (artboard_tool_id(store, "duplicate_source_id"), artboard_tool_id(store, "hit_artboard_id"))
-    else { return };
-    let Some(source) = model.document().artboards.iter().find(|a| a.id == source_id).cloned() else { return };
+    else { return None };
+    let source = model.document().artboards.iter().find(|a| a.id == source_id).cloned()?;
+    let copied = copy_id.clone();
     let (dx, dy) = drag.displacement(commit);
     // A COPY IS A NEW ELEMENT, so it may not wear the identity that is still
     // live on the original (REFERENCE_GRAPH.md §2.5 uniqueness; the
@@ -5083,6 +5089,7 @@ fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag
         let name = next_artboard_name(&doc.artboards);
         doc.artboards.push(Artboard { id: copy_id, name, x: source.x + dx, y: source.y + dy, ..source });
     });
+    Some(copied)
 }
 
 /// Compute new (x, y, w, h) for a resize gesture given the handle
@@ -5326,7 +5333,7 @@ fn artboard_resize(model: &mut Model, store: &StateStore, handle: &str, drag: &A
 /// §Drag-to-create. Rounds the in-flight rect to integer pt, clamps
 /// each dimension to >= 1 pt, mints a fresh id, picks the next
 /// "Artboard N" name, and appends to document.artboards.
-fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64) {
+fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64) -> Option<String> {
     use crate::document::artboard::{
         generate_artboard_id, mint_unique_ids, next_artboard_name, Artboard,
     };
@@ -5343,13 +5350,11 @@ fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64)
     // doc.create_artboard pattern in renderer.rs).
     let mut existing_ids: std::collections::HashSet<String> =
         new_doc.artboards.iter().map(|a| a.id.clone()).collect();
-    let Some(ids) = mint_unique_ids(1, &mut existing_ids, &mut || {
+    let id = mint_unique_ids(1, &mut existing_ids, &mut || {
         generate_artboard_id(None)
-    }) else {
-        return;
-    };
+    })?.remove(0);
 
-    let mut ab = Artboard::default_with_id(ids[0].clone());
+    let mut ab = Artboard::default_with_id(id.clone());
     ab.name = next_artboard_name(&new_doc.artboards);
     ab.x = raw_x;
     ab.y = raw_y;
@@ -5360,6 +5365,7 @@ fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64)
 
     new_doc.artboards.push(ab);
     model.edit_document(new_doc);
+    Some(id)
 }
 
 /// Implementation of doc.artboard.probe_hit per ARTBOARD_TOOL.md
@@ -5743,27 +5749,36 @@ fn path_move_latched_handle(
 /// given the `parent` bbox they were authored against. In-place; a gradient
 /// that is not linear, or a gradient-less field, is untouched.
 ///
-/// `parent` and `fragment` must be the boxes the PAINTER resolves gradients
-/// against, which for a Path is `Element::bounds()` on both the fill and the
-/// stroke arm (`painter::element_render`, the `tuple_bounds(elem)` call feeding
-/// `emit_fill_path` and `stroke_brush`).
-fn remap_linear_gradients(
+/// Re-express `frag`'s LINEAR and RADIAL fill and stroke gradients on its own
+/// local box, given the `parent` local bbox they were authored against.
+/// `Freeform` and gradient-less slots are left untouched.
+///
+/// `parent` and `fragment` must be the local boxes the PAINTER resolves
+/// gradients against, which for a Path is `Element::bounds()` on both the fill
+/// and the stroke arm (`painter::element_render`, the `tuple_bounds(elem)` call
+/// feeding `emit_fill_path` and `stroke_brush`).
+fn remap_gradients(
     frag: &mut crate::geometry::element::PathElem,
     parent: (f64, f64, f64, f64),
     fragment: (f64, f64, f64, f64),
 ) {
-    use crate::algorithms::gradient_remap::remap_linear_stops;
+    use crate::algorithms::gradient_remap::{remap_linear_stops, remap_radial_gradient};
     use crate::geometry::element::GradientType;
     for slot in [&mut frag.fill_gradient, &mut frag.stroke_gradient] {
         let Some(g) = slot.as_deref_mut() else { continue };
-        if g.gtype != GradientType::Linear {
-            continue;
+        match g.gtype {
+            GradientType::Linear => {
+                g.stops = remap_linear_stops(&g.stops, g.angle, parent, fragment);
+            }
+            GradientType::Radial => {
+                *g = remap_radial_gradient(g, parent, fragment);
+            }
+            GradientType::Freeform => {}
         }
-        g.stops = remap_linear_stops(&g.stops, g.angle, parent, fragment);
     }
 }
 
-fn path_erase_at_rect(
+pub(crate) fn path_erase_at_rect(
     model: &mut Model,
     last_x: f64, last_y: f64,
     x: f64, y: f64,
@@ -5944,19 +5959,12 @@ fn erase_one_path(
     // REFERENCE_GRAPH.md §2.5. A failed mint aborts the whole erase —
     // never a half-identified split.
     //
-    // LINEAR GRADIENTS ARE REMAPPED on the severing arm (S-2, ruled
-    // 2026-07-26). A gradient carries no position — linear resolves
-    // angle + stops against the element's OWN bbox centre and
-    // half-diagonal — so a fragment that inherited the parent's stops
-    // verbatim re-fitted the whole ramp to its own smaller box. Each
-    // fragment's stops are re-expressed on its own extent below; see
-    // algorithms::gradient_remap.
-    //
-    // RADIAL is deliberately left alone: its centre is forced to the
-    // bbox centre and the model has nowhere to record an anchor, so a
-    // fragment necessarily re-centres. JYH accepted that; "gradient
-    // anchor" is a separate stone. FREEFORM paints nothing
-    // (resolve_gradient returns None), so there is nothing to preserve.
+    // LINEAR and RADIAL GRADIENTS ARE REMAPPED on the severing arm (S-2,
+    // row 633): linear stops are re-expressed on the fragment's span, and
+    // radial place fields (`center_x`, `center_y`, `focus_x`, `focus_y`,
+    // `radius`) are re-expressed on the fragment's local box so the oval
+    // stays in place. FREEFORM paints nothing (`resolve_gradient` returns
+    // `None`), so there is nothing to preserve.
     let severed = results.len() > 1;
     let mut out: Vec<Rc<Element>> = Vec::with_capacity(results.len());
     let fragment_ids: Vec<Option<String>> = if severed {
@@ -5981,8 +5989,9 @@ fn erase_one_path(
             // preserves everything but `d`, and re-fitting a ramp to a
             // trimmed outline is what a non-severing erase has always
             // done. Changing it is a separate ruling.
+            let parent_bbox = Element::Path(path_elem.clone()).bounds();
             let frag_bbox = Element::Path(frag.clone()).bounds();
-            remap_linear_gradients(&mut frag, bounds, frag_bbox);
+            remap_gradients(&mut frag, parent_bbox, frag_bbox);
         }
         out.push(Rc::new(Element::Path(frag)));
     }
@@ -12752,22 +12761,13 @@ mod tests {
              r={r1} b={b1} — an un-remapped fragment would report r=0 b=1");
     }
 
-    /// A RADIAL gradient is NOT remapped, and its stops come through a
-    /// severing erase byte-identical.
-    ///
-    /// This is the ruled behaviour, not an oversight: a radial gradient's
-    /// centre is forced to the element's bbox centre and the model has nowhere
-    /// to record an anchor, so a fragment necessarily re-centres. JYH accepted
-    /// the recentre (2026-07-26); "gradient anchor" is a separate stone. What
-    /// this vector forbids is running the LINEAR remap on it anyway — the
-    /// linear map would move stop locations along an axis a radial ramp does
-    /// not have, which is worse than the accepted recentre.
-    ///
-    /// Same geometry as the linear vector above, so the ONLY difference is
-    /// `gtype`: drop the linear-only guard in `remap_linear_gradients` and
-    /// this fragment's stops move to 0 and 100 with a blended far end.
+    /// Row 633: a RADIAL gradient keeps its stops byte-identical (the linear
+    /// stop remap must never run on it) while remapping its oval placement
+    /// (`center_x`, `center_y`, `focus_x`, `focus_y`, `radius`) onto each
+    /// fragment's local box so `place_on` draws the exact same oval as before
+    /// the cut.
     #[test]
-    fn gradient_split_leaves_a_radial_gradient_alone() {
+    fn gradient_split_remaps_radial_place_and_keeps_stops() {
         use crate::geometry::element::{
             FillRule, Gradient, GradientStop, GradientType,
         };
@@ -12784,27 +12784,35 @@ mod tests {
         ];
         let ramp = Gradient {
             gtype: GradientType::Radial,
-            angle: 0.0,
+            angle: 25.0,
+            aspect_ratio: 60.0,
+            radius: 90.0,
+            center_x: 0.3,
+            center_y: 0.5,
+            focus_x: Some(0.2),
+            focus_y: None,
             stops: stops.clone(),
             ..Gradient::default()
         };
+        let parent_elem = PathElem {
+            d: vec![
+                PathCommand::MoveTo { x: 0.0, y: 0.0 },
+                PathCommand::LineTo { x: 120.0, y: 0.0 },
+            ],
+            fill: None,
+            stroke: None,
+            width_points: Vec::new(),
+            common: CommonProps::default(),
+            fill_gradient: Some(Box::new(ramp.clone())),
+            stroke_gradient: None,
+            stroke_brush: None,
+            stroke_brush_overrides: None,
+            fill_rule: FillRule::NonZero,
+        };
+        let parent_place = ramp.place_on(Element::Path(parent_elem.clone()).bounds());
         let mut doc = crate::document::document::Document::default();
         if let Some(children) = doc.layers[0].children_mut() {
-            children.push(Rc::new(Element::Path(PathElem {
-                d: vec![
-                    PathCommand::MoveTo { x: 0.0, y: 0.0 },
-                    PathCommand::LineTo { x: 120.0, y: 0.0 },
-                ],
-                fill: None,
-                stroke: None,
-                width_points: Vec::new(),
-                common: CommonProps::default(),
-                fill_gradient: Some(Box::new(ramp)),
-                stroke_gradient: None,
-                stroke_brush: None,
-                stroke_brush_overrides: None,
-                fill_rule: FillRule::NonZero,
-            })));
+            children.push(Rc::new(Element::Path(parent_elem)));
         }
         let mut model = Model::new(doc, None);
         with_corpus_id_counter(|| {
@@ -12814,12 +12822,20 @@ mod tests {
             model.document().layers[0].children().map_or(0, |c| c.len()), 2,
             "the bite at x = 60 severs the segment in two");
         for i in 0..2 {
-            let g = path_at(&model, &[0, i]).fill_gradient.clone()
+            let frag = path_at(&model, &[0, i]);
+            let fb = Element::Path(frag.clone()).bounds();
+            let g = frag.fill_gradient.clone()
                 .expect("the fragment keeps its fill gradient");
             assert_eq!(g.gtype, GradientType::Radial);
             assert_eq!(g.stops, stops,
                 "fragment {i}: a radial gradient's stops are untouched — \
                  the 80 would become 100 under the linear remap");
+            assert!(g.focus_y.is_none(), "fragment {i}: absent focus_y stays None");
+            let fp = g.place_on(fb);
+            assert!((fp.center.0 - parent_place.center.0).abs() < 1e-9, "fragment {i} center.x");
+            assert!((fp.focus.0 - parent_place.focus.0).abs() < 1e-9, "fragment {i} focus.x");
+            assert!((fp.first - parent_place.first).abs() < 1e-9, "fragment {i} first radius");
+            assert_eq!((fp.ratio, fp.angle), (parent_place.ratio, parent_place.angle));
         }
     }
 

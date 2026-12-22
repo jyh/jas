@@ -1909,20 +1909,7 @@ private func toPt(_ v: Double) -> Double { v * SvgImportUnit.ptPerUnit }
 /// nil for relative units (`%`, `em`, `ex`) and anything unparseable: those
 /// say nothing about paper size. Mirrors Rust `absolute_length_px`.
 private func absoluteLengthPx(_ raw: String) -> Double? {
-    let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    let split = s.firstIndex(where: { ($0.isASCII && $0.isLetter) || $0 == "%" }) ?? s.endIndex
-    guard let v = Double(s[..<split].trimmingCharacters(in: .whitespaces)) else { return nil }
-    let per: Double
-    switch s[split...].trimmingCharacters(in: .whitespaces) {
-    case "", "px": per = 1
-    case "in": per = 96
-    case "cm": per = 96 / 2.54
-    case "mm": per = 96 / 25.4
-    case "pt": per = 96.0 / 72.0
-    case "pc": per = 16
-    default: return nil
-    }
-    return v * per
+    length(raw, .nan, .nan).flatMap { $0.isFinite ? $0 : nil }
 }
 
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
@@ -2042,8 +2029,10 @@ private func colorFunction(_ s: String) -> Color? {
     while inner.hasSuffix(")") { inner = inner.dropLast() }
     let parts = inner.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "/" }).map(String.init)
     guard parts.count >= 3 else { return nil }
+    /// Swift reads `nan` and `inf` as numbers; a colour has none of them.
+    func number(_ s: String) -> Double? { Double(s).flatMap { $0.isFinite ? $0 : nil } }
     func part(_ i: Int, _ whole: Double) -> Double? {
-        parts[i].hasSuffix("%") ? Double(parts[i].dropLast()).map { $0 / 100 } : Double(parts[i]).map { $0 / whole }
+        parts[i].hasSuffix("%") ? number(String(parts[i].dropLast())).map { $0 / 100 } : number(parts[i]).map { $0 / whole }
     }
     guard let a = parts.count > 3 ? part(3, 1) : 1 else { return nil }
     switch s[..<open].trimmingCharacters(in: .whitespaces).lowercased() {
@@ -2051,7 +2040,7 @@ private func colorFunction(_ s: String) -> Color? {
         guard let r = part(0, 255), let g = part(1, 255), let b = part(2, 255) else { return nil }
         return Color(r: r, g: g, b: b, a: a)
     case "hsl", "hsla":
-        guard let turn = Double(parts[0].hasSuffix("deg") ? String(parts[0].dropLast(3)) : parts[0]),
+        guard let turn = number(parts[0].hasSuffix("deg") ? String(parts[0].dropLast(3)) : parts[0]),
               let sat = part(1, 100).map({ min(max($0, 0), 1) }), let light = part(2, 100).map({ min(max($0, 0), 1) })
         else { return nil }
         let rest = turn.truncatingRemainder(dividingBy: 360)
@@ -3278,6 +3267,53 @@ private func stripOuterPropsForMaskWrapper(_ elem: Element) -> (inner: Element, 
     return (inner, t, op, bm, vis)
 }
 
+private func maxTransformScale(_ tf: Transform?) -> Double {
+    guard let t = tf else { return 1.0 }
+    return max(hypot(t.a, t.b), hypot(t.c, t.d))
+}
+
+private func maxStrokePad(_ elem: Element) -> Double {
+    let ownPad = elem.stroke.map { s -> Double in
+        let half = s.width * 0.5
+        switch s.linejoin {
+        case .miter: return half * max(s.miterLimit, 1.0)
+        case .round, .bevel: return half
+        }
+    } ?? 0.0
+    let childPad: Double
+    switch elem {
+    case .group(let g):
+        childPad = g.children.reduce(0.0) { max($0, maxStrokePad($1)) }
+    case .layer(let l):
+        childPad = l.children.reduce(0.0) { max($0, maxStrokePad($1)) }
+    case .live(.transformed(let t)):
+        childPad = maxStrokePad(t.child) * maxTransformScale(t.matrix)
+    case .line, .rect, .ellipse, .polyline, .polygon, .path, .text, .textPath, .live:
+        childPad = 0.0
+    }
+    return max(ownPad, childPad) * maxTransformScale(elem.transform)
+}
+
+private func elementFitsInRect(_ elem: Element, rx: Double, ry: Double, rw: Double, rh: Double) -> Bool {
+    func childFits(_ c: Element) -> Bool {
+        let (x, y, w, h) = transformedElementBounds(c)
+        let pad = maxStrokePad(c)
+        return x.isFinite && y.isFinite && w.isFinite && h.isFinite
+            && x - pad >= rx && y - pad >= ry
+            && x + w + pad <= rx + rw && y + h + pad <= ry + rh
+    }
+    switch elem {
+    case .group(let g): return g.children.allSatisfy(childFits)
+    case .layer(let l): return l.children.allSatisfy(childFits)
+    default: return childFits(elem)
+    }
+}
+
+func softSymbolCrossesViewport(_ node: XMLElement, wide: Double, tall: Double) -> Bool {
+    guard let elem = parseElement(node) else { return false }
+    return !elementFitsInRect(elem, rx: 0.0, ry: 0.0, rw: toPt(wide), rh: toPt(tall))
+}
+
 private func resolveVpClip(_ node: XMLElement) -> Mask? {
     guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue?
         .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -3291,8 +3327,7 @@ private func resolveVpClip(_ node: XMLElement) -> Mask? {
           parts.allSatisfy({ $0.isFinite }),
           parts[2] > 0, parts[3] > 0 else { return nil }
     let rect = Element.rect(Rect(
-        x: toPt(parts[0]), y: toPt(parts[1]),
-        width: toPt(parts[2]), height: toPt(parts[3]),
+        x: toPt(parts[0]), y: toPt(parts[1]), width: toPt(parts[2]), height: toPt(parts[3]),
         fill: Fill(color: .white, opacity: 1.0), stroke: nil
     ))
     return Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
@@ -3302,14 +3337,15 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     let explicitClip: Mask? = node.attribute(forName: "clip-path")?.stringValue
         .flatMap(paintUrlId)
         .flatMap { resolveClipPath($0, target: elem) }
+    let vpClip = resolveVpClip(node)
     let clipMask: Mask?
-    if var vp = resolveVpClip(node), let ex = explicitClip {
+    if var vp = vpClip, let ex = explicitClip {
         vp = Mask(subtreeElement: withMask(vp.subtreeElement, mask: ex),
                   clip: vp.clip, invert: vp.invert, disabled: vp.disabled,
                   linked: vp.linked, unlinkTransform: vp.unlinkTransform)
         clipMask = vp
     } else {
-        clipMask = resolveVpClip(node) ?? explicitClip
+        clipMask = vpClip ?? explicitClip
     }
     let savedMask: Mask?
     if let jv = node.attribute(forName: "jas:mask")?.stringValue, let id = paintUrlId(jv) {
@@ -4367,7 +4403,12 @@ public func svgToDocument(_ svg: String) -> Document {
     applyCssOnly(root)
     flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
-    settleForeignSvg(root, unit: rootUserUnitPt(root))
+    let unit = rootUserUnitPt(root)
+    SvgImportUnit.$ptPerUnit.withValue(unit) {
+        SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
+            settleForeignSvg(root, unit: unit)
+        }
+    }
     // Row 574: `<use>` expansion during `settleForeignSvg` can compose shallow
     // definitions into >64 nested groups; flatten a second time (fast no-op
     // when depth <= 64).
@@ -4377,7 +4418,7 @@ public func svgToDocument(_ svg: String) -> Document {
     resolveStdGradientHrefs(&gradients)
     let maskDefs = MaskDefsState()
     collectMaskDefs(root, into: maskDefs)
-    return SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root)) {
+    return SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
                 SvgStdGradients.$viewportPt.withValue(rootViewportPt(root)) {

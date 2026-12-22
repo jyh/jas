@@ -257,8 +257,10 @@ pub trait CanvasTool {
     fn claims_key(&self, _key: &str) -> bool { false }
     /// Hand the tool document facts its host knows and the tool cannot read
     /// (the Artboards panel's selection, `artboards_panel_selection_ids`). A
-    /// YAML tool merges them into its handlers' `active_document`.
-    fn set_document_facts(&mut self, _facts: &serde_json::Value) {}
+    /// YAML tool merges them into its handlers' `active_document`, and into its
+    /// overlay's: the host hands them before every event and before every frame,
+    /// since an event, or a click in the panel, may have changed them (row 643).
+    fn set_document_facts(&self, _facts: &serde_json::Value) {}
     /// A dialog this tool's last event opened, handed over to the host and
     /// closed in the tool: its id and its params, RESOLVED in the tool's own
     /// scope (`artboard.yaml` passes `tool.artboard.hit_artboard_id`). The

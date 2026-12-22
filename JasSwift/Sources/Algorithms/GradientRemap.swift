@@ -22,11 +22,11 @@ import Foundation
 ///
 /// # What it does NOT do
 ///
-/// - **RADIAL is not remapped.** A radial gradient's centre is forced to the
-///   bbox centre and the model has nowhere to record an anchor, so a fragment
-///   necessarily re-centres. JYH accepted the recentre (2026-07-26); a
-///   "gradient anchor" field is banked as a separate stone. Callers must not
-///   route radial through here.
+/// - **RADIAL** is remapped by `remapRadialGradient`: its oval's centre, focus
+///   and first half-axis are re-expressed in `fragment`'s box fractions
+///   (`centerX`, `centerY`, `focusX`, `focusY`, `radius`) so `place(on:)` draws
+///   the exact same oval on `fragment` without touching `stops`, `angle`,
+///   `aspectRatio` or `spreadMethod` (row 633).
 /// - **FREEFORM is not remapped.** Freeform gradients carry nodes, not stops,
 ///   and the painter builds no brush for them.
 /// - **`midpointToNext` is carried through unchanged.** It is the one field
@@ -140,5 +140,29 @@ func cutToLine(_ remapped: [GradientStop]) -> [GradientStop] {
     let (c1, o1) = gradientSample(remapped, 100.0)
     out.append(GradientStop(color: c1, opacity: o1, location: 100.0,
                             midpointToNext: remapped[remapped.count - 1].midpointToNext))
+    return out
+}
+
+/// Re-express a RADIAL gradient authored against `parent` onto `fragment` so
+/// `place(on: fragment)` places the exact same oval (same centre, focus, first
+/// half-axis, aspect ratio, angle, stops and spread method) in local space
+/// (row 633). Mirrors Rust `gradient_remap::remap_radial_gradient`.
+public func remapRadialGradient(_ g: Gradient,
+                                parent: GradientBBox,
+                                fragment: GradientBBox) -> Gradient {
+    if g.stops.count < 2 || parent == fragment { return g }
+    let (px, py, pw, ph) = parent
+    let (fx, fy, fw, fh) = fragment
+    let parentSpan = max(pw, ph)
+    let fragSpan = max(fw, fh)
+    if parentSpan <= 0.0 || fragSpan <= 0.0 { return g }
+    func mapX(_ t: Double) -> Double { fw > 0.0 ? (px + pw * t - fx) / fw : t }
+    func mapY(_ t: Double) -> Double { fh > 0.0 ? (py + ph * t - fy) / fh : t }
+    var out = g
+    out.centerX = mapX(g.centerX)
+    out.centerY = mapY(g.centerY)
+    out.focusX = g.focusX.map(mapX)
+    out.focusY = g.focusY.map(mapY)
+    out.radius = g.radius * (parentSpan / fragSpan)
     return out
 }

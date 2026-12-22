@@ -195,8 +195,9 @@ pub struct YamlTool {
     store: StateStore,
     /// Document facts the HOST knows and this tool's private store does not
     /// (the Artboards panel's selection), merged into every dispatch's
-    /// `active_document`. Set by [`CanvasTool::set_document_facts`].
-    document_facts: serde_json::Map<String, serde_json::Value>,
+    /// `active_document`. Set by [`CanvasTool::set_document_facts`], also while
+    /// a frame is drawn, when the tool is only borrowed.
+    document_facts: std::cell::RefCell<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl YamlTool {
@@ -205,7 +206,7 @@ impl YamlTool {
     pub fn new(spec: ToolSpec) -> Self {
         let mut store = StateStore::new();
         store.init_tool(&spec.id, spec.state_defaults.clone());
-        Self { spec, store, document_facts: serde_json::Map::new() }
+        Self { spec, store, document_facts: Default::default() }
     }
 
     /// Build directly from raw workspace spec JSON. Returns `None` when
@@ -323,7 +324,7 @@ impl YamlTool {
         let preferences = crate::interpreter::preferences::current();
         let mut active_document = Self::active_document_payload(model);
         if let Some(o) = active_document.as_object_mut() {
-            o.extend(self.document_facts.clone());
+            o.extend(self.document_facts.borrow().clone());
         }
         let ctx = serde_json::json!({
             "event": event_payload,
@@ -541,8 +542,8 @@ impl CanvasTool for YamlTool {
         Some((id, params))
     }
 
-    fn set_document_facts(&mut self, facts: &serde_json::Value) {
-        self.document_facts = facts.as_object().cloned().unwrap_or_default();
+    fn set_document_facts(&self, facts: &serde_json::Value) {
+        *self.document_facts.borrow_mut() = facts.as_object().cloned().unwrap_or_default();
     }
 
     fn claims_key(&self, key: &str) -> bool {
@@ -603,7 +604,7 @@ impl CanvasTool for YamlTool {
         let mut eval_ctx = self.store.eval_context();
         let mut active_document = Self::active_document_payload(model);
         if let Some(o) = active_document.as_object_mut() {
-            o.extend(self.document_facts.clone());
+            o.extend(self.document_facts.borrow().clone());
         }
         if let Some(root) = eval_ctx.as_object_mut() {
             root.insert("active_document".into(), active_document);

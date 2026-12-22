@@ -127,6 +127,30 @@ import Testing
             ##"<use href="#s" x="40" y="40" width="80" height="80"/>"##,
             ##"<rect x="20" y="20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/>"##
         ),
+        (
+            "unsized_symbol_origin_clip",
+            ##"<symbol id="s"><rect x="-20" y="-20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+            ##"<use href="#s" x="40" y="40"/>"##,
+            ##"<rect x="40" y="40" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/>"##
+        ),
+        (
+            "unsized_symbol_overflow_visible",
+            ##"<symbol id="s" overflow="visible"><rect x="-20" y="-20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+            ##"<use href="#s" x="40" y="40"/>"##,
+            ##"<rect x="20" y="20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/>"##
+        ),
+        (
+            "unsized_symbol_overflow_auto",
+            ##"<symbol id="s" overflow="auto"><rect x="-20" y="-20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+            ##"<use href="#s" x="40" y="40"/>"##,
+            ##"<rect x="20" y="20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/>"##
+        ),
+        (
+            "unsized_symbol_far_edge_clip",
+            ##"<symbol id="s"><rect x="160" y="20" width="160" height="40" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+            ##"<use href="#s" transform="scale(0.5)"/>"##,
+            ##"<rect x="80" y="10" width="40" height="20" fill="rgb(220,40,40)" stroke="none"/>"##
+        ),
     ]
     func render(_ defs: String, _ body: String) throws -> [UInt8] {
         let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240"><defs>\#(defs)</defs><g>\#(body)</g></svg>"#)
