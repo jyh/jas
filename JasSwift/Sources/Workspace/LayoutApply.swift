@@ -264,6 +264,8 @@ public func opTilePanes(setCanvasMaximized: Bool?,
 @inline(__always)
 private func intOf(_ op: [String: Any], _ key: String) -> Int {
     if let i = jsonInt(op[key]) { return i }
+    // Rust's twin is `as_u64().unwrap_or(0) as usize`: a fractional number is 0
+    // there and is cut to its whole part here (transcripts/CORPUS_CENSUS.md, 7.1).
     if let d = jsonNumber(op[key]) { return saturatingInt(d) }
     return 0
 }

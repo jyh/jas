@@ -105,10 +105,11 @@ fn path_of(v: &Value) -> Vec<i64> {
 /// strings (`enabled_when`, `disabled`, a `style` value) and prose
 /// (`description`), and a shell that received those would be handed something
 /// to evaluate or would show a paragraph where a label belongs. Measured on the
-/// Measured on the compiled workspace (W2-5a): these display strings panel
-/// widgets carry. `orientation` joined 2026-10-15 (separator direction);
-/// `preview` joined for row 664 (Opacity panel placeholder preview mode:
-/// `content` or `mask`).
+/// compiled workspace (W2-5a): the first eight are the display strings panel
+/// widgets carry. `orientation` joined 2026-10-15: a separator's declared
+/// direction, which a shell otherwise guessed from its rect's shape. `preview`
+/// joined 2026-12-22 (row 664): what an Opacity preview tile shows, `content`
+/// or `mask`.
 pub const STATIC_KEYS: [&str; 10] = [
     "content", "label", "summary", "icon", "name", "unit", "suffix",
     "placeholder", "orientation", "preview",

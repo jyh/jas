@@ -352,7 +352,14 @@ pub fn App() -> Element {
         }
     });
 
-    let app = use_hook(|| Rc::new(RefCell::new(AppState::new())));
+    // The page takes the saved layout's appearance as soon as there is one, as
+    // the panels do (`show_appearance`): the bootstrap above knows only the
+    // workspace's own.
+    let app = use_hook(|| {
+        let state = AppState::new();
+        state.show_appearance();
+        Rc::new(RefCell::new(state))
+    });
 
     // Recorder activation surface (Arc 1 S2): install the
     // window.jas_record_* API and honor ?record=<seam>:<family>.
@@ -1941,6 +1948,20 @@ mod tests {
         (ar - br).abs().max((ag - bg).abs()).max((ab - bb).abs())
     }
 
+    /// The menu's pick is a change of the layout: it is saved with it, and the
+    /// panels read it at once.
+    #[test]
+    fn a_picked_appearance_is_saved_with_the_layout_and_read_by_the_panels() {
+        let mut st = AppState::new();
+        st.workspace_layout.mark_saved();
+        st.set_appearance("light_gray");
+        assert!(st.workspace_layout.needs_save(), "the pick is saved with the layout");
+        let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "stroke_panel_content")
+            .expect("the Stroke panel's scope");
+        assert_eq!(ctx["theme"]["colors"]["text"], "#1d1d1f", "the panel's words are the light theme's");
+    }
+
+
     // ── CHAINPOLISH: the checked accent ring must be visible in EVERY
     //    bundled appearance ───────────────────────────────────────────────
     //
@@ -1950,7 +1971,7 @@ mod tests {
     // ~30/channel of pane_bg. The remedy leans on the accent, which is far
     // from pane_bg in all three. This pins BOTH halves of that decision —
     // lift-too-subtle, accent-clearly-visible — against the appearance tables
-    // the running app actually loads (APPEARANCE_BOOTSTRAP_JS), so the pin can
+    // the running app actually loads (`appearance_bootstrap_js`), so the pin can
     // never silently drift from what the app paints.
     #[test]
     fn checked_accent_ring_is_visible_in_every_appearance() {

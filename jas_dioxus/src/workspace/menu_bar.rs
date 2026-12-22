@@ -656,9 +656,8 @@ pub(crate) fn MenuBarView(
                                                             evt.stop_propagation();
                                                             let name_for_state = name_clone.clone();
                                                             (act_click.borrow_mut())(Box::new(move |st: &mut AppState| {
-                                                                st.workspace_layout.appearance = name_for_state;
+                                                                st.set_appearance(&name_for_state);
                                                             }));
-                                                            let _ = js_sys::eval(&format!("applyAppearance('{}')", name_clone));
                                                             open_menu_ap.set(None);
                                                             appearance_submenu_open.set(false);
                                                         },

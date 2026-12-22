@@ -965,11 +965,26 @@ impl AppState {
         self.save_app_config();
         // Persist as "Workspace"
         self.save_workspace_layout();
-        // Restore the saved appearance for this layout.
+        self.show_appearance();
+    }
+
+    /// Take the appearance `name` for the working layout, and show it. It is a
+    /// change of the layout, so it is saved with it.
+    pub(crate) fn set_appearance(&mut self, name: &str) {
+        self.workspace_layout.appearance = name.to_string();
+        self.workspace_layout.bump();
+        self.show_appearance();
+    }
+
+    /// Give the page (its `--jas-*` colours) the layout's own appearance. The
+    /// panels and the dialogs read the same name, so whatever gives the state
+    /// another layout calls this: without it a panel's words are in one
+    /// appearance and the ground under them in another.
+    pub(crate) fn show_appearance(&self) {
         #[cfg(target_arch = "wasm32")]
         {
-            let appearance = self.workspace_layout.appearance.clone();
-            let _ = js_sys::eval(&format!("applyAppearance('{}')", appearance));
+            let name = serde_json::Value::String(self.workspace_layout.appearance.clone());
+            let _ = js_sys::eval(&format!("applyAppearance({name})"));
         }
     }
 
@@ -980,6 +995,7 @@ impl AppState {
             self.workspace_layout = Self::load_workspace_layout(&name);
             self.workspace_layout.name = super::workspace::WORKSPACE_LAYOUT_NAME.to_string();
             self.save_workspace_layout();
+            self.show_appearance();
         }
     }
 
@@ -992,6 +1008,7 @@ impl AppState {
             super::workspace::WORKSPACE_LAYOUT_NAME.to_string();
         self.save_app_config();
         self.save_workspace_layout();
+        self.show_appearance();
     }
 
     pub(crate) fn tab(&self) -> Option<&TabState> {

@@ -7768,6 +7768,8 @@ mod tests {
         let m1_svg = leaf(e, OP, "op_mask_preview")["display"]["thumbnail.svg"]
             .as_str().expect("masked op_mask_preview thumbnail.svg").to_string();
         assert!(m1_svg.contains("#000000") && !m1_svg.contains("<line"), "clipping mask uses black ground: {m1_svg}");
+        assert_eq!(leaf(e, OP, "op_mask_preview")["display"]["thumbnail.ground"], "#000000", "the tile's sides are the ground's");
+        assert_eq!(leaf(e, OP, "op_preview")["display"]["thumbnail.ground"], "#ffffff", "and white beside it");
 
         // Disable mask (Shift-click): mask preview dims to one-third strength via opacity on group.
         let _ = behave(e, OP, r#"{"widget":"op_mask_preview","event":"click","shift":true}"#);

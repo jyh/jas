@@ -1160,6 +1160,8 @@ public sealed partial class MainWindow
         /// press is sent as `click`, with the pointer's modifiers
         /// (<see cref="SendPane"/>), only when the plan says the node answers it
         /// and it is not disabled at the press (<see cref="PanelWire.PlaceholderSendsClick"/>).
+        /// Row 664: a placeholder that declares a `preview` shows the picture the
+        /// core sends for it, on the picture's own ground, and no words.
         /// </summary>
         private PlaceholderTile BuildPlaceholder(PaneLeaf leaf)
         {
@@ -1168,15 +1170,30 @@ public sealed partial class MainWindow
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
             };
-            tile.Children.Add(new TextBlock
+            if (PanelWire.ShowsPicture(leaf.Literal("preview")))
             {
-                Text = PanelWire.PlaceholderText(leaf.Literal("summary"), leaf.Type),
-                FontSize = 12,
-                Foreground = _paneMutedBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
+                tile.Host = PictureHost();
+                tile.Ground = new Border
+                {
+                    BorderBrush = _paneMutedBrush,
+                    BorderThickness = new Thickness(1),
+                    IsHitTestVisible = false,
+                    Child = tile.Host,
+                };
+                tile.Children.Add(tile.Ground);
+            }
+            else
+            {
+                tile.Children.Add(new TextBlock
+                {
+                    Text = PanelWire.PlaceholderText(leaf.Literal("summary"), leaf.Type),
+                    FontSize = 12,
+                    Foreground = _paneMutedBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+            }
             var (id, path, events) = (leaf.Id, leaf.Path, leaf.Events);
             if (PanelWire.RoutesEvent(events, id, path, "click"))
             {
@@ -1231,21 +1248,8 @@ public sealed partial class MainWindow
         /// </summary>
         private PreviewTile BuildElementPreview(PaneLeaf leaf, ref int empty)
         {
-            var host = new ContentControl
-            {
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false,
-            };
-            if (PanelWire.Thumbnail(leaf.Shown("thumbnail.svg")) is { } doc)
-            {
-                _paneIconsPending++;
-                LoadIcon(host, "", "", leaf.W < leaf.H ? leaf.W : leaf.H, _paneBuild, preview: true, document: doc);
-            }
-            else
-            {
-                empty++;
-            }
+            var host = PictureHost();
+            if (PanelWire.Thumbnail(leaf.Shown("thumbnail.svg")) is null) { empty++; }
             // Row 338 (jas STATUS-flask 1140; flask 1139): `element_preview` is a
             // decoration kind, so the leaf loop's rule hides the tile returned
             // below. Raw hides an element, not its children, so the content host
@@ -1266,7 +1270,38 @@ public sealed partial class MainWindow
                 BorderThickness = new Thickness(1),
             };
             tile.Children.Add(host);
+            tile.Host = host;
             return tile;
+        }
+
+        /// <summary>What holds a tile's picture: centred, and no press is its own.</summary>
+        private static ContentControl PictureHost() => new()
+        {
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+
+        /// <summary>
+        /// Give a tile the picture the core sends now. A picture moves with the
+        /// drawing and with the selection, and no rebuild follows either, so this
+        /// runs on every draw and loads only a picture that is another. A load that
+        /// ends after a newer one has begun is dropped.
+        /// </summary>
+        private void ShowPicture(IPictureTile tile, PaneLeaf leaf)
+        {
+            if (tile.Host is not { } host) { return; }
+            if (tile.Ground is { } ground)
+            {
+                ground.Background = SurfaceBrush(leaf.Shown("thumbnail.ground"));
+            }
+            var doc = PanelWire.Thumbnail(leaf.Shown("thumbnail.svg"));
+            if (tile.Picture == doc) { return; }
+            tile.Picture = doc;
+            if (doc is null) { host.Content = null; return; }
+            _paneIconsPending++;
+            LoadIcon(host, "", "", leaf.W < leaf.H ? leaf.W : leaf.H, _paneBuild, preview: true, document: doc,
+                     current: () => tile.Picture == doc);
         }
 
         /// <summary>
@@ -1860,7 +1895,7 @@ public sealed partial class MainWindow
         // thumbnail): no wrapping, no ink, and `viewbox`/`svg` are unused.
         // `height`, when given, is that of a picture that fills its leaf, whose
         // width is then `box` (a brush's stroke); without one `box` is a square.
-        private async void LoadIcon(ContentControl host, string viewbox, string svg, double box, int build, bool preview = false, string? document = null, double? height = null)
+        private async void LoadIcon(ContentControl host, string viewbox, string svg, double box, int build, bool preview = false, string? document = null, double? height = null, Func<bool>? current = null)
         {
             var ok = false;
             try
@@ -1890,7 +1925,7 @@ public sealed partial class MainWindow
                 };
                 var status = await source.SetSourceAsync(stream);
                 ok = status == Microsoft.UI.Xaml.Media.Imaging.SvgImageSourceLoadStatus.Success;
-                if (ok && build == _paneBuild)
+                if (ok && build == _paneBuild && (current?.Invoke() ?? true))
                 {
                     host.Content = new Image
                     {
@@ -2052,6 +2087,7 @@ public sealed partial class MainWindow
             // A leaf whose bind.z_index goes absent (or unreadable) returns to
             // plan order rather than keeping its last z (jas's #768 review).
             else { el.ClearValue(Microsoft.UI.Xaml.Controls.Canvas.ZIndexProperty); }
+            if (el is IPictureTile pictured) { ShowPicture(pictured, leaf); }
             // Finding 13, step 4: a picker surface whose picture moved (the field
             // at a new hue, or none off H mode) is redrawn in place, with no rebuild.
             if (el is ColorBarSurface surface && surface.Tag is ColorBarState grip && grip.Picture != leaf.Shown("picture"))
@@ -3196,9 +3232,15 @@ internal sealed partial class SwatchTile : Grid
 /// which is the web's inset outline. <see cref="Disabled"/> is the plan's
 /// newest `bind.disabled`, read at a press.
 /// </summary>
-internal sealed partial class PlaceholderTile : Grid
+internal sealed partial class PlaceholderTile : Grid, IPictureTile
 {
     internal string? Disabled { get; set; }
+
+    public string? Picture { get; set; }
+
+    public ContentControl? Host { get; set; }
+
+    public Border? Ground { get; set; }
 
     protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
         new PlaceholderTilePeer(this);
@@ -3219,12 +3261,31 @@ internal sealed partial class PlaceholderTilePeer : Microsoft.UI.Xaml.Automation
 }
 
 /// <summary>
+/// A tile that shows a picture the core sends: the one it shows now, what holds
+/// it, and the ground behind it where the core says one (row 664).
+/// </summary>
+internal interface IPictureTile
+{
+    string? Picture { get; set; }
+
+    ContentControl? Host { get; }
+
+    Border? Ground { get; }
+}
+
+/// <summary>
 /// An `element_preview`'s square (the Layers row's `lp_preview`): a white,
 /// bordered tile that UI Automation can SEE, as <see cref="SwatchTile"/> is.
 /// It draws as the `Border` it replaced; the peer is the only addition.
 /// </summary>
-internal sealed partial class PreviewTile : Grid
+internal sealed partial class PreviewTile : Grid, IPictureTile
 {
+    public string? Picture { get; set; }
+
+    public ContentControl? Host { get; set; }
+
+    public Border? Ground { get; set; }
+
     protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
         new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
 }

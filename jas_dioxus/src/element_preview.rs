@@ -316,11 +316,13 @@ pub fn attach_to_plan(plan: &mut Value, doc: &Document) {
             && let Some(preview_key) = leaf.get("static").and_then(|s| s.get("preview")).and_then(Value::as_str)
             && matches!(preview_key, "content" | "mask")
         {
-            let (_, svg) = opacity_preview_svg(doc, preview_key);
+            let (ground, svg) = opacity_preview_svg(doc, preview_key);
             if !leaf.get("display").is_some_and(Value::is_object) {
                 leaf["display"] = Value::Object(serde_json::Map::new());
             }
             leaf["display"]["thumbnail.svg"] = Value::String(svg);
+            // The picture is square and the tile is not: its sides are the ground's.
+            leaf["display"]["thumbnail.ground"] = Value::String(ground.hex().to_string());
         }
     }
 }
