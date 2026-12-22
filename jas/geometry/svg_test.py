@@ -2140,5 +2140,75 @@ class InkscapeLabelNameTest(absltest.TestCase):
         self.assertEqual(doc.layers[0].children[1].name, "Curved")
 
 
+class Cause7TextWhitespaceTest(absltest.TestCase):
+    """Cause 7: foreign <text> folds XML whitespace (leading line breaks,
+    interior runs, inter-tspan spacing) unless xml:space="preserve",
+    white-space:pre/pre-wrap, or jas's own text spelling applies."""
+
+    def test_leading_line_break_and_preserve_override(self):
+        wrap = lambda body: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>'
+
+        d = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12">\n  ABC000Z  </text>'))
+        self.assertEqual(d.layers[0].children[0].content, "ABC000Z")
+
+        # xml:space="preserve" on the text or an ancestor group keeps spaces.
+        d_pres = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" xml:space="preserve">\n  ABC000Z  </text>'))
+        self.assertEqual(d_pres.layers[0].children[0].content, "\n  ABC000Z  ")
+
+        d_g = svg_to_document(wrap('<g xml:space="preserve"><text x="10" y="20" font-family="Verdana" font-size="12">\n  ABC000Z  </text></g>'))
+        self.assertEqual(d_g.layers[0].children[0].content, "\n  ABC000Z  ")
+
+        # Child xml:space="default" re-enables collapsing under a preserving group.
+        d_def = svg_to_document(wrap('<g xml:space="preserve"><text x="10" y="20" font-family="Verdana" font-size="12" xml:space="default">\n  ABC000Z  </text></g>'))
+        self.assertEqual(d_def.layers[0].children[0].content, "ABC000Z")
+
+        # CSS white-space: pre keeps spaces; white-space: pre-line collapses them.
+        d_pre = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" style="white-space: pre">\n  ABC  </text>'))
+        self.assertEqual(d_pre.layers[0].children[0].content, "\n  ABC  ")
+
+        d_preline = svg_to_document(wrap('<g xml:space="preserve"><text x="10" y="20" font-family="Verdana" font-size="12" style="white-space: pre-line">\n  ABC  </text></g>'))
+        self.assertEqual(d_preline.layers[0].children[0].content, "ABC")
+
+    def test_interior_run_of_spaces_and_ours_preservation(self):
+        wrap = lambda body: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>'
+
+        d = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12">foo   \t\n  bar</text>'))
+        self.assertEqual(d.layers[0].children[0].content, "foo bar")
+
+        d_pres = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" xml:space="preserve">foo   \t\n  bar</text>'))
+        self.assertEqual(d_pres.layers[0].children[0].content, "foo   \t\n  bar")
+
+        # Our own saved <text> spelling keeps double spaces even without xml:space="preserve".
+        d_ours = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" fill="rgb(0,0,0)" stroke="none">foo   bar</text>'))
+        self.assertEqual(d_ours.layers[0].children[0].content, "foo   bar")
+
+    def test_space_between_two_tspans(self):
+        wrap = lambda body: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>'
+
+        # Inter-tspan newline/spaces fold to a single space; leading/trailing fold away.
+        d = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12">\n  <tspan>a</tspan>\n  <tspan>b</tspan>\n</text>'))
+        t = d.layers[0].children[0]
+        self.assertEqual(t.content, "a b")
+        self.assertEqual([s.content for s in t.tspans], ["a", " ", "b"])
+
+        # Space at end of first tspan collapses subsequent space between tspans.
+        d2 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12"><tspan>a </tspan>  <tspan>b</tspan></text>'))
+        t2 = d2.layers[0].children[0]
+        self.assertEqual(t2.content, "a b")
+        self.assertEqual([s.content for s in t2.tspans], ["a ", "b"])
+
+        # Under xml:space="preserve", newline-only indentation between tspans is still stripped.
+        d3 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" xml:space="preserve">\n  <tspan>a</tspan>\n  <tspan>b</tspan>\n</text>'))
+        t3 = d3.layers[0].children[0]
+        self.assertEqual([s.content for s in t3.tspans], ["a", "b"])
+
+        # A whitespace-only tspan folds away, while an originally empty tspan stays.
+        d4 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12"><tspan>   </tspan>hello</text>'))
+        self.assertEqual(d4.layers[0].children[0].content, "hello")
+
+        d5 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12"><tspan></tspan>hello</text>'))
+        self.assertEqual([s.content for s in d5.layers[0].children[0].tspans], ["", "hello"])
+
+
 if __name__ == "__main__":
     absltest.main()
