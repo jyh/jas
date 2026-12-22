@@ -1562,7 +1562,7 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         c = _parse_color(val)
         if c is None:
             return None
-    width = _safe_float(node.get("stroke-width"), 1.0) * _PX_TO_PT
+    width = _pt(_safe_float(node.get("stroke-width"), 1.0))
     lc_str = node.get("stroke-linecap", "butt")
     lj_str = node.get("stroke-linejoin", "miter")
     lc = {"butt": LineCap.BUTT, "round": LineCap.ROUND, "square": LineCap.SQUARE}.get(lc_str, LineCap.BUTT)
@@ -1582,13 +1582,13 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
             if len(dashes) == 6:
                 break
             try:
-                dashes.append(float(tok) * _PX_TO_PT)
+                dashes.append(_pt(float(tok)))
             except ValueError:
                 dashes = []
                 break
     dash_offset_raw = _safe_float(node.get("stroke-dashoffset"), 0.0)
     dash_offset = (
-        dash_offset_raw * _PX_TO_PT
+        _pt(dash_offset_raw)
         if math.isfinite(dash_offset_raw) and dash_offset_raw != 0.0
         else 0.0
     )
@@ -1716,6 +1716,41 @@ def _absolute_length_px(s: str) -> float | None:
     if per is None:
         return None
     return v * per
+
+
+def _root_user_unit_pt(root: ET.Element) -> float:
+    """Points per user unit from the root `<svg>`'s `width`/`height` over its
+    `viewBox` (SVG 1.1 §7.7), matching Rust `root_user_unit_pt`.
+    """
+    vb_raw = root.get("viewBox")
+    if not vb_raw:
+        return _PX_TO_PT
+    parts = [tok for tok in re.split(r"[,\s]+", vb_raw.strip()) if tok]
+    vb: list[float] = []
+    for tok in parts:
+        try:
+            v = float(tok)
+        except ValueError:
+            continue
+        if math.isfinite(v):
+            vb.append(v)
+    if len(vb) != 4 or not (vb[2] > 0.0) or not (vb[3] > 0.0):
+        return _PX_TO_PT
+    w_raw = root.get("width")
+    h_raw = root.get("height")
+    w = _absolute_length_px(w_raw) if w_raw is not None else None
+    h = _absolute_length_px(h_raw) if h_raw is not None else None
+    sx = (w / vb[2]) if w is not None else None
+    sy = (h / vb[3]) if h is not None else None
+    if sx is not None and sy is not None:
+        px_per_unit = min(sx, sy)
+    elif sx is not None:
+        px_per_unit = sx
+    elif sy is not None:
+        px_per_unit = sy
+    else:
+        px_per_unit = 1.0
+    return px_per_unit * _PX_TO_PT if (math.isfinite(px_per_unit) and px_per_unit > 0.0) else _PX_TO_PT
 
 
 def _root_viewport_pt(root: ET.Element) -> tuple[float, float]:
@@ -3005,7 +3040,13 @@ def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float,
         s = raw.strip()
         if s.endswith("%"):
             return (_safe_float(s[:-1].strip(), default_frac * 100.0) / 100.0) * ref_pt
-        return _pt(_safe_float(s, default_frac * ref_pt / _PX_TO_PT))
+        try:
+            v = float(s)
+            if math.isfinite(v):
+                return _pt(v)
+        except ValueError:
+            pass
+        return default_frac * ref_pt
 
     if usu:
         rx = len_usu("x", -0.1, vp_w)
@@ -5061,8 +5102,10 @@ def svg_to_document(svg: str) -> Document:
     _apply_css_only(root)
     _flatten_deep_groups(root)
     _settle_containers(root)
+    global _USER_UNIT_SCALE
     global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
     global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
+    prev_unit_scale = _USER_UNIT_SCALE
     prev_grads = _ACTIVE_STD_GRADIENTS
     prev_vp = _ACTIVE_VIEWPORT_PT
     prev_miter = _DEFAULT_MITER_LIMIT
@@ -5070,16 +5113,17 @@ def svg_to_document(svg: str) -> Document:
     prev_masks = _ACTIVE_SAVED_MASKS
     prev_vclips = _VISITING_CLIPS
     prev_vmasks = _VISITING_MASKS
-    found_grads: dict[str, dict] = {}
-    _collect_std_gradients(root, None, found_grads)
-    _resolve_std_gradient_hrefs(found_grads)
-    _ACTIVE_STD_GRADIENTS = found_grads
-    _ACTIVE_VIEWPORT_PT = _root_viewport_pt(root)
-    _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
-    _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
-    _VISITING_CLIPS = set()
-    _VISITING_MASKS = set()
+    _USER_UNIT_SCALE = _root_user_unit_pt(root)
     try:
+        found_grads: dict[str, dict] = {}
+        _collect_std_gradients(root, None, found_grads)
+        _resolve_std_gradient_hrefs(found_grads)
+        _ACTIVE_STD_GRADIENTS = found_grads
+        _ACTIVE_VIEWPORT_PT = _root_viewport_pt(root)
+        _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
+        _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
+        _VISITING_CLIPS = set()
+        _VISITING_MASKS = set()
         parsed_setup, parsed_prefs = _parse_jas_print_blocks(root)
         parsed_artboards = _parse_artboards(root)
         layers: list[Layer] = []
@@ -5135,6 +5179,7 @@ def svg_to_document(svg: str) -> Document:
             document_setup=parsed_setup,
             print_preferences=parsed_prefs)))
     finally:
+        _USER_UNIT_SCALE = prev_unit_scale
         _ACTIVE_STD_GRADIENTS = prev_grads
         _ACTIVE_VIEWPORT_PT = prev_vp
         _DEFAULT_MITER_LIMIT = prev_miter

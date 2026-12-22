@@ -1705,6 +1705,110 @@ class Row626CssAndGroupInheritanceTest(absltest.TestCase):
         self.assertEqual(r_rst.visibility, Visibility.PREVIEW)
         self.assertAlmostEqual(r_rst.fill.opacity, 1.0, places=6)
         self.assertEqual(r_rst.stroke.linecap, LineCap.BUTT)
+class Row638RootPageScaleTest(absltest.TestCase):
+    @staticmethod
+    def _drawing(root_attrs: str) -> str:
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" {root_attrs}>'
+            '<rect id="r" x="10" y="2" width="5" height="3" fill="#000000" '
+            'stroke="#111111" stroke-width="0.5" stroke-dasharray="1 2" stroke-dashoffset="0.25"/>'
+            '<g transform="translate(1,0)">'
+            '<line x1="0" y1="0" x2="4" y2="0" stroke="#000000"/>'
+            '<circle cx="3" cy="3" r="1" fill="#000000"/>'
+            '<text x="4" y="4" font-size="2">hi</text>'
+            '</g></svg>'
+        )
+
+    def _assert_scaled(self, doc, k: float):
+        children = doc.layers[0].children
+        r = children[0]
+        self.assertAlmostEqual(r.x, 10.0 * k, places=6)
+        self.assertAlmostEqual(r.y, 2.0 * k, places=6)
+        self.assertAlmostEqual(r.width, 5.0 * k, places=6)
+        self.assertAlmostEqual(r.height, 3.0 * k, places=6)
+        self.assertIsNotNone(r.stroke)
+        self.assertAlmostEqual(r.stroke.width, 0.5 * k, places=6)
+        self.assertEqual(len(r.stroke.dash_pattern), 2)
+        self.assertAlmostEqual(r.stroke.dash_pattern[0], 1.0 * k, places=6)
+        self.assertAlmostEqual(r.stroke.dash_pattern[1], 2.0 * k, places=6)
+        self.assertAlmostEqual(r.stroke.dash_offset, 0.25 * k, places=6)
+        g = doc.layers[1]
+        self.assertIsNotNone(g.transform)
+        self.assertAlmostEqual(g.transform.e, 1.0 * k, places=6)
+        self.assertAlmostEqual(g.transform.f, 0.0, places=6)
+        line, circle, text = g.children
+        self.assertAlmostEqual(line.x2, 4.0 * k, places=6)
+        self.assertAlmostEqual(circle.cx, 3.0 * k, places=6)
+        self.assertAlmostEqual(circle.rx, 1.0 * k, places=6)
+        self.assertAlmostEqual(text.x, 4.0 * k, places=6)
+        self.assertAlmostEqual(text.font_size, 2.0 * k, places=6)
+
+    def test_pt_root_over_viewbox_scales_by_four_thirds(self):
+        # width="64pt" height="64pt" viewBox="0 0 64 64" -> 1 user unit = 1 pt (4/3 of 0.75).
+        doc = svg_to_document(self._drawing('width="64pt" height="64pt" viewBox="0 0 64 64"'))
+        self._assert_scaled(doc, 1.0)
+
+    def test_inch_mm_and_every_absolute_unit(self):
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="2in" height="1in" viewBox="0 0 20 10"')),
+            2.0 * 72.0 / 20.0,
+        )
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="100mm" height="50mm" viewBox="0 0 100 50"')),
+            72.0 / 25.4,
+        )
+        for w in ("1in", "2.54cm", "25.4mm", "72pt", "6pc", "96px", "96"):
+            doc = svg_to_document(self._drawing(f'width="{w}" height="{w}" viewBox="0 0 10 10"'))
+            self.assertAlmostEqual(doc.layers[0].children[0].x, 10.0 * 7.2, places=5, msg=w)
+
+    def test_mismatched_aspect_no_viewbox_and_scope_restores(self):
+        # Smaller axis scale wins (xMidYMid meet).
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="2in" height="2in" viewBox="0 0 20 10"')),
+            2.0 * 72.0 / 20.0,
+        )
+        # Unitless matching viewBox with non-zero origin keeps 0.75 pt and origin.
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="420" height="267" viewBox="-54 50.6 420 267"')),
+            0.75,
+        )
+        # No viewBox: user units are px whatever root width says.
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="5in" height="3in"')),
+            0.75,
+        )
+        # Round-trip through document_to_svg preserves scaled pt geometry.
+        doc = svg_to_document(self._drawing('width="2in" height="1in" viewBox="0 0 20 10"'))
+        again = svg_to_document(document_to_svg(doc))
+        self._assert_scaled(again, 2.0 * 72.0 / 20.0)
+
+    def test_single_axis_mask_crop_fallback_and_scale_restoration(self):
+        from geometry import svg as svg_mod
+        # Single-axis sizing: width-only and height-only each set the user-unit scale.
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="2in" viewBox="0 0 20 10"')),
+            2.0 * 72.0 / 20.0,
+        )
+        self._assert_scaled(
+            svg_to_document(self._drawing('height="2in" viewBox="0 0 20 10"')),
+            2.0 * 72.0 / 10.0,
+        )
+        # Global _USER_UNIT_SCALE is restored to _PX_TO_PT after svg_to_document returns.
+        self.assertAlmostEqual(svg_mod._USER_UNIT_SCALE, svg_mod._PX_TO_PT, places=9)
+        # userSpaceOnUse mask crop fallback uses viewport pt directly (not re-scaled by root).
+        masked = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="2in" height="1in" viewBox="0 0 20 10">'
+            '<defs><mask id="m" maskUnits="userSpaceOnUse" x="auto" y="0" width="20" height="10">'
+            '<rect x="0" y="0" width="20" height="10" fill="white"/></mask></defs>'
+            '<rect x="0" y="0" width="20" height="10" fill="red" mask="url(#m)"/>'
+            '</svg>'
+        )
+        mdoc = svg_to_document(masked)
+        r = mdoc.layers[0].children[0]
+        self.assertIsNotNone(r.mask)
+        # Mask subtree is cropped by a clip Mask whose rect x = -0.1 * vp_w = -0.1 * 144.0 = -14.4 pt.
+        self.assertIsNotNone(r.mask.subtree.mask)
+        self.assertAlmostEqual(r.mask.subtree.mask.subtree.x, -14.4, places=4)
 
 
 if __name__ == "__main__":
