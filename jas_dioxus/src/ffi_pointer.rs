@@ -119,6 +119,8 @@ pub const TOOL_IDS: &[&str] = &[
     // 2026-11-12 (STATUS-flask 865: the popover pick was refused on Windows):
     // Type on a Path, native like Type, APPENDED.
     "type_on_path",
+    // 2026-12-22 (GRADIENT_TOOL.md): APPENDED.
+    "gradient",
 ];
 
 /// How many tools the shell may select. Pairs with [`jas_tool_name`].

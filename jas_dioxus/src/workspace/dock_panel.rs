@@ -49,6 +49,7 @@ fn tool_kind_name(kind: crate::tools::tool::ToolKind) -> &'static str {
         ToolKind::Zoom => "zoom",
         ToolKind::Artboard => "artboard",
         ToolKind::Eyedropper => "eyedropper",
+        ToolKind::Gradient => "gradient",
     }
 }
 

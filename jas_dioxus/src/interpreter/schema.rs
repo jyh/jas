@@ -62,7 +62,7 @@ const ACTIVE_TOOL_VALUES: &[&str] = &[
     "type", "type_on_path",
     "line", "rect", "rounded_rect", "ellipse", "polygon", "star", "lasso",
     "scale", "rotate", "shear",
-    "hand", "zoom", "artboard", "eyedropper",
+    "hand", "zoom", "artboard", "eyedropper", "gradient",
 ];
 
 const STROKE_CAP_VALUES: &[&str] = &["butt", "round", "square"];
@@ -312,6 +312,21 @@ fn is_hex_color(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// Every tool that the spec's `state.active_tool` names can be chosen here,
+    /// and no other. The Gradient tool passed every suite and could not be
+    /// chosen by its key or its button: this list did not have its name.
+    #[test]
+    fn the_tools_are_the_ones_the_spec_names() {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let mut want: Vec<&str> = ws.data()["state"]["active_tool"]["values"].as_array().unwrap()
+            .iter().map(|v| v.as_str().unwrap()).collect();
+        let mut have = super::ACTIVE_TOOL_VALUES.to_vec();
+        want.sort_unstable();
+        have.sort_unstable();
+        assert_eq!(have, want);
+    }
+
     use super::*;
     use serde_json::json;
 

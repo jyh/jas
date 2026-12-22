@@ -391,6 +391,8 @@ impl EffectHost for ToolHost {
 pub(crate) const TOOL_OWNED_STATE_KEYS: &[&str] = &["transform_reference_point"];
 
 pub(crate) const BRIDGED_STATE_KEYS: &[&str] = &[
+    // Which paint the Gradient tool edits (GRADIENT_TOOL.md).
+    "fill_on_top",
     "fill_color",
     "stroke_color",
     "stroke_brush",
@@ -651,6 +653,13 @@ impl CanvasTool for YamlTool {
                 }
                 "artboard_resize_handles" => {
                     draw_artboard_resize_handles(ctx, render, &eval_ctx, model);
+                }
+                "gradient_handles" => {
+                    draw_gradient_handles(ctx, &eval_ctx, model);
+                }
+                "gradient_line" => {
+                    let at = |k: &str| eval_number_field(&eval_ctx, render.get(k));
+                    draw_cased(ctx, &[(at("x1"), at("y1")), (at("x2"), at("y2"))], false, &[]);
                 }
                 "artboard_outline_preview" => {
                     draw_artboard_outline_preview(ctx, render, &eval_ctx, model);
@@ -971,6 +980,67 @@ fn draw_artboard_outline_preview(
                 ctx.stroke_rect(hx - half, hy - half, HANDLE_SIZE, HANDLE_SIZE);
             }
         }
+    }
+}
+
+/// A run of screen points in the selection's blue on a white casing, so that it
+/// reads on any fill.
+fn draw_cased(ctx: &mut OverlayCtx, points: &[(f64, f64)], closed: bool, dash: &[f64]) {
+    for (colour, width, dash) in [("white", 3.0, &[][..]), ("rgb(0, 120, 255)", 1.0, dash)] {
+        ctx.set_stroke_style_str(colour);
+        ctx.set_line_width(width);
+        ctx.set_line_dash(dash);
+        ctx.begin_path();
+        for (i, (x, y)) in points.iter().enumerate() {
+            if i == 0 { ctx.move_to(*x, *y) } else { ctx.line_to(*x, *y) }
+        }
+        if closed { ctx.close_path(); }
+        ctx.stroke();
+    }
+    ctx.set_line_dash(&[]);
+}
+
+/// `gradient_handles` (GRADIENT_TOOL.md, *Overlay*): the line of a linear, or
+/// a radial's oval and first half-axis, and a mark for each handle, at one size
+/// whatever the zoom.
+fn draw_gradient_handles(ctx: &mut OverlayCtx, eval_ctx: &serde_json::Value, model: &crate::document::model::Model) {
+    use crate::algorithms::gradient_handles::Handle;
+    let fill = eval_ctx.get("state").and_then(|s| s.get("fill_on_top")).and_then(|v| v.as_bool()).unwrap_or(true);
+    let Some(shown) = crate::interpreter::gradient_tool::shown(model.document(), fill) else { return };
+    let to_screen = |(x, y): (f64, f64)| (x * model.zoom_level + model.view_offset_x, y * model.zoom_level + model.view_offset_y);
+    let at = |h: Handle| shown.at(h).map(to_screen);
+    if shown.linear {
+        if let (Some(a), Some(b)) = (at(Handle::Start), at(Handle::End)) { draw_cased(ctx, &[a, b], false, &[]); }
+    } else {
+        draw_cased(ctx, &shown.oval.iter().map(|p| to_screen(*p)).collect::<Vec<_>>(), true, &[4.0, 3.0]);
+        for h in [Handle::First, Handle::Focus] {
+            if let (Some(c), Some(p)) = (at(Handle::Center), at(h)) { draw_cased(ctx, &[c, p], false, &[]); }
+        }
+    }
+    ctx.set_fill_style_str("white");
+    ctx.set_stroke_style_str("rgb(0, 120, 255)");
+    ctx.set_line_width(1.5);
+    for (h, p) in &shown.places {
+        let (x, y) = to_screen(*p);
+        ctx.begin_path();
+        match h {
+            Handle::Start | Handle::Center => ctx.arc(x, y, 4.5, 0.0, std::f64::consts::TAU),
+            Handle::Second => ctx.arc(x, y, 3.5, 0.0, std::f64::consts::TAU),
+            Handle::End | Handle::First => {
+                for (i, (dx, dy)) in [(-4.0, -4.0), (4.0, -4.0), (4.0, 4.0), (-4.0, 4.0)].into_iter().enumerate() {
+                    if i == 0 { ctx.move_to(x + dx, y + dy) } else { ctx.line_to(x + dx, y + dy) }
+                }
+                ctx.close_path();
+            }
+            Handle::Focus => {
+                for (i, (dx, dy)) in [(0.0, -5.5), (5.5, 0.0), (0.0, 5.5), (-5.5, 0.0)].into_iter().enumerate() {
+                    if i == 0 { ctx.move_to(x + dx, y + dy) } else { ctx.line_to(x + dx, y + dy) }
+                }
+                ctx.close_path();
+            }
+        }
+        ctx.fill();
+        ctx.stroke();
     }
 }
 

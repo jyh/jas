@@ -3905,6 +3905,7 @@ fn parse_tool_kind(name: &str) -> Option<crate::tools::tool::ToolKind> {
         "zoom" => Some(ToolKind::Zoom),
         "artboard" => Some(ToolKind::Artboard),
         "eyedropper" => Some(ToolKind::Eyedropper),
+        "gradient" => Some(ToolKind::Gradient),
         _ => None,
     }
 }

@@ -2031,6 +2031,7 @@ pub(crate) mod tests {
         "partial_selection_drag_corner_in_scaled_group.json",
         "artboard_drag.json",
         "artboard_tool.json",
+        "gradient_tool.json",
         // YAML coverage census, NOT_YET_BUILT tools (2026-10-12): the first
         // gesture case for the last twelve tools. Most act on a selection, which
         // the case seeds (`selection`); Hand and Zoom pin `expected_view`.
