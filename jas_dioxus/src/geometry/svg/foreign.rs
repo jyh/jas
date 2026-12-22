@@ -186,9 +186,10 @@ fn font_size(s: &str, parent: f64) -> Option<f64> {
         "large" => Some(18.0),
         "x-large" => Some(24.0),
         "xx-large" => Some(32.0),
+        "xxx-large" => Some(48.0),
         "smaller" => Some(parent / 1.2),
         "larger" => Some(parent * 1.2),
-        _ => length(t, parent, parent),
+        _ => length(t, parent, parent).filter(|&v| v >= 0.0),
     }
 }
 
@@ -198,7 +199,7 @@ fn font_size(s: &str, parent: f64) -> Option<f64> {
 fn open_font(node: &mut XmlNode) {
     let Some(font) = node.attrs.remove("font") else { return };
     let mut parts: HashMap<&str, String> = HashMap::from([
-        ("font-style", "normal".into()), ("font-weight", "normal".into()), ("font-variant", "".into()), ("line-height", "".into()),
+        ("font-style", "normal".into()), ("font-weight", "normal".into()), ("font-variant", "initial".into()), ("line-height", "".into()),
     ]);
     let mut rest = font.trim();
     let size = loop {
@@ -799,7 +800,7 @@ fn parse_css_length_only(raw: &str, font: f64, allow_unitless: bool) -> Option<f
     parse_css_length_or_pct(raw, 0.0, font, allow_unitless)
 }
 
-fn parse_css_angle_deg(raw: &str) -> Option<f64> {
+pub(super) fn parse_css_angle_deg(raw: &str) -> Option<f64> {
     let (v, unit) = split_css_number_and_unit(raw)?;
     if unit.is_empty() {
         return (v == 0.0).then_some(0.0);
@@ -814,7 +815,7 @@ fn parse_css_angle_deg(raw: &str) -> Option<f64> {
     out.is_finite().then_some(out)
 }
 
-fn parse_css_scale_arg(raw: &str) -> Option<f64> {
+pub(super) fn parse_css_scale_arg(raw: &str) -> Option<f64> {
     let (v, unit) = split_css_number_and_unit(raw)?;
     if unit.is_empty() {
         return Some(v);
@@ -1323,14 +1324,35 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
         }
     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let font = here.font;
-    for p in ["opacity", "fill-opacity", "stroke-opacity"] { remake(node, p, |s| length(s, 1.0, 1.0)); }
-    remake(node, "stroke-width", |s| length(s, diagonal, font));
+    for p in ["opacity", "fill-opacity", "stroke-opacity"] { remake(node, p, super::parse_css_alpha); }
+    remake_non_negative(node, "stroke-width", |s| length(s, diagonal, font));
+    remake_non_negative(node, "stroke-miterlimit", super::parse_svg_number_strict);
     remake(node, "stroke-dashoffset", |s| length(s, diagonal, font));
-    if let Some(list) = node.attrs.get("stroke-dasharray").filter(|s| s.contains(|c: char| c == '%' || c.is_ascii_alphabetic())) {
-        if let Some(toks) = super::split_comma_wsp(list) {
-            let each: Option<Vec<String>> = toks.into_iter().map(|t| length(t, diagonal, font).map(|v| v.to_string())).collect();
-            if let Some(each) = each { node.attrs.insert("stroke-dasharray".into(), each.join(" ")); }
+    if let Some(raw_da) = node.attrs.get("stroke-dasharray").cloned() {
+        let da_s = super::trim_svg_ws(&raw_da);
+        let da_low = da_s.to_ascii_lowercase();
+        if !matches!(da_low.as_str(), "inherit" | "unset" | "revert" | "initial" | "none") {
+            let parsed = super::split_comma_wsp(da_s)
+                .filter(|toks| !toks.is_empty())
+                .and_then(|toks| {
+                    toks.into_iter()
+                        .map(|t| length(t, diagonal, font).filter(|&v| v >= 0.0).map(|v| v.to_string()))
+                        .collect::<Option<Vec<String>>>()
+                });
+            match parsed {
+                Some(each) => {
+                    if da_s.contains(|c: char| c == '%' || c.is_ascii_alphabetic()) {
+                        node.attrs.insert("stroke-dasharray".into(), each.join(" "));
+                    }
+                }
+                None => {
+                    node.attrs.remove("stroke-dasharray");
+                }
+            }
         }
+    }
+    if node.attrs.get("baseline-shift").is_some_and(|v| !super::is_valid_css_presentation_value("baseline-shift", v, false)) {
+        node.attrs.remove("baseline-shift");
     }
     for p in PAINT.iter().chain(FONT).copied().chain(["color"]) {
         let Some(v) = node.attrs.get(p).map(|v| super::trim_svg_ws(v)) else { continue };
@@ -1343,8 +1365,8 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
                     here.named.insert(p, v.to_string());
                 }
             }
+            _ if !super::is_valid_css_presentation_value(p, v, false) => {}
             _ if matches!(p, "fill" | "stroke") => {
-                if !is_valid_paint_value(v) { continue; }
                 // `url("#g")` is `url(#g)`.
                 if low.starts_with("url(") { here.named.insert(p, v.replace(['"', '\''], "")); }
                 else { here.named.insert(p, v.to_string()); }
@@ -1372,13 +1394,25 @@ fn plain(said: &str, v: f64) -> String {
 
 /// Make one attribute a number; a word in its place leaves the default.
 fn remake(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64>) {
+    remake_checked(node, p, read, false);
+}
+
+fn remake_non_negative(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64>) {
+    remake_checked(node, p, read, true);
+}
+
+fn remake_checked(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64>, non_negative: bool) {
     let Some(s) = node.attrs.get(p).map(|s| super::trim_svg_ws(s).to_string()) else { return };
-    if super::parse_svg_number_strict(&s).is_some()
-        || matches!(s.to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert" | "initial")
-    {
+    if matches!(s.to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert" | "initial") {
         return;
     }
-    match read(&s) {
+    if let Some(plain) = super::parse_svg_number_strict(&s) {
+        if non_negative && plain < 0.0 {
+            node.attrs.remove(p);
+        }
+        return;
+    }
+    match read(&s).filter(|&v| !non_negative || v >= 0.0) {
         Some(v) => { node.attrs.insert(p.to_string(), v.to_string()); }
         None => { node.attrs.remove(p); }
     }

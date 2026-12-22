@@ -315,9 +315,12 @@ private func fontSize(_ s: String, _ parent: Double) -> Double? {
     case "large": return 18
     case "x-large": return 24
     case "xx-large": return 32
+    case "xxx-large": return 48
     case "smaller": return parent / 1.2
     case "larger": return parent * 1.2
-    default: return length(t, parent, parent)
+    default:
+        guard let v = length(t, parent, parent), v >= 0 else { return nil }
+        return v
     }
 }
 
@@ -327,7 +330,7 @@ private func fontSize(_ s: String, _ parent: Double) -> Double? {
 private func openFont(_ node: XMLElement) {
     guard let font = node.said("font") else { return }
     node.say("font", nil)
-    var parts = ["font-style": "normal", "font-weight": "normal", "font-variant": "", "line-height": ""]
+    var parts = ["font-style": "normal", "font-weight": "normal", "font-variant": "initial", "line-height": ""]
     var rest = Substring(trimmed(font))
     var size = ""
     while size.isEmpty {
@@ -867,7 +870,7 @@ private func parseCssLengthOnly(_ raw: String, _ font: Double, allowUnitless: Bo
     return parseCssLengthOrPct(raw, 0.0, font, allowUnitless: allowUnitless)
 }
 
-private func parseCssAngleDeg(_ raw: String) -> Double? {
+func parseCssAngleDeg(_ raw: String) -> Double? {
     guard let (v, unit) = splitCssNumberAndUnit(raw) else { return nil }
     if unit.isEmpty {
         return v == 0.0 ? 0.0 : nil
@@ -883,7 +886,7 @@ private func parseCssAngleDeg(_ raw: String) -> Double? {
     return out.isFinite ? out : nil
 }
 
-private func parseCssScaleArg(_ raw: String) -> Double? {
+func parseCssScaleArg(_ raw: String) -> Double? {
     guard let (v, unit) = splitCssNumberAndUnit(raw) else { return nil }
     if unit.isEmpty { return v }
     if unit == "%" {
@@ -1353,14 +1356,33 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         here.keepSpaces = v.hasPrefix("pre") && !v.hasPrefix("pre-line")
     }
     let (diagonal, font) = (here.diagonal, here.font)
-    for p in ["opacity", "fill-opacity", "stroke-opacity"] { remake(node, p) { length($0, 1, 1) } }
-    remake(node, "stroke-width") { length($0, diagonal, font) }
+    for p in ["opacity", "fill-opacity", "stroke-opacity"] { remake(node, p) { parseCssAlpha($0) } }
+    remakeNonNegative(node, "stroke-width") { length($0, diagonal, font) }
+    remakeNonNegative(node, "stroke-miterlimit") { parseSvgNumberStrict($0) }
     remake(node, "stroke-dashoffset") { length($0, diagonal, font) }
-    if let list = node.said("stroke-dasharray"), list.contains(where: { $0 == "%" || $0.isASCII && $0.isLetter }) {
-        if let words = splitCommaWsp(list) {
-            let each = words.compactMap { length($0, diagonal, font) }
-            if each.count == words.count { node.say("stroke-dasharray", each.map(fmtFull).joined(separator: " ")) }
+    if let rawDa = node.said("stroke-dasharray") {
+        let daS = trimSvgWs(rawDa)
+        let daLow = daS.lowercased()
+        if !["inherit", "unset", "revert", "initial", "none"].contains(daLow) {
+            if let words = splitCommaWsp(daS), !words.isEmpty {
+                let each = words.compactMap { word -> Double? in
+                    guard let v = length(word, diagonal, font), v >= 0 else { return nil }
+                    return v
+                }
+                if each.count == words.count {
+                    if daS.contains(where: { $0 == "%" || ($0.isASCII && $0.isLetter) }) {
+                        node.say("stroke-dasharray", each.map(fmtFull).joined(separator: " "))
+                    }
+                } else {
+                    node.say("stroke-dasharray", nil)
+                }
+            } else {
+                node.say("stroke-dasharray", nil)
+            }
         }
+    }
+    if let rawBs = node.said("baseline-shift"), !isValidCssPresentationValue("baseline-shift", rawBs, allowCssWide: false) {
+        node.say("baseline-shift", nil)
     }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimSvgWs) else { continue }
@@ -1371,8 +1393,9 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         default:
             if p == "color" {
                 if low != "currentcolor", isValidSvgColorValue(v) { here.named[p] = v }
+            } else if !isValidCssPresentationValue(p, v, allowCssWide: false) {
+                continue
             } else if p == "fill" || p == "stroke" {
-                guard isValidSvgPaintValue(v) else { continue }
                 here.named[p] = low.hasPrefix("url(") ? v.filter { $0 != "\"" && $0 != "'" } : v
             } else if v.hasPrefix("url(") {
                 // `url("#g")` is `url(#g)`.
@@ -1394,9 +1417,25 @@ private func plainSize(_ node: XMLElement, _ parent: Double) -> Double? {
 
 /// Make one attribute a number; a word in its place leaves the default.
 private func remake(_ node: XMLElement, _ p: String, _ read: (String) -> Double?) {
-    guard let s = node.said(p).map(trimSvgWs), parseSvgNumberStrict(s) == nil,
+    remakeChecked(node, p, nonNegative: false, read)
+}
+
+private func remakeNonNegative(_ node: XMLElement, _ p: String, _ read: (String) -> Double?) {
+    remakeChecked(node, p, nonNegative: true, read)
+}
+
+private func remakeChecked(_ node: XMLElement, _ p: String, nonNegative: Bool, _ read: (String) -> Double?) {
+    guard let s = node.said(p).map(trimSvgWs),
           !["inherit", "unset", "revert", "initial"].contains(s.lowercased()) else { return }
-    node.say(p, read(s).map(fmtFull))
+    if let plain = parseSvgNumberStrict(s) {
+        if nonNegative && plain < 0 { node.say(p, nil) }
+        return
+    }
+    if let v = read(s), !nonNegative || v >= 0 {
+        node.say(p, fmtFull(v))
+    } else {
+        node.say(p, nil)
+    }
 }
 
 /// Every length a shape is placed by, in user units.

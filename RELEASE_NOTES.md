@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — invalid CSS and presentation attribute values no longer clobber good attributes or inherited values, and CSS strings keep `/*...*/`, `}`, and `;` (every app)
+
+**Affects:** Imported SVG files where a CSS declaration (`style="..."` or `<style>`) or child presentation attribute carries an invalid value (trailing decimal point, negative non-negative length, out-of-range `font-weight`, unknown keyword, invalid `font-family`), or where a `<style>` / `style` quoted string contains `/*...*/`, `}`, `;`, or an unescaped line end.
+
+**What changed.** Previously, invalid CSS values overwrote valid presentation attributes, invalid child attributes overwrote inherited parent values across 20 presentation properties (stroke widths/dashes/miter-limits/caps/joins, opacities, fill-rule, font-size/weight/style/variant/family, letter-spacing, text-anchor, text-decoration, baseline-shift, dominant-baseline), `<style>` comment stripping deleted `/*...*/` inside quoted strings, `}` and `;` inside quoted strings prematurely closed rules and split declarations, and `d:path('...')` accepted unescaped bare line ends. All three SVG readers (Python, Rust, Swift) now validate presentation property values before cascade overwrite or inheritance, scan CSS comments/rules/declarations with CSS Syntax 3 string awareness, and reject bare line ends inside `d:path('...')`, matching Chrome.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (32 new twin cases, floor 131, read by Python `test_svg_spellings_corpus`, Rust `svg_spellings_corpus`, and Swift `svgSpellingsCorpus`).
+
 ## 2026-12-22 — letter-spacing follows each grapheme cluster, not each codepoint (every app and PDF)
 
 **Affects:** Saved drawings with non-zero `letter-spacing` (or numeric `kerning`) on text containing multi-codepoint grapheme clusters — decomposed accents (`e` + combining acute), Hebrew vowel points, ZWJ emoji sequences, or Indic conjuncts (`क्षि`).

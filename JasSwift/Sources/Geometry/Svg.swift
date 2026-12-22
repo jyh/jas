@@ -4955,7 +4955,7 @@ private func parseCssPathD(_ raw: String) -> String? {
                 out.append(body[i])
                 i += 1
             }
-        } else if c == quote.unicodeScalars.first {
+        } else if c == quote.unicodeScalars.first || c == "\n" || c == "\r" || c == "\u{0C}" {
             return nil
         } else {
             out.append(c)
@@ -5065,16 +5065,98 @@ private func cssSelects(_ steps: ArraySlice<CssStep>, _ e: CssElement, _ above: 
     return candidates.indices.reversed().contains { cssSelects(rest, above[$0], above[..<$0]) }
 }
 
-private func stripCssComments(_ s: String) -> String {
-    var out = ""
-    var rest = Substring(s)
-    while let open = rest.range(of: "/*") {
-        out += rest[..<open.lowerBound]
-        guard let close = rest[open.upperBound...].range(of: "*/") else { return out }
-        rest = rest[close.upperBound...]
+/// Scalar index just past a CSS quoted string starting at `scalars[start]` (`'` or `"`).
+/// Follows CSS Syntax 3 §4.3.5: backslash escapes the next scalar (or CRLF);
+/// an unescaped line end terminates a `<bad-string-token>` before the line end;
+/// EOF closes the string.
+private func cssStringEnd(_ scalars: [Unicode.Scalar], _ start: Int) -> Int {
+    let quote = scalars[start]
+    var i = start + 1
+    let n = scalars.count
+    while i < n {
+        let c = scalars[i]
+        if c == "\\" {
+            if i + 1 < n {
+                if scalars[i + 1] == "\r" && i + 2 < n && scalars[i + 2] == "\n" {
+                    i += 3
+                } else {
+                    i += 2
+                }
+            } else {
+                i += 1
+            }
+        } else if c == quote {
+            return i + 1
+        } else if c == "\n" || c == "\r" || c == "\u{0C}" {
+            return i
+        } else {
+            i += 1
+        }
     }
-    out += rest
-    return out
+    return n
+}
+
+private func stripCssComments(_ s: String) -> String {
+    let scalars = Array(s.unicodeScalars)
+    let n = scalars.count
+    var out = String.UnicodeScalarView()
+    out.reserveCapacity(n)
+    var i = 0
+    while i < n {
+        let c = scalars[i]
+        if c == "'" || c == "\"" {
+            let end = cssStringEnd(scalars, i)
+            out.append(contentsOf: scalars[i..<end])
+            i = end
+        } else if c == "/" && i + 1 < n && scalars[i + 1] == "*" {
+            i += 2
+            var closed = false
+            while i + 1 < n {
+                if scalars[i] == "*" && scalars[i + 1] == "/" {
+                    i += 2
+                    closed = true
+                    break
+                }
+                i += 1
+            }
+            if !closed { break }
+        } else {
+            out.append(c)
+            i += 1
+        }
+    }
+    return String(out)
+}
+
+/// Split a CSS declaration list on `;` outside quoted strings and parentheses.
+private func splitCssDeclarations(_ body: String) -> [String] {
+    let clean = stripCssComments(body)
+    let scalars = Array(clean.unicodeScalars)
+    let n = scalars.count
+    var items: [String] = []
+    var start = 0
+    var i = 0
+    var paren = 0
+    while i < n {
+        let c = scalars[i]
+        if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if c == "(" {
+            paren += 1
+            i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }
+            i += 1
+        } else if c == ";" && paren == 0 {
+            items.append(String(String.UnicodeScalarView(scalars[start..<i])))
+            start = i + 1
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    items.append(String(String.UnicodeScalarView(scalars[start..<n])))
+    return items
 }
 
 private func cssTrim(_ s: Substring) -> String {
@@ -5085,7 +5167,7 @@ private func cssTrim(_ s: Substring) -> String {
 /// properties only; names are case-insensitive.
 private func parseCssDeclarations(_ body: String) -> [CssDecl] {
     var out: [CssDecl] = []
-    for item in body.split(separator: ";", omittingEmptySubsequences: false) {
+    for item in splitCssDeclarations(body) {
         guard let colon = item.firstIndex(of: ":") else { continue }
         let prop = cssTrim(item[..<colon]).lowercased()
         var value = cssTrim(item[item.index(after: colon)...])
@@ -5147,50 +5229,350 @@ private func parseSelector(_ sel: Substring) -> (steps: [CssStep], weight: Int)?
     }
 }
 
-/// Skip one at-rule starting at `s.first == "@"`: through its `;`, or through
-/// its balanced `{...}` block, whichever comes first.
-private func skipAtRule(_ s: Substring) -> Substring {
-    let semi = s.firstIndex(of: ";")
-    let brace = s.firstIndex(of: "{")
-    if let sc = semi, brace == nil || sc < brace! { return s[s.index(after: sc)...] }
-    guard let b = brace else { return "" }
-    var depth = 0
-    var i = b
-    while i < s.endIndex {
-        if s[i] == "{" { depth += 1 }
-        if s[i] == "}" {
+/// Find matching `}` for `scalars[open] == '{'`, skipping quoted strings.
+/// Returns `(bodyEnd, nextStart)`. Unclosed blocks auto-close at EOF.
+private func findCssBlockEnd(_ scalars: [Unicode.Scalar], _ open: Int) -> (Int, Int) {
+    let n = scalars.count
+    var depth = 1
+    var i = open + 1
+    while i < n {
+        let c = scalars[i]
+        if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if c == "{" {
+            depth += 1
+            i += 1
+        } else if c == "}" {
             depth -= 1
-            if depth == 0 { return s[s.index(after: i)...] }
+            if depth == 0 { return (i, i + 1) }
+            i += 1
+        } else {
+            i += 1
         }
-        i = s.index(after: i)
     }
-    return ""
+    return (n, n)
+}
+
+/// Skip one at-rule starting at `scalars[start] == '@'`: through `;` or balanced `{...}`.
+private func skipAtRule(_ scalars: [Unicode.Scalar], _ start: Int) -> Int {
+    let n = scalars.count
+    var i = start + 1
+    while i < n {
+        let c = scalars[i]
+        if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if c == ";" {
+            return i + 1
+        } else if c == "{" {
+            return findCssBlockEnd(scalars, i).1
+        } else {
+            i += 1
+        }
+    }
+    return n
 }
 
 private func parseStyleSheet(_ text: String) -> [CssRule] {
-    let text = stripCssComments(text)
+    let stripped = stripCssComments(text)
+    let scalars = Array(stripped.unicodeScalars)
+    let n = scalars.count
     var rules: [CssRule] = []
-    var rest = Substring(text)
+    var pos = 0
     var order = 0
-    while true {
-        rest = rest.drop(while: { $0.isWhitespace })
-        if rest.isEmpty { break }
-        if rest.first == "@" {
-            rest = skipAtRule(rest)
+    while pos < n {
+        while pos < n && Character(scalars[pos]).isWhitespace { pos += 1 }
+        if pos >= n { break }
+        if scalars[pos] == "@" {
+            pos = skipAtRule(scalars, pos)
             continue
         }
-        guard let open = rest.firstIndex(of: "{"),
-              let close = rest[open...].firstIndex(of: "}") else { break }
-        let decls = parseCssDeclarations(String(rest[rest.index(after: open)..<close]))
-        for sel in rest[..<open].split(separator: ",", omittingEmptySubsequences: false) {
+        var open: Int? = nil
+        var i = pos
+        while i < n {
+            let c = scalars[i]
+            if c == "'" || c == "\"" {
+                i = cssStringEnd(scalars, i)
+            } else if c == "{" {
+                open = i
+                break
+            } else {
+                i += 1
+            }
+        }
+        guard let openIdx = open else { break }
+        let (closeIdx, nextPos) = findCssBlockEnd(scalars, openIdx)
+        let selStr = String(String.UnicodeScalarView(scalars[pos..<openIdx]))
+        let bodyStr = String(String.UnicodeScalarView(scalars[(openIdx + 1)..<closeIdx]))
+        let decls = parseCssDeclarations(bodyStr)
+        for sel in selStr.split(separator: ",", omittingEmptySubsequences: false) {
             if let (steps, weight) = parseSelector(sel) {
                 rules.append(CssRule(steps: steps, weight: weight, decls: decls, order: order))
             }
         }
         order += 1
-        rest = rest[rest.index(after: close)...]
+        pos = nextPos
     }
     return rules
+}
+
+private func isSvgWsScalar(_ c: Unicode.Scalar) -> Bool {
+    c == " " || c == "\t" || c == "\n" || c == "\u{0C}" || c == "\r"
+}
+
+private func splitSvgWs(_ s: String) -> [String] {
+    var out: [String] = []
+    var cur = String.UnicodeScalarView()
+    for c in s.unicodeScalars {
+        if isSvgWsScalar(c) {
+            if !cur.isEmpty {
+                out.append(String(cur))
+                cur = String.UnicodeScalarView()
+            }
+        } else {
+            cur.append(c)
+        }
+    }
+    if !cur.isEmpty { out.append(String(cur)) }
+    return out
+}
+
+func parseCssAlpha(_ raw: String) -> Double? {
+    parseCssScaleArg(raw)
+}
+
+private func isValidCssDasharray(_ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    if s.lowercased() == "none" { return true }
+    guard let toks = splitCommaWsp(s), !toks.isEmpty else { return false }
+    return toks.allSatisfy { isValidCssGeometryLength($0, nonNegative: true) }
+}
+
+private func isValidCssFontSize(_ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    switch s.lowercased() {
+    case "xx-small", "x-small", "small", "medium", "large",
+         "x-large", "xx-large", "xxx-large", "smaller", "larger":
+        return true
+    default:
+        return isValidCssGeometryLength(s, nonNegative: true)
+    }
+}
+
+private func isValidCssFontWeight(_ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    switch s.lowercased() {
+    case "normal", "bold", "bolder", "lighter": return true
+    default:
+        guard let v = parseSvgNumberStrict(s) else { return false }
+        return v >= 1.0 && v <= 1000.0
+    }
+}
+
+private func isValidCssFontStyle(_ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    let low = s.lowercased()
+    if low == "normal" || low == "italic" || low == "oblique" { return true }
+    let scalars = Array(s.unicodeScalars)
+    if low.hasPrefix("oblique"), scalars.count > 7, isSvgWsScalar(scalars[7]) {
+        let rest = String(String.UnicodeScalarView(scalars[7...]))
+        guard let ang = parseCssAngleDeg(rest) else { return false }
+        return ang >= -90.0 && ang <= 90.0
+    }
+    return false
+}
+
+private func isValidCssTextDecoration(_ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    let low = s.lowercased()
+    if low == "none" { return true }
+    let toks = splitSvgWs(low)
+    if toks.isEmpty { return false }
+    var seen: Set<String> = []
+    for t in toks {
+        switch t {
+        case "underline", "overline", "line-through", "blink":
+            if !seen.insert(t).inserted { return false }
+        default:
+            return false
+        }
+    }
+    return true
+}
+
+private func isCssIdentStart(_ c: Unicode.Scalar) -> Bool {
+    let v = c.value
+    return (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || v == 95 || v >= 0x80
+}
+
+private func isCssIdentScalar(_ c: Unicode.Scalar) -> Bool {
+    let v = c.value
+    return isCssIdentStart(c) || (v >= 48 && v <= 57) || v == 45
+}
+
+private func isValidCssIdent(_ tok: String) -> Bool {
+    let s = Array(tok.unicodeScalars)
+    let n = s.count
+    if n == 0 { return false }
+    var i = 0
+    if s[0] == "-" {
+        if n < 2 { return false }
+        if s[1] == "-" {
+            i = 2
+        } else if s[1] == "\\" {
+            if n < 3 || s[2] == "\n" || s[2] == "\r" || s[2] == "\u{0C}" { return false }
+            i = 3
+        } else if isCssIdentStart(s[1]) {
+            i = 2
+        } else {
+            return false
+        }
+    } else if s[0] == "\\" {
+        if n < 2 || s[1] == "\n" || s[1] == "\r" || s[1] == "\u{0C}" { return false }
+        i = 2
+    } else if isCssIdentStart(s[0]) {
+        i = 1
+    } else {
+        return false
+    }
+    while i < n {
+        if s[i] == "\\" {
+            if i + 1 >= n || s[i + 1] == "\n" || s[i + 1] == "\r" || s[i + 1] == "\u{0C}" { return false }
+            i += 2
+        } else if isCssIdentScalar(s[i]) {
+            i += 1
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+private func isValidCssFontFamily(_ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    let scalars = Array(s.unicodeScalars)
+    let n = scalars.count
+    var items: [String] = []
+    var start = 0
+    var i = 0
+    while i < n {
+        let c = scalars[i]
+        if c == "'" || c == "\"" {
+            let end = cssStringEnd(scalars, i)
+            if end < n && (scalars[end] == "\n" || scalars[end] == "\r" || scalars[end] == "\u{0C}") {
+                return false
+            }
+            i = end
+        } else if c == "," {
+            items.append(String(String.UnicodeScalarView(scalars[start..<i])))
+            start = i + 1
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    items.append(String(String.UnicodeScalarView(scalars[start..<n])))
+    for item in items {
+        let t = trimSvgWs(item)
+        if t.isEmpty { return false }
+        let ts = Array(t.unicodeScalars)
+        if ts[0] == "'" || ts[0] == "\"" {
+            let end = cssStringEnd(ts, 0)
+            if end < ts.count && (ts[end] == "\n" || ts[end] == "\r" || ts[end] == "\u{0C}") {
+                return false
+            }
+            let tail = String(String.UnicodeScalarView(ts[end..<ts.count]))
+            if !trimSvgWs(tail).isEmpty { return false }
+        } else {
+            if t.contains("'") || t.contains("\"") { return false }
+            let toks = splitSvgWs(t)
+            if toks.isEmpty { return false }
+            if toks.count == 1 {
+                switch toks[0].lowercased() {
+                case "initial", "inherit", "unset", "revert", "revert-layer", "default":
+                    return false
+                default: break
+                }
+            }
+            if !toks.allSatisfy(isValidCssIdent) { return false }
+        }
+    }
+    return true
+}
+
+func isValidCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: Bool) -> Bool {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    let low = s.lowercased()
+    if allowCssWide && isCssWideKeyword(s) { return true }
+    switch prop {
+    case "fill", "stroke": return isValidSvgPaintValue(s)
+    case "color", "stop-color", "flood-color", "lighting-color": return isValidSvgColorValue(s)
+    case "transform": return isValidCssTransform(s)
+    case "transform-origin": return isValidCssTransformOrigin(s)
+    case "transform-box": return isValidCssTransformBox(s)
+    case "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity":
+        return parseCssAlpha(s) != nil
+    case "stroke-width": return isValidCssGeometryLength(s, nonNegative: true)
+    case "stroke-dashoffset": return isValidCssGeometryLength(s, nonNegative: false)
+    case "stroke-miterlimit":
+        guard let v = parseSvgNumberStrict(s) else { return false }
+        return v >= 0.0
+    case "stroke-dasharray": return isValidCssDasharray(s)
+    case "stroke-linecap": return low == "butt" || low == "round" || low == "square"
+    case "stroke-linejoin": return low == "miter" || low == "round" || low == "bevel"
+    case "fill-rule", "clip-rule": return low == "nonzero" || low == "evenodd"
+    case "font-size": return isValidCssFontSize(s)
+    case "font-weight": return isValidCssFontWeight(s)
+    case "font-style": return isValidCssFontStyle(s)
+    case "letter-spacing", "word-spacing":
+        return low == "normal" || isValidCssGeometryLength(s, nonNegative: false)
+    case "text-anchor": return low == "start" || low == "middle" || low == "end"
+    case "text-decoration": return isValidCssTextDecoration(s)
+    case "font-variant":
+        switch low {
+        case "normal", "none", "small-caps", "all-small-caps",
+             "petite-caps", "all-petite-caps", "unicase", "titling-caps": return true
+        default: return false
+        }
+    case "baseline-shift":
+        return low == "baseline" || low == "sub" || low == "super"
+            || isValidCssGeometryLength(s, nonNegative: false)
+    case "dominant-baseline":
+        switch low {
+        case "auto", "alphabetic", "ideographic", "middle", "central", "mathematical",
+             "hanging", "use-script", "no-change", "reset-size",
+             "text-before-edge", "text-after-edge", "text-top", "text-bottom": return true
+        default: return false
+        }
+    case "font-family": return isValidCssFontFamily(s)
+    case "display":
+        switch low {
+        case "inline", "block", "list-item", "inline-block", "table", "inline-table",
+             "table-row-group", "table-header-group", "table-footer-group", "table-row",
+             "table-column-group", "table-column", "table-cell", "table-caption",
+             "none", "flex", "inline-flex", "grid", "inline-grid", "contents", "flow-root": return true
+        default: return false
+        }
+    case "visibility": return low == "visible" || low == "hidden" || low == "collapse"
+    case "mix-blend-mode":
+        switch low {
+        case "normal", "multiply", "screen", "overlay", "darken", "lighten",
+             "color-dodge", "color-burn", "hard-light", "soft-light", "difference",
+             "exclusion", "hue", "saturation", "color", "luminosity": return true
+        default: return false
+        }
+    case "writing-mode":
+        switch low {
+        case "horizontal-tb", "vertical-rl", "vertical-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl": return true
+        default: return false
+        }
+    default: return true
+    }
 }
 
 private func collectStyleText(_ root: XMLElement, into out: inout String) {
@@ -5240,11 +5622,15 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                     winners[prop] = (key, norm)
                     return
                 }
-                if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
-                if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
-                if prop == "transform" && !isValidCssTransform(value) { return }
-                if prop == "transform-origin" && !isValidCssTransformOrigin(value) { return }
-                if prop == "transform-box" && !isValidCssTransformBox(value) { return }
+                if prop == "transform" {
+                    if !isValidCssTransform(value) { return }
+                } else if prop == "transform-origin" {
+                    if !isValidCssTransformOrigin(value) { return }
+                } else if prop == "transform-box" {
+                    if !isValidCssTransformBox(value) { return }
+                } else if !isValidCssPresentationValue(prop, value, allowCssWide: true) {
+                    return
+                }
                 if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
                 winners[prop] = (key, value)
             }
