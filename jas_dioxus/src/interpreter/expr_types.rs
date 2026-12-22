@@ -30,7 +30,7 @@ impl Value {
     /// Normalize a color string: 3-digit → 6-digit, lowercase.
     pub fn color(s: &str) -> Self {
         let s = s.to_lowercase();
-        if s.len() == 4 && s.starts_with('#') {
+        if s.len() == 4 && s.starts_with('#') && s.is_ascii() {
             let expanded = format!(
                 "#{}{}{}{}{}{}",
                 &s[1..2], &s[1..2], &s[2..3], &s[2..3], &s[3..4], &s[3..4]
@@ -144,7 +144,7 @@ impl Value {
 
 fn normalize_color(c: &str) -> String {
     let c = c.to_lowercase();
-    if c.len() == 4 && c.starts_with('#') {
+    if c.len() == 4 && c.starts_with('#') && c.is_ascii() {
         format!(
             "#{}{}{}{}{}{}",
             &c[1..2], &c[1..2], &c[2..3], &c[2..3], &c[3..4], &c[3..4]

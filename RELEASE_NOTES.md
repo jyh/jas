@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a shape's place, size, radii, and path data given in CSS are read as a browser reads them (every app)
+
+**Affects:** SVG files that set `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, or `d` (`path("...")` / `none`) via inline `style="..."` or `<style>` rules.
+
+**What changed.** CSS geometry properties were ignored on import, so shapes whose size, position, radii, or path data came from CSS opened at 0 or missed their overrides. All three SVG readers now resolve these ten SVG 2 geometry properties through the CSS cascade (attribute < sheet rule < inline style < sheet `!important` < inline `!important`, on the elements where Chrome reads them: of a drawing only the outermost takes its size from CSS, and a `<use>` takes its place and not its size; an invalid or negative size is ignored). The words `initial`, `unset` and `revert` are the property's first value (0, or no size), and not the attribute.
+
+**Pinned by:** `test_fixtures/svg_css/css_geometry.json` and `test_fixtures/svg_css/css_cascade.json`, read by Rust, Swift, and Python.
+
 ## 2026-12-22 — a printed page holds every script, emoji, and the edge of a letter (web)
 
 **Affects:** PDF files that the web app exports, of a drawing with text in a script the
@@ -39,6 +47,14 @@ canvas or on the page.
 **Pinned by:** `a_page_is_printed_in_its_own_letters`, `a_text_with_a_stroke_is_on_the_page`,
 `unprintable_scripts_and_emoji_emit_288dpi_picture_and_searchable_hidden_text` and
 `a_soft_hyphen_is_not_printed` (Rust).
+
+## 2026-12-22 — SVG dash lists, tspan rotations, font-size keywords, and CSS colours match browser grammar (every app)
+
+**Affects:** SVG files with stray commas in `stroke-dasharray`, comma- or sign-packed tspan `rotate` lists, mixed-case `font-size` keywords, malformed `rgb()`/`hsl()` separators, or non-hex characters inside `#` colours.
+
+**What changed.** `stroke-dasharray` now drops lists with leading, trailing, or consecutive commas to a solid line; tspan `rotate` reads comma-separated and packed-sign lists (`20,40`, `20-40`) takes one comma after the last number, and drops the whole list on any other invalid token; `font-size` keywords (`LARGE`, `Smaller`, `XX-Small`) are read case-insensitively; `rgb()`/`rgba()`/`hsl()`/`hsla()` reject whitespace before `(`, mixed commas/spaces, stray commas, more than four arguments, and misplaced `/`; and `#` hex colours accept ASCII hex digits only.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (read by Rust, Swift, and Python).
 
 ## 2026-12-22 — an SVG file's untidy numbers are read as a browser reads them (every app)
 

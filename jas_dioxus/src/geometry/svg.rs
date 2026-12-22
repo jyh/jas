@@ -3777,18 +3777,14 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
             .map(|v| v == "true"),
         ..Tspan::default_tspan()
     };
-    // Multi-value rotate: SVG allows `rotate="a1 a2 a3 …"` on a tspan,
-    // where each angle applies to the corresponding glyph. Our model
-    // represents this by splitting the tspan into one per glyph.
+    // Multi-value rotate: SVG allows `rotate="a1 a2 a3 …"` (whitespace,
+    // single commas, or packed signed numbers like `20-40`) on a tspan,
+    // where each angle applies to the corresponding glyph. Any invalid token
+    // or stray comma drops the whole list.
     let rotate_vals: Vec<f64> = node
         .attrs
         .get("rotate")
-        .map(|s| {
-            s.split([' ', '\t', '\n', '\x0C', '\r'])
-                .filter(|x| !x.is_empty())
-                .filter_map(parse_svg_number_strict)
-                .collect()
-        })
+        .and_then(|s| parse_svg_number_list(s))
         .unwrap_or_default();
     let chars: Vec<char> = base.content.chars().collect();
     match rotate_vals.len() {
@@ -3901,8 +3897,135 @@ fn get_s<'a>(node: &'a XmlNode, name: &str, default: &'a str) -> &'a str {
     node.attrs.get(name).map(|s| s.as_str()).unwrap_or(default)
 }
 
+/// Split an SVG comma-or-whitespace separated token list (`stroke-dasharray`),
+/// refusing leading, trailing, or consecutive commas (`10,,5`, `10,5,`, `,10,5`).
+pub(super) fn split_comma_wsp(raw: &str) -> Option<Vec<&str>> {
+    let mut s = trim_svg_ws(raw);
+    if s.is_empty() {
+        return Some(Vec::new());
+    }
+    if s.starts_with(',') {
+        return None;
+    }
+    let mut out = Vec::new();
+    while !s.is_empty() {
+        let end = s
+            .find(|c: char| c == ',' || matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r'))
+            .unwrap_or(s.len());
+        if end == 0 {
+            return None;
+        }
+        out.push(&s[..end]);
+        s = trim_svg_ws(&s[end..]);
+        if s.is_empty() {
+            break;
+        }
+        if let Some(after) = s.strip_prefix(',') {
+            s = trim_svg_ws(after);
+            if s.is_empty() || s.starts_with(',') {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Parse an SVG `<list-of-numbers>` (`rotate`, etc.): whitespace, single comma
+/// with optional surrounding whitespace, or packed numbers (`20-40`, `.5.5`).
+/// Refuses leading/trailing/consecutive commas and any non-numeric token.
+fn parse_svg_number_list(raw: &str) -> Option<Vec<f64>> {
+    let mut s = trim_svg_ws(raw);
+    if s.is_empty() {
+        return Some(Vec::new());
+    }
+    if s.starts_with(',') {
+        return None;
+    }
+    let mut out = Vec::new();
+    while !s.is_empty() {
+        let b = s.as_bytes();
+        let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+        let int_start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+        let mut any = i > int_start;
+        if b.get(i) == Some(&b'.') {
+            i += 1;
+            let frac_start = i;
+            while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+            any |= i > frac_start;
+        }
+        if !any {
+            return None;
+        }
+        if matches!(b.get(i), Some(b'e' | b'E')) {
+            let mut j = i + 1;
+            if matches!(b.get(j), Some(b'+' | b'-')) { j += 1; }
+            let exp_start = j;
+            while b.get(j).is_some_and(u8::is_ascii_digit) { j += 1; }
+            if j > exp_start { i = j; }
+        }
+        let v = parse_svg_number_strict(&s[..i])?;
+        out.push(v);
+        s = trim_svg_ws(&s[i..]);
+        if s.is_empty() {
+            break;
+        }
+        if let Some(after) = s.strip_prefix(',') {
+            s = trim_svg_ws(after);
+            // One comma after the last number is no harm to a browser.
+            if s.starts_with(',') {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`): either all
+/// comma-separated (3 or 4 parts, no `/`) or all space-separated (3 parts, or
+/// 3 parts + `/` + 1 alpha part). Rejects extra `)` or mixed separators.
+fn parse_css_color_args(inner: &str) -> Option<Vec<&str>> {
+    let body = inner.strip_suffix(')').unwrap_or(inner);
+    if body.contains(')') {
+        return None;
+    }
+    let body = trim_svg_ws(body);
+    if body.is_empty() {
+        return None;
+    }
+    if body.contains(',') {
+        if body.contains('/') {
+            return None;
+        }
+        let parts: Vec<&str> = body.split(',').map(trim_svg_ws).collect();
+        if (parts.len() != 3 && parts.len() != 4)
+            || parts.iter().any(|p| p.is_empty() || p.chars().any(char::is_whitespace))
+        {
+            return None;
+        }
+        Some(parts)
+    } else if body.contains('/') {
+        let halves: Vec<&str> = body.split('/').collect();
+        if halves.len() != 2 {
+            return None;
+        }
+        let lhs: Vec<&str> = halves[0].split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
+        let rhs: Vec<&str> = halves[1].split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
+        if lhs.len() != 3 || rhs.len() != 1 {
+            return None;
+        }
+        Some(vec![lhs[0], lhs[1], lhs[2], rhs[0]])
+    } else {
+        let parts: Vec<&str> = body.split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
+        if parts.len() != 3 {
+            return None;
+        }
+        Some(parts)
+    }
+}
+
 fn parse_color(s: &str) -> Option<Color> {
-    let s = s.trim();
+    let s = trim_svg_ws(s);
     if s.eq_ignore_ascii_case("none") {
         return None;
     }
@@ -3910,9 +4033,9 @@ fn parse_color(s: &str) -> Option<Color> {
     if let Some((r, g, b)) = lookup_named_color(&s.to_ascii_lowercase()) {
         return Some(Color::Rgb { r: r as f64 / 255.0, g: g as f64 / 255.0, b: b as f64 / 255.0, a: 1.0 });
     }
-    // Hex
+    // Hex: ASCII hex digits only (reject `+`, whitespace, etc.)
     if let Some(h) = s.strip_prefix('#') {
-        if !h.is_ascii() {
+        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         if h.len() == 3 {
@@ -3943,12 +4066,14 @@ fn parse_color(s: &str) -> Option<Color> {
         }
         return None;
     }
-    // rgb(), rgba(), hsl(), hsla(): commas or spaces, and any part by percent.
+    // rgb(), rgba(), hsl(), hsla(): no space before `(`; strict comma or space syntax.
     let (kind, inner) = s.split_once('(')?;
-    let parts: Vec<&str> = inner.trim_end_matches(')')
-        .split([',', ' ', '\t', '\n', '\x0C', '\r', '/']).filter(|p| !p.is_empty()).collect();
-    if parts.len() < 3 { return None; }
-    // Strict ASCII finite number: rejects `nan`, `inf`, underscores, U+00A0, and whitespace before `%`.
+    let kind_low = kind.to_ascii_lowercase();
+    if !matches!(kind_low.as_str(), "rgb" | "rgba" | "hsl" | "hsla") {
+        return None;
+    }
+    let parts = parse_css_color_args(inner)?;
+    // Rust reads `nan` and `inf` as numbers; a colour has none of them.
     let number = |s: &str| parse_svg_number_strict(s);
     let part = |i: usize, whole: f64| -> Option<f64> {
         match parts[i].strip_suffix('%') {
@@ -3957,10 +4082,16 @@ fn parse_color(s: &str) -> Option<Color> {
         }
     };
     let a = if parts.len() > 3 { part(3, 1.0)? } else { 1.0 };
-    match kind.trim_end().to_ascii_lowercase().as_str() {
+    match kind_low.as_str() {
         "rgb" | "rgba" => Some(Color::Rgb { r: part(0, 255.0)?, g: part(1, 255.0)?, b: part(2, 255.0)?, a }),
         "hsl" | "hsla" => {
-            let hue = number(parts[0].strip_suffix("deg").unwrap_or(parts[0]))?.rem_euclid(360.0);
+            let hb = parts[0].as_bytes();
+            let hue_s = if hb.len() >= 3 && hb[hb.len() - 3..].eq_ignore_ascii_case(b"deg") {
+                &parts[0][..hb.len() - 3]
+            } else {
+                parts[0]
+            };
+            let hue = number(hue_s)?.rem_euclid(360.0);
             let (sat, light) = (part(1, 100.0)?.clamp(0.0, 1.0), part(2, 100.0)?.clamp(0.0, 1.0));
             // CSS Color 4, 7.1.
             let at = |n: f64| {
@@ -4053,12 +4184,18 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
     let (dash_pattern, dash_len) = {
         let mut arr = [0.0f64; 6];
         let mut n = 0usize;
-        let raw = trim_svg_ws(get_s(node, "stroke-dasharray", ""));
-        if raw != "none" {
-            for tok in raw.split([',', ' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()) {
-                if n == 6 { break; }
+        let raw = get_s(node, "stroke-dasharray", "");
+        if !trim_svg_ws(raw).eq_ignore_ascii_case("none")
+            && let Some(toks) = split_comma_wsp(raw)
+        {
+            for tok in toks {
                 match parse_svg_number_strict(tok) {
-                    Some(v) => { arr[n] = pt(v); n += 1; }
+                    Some(v) => {
+                        if n < 6 {
+                            arr[n] = pt(v);
+                            n += 1;
+                        }
+                    }
                     None => { n = 0; break; }
                 }
             }
@@ -5861,8 +5998,10 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
 // * Precedence, lowest first: presentation attribute < sheet rule < inline
 //   style < sheet `!important` < inline `!important`. Within a tier the higher
 //   specificity wins, then the later rule, then the later declaration.
-// * Only PRESENTATION properties (`PRESENTATION_PROPERTIES`): a stylesheet
-//   cannot move geometry or set a `transform`.
+// * PRESENTATION properties (`PRESENTATION_PROPERTIES`) and SVG 2 geometry
+//   properties (`GEOMETRY_PROPERTIES`: `x`, `y`, `width`, `height`, `cx`, `cy`,
+//   `r`, `rx`, `ry`, `d` scoped to the elements SVG 2 defines them on); a
+//   stylesheet still cannot set `transform` or non-CSS attributes like `points`.
 //
 // WHAT IS NOT, deliberately, and silently skipped rule by rule: a selector by
 // attribute, state (`:hover`), sibling (`+`, `~`) or namespace; at-rules
@@ -5896,6 +6035,119 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     // CSS alone has it, so only a `style` or a sheet can say it.
     "mix-blend-mode",
 ];
+
+/// SVG 2 geometry properties (§4.2): scoped to the elements that carry them and
+/// validated as CSS lengths (or `path("...")` / `none` for `d`) before winning
+/// the cascade. Mirrors Swift `geometryProperties` and Python `_CSS_GEOMETRY_PROPERTIES`.
+const GEOMETRY_PROPERTIES: &[&str] = &[
+    "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d",
+];
+
+/// As Chrome has it: of a drawing only the outermost takes its size from CSS (one inside
+/// another keeps its attributes), and of a use only the place.
+fn css_geometry_applies(tag: &str, prop: &str, outermost: bool) -> bool {
+    match prop {
+        "width" | "height" if tag == "svg" => outermost,
+        "x" | "y" if tag == "use" => true,
+        "x" | "y" | "width" | "height" => matches!(tag, "rect" | "image" | "foreignObject"),
+        "cx" | "cy" => matches!(tag, "circle" | "ellipse"),
+        "r" => tag == "circle",
+        "rx" | "ry" => matches!(tag, "rect" | "ellipse"),
+        "d" => tag == "path",
+        _ => false,
+    }
+}
+
+/// Unwrap a CSS `d` geometry property (`path('...')`, `path("...")`, or `none`).
+/// Returns `None` for invalid CSS values (e.g. unquoted path strings) so lower
+/// cascade tiers and presentation attributes remain intact.
+fn parse_css_path_d(raw: &str) -> Option<String> {
+    let s = trim_svg_ws(raw);
+    if s.eq_ignore_ascii_case("none") {
+        return Some(String::new());
+    }
+    // `get`: the file's own words may be of any script, and 5 bytes may end inside a letter.
+    if !s.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("path(")) || !s.ends_with(')') {
+        return None;
+    }
+    let inner = trim_svg_ws(&s[5..s.len() - 1]);
+    let bytes = inner.as_bytes();
+    if bytes.len() < 2 { return None; }
+    let quote = bytes[0];
+    if (quote != b'\'' && quote != b'"') || bytes[bytes.len() - 1] != quote {
+        return None;
+    }
+    let qchar = quote as char;
+    let body = &inner[1..inner.len() - 1];
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let esc = chars.next()?;
+            out.push(esc);
+        } else if c == qchar {
+            return None;
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
+/// Validate a CSS geometry length (number with optional unit directly attached;
+/// no whitespace between number and unit). Rejects negative values when
+/// `non_negative` is true.
+fn is_valid_css_geometry_length(raw: &str, non_negative: bool) -> bool {
+    let s = trim_svg_ws(raw);
+    let b = s.as_bytes();
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let int_start = i;
+    while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+    let mut any = i > int_start;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let frac_start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+        any |= i > frac_start;
+    }
+    if !any { return false; }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        if matches!(b.get(j), Some(b'+' | b'-')) { j += 1; }
+        let exp_start = j;
+        while b.get(j).is_some_and(u8::is_ascii_digit) { j += 1; }
+        if j > exp_start { i = j; }
+    }
+    let Some(v) = parse_svg_number_strict(&s[..i]) else { return false };
+    if non_negative && v < 0.0 { return false; }
+    let unit = &s[i..];
+    matches!(
+        unit.to_ascii_lowercase().as_str(),
+        "" | "px" | "in" | "cm" | "mm" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%"
+    )
+}
+
+/// Validate and normalize one CSS geometry property value for `node.attrs`.
+fn resolve_css_geometry_value(prop: &str, raw: &str) -> Option<String> {
+    let s = trim_svg_ws(raw);
+    // None of the ten is handed down, so `unset` and `revert` are the first value
+    // too. `inherit` asks for the parent's and is not read.
+    if matches!(s.to_ascii_lowercase().as_str(), "initial" | "unset" | "revert") {
+        return Some(match prop { "d" => "", "x" | "y" | "cx" | "cy" | "r" => "0", _ => "auto" }.to_string());
+    }
+    if prop == "d" {
+        return parse_css_path_d(s);
+    }
+    if matches!(prop, "width" | "height" | "rx" | "ry") && s.eq_ignore_ascii_case("auto") {
+        return Some("auto".to_string());
+    }
+    let non_negative = matches!(prop, "width" | "height" | "r" | "rx" | "ry");
+    if is_valid_css_geometry_length(s, non_negative) {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
 
 struct CssDecl {
     prop: String,
@@ -5976,7 +6228,10 @@ fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
             important = true;
             value = value[..bang].trim_end();
         }
-        if value.is_empty() || !PRESENTATION_PROPERTIES.contains(&prop.as_str()) {
+        if value.is_empty()
+            || (!PRESENTATION_PROPERTIES.contains(&prop.as_str())
+                && !GEOMETRY_PROPERTIES.contains(&prop.as_str()))
+        {
             continue;
         }
         out.push(CssDecl { prop, value: value.to_string(), important });
@@ -6101,10 +6356,24 @@ fn collect_style_text(root: &XmlNode, out: &mut String) {
     }
 }
 
-fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement]) -> Option<CssElement> {
+fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement], outermost: bool) -> Option<CssElement> {
+    let tag = strip_ns(&node.tag).to_string();
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
+        if GEOMETRY_PROPERTIES.contains(&prop) {
+            if !css_geometry_applies(&tag, prop, outermost) {
+                return;
+            }
+            let Some(norm) = resolve_css_geometry_value(prop, value) else {
+                return;
+            };
+            let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
+            if better {
+                winners.insert(prop.to_string(), (key, norm));
+            }
+            return;
+        }
         if (prop == "fill" || prop == "stroke") && !is_css_wide_keyword(value) && !is_valid_paint_value(value) {
             return;
         }
@@ -6118,7 +6387,7 @@ fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement]) -
     };
     let me = if !rules.is_empty() {
         let m = CssElement {
-            tag: strip_ns(&node.tag).to_string(),
+            tag: tag.clone(),
             id: node.attrs.get("id").cloned(),
             classes: node.attrs.get("class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default(),
         };
@@ -6164,7 +6433,7 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
     while let Some(step) = work.pop() {
         match step {
             Step::Enter(mut node) => {
-                let pushed_above = if let Some(me) = apply_css_node(&mut node, rules, above) {
+                let pushed_above = if let Some(me) = apply_css_node(&mut node, rules, above, out_stack.is_empty()) {
                     above.push(me);
                     true
                 } else {
@@ -11881,6 +12150,20 @@ mod clip_path_and_mask_save_tests {
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
             assert_eq!(got, want, "{name}: parsed stylesheet differs from attribute-only twin");
+        }
+    }
+
+    #[test]
+    fn svg_css_geometry_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_geometry.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_geometry.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 25);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
+            let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
+            assert_eq!(got, want, "{name}: parsed CSS geometry differs from attribute-only twin");
         }
     }
 

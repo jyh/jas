@@ -262,18 +262,24 @@ machine that has none of them, and can be searched and copied from.
   embedded is not held. Apple's PDF always holds a subset.
 - **A bold or a slant** that the platform makes itself, of a family with no such face,
   is made on the page in the same way.
-- **A letter the text's own face has not** is printed in another face of this computer
-  (the web), as on the canvas, though not always in the one the canvas takes.
+- **A letter the text's own face has not** is printed in another face of this computer,
+  as on the canvas: on Windows in the face that the window takes, on the web not always
+  in the one the canvas takes.
+- **Letters that a face joins in one sign** (ffi) are printed joined, in a text whose
+  letters are not spaced.
 - **Where there is no font to hold** (None, no yes, another browser, a face that may not
   be embedded, a weight of a face that can be any and is not stored in it), a run is
   printed in the nearest of the faces every reader has (Helvetica, Times, Courier), with
   the letters of Western languages, and is made as wide as the drawing has it.
 
-What a page does not print yet, on the web and Windows: writing whose letters are drawn
-as their neighbours have them (Hebrew, Arabic, the scripts of India, Tibet, Burma,
-Cambodia and Mongolia) and colour emoji are question marks; letters that a face joins in
-one sign (ffi, and Zapfino's swashes) are printed apart. On Windows a letter that the
-text's own face has not is a box in the window and a question mark on the page.
+**What the page has no letters for**, on the web, is put on it as the canvas draws it, as a
+picture of 288 pixels to an inch, with its words behind it to be found and copied: a whole
+line where letters are drawn as their neighbours have them (Hebrew, Arabic, the scripts of
+India, Tibet, Burma, Cambodia and Mongolia), and of any other line the letter alone (a
+colour emoji).
+
+What a page does not print yet: on Windows such writing and colour emoji are question
+marks, since no picture is made there.
 
 The code: `geometry/font_file.rs` reads and cuts a font, `geometry/pdf_letters.rs` holds
 the fonts of a file, `geometry/pdf_painter.rs` writes a run. `a_page_is_printed_in_its_own_letters`

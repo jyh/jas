@@ -12,6 +12,10 @@ pub fn web_safe_channel(c: u8) -> u8 {
 /// Parse a hex color string to (r, g, b). Returns (0,0,0) for invalid input.
 pub fn parse_hex(c: &str) -> (u8, u8, u8) {
     let h = c.trim_start_matches('#');
+    // A word of another script may be as many bytes long, and is cut inside a letter.
+    if !h.is_ascii() {
+        return (0, 0, 0);
+    }
     let h = if h.len() == 3 {
         format!(
             "{}{}{}{}{}{}",
@@ -311,6 +315,23 @@ pub fn color_from_panel_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A colour is typed by a person or read from a file, so it may be a word of any
+    /// script that is as many BYTES long as a colour. It is no colour, and no crash.
+    #[test]
+    fn a_word_of_another_script_is_no_colour_and_no_crash() {
+        use crate::interpreter::expr_types::Value;
+        // 3, 6 and 7 bytes, each with a letter across the place where a channel begins.
+        for word in ["日", "日本", "#日本", "#日", "a日é", "#a日é"] {
+            let survives = |what: &str, f: &(dyn Fn() + std::panic::RefUnwindSafe)| {
+                assert!(std::panic::catch_unwind(f).is_ok(), "{what} of {word:?}");
+            };
+            survives("from_hex", &|| assert!(crate::geometry::element::Color::from_hex(word).is_none()));
+            survives("parse_hex", &|| assert_eq!(parse_hex(word), (0, 0, 0)));
+            survives("Value::color", &|| assert!(matches!(Value::color(word), Value::Color(c) if c == word)));
+            survives("strict_eq", &|| assert!(Value::Color(word.into()).strict_eq(&Value::Color(word.into()))));
+        }
+    }
 
     #[test]
     fn test_parse_hex_6digit() {

@@ -2615,7 +2615,8 @@ pub(crate) mod tests {
                     .map(|i| format!("({}, {}) {:?} for {:?}", i % width, i / width, &a[i * 3..][..3], &b[i * 3..][..3])).collect();
                 wrong.push(format!("{name}: {off} pixels differ of {inked} inked: {}", first.join(", ")));
             }
-            let Some(said) = crate::geometry::pdf::of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf) else { return };
+            // Without poppler's reader of words the pictures are still compared, every one.
+            let Some(said) = crate::geometry::pdf::of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf) else { continue };
             // Letters set far apart read as words of their own.
             let said = String::from_utf8_lossy(&said).trim().replace("A 日 B", "A日 B").replace("A € B", "A€B");
             if said != *reads { wrong.push(format!("{name}: reads {said:?}, not {reads:?}")); }
