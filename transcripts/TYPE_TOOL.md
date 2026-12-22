@@ -152,8 +152,8 @@ all ask one layout, so they cannot disagree about where a letter is.
   extended grapheme cluster (UAX #29) — a multi-codepoint conjunct
   (`क्षि`), ZWJ emoji (`👨‍👩‍👧`), Thai mark stack (`น้ำ`), or decomposed
   accent (`é`) is measured whole rather than by pairs of Unicode scalars,
-  with its width standing on its first scalar (matching Chrome's caret
-  stops inside a cluster). A face sets some pairs closer (AV) and some
+  with its width standing on its first scalar, and it is drawn whole
+  where letters are drawn one by one (turned, or along a path). A face sets some pairs closer (AV) and some
   as one sign (fi), and a line is drawn so; a letter is measured with
   the one after it, less that one alone, so the letters of a line are
   together as wide as the line. The last letter of a range or before a

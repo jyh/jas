@@ -1204,9 +1204,9 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                 if needs_layout(e) {
                     emit_laid_out_text(p, e, &font, eff);
                 } else if rotate != 0.0 {
-                    // Per-glyph rotation, as legacy draws it: each glyph in its
-                    // own `translate(cx, baseline) · rotate(θ)` frame, the pen
-                    // advancing by the glyph's measured width plus the spacing.
+                    // Per-glyph rotation, as legacy draws it: each letter, its marks
+                    // with it, in its own `translate(cx, baseline) · rotate(θ)` frame,
+                    // the pen advancing by its measured width plus the spacing.
                     // The router admits a rotation only where a real measurer
                     // exists; without one, stop rather than guess an advance.
                     if let Some(measure) = crate::text_measure::try_make_measurer(&font, e.font_size) {
@@ -1215,12 +1215,12 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                         let content = e.content();
                         let base_widths = crate::algorithms::text_layout::letter_widths(&content, &*measure);
                         let spaced_widths = crate::algorithms::text_layout::add_grapheme_spacing(&content, base_widths, spacing);
-                        for (ch, adv) in content.chars().zip(spaced_widths) {
+                        for (begins, letter) in crate::algorithms::text_layout::letters(&content) {
                             p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: cx, f: baseline });
                             emit_text_piece(
                                 p,
                                 &TextRun::FastRun {
-                                    font: font.clone(), size: e.font_size, text: ch.to_string(),
+                                    font: font.clone(), size: e.font_size, text: letter.to_string(),
                                     letter_spacing: 0.0, x: 0.0, y: 0.0,
                                 },
                                 e.fill.as_ref(),
@@ -1228,7 +1228,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                                 eff,
                             );
                             p.pop_state();
-                            cx += adv;
+                            cx += spaced_widths[begins..begins + letter.chars().count()].iter().sum::<f64>();
                         }
                     }
                 } else {

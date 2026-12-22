@@ -160,7 +160,7 @@ def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
     sets some pairs closer and some as one sign (TYPE_TOOL.md, "Where the lines
     and the caret are"). The last cluster, and one before a line break, is as
     wide as it is alone. Each cluster's width stands on its first Unicode
-    scalar and ``0.0`` on the rest, matching Chrome's caret stops."""
+    scalar and ``0.0`` on the rest, so that no line is broken inside one."""
     ends = grapheme_end_indices(text)
     if not ends:
         return []

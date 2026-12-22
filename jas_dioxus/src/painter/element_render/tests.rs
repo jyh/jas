@@ -5068,3 +5068,26 @@ fn a_word_is_drawn_in_its_own_colour_wherever_letters_are_drawn() {
         }
     }
 }
+
+/// A letter made of several characters is turned as one, spaced once.
+#[test]
+fn a_flat_turned_letter_of_several_characters_is_drawn_whole() {
+    use crate::painter::TextRun;
+    use unicode_segmentation::UnicodeSegmentation;
+    fn whole(_: &str, size: f64) -> Box<dyn Fn(&str) -> f64> {
+        Box::new(move |s| s.graphemes(true).count() as f64 * size)
+    }
+    let mut t = flat_text(20.0);
+    t.rotate = "90".into();
+    t.letter_spacing = "0.25em".into();
+    t.tspans[0].content = "e\u{301}क्षिx".into();
+    let x = t.x;
+    let mut rec = RecordingPainter::new();
+    crate::text_measure::on_a_page(whole, || emit_element(&mut rec, &Element::Text(t), 1.0));
+    let at: Vec<f64> = rec.commands().iter().filter_map(|c| if let Command::PushState { transform } = c { Some(transform.e - x) } else { None }).collect();
+    let drawn: Vec<&str> = rec.commands().iter().filter_map(|c| match c {
+        Command::DrawTextRun { run: TextRun::FastRun { text, .. }, .. } => Some(text.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!((drawn, at), (vec!["e\u{301}", "क्षि", "x"], vec![0.0, 25.0, 50.0]), "{:?}", rec.commands());
+}

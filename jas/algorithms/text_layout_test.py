@@ -723,8 +723,8 @@ def test_justify_retries_with_looser_max_ratio_when_strict_fails():
 
 def test_letter_widths_measures_by_grapheme_cluster_not_codepoint():
     """Row 703: multi-scalar grapheme clusters (Indic conjuncts, ZWJ emoji,
-    Thai marks, decomposed accents) are measured whole by cluster pairs with
-    the cluster width on its first scalar, matching Chrome 159."""
+    Thai marks, decomposed accents) are measured whole by cluster pairs, as wide
+    as Chrome 159 has them, with the cluster width on its first scalar."""
     from algorithms.text_layout import letter_widths
 
     # Joining measurer modelled on Chrome 159 Arial 30px (`widths.html`).
@@ -768,7 +768,7 @@ def test_letter_widths_measures_by_grapheme_cluster_not_codepoint():
     assert abs(sum(w_fam) - 46.7) < 1e-6, w_fam
     assert abs(w_fam[0] - 30.0) < 1e-6 and w_fam[1:5] == [0.0, 0.0, 0.0, 0.0], w_fam
 
-    # 3. Hindi word (6 scalars, 2 clusters): carets match Chrome 159.
+    # 3. Hindi word (6 scalars, 2 clusters): the width stands on the first scalar.
     w_hi = letter_widths("हिन्दी", join_measure)
     assert [round(x, 1) for x in w_hi] == [23.4, 0.0, 32.0, 0.0, 0.0, 0.0], w_hi
 

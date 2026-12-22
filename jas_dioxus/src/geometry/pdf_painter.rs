@@ -503,6 +503,7 @@ impl PdfPainter<'_> {
         let measure = measure.unwrap_or_else(|| crate::text_measure::page_measurer(font, *size));
         // Each letter where the drawing has it, and not where its face would.
         let widths = crate::algorithms::text_layout::letter_widths(text, &*measure);
+        let widths = crate::algorithms::text_layout::character_widths(text, widths, &*measure);
         let spaced = crate::algorithms::text_layout::add_grapheme_spacing(text, widths.clone(), *letter_spacing);
         let (mut at, mut x) = (0, *x);
         let letters: Vec<_> = letters.into_iter().zip(drawn).collect();
@@ -872,6 +873,36 @@ fn ramp(stops: &[ColorStop], of: impl Fn(&Color) -> Vec<f64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A letter made of several characters is as wide as the drawing has it, and each mark
+    /// of it stands after what it is set on, not past the whole (a Thai vowel).
+    #[test]
+    fn the_marks_of_a_letter_stand_on_it() {
+        use crate::geometry::font_file::boxes;
+        // The sun is a vowel here that is part of the letter before it.
+        let mut tables = boxes::tables();
+        let cmap = tables.get_mut(b"cmap").unwrap();
+        for at in [12 + 14 + 4, 12 + 16 + 8 + 4] { cmap[at..at + 2].copy_from_slice(&0xe33u16.to_be_bytes()); }
+        cmap[12 + 16 + 16 + 4..][..2].copy_from_slice(&4u16.wrapping_sub(0xe33).to_be_bytes());
+        let face = std::rc::Rc::new(boxes::font(&tables).unwrap());
+        assert_eq!(face.glyph('\u{e33}'), Some(4));
+        // The widths of the face, and a vowel alone on a circle as wide as it is.
+        fn joined(_: &str, size: f64) -> Box<dyn Fn(&str) -> f64> {
+            Box::new(move |s| s.chars().enumerate().map(|(i, c)| size * match c {
+                'A' => 0.6, 'B' => 0.7, _ if i == 0 => 2.0, _ => 1.0,
+            }).sum())
+        }
+        for (spacing, want) in [(0.0, "[<000100040002>] TJ"), (1.0, "[<00010004>-100 <0002>] TJ")] {
+            let mut file = PdfBuilder::new();
+            let file_of = face.clone();
+            file.letters.faces = Some(std::rc::Rc::new(move |_| vec![PrintedFace { file: file_of.clone(), thicker: 0.0, slant: 0.0, only: None }]));
+            let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 99.0, h: 99.0 });
+            let run = TextRun::FastRun { font: "normal normal Boxes".into(), size: 10.0, text: "A\u{e33}B".into(), letter_spacing: spacing, x: 1.0, y: 9.0 };
+            crate::text_measure::on_a_page(joined, || p.draw_text_run(&run, &Brush::Solid(Color::BLACK), 1.0));
+            let (page, _) = p.finish();
+            assert!(page.contains(want), "{want}\n{page}");
+        }
+    }
 
     /// A run takes the room the drawing gives it, whatever the face it is printed in:
     /// "ab" at 10 is 11.12 wide in Helvetica, and here 20 and two spaces of 2. Not on

@@ -26,9 +26,9 @@ here.*
 
 **Affects:** Saved drawings containing multi-codepoint grapheme clusters — Indic conjuncts (`क्षि`, `हिन्दी`), ZWJ emoji (`👨‍👩‍👧`), Thai combining stacks (`น้ำ`), or decomposed accents (`é`) — in non-plain text (letter-spaced lines, multi-tspan lines, area text wrapping, centred/right-aligned lines, type on a path, or PDF glyph placement).
 
-**What changed.** `letter_widths` previously measured adjacent pairs of Unicode scalars, causing a multi-scalar grapheme cluster to measure much wider than its shaped glyph (e.g., `👨‍👩‍👧a` 106.7 px vs 46.7 px, `क्षि` 48.4 px vs 30.7 px in Chrome Arial 30), shifting bounds, alignment, wrapping, and carets (Mac Swift already iterated grapheme-cluster `Character`s). Rust (`algorithms/text_layout.rs`) and Python (`jas/algorithms/text_layout.py`) now measure adjacent pairs of extended grapheme clusters (UAX #29), placing each cluster's width on its first scalar and `0.0` on the rest so caret positions inside a cluster match Chrome.
+**What changed.** `letter_widths` previously measured adjacent pairs of Unicode scalars, causing a multi-scalar grapheme cluster to measure much wider than its shaped glyph (e.g., `👨‍👩‍👧a` 106.7 px vs 46.7 px, `क्षि` 48.4 px vs 30.7 px in Chrome Arial 30), shifting bounds, alignment, wrapping, and carets (Mac Swift already iterated grapheme-cluster `Character`s). Rust (`algorithms/text_layout.rs`) and Python (`jas/algorithms/text_layout.py`) now measure adjacent pairs of extended grapheme clusters (UAX #29), placing each cluster's width on its first scalar and `0.0` on the rest. Where letters are drawn one by one (a turned text, type on a path) the web and Windows draw each with its marks, as the Mac did, and a printed page sets a mark (a Thai vowel) on its letter.
 
-**Pinned by:** `letter_widths_measures_by_grapheme_cluster_not_codepoint` (Rust and Python) and `letterWidthsMeasuresByGraphemeCluster` (Swift).
+**Pinned by:** `letter_widths_measures_by_grapheme_cluster_not_codepoint` (Rust and Python), `letterWidthsMeasuresByGraphemeCluster` (Swift), and `a_letter_of_several_characters_is_drawn_whole_on_a_path`, `a_letter_of_several_characters_is_turned_whole`, `a_flat_turned_letter_of_several_characters_is_drawn_whole` and `the_marks_of_a_letter_stand_on_it` (Rust).
 
 ## 2026-12-22 — a cut, a copy or an undo typed in a text box acts on the text (web)
 

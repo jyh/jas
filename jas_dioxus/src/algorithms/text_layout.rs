@@ -221,8 +221,8 @@ impl Default for ParagraphSegment {
 /// pairs closer and some as one sign (TYPE_TOOL.md, "Where the lines and the
 /// caret are"). The last cluster, and one before a line break, is as wide as it
 /// is alone. Each cluster's width stands on its first Unicode scalar and `0.0`
-/// on the remaining scalars of the cluster, matching Chrome's caret stops
-/// inside multi-scalar clusters (conjuncts, ZWJ emoji, combining marks).
+/// on the remaining scalars of the cluster (conjuncts, ZWJ emoji, combining
+/// marks), so that no line is broken inside one.
 pub fn letter_widths<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<f64> {
     use unicode_segmentation::UnicodeSegmentation;
     let mut said = std::collections::HashMap::<(&'a str, Option<&'a str>), f64>::new();
@@ -253,6 +253,37 @@ pub fn letter_widths<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<f64> {
         }
     }
     out
+}
+
+/// The letters of `text` (its extended grapheme clusters, UAX #29), each with the number
+/// of the character it begins at: what is drawn one by one (a turned text, type on a
+/// path) is drawn a letter at a time, as the marks of one stand nowhere alone.
+pub fn letters(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    text.graphemes(true).scan(0, |at, letter| {
+        let begins = *at;
+        *at += letter.chars().count();
+        Some((begins, letter))
+    })
+}
+
+/// [`letter_widths`] shared out inside each letter, for what sets a line one character at
+/// a time (the glyphs of a printed page): a mark stands after what it is set on, where
+/// the letter had come to without it. The letters are as wide as they were.
+pub fn character_widths(text: &str, mut widths: Vec<f64>, measure: &Measurer<'_>) -> Vec<f64> {
+    for (begins, letter) in letters(text) {
+        let ends = letter.char_indices().map(|(byte, _)| byte).skip(1);
+        let mut left = widths[begins];
+        let (mut at, mut came_to) = (begins, 0.0);
+        for end in ends {
+            let to = measure(&letter[..end]);
+            widths[at] = to - came_to;
+            left -= to - came_to;
+            (at, came_to) = (at + 1, to);
+        }
+        widths[at] = left;
+    }
+    widths
 }
 
 /// Add `spacing` once per extended grapheme cluster (UAX #29), on the last
