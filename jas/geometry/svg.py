@@ -750,10 +750,10 @@ def _gradient_attrs(elem: Element) -> str:
     s = ""
     fg = getattr(elem, "fill_gradient", None)
     if fg is not None:
-        s += f' jas:fill-gradient="{escape(gradient_json(fg), {chr(34): "&quot;"})}"'
+        s += f' jas:fill-gradient="{_escape_xml(gradient_json(fg))}"'
     sg = getattr(elem, "stroke_gradient", None)
     if sg is not None:
-        s += f' jas:stroke-gradient="{escape(gradient_json(sg), {chr(34): "&quot;"})}"'
+        s += f' jas:stroke-gradient="{_escape_xml(gradient_json(sg))}"'
     return s
 
 
