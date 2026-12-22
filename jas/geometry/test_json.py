@@ -1081,13 +1081,19 @@ _VISIBILITY_MAP = {"invisible": Visibility.INVISIBLE,
 
 
 def _parse_color(d: dict) -> Color:
+    a_raw = d.get("a")
+    a = (
+        float(a_raw)
+        if isinstance(a_raw, (int, float)) and not isinstance(a_raw, bool) and math.isfinite(a_raw)
+        else 1.0
+    )
     space = d.get("space", "rgb")
     if space == "rgb":
-        return RgbColor(r=d["r"], g=d["g"], b=d["b"], a=d["a"])
+        return RgbColor(r=d["r"], g=d["g"], b=d["b"], a=a)
     elif space == "hsb":
-        return HsbColor(h=d["h"], s=d["s"], b=d["b"], a=d["a"])
+        return HsbColor(h=d["h"], s=d["s"], b=d["b"], a=a)
     elif space == "cmyk":
-        return CmykColor(c=d["c"], m=d["m"], y=d["y"], k=d["k"], a=d["a"])
+        return CmykColor(c=d["c"], m=d["m"], y=d["y"], k=d["k"], a=a)
     raise ValueError(f"Unknown color space: {space}")
 
 
