@@ -43,9 +43,13 @@ def test_opacity_panel_absolute_mode(theme, panels, monkeypatch):
     from renderer import render_element
     html = render_element(panels["opacity_panel_content"], theme, {}, mode="normal")
     assert "position:relative;width:228px" in html
-    # golden rects: op_mode select [0,0] and op_disclosure icon_button [0,3]
-    assert "position:absolute;left:4px;top:6px;width:69px;height:20px" in html
-    assert "position:absolute;left:204px;top:4px;width:20px;height:24px" in html
+    # The op_mode select [0,0] and the op_disclosure icon_button [0,3], where the
+    # shared layout corpus has them.
+    corpus = json.load(open(os.path.join(os.path.dirname(BUNDLE), "..", "test_fixtures", "algorithms", "panel_layout.json"), encoding="utf-8"))
+    golden = next(c for c in corpus if c["name"] == "opacity@228")["expected"]
+    for path in ([0, 0], [0, 3]):
+        r = next(row["rect"] for row in golden if row["path"] == path)
+        assert f"position:absolute;left:{r['x']}px;top:{r['y']}px;width:{r['w']}px;height:{r['h']}px" in html, path
 
 
 def test_composite_panel_stays_flex(theme, panels, monkeypatch):
