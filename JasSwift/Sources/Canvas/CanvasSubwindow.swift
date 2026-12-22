@@ -3969,6 +3969,9 @@ class CanvasNSView: NSView {
         // renders here; TypeTool converts its doc-space caret into
         // screen-space inside its own drawOverlay.
         if let toolCtx = toolContext {
+            // What is selected NOW: an event, or a click in the Artboards panel, may
+            // have changed it since the tool was handed it (row 643).
+            activeTool.setDocumentFacts(artboardToolFacts(toolCtx.model))
             activeTool.drawOverlay(toolCtx, ctx)
         }
         // SH-5: record what this paint rendered so the next updateNSView can

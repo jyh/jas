@@ -683,8 +683,10 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
     if viewed {
         p.pop_state();
     }
-    let mut slot = engine.tool_slot();
-    if let Some((_, tool)) = slot.as_mut() {
+    let facts = engine.artboard_facts();
+    let slot = engine.tool_slot();
+    if let Some((_, tool)) = slot.as_ref() {
+        tool.set_document_facts(&facts);
         let mut ctx = crate::painter::overlay_ctx::OverlayCtx::new(p);
         engine.with_model(|m| tool.draw_overlay(m, &mut ctx));
         ctx.finish();

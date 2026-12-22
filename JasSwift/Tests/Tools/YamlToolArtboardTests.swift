@@ -328,3 +328,39 @@ private func makeCtx(model: Model) -> ToolContext {
         handlePos: "se", docPress: (200, 200), docCursor: (260, 250), shiftHeld: false, altHeld: false)
     #expect(rResize.count == 1 && rResize[0] == (0, 0, 260, 250))
 }
+
+/// The frame shows the artboard that is selected NOW (row 643). The tool was handed the
+/// panel's facts before an event only, so the frame after an Alt-drag, or after a click in
+/// the Artboards panel, had the handles of before. Rust twin: step 7 of
+/// `the_artboard_tool_on_the_pointer_route_sees_and_writes_the_panel_selection`.
+@MainActor @Test func theHandlesAreOnTheArtboardSelectedWhenTheFrameIsDrawn() throws {
+    let model = Model(document: Document(layers: [Layer(name: "Layer", children: [])], selectedLayer: 0, selection: [], artboards: [
+        Artboard(id: "aaaa0000", name: "One", x: 20, y: 20, width: 100, height: 60),
+        Artboard(id: "bbbb0000", name: "Two", x: 200, y: 150, width: 100, height: 60)]))
+    let view = CanvasNSView()
+    view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+    (model.viewportW, model.viewportH, model.zoomLevel, model.viewOffsetX, model.viewOffsetY) = (400, 300, 1, 0, 0)
+    view.document = model.document
+    view.controller = Controller(model: model)
+    view.onToolRead = { .artboard }
+    let store = model.stateStore
+    store.initPanel("artboards", defaults: WorkspaceData.load()?.panelStateDefaults("artboards_panel_content") ?? [:])
+    /// Whether the south-east corner of each has a handle: its blue rim is 3 to 5 points off the corner.
+    func handled() throws -> [Bool] {
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let k = Double(rep.pixelsWide) / 400
+        return model.document.artboards.map { ab in
+            (-6...6).contains { dx in
+                guard let c = rep.colorAt(x: Int((ab.x + ab.width + Double(dx)) * k), y: Int((ab.y + ab.height + 2) * k))?.usingColorSpace(.sRGB)
+                else { return false }
+                return c.blueComponent > 0.9 && c.redComponent < 0.3
+            }
+        }
+    }
+    #expect(try handled() == [false, false], "the control: nothing is selected")
+    store.setPanel("artboards", "artboards_panel_selection", ["bbbb0000"])
+    #expect(try handled() == [false, true], "a choice in the panel, and no event on the canvas")
+    store.setPanel("artboards", "artboards_panel_selection", ["aaaa0000"])
+    #expect(try handled() == [true, false])
+}
