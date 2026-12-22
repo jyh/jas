@@ -1560,6 +1560,7 @@ def _parse_svg_number_strict(s: str) -> float | None:
     if not _SVG_NUMBER_RE.fullmatch(s):
         return None
     try:
+        # The single `float()` backing the unified SVG number parser (above regex validates ASCII syntax).
         n = float(s)
     except ValueError:
         return None
@@ -1690,15 +1691,15 @@ def _parse_color_opt(s: str) -> Color | None:
             return None
         return None
     # CSS closes a parenthesis nobody closed at the end of the value.
-    m = re.fullmatch(r"(rgba?|hsla?)\s*\(([^)]+)\)*", s, re.IGNORECASE)
+    m = re.fullmatch(r"(rgba?|hsla?)[ \t\n\f\r]*\(([^)]+)\)*", s, re.IGNORECASE)
     if m:
         kind = m.group(1).lower()
-        parts = [p for p in re.split(r"[, \t/]+", m.group(2).strip()) if p]
+        parts = [p for p in re.split(r"[, \t\n\f\r/]+", m.group(2)) if p]
         if len(parts) < 3:
             return None
         def _number(tok: str) -> float:
-            v = float(tok)
-            if not math.isfinite(v):  # Python reads `nan` and `inf` as numbers; a colour has none of them
+            v = _parse_svg_number_strict(tok)
+            if v is None:
                 raise ValueError(tok)
             return v
         def _part(idx: int, whole: float) -> float:
@@ -1856,18 +1857,18 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
     # that is not a number empties the pattern rather than half-reading it.
     # Mirrors the Rust `parse_stroke`.
     dashes: list[float] = []
-    raw = node.get("stroke-dasharray", "")
-    if raw.strip() != "none":
-        for tok in re.split(r"[,\s]+", raw.strip()):
+    raw = _trim_svg_ws(node.get("stroke-dasharray", ""))
+    if raw != "none":
+        for tok in re.split(r"[, \t\n\f\r]+", raw):
             if not tok:
                 continue
             if len(dashes) == 6:
                 break
-            try:
-                dashes.append(_pt(float(tok)))
-            except ValueError:
+            v = _parse_svg_number_strict(tok)
+            if v is None:
                 dashes = []
                 break
+            dashes.append(_pt(v))
     dash_offset_raw = _safe_float(node.get("stroke-dashoffset"), 0.0)
     dash_offset = (
         _pt(dash_offset_raw)
@@ -1885,8 +1886,8 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
                   dash_offset=dash_offset)
 
 
-_TF_NUM_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
-_TF_SEP_RE = re.compile(r"[\s,]*")
+_TF_NUM_RE = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_TF_SEP_RE = re.compile(r"[ \t\n\f\r,]*")
 
 
 def _parse_svg_numbers_all(s: str) -> list[float] | None:
@@ -1901,11 +1902,8 @@ def _parse_svg_numbers_all(s: str) -> list[float] | None:
         m = _TF_NUM_RE.match(s, pos)
         if not m:
             return None
-        try:
-            v = float(m.group(0))
-        except ValueError:
-            return None
-        if not math.isfinite(v):
+        v = _parse_svg_number_strict(m.group(0))
+        if v is None:
             return None
         args.append(v)
         pos = m.end()
@@ -1979,23 +1977,31 @@ def _absolute_length_px(s: str) -> float | None:
     return v if v is not None and math.isfinite(v) else None
 
 
+def _parse_view_box(vb_raw: str | None) -> tuple[float, float, float, float] | None:
+    """Parse an SVG `viewBox` (`min-x min-y width height`) using SVG ASCII whitespace
+    and commas, rejecting non-strict numbers, underscores, U+00A0, and non-positive size."""
+    if not vb_raw:
+        return None
+    parts = [tok for tok in re.split(r"[, \t\n\f\r]+", vb_raw) if tok]
+    if len(parts) != 4:
+        return None
+    vb: list[float] = []
+    for tok in parts:
+        v = _parse_svg_number_strict(tok)
+        if v is None:
+            return None
+        vb.append(v)
+    if vb[2] > 0.0 and vb[3] > 0.0:
+        return (vb[0], vb[1], vb[2], vb[3])
+    return None
+
+
 def _root_user_unit_pt(root: ET.Element) -> float:
     """Points per user unit from the root `<svg>`'s `width`/`height` over its
     `viewBox` (SVG 1.1 §7.7), matching Rust `root_user_unit_pt`.
     """
-    vb_raw = root.get("viewBox")
-    if not vb_raw:
-        return _PX_TO_PT
-    parts = [tok for tok in re.split(r"[,\s]+", vb_raw.strip()) if tok]
-    vb: list[float] = []
-    for tok in parts:
-        try:
-            v = float(tok)
-        except ValueError:
-            continue
-        if math.isfinite(v):
-            vb.append(v)
-    if len(vb) != 4 or not (vb[2] > 0.0) or not (vb[3] > 0.0):
+    vb = _parse_view_box(root.get("viewBox"))
+    if vb is None:
         return _PX_TO_PT
     w_raw = root.get("width")
     h_raw = root.get("height")
@@ -2015,15 +2021,9 @@ def _root_user_unit_pt(root: ET.Element) -> float:
 
 
 def _root_viewport_pt(root: ET.Element) -> tuple[float, float]:
-    vb_raw = root.get("viewBox")
-    if vb_raw:
-        parts = [tok for tok in re.split(r"[,\s]+", vb_raw.strip()) if tok]
-        try:
-            vb = [float(p) for p in parts]
-        except ValueError:
-            vb = []
-        if len(vb) == 4 and vb[2] > 0.0 and vb[3] > 0.0:
-            return (_pt(vb[2]), _pt(vb[3]))
+    vb = _parse_view_box(root.get("viewBox"))
+    if vb is not None:
+        return (_pt(vb[2]), _pt(vb[3]))
     w_raw = root.get("width")
     h_raw = root.get("height")
     w = _absolute_length_px(w_raw) if w_raw else None
@@ -2537,10 +2537,12 @@ def _parse_matrix_attr(node: ET.Element, attr: str) -> Transform | None:
         return None
     m = re.match(r"matrix\(([^)]+)\)", val)
     if m:
-        parts = [float(x) for x in re.split(r"[,\s]+", m.group(1).strip())]
-        if len(parts) == 6:
-            return Transform(a=parts[0], b=parts[1], c=parts[2],
-                             d=parts[3], e=_pt(parts[4]), f=_pt(parts[5]))
+        raw_parts = [x for x in re.split(r"[, \t\n\f\r]+", m.group(1)) if x]
+        if len(raw_parts) == 6:
+            parts = [_parse_svg_number_strict(x) for x in raw_parts]
+            if all(v is not None for v in parts):
+                return Transform(a=parts[0], b=parts[1], c=parts[2],
+                                 d=parts[3], e=_pt(parts[4]), f=_pt(parts[5]))
     return None
 
 
@@ -2548,7 +2550,7 @@ def _parse_opacity(node: ET.Element) -> float:
     return _safe_float(node.get("opacity"), 1.0)
 
 
-_SVG_NUMBER_STEP_RE = re.compile(r"[ \t\r\n\f,]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
+_SVG_NUMBER_STEP_RE = re.compile(r"[ \t\r\n\f,]*([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)")
 
 
 def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
@@ -2563,7 +2565,10 @@ def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
         m = _SVG_NUMBER_STEP_RE.match(s, pos)
         if not m:
             break
-        nums.append(float(m.group(1)))
+        v = _parse_svg_number_strict(m.group(1))
+        if v is None:
+            break
+        nums.append(v)
         pos = m.end()
     return tuple((_pt(nums[i]), _pt(nums[i + 1])) for i in range(0, len(nums) - 1, 2))
 
@@ -2631,6 +2636,7 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
             if i == exp_start:
                 return None
         try:
+            # Path `d` cursor: ASCII digits/dot/exponent already validated above, plus finite & f32 range check below.
             v = float(d[start:i])
         except ValueError:
             return None
@@ -2927,11 +2933,12 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
     rotate_raw = node.get("rotate")
     rotate_vals: list[float] = []
     if rotate_raw is not None:
-        for p in rotate_raw.split():
-            try:
-                rotate_vals.append(float(p))
-            except ValueError:
-                pass
+        for p in re.split(r"[ \t\n\f\r]+", rotate_raw):
+            if not p:
+                continue
+            v = _parse_svg_number_strict(p)
+            if v is not None:
+                rotate_vals.append(v)
     jas_role = _jas_get(node, "role")
     def _opt_float(s):
         return _parse_svg_number(s)
@@ -2940,21 +2947,21 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
     def _parse_tspan_baseline_shift(raw):
         if raw is None:
             return None
-        s = raw.strip()
+        s = _trim_svg_ws(raw)
         if s.endswith("pt"):
-            return _opt_float(s[:-2].strip())
+            return _opt_float(s[:-2])
         if s.endswith("px"):
-            v = _opt_float(s[:-2].strip())
+            v = _opt_float(s[:-2])
             return _pt(v) if v is not None else None
-        v = _opt_float(s)
+        v = _parse_svg_number_strict(s)
         return _pt(v) if v is not None else None
     def _parse_em(raw):
         if raw is None:
             return None
-        s = raw.strip()
+        s = _trim_svg_ws(raw)
         if not s.endswith("em"):
             return None
-        return _opt_float(s[:-2].strip())
+        return _opt_float(s[:-2])
     baseline_shift = _parse_tspan_baseline_shift(node.get("baseline-shift"))
     dx = _parse_em(node.get("dx"))
     letter_spacing = _parse_em(node.get("letter-spacing"))
@@ -3380,7 +3387,7 @@ def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float,
         if t.endswith("%"):
             v = _parse_svg_number_strict(t[:-1])
             return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
-        v = _parse_svg_number_strict(t)
+        v = _absolute_length_px(t)
         if v is not None:
             return _pt(v)
         return default_frac * ref_pt
@@ -3510,14 +3517,14 @@ def _resolve_vp_clip(node: ET.Element) -> Mask | None:
             subtree=Group(children=()),
             clip=True, invert=False, disabled=False, linked=True, unlink_transform=None,
         )
-    parts = raw.split()
+    parts = [p for p in re.split(r"[ \t\n\f\r]+", raw) if p]
     if len(parts) != 4:
         return None
-    try:
-        cx, cy, cw, ch = (float(p) for p in parts)
-    except ValueError:
+    nums = [_parse_svg_number_strict(p) for p in parts]
+    if any(v is None for v in nums):
         return None
-    if not (math.isfinite(cx) and math.isfinite(cy) and math.isfinite(cw) and math.isfinite(ch) and cw > 0.0 and ch > 0.0):
+    cx, cy, cw, ch = nums
+    if not (cw > 0.0 and ch > 0.0):
         return None
     rect = Rect(
         x=_pt(cx), y=_pt(cy), width=_pt(cw), height=_pt(ch),
@@ -3636,9 +3643,9 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             return _parse_svg_number(node.get(attr))
 
         rx_raw, ry_raw = opt_r("rx"), opt_r("ry")
-        if rx_raw is not None and ry_raw is None:
+        if rx_raw is not None and node.get("ry") is None:
             ry_raw = rx_raw
-        elif ry_raw is not None and rx_raw is None:
+        elif ry_raw is not None and node.get("rx") is None:
             rx_raw = ry_raw
         return (_pt(rx_raw or 0.0), _pt(ry_raw or 0.0))
 
@@ -3782,9 +3789,11 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         style = node.get("style", "")
         if style:
             import re
-            m = re.search(r'inline-size:\s*([\d.]+)px', style)
+            m = re.search(r"inline-size:[ \t\n\f\r]*([0-9.]+)px", style)
             if m:
-                tw = _pt(float(m.group(1)))
+                v = _parse_svg_number_strict(m.group(1))
+                if v is not None:
+                    tw = _pt(v)
         # A file that does not say the box's height (none did before
         # 2026-12-18, nor does another program's) gets room for its letters.
         th = 0.0
@@ -3962,13 +3971,16 @@ def _parse_width_points(s: str) -> tuple:
     from a newer writer and is REFUSED rather than read as three of four; an
     unparseable row is dropped. Mirrors the Rust ``parse_width_points``."""
     out = []
-    for triple in s.split():
+    for triple in re.split(r"[ \t\n\f\r]+", s):
+        if not triple:
+            continue
         parts = triple.split(",")
         if len(parts) != 3:
             continue
-        try:
-            t, left, right = (float(x) for x in parts)
-        except ValueError:
+        t = _parse_svg_number_strict(parts[0])
+        left = _parse_svg_number_strict(parts[1])
+        right = _parse_svg_number_strict(parts[2])
+        if t is None or left is None or right is None:
             continue
         out.append(StrokeWidthPoint(t=t, width_left=left, width_right=right))
     return tuple(out)
@@ -4440,13 +4452,7 @@ def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) ->
 
 
 def _flatten_view_box(attrib: dict[str, str]) -> tuple[float, float, float, float] | None:
-    vb = attrib.get("viewBox")
-    if not vb:
-        return None
-    nums = [float(t) for t in _TF_NUM_RE.findall(vb)]
-    if len(nums) >= 4 and nums[2] > 0.0 and nums[3] > 0.0 and all(math.isfinite(x) for x in nums[:4]):
-        return (nums[0], nums[1], nums[2], nums[3])
-    return None
+    return _parse_view_box(attrib.get("viewBox"))
 
 
 def _flatten_inner_svg_viewport(
@@ -4854,7 +4860,7 @@ def _settle_is_plain_float(s: str) -> bool:
 
 
 def _settle_font_size(raw: str, parent: float) -> float | None:
-    s = raw.strip()
+    s = _trim_svg_ws(raw)
     if s in _SETTLE_FONT_SIZE_KEYWORDS:
         return _SETTLE_FONT_SIZE_KEYWORDS[s]
     if s == "smaller":
@@ -4947,7 +4953,7 @@ def _settle_plain_size(node: ET.Element, parent: float) -> float | None:
     raw = node.attrib.pop("font-size", None)
     if raw is None:
         return None
-    s = raw.strip()
+    s = _trim_svg_ws(raw)
     v = _settle_font_size(s, parent)
     if v is None:
         return None
@@ -5608,7 +5614,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     _settle_remake(node, "stroke-dashoffset", lambda s, d=diagonal, f=font: _flatten_svg_length_px(s, d, f))
     raw_da = node.attrib.get("stroke-dasharray")
     if raw_da is not None and any(c == "%" or ("a" <= c.lower() <= "z") for c in raw_da):
-        toks = [t for t in re.split(r"[,\s]+", raw_da.strip()) if t]
+        toks = [t for t in re.split(r"[, \t\n\f\r]+", _trim_svg_ws(raw_da)) if t]
         parsed_da = [_flatten_svg_length_px(t, diagonal, font) for t in toks]
         if all(v is not None for v in parsed_da):
             node.attrib["stroke-dasharray"] = " ".join(repr(v) for v in parsed_da)
@@ -5984,8 +5990,9 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                 here.named["letter-spacing"] = ""
         if "line-height" in here.named:
             lh_raw = here.named["line-height"]
-            if _settle_is_plain_float(lh_raw):
-                lh_px: float | None = float(lh_raw) * here.font
+            lh_num = _parse_svg_number(lh_raw)
+            if lh_num is not None:
+                lh_px: float | None = lh_num * here.font
             else:
                 lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font)
             here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
@@ -6138,11 +6145,9 @@ def _settle_node(
                     for attr in ("rx", "ry"):
                         raw_r = node.attrib.get(attr)
                         if raw_r is not None:
-                            try:
-                                if float(raw_r.strip()) < 0.0:
-                                    node.attrib.pop(attr, None)
-                            except ValueError:
-                                pass
+                            r_num = _parse_svg_number(raw_r)
+                            if r_num is not None and r_num < 0.0:
+                                node.attrib.pop(attr, None)
                     rx_v = node.attrib.get("rx")
                     ry_v = node.attrib.get("ry")
                     if rx_v is not None and ry_v is None:

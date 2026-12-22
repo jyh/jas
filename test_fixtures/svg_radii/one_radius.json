@@ -90,6 +90,21 @@
       "name": "ellipse_rx_neg_ry_pos",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"-20\" ry=\"20\" fill=\"#000\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"20\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "rect_rx_inherit_ry_pos",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"inherit\" ry=\"4\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"0\" ry=\"4\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "rect_rx_INHERIT_ry_pos",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"INHERIT\" ry=\"4\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"0\" ry=\"4\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "ellipse_rx_initial_ry_pos",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"initial\" ry=\"12\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"0\" ry=\"12\" fill=\"#000\"/></svg>"
     }
   ]
 }
