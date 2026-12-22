@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — text filled with a gradient opens with the gradient's first stop colour (every app)
+
+**Affects:** SVG files that fill `<text>`, `<tspan>`, or `<textPath>` with a standard gradient `url(#id)`.
+
+**What changed.** Text elements do not carry a `fill_gradient` slot in the document model, so `<text fill="url(#g)">`, `<tspan fill="url(#g)">`, and `<textPath fill="url(#g)">` previously opened with `fill = None` and disappeared on canvas and PDF export. All three SVG readers now resolve a standard gradient `url(#id)` on text elements to a solid fill of the gradient's first stop colour (combining `stop-opacity` and `fill-opacity`). Shapes (`<rect>`, etc.) keep their `fill_gradient`, plain coloured text keeps its colour, and unresolved `url(#missing)` references still use their fallback colour or `None`.
+
+**Pinned by:** `test_fixtures/svg_gradients/text_gradient_fill.json`, read by Rust (`svg_text_gradient_fill_corpus`), Swift (`svgTextGradientFillCorpus`), and Python (`test_svg_text_gradient_fill_corpus`).
+
 ## 2026-12-22 — a shape's place, size, radii, and path data given in CSS are read as a browser reads them (every app)
 
 **Affects:** SVG files that set `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, or `d` (`path("...")` / `none`) via inline `style="..."` or `<style>` rules.

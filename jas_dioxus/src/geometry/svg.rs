@@ -3681,7 +3681,7 @@ fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill>
     if val.trim().eq_ignore_ascii_case("none") {
         return Some(crate::geometry::tspan::TspanFill::None);
     }
-    parse_fill(node).map(crate::geometry::tspan::TspanFill::Paint)
+    parse_text_fill(node).map(crate::geometry::tspan::TspanFill::Paint)
 }
 
 fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
@@ -4135,6 +4135,33 @@ pub(super) fn is_valid_paint_value(s: &str) -> bool {
             || parse_color(rest).is_some();
     }
     parse_color(t).is_some()
+}
+
+fn std_gradient_first_stop(id: &str) -> Option<(Color, f64)> {
+    STD_GRADIENTS.with(|c| {
+        let map = c.borrow();
+        let first = map.get(id)?.stops.first()?;
+        Some((first.color, first.opacity / 100.0))
+    })
+}
+
+/// Text elements (`<text>`, `<tspan>`, `<textPath>`) do not carry a
+/// `fill_gradient` in the model; when their `fill` names a standard gradient
+/// `url(#id)` in the document, take its first stop's colour (combining
+/// `stop-opacity` and `fill-opacity`) so gradient-filled text remains visible
+/// instead of opening without a fill (row 677). Shapes keep `parse_fill`.
+fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
+    let val = node.attrs.get("fill")?;
+    if val.trim().eq_ignore_ascii_case("none") {
+        return None;
+    }
+    if let Some(gid) = paint_url_id(val)
+        && let Some((color, stop_alpha)) = std_gradient_first_stop(gid)
+    {
+        let opacity = get_f(node, "fill-opacity", 1.0) * stop_alpha;
+        return Some(Fill { color, opacity });
+    }
+    parse_fill(node)
 }
 
 fn parse_fill(node: &XmlNode) -> Option<Fill> {
@@ -5865,7 +5892,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         horizontal_scale: h_scale.clone(),
                         vertical_scale: v_scale.clone(),
                         kerning: kerning.clone(),
-                        fill: parse_fill(node),
+                        fill: parse_text_fill(node),
                         stroke: parse_stroke(node),
                         common,
                     }));
@@ -5939,7 +5966,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                 text_anchor: text_anchor_from_attr(get_s(node, "text-anchor", "")),
                 width: tw,
                 height: th,
-                fill: parse_fill(node),
+                fill: parse_text_fill(node),
                 stroke: parse_stroke(node),
                 common,
             }))
@@ -11259,6 +11286,27 @@ mod damaged_path_data_tests {
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
             assert_eq!(got, want, "{name}: differs from twin");
         }
+    }
+
+    #[test]
+    fn svg_text_gradient_fill_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_gradients/text_gradient_fill.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid text_gradient_fill.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 16);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
+            let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
+            assert_eq!(got, want, "{name}: differs from twin");
+        }
+        let rect_doc = svg_to_document(data["rect_control_svg"].as_str().unwrap());
+        let Element::Rect(rect) = rect_doc.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("rect control did not parse as Rect");
+        };
+        assert!(rect.fill.is_none(), "rect control must keep fill = None");
+        let g = rect.fill_gradient.as_ref().expect("rect control must keep fill_gradient");
+        assert!(g.stops.len() >= 2);
     }
 
     #[test]

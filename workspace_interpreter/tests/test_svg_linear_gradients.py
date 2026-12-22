@@ -24,6 +24,7 @@ from geometry.test_json import document_to_test_json
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_gradients", "linear_gradients.json")
 STOP_OFFSETS_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_gradients", "stop_offsets_and_cut_color.json")
+TEXT_GRADIENT_FILL_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_gradients", "text_gradient_fill.json")
 
 
 def _angle_diff_deg(a: float, b: float) -> float:
@@ -89,3 +90,28 @@ def test_svg_stop_offsets_and_cut_color_corpus():
         if got != want:
             wrong.append(f"{name}: differs from twin\n  got ={got}\n  want={want}")
     assert not wrong, f"{len(wrong)}/{len(cases)} cases failed:\n" + "\n".join(wrong)
+
+
+def test_svg_text_gradient_fill_corpus():
+    with open(TEXT_GRADIENT_FILL_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) >= 16
+
+    wrong = []
+    for c in cases:
+        name = c["name"]
+        got = document_to_test_json(svg_to_document(c["svg"]))
+        want = document_to_test_json(svg_to_document(c["twin"]))
+        if got != want:
+            wrong.append(f"{name}: differs from twin\n  got ={got}\n  want={want}")
+    assert not wrong, f"{len(wrong)}/{len(cases)} cases failed:\n" + "\n".join(wrong)
+
+    # Control: a shape (<rect>) filled with url(#g) keeps its fill_gradient
+    # and is not collapsed into a solid fill.
+    rect_doc = svg_to_document(data["rect_control_svg"])
+    rect = rect_doc.layers[0].children[0]
+    assert isinstance(rect, Rect), f"rect control did not parse as Rect, got {type(rect).__name__}"
+    assert rect.fill is None, f"rect control must keep fill=None, got {rect.fill}"
+    assert rect.fill_gradient is not None and len(rect.fill_gradient.stops) >= 2
+

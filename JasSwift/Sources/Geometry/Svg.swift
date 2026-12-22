@@ -2456,7 +2456,7 @@ private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     if val.trimmingCharacters(in: .whitespaces).lowercased() == "none" {
         return .noFill
     }
-    return parseFill(node).map { .paint($0) }
+    return parseTextFill(node).map { .paint($0) }
 }
 
 private func parseTspan(_ node: XMLElement) -> [Tspan] {
@@ -2717,6 +2717,26 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
         result[i] = t
     }
     return result
+}
+
+private func stdGradientFirstStop(_ id: String) -> (Color, Double)? {
+    guard let first = SvgStdGradients.defs[id]?.stops.first,
+          let color = parseColor(first.color) else { return nil }
+    return (color, first.opacity / 100.0)
+}
+
+/// Text elements (`<text>`, `<tspan>`, `<textPath>`) do not carry a
+/// `fillGradient`; when their `fill` names a standard gradient `url(#id)`,
+/// take its first stop's colour (combining `stop-opacity` and `fill-opacity`)
+/// instead of opening without a fill (row 677). Mirrors Rust `parse_text_fill`.
+private func parseTextFill(_ node: XMLElement) -> Fill? {
+    guard let val = node.attribute(forName: "fill")?.stringValue,
+          val.trimmingCharacters(in: .whitespaces).lowercased() != "none" else { return nil }
+    if let gid = paintUrlId(val), let (color, stopAlpha) = stdGradientFirstStop(gid) {
+        let opacity = attrF(node, "fill-opacity", 1.0) * stopAlpha
+        return Fill(color: color, opacity: opacity)
+    }
+    return parseFill(node)
 }
 
 private func parseFill(_ node: XMLElement) -> Fill? {
@@ -3978,6 +3998,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
         return nil
 
     case "text":
+        let textFill = parseTextFill(elem)
         let ff = elem.attribute(forName: "font-family")?.stringValue ?? "sans-serif"
         // A CSS px is one user unit, so `16px` and `12pt` read as `16` does;
         // a relative size (`em`, `%`) keeps the default. Mirrors Rust.
@@ -4026,7 +4047,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                         baselineShift: bs, lineHeight: lh, letterSpacing: ls,
                         xmlLang: lang, aaMode: aa, rotate: rotate,
                         horizontalScale: hScale, verticalScale: vScale, kerning: kern,
-                        fill: fill, stroke: stroke, opacity: opacity, transform: transform,
+                        fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
                         name: name, id: id))
                 }
                 let tpContent = svgOwnText(tpElem)
@@ -4038,7 +4059,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     baselineShift: bs, lineHeight: lh, letterSpacing: ls,
                     xmlLang: lang, aaMode: aa, rotate: rotate,
                     horizontalScale: hScale, verticalScale: vScale, kerning: kern,
-                    fill: fill, stroke: stroke, opacity: opacity, transform: transform,
+                    fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
                     name: name, id: id))
             }
         }
@@ -4092,7 +4113,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                 horizontalScale: hScale, verticalScale: vScale, kerning: kern,
                 textAnchor: anchor,
                 width: tw, height: th,
-                fill: fill, stroke: stroke, opacity: opacity, transform: transform,
+                fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
                 name: name, id: id))
         }
         return .text(Text(
@@ -4105,7 +4126,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             horizontalScale: hScale, verticalScale: vScale, kerning: kern,
             textAnchor: anchor,
             width: tw, height: th,
-            fill: fill, stroke: stroke, opacity: opacity, transform: transform,
+            fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
             name: name, id: id))
 
     case "g":
