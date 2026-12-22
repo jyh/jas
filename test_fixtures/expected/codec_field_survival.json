@@ -390,20 +390,6 @@
           "port": "python",
           "value": "DROPPED",
           "note": "FROZEN PORT, NOT A DIVERGENCE TO CLOSE. The Python app (jas/) is frozen at the `five-port-parity` tag (POLICY.md section 1): no propagation, so its SVG codec keeps the tag-era behaviour and drops stroke.arrow_align. The active ports carry it through SVG (measured 2026-10-17, when the five arrowhead rows were added). This entry exists because scripts/check_reference_drift.py runs the frozen harness against the live fixture; it is deleted if the freeze is ever lifted and the codec ported."
-        },
-        {
-          "codec": "svg",
-          "field": "fill_gradient",
-          "port": "python",
-          "value": "DROPPED",
-          "note": "FROZEN PORT, NOT A DIVERGENCE TO CLOSE. The Python app (jas/) is frozen at the `five-port-parity` tag (POLICY.md section 1): no propagation, so its SVG codec keeps the tag-era behaviour and drops fill_gradient. The active ports carry it as jas:fill-gradient since I1b-1 (2026-10-09). This entry exists because scripts/check_reference_drift.py runs the frozen harness against the live fixture; it is deleted if the freeze is ever lifted and the codec ported."
-        },
-        {
-          "codec": "svg",
-          "field": "stroke_gradient",
-          "port": "python",
-          "value": "DROPPED",
-          "note": "FROZEN PORT, NOT A DIVERGENCE TO CLOSE. The Python app (jas/) is frozen at the `five-port-parity` tag (POLICY.md section 1): no propagation, so its SVG codec keeps the tag-era behaviour and drops stroke_gradient. The active ports carry it as jas:stroke-gradient since I1b-1 (2026-10-09). This entry exists because scripts/check_reference_drift.py runs the frozen harness against the live fixture; it is deleted if the freeze is ever lifted and the codec ported."
         }
       ]
  },

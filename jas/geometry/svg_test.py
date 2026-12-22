@@ -2140,5 +2140,62 @@ class InkscapeLabelNameTest(absltest.TestCase):
         self.assertEqual(doc.layers[0].children[1].name, "Curved")
 
 
+class Cause9JasGradientAttrsTest(absltest.TestCase):
+    """Cause 9: jas:fill-gradient and jas:stroke-gradient parse losslessly
+    and survive document_to_svg -> svg_to_document round-trip."""
+
+    def test_parse_and_roundtrip_jas_gradient_fixtures(self):
+        import os
+        from geometry.test_json import document_to_test_json
+
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cases = [
+            ("gradient_fill_and_stroke.svg", True, True, 2),
+            ("gradient_fill_only.svg", True, False, 2),
+            ("gradient_three_stops.svg", True, False, 3),
+        ]
+        for fname, expect_fill, expect_stroke, stop_count in cases:
+            svg = open(os.path.join(root, "test_fixtures", "svg", fname), encoding="utf-8").read()
+            doc = svg_to_document(svg)
+            el = doc.layers[0].children[0]
+            if expect_fill:
+                self.assertIsNotNone(el.fill_gradient, fname)
+                self.assertEqual(len(el.fill_gradient.stops), stop_count, fname)
+                self.assertAlmostEqual(el.fill_gradient.angle, -30.0, places=6)
+                self.assertAlmostEqual(el.fill_gradient.aspect_ratio, 150.0, places=6)
+                self.assertTrue(el.fill_gradient.dither, fname)
+            if expect_stroke:
+                stroke_el = doc.layers[0].children[1]
+                self.assertIsNotNone(stroke_el.stroke_gradient, fname)
+                self.assertAlmostEqual(stroke_el.stroke_gradient.radius, 200.0, places=6)
+            else:
+                self.assertIsNone(el.stroke_gradient, fname)
+            saved = document_to_svg(doc)
+            self.assertIn("jas:fill-gradient=", saved, fname)
+            if expect_stroke:
+                self.assertIn("jas:stroke-gradient=", saved, fname)
+            reopened = svg_to_document(saved)
+            self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc), fname)
+
+    def test_jas_gradient_wins_over_standard_url_and_malformed_falls_back(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100">'
+            '<defs><linearGradient id="g"><stop offset="0" stop-color="#0000ff"/><stop offset="1" stop-color="#00ff00"/></linearGradient></defs>'
+            '<rect x="10" y="10" width="40" height="40" fill="url(#g)"'
+            ' jas:fill-gradient="{&quot;angle&quot;:45.0,&quot;aspect_ratio&quot;:120.0,&quot;dither&quot;:true,&quot;method&quot;:&quot;smooth&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:35.0,&quot;opacity&quot;:100.0},{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}"/>'
+            '<rect x="60" y="10" width="30" height="30" fill="url(#g)" jas:fill-gradient="{malformed"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r0, r1 = doc.layers[0].children
+        self.assertIsNotNone(r0.fill_gradient)
+        self.assertAlmostEqual(r0.fill_gradient.angle, 45.0, places=6)
+        self.assertAlmostEqual(r0.fill_gradient.aspect_ratio, 120.0, places=6)
+        self.assertAlmostEqual(r0.fill_gradient.stops[0].midpoint_to_next, 35.0, places=6)
+        # Malformed jas:fill-gradient is ignored and falls back to standard url(#g).
+        self.assertIsNotNone(r1.fill_gradient)
+        self.assertAlmostEqual(r1.fill_gradient.angle, 0.0, places=6)
+
+
 if __name__ == "__main__":
     absltest.main()
