@@ -19,9 +19,11 @@ _op_layer_on_path()
 
 from geometry.element import GradientType, Rect
 from geometry.svg import svg_to_document
+from geometry.test_json import document_to_test_json
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_gradients", "linear_gradients.json")
+STOP_OFFSETS_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_gradients", "stop_offsets_and_cut_color.json")
 
 
 def _angle_diff_deg(a: float, b: float) -> float:
@@ -71,3 +73,19 @@ def test_svg_linear_gradients_corpus():
             assert abs(grad.radius - c["expected_radius"]) < 1e-1, (
                 f"{name}: radius={grad.radius:.4f}, expected {c['expected_radius']:.4f}"
             )
+
+
+def test_svg_stop_offsets_and_cut_color_corpus():
+    with open(STOP_OFFSETS_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) >= 7
+
+    wrong = []
+    for c in cases:
+        name = c["name"]
+        got = document_to_test_json(svg_to_document(c["svg"]))
+        want = document_to_test_json(svg_to_document(c["twin"]))
+        if got != want:
+            wrong.append(f"{name}: differs from twin\n  got ={got}\n  want={want}")
+    assert not wrong, f"{len(wrong)}/{len(cases)} cases failed:\n" + "\n".join(wrong)

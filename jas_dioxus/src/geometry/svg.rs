@@ -815,22 +815,29 @@ fn collect_std_gradients(
         let tag = strip_ns(&node.tag);
         if tag == "linearGradient" || tag == "radialGradient" {
             if let Some(id) = node.attrs.get("id") {
+                let mut prev_off = 0.0_f64;
                 let stops = node.children.iter()
                     .filter(|c| strip_ns(&c.tag) == "stop")
-                    .filter_map(|c| {
-                        let raw = c.attrs.get("offset").map(String::as_str).unwrap_or("0");
-                        let offset = match raw.trim().strip_suffix('%') {
-                            Some(pct) => pct.trim().parse::<f64>().ok()? / 100.0,
-                            None => raw.trim().parse::<f64>().ok()?,
-                        }.clamp(0.0, 1.0);
+                    .map(|c| {
+                        let raw = c.attrs.get("offset").map(String::as_str).unwrap_or("0").trim();
+                        let parsed = match raw.strip_suffix('%') {
+                            Some(pct) => pct.trim().parse::<f64>().ok().map(|v| v / 100.0),
+                            None => raw.parse::<f64>().ok(),
+                        };
+                        let offset = parsed
+                            .filter(|v| v.is_finite())
+                            .unwrap_or(0.0)
+                            .clamp(0.0, 1.0)
+                            .max(prev_off);
+                        prev_off = offset;
                         let stop_cur = node_current_color(c, here_color);
                         let (color, color_alpha) = resolve_stop_color(
                             c.attrs.get("stop-color").map(String::as_str),
                             stop_cur,
                         );
                         let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0) * color_alpha;
-                        Some(GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
-                                            midpoint_to_next: 50.0 })
+                        GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
+                                       midpoint_to_next: 50.0 }
                     })
                     .collect();
                 out.insert(id.clone(), StdGradientDef {
@@ -10605,6 +10612,20 @@ mod damaged_path_data_tests {
                 assert!((g.radius - want).abs() < 1e-1, "{name}: radius={:.4}, expected {want:.4}", g.radius);
                 assert_eq!(g.aspect_ratio, 100.0, "{name}: a circle");
             }
+        }
+    }
+
+    #[test]
+    fn svg_stop_offsets_and_cut_color_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_gradients/stop_offsets_and_cut_color.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid stop_offsets_and_cut_color.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 7);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
+            let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
+            assert_eq!(got, want, "{name}: differs from twin");
         }
     }
 

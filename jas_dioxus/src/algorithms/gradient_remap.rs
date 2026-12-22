@@ -77,11 +77,14 @@ fn blend(a: &GradientStop, b: &GradientStop, t: f64) -> (Color, f64) {
     let (ar, ag, ab, aa) = a.color.to_rgba();
     let (br, bg, bb, ba) = b.color.to_rgba();
     let mix = |x: f64, y: f64| x + (y - x) * t;
+    // Match Swift and Python's 8-bit `#rrggbb` stop representation (round half
+    // away from zero) so all three ports hold identical cut-stop colours.
+    let q8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0;
     (
         Color::Rgb {
-            r: mix(ar, br),
-            g: mix(ag, bg),
-            b: mix(ab, bb),
+            r: q8(mix(ar, br)),
+            g: q8(mix(ag, bg)),
+            b: q8(mix(ab, bb)),
             a: mix(aa, ba),
         },
         mix(a.opacity, b.opacity),

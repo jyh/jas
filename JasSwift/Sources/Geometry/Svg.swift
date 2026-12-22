@@ -726,15 +726,19 @@ private func collectStdGradients(
         if tag == "linearGradient" || tag == "radialGradient",
            let id = node.said("id") {
             var stops: [GradientStop] = []
+            var prevOff = 0.0
             for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
-                let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
-                let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
-                guard let off = parsed else { continue }
+                let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
+                let parsed: Double? = raw.hasSuffix("%")
+                    ? Double(raw.dropLast().trimmingCharacters(in: .whitespacesAndNewlines)).map { $0 / 100 }
+                    : Double(raw)
+                let off = max(min(max((parsed?.isFinite == true ? parsed! : 0.0), 0), 1), prevOff)
+                prevOff = off
                 let stopCur = nodeCurrentColor(c, hereColor)
                 let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
                 let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
                 stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
-                                          location: min(max(off, 0), 1) * 100, midpointToNext: 50))
+                                          location: off * 100, midpointToNext: 50))
             }
             var attrs: [String: String] = [:]
             for a in node.attributes ?? [] { if let n = a.name, let v = a.stringValue { attrs[n] = v } }

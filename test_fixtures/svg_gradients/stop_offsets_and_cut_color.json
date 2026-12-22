@@ -1,0 +1,40 @@
+{
+  "_doc": "Shared standard SVG gradient stop-offset and cut-stop color quantization corpus: (1) missing, empty, or unreadable <stop offset> defaults to 0 and every stop offset is lifted to at least the previous stop's offset (SVG 2 §14.2.4); (2) interpolated end-stops created when cutting a linear gradient to [0, 100] round each RGB channel to 8 bits (round half away from zero, round(v * 255) / 255) across Rust, Swift, and Python.",
+  "cases": [
+    {
+      "name": "stop_offset_missing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "stop_offset_empty",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "stop_offset_unreadable",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"x\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "stop_offset_unreadable_after_half",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0.5\" stop-color=\"red\"/><stop offset=\"x\" stop-color=\"blue\"/><stop offset=\"1\" stop-color=\"green\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0.5\" stop-color=\"red\"/><stop offset=\"0.5\" stop-color=\"blue\"/><stop offset=\"1\" stop-color=\"green\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "stop_offset_decreasing_lifted",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0.6\" stop-color=\"red\"/><stop offset=\"0.2\" stop-color=\"blue\"/><stop offset=\"1\" stop-color=\"green\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0.6\" stop-color=\"red\"/><stop offset=\"0.6\" stop-color=\"blue\"/><stop offset=\"1\" stop-color=\"green\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "cut_stop_color_quantized_8bit_2d",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"0\" x2=\"100\" y2=\"0\"><stop offset=\"0\" stop-color=\"#000000\"/><stop offset=\"1\" stop-color=\"#ff0000\"/></linearGradient></defs><rect x=\"10\" y=\"0\" width=\"20\" height=\"20\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"0\" width=\"20\" height=\"20\" fill=\"none\" jas:fill-gradient=\"{&quot;type&quot;:&quot;linear&quot;,&quot;angle&quot;:0.0,&quot;stops&quot;:[{&quot;color&quot;:{&quot;space&quot;:&quot;rgb&quot;,&quot;r&quot;:0.058824,&quot;g&quot;:0.0,&quot;b&quot;:0.0,&quot;a&quot;:1.0},&quot;location&quot;:0.0,&quot;opacity&quot;:100.0,&quot;midpoint_to_next&quot;:50.0},{&quot;color&quot;:{&quot;space&quot;:&quot;rgb&quot;,&quot;r&quot;:0.341176,&quot;g&quot;:0.0,&quot;b&quot;:0.0,&quot;a&quot;:1.0},&quot;location&quot;:100.0,&quot;opacity&quot;:100.0,&quot;midpoint_to_next&quot;:50.0}]}\"/></svg>"
+    },
+    {
+      "name": "cut_stop_color_quantized_8bit_half_away_from_zero",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"0\" x2=\"100\" y2=\"0\"><stop offset=\"0\" stop-color=\"#020000\"/><stop offset=\"1\" stop-color=\"#030000\"/></linearGradient></defs><rect x=\"50\" y=\"0\" width=\"50\" height=\"0\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><rect x=\"50\" y=\"0\" width=\"50\" height=\"0\" fill=\"none\" jas:fill-gradient=\"{&quot;type&quot;:&quot;linear&quot;,&quot;angle&quot;:0.0,&quot;stops&quot;:[{&quot;color&quot;:{&quot;space&quot;:&quot;rgb&quot;,&quot;r&quot;:0.011765,&quot;g&quot;:0.0,&quot;b&quot;:0.0,&quot;a&quot;:1.0},&quot;location&quot;:0.0,&quot;opacity&quot;:100.0,&quot;midpoint_to_next&quot;:50.0},{&quot;color&quot;:{&quot;space&quot;:&quot;rgb&quot;,&quot;r&quot;:0.011765,&quot;g&quot;:0.0,&quot;b&quot;:0.0,&quot;a&quot;:1.0},&quot;location&quot;:100.0,&quot;opacity&quot;:100.0,&quot;midpoint_to_next&quot;:50.0}]}\"/></svg>"
+    }
+  ]
+}
