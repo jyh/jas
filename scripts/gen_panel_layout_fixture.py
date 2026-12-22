@@ -188,6 +188,14 @@ SEED = [
     # Row 648: the panel's other view, a row per brush.
     ("brushes@list", "brushes_panel_content", 228, _AVAIL_H,
      {**_BRUSHES_CTX, "panel": {**_BRUSHES_CTX["panel"], "view_mode": "list"}}),
+] + [
+    # Row 662: two libraries, the first folded, which is its header alone.
+    (f"{panel}@folded", f"{panel}_panel_content", 228, _AVAIL_H,
+     {"panel": {**_CTX[panel]["panel"], "open_libraries": [
+         {"id": "lib1", "collapsed": True}, {"id": "lib2", "collapsed": False}]},
+      "data": {libs: {"lib1": _CTX[panel]["data"][libs]["lib1"],
+                      "lib2": {**_CTX[panel]["data"][libs]["lib1"], "name": "Second"}}}})
+    for panel, libs in (("swatches", "swatch_libraries"), ("brushes", "brush_libraries"))
 ]
 
 # Layout panes, at the size the layout declares (`default_position`). The

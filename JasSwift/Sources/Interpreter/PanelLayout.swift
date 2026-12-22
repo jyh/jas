@@ -468,9 +468,20 @@ public enum PanelLayout {
         return exprs.compactMap { $0 }.contains { !evaluate($0, context: ctx).toBool() }
     }
 
+    /// True for a `disclosure` whose `bind.collapsed` is true in its scope: its
+    /// children are not drawn and take no space (reference `_folded`). One that
+    /// says nothing is open.
+    static func folded(_ n: [String: Any], _ ctx: [String: Any]) -> Bool {
+        guard nodeType(n) == "disclosure",
+              let said = (n["bind"] as? [String: Any])?["collapsed"] else { return false }
+        if let expr = said as? String { return evaluate(expr, context: ctx).toBool() }
+        return (said as? NSNumber).map { $0.isBool && $0.boolValue } ?? false
+    }
+
     private static func visibleChildren(_ n: [String: Any],
                                         _ ctx: [String: Any]) -> [(Int, [String: Any])] {
         var out: [(Int, [String: Any])] = []
+        if folded(n, ctx) { return out }
         guard let ch = n["children"] as? [Any] else { return out }
         for (i, c) in ch.enumerated() {
             guard let c = c as? [String: Any], !hidden(c, ctx) else { continue }
@@ -1059,10 +1070,6 @@ public enum PanelLayout {
     /// Canonical disclosure header bar height.
     private static let disclosureHeaderH = 24
 
-    /// A disclosure is a header bar (the bound label) + a body. v1 lays out the
-    /// body (children, column) below a fixed-height header (assumed expanded);
-    /// the header is drawn by the widget itself (no separate rect). The body's
-    /// inner foreach (swatch / brush grids) expands through the normal recursion.
     /// B.7: a 2-D `type: grid` -- `cols` columns, `gap` between cells. The
     /// reference's `_grid2d` and Rust's `grid_2d`, line for line: cell width
     /// `(innerW - gap*(cols-1)) / cols` (floored, never below 0); the cell at
@@ -1118,6 +1125,11 @@ public enum PanelLayout {
         return (out, contentH)
     }
 
+    /// A disclosure is a header bar (the bound label) + a body. The body
+    /// (children, column) is laid out below a fixed-height header; the header is
+    /// drawn by the widget itself (no separate rect). Folded, it is its header
+    /// alone (`folded`). The body's inner foreach (swatch / brush grids) expands
+    /// through the normal recursion.
     private static func disclosure(_ node: [String: Any], path: [Int],
                                   innerW: Int, gap: Int, ctx: [String: Any]) -> ([MItem], Int) {
         let children = visibleChildren(node, ctx)

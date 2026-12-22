@@ -71,8 +71,10 @@ The active brush is consumed by two canvas tools — see Canvas tools.
 
 - `BRUSH_LIBRARY_SECTION` — template. A `disclosure`:
 
-  - A disclosure triangle (click to expand / collapse, mirrored to
-    `panel.open_libraries[i].collapsed`).
+  - A disclosure triangle. A press on the header (the triangle or the name)
+    folds the section or opens it: `panel.open_libraries[i].collapsed`, by
+    the `list_toggle` with `flip` that the section declares. A folded section
+    is laid out as its header alone.
   - The library's name label, read from
     `data.brush_libraries[lib.id].name`.
   - When expanded: a container of `BRUSH_TILE`s iterating

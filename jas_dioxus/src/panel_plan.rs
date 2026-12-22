@@ -50,6 +50,8 @@
 //!                             | {"kind": "separator"}, ...],
 //!          "parts": {"icon": {x,y,w,h}[, "label": {x,y,w,h}]},  only on a labelled
 //!                             `icon_button` (see [`parts_of`])
+//!          "parts": {"header": {x,y,w,h}},  only on a `disclosure`: the bar that
+//!                             holds its triangle and label, and takes its press
 //!          "selected": <bool>}  only on a node that declares `bind.selected_in`:
 //!                             its membership, by the web's law
 //!                             (`interpreter::tile_selection`)
@@ -566,7 +568,15 @@ fn icon_names(entry: &Value, out: &mut Vec<String>) {
 /// bottom when the difference is odd.
 fn parts_of(node: &Value, x: i64, y: i64, w: i64, h: i64) -> Option<Value> {
     use crate::interpreter::panel_layout::{parse_padding, style_i};
-    if node.get("type").and_then(Value::as_str) != Some("icon_button") {
+    let kind = node.get("type").and_then(Value::as_str);
+    if kind == Some("disclosure") {
+        // Where the layout pass leaves room for it: the entry's rect holds the
+        // body too, whose blank space takes no press.
+        let (pt, pr, _pb, pl) = parse_padding(node.get("style").and_then(|s| s.get("padding")).unwrap_or(&Value::Null));
+        let bar = crate::interpreter::panel_layout::DISCLOSURE_HEADER_H;
+        return Some(json!({"header": {"x": x + pl, "y": y + pt, "w": (w - pl - pr).max(0), "h": bar}}));
+    }
+    if kind != Some("icon_button") {
         return None;
     }
     let labelled = node.get("label").and_then(Value::as_str).is_some_and(|l| !l.is_empty())
@@ -684,8 +694,10 @@ fn plan_in(panel_node: &Value, avail_w: i64, avail_h: i64, ctx: &Value, icon_def
     // `visible: false` the layout pass already drops, so a hidden group takes
     // no room and its widgets are not placed (the shell evaluates nothing, so it
     // can only show what the plan places).
-    let (laid_out, hidden) = laid_out_node(panel_node, &rows);
+    let (laid_out, mut hidden) = laid_out_node(panel_node, &rows);
     let (plan, omitted) = render_plan_with_omitted(&laid_out, avail_w, avail_h, ctx);
+    // A folded section's children are not placed either.
+    hidden.extend(folded_children(plan.chrome.iter().chain(&omitted)));
 
     // A row whose RESOLVED value is itself a template (a binding that yields
     // `{{theme.colors.selection}}`) is withheld by path and key. Its entry is
@@ -945,6 +957,17 @@ fn row_is_falsy(r: &Value) -> bool {
     }
 }
 
+/// The paths of what a folded section holds, by the layout pass's own law.
+fn folded_children<'a>(items: impl Iterator<Item = &'a RenderLeaf>) -> Vec<Vec<i64>> {
+    items
+        .filter(|it| crate::interpreter::panel_layout::folded(&it.node, &it.ctx))
+        .flat_map(|it| {
+            let n = it.node.get("children").and_then(Value::as_array).map_or(0, Vec::len) as i64;
+            (0..n).map(|i| [it.path.as_slice(), &[i]].concat())
+        })
+        .collect()
+}
+
 pub(crate) fn laid_out_node(panel_node: &Value, rows: &Value) -> (Value, Vec<Vec<i64>>) {
     let mut node = panel_node.clone();
     let mut hidden: Vec<Vec<i64>> = vec![];
@@ -1032,17 +1055,33 @@ pub(crate) mod checks {
     /// `a_dynamically_hidden_group_is_not_placed`.
     pub(crate) fn shown(spec: &Value, rows: &Value) -> (Value, Value) {
         let (node, hidden) = super::laid_out_node(spec, rows);
+        let folded = folded(rows);
         let keep: Vec<Value> = rows
             .as_array()
             .into_iter()
             .flatten()
             .filter(|r| {
                 let p = super::path_of(&r["path"]);
-                !hidden.iter().any(|h| p.starts_with(h))
+                !hidden.iter().any(|h| p.starts_with(h)) && !in_a_fold(&p, &folded)
             })
             .cloned()
             .collect();
         (node, Value::Array(keep))
+    }
+
+    /// The folded sections, read from the bind rows and not from the layout
+    /// pass, whose law is under test.
+    pub(crate) fn folded(rows: &Value) -> Vec<Vec<i64>> {
+        rows.as_array().into_iter().flatten()
+            .filter(|r| r["key"] == "bind.collapsed" && r["value"] == "true")
+            .map(|r| super::path_of(&r["path"]))
+            .collect()
+    }
+
+    /// Whether `p` is inside a folded section. The section's own rows are not:
+    /// its header is drawn.
+    pub(crate) fn in_a_fold(p: &[i64], folded: &[Vec<i64>]) -> bool {
+        folded.iter().any(|f| p.len() > f.len() && p.starts_with(f))
     }
 
     /// The three entry lists a plan carries, in the order they are checked.
@@ -1378,6 +1417,29 @@ mod tests {
         assert_eq!(hsb["unjoined"], json!([]), "{}", hsb["unjoined"]);
     }
 
+    /// Row 662: a section's header is a bar inside the section's own padding, and
+    /// only a `disclosure` that says it is folded is.
+    #[test]
+    fn a_sections_header_stands_inside_its_padding() {
+        let panel = |shut: bool| json!({"id": "p", "content": {"type": "container", "style": {"padding": 2}, "children": [
+            {"type": "disclosure", "label": "{{n}}", "style": {"padding": "3 5"}, "bind": {"collapsed": "shut"},
+             "children": [{"type": "text", "content": "{{n}}"}]}], "shut": shut}});
+        for shut in [false, true] {
+            let (plan, _) = panel_plan(&panel(shut), 100, 0, &json!({"n": "Reds", "shut": shut}), &json!({}), &json!({}));
+            let s = &plan["containers"][0];
+            assert_eq!(s["parts"]["header"], json!({"x": 7, "y": 5, "w": 86, "h": 24}), "{shut}");
+            assert_eq!(s["values"], json!({"label": "Reds", "bind.collapsed": shut.to_string()}));
+            assert_eq!(plan["leaves"].as_array().map(Vec::len), Some(usize::from(!shut)), "{shut}");
+            assert_eq!(plan["hidden"], if shut { json!([[0, 0]]) } else { json!([]) });
+            assert_eq!(plan["unjoined"], json!([]), "{shut}");
+        }
+        use crate::interpreter::panel_layout::folded;
+        let said = |kind: &str, v: Value| folded(&json!({"type": kind, "bind": {"collapsed": v}}), &json!({"shut": true}));
+        assert!(said("disclosure", json!("shut")) && said("disclosure", json!(true)));
+        assert!(!said("disclosure", json!("open")) && !said("disclosure", json!(false)) && !said("disclosure", json!(1)));
+        assert!(!said("container", json!("shut")) && !folded(&json!({"type": "disclosure"}), &json!({})));
+    }
+
     /// The pruned plan is shorter than the stacked one: the layout compacts,
     /// rather than leaving the hidden groups' rows as gaps. The layout pass now
     /// drops a dynamically hidden node itself, so "stacked" is the panel with
@@ -1461,6 +1523,7 @@ mod tests {
                 // A node whose visibility resolved false is not laid out, by the
                 // layout pass's own law; neither are its descendants.
                 let (_, hidden) = super::laid_out_node(spec, &rows);
+                let folded = checks::folded(&rows);
                 let rows = rows.as_array().unwrap();
                 for (w, h) in SIZES {
                     let plan = render_plan(spec, w, h, ctx);
@@ -1525,7 +1588,7 @@ mod tests {
                                 let p = super::path_of(&row["path"]);
                                 let cause = if layout.contains(&key) {
                                     "laid out, omitted from the plan"
-                                } else if hidden.iter().any(|h| p.starts_with(h)) {
+                                } else if hidden.iter().any(|h| p.starts_with(h)) || checks::in_a_fold(&p, &folded) {
                                     "hidden, not laid out"
                                 } else {
                                     "not laid out"

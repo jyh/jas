@@ -1,0 +1,42 @@
+[
+  {
+    "name": "a field that is true is turned to false, in place",
+    "args": {"list": [{"id": "a", "collapsed": true}, {"id": "b", "collapsed": false}], "value": "a", "key": "id", "flip": "collapsed"},
+    "expected": [{"id": "a", "collapsed": false}, {"id": "b", "collapsed": false}]
+  },
+  {
+    "name": "a field that is false is turned to true, and the order is kept",
+    "args": {"list": [{"id": "a", "collapsed": false}, {"id": "b", "collapsed": false}, {"id": "c", "collapsed": false}], "value": "b", "key": "id", "flip": "collapsed"},
+    "expected": [{"id": "a", "collapsed": false}, {"id": "b", "collapsed": true}, {"id": "c", "collapsed": false}]
+  },
+  {
+    "name": "a field that the entry lacks was false",
+    "args": {"list": [{"id": "a"}], "value": "a", "key": "id", "flip": "collapsed"},
+    "expected": [{"id": "a", "collapsed": true}]
+  },
+  {
+    "name": "a field that is no boolean was false",
+    "args": {"list": [{"id": "a", "collapsed": 1}, {"id": "b", "collapsed": "true"}], "value": "a", "key": "id", "flip": "collapsed"},
+    "expected": [{"id": "a", "collapsed": true}, {"id": "b", "collapsed": "true"}]
+  },
+  {
+    "name": "the entry's other fields stay",
+    "args": {"list": [{"id": "a", "collapsed": false, "x": 3}], "value": "a", "key": "id", "flip": "collapsed"},
+    "expected": [{"id": "a", "collapsed": true, "x": 3}]
+  },
+  {
+    "name": "no entry matches: nothing is added",
+    "args": {"list": [{"id": "a", "collapsed": false}], "value": "z", "key": "id", "flip": "collapsed"},
+    "expected": [{"id": "a", "collapsed": false}]
+  },
+  {
+    "name": "only the first match is turned",
+    "args": {"list": [{"id": "b", "collapsed": false}, {"id": "a", "collapsed": false}, {"id": "a", "collapsed": false}], "value": "a", "key": "id", "flip": "collapsed"},
+    "expected": [{"id": "b", "collapsed": false}, {"id": "a", "collapsed": true}, {"id": "a", "collapsed": false}]
+  },
+  {
+    "name": "an entry that is no object never matches",
+    "args": {"list": ["a", {"id": "a", "collapsed": false}], "value": "a", "key": "id", "flip": "collapsed"},
+    "expected": ["a", {"id": "a", "collapsed": true}]
+  }
+]

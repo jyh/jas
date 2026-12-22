@@ -4422,6 +4422,65 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// Row 662: a library's section folds by a press on its header, through the
+    /// engine as the Windows shell sends it. The plan says where the header is,
+    /// what it is called, whether it is folded and that it takes a click; the
+    /// folded one places no tile, and the next one moves up under it.
+    #[test]
+    fn a_press_on_a_librarys_header_folds_that_library_alone() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        for panel in ["swatches_panel_content", "brushes_panel_content"] {
+            let e = jas_engine_new();
+            let plan = |e, panel| -> serde_json::Value { serde_json::from_str(&plan_of(e, panel, 228, 600)).unwrap() };
+            let sections = |e| -> Vec<serde_json::Value> {
+                plan(e, panel)["containers"].as_array().unwrap().iter()
+                    .filter(|c| c["type"] == "disclosure").cloned().collect()
+            };
+            let under = |e, section: &serde_json::Value| {
+                let at = section["path"].as_array().unwrap().clone();
+                let p = plan(e, panel);
+                ["leaves", "chrome", "containers"].iter().flat_map(|l| p[*l].as_array().unwrap().clone())
+                    .filter(|r| { let p = r["path"].as_array().unwrap(); p.len() > at.len() && p.starts_with(&at) })
+                    .count()
+            };
+            let folds = |e| engine_of(e).store.borrow().get_panel(panel, "open_libraries").as_array().unwrap()
+                .iter().map(|l| l["collapsed"].clone()).collect::<Vec<_>>();
+            assert_eq!(sections(e).len(), 1, "{panel}: opens with one library");
+            // Two libraries, so that a press on one is seen to leave the other.
+            let first = engine_of(e).store.borrow().get_panel(panel, "open_libraries")[0].clone();
+            engine_of(e).store.borrow_mut().set_panel(panel, "open_libraries", serde_json::json!([
+                {"id": first["id"], "collapsed": false}, {"id": first["id"].as_str().unwrap().to_string() + "2", "collapsed": false}]));
+            let open = sections(e);
+            assert_eq!(open.len(), 2, "{panel}");
+            let s = &open[0];
+            assert_eq!(s["events"], serde_json::json!(["click"]), "{panel}");
+            assert_eq!(s["values"]["bind.collapsed"], "false", "{panel}: {s}");
+            assert!(s["values"]["label"].as_str().is_some_and(|l| !l.is_empty()), "{panel}: a name: {s}");
+            let (r, h) = (&s["rect"], &s["parts"]["header"]);
+            assert_eq!((&h["x"], &h["y"], &h["w"]), (&r["x"], &r["y"], &r["w"]), "{panel}");
+            assert_eq!(h["h"], 24, "{panel}");
+            let full = under(e, s);
+            assert!(full > 1, "{panel}: the library holds tiles");
+            assert!(s["id"].as_str().is_some_and(|i| i.ends_with("_library")), "{panel}: a script can name it: {s}");
+            let press = format!(r#"{{"widget":{},"path":{},"event":"click"}}"#, s["id"], s["path"]);
+
+            let (reply, err) = behave(e, panel, &press);
+            assert!(!reply.is_empty(), "{panel}: refused: {err}");
+            assert_eq!(folds(e), [true, false], "{panel}");
+            let shut = sections(e);
+            assert_eq!(shut[0]["values"]["bind.collapsed"], "true", "{panel}");
+            assert_eq!(shut[0]["rect"]["h"], 24, "{panel}: its header alone");
+            assert_eq!(under(e, &shut[0]), 0, "{panel}: and nothing under it");
+            assert!(shut[1]["rect"]["y"].as_i64() < open[1]["rect"]["y"].as_i64(), "{panel}: the next moves up");
+            assert_eq!(plan(e, panel)["unjoined"], serde_json::json!([]), "{panel}");
+
+            behave(e, panel, &press);
+            assert_eq!(folds(e), [false, false], "{panel}");
+            assert_eq!(under(e, &sections(e)[0]), full, "{panel}: opened again");
+            unsafe { jas_engine_free(e) };
+        }
+    }
+
     const LEFT: &str = r#"{"widget":"align_left_button","event":"click"}"#;
 
     /// An engine whose document is `model`.

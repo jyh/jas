@@ -501,9 +501,12 @@ public class StateStore {
     ///
     /// With `keyField`, membership is `item[keyField] == value` over a list of
     /// objects: the first such item is removed, else `{keyField: value}` is
-    /// appended beside the literal `insert` fields (the key wins).
+    /// appended beside the literal `insert` fields (the key wins). With `flip`
+    /// too, the matched item stays and that field of it is turned over: true
+    /// becomes false, anything else true; with no match nothing changes.
     public func listToggle(_ panelId: String, _ key: String, _ value: Any,
-                           keyField: String? = nil, insert: [String: Any]? = nil) {
+                           keyField: String? = nil, insert: [String: Any]? = nil,
+                           flip: String? = nil) {
         let panelId = Self.panelContentId(panelId)
         guard panels[panelId] != nil else { return }
         var lst = (panels[panelId]?[key] as? [Any]) ?? []
@@ -512,7 +515,13 @@ public class StateStore {
                 guard let d = item as? [String: Any], let v = d[keyField] as? NSObject else { return false }
                 return v.isEqual(value)
             }
-            if let i = lst.firstIndex(where: match) {
+            let at = lst.firstIndex(where: match)
+            if let flip {
+                guard let at, var item = lst[at] as? [String: Any] else { return }
+                let was = item[flip] as? NSNumber
+                item[flip] = !(was?.isBool == true && was?.boolValue == true)
+                lst[at] = item
+            } else if let i = at {
                 lst.remove(at: i)
             } else {
                 var item = insert ?? [:]

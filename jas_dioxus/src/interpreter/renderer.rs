@@ -3145,7 +3145,8 @@ fn run_yaml_effect(
             let mut list = current.as_array().cloned().unwrap_or_default();
             super::state_store::toggle_member(&mut list, value,
                                               lt.get("key").and_then(|v| v.as_str()),
-                                              lt.get("insert").and_then(|v| v.as_object()));
+                                              lt.get("insert").and_then(|v| v.as_object()),
+                                              lt.get("flip").and_then(|v| v.as_str()));
             let mut sps = serde_json::Map::new();
             sps.insert("panel".into(), serde_json::Value::String(pid));
             sps.insert("key".into(), serde_json::Value::String(key.to_string()));
@@ -4649,15 +4650,20 @@ fn render_button(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
 use super::tool_options::{is_toolbar_tool_slot, tool_options_dest_for_yaml_id, ToolOptionsDest};
 
 /// Map a YAML panel id (the value of `tool_options_panel`) to its
-/// `PanelKind`. Returns `None` when the id matches no known panel — the
-/// toolbar dblclick is then a silent no-op. Mirrors the pre-bundle
-/// native toolbar's `panel_id_to_kind`.
+/// `PanelKind`, derived from the compiled bundle's `panels` map (every
+/// `<id>_panel_content` declared under `workspace/panels/*.yaml`) via the
+/// canonical `parse_panel_kind` / `panel_kind_str` round-trip. Returns `None`
+/// when the id is not a declared bundle panel or has no matching `PanelKind`
+/// — the toolbar dblclick is then a silent no-op.
 fn panel_id_to_kind(id: &str) -> Option<PanelKind> {
-    Some(match id {
-        "magic_wand" => PanelKind::MagicWand,
-        // Add other tool panels here as they gain tool_options_panel.
-        _ => return None,
-    })
+    let ws = super::workspace::Workspace::load()?;
+    ws.data().get("panels")?.get(&format!("{id}_panel_content"))?;
+    let kind = crate::workspace::layout_apply::parse_panel_kind(id);
+    if crate::workspace::layout_apply::panel_kind_str(kind) == id {
+        Some(kind)
+    } else {
+        None
+    }
 }
 
 /// Resolve an icon_button's checked state and the color its highlight uses
@@ -8218,14 +8224,23 @@ fn render_disclosure(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
         label.to_string()
     };
     let id = get_id(el);
-    let children = render_children(el, ctx, rctx);
+    // The fold is the panel's state (`bind.collapsed`), so the browser must not
+    // keep one of its own: a press (or Enter on the focused header, which the
+    // browser sends as a click) runs the declared behavior and nothing else.
+    let folded = super::panel_layout::folded(el, ctx);
+    let children = if folded { vec![] } else { render_children(el, ctx, rctx) };
+    let on_click = build_click_handler(el, ctx, rctx);
 
     rsx! {
         details {
             id: "{id}",
-            open: true,
+            open: !folded,
             summary {
                 style: "cursor:pointer;font-weight:bold;font-size:11px;padding:2px 4px;color:var(--jas-text,#ccc);",
+                onclick: move |evt| {
+                    evt.prevent_default();
+                    if let Some(ref h) = on_click { h.call(evt); }
+                },
                 "{label_text}"
             }
             for child in children {
@@ -16604,6 +16619,59 @@ mod tests {
     }
 
     #[test]
+    fn panel_id_to_kind_resolves_every_tool_options_panel_and_spec_panel() {
+        use crate::workspace::layout_apply::panel_kind_str;
+        let ws = super::super::workspace::Workspace::load().expect("workspace bundle loads");
+        let tools = ws
+            .data()
+            .get("tools")
+            .and_then(|t| t.as_object())
+            .expect("bundle has tools map");
+        let mut tool_panels = Vec::new();
+        for (yaml_id, tool) in tools {
+            if let Some(panel_id) = tool
+                .get("tool_options_panel")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                assert_eq!(
+                    super::tool_options_dest_for_yaml_id(yaml_id),
+                    Some(super::ToolOptionsDest::Panel(panel_id.to_string())),
+                    "tool {yaml_id} should resolve to panel {panel_id}"
+                );
+                let kind = super::panel_id_to_kind(panel_id).unwrap_or_else(|| {
+                    panic!(
+                        "tool {yaml_id} declares tool_options_panel {panel_id:?}, \
+                         but panel_id_to_kind returned None"
+                    )
+                });
+                assert_eq!(panel_kind_str(kind), panel_id);
+                tool_panels.push(panel_id.to_string());
+            }
+        }
+        assert!(tool_panels.iter().any(|p| p == "magic_wand"));
+        assert!(tool_panels.iter().any(|p| p == "gradient"));
+
+        let panels = ws.panels().as_object().expect("bundle has panels map");
+        let mut spec_count = 0usize;
+        for content_id in panels.keys() {
+            let short = content_id
+                .strip_suffix("_panel_content")
+                .unwrap_or_else(|| panic!("unexpected panel key {content_id:?}"));
+            let kind = super::panel_id_to_kind(short).unwrap_or_else(|| {
+                panic!("spec panel {short:?} (from {content_id:?}) returned None")
+            });
+            assert_eq!(panel_kind_str(kind), short);
+            spec_count += 1;
+        }
+        assert!(spec_count >= 16, "expected at least 16 spec panels, got {spec_count}");
+
+        assert_eq!(super::panel_id_to_kind("unknown_panel"), None);
+        assert_eq!(super::panel_id_to_kind(""), None);
+        assert_eq!(super::panel_id_to_kind("layers_panel_content"), None);
+    }
+
+    #[test]
     fn is_toolbar_tool_slot_true_only_for_select_tool_buttons() {
         // Toolbar slot: behavior has action: select_tool.
         let slot = serde_json::json!({
@@ -16677,6 +16745,7 @@ mod tests {
                 | "toggle" | "checkbox"   // render_toggle
                 | "tree_view"             // render_tree_view (native)
                 | "placeholder"           // render_placeholder (row 169 slice 3)
+                | "disclosure"            // render_disclosure, on its header (row 662)
         )
     }
 
@@ -16908,6 +16977,39 @@ mod tests {
         assert!(open(&st).as_array().unwrap().iter()
                     .any(|o| o["id"] == first.as_str() && o["collapsed"] == false),
                 "and reopens expanded: {}", open(&st));
+    }
+
+    /// Row 662: the header's declared press, as the web runs a widget's click
+    /// (no menu is running, so the effect must name its panel), turns over the
+    /// fold of the library it stands on, and the panel reads it back.
+    #[test]
+    fn a_press_on_a_sections_header_writes_that_librarys_fold() {
+        fn section(v: &serde_json::Value) -> Option<&serde_json::Value> {
+            if v["type"] == "disclosure" { return Some(v); }
+            match v {
+                serde_json::Value::Object(m) => m.values().find_map(section),
+                serde_json::Value::Array(a) => a.iter().find_map(section),
+                _ => None,
+            }
+        }
+        let ws = super::super::workspace::Workspace::load().expect("workspace");
+        for panel in ["swatches_panel_content", "brushes_panel_content"] {
+            let node = section(&ws.panel(panel).expect("panel")["content"]).expect("a section");
+            let mut st = AppState::new();
+            let read = |st: &AppState| crate::panels::panel_menu::panel_menu_ctx(panel, st)["panel"]["open_libraries"].clone();
+            let id = read(&st)[0]["id"].clone();
+            let mut sps = serde_json::Map::new();
+            sps.insert("panel".into(), serde_json::json!(panel));
+            sps.insert("key".into(), serde_json::json!("open_libraries"));
+            sps.insert("value".into(), serde_json::json!([{"id": "other", "collapsed": false}, {"id": id, "collapsed": false}]));
+            apply_set_panel_state_with_ctx(&sps, &mut st, None);
+            let ctx = serde_json::json!({"lib": {"id": id}, "panel": {"open_libraries": read(&st)}});
+            for want in [true, false] {
+                run_click_behaviors(&resolve_click_behaviors(node, &ctx, "click"), &ctx, &mut st);
+                assert_eq!(read(&st), serde_json::json!([{"id": "other", "collapsed": false},
+                                                         {"id": id, "collapsed": want}]), "{panel}");
+            }
+        }
     }
 
     // ── Brush-library edits run in the web app (BRUSH_LIBRARY_UNDO.md) ──

@@ -972,7 +972,8 @@ class StateStore:
         self._notify_panel(panel_id, key, lst)
 
     def list_toggle(self, panel_id: str, key: str, value, *,
-                    key_field: str | None = None, insert: dict | None = None):
+                    key_field: str | None = None, insert: dict | None = None,
+                    flip: str | None = None):
         """Add `value` to a panel-state list, or remove it if already present.
 
         The membership primitive a CHECKBOX SET needs, and the one the effect
@@ -1003,7 +1004,12 @@ class StateStore:
             # is appended beside `insert` (a YAML literal; the key wins).
             hit = next((i for i, it in enumerate(lst)
                         if isinstance(it, dict) and it.get(key_field) == value), None)
-            if hit is not None:
+            if flip:
+                # The entry stays and one of its fields is turned over: true
+                # becomes false, anything else true. No entry, no change.
+                if hit is not None:
+                    lst[hit] = {**lst[hit], flip: lst[hit].get(flip) is not True}
+            elif hit is not None:
                 del lst[hit]
             else:
                 item = dict(insert) if isinstance(insert, dict) else {}

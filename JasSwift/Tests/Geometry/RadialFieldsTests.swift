@@ -38,6 +38,85 @@ import CoreGraphics
     }
 }
 
+/// Every place in `v` that holds a number or a boolean, one for each (kind of
+/// the object it is in, key). A step is a key or an index.
+private func kindsOfLeaf(_ v: Any, _ holder: String, _ at: [Any], _ seen: inout Set<String>, _ out: inout [[Any]]) {
+    if let m = v as? [String: Any] {
+        let holder = m["type"] as? String ?? holder
+        for k in m.keys.sorted() where k != "selection" {  // index paths: strict by design
+            if m[k] is NSNumber {
+                if seen.insert("\(holder).\(k)").inserted { out.append(at + [k]) }
+            } else { kindsOfLeaf(m[k]!, "\(holder).\(k)", at + [k], &seen, &out) }
+        }
+    } else if let a = v as? [Any] {
+        for (i, c) in a.enumerated() {
+            if c is NSNumber {
+                if seen.insert("\(holder)[]").inserted { out.append(at + [i]) }
+            } else { kindsOfLeaf(c, holder, at + [i], &seen, &out) }
+        }
+    }
+}
+
+private func replacing(_ v: Any, _ at: ArraySlice<Any>, _ to: (Any) -> Any) -> Any {
+    guard let step = at.first else { return to(v) }
+    if let k = step as? String, var m = v as? [String: Any] {
+        m[k] = replacing(m[k]!, at.dropFirst(), to); return m
+    }
+    var a = v as! [Any]; let i = step as! Int
+    a[i] = replacing(a[i], at.dropFirst(), to); return a
+}
+
+/// Item 22's law for a whole document: a value of the wrong kind reads as `null`
+/// does. Twin of Rust's `a_value_of_the_wrong_kind_reads_as_null`, which says
+/// what is left out and why.
+@Test func aValueOfTheWrongKindReadsAsNull() throws {
+    let dir = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures/expected")
+    let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
+    func read(_ v: Any) throws -> String {
+        documentToTestJson(testJsonToDocument(String(decoding: try JSONSerialization.data(withJSONObject: v), as: UTF8.self)))
+    }
+    var seen = Set<String>(), asked = 0, wrong: [String] = []
+    for f in files {
+        guard let doc = try? JSONSerialization.jsonObject(with: Data(contentsOf: f)) as? [String: Any],
+              doc["layers"] != nil else { continue }
+        var places: [[Any]] = []
+        kindsOfLeaf(doc, "doc", [], &seen, &places)
+        for p in places {
+            let keys = p.map { $0 as? String ?? "" }
+            if keys.last == "radius", keys.dropLast().last?.hasSuffix("_gradient") == true { continue }
+            if keys.last == "scale_strokes" || keys.contains("points") || keys.contains("params") { continue }
+            let other = replacing(doc, p[...]) { v in (v as! NSNumber).isBool ? NSNumber(value: 1) : NSNumber(value: true) }
+            let none = replacing(doc, p[...]) { _ in NSNull() }
+            asked += 1
+            if try read(other) != read(none) { wrong.append("\(f.lastPathComponent) \(p)") }
+        }
+    }
+    #expect(asked > 200, "the shared documents shrank: \(asked)")
+    #expect(wrong.isEmpty, "\(wrong.count) of \(asked):\n\(wrong.joined(separator: "\n"))")
+}
+
+@Test func lenientGradientJsonCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_gradients/lenient_json.json"))
+    let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 6)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let g = try #require(parseGradient(c["read"]))
+        let got = gradientJson(g)
+        let want = try #require(c["written"] as? String)
+        #expect(got == want, "\(name):\n  got =\(got)\n  want=\(want)")
+    }
+}
+
 /// The model's own JSON (`Codable`) says the same, and reads an old radial as
 /// what it was.
 @Test func aGradientsOwnJsonKeepsItsPlace() throws {

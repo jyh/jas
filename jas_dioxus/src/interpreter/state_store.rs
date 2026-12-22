@@ -649,7 +649,7 @@ impl StateStore {
     /// `StateStore.list_toggle`, which removes with Python's `list.remove`
     /// (the first occurrence only, never every one).
     pub fn list_toggle(&mut self, panel_id: &str, key: &str, value: serde_json::Value) {
-        self.list_toggle_keyed(panel_id, key, value, None, None);
+        self.list_toggle_keyed(panel_id, key, value, None, None, None);
     }
 
     /// [`Self::list_toggle`] with the keyed form (the brush-library design,
@@ -658,7 +658,8 @@ impl StateStore {
     /// YAML-literal `insert` fields. See [`toggle_member`].
     pub fn list_toggle_keyed(&mut self, panel_id: &str, key: &str, value: serde_json::Value,
                              key_field: Option<&str>,
-                             insert: Option<&serde_json::Map<String, serde_json::Value>>) {
+                             insert: Option<&serde_json::Map<String, serde_json::Value>>,
+                             flip: Option<&str>) {
         let scope = match self.panels.get_mut(&panel_content_id(panel_id)) {
             Some(s) => s,
             None => return,
@@ -667,7 +668,7 @@ impl StateStore {
             Some(serde_json::Value::Array(a)) => a.clone(),
             _ => vec![],
         };
-        toggle_member(&mut arr, value, key_field, insert);
+        toggle_member(&mut arr, value, key_field, insert, flip);
         scope.insert(key.to_string(), serde_json::Value::Array(arr));
         self.journal_panel_write(panel_id, key);
     }
@@ -755,14 +756,25 @@ impl StateStore {
 /// brush-library design A.1), the first OBJECT item whose `key_field` equals
 /// `value` is removed, else `{key_field: value}` is appended beside the
 /// YAML-literal `insert` fields, the key winning over a same-named field. A
-/// non-object item never matches the keyed form. Mirrors the reference's
+/// non-object item never matches the keyed form. With `flip` too, the matched
+/// item stays and that field of it is turned over: true becomes false, anything
+/// else true; with no match nothing changes. Mirrors the reference's
 /// `StateStore.list_toggle` and Swift's keyed arm.
 pub fn toggle_member(list: &mut Vec<serde_json::Value>, value: serde_json::Value,
                      key_field: Option<&str>,
-                     insert: Option<&serde_json::Map<String, serde_json::Value>>) {
+                     insert: Option<&serde_json::Map<String, serde_json::Value>>,
+                     flip: Option<&str>) {
     match key_field {
         Some(k) => {
-            match list.iter().position(|it| it.as_object().and_then(|o| o.get(k)) == Some(&value)) {
+            let at = list.iter().position(|it| it.as_object().and_then(|o| o.get(k)) == Some(&value));
+            if let Some(field) = flip {
+                if let Some(item) = at.and_then(|i| list[i].as_object_mut()) {
+                    let was = item.get(field).and_then(serde_json::Value::as_bool).unwrap_or(false);
+                    item.insert(field.to_string(), serde_json::Value::Bool(!was));
+                }
+                return;
+            }
+            match at {
                 Some(i) => { list.remove(i); }
                 None => {
                     let mut item = insert.cloned().unwrap_or_default();

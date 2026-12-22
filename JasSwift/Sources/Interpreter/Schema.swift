@@ -41,85 +41,79 @@ struct Diagnostic {
     let reason: String
 }
 
-// MARK: - Schema table
+// MARK: - Schema table (derived from workspace.json)
+
+private func schemaBoolFlag(_ raw: Any?, default defaultValue: Bool) -> Bool {
+    guard let n = raw as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else {
+        return defaultValue
+    }
+    return n.boolValue
+}
+
+/// Build a SchemaEntry from a compiled `workspace/state.yaml` or panel `state:`
+/// field definition. Mirrors Rust's `schema::declared_entry`.
+private func declaredSchemaEntry(_ def: [String: Any]) -> SchemaEntry {
+    let fieldType: FieldType
+    switch def["type"] as? String ?? "" {
+    case "bool":
+        fieldType = .bool
+    case "number":
+        fieldType = .number
+    case "color":
+        fieldType = .color
+    case "enum":
+        let values = (def["values"] as? [Any])?.compactMap { $0 as? String } ?? []
+        fieldType = .enumType(values)
+    case "list":
+        fieldType = .list
+    case "object", "path":
+        fieldType = .object
+    default:
+        fieldType = .string
+    }
+    let nullable = schemaBoolFlag(def["nullable"], default: false)
+    let writable = schemaBoolFlag(def["writable"], default: true)
+    return SchemaEntry(fieldType: fieldType, nullable: nullable, writable: writable)
+}
+
+/// Global `state:` schema table loaded once from the compiled bundle
+/// (`workspace/workspace.json`), plus `gradient_<field>` entries derived from
+/// `panels.gradient_panel_content.state`.
+private let bundleStateSchema: [String: SchemaEntry] = {
+    var table: [String: SchemaEntry] = [:]
+    guard let ws = WorkspaceData.load() else { return table }
+    if let defs = ws.data["state"] as? [String: Any] {
+        for (key, raw) in defs {
+            if let def = raw as? [String: Any] {
+                table[key] = declaredSchemaEntry(def)
+            }
+        }
+    }
+    if let gradState = ws.panel("gradient_panel_content")?["state"] as? [String: Any] {
+        for (field, raw) in gradState {
+            let globalKey = "gradient_\(field)"
+            if table[globalKey] == nil, let def = raw as? [String: Any] {
+                table[globalKey] = declaredSchemaEntry(def)
+            }
+        }
+    }
+    return table
+}()
 
 /// The tools that the spec's `state.active_tool` names, and no other
-/// (`theToolsAreTheOnesTheSpecNames`).
-let activeToolValues = [
-    "selection", "partial_selection", "interior_selection", "magic_wand",
-    "pen", "add_anchor", "delete_anchor", "anchor_point",
-    "pencil", "paintbrush", "blob_brush", "path_eraser", "smooth",
-    "type", "type_on_path",
-    "line", "rect", "rounded_rect", "ellipse", "polygon", "star", "lasso",
-    "scale", "rotate", "shear",
-    "hand", "zoom", "artboard", "eyedropper", "gradient",
-]
-private let strokeCapValues = ["butt", "round", "square"]
-private let strokeJoinValues = ["miter", "round", "bevel"]
-private let strokeAlignValues = ["center", "inside", "outside"]
-private let strokeArrowheadValues = [
-    "none", "simple_arrow", "open_arrow", "closed_arrow", "stealth_arrow",
-    "barbed_arrow", "half_arrow_upper", "half_arrow_lower",
-    "circle", "open_circle", "square", "open_square",
-    "diamond", "open_diamond", "slash",
-]
-private let strokeArrowAlignValues = ["tip_at_end", "center_at_end"]
-private let strokeProfileValues = [
-    "uniform", "taper_both", "taper_start", "taper_end", "bulge", "pinch",
-]
-
-/// Look up the schema entry for a global `state:` field by name.
-func getSchemaEntry(_ key: String) -> SchemaEntry? {
-    switch key {
-    case "active_tool":
-        return SchemaEntry(fieldType: .enumType(activeToolValues), nullable: false, writable: true)
-    case "fill_color":
-        return SchemaEntry(fieldType: .color, nullable: true, writable: true)
-    case "stroke_color":
-        return SchemaEntry(fieldType: .color, nullable: true, writable: true)
-    case "stroke_width":
-        return SchemaEntry(fieldType: .number, nullable: false, writable: true)
-    case "stroke_cap":
-        return SchemaEntry(fieldType: .enumType(strokeCapValues), nullable: false, writable: true)
-    case "stroke_join":
-        return SchemaEntry(fieldType: .enumType(strokeJoinValues), nullable: false, writable: true)
-    case "stroke_miter_limit":
-        return SchemaEntry(fieldType: .number, nullable: false, writable: true)
-    case "stroke_align":
-        return SchemaEntry(fieldType: .enumType(strokeAlignValues), nullable: false, writable: true)
-    case "stroke_dashed":
-        return SchemaEntry(fieldType: .bool, nullable: false, writable: true)
-    case "stroke_dash_1", "stroke_gap_1":
-        return SchemaEntry(fieldType: .number, nullable: false, writable: true)
-    case "stroke_dash_2", "stroke_gap_2", "stroke_dash_3", "stroke_gap_3":
-        return SchemaEntry(fieldType: .number, nullable: true, writable: true)
-    case "stroke_start_arrowhead", "stroke_end_arrowhead":
-        return SchemaEntry(fieldType: .enumType(strokeArrowheadValues), nullable: false, writable: true)
-    case "stroke_start_arrowhead_scale", "stroke_end_arrowhead_scale":
-        return SchemaEntry(fieldType: .number, nullable: false, writable: true)
-    case "stroke_link_arrowhead_scale":
-        return SchemaEntry(fieldType: .bool, nullable: false, writable: true)
-    case "stroke_arrow_align":
-        return SchemaEntry(fieldType: .enumType(strokeArrowAlignValues), nullable: false, writable: true)
-    case "stroke_profile":
-        return SchemaEntry(fieldType: .enumType(strokeProfileValues), nullable: false, writable: true)
-    case "stroke_profile_flipped":
-        return SchemaEntry(fieldType: .bool, nullable: false, writable: true)
-    case "stroke_dash_align_anchors":
-        return SchemaEntry(fieldType: .bool, nullable: false, writable: true)
-    case "fill_on_top", "toolbar_visible", "canvas_visible", "dock_visible",
-         "canvas_maximized", "dock_collapsed":
-        return SchemaEntry(fieldType: .bool, nullable: false, writable: true)
-    case "active_tab", "tab_count":
-        return SchemaEntry(fieldType: .number, nullable: false, writable: true)
-    // Internal — writable: false
-    case "_drag_pane", "_resize_pane", "_resize_edge":
-        return SchemaEntry(fieldType: .string, nullable: true, writable: false)
-    case "_drag_offset_x", "_drag_offset_y", "_resize_start_x", "_resize_start_y":
-        return SchemaEntry(fieldType: .number, nullable: false, writable: false)
-    default:
-        return nil
+/// (`theToolsAreTheOnesTheSpecNames`), read from the compiled bundle.
+let activeToolValues: [String] = {
+    if case .enumType(let vals) = bundleStateSchema["active_tool"]?.fieldType {
+        return vals
     }
+    return []
+}()
+
+/// Look up the schema entry for a global `state:` field by name from the
+/// compiled workspace bundle (every key of `workspace/state.yaml`, plus
+/// `gradient_*` panel-state keys). Returns `nil` for undeclared keys.
+func getSchemaEntry(_ key: String) -> SchemaEntry? {
+    bundleStateSchema[key]
 }
 
 // MARK: - Coercion
@@ -252,10 +246,13 @@ private func resolveKey(_ key: String, activePanel: String?, store: StateStore) 
         let rest = parts[1]
         let panelId = prefix == "panel" ? activePanel : prefix
         guard let pid = panelId else { return .notFound }
-        // Panel fields are validated via the store's panel state schema.
-        // For now, accept any key that exists in the panel's state.
+        // Panel fields are validated via the bundle's panel state schema first,
+        // falling back to global schema for shared field names.
         _ = store.getPanel(pid, rest)  // panel exists?
-        // Use global schema for panel fields too (same type system)
+        if let panelState = WorkspaceData.load()?.panel(StateStore.panelContentId(pid))?["state"] as? [String: Any],
+           let def = panelState[rest] as? [String: Any] {
+            return .found(scope: "panel:\(pid)", fieldName: rest, entry: declaredSchemaEntry(def))
+        }
         if let entry = getSchemaEntry(rest) {
             return .found(scope: "panel:\(pid)", fieldName: rest, entry: entry)
         }

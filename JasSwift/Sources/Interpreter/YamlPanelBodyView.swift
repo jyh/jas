@@ -2734,40 +2734,16 @@ struct YamlElementView: View {
         // Custom disclosure: SwiftUI's DisclosureGroup ignores tint
         // for the chevron on macOS, leaving it dark on dark themes.
         // Roll our own header so the chevron picks up theme.text.
-        // Collapsed state lives in `bind.collapsed` (panel state);
-        // we read it on render and toggle it on tap, falling back to
-        // a local @State for unbound disclosures.
+        // The fold is the panel's state (`bind.collapsed`), read at every draw;
+        // a press on the header runs the node's declared `click` behavior.
         DisclosureSection(
             label: labelText,
             labelColor: labelColor,
-            initialCollapsed: evalDisclosureCollapsed(),
-            onToggle: { newCollapsed in
-                writeDisclosureCollapsed(newCollapsed)
-            }
+            collapsed: PanelLayout.folded(element, context),
+            onToggle: { handleWidgetClick() }
         ) {
             renderChildElements()
         }
-    }
-
-    /// Read the disclosure's `bind.collapsed` expression (if any)
-    /// so the initial state matches whatever's in panel state.
-    private func evalDisclosureCollapsed() -> Bool {
-        guard let bind = element["bind"] as? [String: Any],
-              let expr = bind["collapsed"] as? String
-        else { return false }
-        return evaluate(expr, context: context).toBool()
-    }
-
-    /// Write the disclosure's collapsed state back through the bind
-    /// target so it persists in panel state. No-op when there's no
-    /// bind expression (uncontrolled disclosure).
-    private func writeDisclosureCollapsed(_ collapsed: Bool) {
-        guard let bind = element["bind"] as? [String: Any],
-              let expr = bind["collapsed"] as? String
-        else { return }
-        let target = writeBackTarget(expr)
-        guard let t = target else { return }
-        commitWidgetWrite(target: t, value: collapsed)
     }
 
     // MARK: - Panel
@@ -5255,29 +5231,13 @@ struct ClickDisambiguator: ViewModifier {
 struct DisclosureSection<Content: View>: View {
     let label: String
     let labelColor: SwiftUI.Color
-    let initialCollapsed: Bool
-    let onToggle: (Bool) -> Void
+    let collapsed: Bool
+    let onToggle: () -> Void
     @ViewBuilder let content: () -> Content
-    @State private var collapsed: Bool
-
-    init(label: String, labelColor: SwiftUI.Color,
-         initialCollapsed: Bool, onToggle: @escaping (Bool) -> Void,
-         @ViewBuilder content: @escaping () -> Content) {
-        self.label = label
-        self.labelColor = labelColor
-        self.initialCollapsed = initialCollapsed
-        self.onToggle = onToggle
-        self.content = content
-        _collapsed = State(initialValue: initialCollapsed)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: {
-                let next = !collapsed
-                collapsed = next
-                onToggle(next)
-            }) {
+            Button(action: onToggle) {
                 HStack(spacing: 6) {
                     SwiftUI.Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .medium))

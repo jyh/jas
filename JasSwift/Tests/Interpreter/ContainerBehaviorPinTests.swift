@@ -51,7 +51,8 @@ private func wiresPointerClick(_ widgetType: String) -> Bool {
          "button",                    // renderButton
          "toggle", "checkbox",        // renderToggle
          "tree_view",                 // renderTreeView (native)
-         "placeholder":               // renderPlaceholder (row 169 slice 3)
+         "placeholder",               // renderPlaceholder (row 169 slice 3)
+         "disclosure":                // renderDisclosure, on its header (row 662)
         return true
     default:
         return false

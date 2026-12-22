@@ -223,7 +223,7 @@ public sealed partial class MainWindow
                 + "|" + (l.Options?.Signature ?? "")
                 + "|" + (l.Track?.ToString() ?? "")))
                 + "\n" + string.Join("\n", boxes)
-                + "\n" + string.Join("\n", hits.Select(h => $"{h.Path}|{h.Id}|{h.X},{h.Y},{h.W},{h.H}|{string.Join(",", h.Events)}"));
+                + "\n" + string.Join("\n", hits.Select(h => $"{h.Path}|{h.Id}|{h.X},{h.Y},{h.W},{h.H}|{string.Join(",", h.Events)}|{h.Section}|{h.Folded}"));
             var rebuilt = signature != _paneSignature;
             var samePanel = _paneDrawnPanel == snap.PanelId;
             _paneDrawnPanel = snap.PanelId;
@@ -405,6 +405,12 @@ public sealed partial class MainWindow
                     Background = SurfaceBrush(hit.Background),
                 };
                 ApplySurfaceBorder(surface, hit, report: true);
+                if (hit.Section is { } name)
+                {
+                    var header = hit;
+                    surface.Children.Add(SectionHeader(name, hit.Folded));
+                    (surface.Press, surface.Folded) = (() => PressRow(header), hit.Folded);
+                }
                 _paneSurfaces[hit.Path] = surface;
                 if (hit.Id.Length > 0) { Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(surface, hit.Id); }
                 // Row 309b: the Name a screen reader speaks is the plan summary (or
@@ -2327,6 +2333,33 @@ public sealed partial class MainWindow
         }
 
         /// <summary>
+        /// Row 662: a section's header, the triangle and the name, as the web and
+        /// the Mac draw them: right when folded, down when open. It takes no
+        /// press itself; the surface under it does.
+        /// </summary>
+        private StackPanel SectionHeader(string name, bool folded)
+        {
+            var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, IsHitTestVisible = false };
+            bar.Children.Add(new FontIcon
+            {
+                Glyph = folded ? "\uE76C" : "\uE70D",
+                FontSize = 9,
+                Width = 12,
+                Foreground = _paneInkBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            bar.Children.Add(new TextBlock
+            {
+                Text = name,
+                FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = _paneInkBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            return bar;
+        }
+
+        /// <summary>
         /// jas §630: a surface's brush from its `bind.background`. A colour the
         /// core sent paints; anything else is TRANSPARENT, never null: a null
         /// background would also stop the surface taking the press.
@@ -3288,8 +3321,40 @@ internal sealed partial class PanelHost : Microsoft.UI.Xaml.Controls.Canvas
 /// </summary>
 internal sealed partial class HitSurface : Grid
 {
+    /// <summary>Row 662: a section's header presses this; null on any other surface.</summary>
+    internal Action? Press { get; set; }
+    internal bool Folded { get; set; }
+
     protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
-        new GroupRowPeer(this);
+        Press is null ? new GroupRowPeer(this) : new SectionHeaderPeer(this);
+}
+
+/// <summary>
+/// Row 662: a section's header for a screen reader and a driver: a button that
+/// is expanded or collapsed. A press of either kind is the header's own click.
+/// </summary>
+internal sealed partial class SectionHeaderPeer : Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer,
+    Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider, Microsoft.UI.Xaml.Automation.Provider.IExpandCollapseProvider
+{
+    private readonly HitSurface _header;
+
+    internal SectionHeaderPeer(HitSurface owner) : base(owner) { _header = owner; }
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() =>
+        Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.Button;
+
+    protected override object GetPatternCore(Microsoft.UI.Xaml.Automation.Peers.PatternInterface pattern) =>
+        pattern is Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke
+            or Microsoft.UI.Xaml.Automation.Peers.PatternInterface.ExpandCollapse ? this : base.GetPatternCore(pattern);
+
+    public Microsoft.UI.Xaml.Automation.ExpandCollapseState ExpandCollapseState => _header.Folded
+        ? Microsoft.UI.Xaml.Automation.ExpandCollapseState.Collapsed
+        : Microsoft.UI.Xaml.Automation.ExpandCollapseState.Expanded;
+
+    // Off the caller's stack: the press redraws the pane, and this header with it.
+    public void Invoke() => _header.DispatcherQueue.TryEnqueue(() => _header.Press?.Invoke());
+    public void Expand() { if (_header.Folded) { Invoke(); } }
+    public void Collapse() { if (!_header.Folded) { Invoke(); } }
 }
 
 /// <summary>
