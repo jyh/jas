@@ -8480,7 +8480,7 @@ fn render_panel_absolute(
     for leaf in &plan.leaves {
         let (x, y, w, h) = (leaf.x, leaf.y, leaf.w, leaf.h);
         // Render the leaf node with ITS scope (the child/per-row ctx).
-        let inner = render_el(&leaf.node, &leaf.ctx, rctx);
+        let inner = render_el(&planned_leaf_node(&leaf.node), &leaf.ctx, rctx);
         let st = planned_leaf_style(&leaf.node, (x, y, w, h));
         placed.push(Some(rsx! { div { style: "{st}", {inner} } }));
     }
@@ -8511,6 +8511,23 @@ fn render_panel_absolute(
 fn planned_leaf_style(node: &serde_json::Value, (x, y, w, h): (i64, i64, i64, i64)) -> String {
     let middle = if node.get("type").and_then(|t| t.as_str()) == Some("text") { "display:flex;align-items:center;" } else { "display:block;align-items:normal;" };
     format!("position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;overflow:hidden;{middle}")
+}
+
+/// A planned field fills its place (row 665, the Mac's row 648): one that
+/// declares no width took the browser's own for an `<input>`, some 130 pixels,
+/// and left the rest of its place empty. Any other kind, and a field that says
+/// how wide it is, is drawn as it stands.
+fn planned_leaf_node(node: &serde_json::Value) -> std::borrow::Cow<'_, serde_json::Value> {
+    let field = matches!(node.get("type").and_then(|t| t.as_str()), Some("number_input" | "length_input" | "text_input"));
+    if !field || node.get("style").is_some_and(|s| s.get("width").is_some()) {
+        return std::borrow::Cow::Borrowed(node);
+    }
+    let mut filled = node.clone();
+    if !filled["style"].is_object() {
+        filled["style"] = serde_json::json!({});
+    }
+    filled["style"]["width"] = serde_json::json!("100%");
+    std::borrow::Cow::Owned(filled)
 }
 
 /// Row 290: the placed Path B leaves (each taken once, by its plan index)
@@ -19477,7 +19494,23 @@ mod tile_and_cell_tests {
 /// the dock scrolled sideways by 6 px on any classic-scrollbar platform.
 #[cfg(test)]
 mod path_b_scrollbar_tests {
-    use super::{path_b_avail_w, planned_leaf_style, PATH_B_DOCK_W};
+    use super::{path_b_avail_w, planned_leaf_node, planned_leaf_style, PATH_B_DOCK_W};
+
+    /// Row 665: a planned field with no width of its own is as wide as its place.
+    #[test]
+    fn a_planned_field_fills_its_place() {
+        use serde_json::json;
+        for kind in ["number_input", "length_input", "text_input"] {
+            assert_eq!(*planned_leaf_node(&json!({"type": kind, "min": 0})), json!({"type": kind, "min": 0, "style": {"width": "100%"}}));
+            assert_eq!(planned_leaf_node(&json!({"type": kind, "style": {"flex": 1}}))["style"], json!({"flex": 1, "width": "100%"}));
+            let own = json!({"type": kind, "style": {"width": 40}});
+            assert_eq!(*planned_leaf_node(&own), own, "{kind} says how wide it is");
+        }
+        for kind in ["select", "text", "slider", "icon_button"] {
+            let node = json!({"type": kind});
+            assert_eq!(*planned_leaf_node(&node), node, "{kind}");
+        }
+    }
 
     /// Row 656: a label's words stand in the middle of its place; a widget that
     /// fills its place is put there as it was.
