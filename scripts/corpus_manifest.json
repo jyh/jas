@@ -1145,11 +1145,11 @@
       "checker": null,
       "checker_gap": "None needed: every linear case's angle and remapped stops are verified directly against Chrome pixel renders, and each of the three readers imports the SVG and checks angle, stops, and radial aspect ratio against the shared fixture.",
       "claim_style": {
-        "reference": "path reference (svg_gradients/linear_gradients.json, stop_offsets_and_cut_color.json)",
-        "rust": "path reference (svg_gradients/linear_gradients.json, stop_offsets_and_cut_color.json, include_str!)",
-        "swift": "path reference (svg_gradients/linear_gradients.json, stop_offsets_and_cut_color.json)"
+        "reference": "path reference (svg_gradients/linear_gradients.json, stop_offsets_and_cut_color.json, text_gradient_fill.json)",
+        "rust": "path reference (svg_gradients/linear_gradients.json, stop_offsets_and_cut_color.json, text_gradient_fill.json, include_str!)",
+        "swift": "path reference (svg_gradients/linear_gradients.json, stop_offsets_and_cut_color.json, text_gradient_fill.json)"
       },
-      "notes": "Row 606: standard SVG linear/radial gradient import — linear gradientTransform (rotate, translate, scale, skewX, reflection, OBB unit-space translate, href inheritance), userSpaceOnUse percentage coordinates and omitted defaults, and OBB diagonal linear gradients on non-square shapes. stop_offsets_and_cut_color.json pins SVG 2 <stop offset> lacuna 0 + non-decreasing offset lifting and 8-bit half-away-from-zero RGB quantization of cut linear gradient end-stops across Rust, Swift, and Python."
+      "notes": "Row 606: standard SVG linear/radial gradient import — linear gradientTransform (rotate, translate, scale, skewX, reflection, OBB unit-space translate, href inheritance), userSpaceOnUse percentage coordinates and omitted defaults, and OBB diagonal linear gradients on non-square shapes. stop_offsets_and_cut_color.json pins SVG 2 <stop offset> lacuna 0 + non-decreasing offset lifting and 8-bit half-away-from-zero RGB quantization of cut linear gradient end-stops across Rust, Swift, and Python. text_gradient_fill.json (row 677) pins <text>/<tspan>/<textPath> filled with url(#g) taking the gradient's first stop colour while shapes keep fill_gradient."
     }
   },
   "known_gaps": [],

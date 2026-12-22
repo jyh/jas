@@ -1,0 +1,86 @@
+{
+  "_doc": "Row 677 (Item 38): <text>, <tspan>, and <textPath> filled with a standard SVG gradient url(#g) take the gradient's first stop colour (with stop-opacity * fill-opacity), while plain coloured text keeps its colour, missing url(#missing) falls back to its fallback colour or none, and shapes (<rect>) keep their fill_gradient.",
+  "cases": [
+    {
+      "name": "text_linear_gradient",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"g\" x1=\"0\" x2=\"1\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"yellow\"/></linearGradient></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#g)\">Gradient text</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"red\">Gradient text</text></svg>"
+    },
+    {
+      "name": "text_radial_gradient",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><radialGradient id=\"rg\" cx=\"0.5\" cy=\"0.5\" r=\"0.5\"><stop offset=\"0\" stop-color=\"#2266cc\"/><stop offset=\"1\" stop-color=\"#ffffff\"/></radialGradient></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#rg)\">Radial text</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"#2266cc\">Radial text</text></svg>"
+    },
+    {
+      "name": "text_gradient_href_chain",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"base\"><stop offset=\"0\" stop-color=\"#11aa44\"/><stop offset=\"1\" stop-color=\"#0000ff\"/></linearGradient><linearGradient id=\"g\" href=\"#base\" x1=\"0\" x2=\"1\"/></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#g)\">Inherited stops</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"#11aa44\">Inherited stops</text></svg>"
+    },
+    {
+      "name": "text_gradient_stop_and_fill_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff0000\" stop-opacity=\"0.5\"/><stop offset=\"1\" stop-color=\"#0000ff\"/></linearGradient></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#g)\" fill-opacity=\"0.5\">Translucent</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"#ff0000\" fill-opacity=\"0.25\">Translucent</text></svg>"
+    },
+    {
+      "name": "text_gradient_one_stop",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"one\"><stop offset=\"0\" stop-color=\"#336699\"/></linearGradient></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#one)\">One stop</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"#336699\">One stop</text></svg>"
+    },
+    {
+      "name": "text_gradient_inherited_from_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#cc4400\"/><stop offset=\"1\" stop-color=\"#ffcc00\"/></linearGradient></defs><g fill=\"url(#g)\"><text x=\"10\" y=\"30\" font-size=\"18\">From group</text></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><g fill=\"#cc4400\"><text x=\"10\" y=\"30\" font-size=\"18\">From group</text></g></svg>"
+    },
+    {
+      "name": "tspan_gradient_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#0044ff\"/><stop offset=\"1\" stop-color=\"#00ffaa\"/></linearGradient></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"red\"><tspan fill=\"url(#g)\">Grad</tspan><tspan>Red</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"red\"><tspan fill=\"#0044ff\">Grad</tspan><tspan>Red</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_gradient_stop_and_fill_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#0044ff\" stop-opacity=\"0.5\"/><stop offset=\"1\" stop-color=\"#00ffaa\"/></linearGradient></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"red\"><tspan fill=\"url(#g)\" fill-opacity=\"0.5\">Grad</tspan><tspan>Red</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"red\"><tspan fill=\"#0044ff\" fill-opacity=\"0.25\">Grad</tspan><tspan>Red</tspan></text></svg>"
+    },
+    {
+      "name": "textpath_own_gradient_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><path id=\"p\" d=\"M 10 40 L 190 40\"/><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff6600\"/><stop offset=\"1\" stop-color=\"#ffff00\"/></linearGradient></defs><text font-size=\"18\"><textPath href=\"#p\" fill=\"url(#g)\">On path</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><path id=\"p\" d=\"M 10 40 L 190 40\"/></defs><text font-size=\"18\"><textPath href=\"#p\" fill=\"#ff6600\">On path</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_parent_text_gradient_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><path id=\"p\" d=\"M 10 40 L 190 40\"/><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff6600\"/><stop offset=\"1\" stop-color=\"#ffff00\"/></linearGradient></defs><text font-size=\"18\" fill=\"url(#g)\"><textPath href=\"#p\">On path</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><path id=\"p\" d=\"M 10 40 L 190 40\"/></defs><text font-size=\"18\" fill=\"#ff6600\"><textPath href=\"#p\">On path</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_tspan_gradient_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><path id=\"p\" d=\"M 10 40 L 190 40\"/><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#0044ff\"/><stop offset=\"1\" stop-color=\"#00ffaa\"/></linearGradient></defs><text font-size=\"18\" fill=\"red\"><textPath href=\"#p\"><tspan fill=\"url(#g)\">Grad</tspan><tspan>Red</tspan></textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><path id=\"p\" d=\"M 10 40 L 190 40\"/></defs><text font-size=\"18\" fill=\"red\"><textPath href=\"#p\"><tspan fill=\"#0044ff\">Grad</tspan><tspan>Red</tspan></textPath></text></svg>"
+    },
+    {
+      "name": "text_gradient_with_fallback_prefers_gradient",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff0000\"/><stop offset=\"1\" stop-color=\"#ffff00\"/></linearGradient></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#g) #00ff00\">Prefers first stop</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"#ff0000\">Prefers first stop</text></svg>"
+    },
+    {
+      "name": "text_missing_gradient_uses_fallback",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#missing) #00ff00\">Fallback green</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"#00ff00\">Fallback green</text></svg>"
+    },
+    {
+      "name": "text_missing_gradient_no_fallback_stays_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#missing)\">Unresolved</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"none\">Unresolved</text></svg>"
+    },
+    {
+      "name": "text_empty_gradient_no_stops_stays_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"empty\"/></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"url(#empty)\">Empty grad</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"none\">Empty grad</text></svg>"
+    },
+    {
+      "name": "control_plain_red_text_unchanged",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"blue\"/><stop offset=\"1\" stop-color=\"yellow\"/></linearGradient></defs><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"red\">Plain red</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text x=\"10\" y=\"30\" font-size=\"18\" fill=\"red\">Plain red</text></svg>"
+    }
+  ],
+  "rect_control_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\" x1=\"0\" x2=\"1\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"yellow\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>"
+}

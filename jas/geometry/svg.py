@@ -1940,6 +1940,35 @@ def _effective_paint(here: dict[str, str], prop: str, default: str | None) -> st
     return val
 
 
+def _std_gradient_first_stop(gid: str) -> tuple[RgbColor, float] | None:
+    gdef = _ACTIVE_STD_GRADIENTS.get(gid)
+    if gdef is None or not gdef["stops"]:
+        return None
+    first = gdef["stops"][0]
+    c = _parse_color(first.color)
+    if c is None:
+        return None
+    return (c, first.opacity / 100.0)
+
+
+def _parse_text_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
+    """Text elements (<text>, <tspan>, <textPath>) have no fill_gradient slot;
+    when fill names a standard gradient url(#id), take its first stop's colour
+    (combining stop-opacity and fill-opacity). Mirrors Rust `parse_text_fill`."""
+    if val is _PAINT_UNSET:
+        val = node.get("fill")
+    if val is None or val.strip().lower() == "none":
+        return None
+    gid = _paint_url_id(val)
+    if gid is not None:
+        first = _std_gradient_first_stop(gid)
+        if first is not None:
+            c, stop_alpha = first
+            opacity = _safe_float(node.get("fill-opacity"), 1.0) * stop_alpha
+            return Fill(c, opacity)
+    return _parse_fill(node, val)
+
+
 def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
     if val is _PAINT_UNSET:
         val = node.get("fill")
@@ -3054,7 +3083,7 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
     elif raw_fill.strip().lower() == "none":
         tspan_fill = "none"
     else:
-        tspan_fill = _parse_fill(node)
+        tspan_fill = _parse_text_fill(node)
     font_family = node.get("font-family")
     fs_px = _parse_svg_font_size(node.get("font-size"), parent_px)
     font_size = _pt(fs_px) if fs_px is not None else None
@@ -3731,8 +3760,11 @@ def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) ->
 def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
     tag = _strip_ns(node.tag)
     here = _resolve_node_paint(node, inherited)
-    if tag in ("rect", "circle", "ellipse", "polyline", "polygon", "path", "text"):
+    if tag in ("rect", "circle", "ellipse", "polyline", "polygon", "path"):
         fill = _parse_fill(node, _effective_paint(here, "fill", "rgb(0,0,0)"))
+        stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
+    elif tag == "text":
+        fill = _parse_text_fill(node, _effective_paint(here, "fill", "rgb(0,0,0)"))
         stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
     elif tag == "line":
         fill = None
