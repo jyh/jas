@@ -126,6 +126,17 @@
         "number"
       ]
     },
+    "edit_selection_color": {
+      "edit": [
+        "string"
+      ],
+      "fill_on_top": [
+        "boolean"
+      ],
+      "opacity": [
+        "number"
+      ]
+    },
     "hide_selection": {},
     "insert_after": {
       "element": [
@@ -464,6 +475,15 @@
         "string"
       ]
     },
+    "set_selection_fill": {
+      "color": [
+        "null",
+        "string"
+      ],
+      "opacity": [
+        "number"
+      ]
+    },
     "set_target_layer": {
       "path": [
         "array"
@@ -585,6 +605,11 @@
       "new_id": "witnessed",
       "offset_x": "witnessed",
       "offset_y": "witnessed"
+    },
+    "edit_selection_color": {
+      "edit": "witnessed",
+      "fill_on_top": "witnessed",
+      "opacity": "witnessed"
     },
     "hide_selection": {},
     "insert_after": {
@@ -742,6 +767,10 @@
     "set_print_preferences_field": {
       "field": "witnessed",
       "value": "witnessed"
+    },
+    "set_selection_fill": {
+      "color": "witnessed",
+      "opacity": "witnessed"
     },
     "set_target_layer": {
       "path": "witnessed"

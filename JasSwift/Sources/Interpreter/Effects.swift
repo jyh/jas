@@ -1210,8 +1210,25 @@ public let gradientRenderKeys: Set<String> = [
     "gradient_method", "gradient_dither", "gradient_stroke_sub_mode",
 ]
 
+/// The key whose value is a whole gradient, as a library holds it: its stops too,
+/// and where a radial stands (GRADIENT.md, GRADIENT_TILE). A library's tile sets it.
+/// It is apart from the six, which a caller with no single key applies together.
+/// Mirrors `gradient_host::VALUE_KEY`.
+public let gradientValueKey = "gradient_value"
+
 public func isGradientRenderKey(_ key: String) -> Bool {
-    gradientRenderKeys.contains(key)
+    gradientRenderKeys.contains(key) || key == gradientValueKey
+}
+
+/// A library's gradient: the canonical form but for its colours, which are the
+/// YAML's `#rrggbb`. As a `set` writes it: a whole object is its JSON text in the
+/// expression language. Nil without two stops. One from before there was a radius
+/// reads as such a document does. Mirrors `gradient_host::gradient_from_library`.
+func gradientFromLibrary(_ value: Any?) -> Gradient? {
+    let object: Any? = (value as? String).map { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } ?? value
+    guard let said = object as? [String: Any],
+          let stops = gradientStopsFromJSON(said["stops"]), stops.count >= 2 else { return nil }
+    return parseGradient(said)?.with(stops: stops)
 }
 
 /// The global keys the two stop combos and the trash button `set`, with the
@@ -1657,6 +1674,7 @@ func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradie
         guard let v = value as? Bool else { return nil }; out.dither = v
     case "gradient_stroke_sub_mode":
         guard let v = (value as? String).flatMap(StrokeSubMode.init(rawValue:)) else { return nil }; out.strokeSubMode = v
+    case gradientValueKey: return gradientFromLibrary(value)
     default: return nil
     }
     return out
@@ -1689,8 +1707,14 @@ public func gradientPanelLiveOverrides(model: Model) -> [String: Any] {
     case .uniform(let u): g = u; preview = false
     case .solid(let c): g = seedGradient(c); preview = true
     }
-    return [
-        "preview_state": preview,
+    var out = gradientPanelValues(g)
+    out["preview_state"] = preview
+    return out
+}
+
+/// The panel's fields that show `g`. Mirrors `gradient_host::panel_values`.
+func gradientPanelValues(_ g: Gradient) -> [String: Any] {
+    [
         "type": g.type.rawValue,
         "angle": g.angle,
         "aspect_ratio": g.aspectRatio,
@@ -1721,6 +1745,16 @@ public func gradientPanelLiveOverrides(model: Model) -> [String: Any] {
 /// stop list, against the spec's seed table.
 public func applyGradientPanelToSelection(store: StateStore, controller: Controller, key: String? = nil) {
     let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
+    // The panel shows a tile's gradient also where nothing is selected, and
+    // before the Gradient panel has first rendered (`setPanel` is a no-op on
+    // an uninitialised scope).
+    if key == gradientValueKey, let whole = gradientFromLibrary(store.get(gradientValueKey)) {
+        if !store.hasPanel("gradient_panel_content") {
+            store.initPanel("gradient_panel_content",
+                            defaults: WorkspaceData.load()?.panelStateDefaults("gradient_panel_content") ?? [:])
+        }
+        for (field, value) in gradientPanelValues(whole) { store.setPanel("gradient_panel_content", field, value) }
+    }
     var g: Gradient
     switch selectionGradient(controller.model.document, fillOnTop: fillOnTop) {
     case .empty: return
@@ -1962,17 +1996,20 @@ func buildPanelFullOverrides(_ panel: [String: Any]) -> Tspan {
 /// render on its own; mergeTspans can then collapse same-override
 /// neighbours more aggressively.
 func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
+    let elemFill: Fill?
     let (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa):
         (String, Double, String, String, String, String, String, String,
          String, String, String, String, String)
     switch elem {
     case .text(let te):
+        elemFill = te.fill
         (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) =
             (te.fontFamily, te.fontSize, te.fontWeight, te.fontStyle,
              te.textDecoration, te.textTransform, te.fontVariant,
              te.xmlLang, te.rotate, te.lineHeight, te.letterSpacing,
              te.baselineShift, te.aaMode)
     case .textPath(let tp):
+        elemFill = tp.fill
         (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) =
             (tp.fontFamily, tp.fontSize, tp.fontWeight, tp.fontStyle,
              tp.textDecoration, tp.textTransform, tp.fontVariant,
@@ -1980,6 +2017,10 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
              tp.baselineShift, tp.aaMode)
     default:
         return t
+    }
+    var fill = t.fill
+    if fill != nil && t.effectiveFill(elemFill) == elemFill {
+        fill = nil
     }
     var fontFamily = t.fontFamily
     if fontFamily == ff { fontFamily = nil }
@@ -2037,6 +2078,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     }
     var out = t
     out.baselineShift = baselineShift
+    out.fill = fill
     out.fontFamily = fontFamily
     out.fontSize = fontSize
     out.fontStyle = fontStyle
@@ -2307,9 +2349,17 @@ private func applyCharacterPanelGroupToSelection(
                 p = characterPanelWithElementSiblings(p, base: base, group: group)
             }
             let template = buildPanelPendingTemplate(p, elem)
+            // Preserve any pending fill override from the Color panel (TSPAN.md,
+            // Row 623): the Character panel owns typographic fields, not fill.
+            let preservedFill = session.pendingOverride?.fill
             session.clearPendingOverride()
             if let tpl = template {
-                session.setPendingOverride(tpl)
+                let merged = (tpl.fill == nil && preservedFill != nil)
+                    ? mergeFields(tpl, fill: preservedFill)
+                    : tpl
+                session.setPendingOverride(merged)
+            } else if let fill = preservedFill {
+                session.setPendingOverride(mergeFields(Tspan.defaultTspan(), fill: fill))
             }
             return
         }
@@ -3118,6 +3168,9 @@ public func applyActiveColorWrite(model: Model, write: ColorWrite) {
         return
     }
     if isFill {
+        if applyFillToEditSession(model: model, color: color, live: false) {
+            return
+        }
         if let color = color {
             // Colour-ONLY, exactly like ColorPanel.setActiveColor: the
             // element's fill opacity is preserved (STROKEWIDTH).

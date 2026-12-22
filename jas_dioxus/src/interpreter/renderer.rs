@@ -934,6 +934,9 @@ fn set_app_state_field(
             let color = if val.is_null() { None } else { val.as_str().and_then(Color::from_hex) };
             match color {
                 None if val.is_null() => {
+                    if st.apply_fill_to_edit_session(None, false) {
+                        return;
+                    }
                     st.app_default_fill = None;
                     if let Some(tab) = st.tabs.get_mut(st.active_tab) {
                         tab.model.default_fill = None;
@@ -947,6 +950,9 @@ fn set_app_state_field(
                 // Unparseable hex: leave everything alone.
                 None => {}
                 Some(color) => {
+                    if st.apply_fill_to_edit_session(Some(color), false) {
+                        return;
+                    }
                     st.app_default_fill = Some(recolor_fill(st.app_default_fill, color));
                     if let Some(tab) = st.tabs.get_mut(st.active_tab) {
                         tab.model.default_fill = Some(recolor_fill(tab.model.default_fill, color));
@@ -1032,6 +1038,14 @@ fn set_app_state_field(
         "gradient_method" => { if let Some(s) = val.as_str() { st.gradient_panel.method = s.into(); } }
         "gradient_dither" => { if let Some(b) = val.as_bool() { st.gradient_panel.dither = b; } }
         "gradient_stroke_sub_mode" => { if let Some(s) = val.as_str() { st.gradient_panel.stroke_sub_mode = s.into(); } }
+        // A library's tile: the panel shows the whole gradient, and the selection
+        // then takes it.
+        "gradient_value" => {
+            if let Some(g) = crate::interpreter::gradient_host::gradient_from_library(val) {
+                st.gradient_panel.show(&g);
+                st.gradient_panel.value = val.clone();
+            }
+        }
         // The slider's finished gesture (WIDGET_EVENTS.md §The stops kind):
         // the whole list, which the selection then takes.
         "gradient_stops" => {
@@ -8187,7 +8201,7 @@ fn render_disclosure(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
 fn render_fill_stroke_widget(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     use crate::document::controller::{
         FillSummary, StrokeSummary,
-        selection_fill_summary, selection_stroke_summary,
+        selection_stroke_summary,
     };
     use crate::geometry::element::Stroke;
     use crate::geometry::element::Color;
@@ -8200,7 +8214,7 @@ fn render_fill_stroke_widget(el: &serde_json::Value, ctx: &Scope, rctx: &RenderC
         if let Some(tab) = st.tab() {
             let doc = tab.model.document();
             (
-                selection_fill_summary(doc),
+                st.active_fill_summary(),
                 selection_stroke_summary(doc),
                 tab.model.default_fill,
                 tab.model.default_stroke,
@@ -17241,6 +17255,53 @@ mod tests {
         let strip = expr::eval("data.gradient_libraries[panel.active_library_id].gradients", &ctx);
         let n = super::super::effects::value_to_json(&strip).as_array().map(|a| a.len()).unwrap_or(0);
         assert!(n > 0, "the default library's gradients: {:?}", ctx["data"].as_object().map(|m| m.keys().collect::<Vec<_>>()));
+    }
+
+    /// A click on a tile of a gradient library, by what the shipped tile does: the
+    /// selection takes the whole gradient, in one step, and the panel shows it, also
+    /// where nothing is selected (GRADIENT.md, GRADIENT_TILE).
+    #[test]
+    fn a_gradient_tile_gives_the_whole_gradient_in_the_web_app() {
+        fn tile(v: &serde_json::Value) -> Option<&serde_json::Value> {
+            if v["type"] == "gradient_tile" { return Some(v); }
+            v.as_object().map(|m| m.values().find_map(tile)).unwrap_or_else(|| v.as_array().and_then(|a| a.iter().find_map(tile)))
+        }
+        let ws = super::super::workspace::Workspace::load().unwrap();
+        let effects = tile(ws.panel("gradient_panel_content").unwrap()).expect("the tile")["behavior"][0]["effects"].as_array().unwrap().clone();
+        let g = serde_json::json!({"name": "Off to a side", "type": "radial", "angle": 30, "aspect_ratio": 50, "radius": 70, "center_x": 0.25, "spread_method": "reflect",
+            "method": "classic", "dither": false, "stops": [{"color": "#ff0000", "opacity": 100, "location": 0},
+                {"color": "#00ff00", "opacity": 40, "location": 30, "midpoint_to_next": 20}, {"color": "#0000ff", "opacity": 100, "location": 90}]});
+        for selected in [true, false] {
+            let mut st = AppState::new();
+            select_first_rect(&mut st, None);
+            if !selected {
+                let mut doc = st.tabs[0].model.document().clone();
+                doc.selection.clear();
+                st.tabs[0].model.set_document_for_test(doc);
+            }
+            // The stop that is chosen is one that the new gradient has.
+            st.gradient_panel.selected_stop_index = 6;
+            super::run_yaml_effects(&effects, &serde_json::json!({"g": g}), &mut st);
+            let held = |st: &AppState| st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap().fill_gradient().cloned();
+            if selected {
+                let h = held(&st).expect("a gradient");
+                assert_eq!((h.gtype, h.angle, h.aspect_ratio, h.radius, h.center_x, h.spread_method),
+                           (crate::geometry::element::GradientType::Radial, 30.0, 50.0, 70.0, 0.25, crate::geometry::element::SpreadMethod::Reflect));
+                assert_eq!(h.stops.iter().map(|s| (s.color.to_hex(), s.opacity, s.location, s.midpoint_to_next)).collect::<Vec<_>>(),
+                           [("ff0000".to_string(), 100.0, 0.0, 50.0), ("00ff00".to_string(), 40.0, 30.0, 20.0), ("0000ff".to_string(), 100.0, 90.0, 50.0)]);
+                st.tabs[0].model.undo();
+            }
+            assert!(held(&st).is_none(), "one step back, or nothing selected");
+            assert_eq!((st.gradient_panel.gtype.as_str(), st.gradient_panel.angle, st.gradient_panel.stops.len()), ("radial", 30.0, 3), "the panel shows it");
+            if !selected { assert_eq!(st.gradient_panel.selected_stop_index, 2); }
+        }
+        // One colour is no gradient, and two are.
+        let read = |stops: usize| {
+            let mut g = g.clone();
+            g["stops"].as_array_mut().unwrap().truncate(stops);
+            crate::interpreter::gradient_host::gradient_from_library(&g).map(|g| g.stops.len())
+        };
+        assert_eq!((read(1), read(2)), (None, Some(2)));
     }
 
     #[test]

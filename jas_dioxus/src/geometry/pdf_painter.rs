@@ -9,7 +9,7 @@
 //! group for that, and not every reader draws it.
 
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
-use crate::geometry::pdf::{push_cm, push_num, push_path, PdfBuilder};
+use crate::geometry::pdf::{push_num, push_path, PdfBuilder};
 use crate::geometry::pdf_faces;
 use crate::geometry::pdf_letters::PrintedFace;
 use crate::painter::capability::Capability;
@@ -345,7 +345,7 @@ impl Painter for PdfPainter<'_> {
     fn push_state(&mut self, t: Transform) {
         let s = self.top();
         s.out.push_str("q\n");
-        if t != Transform::IDENTITY { push_cm(&mut s.out, t.a, t.b, t.c, t.d, t.e, t.f); }
+        if t != Transform::IDENTITY { s.out.push_str(&format!("{} cm\n", six(&t))); }
         s.space.push(s.here().multiply(&t));
     }
 
@@ -572,11 +572,14 @@ impl PdfPainter<'_> {
     }
 }
 
-/// The numbers of a space with all their digits: one and its way back are to
-/// cancel, however small the one is and so however large the other.
+/// The numbers of a space with their digits. A drawing in small units has a small
+/// scale to the page, and four decimals of it are a third of a percent; and one space
+/// and its way back are to cancel. What the arithmetic leaves of a zero is a zero: by
+/// it a reader knows a right angle, and a line that runs along the page.
 fn six(t: &Transform) -> String {
-    // Adding nothing makes a zero with a sign a plain one.
-    [t.a, t.b, t.c, t.d, t.e, t.f].map(|n| (if n.is_finite() { n + 0.0 } else { 0.0 }).to_string()).join(" ")
+    let scale = [t.a, t.b, t.c, t.d].iter().fold(0.0_f64, |m, n| m.max(n.abs()));
+    [(t.a, scale), (t.b, scale), (t.c, scale), (t.d, scale), (t.e, 1.0), (t.f, 1.0)]
+        .map(|(n, of)| (if n.is_finite() && n.abs() > of * 1e-12 { n } else { 0.0 }).to_string()).join(" ")
 }
 
 fn blend_name(m: BlendMode) -> &'static str {

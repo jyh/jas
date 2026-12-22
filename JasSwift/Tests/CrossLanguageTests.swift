@@ -1012,6 +1012,13 @@ private func runOperationFixture(_ fixture: String) throws {
                 default: Issue.record("Unknown history directive: \(h)")
                 }
             }
+        } else if (tc["unbracketed"] as? Bool) == true {
+            for op in (tc["ops"] as! [[String: Any]]) {
+                applyFixtureOp(model, controller, op)
+                if model.isInTxn {
+                    model.commitTxn()
+                }
+            }
         } else {
             model.beginTxn()
             for op in (tc["ops"] as! [[String: Any]]) {
@@ -1022,6 +1029,28 @@ private func runOperationFixture(_ fixture: String) throws {
 
         let actual = documentToTestJson(model.document)
         #expect(actual == expected, "Operation test '\(name)' failed")
+
+        if let wantUndo = tc["expected_can_undo"] as? Bool {
+            #expect(model.canUndo == wantUndo,
+                    "Operation test '\(name)': canUndo is \(model.canUndo), expected \(wantUndo)")
+        }
+
+        if let wantSummary = tc["expected_fill_summary"] as? String {
+            let got: String
+            switch selectionFillSummary(model.document) {
+            case .noSelection: got = "no_selection"
+            case .mixed: got = "mixed"
+            case .uniform(nil): got = "uniform:none"
+            case .uniform(let f?):
+                if abs(f.opacity - 1.0) < 1e-6 {
+                    got = "uniform:#\(f.color.toHex())"
+                } else {
+                    got = String(format: "uniform:#%@@%.2f", f.color.toHex(), f.opacity)
+                }
+            }
+            #expect(got == wantSummary,
+                    "Operation test '\(name)': fill summary is '\(got)', expected '\(wantSummary)'")
+        }
 
         // checkpoint_equivalence gate (OP_LOG.md §6): the journal must replay to
         // the same document as the snapshot path. Runs on EVERY operations
@@ -1142,6 +1171,12 @@ private func transformedCanonicalDocument() -> Document {
 /// S4 corpus gate's port-symmetry rule exists to catch.
 @Test func operationTspanOps() throws {
     try runOperationFixture("tspan_ops.json")
+}
+
+/// Row 623: per-range fill writes, whole-text fill choice clearing tspan
+/// overrides, and per-range colour / fill-opacity edits.
+@Test func operationTspanFillOps() throws {
+    try runOperationFixture("tspan_fill_ops.json")
 }
 
 /// Symbols P2 operation fixtures (SYMBOLS.md §7): make_symbol, place_instance,

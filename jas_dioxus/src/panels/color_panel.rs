@@ -47,7 +47,16 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) -> Vec<serde_j
         // `complement_active_color` act on the colour the panel shows (the
         // selection's when there is one, else the default paint) and push the
         // result to recent colours as `set_active_color` does.
-        "invert_active_color" | "complement_active_color" => {
+        "invert_active_color" => {
+            if state.edit_fill_in_edit_session("invert") {
+                return Vec::new();
+            }
+            return super::panel_menu::dispatch_yaml_menu("color_panel_content", cmd, addr, state);
+        }
+        "complement_active_color" => {
+            if state.edit_fill_in_edit_session("complement") {
+                return Vec::new();
+            }
             return super::panel_menu::dispatch_yaml_menu("color_panel_content", cmd, addr, state);
         }
         _ => {}

@@ -1431,13 +1431,15 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
 /// `omit_textpath_identity` exactly (per-attribute, exact equality).
 private func omitCharacterAttributeIdentity(
     _ t: Tspan, _ attribute: String,
-    fontFamily: String, fontSize: Double, fontWeight: String, fontStyle: String
+    fontFamily: String, fontSize: Double, fontWeight: String, fontStyle: String,
+    parentFill: Fill?
 ) -> Tspan {
     switch attribute {
     case "font_family" where t.fontFamily == fontFamily,
          "font_size" where t.fontSize == fontSize,
          "font_weight" where t.fontWeight == fontWeight,
-         "font_style" where t.fontStyle == fontStyle:
+         "font_style" where t.fontStyle == fontStyle,
+         "fill" where t.fill != nil && t.effectiveFill(parentFill) == parentFill:
         return tspanClearingCharacterAttribute(t, attribute)
     default:
         return t
@@ -1449,7 +1451,7 @@ private func omitCharacterAttributeIdentity(
 /// splitTspanRange → set the attribute on every targeted tspan → identity
 /// omission (drop overrides equal to the parent's effective value) →
 /// mergeTspans. Attribute names are snake_case (`font_family` /
-/// `font_size` / `font_weight` / `font_style`); unsupported names are
+/// `font_size` / `font_weight` / `font_style` / `fill`); unsupported names are
 /// silently ignored per-tspan. A missing element, a non-Text/TextPath
 /// target, or a range that is inverted or runs past the content is a benign
 /// no-op (never an error) — mirrors Rust `Controller::set_character_attribute`
@@ -1464,7 +1466,8 @@ private func applySetCharacterAttribute(
 
     func rewrite(_ tspans: [Tspan],
                  fontFamily: String, fontSize: Double,
-                 fontWeight: String, fontStyle: String) -> [Tspan]? {
+                 fontWeight: String, fontStyle: String,
+                 parentFill: Fill?) -> [Tspan]? {
         // `splitTspanRange` PRECONDITIONS on an in-bounds range, so an
         // out-of-range op used to TRAP here rather than be the no-op the doc
         // above promises (tspan_ops.json,
@@ -1482,7 +1485,8 @@ private func applySetCharacterAttribute(
                 split[i] = omitCharacterAttributeIdentity(
                     split[i], attribute,
                     fontFamily: fontFamily, fontSize: fontSize,
-                    fontWeight: fontWeight, fontStyle: fontStyle)
+                    fontWeight: fontWeight, fontStyle: fontStyle,
+                    parentFill: parentFill)
             }
         }
         return mergeTspans(split)
@@ -1493,12 +1497,14 @@ private func applySetCharacterAttribute(
     case .text(let t):
         guard let tspans = rewrite(
             t.tspans, fontFamily: t.fontFamily, fontSize: t.fontSize,
-            fontWeight: t.fontWeight, fontStyle: t.fontStyle) else { return }
+            fontWeight: t.fontWeight, fontStyle: t.fontStyle,
+            parentFill: t.fill) else { return }
         newElem = .text(t.withTspans(tspans))
     case .textPath(let tp):
         guard let tspans = rewrite(
             tp.tspans, fontFamily: tp.fontFamily, fontSize: tp.fontSize,
-            fontWeight: tp.fontWeight, fontStyle: tp.fontStyle) else { return }
+            fontWeight: tp.fontWeight, fontStyle: tp.fontStyle,
+            parentFill: tp.fill) else { return }
         newElem = .textPath(tp.withTspans(tspans))
     default:
         return
@@ -2458,6 +2464,31 @@ public func opApply(
             return .missingTarget(id: sourceId)
         }
         targets = [newId]
+    case "set_selection_fill":
+        guard let rawColor = op["color"] else { return reqErr(op, "color") }
+        if rawColor is NSNull {
+            controller.setSelectionFill(nil)
+        } else if let s = rawColor as? String,
+                  let color = Color.fromHex(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            if let rawOp = op["opacity"], !(rawOp is Bool),
+               let opacity = (rawOp as? Double) ?? (rawOp as? Int).map(Double.init) {
+                let clamped = min(1.0, max(0.0, opacity))
+                controller.setSelectionFill(Fill(color: color, opacity: clamped))
+            } else {
+                controller.mapSelectionFill { ColorPanel.recolorFill($0, color) }
+            }
+        }
+    case "edit_selection_color":
+        guard let edit = strField(op, "edit") else { return reqErr(op, "edit") }
+        guard let fillOnTop = requiredBool(op, "fill_on_top") else { return reqErr(op, "fill_on_top") }
+        let opacity: Double? = {
+            guard let raw = op["opacity"], !(raw is Bool) else { return nil }
+            return (raw as? Double) ?? (raw as? Int).map(Double.init)
+        }()
+        if edit == "fill_opacity" && opacity == nil {
+            return reqErr(op, "opacity")
+        }
+        _ = controller.editSelectionColor(edit: edit, fillOnTop: fillOnTop, opacity: opacity)
     // Unknown verb: a malformed/unsupported production payload is skipped rather
     // than crashing. (The harness corpus only carries known verbs, so this never
     // fires under test — the byte-gate would catch a typo.)

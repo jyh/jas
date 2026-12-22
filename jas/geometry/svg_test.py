@@ -1719,6 +1719,214 @@ class Row639OpenUsesTest(absltest.TestCase):
         self.assertEqual(len(tps), 1)
         self.assertGreater(len(tps[0].d), 0)
 
+    def test_opened_use_hands_down_paint_stroke_and_visibility(self):
+        from geometry.element import Layer, Rect, Visibility
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<defs>'
+            '<symbol id="pair" overflow="visible">'
+            '<rect x="10" y="10" width="20" height="10"/>'
+            '<rect x="40" y="10" width="20" height="10" visibility="visible" stroke-width="inherit"/>'
+            '</symbol>'
+            '<symbol id="single" overflow="visible">'
+            '<rect x="10" y="30" width="20" height="10" fill="inherit"/>'
+            '</symbol>'
+            '</defs>'
+            '<use href="#pair" fill="rgb(255,0,0)" stroke="rgb(0,0,255)" stroke-width="4px" visibility="hidden"/>'
+            '<use href="#single" fill="rgb(0,128,0)" stroke="none"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        self.assertIsInstance(doc.layers[0], Layer)
+        r0, r1 = doc.layers[0].children
+        self.assertIsInstance(r0, Rect)
+        self.assertIsInstance(r1, Rect)
+        self.assertEqual(r0.visibility, Visibility.INVISIBLE)
+        self.assertEqual(r1.visibility, Visibility.PREVIEW)
+        self.assertAlmostEqual(r0.fill.color.r, 1.0, places=6)
+        self.assertAlmostEqual(r0.stroke.width, 3.0, places=6)
+        self.assertAlmostEqual(r1.stroke.width, 3.0, places=6)
+        single_r = doc.layers[1].children[0]
+        self.assertIsInstance(single_r, Rect)
+        self.assertAlmostEqual(single_r.fill.color.g, 128.0 / 255.0, places=6)
+
+    def test_soft_vp_clip_promotes_only_when_unsized_symbol_crosses_edge(self):
+        from geometry.element import Layer, Rect
+
+        svg_cross = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<defs><symbol id="s"><rect x="-10" y="10" width="40" height="20"/></symbol></defs>'
+            '<use href="#s"/>'
+            '</svg>'
+        )
+        doc_cross = svg_to_document(svg_cross)
+        self.assertIsInstance(doc_cross.layers[0], Layer)
+        self.assertIsNotNone(doc_cross.layers[0].mask)
+        self.assertIsInstance(doc_cross.layers[0].children[0], Rect)
+
+        # Miter stroke pad crossing the edge also triggers soft viewport clipping
+        # (bounds() alone stays at x=5-3=2 >= 0, while miter pad extends to 2-12=-10 < 0).
+        svg_stroke_cross = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<defs><symbol id="s"><rect x="5" y="10" width="20" height="20" stroke="blue" stroke-width="6"/></symbol></defs>'
+            '<use href="#s"/>'
+            '</svg>'
+        )
+        doc_stroke = svg_to_document(svg_stroke_cross)
+        self.assertIsNotNone(doc_stroke.layers[0].mask)
+
+        # Wholly inside [0, 0, 100, 100] stays on the main <g> road and folds to a bare Rect.
+        svg_inside = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<defs><symbol id="s"><rect x="20" y="20" width="30" height="20"/></symbol></defs>'
+            '<use href="#s"/>'
+            '</svg>'
+        )
+        doc_inside = svg_to_document(svg_inside)
+        self.assertIsNone(doc_inside.layers[0].mask)
+        self.assertIsInstance(doc_inside.layers[0].children[0], Rect)
+        self.assertIsNone(doc_inside.layers[0].children[0].mask)
+
+        # overflow="visible" never clips even when crossing the edge.
+        svg_vis = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<defs><symbol id="s" overflow="visible"><rect x="-10" y="10" width="40" height="20"/></symbol></defs>'
+            '<use href="#s"/>'
+            '</svg>'
+        )
+        doc_vis = svg_to_document(svg_vis)
+        self.assertIsNone(doc_vis.layers[0].mask)
+        self.assertIsNone(doc_vis.layers[0].children[0].mask)
+
+    def test_fold_into_only_child_has_a_place_keeps_clip_and_mask_on_group(self):
+        from geometry.element import Layer, Rect, ReferenceElem
+
+        defs = (
+            '<defs>'
+            '<clipPath id="c"><rect x="0" y="0" width="60" height="60"/></clipPath>'
+            '<mask id="m"><rect x="0" y="0" width="60" height="60" fill="#fff"/></mask>'
+            '<rect id="live" x="0" y="0" width="20" height="10" fill="red" stroke="none"/>'
+            '<symbol id="rot" overflow="visible"><rect x="34" y="34" width="50" height="16" transform="rotate(30 30 30)"/></symbol>'
+            '<symbol id="sub" overflow="visible"><rect x="0" y="0" width="20" height="10"/></symbol>'
+            '<symbol id="nest_open" overflow="visible"><use href="#sub" x="30" y="20"/></symbol>'
+            '<symbol id="nest_live" overflow="visible"><use href="#live" x="30" y="20"/></symbol>'
+            '<symbol id="still" overflow="visible"><rect x="34" y="34" width="50" height="16"/></symbol>'
+            '<symbol id="blended" overflow="visible"><rect x="10" y="10" width="20" height="10" style="mix-blend-mode:multiply"/></symbol>'
+            '</defs>'
+        )
+        wrap = lambda body: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">{defs}{body}</svg>'
+
+        # Rotated child with clip-path or mask keeps clip/mask on the group (Layer 0), not the Rect.
+        d_rot_clip = svg_to_document(wrap('<use href="#rot" clip-path="url(#c)"/>'))
+        self.assertIsNotNone(d_rot_clip.layers[0].mask)
+        self.assertIsInstance(d_rot_clip.layers[0].children[0], Rect)
+        self.assertIsNone(d_rot_clip.layers[0].children[0].mask)
+
+        d_rot_mask = svg_to_document(wrap('<use href="#rot" mask="url(#m)"/>'))
+        self.assertIsNotNone(d_rot_mask.layers[0].mask)
+        self.assertIsNone(d_rot_mask.layers[0].children[0].mask)
+
+        # Nested opened <use> with x/y keeps clip on the group.
+        d_nest_open = svg_to_document(wrap('<use href="#nest_open" clip-path="url(#c)"/>'))
+        self.assertIsNotNone(d_nest_open.layers[0].mask)
+        self.assertIsInstance(d_nest_open.layers[0].children[0], Rect)
+        self.assertIsNone(d_nest_open.layers[0].children[0].mask)
+
+        # Nested live <use> with x/y keeps clip on the group.
+        d_nest_live = svg_to_document(wrap('<use href="#nest_live" clip-path="url(#c)"/>'))
+        self.assertIsNotNone(d_nest_live.layers[0].mask)
+        self.assertIsInstance(d_nest_live.layers[0].children[0], ReferenceElem)
+        self.assertIsNone(d_nest_live.layers[0].children[0].mask)
+
+        # Untransformed child DOES fold the clip onto the Rect.
+        d_still = svg_to_document(wrap('<use href="#still" clip-path="url(#c)"/>'))
+        self.assertIsNone(d_still.layers[0].mask)
+        self.assertIsInstance(d_still.layers[0].children[0], Rect)
+        self.assertIsNotNone(d_still.layers[0].children[0].mask)
+
+        # Group opacity + child mix-blend-mode does NOT fold.
+        d_blend = svg_to_document(wrap('<use href="#blended" opacity="0.5"/>'))
+        self.assertIsInstance(d_blend.layers[0], Layer)
+        self.assertAlmostEqual(d_blend.layers[0].opacity, 0.5, places=6)
+        self.assertAlmostEqual(d_blend.layers[0].children[0].opacity, 1.0, places=6)
+
+
+class Row626CssAndGroupInheritanceTest(absltest.TestCase):
+    """Row 626: the Python reference inherits paint/stroke/visibility from
+    enclosing groups and parses unit lengths on stroke-width like Rust/Swift."""
+
+    def test_group_inherits_visibility_fill_opacity_and_stroke_props(self):
+        from geometry.element import LineCap, Visibility
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<g visibility="hidden" fill="#ff0000" fill-opacity="0.5"'
+            ' stroke="#0000ff" stroke-width="3px" stroke-linecap="round"'
+            ' stroke-dasharray="4 2">'
+            '  <rect id="r1" x="1" y="2" width="30" height="20"/>'
+            '  <rect id="r2" x="1" y="2" width="30" height="20" visibility="visible"'
+            '        stroke-width="x" stroke-dasharray="none"/>'
+            '</g>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r1, r2 = doc.layers[0].children
+        self.assertEqual(r1.visibility, Visibility.INVISIBLE)
+        self.assertAlmostEqual(r1.fill.opacity, 0.5, places=6)
+        self.assertAlmostEqual(r1.stroke.width, 3.0 * 0.75, places=6)
+        self.assertEqual(r1.stroke.linecap, LineCap.ROUND)
+        self.assertEqual(len(r1.stroke.dash_pattern), 2)
+        self.assertAlmostEqual(r1.stroke.dash_pattern[0], 4.0 * 0.75, places=6)
+        self.assertAlmostEqual(r1.stroke.dash_pattern[1], 2.0 * 0.75, places=6)
+        # Child overrides visibility back to visible, drops dasharray with `none`,
+        # and ignores invalid stroke-width="x" (keeping the group's 3px).
+        self.assertEqual(r2.visibility, Visibility.PREVIEW)
+        self.assertAlmostEqual(r2.stroke.width, 3.0 * 0.75, places=6)
+        self.assertEqual(r2.stroke.dash_pattern, ())
+
+    def test_stroke_width_with_px_unit_without_group(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<style>rect { stroke: #0000ff; stroke-width: 3px; }</style>'
+            '<rect x="1" y="2" width="30" height="20"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r = doc.layers[0].children[0]
+        self.assertAlmostEqual(r.stroke.width, 3.0 * 0.75, places=6)
+
+    def test_initial_keyword_percent_opacity_and_px_dash_units(self):
+        from geometry.element import LineCap, Visibility
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+            '<g visibility="hidden" fill="#ff0000" fill-opacity="50%"'
+            ' stroke="#0000ff" stroke-width="2px" stroke-linecap="square"'
+            ' stroke-dasharray="6px 2px" stroke-dashoffset="4px">'
+            '  <rect id="inherited" x="0" y="0" width="10" height="10"/>'
+            '  <rect id="reset" x="0" y="0" width="10" height="10"'
+            '        visibility="initial" fill-opacity="initial" stroke-linecap="initial"/>'
+            '</g>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        layer = doc.layers[0]
+        # Group visibility="hidden" hides shapes inside it, not the group itself.
+        self.assertEqual(layer.visibility, Visibility.PREVIEW)
+        r_inh, r_rst = layer.children
+        self.assertEqual(r_inh.visibility, Visibility.INVISIBLE)
+        self.assertAlmostEqual(r_inh.fill.opacity, 0.5, places=6)
+        self.assertEqual(r_inh.stroke.linecap, LineCap.SQUARE)
+        self.assertEqual(len(r_inh.stroke.dash_pattern), 2)
+        self.assertAlmostEqual(r_inh.stroke.dash_pattern[0], 6.0 * 0.75, places=6)
+        self.assertAlmostEqual(r_inh.stroke.dash_pattern[1], 2.0 * 0.75, places=6)
+        self.assertAlmostEqual(r_inh.stroke.dash_offset, 4.0 * 0.75, places=6)
+        # `initial` resets inherited properties to defaults.
+        self.assertEqual(r_rst.visibility, Visibility.PREVIEW)
+        self.assertAlmostEqual(r_rst.fill.opacity, 1.0, places=6)
+        self.assertEqual(r_rst.stroke.linecap, LineCap.BUTT)
+
 
 if __name__ == "__main__":
     absltest.main()

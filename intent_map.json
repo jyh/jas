@@ -177,8 +177,10 @@
       ]
     },
     "complement_active_color": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "concepts_panel_select": {
       "class": "ui-state",
@@ -462,8 +464,10 @@
       ]
     },
     "invert_active_color": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "layer_options_confirm": {
       "class": "journaling",
@@ -1398,11 +1402,11 @@
     ],
     "by_class": {
       "doc-direct": 5,
-      "journaling": 66,
+      "journaling": 68,
       "native-intercept": 1,
       "preview": 3,
       "tool-lifecycle": 1,
-      "ui-state": 188,
+      "ui-state": 186,
       "view": 6
     },
     "doc_verbs_outside_action_seam": [
@@ -1454,7 +1458,7 @@
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 66,
+    "journaling_actions": 68,
     "native_intercepts": [
       "export_to_pdf"
     ],

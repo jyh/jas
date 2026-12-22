@@ -872,6 +872,62 @@ class SetCharacterAttributeTest(absltest.TestCase):
         self.assertEqual(weights(-1), ["bold", None])
         self.assertEqual(weights(1.5), ["bold", None])
 
+    def test_selection_fill_summary_mixed_when_tspan_fills_differ(self):
+        from document.controller import (
+            FillSummaryMixed, FillSummaryUniform, selection_fill_summary,
+        )
+        from geometry.element import Text
+        from geometry.tspan import Tspan, TSPAN_FILL_NONE
+        black = Fill(RgbColor(0, 0, 0))
+        red = Fill(RgbColor(1, 0, 0))
+        t_mixed = Text(
+            x=0, y=0, content="a b", fill=black,
+            tspans=(Tspan(id=0, content="a "), Tspan(id=1, content="b", fill=red)),
+        )
+        m = self._model(t_mixed)
+        Controller(model=m).select_element((0, 0))
+        self.assertIsInstance(selection_fill_summary(m.document), FillSummaryMixed)
+
+        t_uniform_override = Text(
+            x=0, y=0, content="a b", fill=black,
+            tspans=(Tspan(id=0, content="a ", fill=red), Tspan(id=1, content="b", fill=red)),
+        )
+        m2 = self._model(t_uniform_override)
+        Controller(model=m2).select_element((0, 0))
+        self.assertEqual(selection_fill_summary(m2.document), FillSummaryUniform(fill=red))
+
+        t_none_diff = Text(
+            x=0, y=0, content="ab", fill=black,
+            tspans=(Tspan(id=0, content="a"), Tspan(id=1, content="b", fill=TSPAN_FILL_NONE)),
+        )
+        m3 = self._model(t_none_diff)
+        Controller(model=m3).select_element((0, 0))
+        self.assertIsInstance(selection_fill_summary(m3.document), FillSummaryMixed)
+
+    def test_set_character_attribute_fill_range_and_identity_omission(self):
+        from geometry.element import Text
+        from geometry.tspan import TSPAN_FILL_NONE
+        black = Fill(RgbColor(0, 0, 0))
+        m = self._model(Text(x=0, y=0, content="Hello", fill=black))
+        ctrl = Controller(model=m)
+        ctrl.set_character_attribute((0, 0), 1, 4, "fill", "#ff0000")
+        tspans = m.document.get_element((0, 0)).tspans
+        self.assertEqual([t.content for t in tspans], ["H", "ell", "o"])
+        self.assertIsNone(tspans[0].fill)
+        self.assertEqual(tspans[1].fill, Fill(RgbColor(1, 0, 0)))
+        self.assertIsNone(tspans[2].fill)
+
+        ctrl.set_character_attribute((0, 0), 1, 4, "fill", "none")
+        tspans = m.document.get_element((0, 0)).tspans
+        self.assertEqual(tspans[1].fill, TSPAN_FILL_NONE)
+
+        # Setting back to parent fill (#000000) omits identity and merges.
+        ctrl.set_character_attribute((0, 0), 1, 4, "fill", "#000000")
+        tspans = m.document.get_element((0, 0)).tspans
+        self.assertEqual(len(tspans), 1)
+        self.assertEqual(tspans[0].content, "Hello")
+        self.assertIsNone(tspans[0].fill)
+
 
 class SelectAllTopLevelTest(absltest.TestCase):
     """Select All selects every unlocked, visible TOP-LEVEL object, a group
@@ -1934,6 +1990,29 @@ class FillStrokeControllerTest(absltest.TestCase):
         summary = selection_stroke_summary(doc)
         self.assertIsInstance(summary, StrokeSummaryUniform)
         self.assertIsNone(summary.stroke)
+
+    def test_edit_selection_color_noop_returns_false_and_leaves_no_undo(self):
+        from geometry.element import Fill
+        rect = Rect(x=0, y=0, width=10, height=10, fill=Fill(RgbColor(0, 0, 0)))
+        layer = Layer(children=(rect,))
+        doc = Document(layers=(layer,))
+        model = Model(document=doc)
+        ctrl = Controller(model=model)
+        # Empty selection -> False, no undo.
+        self.assertFalse(ctrl.edit_selection_color("invert", True))
+        self.assertFalse(model.can_undo)
+        ctrl.set_selection(frozenset({ElementSelection.all((0, 0))}))
+        # Black is already grayscale and achromatic (complement no-op) -> False, no undo.
+        self.assertFalse(ctrl.edit_selection_color("grayscale", True))
+        self.assertFalse(ctrl.edit_selection_color("complement", True))
+        # Unknown edit or invalid fill_opacity -> False, no undo.
+        self.assertFalse(ctrl.edit_selection_color("bogus", True))
+        self.assertFalse(ctrl.edit_selection_color("fill_opacity", True, None))
+        self.assertFalse(ctrl.edit_selection_color("fill_opacity", True, True))
+        self.assertFalse(model.can_undo)
+        # Invert black -> white -> True, pushes undo.
+        self.assertTrue(ctrl.edit_selection_color("invert", True))
+        self.assertTrue(model.can_undo)
 
 
 class MaskLifecycleTest(absltest.TestCase):

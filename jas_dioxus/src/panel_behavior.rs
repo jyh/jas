@@ -546,8 +546,8 @@ impl EffectHost for EngineHost {
         }
         // The Gradient panel (`gradient_host`, GRADIENT.md §Fill-type
         // coupling): the selection's own gradient, or the seed when it is
-        // solid/none, with the written key applied. A library tile writes six
-        // keys, so six calls; each reads the gradient the last one wrote.
+        // solid/none, with the written key applied. A library's tile writes the
+        // whole gradient, which the panel shows also where nothing is selected.
         if gradient_host::is_render_key(key) {
             let fill_on_top = store.get("fill_on_top").as_bool().unwrap_or(true);
             let value = store.get(key).clone();
@@ -555,6 +555,11 @@ impl EffectHost for EngineHost {
                 model.begin_txn();
             }
             gradient_host::apply_render_key(model, fill_on_top, key, &value);
+            if let Some(g) = Some(&value).filter(|_| key == gradient_host::VALUE_KEY).and_then(gradient_host::gradient_from_library) {
+                for (field, v) in gradient_host::panel_values(&g) {
+                    store.set_panel(GRADIENT_PANEL, &field, v);
+                }
+            }
             return;
         }
         // The slider's finished gesture (WIDGET_EVENTS.md §The stops kind): the

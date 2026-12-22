@@ -30,12 +30,27 @@ use serde_json::{json, Value};
 pub const GRADIENT_PANEL: &str = "gradient_panel_content";
 
 /// The global `state.*` keys whose write reaches the selection: the six the
-/// panel's widgets and library tiles `set`. Swift's `gradientRenderKeys` is
-/// the same set.
+/// panel's widgets `set`, and the whole gradient that a library's tile does.
+/// Swift's `gradientRenderKeys` is the same set.
 pub const GRADIENT_RENDER_KEYS: &[&str] = &[
     "gradient_type", "gradient_angle", "gradient_aspect_ratio",
-    "gradient_method", "gradient_dither", "gradient_stroke_sub_mode",
+    "gradient_method", "gradient_dither", "gradient_stroke_sub_mode", VALUE_KEY,
 ];
+
+/// The key whose value is a whole gradient, as a library holds it: its stops too,
+/// and where a radial stands (GRADIENT.md, GRADIENT_TILE).
+pub const VALUE_KEY: &str = "gradient_value";
+
+/// A library's gradient: the canonical form but for its colours, which are the
+/// YAML's `#rrggbb`. As a `set` writes it: a whole object is its JSON text in the
+/// expression language. `None` without two stops. One from before there was a radius
+/// reads as such a document does.
+pub fn gradient_from_library(v: &Value) -> Option<Gradient> {
+    let read = v.as_str().map(serde_json::from_str::<Value>);
+    let v = match &read { Some(Ok(object)) => object, Some(Err(_)) => return None, None => v };
+    let stops = stops_from_json(v.get("stops")?).filter(|s| s.len() >= 2)?;
+    Some(Gradient { stops, ..*crate::geometry::test_json::parse_gradient(v)? })
+}
 
 /// True when `key` is one of [`GRADIENT_RENDER_KEYS`].
 pub fn is_render_key(key: &str) -> bool {
@@ -168,6 +183,7 @@ pub fn set_render_field(g: &mut Gradient, key: &str, value: &Value) -> bool {
         "gradient_method" => parse(value).map(|m| g.method = m).is_some(),
         "gradient_dither" => value.as_bool().map(|b| g.dither = b).is_some(),
         "gradient_stroke_sub_mode" => parse(value).map(|m| g.stroke_sub_mode = m).is_some(),
+        VALUE_KEY => gradient_from_library(value).map(|whole| *g = whole).is_some(),
         _ => false,
     }
 }
@@ -269,7 +285,14 @@ pub fn live_values(doc: &Document, fill_on_top: bool) -> serde_json::Map<String,
         SelectionGradient::Uniform(g) => { m.insert("preview_state".into(), json!(false)); g }
         SelectionGradient::Solid(c) => { m.insert("preview_state".into(), json!(true)); seed_gradient(c) }
     };
+    m.append(&mut panel_values(&g));
+    m
+}
+
+/// The panel's fields that show `g`.
+pub fn panel_values(g: &Gradient) -> serde_json::Map<String, Value> {
     fn name(v: impl serde::Serialize) -> Value { serde_json::to_value(v).unwrap_or(Value::Null) }
+    let mut m = serde_json::Map::new();
     m.insert("type".into(), name(g.gtype));
     m.insert("angle".into(), json!(g.angle));
     m.insert("aspect_ratio".into(), json!(g.aspect_ratio));

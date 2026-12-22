@@ -756,16 +756,6 @@ pub(super) fn push_num(s: &mut String, n: f64) {
     }
 }
 
-pub(super) fn push_cm(s: &mut String, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) {
-    push_num(s, a);
-    push_num(s, b);
-    push_num(s, c);
-    push_num(s, d);
-    push_num(s, e);
-    push_num(s, f);
-    s.push_str("cm\n");
-}
-
 // ── PDF object table builder ──────────────────────────────────
 
 pub(super) struct PdfBuilder {

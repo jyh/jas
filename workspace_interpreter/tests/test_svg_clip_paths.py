@@ -41,6 +41,7 @@ def _find_with_parent(nodes, target_id, parent=None):
 
 
 def _assert_white_opaque_fill_only(elem, label: str):
+    assert getattr(elem, "id", None) is None, f"{label}: clip subtree element must have id=None, got {elem.id!r}"
     if isinstance(elem, Group):
         for c in elem.children:
             _assert_white_opaque_fill_only(c, label)

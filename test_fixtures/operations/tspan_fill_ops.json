@@ -1,0 +1,788 @@
+[
+  {
+    "name": "set_character_attribute_fill_range",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#ff0000"
+      }
+    ],
+    "expected_json": "tspan_fill_range_red_expected.json"
+  },
+  {
+    "name": "set_character_attribute_fill_none_range",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "none"
+      }
+    ],
+    "expected_json": "tspan_fill_range_none_expected.json"
+  },
+  {
+    "name": "set_character_attribute_fill_identity_omits_and_merges",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#000000"
+      }
+    ],
+    "expected_json": "tspan_fill_identity_merged_expected.json"
+  },
+  {
+    "name": "set_selection_fill_clears_tspan_overrides",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 4,
+        "char_end": 5,
+        "attribute": "fill",
+        "value": "none"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#00aa00"
+      }
+    ],
+    "expected_json": "tspan_fill_set_selection_clears_expected.json"
+  },
+  {
+    "name": "set_selection_fill_with_opacity_clears_tspan_overrides",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#00aa00",
+        "opacity": 0.5
+      }
+    ],
+    "expected_json": "tspan_fill_set_selection_opacity_expected.json"
+  },
+  {
+    "name": "set_selection_fill_none_clears_tspan_overrides",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": null
+      }
+    ],
+    "expected_json": "tspan_fill_set_selection_none_expected.json"
+  },
+  {
+    "name": "set_selection_fill_preserves_non_fill_tspan_attrs",
+    "setup_svg": "setup_text_ab_bold_b.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 2,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#0000ff"
+      }
+    ],
+    "expected_json": "tspan_fill_set_selection_keeps_bold_expected.json"
+  },
+  {
+    "name": "edit_selection_color_invert_per_range",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 3,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 3,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "none"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_edit_invert_expected.json"
+  },
+  {
+    "name": "edit_selection_color_complement_per_range",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 3,
+        "attribute": "fill",
+        "value": "#c86432"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 3,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "none"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "complement",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_edit_complement_expected.json"
+  },
+  {
+    "name": "edit_selection_color_grayscale_per_range",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 3,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 3,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "none"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "grayscale",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_edit_grayscale_expected.json"
+  },
+  {
+    "name": "edit_selection_color_fill_opacity_per_range",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 1,
+        "char_end": 3,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [
+          0,
+          0
+        ],
+        "char_start": 3,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "none"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "fill_opacity",
+        "fill_on_top": true,
+        "opacity": 0.5
+      }
+    ],
+    "expected_json": "tspan_fill_edit_opacity_expected.json"
+  },
+  {
+    "name": "edit_selection_color_stroke_invert",
+    "setup_svg": "rect_muted_fill.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          0
+        ]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": false
+      }
+    ],
+    "expected_json": "tspan_fill_edit_stroke_invert_expected.json"
+  },
+  {
+    "name": "text_path_set_selection_fill_clears_tspan_override",
+    "setup_svg": "text_path_with_tspans.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 8,
+        "char_end": 14,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#0000ff"
+      }
+    ],
+    "expected_json": "tspan_fill_text_path_set_selection_expected.json",
+    "expected_fill_summary": "uniform:#0000ff"
+  },
+  {
+    "name": "text_path_edit_selection_color_invert_per_range",
+    "setup_svg": "text_path_with_tspans.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 8,
+        "char_end": 14,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_text_path_invert_expected.json",
+    "expected_fill_summary": "mixed"
+  },
+  {
+    "name": "text_path_uniform_summary_after_single_colour",
+    "setup_svg": "text_path_with_tspans.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 0,
+        "char_end": 14,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      }
+    ],
+    "expected_json": "tspan_fill_text_path_uniform_summary_expected.json",
+    "expected_fill_summary": "uniform:#ff0000"
+  },
+  {
+    "name": "transformed_text_set_selection_fill_clears_tspan_override",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "scale_transform",
+        "sx": 2.0,
+        "sy": 2.0,
+        "rx": 0.0,
+        "ry": 0.0,
+        "scale_strokes": false,
+        "scale_corners": false,
+        "wrap": true
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#0000ff"
+      }
+    ],
+    "expected_json": "tspan_fill_transformed_set_selection_expected.json",
+    "expected_fill_summary": "uniform:#0000ff"
+  },
+  {
+    "name": "transformed_text_edit_selection_color_invert_per_range",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "scale_transform",
+        "sx": 2.0,
+        "sy": 2.0,
+        "rx": 0.0,
+        "ry": 0.0,
+        "scale_strokes": false,
+        "scale_corners": false,
+        "wrap": true
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_transformed_invert_expected.json",
+    "expected_fill_summary": "mixed"
+  },
+  {
+    "name": "edit_selection_color_grayscale_omits_parent_and_merges_equal_ranges",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#808080"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 1,
+        "char_end": 2,
+        "attribute": "fill",
+        "value": "#ff5800"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 2,
+        "char_end": 3,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 3,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "#008200"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "grayscale",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_edit_grayscale_merges_expected.json",
+    "expected_fill_summary": "mixed"
+  },
+  {
+    "name": "none_range_in_none_text_omits_and_merges",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": null
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 1,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "none"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      }
+    ],
+    "expected_json": "tspan_fill_none_in_none_expected.json",
+    "expected_fill_summary": "uniform:none"
+  },
+  {
+    "name": "none_range_in_none_text_with_colored_word_invert",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": null
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 1,
+        "char_end": 3,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 3,
+        "char_end": 4,
+        "attribute": "fill",
+        "value": "none"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_none_in_none_invert_expected.json",
+    "expected_fill_summary": "mixed"
+  },
+  {
+    "name": "selection_fill_summary_skips_empty_tspan_between_blue",
+    "setup_svg": "setup_text_empty_tspan_between_blue.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      }
+    ],
+    "expected_json": "tspan_fill_summary_empty_tspan_expected.json",
+    "expected_fill_summary": "uniform:#0000ff"
+  },
+  {
+    "name": "edit_selection_color_noop_leaves_no_undo_step",
+    "setup_svg": "setup_text_hello.svg",
+    "unbracketed": true,
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "grayscale",
+        "fill_on_top": true
+      },
+      {
+        "op": "select_rect",
+        "x": -100,
+        "y": -100,
+        "width": 1,
+        "height": 1,
+        "extend": false
+      }
+    ],
+    "expected_json": "tspan_fill_edit_noop_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "name": "edit_selection_color_stroke_opacity",
+    "setup_svg": "rect_muted_fill.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "fill_opacity",
+        "fill_on_top": false,
+        "opacity": 0.25
+      }
+    ],
+    "expected_json": "tspan_fill_edit_stroke_opacity_expected.json"
+  },
+  {
+    "name": "edit_selection_color_fill_opacity_clamped_above_one",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#ff0000",
+        "opacity": 0.5
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "fill_opacity",
+        "fill_on_top": true,
+        "opacity": 1.5
+      }
+    ],
+    "expected_json": "tspan_fill_edit_opacity_clamped_expected.json",
+    "expected_fill_summary": "uniform:#ff0000"
+  },
+  {
+    "name": "set_selection_fill_preserves_half_opacity",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#ff0000",
+        "opacity": 0.5
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#0000ff"
+      }
+    ],
+    "expected_json": "tspan_fill_set_selection_keeps_opacity_expected.json",
+    "expected_fill_summary": "uniform:#0000ff@0.50"
+  },
+  {
+    "name": "text_area_two_para_colored_word_set_fill_and_invert",
+    "setup_svg": "text_area_two_para.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 4,
+        "char_end": 8,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#00aa00"
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_two_para_set_fill_invert_expected.json",
+    "expected_fill_summary": "uniform:#ff55ff"
+  },
+  {
+    "name": "text_area_two_para_colored_word_invert_keeps_paragraphs",
+    "setup_svg": "text_area_two_para.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 47,
+        "char_end": 54,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_two_para_colored_invert_expected.json",
+    "expected_fill_summary": "mixed"
+  }
+]
