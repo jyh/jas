@@ -90,9 +90,8 @@ func gradientDragTo(_ model: Model, fillOnTop: Bool, handle: GradientHandle?,
             }
         }
     }
-    let changed = written.filter { doc.getElement($0.0) != $0.1 }
-    if !changed.isEmpty {
-        model.editDocument(changed.reduce(doc) { $0.replaceElement($1.0, with: $1.1) })
+    if !written.isEmpty {
+        model.editDocument(written.reduce(doc) { $0.replaceElement($1.0, with: $1.1) })
     }
 }
 

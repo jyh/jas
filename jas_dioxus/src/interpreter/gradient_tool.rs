@@ -104,9 +104,8 @@ pub fn drag_to(model: &mut Model, fill_on_top: bool, handle: Option<Handle>, pre
                 .map(|g| (one.path.clone(), with_active(&one.elem, fill_on_top, g)))
         }).collect(),
     };
-    let changed: Vec<_> = written.into_iter().filter(|(path, elem)| doc.get_element(path) != Some(elem)).collect();
-    if !changed.is_empty() {
-        model.edit_document(changed.into_iter().fold(doc, |d, (path, elem)| d.replace_element(&path, elem)));
+    if !written.is_empty() {
+        model.edit_document(written.into_iter().fold(doc, |d, (path, elem)| d.replace_element(&path, elem)));
     }
 }
 

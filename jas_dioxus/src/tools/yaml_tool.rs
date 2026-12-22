@@ -2711,6 +2711,78 @@ mod tests {
         assert_eq!(tool.tool_state("mode"), &serde_json::json!("gone"));
     }
 
+    /// What the Gradient tool draws over the drawing, against the reference's
+    /// places on the screen (`test_fixtures/gradient_tool/overlay.json`): each
+    /// handle's mark in its own form, a radial's oval, the lines between them,
+    /// and nothing where nothing has handles. Swift reads the same corpus.
+    #[test]
+    fn gradient_tool_overlay_corpus() {
+        use crate::geometry::element::PathCommand;
+        use crate::painter::recording::{Command, RecordingPainter};
+        type P = (f64, f64);
+        let fixture = |p: &str| std::fs::read_to_string(format!("{}/../test_fixtures/{p}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let corpus: serde_json::Value = serde_json::from_str(&fixture("gradient_tool/overlay.json")).unwrap();
+        let point = |v: &serde_json::Value| (v[0].as_f64().unwrap(), v[1].as_f64().unwrap());
+        let near = |a: &P, b: &P| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 13);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let mut doc = match case["setup_test_json"].as_str() {
+                Some(f) => crate::geometry::test_json::test_json_to_document(&fixture(&format!("expected/{f}"))),
+                None => crate::geometry::svg::svg_to_document(&fixture(&format!("svg/{}", case["setup_svg"].as_str().unwrap()))),
+            };
+            doc.selection = case["selection"].as_array().unwrap().iter().map(|p| {
+                crate::document::document::ElementSelection::all(p.as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect())
+            }).collect();
+            let mut model = Model::new(doc, None);
+            let view = |k: &str| case["view"][k].as_f64().unwrap();
+            (model.zoom_level, model.view_offset_x, model.view_offset_y) = (view("zoom_level"), view("view_offset_x"), view("view_offset_y"));
+            let mut tool = YamlTool::from_workspace_tool(ws.data().pointer("/tools/gradient").unwrap()).unwrap();
+            tool.activate(&mut model);
+            tool.sync_global_state(serde_json::json!({"fill_on_top": case["fill_on_top"]}).as_object().unwrap());
+            let mut rec = RecordingPainter::new();
+            let mut ctx = OverlayCtx::new(&mut rec);
+            tool.draw_overlay(&model, &mut ctx);
+            ctx.finish();
+            let points = |path: &[PathCommand]| -> Vec<P> {
+                path.iter().filter_map(|c| match c { PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => Some((*x, *y)), _ => None }).collect()
+            };
+            let (mut marks, mut lines, mut ovals): (Vec<(&str, P)>, Vec<Vec<P>>, Vec<Vec<P>>) = Default::default();
+            for c in rec.commands() {
+                match c {
+                    Command::FillEllipseArc { arc, .. } => marks.push((if arc.rx > 4.0 { "circle" } else { "small circle" }, (arc.cx, arc.cy))),
+                    Command::FillPath { path, .. } => {
+                        let p = points(path);
+                        let mid = (p.iter().map(|q| q.0).sum::<f64>() / 4.0, p.iter().map(|q| q.1).sum::<f64>() / 4.0);
+                        marks.push((if (p[0].0 - mid.0).abs() < 1e-9 { "diamond" } else { "square" }, mid));
+                    }
+                    // The blue line, over its white casing.
+                    Command::StrokePath { path, stroke, .. } if stroke.width == 1.0 => {
+                        let p = points(path);
+                        if p.len() == 2 { lines.push(p) } else { ovals.push([0, 1, 2, 3].map(|k| p[k * p.len() / 4]).to_vec()) }
+                    }
+                    _ => {}
+                }
+            }
+            let at = |h: &str| case["marks"].get(h).map(point);
+            let form = |h: &str| match h { "start" | "center" => "circle", "end" | "first" => "square", "second" => "small circle", _ => "diamond" };
+            let want: Vec<(&str, P)> = case["marks"].as_object().unwrap().iter().map(|(h, p)| (form(h), point(p))).collect();
+            assert_eq!(marks.len(), want.len(), "{name}: {marks:?}");
+            for (f, p) in &want {
+                assert!(marks.iter().any(|(g, q)| f == g && near(p, q)), "{name}: a {f} at {p:?} in {marks:?}");
+            }
+            let joined: Vec<Vec<P>> = [("start", "end"), ("center", "first"), ("center", "focus")].iter()
+                .filter_map(|(a, b)| Some(vec![at(a)?, at(b)?])).collect();
+            assert_eq!(lines.len(), joined.len(), "{name}: {lines:?}");
+            assert!(lines.iter().zip(&joined).all(|(l, w)| l.iter().zip(w).all(|(a, b)| near(a, b))), "{name}: {lines:?}");
+            let oval: Vec<P> = case["oval"].as_array().unwrap().iter().map(point).collect();
+            assert_eq!(ovals.len(), usize::from(!oval.is_empty()), "{name}: {ovals:?}");
+            assert!(ovals.iter().all(|o| o.iter().zip(&oval).all(|(a, b)| near(a, b))), "{name}: {ovals:?}, not {oval:?}");
+        }
+    }
+
     /// Another tool chosen during a smoothing drag keeps the work, as one step
     /// committed THEN: a gesture left in flight would take the next tool's
     /// edits into it (row 526). Swift: `leavingTheToolEndsItsGesture`.
