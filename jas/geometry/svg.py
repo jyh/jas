@@ -3451,8 +3451,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
 
     def paired_radii() -> tuple[float, float]:
         def opt_r(attr: str) -> float | None:
-            v = _parse_svg_number(node.get(attr))
-            return v if v is not None and v >= 0.0 else None
+            return _parse_svg_number(node.get(attr))
 
         rx_raw, ry_raw = opt_r("rx"), opt_r("ry")
         if rx_raw is not None and ry_raw is None:
