@@ -2685,6 +2685,16 @@ pub(crate) mod tests {
         let (red, off) = (b.chunks(3).filter(|p| p[0] > 200 && p[1] < 60).count(), apart(width, 3, &a, &b));
         if red < 200 || off > 0 { wrong.push(format!("gradients on a page that knocks out: {off} pixels differ, {red} are red where it does not")); }
         compared += 1;
+        // A drawing made in small units, under the small scale that brings it to the
+        // page, is where the same one in the page's units is.
+        let square = |body: &str| printed_page(&open("", body));
+        let (Some((width, a)), Some((_, b))) = (
+            square("<g transform=\"scale(.0012345)\"><rect x=\"81004.4552\" y=\"202511.1381\" width=\"97205.3463\" height=\"64803.5642\"/></g>"),
+            square("<g><rect x=\"100\" y=\"250\" width=\"120\" height=\"80\"/></g>"),
+        ) else { return };
+        let (black, off) = (b.chunks(3).filter(|p| p[0] < 60).count(), apart(width, 3, &a, &b));
+        if black < 5000 || off > 0 { wrong.push(format!("under a small scale: {off} pixels differ of {black} black")); }
+        compared += 1;
         // The drawing stops at the bleed: the marks have the rest of the page.
         let mut doc = open("", "<rect x=\"-400\" y=\"-400\" width=\"1200\" height=\"1200\" fill=\"rgb(220,20,60)\" stroke=\"none\"/>");
         let mut board = crate::document::artboard::Artboard::default_with_id("a".into());
