@@ -1117,9 +1117,9 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         let gain = readPrefNumber("scrubby_zoom_gain", default: 144.0)
         let minZoom = readPrefNumber("min_zoom", default: 0.1)
         let maxZoom = readPrefNumber("max_zoom", default: 64.0)
-        let initialZoom = readToolZoomState(ctx, "initial_zoom", default: 1.0)
-        let initialOffx = readToolZoomState(ctx, "initial_offx", default: 0.0)
-        let initialOffy = readToolZoomState(ctx, "initial_offy", default: 0.0)
+        let initialZoom = readToolZoomState(store, "initial_zoom", default: 1.0)
+        let initialOffx = readToolZoomState(store, "initial_offx", default: 0.0)
+        let initialOffy = readToolZoomState(store, "initial_offy", default: 0.0)
         let dx = cursorX - pressX
         let direction = (altAtPress != altHeld) ? -1.0 : 1.0
         let factor = exp(dx * direction / gain)
@@ -3790,16 +3790,12 @@ public enum ViewportPrefOverride {
     @TaskLocal public static var values: [String: Double] = [:]
 }
 
-/// Read a numeric tool.zoom.<key> from the eval context. Used by
+/// Read a numeric tool.zoom.<key> from the tool's store. Used by
 /// doc.zoom.scrubby to recover the zoom + offset snapshot taken at
-/// mousedown.
-internal func readToolZoomState(_ ctx: [String: Any], _ key: String, default defaultValue: Double) -> Double {
-    if let tool = ctx["tool"] as? [String: Any],
-       let zoom = tool["zoom"] as? [String: Any],
-       let n = zoom[key] as? NSNumber {
-        return n.doubleValue
-    }
-    return defaultValue
+/// mousedown. An event's own scope holds no `tool`: read from there, every
+/// drag began at 100 % and the origin. Rust's `read_tool_zoom_state`.
+internal func readToolZoomState(_ store: StateStore, _ key: String, default defaultValue: Double) -> Double {
+    (store.getTool("zoom", key) as? NSNumber)?.doubleValue ?? defaultValue
 }
 
 /// Compute fit-to-viewport zoom + pan that places the document

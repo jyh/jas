@@ -617,6 +617,8 @@ impl CanvasTool for YamlTool {
         }
         if let Some(root) = eval_ctx.as_object_mut() {
             root.insert("active_document".into(), active_document);
+            // A guard may read a preference, as a handler does (the Zoom tool's marquee).
+            root.insert("preferences".into(), crate::interpreter::preferences::current());
             if let Some(state) = root.get_mut("state").and_then(|s| s.as_object_mut()) {
                 state.extend(self.app_state.borrow().clone());
             }
@@ -2866,6 +2868,31 @@ mod tests {
              (zoom={z}, off=({}, {}))",
             model.view_offset_x, model.view_offset_y,
         );
+    }
+
+    /// The Zoom tool's rectangle says what a marquee will fit; a drag that zooms as it goes
+    /// (`preferences.viewport.scrubby_zoom`, the default) has none.
+    #[test]
+    fn a_zoom_drag_draws_its_rectangle_only_when_it_is_a_marquee() {
+        use crate::interpreter::preferences::load_overrides_json;
+        use crate::painter::recording::RecordingPainter;
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let drawn = |overrides: &str| {
+            load_overrides_json(overrides);
+            let mut tool = YamlTool::from_workspace_tool(ws.data().pointer("/tools/zoom").unwrap()).unwrap();
+            let mut model = Model::default();
+            tool.activate(&mut model);
+            tool.on_press(&mut model, 10.0, 10.0, false, false);
+            tool.on_move(&mut model, 50.0, 40.0, false, false, true);
+            let mut rec = RecordingPainter::new();
+            let mut ctx = OverlayCtx::new(&mut rec);
+            tool.draw_overlay(&model, &mut ctx);
+            ctx.finish();
+            load_overrides_json("{}");
+            !rec.commands().is_empty()
+        };
+        assert!(drawn(r#"{"viewport.scrubby_zoom": false}"#), "a marquee has its rectangle");
+        assert!(!drawn("{}"), "a drag that zooms as it goes has none");
     }
 
     #[test]
