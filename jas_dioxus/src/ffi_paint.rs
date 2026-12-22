@@ -1890,14 +1890,26 @@ mod tests {
     #[test]
     fn a_thing_is_blended_once_as_a_whole() {
         let mut wrong = vec![];
-        for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
+        // Direct2D reads a gradient at a place for each pixel of its length, so at a
+        // turn of a steep one a colour stands a third of a pixel off: 11 of 255.
+        // Drawn nine times as large it is where the corpus has it. The drawings are 75
+        // points across, and the corpus has the colour in the middle of a point.
+        const DOTS: u32 = 9;
+        const SIDE: u32 = 76 * DOTS;
+        let larger = crate::geometry::element::Transform { a: f64::from(DOTS), b: 0.0, c: 0.0, d: f64::from(DOTS), e: 0.0, f: 0.0 };
+        for (name, mut doc, at) in crate::document::paint::blend_corpus::cases() {
+            for layer in &mut doc.layers {
+                let own = &mut layer.common_mut().transform;
+                *own = Some(own.map_or(larger, |t| larger.multiply(&t)));
+            }
             let (dev, ctx) = warp();
-            let t = tex_wh(&dev, false, 100, 100);
+            let t = tex_wh(&dev, false, SIDE, SIDE);
             let surface: IDXGISurface = t.cast().expect("surface");
-            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, 100.0, 100.0) };
+            let rc = unsafe { jas_paint_document_for_test(surface.as_raw(), &doc, SIDE as f32, SIDE as f32) };
             assert_eq!(rc, JAS_PAINT_OK, "{name}");
-            let px = read_wh(&dev, &ctx, &t, 100, 100);
-            wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| rgb_at_w(&px, x, y, 100).into()));
+            let px = read_wh(&dev, &ctx, &t, SIDE, SIDE);
+            let middle = |n: u32| n * DOTS + DOTS / 2;
+            wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| rgb_at_w(&px, middle(x), middle(y), SIDE).into()));
         }
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }

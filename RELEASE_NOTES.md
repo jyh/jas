@@ -22,6 +22,48 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-21 — a gradient under a mask is in its place in a PDF (web and Windows) (#1459)
+
+**Affects:** PDF files that the web and Windows apps print or export, where a gradient
+is on something with an opacity mask, on something that is put down as a whole (a group
+that fades or blends), or on a page that is a knockout group.
+
+**What changed.** Such a gradient was in the wrong place. In a Mac's Preview and on its
+printers it was often one flat colour. On a page that is a knockout group it was wrong
+in every reader. It is where the drawing has it now, in every reader that was asked:
+Quartz (Preview), poppler and Ghostscript. **Export such a file again to mend it.** The
+macOS app's own PDF was right.
+
+**Pinned by:** `a_gradient_is_placed_on_the_page_in_any_group` and
+`the_printed_page_is_the_drawing`.
+
+## 2026-12-21 — a gradient that repeats or reflects goes on doing so (every app) (#1459)
+
+**Affects:** SVG files of other programs with a `spreadMethod` of `repeat` or
+`reflect` on a gradient that ends inside its shape.
+
+**What changed.** Such a gradient was drawn once, and its last colour went on to the
+edge of the shape. It is said again now, as often as the shape needs, on the screen,
+in the PDF and in the file we save.
+
+**Pinned by:** `test_fixtures/paint/spreads.json`, compared with Chrome's drawing.
+
+## 2026-12-21 — a round gradient stands where its file says, and can be an oval (every app) (#1459)
+
+**Affects:** SVG files of other programs with a radial gradient that is off the middle
+of its shape, has a focus, has a transform, or is on a shape that is not square. In a
+drawing of ours, a radial whose *Aspect Ratio* was changed in the Gradient panel on or
+after 2026-12-21.
+
+**What changed.** Every radial was a circle on the middle of its shape. It has its
+centre, its focus and its oval now, on the screen, in the PDF and in the file we save.
+*Aspect Ratio* on a radial makes an oval, as the panel always said, and *Angle* turns it;
+it made the circle larger or smaller. **A drawing saved before this looks as it did:**
+the number that was a radius is read as one.
+
+**Pinned by:** `test_fixtures/paint/radials.json`, compared with Chrome's drawing, and
+`test_fixtures/svg_gradients/radial_fields.json`.
+
 ## 2026-12-21 — a coloured word's own underline takes the word's colour (every app) (#1456)
 
 **Affects:** SVG files with a coloured `<tspan>` that declares `text-decoration` (`underline` or `line-through`), or both `<text>` and `<tspan>` declaring it.

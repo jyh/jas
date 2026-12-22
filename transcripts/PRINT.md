@@ -232,7 +232,9 @@ the page, and what that one did not know was left out with no word said.
 - **Compositing.** Every blending mode, opacity, opacity mask, gradient and page
   setting of the canvas, live: the PDF holds groups, soft masks and shadings, not a
   picture. A page set to knock out is its layers, each less what those above it
-  cover. On the Mac a mask, and a gradient that fades, go through a picture at 288
+  cover. Every group in the file has the page's own space for its own, and a mask is
+  set in that space: PDF places a gradient in the space of its group and the Mac's
+  readers place it on the page, so the two have to be one. On the Mac a mask, and a gradient that fades, go through a picture at 288
   to the inch, and a page set to knock out is a picture whole, as the system's PDF
   has no such compositing to give.
 - **Colour.** Composite RGB (inks are phase 3).

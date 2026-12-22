@@ -81,27 +81,117 @@ fn radial_grad() -> Box<Gradient> {
     })
 }
 
-/// A radial is a circle on the middle of the box, as wide as its two numbers
-/// say together, and one from a file of before is as wide as it was.
+/// An oval on a stroke is one bracket: the gradient over all that the stroke can
+/// reach, under the oval's frame, and the drawing in white as its mask, whole and
+/// once. What hides the line inside a hollow arrowhead is white on the page and
+/// black in the mask, where white is what shows. A circle needs no bracket.
+#[test]
+fn an_oval_on_a_stroke_is_drawn_through_its_mask() {
+    use crate::painter::{Brush, Mask};
+    let painted = |ratio: f64, head: Arrowhead| {
+        let mut s = stroke(Color::BLACK, 8.0);
+        s.end_arrow = head;
+        s.opacity = 0.5;
+        let mut p = RecordingPainter::new();
+        emit_element(&mut p, &Element::Line(LineElem {
+            x1: 40.0, y1: 100.0, x2: 200.0, y2: 100.0, stroke: Some(s), width_points: vec![], common: common(),
+            stroke_gradient: Some(Box::new(Gradient { aspect_ratio: ratio, ..*radial_grad() })),
+        }), 1.0);
+        p.commands().to_vec()
+    };
+    let white = |c: &Command| matches!(c, Command::FillPath { brush: Brush::Solid(c), .. } if *c == Color::WHITE);
+    let black = |c: &Command| matches!(c, Command::FillPath { brush: Brush::Solid(c), .. } if *c == Color::BLACK);
+
+    let circle = painted(100.0, Arrowhead::OpenSquare);
+    assert!(!circle.iter().any(|c| matches!(c, Command::PushIsolatedLayer { .. } | Command::PushMaskLayer { .. })), "{circle:?}");
+
+    let oval = painted(50.0, Arrowhead::OpenSquare);
+    let at = |f: &dyn Fn(&Command) -> bool| oval.iter().position(|c| f(c)).unwrap_or_else(|| panic!("not there: {oval:?}"));
+    let (layer, mask) = (at(&|c| matches!(c, Command::PushIsolatedLayer { alpha, .. } if *alpha == 1.0)), at(&|c| matches!(c, Command::PushMaskLayer { mask: Mask::LuminanceClipIn })));
+    assert!(at(&white) < layer, "the white under the layer: {oval:?}");
+    let ink = at(&|c| matches!(c, Command::FillPath { brush: Brush::Radial(_), paint_alpha, .. } if *paint_alpha == 1.0));
+    assert!(layer < ink && ink < mask, "{oval:?}");
+    assert!(oval[mask..].iter().any(black) && !oval[mask..].iter().any(white), "the inside of the head hides in the mask: {oval:?}");
+    assert_eq!(oval[mask..].iter().filter(|c| matches!(c, Command::StrokePath { brush: Brush::Solid(c), paint_alpha, .. } if *c == Color::WHITE && *paint_alpha == 0.5)).count(), 2,
+               "the line and the head's edge, at the stroke's opacity: {oval:?}");
+    assert!(!oval.iter().any(|c| matches!(c, Command::StrokePath { brush: Brush::Radial(_), .. })), "{oval:?}");
+    let filled = painted(50.0, Arrowhead::SimpleArrow);
+    assert!(matches!(filled.iter().find(|c| white(c) || matches!(c, Command::PushIsolatedLayer { .. })), Some(Command::PushIsolatedLayer { .. })),
+            "a filled head hides nothing, so no white is under the layer: {filled:?}");
+}
+
+/// A gradient that repeats is said again as far as its shape is painted: a fill to
+/// its box, a stroke past it, an oval in its own frame. (The colours are asked from
+/// the pixels: `paint/spreads.json`.)
+#[test]
+fn a_repeated_gradient_is_said_as_far_as_the_shape_is_painted() {
+    use crate::painter::Brush;
+    use crate::geometry::element::SpreadMethod;
+    let brush_of = |fill: bool, g: Gradient| -> Brush {
+        let mut e = rect(0.0, 0.0, 100.0, 100.0, Some(Fill::new(Color::BLACK)), (!fill).then(|| Stroke::new(Color::BLACK, 40.0)));
+        let Element::Rect(r) = &mut e else { panic!("a rect") };
+        if fill { r.fill_gradient = Some(Box::new(g)) } else { (r.fill, r.stroke_gradient) = (None, Some(Box::new(g))) }
+        let mut rec = RecordingPainter::new();
+        emit_element(&mut rec, &e, 1.0);
+        rec.commands().iter().find_map(|c| match c {
+            Command::FillRect { brush, .. } | Command::StrokeRect { brush, .. } | Command::FillPath { brush, .. } if !matches!(brush, Brush::Solid(_)) => Some(brush.clone()),
+            _ => None,
+        }).map(|b| match b { Brush::Again(a) => a.said(), b => b }).expect("a gradient")
+    };
+    let stops = |last: f64| [0.0, last].map(|location| GradientStop { location, ..radial_grad().stops[0] }).to_vec();
+    // The box's line is 141.4 long, so one length is 14.1 and the box from 0 to 100 has 7.07 of them.
+    let line = |fill| match brush_of(fill, Gradient { gtype: GradientType::Linear, angle: 0.0, stops: stops(10.0), spread_method: SpreadMethod::Repeat, ..Default::default() }) {
+        Brush::Linear(l) => l,
+        other => panic!("a line, not {other:?}"),
+    };
+    let (fill, stroke) = (line(true), line(false));
+    assert!(fill.x0 <= 0.0 && fill.x1 >= 100.0 && fill.stops.len() > 14, "a fill: {} to {}, {} stops", fill.x0, fill.x1, fill.stops.len());
+    assert!(stroke.x0 <= -20.0 && stroke.x1 >= 120.0, "a stroke 20 past the box: {} to {}", stroke.x0, stroke.x1);
+    // An oval a tenth as high as it is wide: ten of the box's corners' height more, in its frame.
+    let oval = |aspect_ratio| match brush_of(true, Gradient { gtype: GradientType::Radial, aspect_ratio, stops: stops(100.0), spread_method: SpreadMethod::Repeat, ..Default::default() }) {
+        Brush::Radial(r) => r.stops.len() / 2,
+        other => panic!("a radial, not {other:?}"),
+    };
+    assert_eq!((oval(100.0), oval(10.0)), (2, 11), "the corner is on circle 1.4, and on oval 10.05");
+}
+
+/// A shape for a mask is as opaque as its colours can be, and a gradient that goes
+/// on still goes on in it: as far, and turned round where it was.
+#[test]
+fn a_repeated_gradient_in_a_shape_for_a_mask_is_whole_and_goes_on() {
+    use crate::painter::{Again, Brush, ColorStop, RadialGradient};
+    let again = |alpha: f64| {
+        let stops = [0.0, 1.0].map(|offset| ColorStop { offset, color: Color::new(0.2, 0.4, offset, alpha) }).to_vec();
+        let one = Brush::Radial(RadialGradient { x0: 1.0, y0: 2.0, r0: 0.0, x1: 3.0, y1: 4.0, r1: 5.0, stops });
+        Brush::Again(Box::new(Again { one, mirror: true, from: -3, to: 7 }))
+    };
+    assert_eq!(super::OpaqueShape::brush(&again(0.25)), again(1.0));
+}
+
+/// A radial is as wide as its radius says, an oval's frame says the rest, and
+/// one from a file of before is the circle that it was. (The colours are asked
+/// from the pixels: `paint/radials.json`.)
 #[test]
 fn a_radials_circle_is_as_wide_as_its_numbers_say() {
     let bbox = (10.0, 20.0, 40.0, 30.0);
-    let radius = |g: &Gradient| match resolve_gradient(g, bbox) {
-        Some(crate::painter::Brush::Radial(r)) => {
-            assert_eq!((r.x0, r.y0, r.r0, r.x1, r.y1), (30.0, 35.0, 0.0, 30.0, 35.0));
-            r.r1
+    let axes = |g: &Gradient| match resolve_gradient(g, bbox, &|| bbox) {
+        Some(super::Ink { brush: crate::painter::Brush::Radial(r), frame }) => {
+            let m = frame.unwrap_or(Transform::IDENTITY);
+            assert_eq!((m.apply_point(r.x0, r.y0), r.r0, m.apply_point(r.x1, r.y1)), ((30.0, 35.0), 0.0, (30.0, 35.0)));
+            (r.r1 * m.a.hypot(m.b), r.r1 * m.c.hypot(m.d))
         }
         other => panic!("a radial, not {other:?}"),
     };
     // Half the longer side is 20.
-    for (percent, aspect_ratio, want) in [(100.0, 100.0, 20.0), (50.0, 100.0, 10.0), (100.0, 150.0, 30.0), (50.0, 150.0, 15.0), (0.0, 100.0, 0.2)] {
-        let g = Gradient { radius: percent, aspect_ratio, ..*radial_grad() };
-        assert!((radius(&g) - want).abs() < 1e-9, "{percent} and {aspect_ratio}: {}", radius(&g));
+    for (percent, aspect_ratio, want) in [(100.0, 100.0, (20.0, 20.0)), (50.0, 100.0, (10.0, 10.0)), (100.0, 150.0, (20.0, 30.0)), (50.0, 25.0, (10.0, 2.5)), (0.0, 100.0, (0.002, 0.002))] {
+        let got = axes(&Gradient { radius: percent, aspect_ratio, ..*radial_grad() });
+        assert!((got.0 - want.0).abs() < 1e-9 && (got.1 - want.1).abs() < 1e-9, "{percent} and {aspect_ratio}: {got:?}");
     }
     let mut old: serde_json::Value = serde_json::from_str(&crate::geometry::test_json::gradient_json(&radial_grad())).unwrap();
     old["aspect_ratio"] = serde_json::json!(150.0);
     let old = crate::geometry::test_json::parse_gradient(&old).expect("a gradient");
-    assert!((radius(&old) - 30.0).abs() < 1e-9, "a file of before: {}", radius(&old));
+    let got = axes(&old);
+    assert!((got.0 - 30.0).abs() < 1e-9 && got.0 == got.1, "a file of before: {got:?}");
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64, f: Option<Fill>, s: Option<Stroke>) -> Element {

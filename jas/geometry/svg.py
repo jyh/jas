@@ -21,7 +21,7 @@ from geometry.element import (
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
     SmoothCurveTo,
-    SmoothQuadTo, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
+    SmoothQuadTo, SpreadMethod, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
     FillRule, Visibility, with_fill_gradient, with_mask, with_stroke_gradient,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
@@ -1937,7 +1937,11 @@ def _remap_linear_stops(
             opacity=s.opacity,
             midpoint_to_next=s.midpoint_to_next,
         ))
+    return _cut_to_line(remapped)
 
+
+def _cut_to_line(remapped: list[GradientStop]) -> list[GradientStop]:
+    """``remapped`` from 0 to 100, with the colour it has at each end."""
     def _sample(at: float) -> tuple[str, float]:
         first = remapped[0]
         last = remapped[-1]
@@ -1974,6 +1978,36 @@ def _remap_linear_stops(
     return out
 
 
+def _spread_linear(
+    stops: list[GradientStop], spread: SpreadMethod, lo: float, hi: float,
+) -> tuple[list[GradientStop], SpreadMethod]:
+    """The stops of a linear gradient that repeats or reflects, whose one length
+    goes from ``lo`` to ``hi`` on the line it has here (GRADIENT.md, *How it is
+    drawn*): with a stop at each end of the length, moved along by whole lengths
+    where it lies outside the line. One that no move brings inside is longer than
+    half the line, and at most two of it are seen: they are said, as a pad."""
+    first, last = stops[0], stops[-1]
+    said = [*([dataclasses.replace(first, location=0.0)] if first.location > 0.0 else []), *stops,
+            *([dataclasses.replace(last, location=100.0)] if last.location < 100.0 else [])]
+    back = [dataclasses.replace(s, location=100.0 - s.location) for s in reversed(said)]
+    length = hi - lo
+
+    def say(start: float, turn: int) -> list[GradientStop]:
+        one = back if spread == SpreadMethod.REFLECT and turn % 2 else said
+        return [dataclasses.replace(s, location=start + length * s.location / 100.0) for s in one]
+
+    if lo >= -1e-9 and hi <= 100.0 + 1e-9:
+        return say(lo, 0), spread
+    turn = math.floor(lo / length)
+    start = lo - turn * length
+    if start + length <= 100.0 + 1e-9:
+        return say(start, turn), spread
+    before, after = say(start - length, turn + 1) if start > 0.0 else [], say(start, turn)
+    if before and spread == SpreadMethod.REFLECT:
+        after = after[1:]  # the colour that the one before ends with
+    return _cut_to_line(before + after), SpreadMethod.PAD
+
+
 def _gradient_bbox(elem: Element) -> tuple[float, float, float, float]:
     if isinstance(elem, Rect):
         return (elem.x, elem.y, elem.width, elem.height)
@@ -1997,6 +2031,7 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
     user_space = defn["user_space"]
     bx, by, bw, bh = bbox
     vp_w, vp_h = _ACTIVE_VIEWPORT_PT
+    spread = next((m for m in SpreadMethod if m.value == attrs.get("spreadMethod")), SpreadMethod.PAD)
 
     def _num_obb(k: str, d: float) -> float:
         raw = attrs.get(k)
@@ -2076,25 +2111,72 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
         mid_x = (q0[0] + q1[0]) / 2.0
         mid_y = (q0[1] + q1[1]) / 2.0
         parent = (mid_x - side / 2.0, mid_y - side / 2.0, side, side)
-        remapped = [
-            GradientStop(
-                color=s.color,
-                location=round(s.location * 1e9) / 1e9,
-                opacity=s.opacity,
-                midpoint_to_next=s.midpoint_to_next,
-            )
-            for s in _remap_linear_stops(stops, angle, parent, bbox)
-        ]
-        return Gradient(type=GradientType.LINEAR, angle=angle, stops=tuple(remapped))
+        if spread == SpreadMethod.PAD or math.hypot(bw, bh) <= 0.0:
+            placed, spread = _remap_linear_stops(stops, angle, parent, bbox), SpreadMethod.PAD
+        else:
+            half_line = math.hypot(bw, bh) / 2.0
+            centre = (bx + bw / 2.0) * ux + (by + bh / 2.0) * uy
+            lo, hi = (50.0 * ((at - centre) / half_line + 1.0) for at in (s0, s1))
+            placed, spread = _spread_linear(stops, spread, lo, hi)
+        placed = [dataclasses.replace(s, location=round(s.location * 1e9) / 1e9) for s in placed]
+        return Gradient(type=GradientType.LINEAR, angle=angle, stops=tuple(placed), spread_method=spread)
 
-    half = max(bw, bh) / 2.0
+    # The file's circle, and the matrix that lays it on the page: a gradient's
+    # own transform, and the shape's box where the circle is said in parts of it.
+    own = _parse_transform_str(attrs["gradientTransform"], user_space) if "gradientTransform" in attrs else None
+    own = own or Transform()
     if user_space:
-        vp_diag = math.hypot(vp_w, vp_h) / math.sqrt(2.0)
-        r = _len_usu("r", 0.5, vp_diag)
+        c = (_len_usu("cx", 0.5, vp_w), _len_usu("cy", 0.5, vp_h))
+        r = _len_usu("r", 0.5, math.hypot(vp_w, vp_h) / math.sqrt(2.0))
+        f = (_len_usu("fx", 0.5, vp_w) if "fx" in attrs else c[0],
+             _len_usu("fy", 0.5, vp_h) if "fy" in attrs else c[1])
+        m = own
     else:
-        r = _num_obb("r", 0.5) * max(bw, bh)
-    radius = min(max(100.0 * r / half, 1.0), 1000.0) if half > 0.0 else 100.0
-    return Gradient(type=GradientType.RADIAL, radius=radius, stops=tuple(stops))
+        c = (_num_obb("cx", 0.5), _num_obb("cy", 0.5))
+        r = _num_obb("r", 0.5)
+        f = (_num_obb("fx", c[0]), _num_obb("fy", c[1]))
+        m = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+
+    place: dict[str, float] = {}
+    half = max(bw, bh) / 2.0
+    # The circle's image is an oval, and the colours depend on that oval and on
+    # where the focus goes (GRADIENT.md, *Where a radial stands*).
+    first, second, turn = _oval_axes(m, r)
+    if half > 0.0 and first > 0.0 and math.isfinite(first):
+        # No upper bound: a letter under a gradient as wide as the page has many
+        # times its own size.
+        place["radius"] = 100.0 * first / half
+        aspect = min(max(100.0 * second / first, 0.01), 100.0)
+        # Snapped, so that a circle is one whatever its matrix was made of.
+        if aspect <= 100.0 - 1e-6:
+            place["aspect_ratio"], place["angle"] = aspect, turn
+
+    def part(v: float, at: float, length: float) -> float:
+        return math.floor((v - at) / length * 1e9 + 0.5) / 1e9 if length > 0.0 else 0.5
+
+    x, y = m.apply_point(*c)
+    place["center_x"], place["center_y"] = part(x, bx, bw), part(y, by, bh)
+    if f != c:
+        x, y = m.apply_point(*f)
+        place["focus_x"], place["focus_y"] = part(x, bx, bw), part(y, by, bh)
+    # One length of a radial that goes on ends at its last stop.
+    if spread != SpreadMethod.PAD and stops[-1].location < 100.0:
+        stops = [*stops, dataclasses.replace(stops[-1], location=100.0)]
+    return Gradient(type=GradientType.RADIAL, stops=tuple(stops), spread_method=spread, **place)
+
+
+def _oval_axes(m: Transform, r: float) -> tuple[float, float, float]:
+    """The half-axes of the oval that `m` makes of a circle of radius `r`, the
+    longer first, and how the longer one is turned: degrees,
+    counter-clockwise, more than -90 and at most 90. Mirrors Rust's
+    `oval_axes`."""
+    # m times its transpose is the oval's quadratic form; its eigenvalues are
+    # the squares.
+    p, q, s = m.a * m.a + m.c * m.c, m.b * m.b + m.d * m.d, m.a * m.b + m.c * m.d
+    first = math.sqrt((p + q) / 2.0 + math.hypot((p - q) / 2.0, s))
+    det = abs(m.a * m.d - m.b * m.c)
+    turn = -math.degrees(0.5 * math.atan2(2.0 * s, p - q))
+    return first * r, det / first * r if first > 0.0 else 0.0, (turn + 180.0 if turn <= -90.0 else turn) + 0.0
 
 
 def _attach_std_gradients(here: dict[str, str], elem: Element) -> Element:

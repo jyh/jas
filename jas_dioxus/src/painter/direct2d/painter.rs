@@ -46,7 +46,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ELLIPSE, D2D1_EXTEND_MODE,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_MIRROR, D2D1_EXTEND_MODE_WRAP,
     ID2D1Geometry,
     D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
@@ -760,14 +761,9 @@ impl<'a> Direct2DPainter<'a> {
     /// `D2D1_GAMMA_1_0` interpolates LINEARLY, which is a different and visibly
     /// lighter midpoint on any two-stop gradient. Nothing in the corpus compares
     /// gradient pixels, so picking the wrong one would never go red.
-    fn stops(&self, stops: &[crate::painter::ColorStop], alpha: f64)
-        -> Option<windows::Win32::Graphics::Direct2D::ID2D1GradientStopCollection>
-    {
-        Self::stops_on(&self.rt(), stops, alpha)
-    }
-
-    /// `stops`, on a NAMED target — see `brush_on`.
-    fn stops_on(rt: &ID2D1RenderTarget, stops: &[crate::painter::ColorStop], alpha: f64)
+    ///
+    /// `past` says what is beyond the first stop and the last.
+    fn stops_on(rt: &ID2D1RenderTarget, stops: &[crate::painter::ColorStop], alpha: f64, past: D2D1_EXTEND_MODE)
         -> Option<windows::Win32::Graphics::Direct2D::ID2D1GradientStopCollection>
     {
         let v: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|s| {
@@ -777,7 +773,7 @@ impl<'a> Direct2DPainter<'a> {
                 color: D2D1_COLOR_F { r: r as f32, g: g as f32, b: b as f32, a: (a * alpha) as f32 },
             }
         }).collect();
-        unsafe { rt.CreateGradientStopCollection(&v, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) }.ok()
+        unsafe { rt.CreateGradientStopCollection(&v, D2D1_GAMMA_2_2, past) }.ok()
     }
 
     fn brush(&self, b: &Brush, alpha: f64) -> Option<ID2D1Brush> {
@@ -791,10 +787,22 @@ impl<'a> Direct2DPainter<'a> {
     /// brushes must be created there -- a brush made on the parent and used on
     /// the scratch is a resource crossing a boundary it does not cross.
     fn brush_on(rt: &ID2D1RenderTarget, b: &Brush, alpha: f64) -> Option<ID2D1Brush> {
+        Self::brush_past(rt, b, alpha, D2D1_EXTEND_MODE_CLAMP)
+    }
+
+    /// `brush_on`, with what a gradient has beyond its ends. One that goes on is
+    /// drawn from its one length, which Direct2D repeats. It reads a gradient at a
+    /// place for each pixel of its length on the surface, and at no more than about
+    /// a thousand for the whole. So with stops said again the step between two
+    /// lengths is smeared when a person zooms in (MEASURED 2026-12-21: beside the
+    /// steps of five lengths of 1,000 pixels a colour was 92 of 255 out, and of 40
+    /// lengths of 144 pixels 101; repeated by Direct2D, 1).
+    fn brush_past(rt: &ID2D1RenderTarget, b: &Brush, alpha: f64, past: D2D1_EXTEND_MODE) -> Option<ID2D1Brush> {
         match b {
+            Brush::Again(a) => Self::brush_past(rt, &a.one, alpha, if a.mirror { D2D1_EXTEND_MODE_MIRROR } else { D2D1_EXTEND_MODE_WRAP }),
             Brush::Solid(c) => Self::solid_on(rt, *c, alpha).ok().map(|s| s.into()),
             Brush::Linear(g) => {
-                let sc = Self::stops_on(rt, &g.stops, alpha)?;
+                let sc = Self::stops_on(rt, &g.stops, alpha, past)?;
                 let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                     startPoint: windows_numerics::Vector2 { X: g.x0 as f32, Y: g.y0 as f32 },
                     endPoint: windows_numerics::Vector2 { X: g.x1 as f32, Y: g.y1 as f32 },
@@ -810,7 +818,7 @@ impl<'a> Direct2DPainter<'a> {
                 if g.r0 != 0.0 {
                     return None;
                 }
-                let sc = Self::stops_on(rt, &g.stops, alpha)?;
+                let sc = Self::stops_on(rt, &g.stops, alpha, past)?;
                 let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
                     center: windows_numerics::Vector2 { X: g.x1 as f32, Y: g.y1 as f32 },
                     gradientOriginOffset: windows_numerics::Vector2 {
@@ -2055,6 +2063,32 @@ mod tests {
         let centre = px(&buf, 16, 8, 8)[0];
         assert!(focus < centre,
                 "the focus at x=5 is nearer the first stop than the centre is;                  zero the origin offset and the centre becomes the extreme                  (focus {focus} vs centre {centre})");
+    }
+
+    /// A gradient that goes on is drawn from its one length, however many there
+    /// are: 64 of 8 pixels each, where stops said again would be mush. And where
+    /// two lengths of 1,000 pixels fill a box, its first column is the first
+    /// colour alone, with nothing of the last one that a repeat puts beside it.
+    #[test]
+    fn a_gradient_that_goes_on_is_its_one_length_repeated() {
+        let across = |length: u32, count: u32, mirror: bool| {
+            let one = Brush::Linear(crate::painter::LinearGradient { x0: 0.0, y0: 0.0, x1: f64::from(length), y1: 0.0, stops: stops_rb() });
+            let g = Brush::Again(Box::new(crate::painter::Again { one, mirror, from: 0, to: i64::from(count) }));
+            let w = length * count;
+            let buf = draw(w, 2, |p| p.fill_rect(Rect { x: 0.0, y: 0.0, w: f64::from(w), h: 2.0 }, &g, 1.0));
+            (0..w).filter_map(|x| {
+                let t = (f64::from(x % length) + 0.5) / f64::from(length);
+                let t = if mirror && (x / length) % 2 == 1 { 1.0 - t } else { t };
+                let (got, want) = (px(&buf, w, x, 0), [(255.0 * t).round() as u8, 0, (255.0 * (1.0 - t)).round() as u8, 255]);
+                got.iter().zip(want).any(|(g, w)| g.abs_diff(w) > 3).then(|| format!("{x}: {got:?}, not {want:?}"))
+            }).collect::<Vec<_>>()
+        };
+        for mirror in [false, true] {
+            for (length, count) in [(8, 64), (1000, 2)] {
+                let off = across(length, count, mirror);
+                assert!(off.is_empty(), "mirror {mirror}, {count} of {length}: {} off: {:?}", off.len(), &off[..off.len().min(8)]);
+            }
+        }
     }
 
     /// The paint alpha multiplies every gradient STOP, exactly as it multiplies

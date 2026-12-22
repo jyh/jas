@@ -122,10 +122,13 @@ public func remapLinearStops(_ stops: [GradientStop],
                             location: 50.0 * ((absolute - fragCentre) / fragHalf + 1.0),
                             midpointToNext: s.midpointToNext)
     }
+    return cutToLine(remapped)
+}
 
-    // Clip to [0, 100]. Interior stops survive as they are; the two ends are
-    // replaced by SAMPLES of the remapped ramp, so the colour at the fragment's
-    // own edges is the colour the parent's ramp had there.
+/// `remapped` (at least one stop) clipped to `[0, 100]`. Interior stops survive as
+/// they are; the two ends are replaced by SAMPLES of the remapped ramp, so the
+/// colour at the fragment's own edges is the colour the parent's ramp had there.
+func cutToLine(_ remapped: [GradientStop]) -> [GradientStop] {
     var out: [GradientStop] = []
     out.reserveCapacity(remapped.count + 2)
     let (c0, o0) = gradientSample(remapped, 0.0)

@@ -834,6 +834,8 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
     guard def.stops.count >= 2 else { return nil }
     let (bx, by, bw, bh) = bbox
     let (vpW, vpH) = SvgStdGradients.viewportPt
+    // The exact word, as in a browser: anything else is a pad.
+    let spread = def.attrs["spreadMethod"].flatMap(SpreadMethod.init(rawValue:)) ?? .pad
     func numObb(_ k: String, _ d: Double) -> Double {
         guard let v = def.attrs[k]?.trimmingCharacters(in: .whitespaces) else { return d }
         if v.hasSuffix("%") {
@@ -897,22 +899,79 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
         // Snapped to 1e-9 percent: the remap's arithmetic depends on where the
         // shape sits, and one gradient on same-sized shapes otherwise came back
         // differing in the last bits (flask STATUS §530). As Rust.
-        let stops = remapLinearStops(def.stops, angleDeg: angle, parent: parent, fragment: bbox).map {
+        let halfLine = hypot(bw, bh) / 2
+        var placed: ([GradientStop], SpreadMethod) = ([], .pad)
+        if spread == .pad || halfLine <= 0 {
+            placed.0 = remapLinearStops(def.stops, angleDeg: angle, parent: parent, fragment: bbox)
+        } else {
+            let centre = (bx + bw / 2) * ux + (by + bh / 2) * uy
+            func at(_ s: Double) -> Double { 50 * ((s - centre) / halfLine + 1) }
+            placed = spreadLinear(def.stops, spread, from: at(s0), to: at(s1))
+        }
+        let stops = placed.0.map {
             GradientStop(color: $0.color, opacity: $0.opacity, location: ($0.location * 1e9).rounded() / 1e9,
                          midpointToNext: $0.midpointToNext)
         }
-        return Gradient(type: .linear, angle: angle, stops: stops)
+        var g = Gradient(type: .linear, angle: angle, stops: stops)
+        g.spreadMethod = placed.1
+        return g
     }
-    let half = max(bw, bh) / 2
-    let r: Double
+    // The file's circle, and the matrix that lays it on the page: a gradient's
+    // own transform, and the shape's box where the circle is said in parts of it.
+    let own = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
+    let c: (Double, Double), f: (Double, Double), r: Double, m: Transform
     if def.userSpace {
-        let vpDiag = hypot(vpW, vpH) / 2.0.squareRoot()
-        r = lenUsu("r", 0.5, vpDiag)
+        c = (lenUsu("cx", 0.5, vpW), lenUsu("cy", 0.5, vpH))
+        r = lenUsu("r", 0.5, hypot(vpW, vpH) / 2.0.squareRoot())
+        f = (def.attrs["fx"] == nil ? c.0 : lenUsu("fx", 0.5, vpW), def.attrs["fy"] == nil ? c.1 : lenUsu("fy", 0.5, vpH))
+        m = own
     } else {
-        r = numObb("r", 0.5) * max(bw, bh)
+        c = (numObb("cx", 0.5), numObb("cy", 0.5))
+        r = numObb("r", 0.5)
+        f = (numObb("fx", c.0), numObb("fy", c.1))
+        m = Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(own)
     }
-    let radius = half > 0 ? min(max(100 * r / half, 1), 1000) : 100
-    return Gradient(type: .radial, stops: def.stops, radius: radius)
+    // One length of a radial that goes on ends at its last stop.
+    var stops = def.stops
+    if spread != .pad, let last = stops.last, last.location < 100 {
+        stops.append(GradientStop(color: last.color, opacity: last.opacity, location: 100, midpointToNext: last.midpointToNext))
+    }
+    var g = Gradient(type: .radial, stops: stops)
+    g.spreadMethod = spread
+    let half = max(bw, bh) / 2
+    // The circle's image is an oval, and the colours depend on that oval and on
+    // where the focus goes (GRADIENT.md, *Where a radial stands*).
+    let (first, second, turn) = ovalAxes(m, r)
+    if half > 0, first > 0, first.isFinite {
+        // No upper bound: a letter under a gradient as wide as the page has many
+        // times its own size.
+        g.radius = 100 * first / half
+        g.aspectRatio = min(max(100 * second / first, 0.01), 100)
+        // Snapped, so that a circle is one whatever its matrix was made of.
+        if g.aspectRatio > 100 - 1e-6 { g.aspectRatio = 100 } else { g.angle = turn }
+    }
+    func part(_ v: Double, _ at: Double, _ len: Double) -> Double { len > 0 ? ((v - at) / len * 1e9).rounded() / 1e9 : 0.5 }
+    let at = m.applyPoint(c.0, c.1)
+    g.centerX = part(at.0, bx, bw)
+    g.centerY = part(at.1, by, bh)
+    if f != c {
+        let at = m.applyPoint(f.0, f.1)
+        g.focusX = part(at.0, bx, bw)
+        g.focusY = part(at.1, by, bh)
+    }
+    return g
+}
+
+/// The half-axes of the oval that `m` makes of a circle of radius `r`, the longer
+/// first, and how the longer one is turned: degrees, counter-clockwise, more than
+/// -90 and at most 90. Mirrors Rust's `oval_axes`.
+private func ovalAxes(_ m: Transform, _ r: Double) -> (first: Double, second: Double, turn: Double) {
+    // m mᵀ is the oval's quadratic form; its eigenvalues are the squares.
+    let p = m.a * m.a + m.c * m.c, q = m.b * m.b + m.d * m.d, s = m.a * m.b + m.c * m.d
+    let first = ((p + q) / 2 + hypot((p - q) / 2, s)).squareRoot()
+    let det = abs(m.a * m.d - m.b * m.c)
+    let turn = -(0.5 * atan2(2 * s, p - q)) * (180 / Double.pi)
+    return (first * r, first > 0 ? det / first * r : 0, (turn <= -90 ? turn + 180 : turn) + 0.0)
 }
 
 /// The standard gradient elements the export in progress has written, so
@@ -944,20 +1003,45 @@ private func standardGradientXml(_ id: String, _ g: Gradient, _ bbox: GradientBB
     guard g.stops.count >= 2, g.type != .freeform else { return nil }
     let (bx, by, bw, bh) = bbox
     let (cx, cy) = (bx + bw / 2, by + bh / 2)
+    // Of one that goes on, the file says one length: a linear's from its first stop
+    // to its last, a radial's from its focus to its last.
+    var from = 0.0, to = 1.0, spread = ""
+    let start = g.type == .linear ? g.stops[0].location : 0, end = g.stops[g.stops.count - 1].location
+    if g.spreadMethod != .pad, end > start {
+        from = start / 100
+        to = end / 100
+        spread = " spreadMethod=\"\(g.spreadMethod.rawValue)\""
+    }
     var xml: String
     if g.type == .linear {
         let hd = (bw * bw + bh * bh).squareRoot() / 2
         let rad = g.angle * (Double.pi / 180)
         let (dx, dy) = (cos(rad) * hd, -sin(rad) * hd)
-        xml = "    <linearGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" x1=\"\(fmtFull(px(cx - dx)))\" y1=\"\(fmtFull(px(cy - dy)))\" x2=\"\(fmtFull(px(cx + dx)))\" y2=\"\(fmtFull(px(cy + dy)))\">\n"
+        func at(_ t: Double) -> (String, String) { (fmtFull(px(cx + (2 * t - 1) * dx)), fmtFull(px(cy + (2 * t - 1) * dy))) }
+        let p = at(from), q = at(to)
+        xml = "    <linearGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" x1=\"\(p.0)\" y1=\"\(p.1)\" x2=\"\(q.0)\" y2=\"\(q.1)\"\(spread)>\n"
     } else {
-        let r = g.circleRadius(bw, bh)
-        xml = "    <radialGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" cx=\"\(fmtFull(px(cx)))\" cy=\"\(fmtFull(px(cy)))\" r=\"\(fmtFull(px(r)))\">\n"
+        let place = g.place(on: bbox)
+        // An oval is said as a circle on the origin of its own frame.
+        let (at, focus, frame) = place.circle
+        // The circle at a part of the way from the focus out: its centre is on the
+        // line between the two.
+        let centre = (x: focus.x + (at.x - focus.x) * to, y: focus.y + (at.y - focus.y) * to)
+        xml = "    <radialGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" cx=\"\(fmtFull(px(centre.x)))\" cy=\"\(fmtFull(px(centre.y)))\" r=\"\(fmtFull(px(place.first * to)))\"\(spread)"
+        if g.focusX != nil || g.focusY != nil {
+            xml += " fx=\"\(fmtFull(px(focus.x)))\" fy=\"\(fmtFull(px(focus.y)))\""
+        }
+        if let m = frame {
+            let line = [m.a, m.b, m.c, m.d].map(fmtFull) + [fmtFull(px(m.e)), fmtFull(px(m.f))]
+            xml += " gradientTransform=\"matrix(\(line.joined(separator: " ")))\""
+        }
+        xml += ">\n"
     }
     for st in g.stops {
         let (r, gr, b, a) = (Color.fromHex(st.color) ?? .black).toRgba()
         let alpha = st.opacity == 100 ? a : st.opacity / 100
-        xml += "      <stop offset=\"\(fmtFull(st.location / 100))\" stop-color=\"rgb(\(Int((r * 255).rounded())),\(Int((gr * 255).rounded())),\(Int((b * 255).rounded())))\""
+        let offset = (st.location / 100 - from) / (to - from)
+        xml += "      <stop offset=\"\(fmtFull(offset))\" stop-color=\"rgb(\(Int((r * 255).rounded())),\(Int((gr * 255).rounded())),\(Int((b * 255).rounded())))\""
         if alpha < 1 { xml += " stop-opacity=\"\(fmtFull(alpha))\"" }
         xml += "/>\n"
     }

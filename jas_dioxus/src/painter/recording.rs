@@ -311,6 +311,10 @@ fn brush_json(b: &Brush) -> J {
         Brush::Solid(c) => J::Obj(vec![("kind", J::Str("solid".into())), ("color", color_json(c))]),
         Brush::Linear(g) => J::Obj(vec![("kind", J::Str("linear".into())), ("gradient", linear_json(g))]),
         Brush::Radial(g) => J::Obj(vec![("kind", J::Str("radial".into())), ("gradient", radial_json(g))]),
+        Brush::Again(a) => J::Obj(vec![
+            ("kind", J::Str("again".into())), ("mirror", J::Bool(a.mirror)),
+            ("from", J::F(a.from as f64)), ("to", J::F(a.to as f64)), ("one", brush_json(&a.one)),
+        ]),
     }
 }
 

@@ -57,38 +57,130 @@ private func everyFieldSet() -> Gradient {
              nodes: [], radius: 120, centerX: 0.3, centerY: 0.7, focusX: 0.4, focusY: 0.6, spreadMethod: .repeat)
 }
 
-/// A radial is a circle on the middle of the box, as wide as its two numbers
-/// say together, and one from a file of before is as wide as it was. Read from
-/// the canvas: along the middle row from the centre, the colour goes from red to
-/// blue as the distance goes from nothing to the radius.
-@Test func aRadialsCircleIsAsWideAsItsNumbersSay() throws {
+/// A radial is as wide as its radius says and as high as its aspect ratio makes
+/// it, and one from a file of before is the circle that it was. Read from the
+/// canvas: from the middle to the right, and from the middle down, the colour goes
+/// from red to blue as the distance goes from nothing to the half-axis. (What a
+/// turn, a moved centre and a focus do is asked by `paint/radials.json`.)
+@Test func aRadialReachesAsFarAsItsNumbersSay() throws {
     let size = 100
+    /// The part of the way to blue: ten and forty to the right, ten and forty down.
     func reach(_ g: Gradient) throws -> [Double] {
         let ctx = try #require(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
                                          space: CGColorSpaceCreateDeviceRGB(),
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // The rows of a bitmap go down, as the page does.
+        ctx.translateBy(x: 0, y: CGFloat(size))
+        ctx.scaleBy(x: 1, y: -1)
         var shape = ShapeOutline([.moveTo(0, 0), .lineTo(100, 0), .lineTo(100, 100), .lineTo(0, 100), .closePath], rule: .nonzero)
         shape.box = CGRect(x: 0, y: 0, width: 100, height: 100)
         drawShape(ctx, shape, fill: Fill(color: .black), stroke: nil, fillGradient: g, strokeGradient: nil)
         let px = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
-        // The part of the way to blue, ten and forty points from the centre.
-        func blue(_ x: Int) -> Double {
-            let at: Int = (50 * size + x) * 4 + 2
+        func blue(_ x: Int, _ y: Int) -> Double {
+            let at: Int = (y * size + x) * 4 + 2
             return Double(px[at]) / 255
         }
-        return [blue(60), blue(90)]
+        return [blue(60, 50), blue(90, 50), blue(50, 60), blue(50, 90)]
     }
     let stops = [GradientStop(color: "#ff0000", location: 0), GradientStop(color: "#0000ff", location: 100)]
-    // Half the box is 50, so a radius of 40 is 20 points.
-    for (radius, aspect, points) in [(100.0, 100.0, 50.0), (40.0, 100.0, 20.0), (100.0, 160.0, 80.0), (50.0, 160.0, 40.0)] {
-        let got = try reach(Gradient(type: .radial, aspectRatio: aspect, stops: stops, radius: radius))
-        for (x, share) in zip([10.5, 40.5], got) {
-            #expect(abs(share - min(x / points, 1)) < 0.02, "radius \(radius), aspect \(aspect), at \(x): \(share)")
+    func asks(_ g: Gradient, across: Double, down: Double, _ name: String) throws {
+        let got = try reach(g.with(stops: stops))
+        for (k, half) in [across, across, down, down].enumerated() {
+            let want = min((k % 2 == 0 ? 10.5 : 40.5) / half, 1)
+            #expect(abs(got[k] - want) < 0.03, "\(name), place \(k): \(got[k]), not \(want)")
         }
     }
+    // Half the box is 50, so a radius of 40 is 20 points.
+    try asks(Gradient(type: .radial), across: 50, down: 50, "a plain one")
+    try asks(Gradient(type: .radial, radius: 40), across: 20, down: 20, "a small circle")
+    try asks(Gradient(type: .radial, aspectRatio: 50), across: 50, down: 25, "an oval")
+    try asks(Gradient(type: .radial, aspectRatio: 160, radius: 50), across: 25, down: 40, "a high oval")
+    try asks(Gradient(type: .radial, angle: 90, aspectRatio: 50), across: 25, down: 50, "an oval turned a quarter")
     let old = try #require(parseGradient(["type": "radial", "angle": 0.0, "aspect_ratio": 160.0]))
-    let got = try reach(old.with(stops: stops))
-    #expect(abs(got[1] - 40.5 / 80) < 0.02, "a file of before: \(got)")
+    try asks(old, across: 80, down: 80, "a file of before")
+}
+
+/// `paint/radials.json`: what the importer keeps of a radial of another program,
+/// and that the file we write of it says the same radial again. Rust twin:
+/// `svg.rs::radials_of_other_programs_open`; the reference's:
+/// `workspace_interpreter/tests/test_radials_open.py`.
+@Test func radialsOfOtherProgramsOpen() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("paint/radials.json"))
+    let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 15)
+    for c in cases {
+        let name = try #require(c["name"] as? String), body = try #require(c["svg"] as? String)
+        let want = try #require(c["fields"] as? [String: Any])
+        let doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">\(body)</svg>")
+        let ours = documentToSvg(doc).replacingOccurrences(of: #" jas:(fill|stroke)-gradient="[^"]*""#, with: "",
+                                                           options: .regularExpression)
+        #expect(!ours.contains("jas:fill-gradient") && !ours.contains("jas:stroke-gradient"), "\(name): the control")
+        for (from, doc) in [("the file", doc), ("our own file of it", svgToDocument(ours))] {
+            let elem = doc.getElement([0, 0])
+            guard let g = c["on"] as? String == "stroke" ? elem.strokeGradient : elem.fillGradient else {
+                Issue.record("\(name), \(from): no gradient"); continue
+            }
+            let got: [String: Double?] = [
+                "radius": g.radius, "aspect_ratio": g.aspectRatio, "angle": g.angle,
+                "center_x": g.centerX, "center_y": g.centerY, "focus_x": g.focusX, "focus_y": g.focusY]
+            #expect(Set(got.keys) == Set(want.keys))
+            for (key, value) in got {
+                let said = (want[key] as? NSNumber)?.doubleValue
+                #expect((value == nil) == (said == nil), "\(name), \(from): \(key) is \(String(describing: value))")
+                #expect(abs((value ?? 0) - (said ?? 0)) < 1e-3, "\(name), \(from): \(key) is \(String(describing: value))")
+            }
+        }
+    }
+}
+
+/// `paint/spreads.json`: what the importer keeps of a gradient of another program
+/// that repeats or reflects, and that the file we write of it says the same one
+/// again. Rust twin: `svg.rs::spreads_of_other_programs_open`; the reference's:
+/// `workspace_interpreter/tests/test_spreads_open.py`.
+@Test func spreadsOfOtherProgramsOpen() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("paint/spreads.json"))
+    let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 19)
+    func channels(_ hex: String) throws -> [Double] {
+        let c = try #require(Color.fromHex(hex)).toRgba()
+        return [c.0, c.1, c.2].map { ($0 * 255).rounded() }
+    }
+    for c in cases {
+        let name = try #require(c["name"] as? String), body = try #require(c["svg"] as? String)
+        let want = try #require(c["fields"] as? [String: Any]), stops = try #require(want["stops"] as? [[Any]])
+        let doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">\(body)</svg>")
+        let ours = documentToSvg(doc).replacingOccurrences(of: #" jas:(fill|stroke)-gradient="[^"]*""#, with: "",
+                                                           options: .regularExpression)
+        #expect(!ours.contains("jas:fill-gradient") && !ours.contains("jas:stroke-gradient"), "\(name): the control")
+        for (from, doc) in [("the file", doc), ("our own file of it", svgToDocument(ours))] {
+            let elem = doc.getElement([0, 0])
+            guard let g = c["on"] as? String == "stroke" ? elem.strokeGradient : elem.fillGradient else {
+                Issue.record("\(name), \(from): no gradient"); continue
+            }
+            #expect(g.type.rawValue == want["type"] as? String, "\(name), \(from)")
+            #expect(g.spreadMethod.rawValue == want["spread_method"] as? String, "\(name), \(from)")
+            #expect(g.stops.count == stops.count, "\(name), \(from): \(g.stops)")
+            for (stop, said) in zip(g.stops, stops) {
+                let at = try #require((said[0] as? NSNumber)?.doubleValue), colour = try #require(said[1] as? String)
+                #expect(abs(stop.location - at) < 1e-3, "\(name), \(from): \(stop.location), not \(at)")
+                for (a, b) in zip(try channels(stop.color), try channels(colour)) {
+                    #expect(abs(a - b) <= 1, "\(name), \(from): \(stop.color), not \(colour)")
+                }
+            }
+            for (key, value) in [("angle", g.angle), ("radius", g.radius)] {
+                guard let said = (want[key] as? NSNumber)?.doubleValue else { continue }
+                #expect(abs(value - said) < 1e-3, "\(name), \(from): \(key) is \(value), not \(said)")
+            }
+        }
+    }
 }
 
 /// Every way the Gradient panel edits a gradient changes what it names and
@@ -132,5 +224,22 @@ private func everyFieldSet() -> Gradient {
                 #expect(now.spreadMethod == was.spreadMethod, "\(at): the spread")
             }
         }
+    }
+}
+
+/// A radial that repeats, whose last stop is not at its edge: one length of it is
+/// what the file says, so its circle ends at that stop. (No file of another program
+/// makes one, as their last stop is where the length ends.) Rust twin:
+/// `svg.rs::a_repeated_radial_whose_last_stop_is_short_is_saved_as_one_length`.
+@Test func aRepeatedRadialWhoseLastStopIsShortIsSavedAsOneLength() throws {
+    let g = Gradient(type: .radial, stops: [GradientStop(color: "#ffffff", location: 0), GradientStop(color: "#000000", location: 80)],
+                     radius: 50, centerX: 0.5, centerY: 0.5, focusX: 0.4, focusY: 0.5, spreadMethod: .repeat)
+    let rect = Element.rect(Rect(x: 0, y: 0, width: 75, height: 75, fill: Fill(color: .black), fillGradient: g))
+    let svg = documentToSvg(Document(layers: [Layer(children: [rect])], artboards: []))
+    let from = try #require(svg.range(of: "<radialGradient id=\"jas-g1\"")), to = try #require(svg.range(of: "</radialGradient>"))
+    let said = String(svg[from.lowerBound..<to.upperBound])
+    // The box is 100 pixels: focus 40, centre 50, radius 25. Four fifths of the way: centre 48, radius 20.
+    for part in ["cx=\"48\"", "cy=\"50\"", "r=\"20\"", "fx=\"40\"", "spreadMethod=\"repeat\"", "offset=\"0\"", "offset=\"1\""] {
+        #expect(said.contains(part), "\(part) in \(said)")
     }
 }

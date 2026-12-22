@@ -307,6 +307,7 @@ impl<'a> Canvas2dPainter<'a> {
                     self.target().set_fill_style_canvas_gradient(&cg);
                 }
             }
+            Brush::Again(a) => self.set_fill_brush(&a.said()),
         }
     }
 
@@ -323,6 +324,7 @@ impl<'a> Canvas2dPainter<'a> {
                     self.target().set_stroke_style_canvas_gradient(&cg);
                 }
             }
+            Brush::Again(a) => self.set_stroke_brush(&a.said()),
         }
     }
 

@@ -134,15 +134,14 @@ private func withoutJasGradients(_ svg: String) -> String {
 /// record stripped, re-importing gives back the angle and stops (linear, on a
 /// stroked non-square rect) and the radius (radial, on a stroke). Tolerance
 /// 1e-3 for the root's four-decimal viewBox, as the Rust arm explains.
-/// A radius, an aspect ratio and both: each is one circle until the oval is
-/// drawn, and the file says that circle.
+/// A radius, an aspect ratio and both.
 @Test func svgJasGradientIsSavedAsAStandardOne() {
-    for (radius, aspectRatio, circle) in [(70.0, 100.0, 70.0), (100.0, 70.0, 70.0), (80.0, 50.0, 40.0)] {
-        savedAsAStandardGradient(radius: radius, aspectRatio: aspectRatio, circle: circle)
+    for (radius, aspectRatio) in [(70.0, 100.0), (100.0, 70.0), (80.0, 50.0)] {
+        savedAsAStandardGradient(radius: radius, aspectRatio: aspectRatio)
     }
 }
 
-private func savedAsAStandardGradient(radius: Double, aspectRatio: Double, circle: Double) {
+private func savedAsAStandardGradient(radius: Double, aspectRatio: Double) {
     let lin = Gradient(type: .linear, angle: 30, aspectRatio: 100, method: .classic, dither: false, strokeSubMode: .within,
                        stops: [GradientStop(color: "#ff0000", opacity: 100, location: 20),
                                GradientStop(color: "#0000ff", opacity: 40, location: 80)], nodes: [])
@@ -168,7 +167,7 @@ private func savedAsAStandardGradient(radius: Double, aspectRatio: Double, circl
                 "no stop at \(want.location) in \(String(describing: g1?.stops.map { $0.location }))")
     }
     let g2 = kids.count > 1 ? kids[1].strokeGradient : nil
-    #expect(g2?.type == .radial && abs((g2?.radius ?? 0) - circle) < 1e-3 && g2?.aspectRatio == 100,
+    #expect(g2?.type == .radial && abs((g2?.radius ?? 0) - radius) < 1e-3 && abs((g2?.aspectRatio ?? 0) - aspectRatio) < 1e-3,
             "\(String(describing: g2))")
     let none = documentToSvg(Document(layers: [Layer(children: [.rect(Rect(x: 1, y: 2, width: 3, height: 4))])], artboards: []))
     #expect(!none.contains("Gradient") && !none.contains("url("), "the control: no gradient, no standard element")

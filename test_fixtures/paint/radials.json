@@ -1,0 +1,1595 @@
+{
+ "description": "Radial gradients of other programs, as Chrome draws them (transcripts/GRADIENT.md, Where a radial stands). `at`: [x, y, [r, g, b]], the colour at a place, in the file's pixels, with the file drawn on 75 by 75. `on` and `fields`: the paint that has the gradient, and what the importer keeps of it, worked out from the file's own numbers by the singular values of its matrix; no code of ours made either.",
+ "cases": [
+  {
+   "name": "a centre off the middle",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"35\" cy=\"60\" r=\"45\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 112.5,
+    "aspect_ratio": 100.0,
+    "angle": 0.0,
+    "center_x": 0.3125,
+    "center_y": 0.625,
+    "focus_x": null,
+    "focus_y": null
+   },
+   "at": [
+    [
+     12,
+     80,
+     [
+      7,
+      140,
+      116
+     ]
+    ],
+    [
+     20,
+     24,
+     [
+      14,
+      82,
+      189
+     ]
+    ],
+    [
+     24,
+     52,
+     [
+      112,
+      113,
+      23
+     ]
+    ],
+    [
+     28,
+     32,
+     [
+      5,
+      158,
+      93
+     ]
+    ],
+    [
+     36,
+     52,
+     [
+      170,
+      67,
+      14
+     ]
+    ],
+    [
+     36,
+     60,
+     [
+      235,
+      16,
+      4
+     ]
+    ],
+    [
+     44,
+     80,
+     [
+      0,
+      197,
+      43
+     ]
+    ],
+    [
+     48,
+     48,
+     [
+      53,
+      157,
+      31
+     ]
+    ],
+    [
+     56,
+     32,
+     [
+      11,
+      106,
+      158
+     ]
+    ],
+    [
+     60,
+     80,
+     [
+      9,
+      121,
+      140
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a centre outside the shape",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"30\" cy=\"45\" r=\"55\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"40\" y=\"40\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 220.0,
+    "aspect_ratio": 100.0,
+    "angle": 0.0,
+    "center_x": -0.2,
+    "center_y": 0.1,
+    "focus_x": null,
+    "focus_y": null
+   },
+   "at": [
+    [
+     44,
+     44,
+     [
+      119,
+      107,
+      22
+     ]
+    ],
+    [
+     44,
+     56,
+     [
+      81,
+      136,
+      27
+     ]
+    ],
+    [
+     44,
+     84,
+     [
+      11,
+      109,
+      156
+     ]
+    ],
+    [
+     48,
+     68,
+     [
+      2,
+      184,
+      61
+     ]
+    ],
+    [
+     52,
+     44,
+     [
+      45,
+      165,
+      33
+     ]
+    ],
+    [
+     52,
+     72,
+     [
+      6,
+      149,
+      105
+     ]
+    ],
+    [
+     56,
+     44,
+     [
+      8,
+      194,
+      39
+     ]
+    ],
+    [
+     60,
+     80,
+     [
+      14,
+      79,
+      193
+     ]
+    ],
+    [
+     68,
+     44,
+     [
+      8,
+      131,
+      128
+     ]
+    ],
+    [
+     72,
+     56,
+     [
+      12,
+      96,
+      171
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a small shape under a wide circle",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"10\" cy=\"15\" r=\"110\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"40\" y=\"40\" width=\"20\" height=\"20\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 1100.0,
+    "aspect_ratio": 100.0,
+    "angle": 0.0,
+    "center_x": -1.5,
+    "center_y": -1.25,
+    "focus_x": null,
+    "focus_y": null
+   },
+   "at": [
+    [
+     44,
+     44,
+     [
+      44,
+      166,
+      33
+     ]
+    ],
+    [
+     44,
+     52,
+     [
+      18,
+      187,
+      38
+     ]
+    ],
+    [
+     44,
+     56,
+     [
+      4,
+      197,
+      39
+     ]
+    ],
+    [
+     48,
+     44,
+     [
+      29,
+      177,
+      35
+     ]
+    ],
+    [
+     52,
+     44,
+     [
+      14,
+      189,
+      38
+     ]
+    ],
+    [
+     52,
+     48,
+     [
+      3,
+      198,
+      39
+     ]
+    ],
+    [
+     52,
+     52,
+     [
+      1,
+      195,
+      48
+     ]
+    ],
+    [
+     52,
+     56,
+     [
+      2,
+      186,
+      58
+     ]
+    ],
+    [
+     56,
+     44,
+     [
+      0,
+      199,
+      41
+     ]
+    ],
+    [
+     56,
+     56,
+     [
+      2,
+      176,
+      69
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a focus off the centre",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"50\" cy=\"50\" r=\"40\" fx=\"35\" fy=\"40\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 100.0,
+    "aspect_ratio": 100.0,
+    "angle": 0.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": 0.3125,
+    "focus_y": 0.375
+   },
+   "at": [
+    [
+     20,
+     32,
+     [
+      9,
+      121,
+      139
+     ]
+    ],
+    [
+     32,
+     24,
+     [
+      4,
+      163,
+      85
+     ]
+    ],
+    [
+     32,
+     56,
+     [
+      61,
+      151,
+      30
+     ]
+    ],
+    [
+     32,
+     76,
+     [
+      12,
+      98,
+      170
+     ]
+    ],
+    [
+     36,
+     16,
+     [
+      13,
+      85,
+      185
+     ]
+    ],
+    [
+     36,
+     40,
+     [
+      239,
+      12,
+      2
+     ]
+    ],
+    [
+     36,
+     48,
+     [
+      166,
+      70,
+      14
+     ]
+    ],
+    [
+     48,
+     36,
+     [
+      111,
+      113,
+      23
+     ]
+    ],
+    [
+     48,
+     64,
+     [
+      0,
+      196,
+      44
+     ]
+    ],
+    [
+     68,
+     64,
+     [
+      9,
+      125,
+      134
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a focus near the edge of its circle",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"50\" cy=\"50\" r=\"40\" fx=\"50\" fy=\"84\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 100.0,
+    "aspect_ratio": 100.0,
+    "angle": 0.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": 0.5,
+    "focus_y": 0.925
+   },
+   "at": [
+    [
+     20,
+     68,
+     [
+      12,
+      103,
+      164
+     ]
+    ],
+    [
+     24,
+     68,
+     [
+      6,
+      147,
+      108
+     ]
+    ],
+    [
+     36,
+     24,
+     [
+      14,
+      85,
+      186
+     ]
+    ],
+    [
+     40,
+     32,
+     [
+      8,
+      127,
+      132
+     ]
+    ],
+    [
+     40,
+     48,
+     [
+      0,
+      197,
+      43
+     ]
+    ],
+    [
+     44,
+     68,
+     [
+      138,
+      92,
+      19
+     ]
+    ],
+    [
+     48,
+     80,
+     [
+      228,
+      20,
+      4
+     ]
+    ],
+    [
+     64,
+     76,
+     [
+      52,
+      159,
+      32
+     ]
+    ],
+    [
+     72,
+     56,
+     [
+      3,
+      168,
+      80
+     ]
+    ],
+    [
+     76,
+     72,
+     [
+      10,
+      112,
+      151
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a wide box makes the circle an oval",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"objectBoundingBox\" cx=\"0.5\" cy=\"0.5\" r=\"0.5\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"5\" y=\"30\" width=\"90\" height=\"40\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 100.0,
+    "aspect_ratio": 44.4444,
+    "angle": 0.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": null,
+    "focus_y": null
+   },
+   "at": [
+    [
+     16,
+     48,
+     [
+      9,
+      117,
+      144
+     ]
+    ],
+    [
+     28,
+     36,
+     [
+      13,
+      92,
+      177
+     ]
+    ],
+    [
+     28,
+     44,
+     [
+      2,
+      185,
+      59
+     ]
+    ],
+    [
+     32,
+     60,
+     [
+      6,
+      146,
+      108
+     ]
+    ],
+    [
+     36,
+     48,
+     [
+      100,
+      121,
+      24
+     ]
+    ],
+    [
+     48,
+     48,
+     [
+      217,
+      29,
+      5
+     ]
+    ],
+    [
+     56,
+     52,
+     [
+      154,
+      80,
+      16
+     ]
+    ],
+    [
+     60,
+     56,
+     [
+      46,
+      164,
+      33
+     ]
+    ],
+    [
+     72,
+     48,
+     [
+      0,
+      197,
+      43
+     ]
+    ],
+    [
+     80,
+     56,
+     [
+      10,
+      112,
+      151
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a tall box, its centre and focus moved",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"objectBoundingBox\" cx=\"0.4\" cy=\"0.6\" r=\"0.45\" fx=\"0.5\" fy=\"0.45\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"30\" y=\"5\" width=\"40\" height=\"90\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 90.0,
+    "aspect_ratio": 44.4444,
+    "angle": 90.0,
+    "center_x": 0.4,
+    "center_y": 0.6,
+    "focus_x": 0.5,
+    "focus_y": 0.45
+   },
+   "at": [
+    [
+     40,
+     72,
+     [
+      4,
+      164,
+      85
+     ]
+    ],
+    [
+     40,
+     88,
+     [
+      14,
+      81,
+      190
+     ]
+    ],
+    [
+     44,
+     24,
+     [
+      11,
+      103,
+      163
+     ]
+    ],
+    [
+     44,
+     36,
+     [
+      46,
+      164,
+      33
+     ]
+    ],
+    [
+     44,
+     56,
+     [
+      106,
+      117,
+      23
+     ]
+    ],
+    [
+     48,
+     28,
+     [
+      5,
+      156,
+      95
+     ]
+    ],
+    [
+     48,
+     40,
+     [
+      161,
+      73,
+      14
+     ]
+    ],
+    [
+     48,
+     48,
+     [
+      215,
+      30,
+      6
+     ]
+    ],
+    [
+     48,
+     72,
+     [
+      0,
+      198,
+      41
+     ]
+    ],
+    [
+     52,
+     80,
+     [
+      8,
+      131,
+      127
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "an oval turned",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" gradientTransform=\"translate(50 50) rotate(30) scale(1 0.5)\" cx=\"0\" cy=\"0\" r=\"40\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 100.0,
+    "aspect_ratio": 50.0,
+    "angle": -30.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": null,
+    "focus_y": null
+   },
+   "at": [
+    [
+     24,
+     44,
+     [
+      9,
+      120,
+      141
+     ]
+    ],
+    [
+     28,
+     28,
+     [
+      13,
+      89,
+      181
+     ]
+    ],
+    [
+     28,
+     44,
+     [
+      5,
+      163,
+      87
+     ]
+    ],
+    [
+     40,
+     48,
+     [
+      112,
+      112,
+      22
+     ]
+    ],
+    [
+     48,
+     40,
+     [
+      52,
+      159,
+      32
+     ]
+    ],
+    [
+     48,
+     48,
+     [
+      228,
+      20,
+      4
+     ]
+    ],
+    [
+     56,
+     52,
+     [
+      161,
+      74,
+      15
+     ]
+    ],
+    [
+     68,
+     56,
+     [
+      1,
+      194,
+      48
+     ]
+    ],
+    [
+     68,
+     68,
+     [
+      9,
+      125,
+      136
+     ]
+    ],
+    [
+     80,
+     64,
+     [
+      14,
+      78,
+      193
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "an oval turned, with a focus",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" gradientTransform=\"translate(50 50) rotate(30) scale(1 0.5)\" cx=\"0\" cy=\"0\" r=\"40\" fx=\"18\" fy=\"-12\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 100.0,
+    "aspect_ratio": 50.0,
+    "angle": -30.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": 0.732356,
+    "focus_y": 0.547548
+   },
+   "at": [
+    [
+     28,
+     36,
+     [
+      10,
+      117,
+      145
+     ]
+    ],
+    [
+     32,
+     28,
+     [
+      14,
+      84,
+      186
+     ]
+    ],
+    [
+     40,
+     56,
+     [
+      7,
+      140,
+      115
+     ]
+    ],
+    [
+     48,
+     36,
+     [
+      3,
+      177,
+      70
+     ]
+    ],
+    [
+     48,
+     52,
+     [
+      44,
+      166,
+      33
+     ]
+    ],
+    [
+     52,
+     48,
+     [
+      106,
+      116,
+      23
+     ]
+    ],
+    [
+     60,
+     48,
+     [
+      166,
+      70,
+      14
+     ]
+    ],
+    [
+     64,
+     52,
+     [
+      218,
+      29,
+      6
+     ]
+    ],
+    [
+     72,
+     64,
+     [
+      0,
+      199,
+      40
+     ]
+    ],
+    [
+     80,
+     68,
+     [
+      13,
+      90,
+      179
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a sheared circle",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" gradientTransform=\"matrix(1 0 0.6 1 0 0)\" cx=\"20\" cy=\"50\" r=\"32\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 107.5225,
+    "aspect_ratio": 55.3582,
+    "angle": -36.6504,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": null,
+    "focus_y": null
+   },
+   "at": [
+    [
+     24,
+     32,
+     [
+      8,
+      126,
+      132
+     ]
+    ],
+    [
+     28,
+     24,
+     [
+      12,
+      93,
+      175
+     ]
+    ],
+    [
+     28,
+     36,
+     [
+      4,
+      170,
+      79
+     ]
+    ],
+    [
+     44,
+     40,
+     [
+      106,
+      117,
+      23
+     ]
+    ],
+    [
+     48,
+     48,
+     [
+      232,
+      18,
+      3
+     ]
+    ],
+    [
+     48,
+     60,
+     [
+      45,
+      165,
+      33
+     ]
+    ],
+    [
+     56,
+     52,
+     [
+      164,
+      72,
+      15
+     ]
+    ],
+    [
+     64,
+     72,
+     [
+      8,
+      129,
+      130
+     ]
+    ],
+    [
+     68,
+     60,
+     [
+      1,
+      198,
+      44
+     ]
+    ],
+    [
+     80,
+     68,
+     [
+      14,
+      84,
+      188
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a mirrored one with a focus",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" gradientTransform=\"matrix(-1 0 0 1 100 0)\" cx=\"60\" cy=\"50\" r=\"36\" fx=\"74\" fy=\"58\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 90.0,
+    "aspect_ratio": 100.0,
+    "angle": 0.0,
+    "center_x": 0.375,
+    "center_y": 0.5,
+    "focus_x": 0.2,
+    "focus_y": 0.6
+   },
+   "at": [
+    [
+     20,
+     40,
+     [
+      0,
+      198,
+      42
+     ]
+    ],
+    [
+     24,
+     24,
+     [
+      13,
+      89,
+      179
+     ]
+    ],
+    [
+     24,
+     72,
+     [
+      4,
+      163,
+      86
+     ]
+    ],
+    [
+     28,
+     56,
+     [
+      226,
+      23,
+      4
+     ]
+    ],
+    [
+     32,
+     48,
+     [
+      138,
+      91,
+      18
+     ]
+    ],
+    [
+     32,
+     68,
+     [
+      60,
+      153,
+      31
+     ]
+    ],
+    [
+     44,
+     44,
+     [
+      30,
+      177,
+      36
+     ]
+    ],
+    [
+     48,
+     76,
+     [
+      11,
+      110,
+      154
+     ]
+    ],
+    [
+     52,
+     36,
+     [
+      7,
+      146,
+      109
+     ]
+    ],
+    [
+     68,
+     52,
+     [
+      15,
+      80,
+      193
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "turned in a box that is not square",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"objectBoundingBox\" gradientTransform=\"rotate(30 0.5 0.5)\" cx=\"0.5\" cy=\"0.5\" r=\"0.4\" fx=\"0.4\" fy=\"0.5\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"25\" width=\"80\" height=\"50\" fill=\"url(#g)\"/></g>",
+   "on": "fill",
+   "fields": {
+    "radius": 80.0,
+    "aspect_ratio": 62.5,
+    "angle": 0.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": 0.413397,
+    "focus_y": 0.45
+   },
+   "at": [
+    [
+     28,
+     52,
+     [
+      5,
+      163,
+      88
+     ]
+    ],
+    [
+     32,
+     36,
+     [
+      13,
+      93,
+      176
+     ]
+    ],
+    [
+     32,
+     60,
+     [
+      10,
+      116,
+      146
+     ]
+    ],
+    [
+     36,
+     48,
+     [
+      124,
+      103,
+      20
+     ]
+    ],
+    [
+     44,
+     44,
+     [
+      172,
+      65,
+      13
+     ]
+    ],
+    [
+     44,
+     48,
+     [
+      223,
+      25,
+      5
+     ]
+    ],
+    [
+     56,
+     44,
+     [
+      56,
+      156,
+      31
+     ]
+    ],
+    [
+     56,
+     56,
+     [
+      0,
+      198,
+      42
+     ]
+    ],
+    [
+     68,
+     44,
+     [
+      8,
+      136,
+      122
+     ]
+    ],
+    [
+     72,
+     44,
+     [
+      12,
+      101,
+      165
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a focus off the centre, on a stroke",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"50\" cy=\"50\" r=\"40\" fx=\"35\" fy=\"40\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"12\"/></g>",
+   "on": "stroke",
+   "fields": {
+    "radius": 100.0,
+    "aspect_ratio": 100.0,
+    "angle": 0.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": 0.3125,
+    "focus_y": 0.375
+   },
+   "at": [
+    [
+     8,
+     8,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     8,
+     48,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     8,
+     92,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     12,
+     52,
+     [
+      16,
+      64,
+      213
+     ]
+    ],
+    [
+     48,
+     8,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     48,
+     88,
+     [
+      19,
+      39,
+      243
+     ]
+    ],
+    [
+     56,
+     12,
+     [
+      18,
+      51,
+      228
+     ]
+    ],
+    [
+     88,
+     48,
+     [
+      19,
+      38,
+      244
+     ]
+    ],
+    [
+     92,
+     8,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     92,
+     92,
+     [
+      20,
+      30,
+      255
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a wide box makes the circle an oval, on a stroke",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"objectBoundingBox\" cx=\"0.5\" cy=\"0.5\" r=\"0.5\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"5\" y=\"30\" width=\"90\" height=\"40\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"12\"/></g>",
+   "on": "stroke",
+   "fields": {
+    "radius": 100.0,
+    "aspect_ratio": 44.4444,
+    "angle": 0.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": null,
+    "focus_y": null
+   },
+   "at": [
+    [
+     4,
+     28,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     8,
+     52,
+     [
+      17,
+      55,
+      224
+     ]
+    ],
+    [
+     12,
+     72,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     32,
+     32,
+     [
+      17,
+      47,
+      232
+     ]
+    ],
+    [
+     48,
+     32,
+     [
+      14,
+      75,
+      197
+     ]
+    ],
+    [
+     52,
+     68,
+     [
+      18,
+      52,
+      228
+     ]
+    ],
+    [
+     60,
+     72,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     64,
+     32,
+     [
+      17,
+      55,
+      223
+     ]
+    ],
+    [
+     84,
+     28,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     92,
+     48,
+     [
+      18,
+      47,
+      234
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "an oval turned, on a stroke",
+   "svg": "<g><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" gradientTransform=\"translate(50 50) rotate(30) scale(1 0.5)\" cx=\"0\" cy=\"0\" r=\"40\"><stop offset=\"0\" stop-color=\"rgb(255,0,0)\"/><stop offset=\"0.5\" stop-color=\"rgb(0,200,40)\"/><stop offset=\"1\" stop-color=\"rgb(20,30,255)\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"12\"/></g>",
+   "on": "stroke",
+   "fields": {
+    "radius": 100.0,
+    "aspect_ratio": 50.0,
+    "angle": -30.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "focus_x": null,
+    "focus_y": null
+   },
+   "at": [
+    [
+     8,
+     8,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     8,
+     68,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     8,
+     92,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     12,
+     48,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     48,
+     12,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     48,
+     88,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     68,
+     8,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     88,
+     48,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     92,
+     8,
+     [
+      20,
+      30,
+      255
+     ]
+    ],
+    [
+     92,
+     92,
+     [
+      20,
+      30,
+      255
+     ]
+    ]
+   ]
+  }
+ ]
+}

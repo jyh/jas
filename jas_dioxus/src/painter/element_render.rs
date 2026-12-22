@@ -77,7 +77,7 @@ use crate::geometry::element::{
 
 use super::capability::{Capability, Caps};
 use super::{
-    BlendMode, Brush, ColorStop, EllipseArc, LinearGradient, Mask, Painter, RadialGradient, Rect, StrokeStyle,
+    Again, BlendMode, Brush, ColorStop, EllipseArc, LinearGradient, Mask, Painter, RadialGradient, Rect, StrokeStyle,
     TextRun,
 };
 
@@ -1447,6 +1447,7 @@ impl<'a> OpaqueShape<'a> {
             Brush::Solid(c) => Brush::Solid(Self::color(c)),
             Brush::Linear(g) => Brush::Linear(LinearGradient { stops: Self::stops(&g.stops), ..g.clone() }),
             Brush::Radial(g) => Brush::Radial(RadialGradient { stops: Self::stops(&g.stops), ..g.clone() }),
+            Brush::Again(a) => Brush::Again(Box::new(Again { one: Self::brush(&a.one), ..**a })),
         }
     }
 
@@ -1651,8 +1652,8 @@ fn emit_fill_path(
     bbox: (f64, f64, f64, f64),
     eff: f64,
 ) {
-    if let Some((brush, op)) = fill_paint(fill, grad, bbox) {
-        p.fill_path(path, winding, &brush, eff * op);
+    if let Some((ink, op)) = fill_paint(fill, grad, bbox) {
+        fill_in(p, path, winding, &ink, eff * op);
     }
 }
 
@@ -1682,7 +1683,7 @@ pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
             if !path.is_empty() {
                 emit_fill_path(p, &path, rule, fill.as_ref(), None, (0.0, 0.0, 0.0, 0.0), eff);
                 if let Some(s) = &stroke {
-                    emit_stroke(p, &path, &Stroked { stroke: s, brush: Brush::Solid(s.color), rule, widths: &[], arrows: false }, eff);
+                    emit_stroke(p, &path, &Stroked { stroke: s, brush: Brush::Solid(s.color), rule, widths: &[], arrows: false, paper: Color::WHITE }, eff);
                 }
             }
             return;
@@ -1693,16 +1694,16 @@ pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
     // A plain box and an ellipse are drawn as what they are.
     match elem {
         Element::Line(_) => {}
-        Element::Rect(e) if e.rx <= 0.0 && e.ry <= 0.0 => {
-            if let Some((brush, op)) = fill_paint(fill, fill_gradient, bbox) {
-                p.fill_rect(Rect { x: e.x, y: e.y, w: e.width, h: e.height }, &brush, eff * op);
-            }
-        }
-        Element::Ellipse(e) => {
-            if let Some((brush, op)) = fill_paint(fill, fill_gradient, bbox) {
-                p.fill_ellipse_arc(&EllipseArc::ellipse(e.cx, e.cy, e.rx, e.ry), FillRule::NonZero, &brush, eff * op);
-            }
-        }
+        Element::Rect(e) if e.rx <= 0.0 && e.ry <= 0.0 => match fill_paint(fill, fill_gradient, bbox) {
+            Some((Ink { brush, frame: None }, op)) => p.fill_rect(Rect { x: e.x, y: e.y, w: e.width, h: e.height }, &brush, eff * op),
+            Some((ink, op)) => fill_in(p, &path, rule, &ink, eff * op),
+            None => {}
+        },
+        Element::Ellipse(e) => match fill_paint(fill, fill_gradient, bbox) {
+            Some((Ink { brush, frame: None }, op)) => p.fill_ellipse_arc(&EllipseArc::ellipse(e.cx, e.cy, e.rx, e.ry), FillRule::NonZero, &brush, eff * op),
+            Some((ink, op)) => fill_in(p, &path, rule, &ink, eff * op),
+            None => {}
+        },
         _ => emit_fill_path(p, &path, rule, fill, fill_gradient, bbox, eff),
     }
     if let Element::Path(e) = elem {
@@ -1711,16 +1712,84 @@ pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
         }
     }
     let Some(s) = elem.stroke() else { return };
-    let brush = stroke_brush(s, elem.stroke_gradient(), bbox);
-    match elem {
+    let ink = stroke_ink(s, elem.stroke_gradient(), bbox, &|| reach_box(elem));
+    // The inside of a hollow arrowhead hides the line under it. In a mask what
+    // hides is black, so there the white goes on the page first.
+    let paper = if ink.frame.is_some() { Color::BLACK } else { Color::WHITE };
+    if ink.frame.is_some() && arrows {
+        for head in arrowheads::heads(&path, s).iter().filter(|h| !h.filled) {
+            p.fill_path(&head.path, FillRule::NonZero, &Brush::Solid(Color::WHITE), eff * s.opacity);
+        }
+    }
+    ink_over(p, &ink, || reach(elem), |p, brush| match elem {
         Element::Rect(e) if e.rx <= 0.0 && e.ry <= 0.0 && s.align == StrokeAlign::Center && !has_aligned_dashes(s) => {
-            p.stroke_rect(Rect { x: e.x, y: e.y, w: e.width, h: e.height }, &brush, &stroke_style(s, s.width), eff * s.opacity);
+            p.stroke_rect(Rect { x: e.x, y: e.y, w: e.width, h: e.height }, brush, &stroke_style(s, s.width), eff * s.opacity);
         }
         Element::Ellipse(e) if !has_aligned_dashes(s) => {
-            p.stroke_ellipse_arc(&EllipseArc::ellipse(e.cx, e.cy, e.rx, e.ry), &brush, &stroke_style(s, s.width), s.align, eff * s.opacity);
+            p.stroke_ellipse_arc(&EllipseArc::ellipse(e.cx, e.cy, e.rx, e.ry), brush, &stroke_style(s, s.width), s.align, eff * s.opacity);
         }
-        _ => emit_stroke(p, &path, &Stroked { stroke: s, brush, rule, widths, arrows }, eff),
+        _ => emit_stroke(p, &path, &Stroked { stroke: s, brush: brush.clone(), rule, widths, arrows, paper }, eff),
+    });
+}
+
+/// What a shape is painted with: a brush, and the frame it is laid out in where
+/// that is not the shape's own. Only an oval has one: the Painter's radial is a
+/// circle, which the frame turns into the oval (GRADIENT.md, *How it is drawn*).
+#[derive(Debug, Clone, PartialEq)]
+struct Ink {
+    brush: Brush,
+    frame: Option<super::Transform>,
+}
+
+impl From<Brush> for Ink {
+    fn from(brush: Brush) -> Self {
+        Ink { brush, frame: None }
     }
+}
+
+/// Fill `path` with `ink`. Under an oval's frame the path is taken back through
+/// it, so that its edge is where it was and the circle's gradient is the oval's.
+fn fill_in(p: &mut dyn Painter, path: &[PathCommand], rule: FillRule, ink: &Ink, alpha: f64) {
+    match ink.frame.and_then(|m| Some((m, m.inverse()?))) {
+        None => p.fill_path(path, rule, &ink.brush, alpha),
+        Some((m, back)) => {
+            p.push_state(m);
+            p.fill_path(&crate::geometry::transformed::map_path_commands(path, &back), rule, &ink.brush, alpha);
+            p.pop_state();
+        }
+    }
+}
+
+/// Draw with `ink` what `draw` draws with a brush. A stroke under an oval's
+/// frame would be wide one way and thin the other, so there the gradient is
+/// laid over all that the drawing can `reach`, and the drawing, in white, is
+/// its mask.
+fn ink_over(p: &mut dyn Painter, ink: &Ink, reach: impl Fn() -> Vec<PathCommand>, draw: impl Fn(&mut dyn Painter, &Brush)) {
+    let Some((m, back)) = ink.frame.and_then(|m| Some((m, m.inverse()?))) else { return draw(p, &ink.brush) };
+    p.push_isolated_layer(1.0, crate::geometry::element::BlendMode::Normal);
+    p.push_state(m);
+    p.fill_path(&crate::geometry::transformed::map_path_commands(&reach(), &back), FillRule::NonZero, &ink.brush, 1.0);
+    p.pop_state();
+    p.push_mask_layer(super::Mask::LuminanceClipIn);
+    draw(p, &Brush::Solid(Color::WHITE));
+    p.pop_mask_layer();
+    p.pop_isolated_layer();
+}
+
+/// A box that holds all that `elem` paints before its own transform.
+fn reach_box(elem: &Element) -> (f64, f64, f64, f64) {
+    let mut own = elem.clone();
+    own.common_mut().transform = None;
+    match crate::geometry::element::painted_box(&own) {
+        Some((x, y, w, h)) => (x - 1.0, y - 1.0, w + 2.0, h + 2.0),
+        None => (-1e6, -1e6, 2e6, 2e6),
+    }
+}
+
+/// That box as a path.
+fn reach(elem: &Element) -> Vec<PathCommand> {
+    let (x, y, w, h) = reach_box(elem);
+    rounded_rect_path(x, y, w, h, 0.0, 0.0)
 }
 
 /// A stroke, and what its shape says about how it is drawn.
@@ -1734,6 +1803,8 @@ struct Stroked<'a> {
     widths: &'a [StrokeWidthPoint],
     /// Whether the shape has ends for arrowheads to stand at.
     arrows: bool,
+    /// What the inside of a hollow arrowhead is painted with.
+    paper: Color,
 }
 
 /// Whether the dashes are laid out from corner to corner (DASH_ALIGN.md), so
@@ -1795,7 +1866,7 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
             if head.filled {
                 p.fill_path(&head.path, FillRule::NonZero, &look.brush, alpha);
             } else {
-                p.fill_path(&head.path, FillRule::NonZero, &Brush::Solid(Color::WHITE), alpha);
+                p.fill_path(&head.path, FillRule::NonZero, &Brush::Solid(look.paper), alpha);
                 p.stroke_path(&head.path, &look.brush, &outline_stroke_style(), alpha);
             }
         }
@@ -1810,7 +1881,8 @@ fn emit_brushed(p: &mut dyn Painter, e: &PathElem, slug: &str, bbox: (f64, f64, 
     let Some(master) = lookup_brush(slug) else { return false };
     let brush = effective_brush(&master, e.stroke_brush_overrides.as_deref());
     let (color, width, opacity) = e.stroke.as_ref().map_or((Color::BLACK, 1.0, 1.0), |s| (s.color, s.width, s.opacity));
-    let grad = e.stroke_gradient.as_deref().and_then(|g| resolve_gradient(g, bbox));
+    let grad = e.stroke_gradient.as_deref().and_then(|g| resolve_gradient(g, bbox, &|| reach_box(&Element::Path(e.clone()))));
+    let over = || reach(&Element::Path(e.clone()));
     let pieces = if let Some(b) = calligraphic_from_json(&brush) {
         vec![calligraphic_outline(&e.d, &b)]
     } else if let Some(b) = art_from_json(&brush, width) {
@@ -1821,20 +1893,21 @@ fn emit_brushed(p: &mut dyn Painter, e: &PathElem, slug: &str, bbox: (f64, f64, 
         // Bristles build up where they cross, at the brush's own opacity.
         let (ink, bristle_alpha) = match grad {
             Some(g) => (g, eff * b.alpha()),
-            None => (Brush::Solid(color.with_alpha(b.alpha())), eff),
+            None => (Brush::Solid(color.with_alpha(b.alpha())).into(), eff),
         };
         let style = StrokeStyle { width: b.line_width(), cap: super::LineCap::Round, ..outline_stroke_style() };
-        for line in bristle_stroke(&e.d, &b).iter().filter(|l| l.len() > 1) {
-            p.stroke_path(&poly_path(line, false), &ink, &style, bristle_alpha);
-        }
+        let lines: Vec<_> = bristle_stroke(&e.d, &b).iter().filter(|l| l.len() > 1).map(|l| poly_path(l, false)).collect();
+        ink_over(p, &ink, over, |p, brush| for line in &lines {
+            p.stroke_path(line, brush, &style, bristle_alpha);
+        });
         return true;
     } else {
         return false;
     };
-    let ink = grad.unwrap_or(Brush::Solid(color));
-    for piece in &pieces {
-        fill_polygon(p, piece, &ink, eff * opacity);
-    }
+    let ink = grad.unwrap_or(Brush::Solid(color).into());
+    ink_over(p, &ink, over, |p, brush| for piece in &pieces {
+        fill_polygon(p, piece, brush, eff * opacity);
+    });
     true
 }
 
@@ -1851,13 +1924,14 @@ fn fill_paint(
     fill: Option<&Fill>,
     grad: Option<&Gradient>,
     bbox: (f64, f64, f64, f64),
-) -> Option<(Brush, f64)> {
+) -> Option<(Ink, f64)> {
     if let Some(g) = grad {
-        if let Some(brush) = resolve_gradient(g, bbox) {
-            return Some((brush, fill.map(|f| f.opacity).unwrap_or(1.0)));
+        // A fill paints inside the box that its gradient is laid out on.
+        if let Some(ink) = resolve_gradient(g, bbox, &|| bbox) {
+            return Some((ink, fill.map(|f| f.opacity).unwrap_or(1.0)));
         }
     }
-    fill.map(|f| (Brush::Solid(f.color), f.opacity))
+    fill.map(|f| (Brush::Solid(f.color).into(), f.opacity))
 }
 
 /// Resolve the stroke brush: the stroke gradient (if renderable) else the
@@ -1867,13 +1941,8 @@ fn fill_paint(
 /// (Rect passes `(x,y,w,h)`; Path passes `elem.bounds()`) — NOT blindly
 /// `Element::bounds()`, which inflates by half the stroke width and would land
 /// a gradient STROKE on the wrong endpoints. The caller supplies it.
-fn stroke_brush(s: &Stroke, grad: Option<&Gradient>, bbox: (f64, f64, f64, f64)) -> Brush {
-    if let Some(g) = grad {
-        if let Some(brush) = resolve_gradient(g, bbox) {
-            return brush;
-        }
-    }
-    Brush::Solid(s.color)
+fn stroke_ink(s: &Stroke, grad: Option<&Gradient>, bbox: (f64, f64, f64, f64), seen: &dyn Fn() -> (f64, f64, f64, f64)) -> Ink {
+    grad.and_then(|g| resolve_gradient(g, bbox, seen)).unwrap_or_else(|| Brush::Solid(s.color).into())
 }
 
 /// The typed stroke style at a given width (width already includes any 2×
@@ -1903,8 +1972,9 @@ fn stroke_style(s: &Stroke, width: f64) -> StrokeStyle {
 /// the element bbox + angle/aspect at BUILD time (contract R3: the Painter
 /// never sees `angle`/`aspect_ratio`). Ports `render.rs::make_canvas_gradient`.
 /// `None` for a freeform gradient, which nothing draws yet, or fewer than two
-/// stops: the shape is in the colour under it.
-fn resolve_gradient(g: &Gradient, bbox: (f64, f64, f64, f64)) -> Option<Brush> {
+/// stops: the shape is in the colour under it. `seen` is the box that is
+/// painted, asked for only by a gradient that repeats or reflects over it.
+fn resolve_gradient(g: &Gradient, bbox: (f64, f64, f64, f64), seen: &dyn Fn() -> (f64, f64, f64, f64)) -> Option<Ink> {
     if g.stops.len() < 2 {
         return None;
     }
@@ -1921,6 +1991,14 @@ fn resolve_gradient(g: &Gradient, bbox: (f64, f64, f64, f64)) -> Option<Brush> {
         })
         .collect();
     let (bx, by, bw, bh) = bbox;
+    let over = |brush: Brush, back: Option<super::Transform>| {
+        if g.spread_method == crate::geometry::element::SpreadMethod::Pad {
+            return brush;
+        }
+        let (x, y, w, h) = seen();
+        let corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)].map(|(x, y)| back.map_or((x, y), |m| m.apply_point(x, y)));
+        crate::algorithms::gradient_spread::said_again(brush, g.spread_method, &corners)
+    };
     match g.gtype {
         GradientType::Linear => {
             let cx = bx + bw / 2.0;
@@ -1929,19 +2007,20 @@ fn resolve_gradient(g: &Gradient, bbox: (f64, f64, f64, f64)) -> Option<Brush> {
             let half_diag = (bw * bw + bh * bh).sqrt() / 2.0;
             let dx = rad.cos() * half_diag;
             let dy = -rad.sin() * half_diag; // canvas y is down
-            Some(Brush::Linear(LinearGradient {
-                x0: cx - dx,
-                y0: cy - dy,
-                x1: cx + dx,
-                y1: cy + dy,
-                stops,
-            }))
+            let line = LinearGradient { x0: cx - dx, y0: cy - dy, x1: cx + dx, y1: cy + dy, stops };
+            Some(over(Brush::Linear(line), None).into())
         }
         GradientType::Radial => {
-            let cx = bx + bw / 2.0;
-            let cy = by + bh / 2.0;
-            let r = g.circle_radius(bw, bh);
-            Some(Brush::Radial(RadialGradient { x0: cx, y0: cy, r0: 0.0, x1: cx, y1: cy, r1: r, stops }))
+            let place = g.place_on(bbox);
+            // An oval is a circle on the origin of its own frame.
+            let frame = place.frame().filter(|m| m.inverse().is_some());
+            let back = frame.and_then(|m| m.inverse());
+            let (center, focus) = match back {
+                Some(back) => ((0.0, 0.0), back.apply_point(place.focus.0, place.focus.1)),
+                None => (place.center, place.focus),
+            };
+            let brush = Brush::Radial(RadialGradient { x0: focus.0, y0: focus.1, r0: 0.0, x1: center.0, y1: center.1, r1: place.first, stops });
+            Some(Ink { brush: over(brush, back), frame })
         }
         GradientType::Freeform => None,
     }
