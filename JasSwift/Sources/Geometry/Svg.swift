@@ -5169,13 +5169,13 @@ private func parseCssDeclarations(_ body: String) -> [CssDecl] {
     var out: [CssDecl] = []
     for item in splitCssDeclarations(body) {
         guard let colon = item.firstIndex(of: ":") else { continue }
-        let prop = cssTrim(item[..<colon]).lowercased()
-        var value = cssTrim(item[item.index(after: colon)...])
+        let prop = trimSvgWs(String(item[..<colon])).lowercased()
+        var value = trimSvgWs(String(item[item.index(after: colon)...]))
         var important = false
         if let bang = value.lastIndex(of: "!"),
-           cssTrim(value[value.index(after: bang)...]).lowercased() == "important" {
+           trimSvgWs(String(value[value.index(after: bang)...])).lowercased() == "important" {
             important = true
-            value = cssTrim(value[..<bang])
+            value = trimSvgWs(String(value[..<bang]))
         }
         if value.isEmpty || (!presentationProperties.contains(prop) && !geometryProperties.contains(prop)) { continue }
         out.append(CssDecl(prop: prop, value: value, important: important))
@@ -5315,7 +5315,7 @@ private func parseStyleSheet(_ text: String) -> [CssRule] {
     return rules
 }
 
-private func isSvgWsScalar(_ c: Unicode.Scalar) -> Bool {
+func isSvgWsScalar(_ c: Unicode.Scalar) -> Bool {
     c == " " || c == "\t" || c == "\n" || c == "\u{0C}" || c == "\r"
 }
 
@@ -5348,18 +5348,6 @@ private func isValidCssDasharray(_ raw: String) -> Bool {
     return toks.allSatisfy { isValidCssGeometryLength($0, nonNegative: true) }
 }
 
-private func isValidCssFontSize(_ raw: String) -> Bool {
-    let s = trimSvgWs(raw)
-    if s.isEmpty { return false }
-    switch s.lowercased() {
-    case "xx-small", "x-small", "small", "medium", "large",
-         "x-large", "xx-large", "xxx-large", "smaller", "larger":
-        return true
-    default:
-        return isValidCssGeometryLength(s, nonNegative: true)
-    }
-}
-
 private func isValidCssFontWeight(_ raw: String) -> Bool {
     let s = trimSvgWs(raw)
     if s.isEmpty { return false }
@@ -5384,23 +5372,81 @@ private func isValidCssFontStyle(_ raw: String) -> Bool {
     return false
 }
 
-private func isValidCssTextDecoration(_ raw: String) -> Bool {
+private func splitCssWsTokens(_ s: String) -> [String] {
+    let scalars = Array(s.unicodeScalars)
+    let n = scalars.count
+    var out: [String] = []
+    var i = 0
+    while i < n {
+        while i < n && isSvgWsScalar(scalars[i]) { i += 1 }
+        if i >= n { break }
+        let start = i
+        var depth = 0
+        while i < n {
+            let c = scalars[i]
+            if c == "(" {
+                depth += 1
+            } else if c == ")" && depth > 0 {
+                depth -= 1
+            } else if depth == 0 && isSvgWsScalar(c) {
+                break
+            }
+            i += 1
+        }
+        out.append(String(String.UnicodeScalarView(scalars[start..<i])))
+    }
+    return out
+}
+
+private func isValidCssDecorationThickness(_ tok: String) -> Bool {
+    let low = tok.lowercased()
+    if low == "auto" || low == "from-font" { return true }
+    guard let (v, unit) = splitCssNumberAndUnit(tok), v >= 0.0 else { return false }
+    let u = unit.lowercased()
+    if u.isEmpty { return v == 0.0 }
+    switch u {
+    case "px", "in", "cm", "mm", "pt", "pc", "em", "rem", "ex", "ch", "%": return true
+    default: return false
+    }
+}
+
+/// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
+/// returning canonical lowercase space-joined line words or `"none"`.
+private func parseCssTextDecoration(_ raw: String) -> String? {
     let s = trimSvgWs(raw)
-    if s.isEmpty { return false }
-    let low = s.lowercased()
-    if low == "none" { return true }
-    let toks = splitSvgWs(low)
-    if toks.isEmpty { return false }
-    var seen: Set<String> = []
-    for t in toks {
-        switch t {
+    if s.isEmpty { return nil }
+    let toks = splitCssWsTokens(s)
+    if toks.isEmpty { return nil }
+    var hasNone = false
+    var lines: [String] = []
+    var hasStyle = false
+    var hasThickness = false
+    var hasColor = false
+    for tok in toks {
+        let low = tok.lowercased()
+        switch low {
+        case "none":
+            if hasNone || !lines.isEmpty { return nil }
+            hasNone = true
         case "underline", "overline", "line-through", "blink":
-            if !seen.insert(t).inserted { return false }
+            if hasNone || lines.contains(low) { return nil }
+            lines.append(low)
+        case "solid", "double", "dotted", "dashed", "wavy":
+            if hasStyle { return nil }
+            hasStyle = true
         default:
-            return false
+            if isValidCssDecorationThickness(tok) {
+                if hasThickness { return nil }
+                hasThickness = true
+            } else if low == "currentcolor" || isValidSvgColorValue(tok) {
+                if hasColor { return nil }
+                hasColor = true
+            } else {
+                return nil
+            }
         }
     }
-    return true
+    return lines.isEmpty ? "none" : lines.joined(separator: " ")
 }
 
 private func isCssIdentStart(_ c: Unicode.Scalar) -> Bool {
@@ -5504,74 +5550,94 @@ private func isValidCssFontFamily(_ raw: String) -> Bool {
     return true
 }
 
-func isValidCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: Bool) -> Bool {
+/// Validate and normalize one CSS/SVG presentation property value against Chrome's
+/// grammar (Row 702). Lowercases accepted keywords while preserving family names,
+/// URLs, and IDs. For the SVG `font-family` attribute (`isCss == false`), any
+/// non-blank value is preserved so files saved by our apps with unquoted names
+/// like `Source Sans 3` or `.SF NS` reopen with their font intact.
+func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: Bool, isCss: Bool) -> String? {
     let s = trimSvgWs(raw)
-    if s.isEmpty { return false }
+    if s.isEmpty { return nil }
     let low = s.lowercased()
-    if allowCssWide && isCssWideKeyword(s) { return true }
+    if allowCssWide && isCssWideKeyword(s) { return low }
     switch prop {
-    case "fill", "stroke": return isValidSvgPaintValue(s)
-    case "color", "stop-color", "flood-color", "lighting-color": return isValidSvgColorValue(s)
-    case "transform": return isValidCssTransform(s)
-    case "transform-origin": return isValidCssTransformOrigin(s)
-    case "transform-box": return isValidCssTransformBox(s)
+    case "fill", "stroke": return isValidSvgPaintValue(s) ? s : nil
+    case "color", "stop-color", "flood-color", "lighting-color": return isValidSvgColorValue(s) ? s : nil
+    case "transform": return isValidCssTransform(s) ? s : nil
+    case "transform-origin": return isValidCssTransformOrigin(s) ? s : nil
+    case "transform-box": return isValidCssTransformBox(s) ? low : nil
     case "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity":
-        return parseCssAlpha(s) != nil
-    case "stroke-width": return isValidCssGeometryLength(s, nonNegative: true)
-    case "stroke-dashoffset": return isValidCssGeometryLength(s, nonNegative: false)
+        guard let v = parseCssAlpha(s) else { return nil }
+        let clamped = min(max(v, 0.0), 1.0)
+        if clamped != v || parseSvgNumberStrict(s) == nil {
+            return fmtFull(clamped)
+        }
+        return s
+    case "stroke-width": return isValidCssGeometryLength(s, nonNegative: true) ? s : nil
+    case "stroke-dashoffset": return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
     case "stroke-miterlimit":
-        guard let v = parseSvgNumberStrict(s) else { return false }
-        return v >= 0.0
-    case "stroke-dasharray": return isValidCssDasharray(s)
-    case "stroke-linecap": return low == "butt" || low == "round" || low == "square"
-    case "stroke-linejoin": return low == "miter" || low == "round" || low == "bevel"
-    case "fill-rule", "clip-rule": return low == "nonzero" || low == "evenodd"
-    case "font-size": return isValidCssFontSize(s)
-    case "font-weight": return isValidCssFontWeight(s)
-    case "font-style": return isValidCssFontStyle(s)
+        guard let v = parseSvgNumberStrict(s), v >= 0.0 else { return nil }
+        return s
+    case "stroke-dasharray":
+        if low == "none" { return "none" }
+        return isValidCssDasharray(s) ? s : nil
+    case "stroke-linecap": return (low == "butt" || low == "round" || low == "square") ? low : nil
+    case "stroke-linejoin": return (low == "miter" || low == "round" || low == "bevel") ? low : nil
+    case "fill-rule", "clip-rule": return (low == "nonzero" || low == "evenodd") ? low : nil
+    case "font-size":
+        switch low {
+        case "xx-small", "x-small", "small", "medium", "large",
+             "x-large", "xx-large", "xxx-large", "smaller", "larger": return low
+        default: return isValidCssGeometryLength(s, nonNegative: true) ? s : nil
+        }
+    case "font-weight": return isValidCssFontWeight(s) ? low : nil
+    case "font-style": return isValidCssFontStyle(s) ? low : nil
     case "letter-spacing", "word-spacing":
-        return low == "normal" || isValidCssGeometryLength(s, nonNegative: false)
-    case "text-anchor": return low == "start" || low == "middle" || low == "end"
-    case "text-decoration": return isValidCssTextDecoration(s)
+        if low == "normal" { return "normal" }
+        return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
+    case "text-anchor": return (low == "start" || low == "middle" || low == "end") ? low : nil
+    case "text-decoration": return parseCssTextDecoration(s)
     case "font-variant":
         switch low {
         case "normal", "none", "small-caps", "all-small-caps",
-             "petite-caps", "all-petite-caps", "unicase", "titling-caps": return true
-        default: return false
+             "petite-caps", "all-petite-caps", "unicase", "titling-caps": return low
+        default: return nil
         }
     case "baseline-shift":
-        return low == "baseline" || low == "sub" || low == "super"
-            || isValidCssGeometryLength(s, nonNegative: false)
+        if low == "baseline" || low == "sub" || low == "super" { return low }
+        return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
     case "dominant-baseline":
         switch low {
         case "auto", "alphabetic", "ideographic", "middle", "central", "mathematical",
              "hanging", "use-script", "no-change", "reset-size",
-             "text-before-edge", "text-after-edge", "text-top", "text-bottom": return true
-        default: return false
+             "text-before-edge", "text-after-edge": return low
+        default: return nil
         }
-    case "font-family": return isValidCssFontFamily(s)
+    case "font-family":
+        if !isCss { return s }
+        return isValidCssFontFamily(s) ? s : nil
     case "display":
         switch low {
         case "inline", "block", "list-item", "inline-block", "table", "inline-table",
              "table-row-group", "table-header-group", "table-footer-group", "table-row",
              "table-column-group", "table-column", "table-cell", "table-caption",
-             "none", "flex", "inline-flex", "grid", "inline-grid", "contents", "flow-root": return true
-        default: return false
+             "none", "flex", "inline-flex", "grid", "inline-grid", "contents", "flow-root": return low
+        default: return nil
         }
-    case "visibility": return low == "visible" || low == "hidden" || low == "collapse"
+    case "visibility": return (low == "visible" || low == "hidden" || low == "collapse") ? low : nil
     case "mix-blend-mode":
         switch low {
         case "normal", "multiply", "screen", "overlay", "darken", "lighten",
              "color-dodge", "color-burn", "hard-light", "soft-light", "difference",
-             "exclusion", "hue", "saturation", "color", "luminosity": return true
-        default: return false
+             "exclusion", "hue", "saturation", "color", "luminosity": return low
+        default: return nil
         }
     case "writing-mode":
         switch low {
-        case "horizontal-tb", "vertical-rl", "vertical-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl": return true
-        default: return false
+        case "horizontal-tb", "vertical-rl", "vertical-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl": return low
+        default: return nil
         }
-    default: return true
+    default: return s
     }
 }
 
@@ -5622,17 +5688,22 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                     winners[prop] = (key, norm)
                     return
                 }
+                let norm: String
                 if prop == "transform" {
-                    if !isValidCssTransform(value) { return }
+                    guard isValidCssTransform(value) else { return }
+                    norm = value
                 } else if prop == "transform-origin" {
-                    if !isValidCssTransformOrigin(value) { return }
+                    guard isValidCssTransformOrigin(value) else { return }
+                    norm = value
                 } else if prop == "transform-box" {
-                    if !isValidCssTransformBox(value) { return }
-                } else if !isValidCssPresentationValue(prop, value, allowCssWide: true) {
-                    return
+                    guard isValidCssTransformBox(value) else { return }
+                    norm = trimSvgWs(value).lowercased()
+                } else {
+                    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return }
+                    norm = n
                 }
                 if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
-                winners[prop] = (key, value)
+                winners[prop] = (key, norm)
             }
             var pushedAbove = false
             if !rules.isEmpty {

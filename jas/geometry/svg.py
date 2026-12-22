@@ -4589,9 +4589,9 @@ def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) ->
         return None
     sep = m.group(2)
     unit = m.group(3).lower()
+    if sep and unit:
+        return None
     if unit == "%":
-        if sep:
-            return None
         out = v * whole / 100.0
         return out if math.isfinite(out) else None
     if unit in ("em", "rem"):
@@ -5387,13 +5387,13 @@ def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
         colon = item.find(":")
         if colon < 0:
             continue
-        prop = item[:colon].strip().lower()
-        value = item[colon + 1:].strip()
+        prop = _trim_svg_ws(item[:colon]).lower()
+        value = _trim_svg_ws(item[colon + 1:])
         important = False
         bang = value.rfind("!")
-        if bang >= 0 and value[bang + 1:].strip().lower() == "important":
+        if bang >= 0 and _trim_svg_ws(value[bang + 1:]).lower() == "important":
             important = True
-            value = value[:bang].rstrip()
+            value = _trim_svg_ws(value[:bang])
         if not value or (prop not in _CSS_PRESENTATION_PROPERTIES and prop not in _CSS_GEOMETRY_PROPERTIES):
             continue
         out.append((prop, value, important))
@@ -5403,13 +5403,13 @@ def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
 def _strip_presentation_from_style(style: str) -> str:
     kept: list[str] = []
     for item in _split_css_declarations(style):
-        s = item.strip()
+        s = _trim_svg_ws(item)
         if not s:
             continue
         colon = s.find(":")
         if colon < 0:
             continue
-        prop = s[:colon].strip().lower()
+        prop = _trim_svg_ws(s[:colon]).lower()
         if prop in _CSS_PRESENTATION_PROPERTIES or prop in _CSS_GEOMETRY_PROPERTIES:
             continue
         kept.append(s)
@@ -5599,6 +5599,7 @@ _CSS_FONT_SIZE_WORDS: frozenset[str] = frozenset({
 })
 _CSS_FONT_WEIGHT_WORDS: frozenset[str] = frozenset({"normal", "bold", "bolder", "lighter"})
 _CSS_TEXT_DECORATION_WORDS: frozenset[str] = frozenset({"underline", "overline", "line-through", "blink"})
+_CSS_TEXT_DECORATION_STYLE_WORDS: frozenset[str] = frozenset({"solid", "double", "dotted", "dashed", "wavy"})
 _CSS_FONT_VARIANT_WORDS: frozenset[str] = frozenset({
     "normal", "none", "small-caps", "all-small-caps", "petite-caps",
     "all-petite-caps", "unicase", "titling-caps",
@@ -5606,7 +5607,7 @@ _CSS_FONT_VARIANT_WORDS: frozenset[str] = frozenset({
 _CSS_DOMINANT_BASELINE_WORDS: frozenset[str] = frozenset({
     "auto", "alphabetic", "ideographic", "middle", "central", "mathematical",
     "hanging", "use-script", "no-change", "reset-size",
-    "text-before-edge", "text-after-edge", "text-top", "text-bottom",
+    "text-before-edge", "text-after-edge",
 })
 _CSS_DISPLAY_WORDS: frozenset[str] = frozenset({
     "inline", "block", "list-item", "inline-block", "table", "inline-table",
@@ -5644,15 +5645,6 @@ def _is_valid_css_dasharray(raw: str) -> bool:
     return all(_is_valid_css_geometry_length(t, True) for t in toks)
 
 
-def _is_valid_css_font_size(raw: str) -> bool:
-    s = _trim_svg_ws(raw)
-    if not s:
-        return False
-    if s.lower() in _CSS_FONT_SIZE_WORDS:
-        return True
-    return _is_valid_css_geometry_length(s, True)
-
-
 def _is_valid_css_font_weight(raw: str) -> bool:
     s = _trim_svg_ws(raw)
     if not s:
@@ -5678,22 +5670,86 @@ def _split_svg_ws(s: str) -> list[str]:
     return [t for t in re.split(r"[ \t\n\f\r]+", s) if t]
 
 
-def _is_valid_css_text_decoration(raw: str) -> bool:
+def _split_css_ws_tokens(s: str) -> list[str]:
+    """Split on ASCII SVG whitespace outside `(...)` parentheses."""
+    out: list[str] = []
+    n = len(s)
+    i = 0
+    while i < n:
+        while i < n and s[i] in _SVG_WS:
+            i += 1
+        if i >= n:
+            break
+        start = i
+        depth = 0
+        while i < n:
+            c = s[i]
+            if c == "(":
+                depth += 1
+            elif c == ")" and depth > 0:
+                depth -= 1
+            elif depth == 0 and c in _SVG_WS:
+                break
+            i += 1
+        out.append(s[start:i])
+    return out
+
+
+def _is_valid_css_decoration_thickness(tok: str) -> bool:
+    low = tok.lower()
+    if low in ("auto", "from-font"):
+        return True
+    parsed = _split_css_number_and_unit(tok)
+    if parsed is None:
+        return False
+    v, unit = parsed
+    if v < 0.0:
+        return False
+    u = unit.lower()
+    if u == "":
+        return v == 0.0
+    return u in _CSS_GEOMETRY_LENGTH_UNITS
+
+
+def _parse_css_text_decoration(raw: str) -> str | None:
+    """Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
+    returning canonical lowercase space-joined line words or `"none"`."""
     s = _trim_svg_ws(raw)
     if not s:
-        return False
-    low = s.lower()
-    if low == "none":
-        return True
-    toks = _split_svg_ws(low)
+        return None
+    toks = _split_css_ws_tokens(s)
     if not toks:
-        return False
-    seen: set[str] = set()
-    for t in toks:
-        if t not in _CSS_TEXT_DECORATION_WORDS or t in seen:
-            return False
-        seen.add(t)
-    return True
+        return None
+    has_none = False
+    lines: list[str] = []
+    has_style = False
+    has_thickness = False
+    has_color = False
+    for tok in toks:
+        low = tok.lower()
+        if low == "none":
+            if has_none or lines:
+                return None
+            has_none = True
+        elif low in _CSS_TEXT_DECORATION_WORDS:
+            if has_none or low in lines:
+                return None
+            lines.append(low)
+        elif low in _CSS_TEXT_DECORATION_STYLE_WORDS:
+            if has_style:
+                return None
+            has_style = True
+        elif _is_valid_css_decoration_thickness(tok):
+            if has_thickness:
+                return None
+            has_thickness = True
+        elif low == "currentcolor" or _is_valid_color_value(tok):
+            if has_color:
+                return None
+            has_color = True
+        else:
+            return None
+    return " ".join(lines) if lines else "none"
 
 
 def _is_css_ident_start(c: str) -> bool:
@@ -5790,70 +5846,95 @@ def _is_valid_css_font_family(raw: str) -> bool:
     return True
 
 
-def _is_valid_css_presentation_value(prop: str, raw: str, allow_css_wide: bool = True) -> bool:
-    """Validate one CSS/SVG presentation property value against Chrome's grammar (Row 702)."""
+def _normalize_css_presentation_value(
+    prop: str,
+    raw: str,
+    allow_css_wide: bool = True,
+    is_css: bool = True,
+) -> str | None:
+    """Validate and normalize one CSS/SVG presentation property value against Chrome's
+    grammar (Row 702). Lowercases accepted keywords while preserving family names,
+    URLs, and IDs. For the SVG `font-family` attribute (`is_css=False`), any non-blank
+    value is preserved so files saved by our apps with unquoted names like
+    `Source Sans 3` or `.SF NS` reopen with their font intact."""
     s = _trim_svg_ws(raw)
     if not s:
-        return False
+        return None
     low = s.lower()
     if allow_css_wide and low in _CSS_WIDE_KEYWORDS:
-        return True
+        return low
     if prop in ("fill", "stroke"):
-        return _is_valid_paint_value(s)
+        return s if _is_valid_paint_value(s) else None
     if prop in ("color", "stop-color", "flood-color", "lighting-color"):
-        return _is_valid_color_value(s)
+        return s if _is_valid_color_value(s) else None
     if prop == "transform":
-        return _is_valid_css_transform(s)
+        return s if _is_valid_css_transform(s) else None
     if prop == "transform-origin":
-        return _is_valid_css_transform_origin(s)
+        return s if _is_valid_css_transform_origin(s) else None
     if prop == "transform-box":
-        return _is_valid_css_transform_box(s)
+        return low if _is_valid_css_transform_box(s) else None
     if prop in ("opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity"):
-        return _parse_css_alpha(s) is not None
+        v = _parse_css_alpha(s)
+        if v is None:
+            return None
+        clamped = max(0.0, min(1.0, v))
+        if clamped != v or _parse_svg_number_strict(s) is None:
+            return repr(clamped)
+        return s
     if prop == "stroke-width":
-        return _is_valid_css_geometry_length(s, True)
+        return s if _is_valid_css_geometry_length(s, True) else None
     if prop == "stroke-dashoffset":
-        return _is_valid_css_geometry_length(s, False)
+        return s if _is_valid_css_geometry_length(s, False) else None
     if prop == "stroke-miterlimit":
         v = _parse_svg_number_strict(s)
-        return v is not None and v >= 0.0
+        return s if (v is not None and v >= 0.0) else None
     if prop == "stroke-dasharray":
-        return _is_valid_css_dasharray(s)
+        if low == "none":
+            return "none"
+        return s if _is_valid_css_dasharray(s) else None
     if prop == "stroke-linecap":
-        return low in ("butt", "round", "square")
+        return low if low in ("butt", "round", "square") else None
     if prop == "stroke-linejoin":
-        return low in ("miter", "round", "bevel")
+        return low if low in ("miter", "round", "bevel") else None
     if prop in ("fill-rule", "clip-rule"):
-        return low in ("nonzero", "evenodd")
+        return low if low in ("nonzero", "evenodd") else None
     if prop == "font-size":
-        return _is_valid_css_font_size(s)
+        if low in _CSS_FONT_SIZE_WORDS:
+            return low
+        return s if _is_valid_css_geometry_length(s, True) else None
     if prop == "font-weight":
-        return _is_valid_css_font_weight(s)
+        return low if _is_valid_css_font_weight(s) else None
     if prop == "font-style":
-        return _is_valid_css_font_style(s)
+        return low if _is_valid_css_font_style(s) else None
     if prop in ("letter-spacing", "word-spacing"):
-        return low == "normal" or _is_valid_css_geometry_length(s, False)
+        if low == "normal":
+            return "normal"
+        return s if _is_valid_css_geometry_length(s, False) else None
     if prop == "text-anchor":
-        return low in ("start", "middle", "end")
+        return low if low in ("start", "middle", "end") else None
     if prop == "text-decoration":
-        return _is_valid_css_text_decoration(s)
+        return _parse_css_text_decoration(s)
     if prop == "font-variant":
-        return low in _CSS_FONT_VARIANT_WORDS
+        return low if low in _CSS_FONT_VARIANT_WORDS else None
     if prop == "baseline-shift":
-        return low in ("baseline", "sub", "super") or _is_valid_css_geometry_length(s, False)
+        if low in ("baseline", "sub", "super"):
+            return low
+        return s if _is_valid_css_geometry_length(s, False) else None
     if prop == "dominant-baseline":
-        return low in _CSS_DOMINANT_BASELINE_WORDS
+        return low if low in _CSS_DOMINANT_BASELINE_WORDS else None
     if prop == "font-family":
-        return _is_valid_css_font_family(s)
+        if not is_css:
+            return s
+        return s if _is_valid_css_font_family(s) else None
     if prop == "display":
-        return low in _CSS_DISPLAY_WORDS
+        return low if low in _CSS_DISPLAY_WORDS else None
     if prop == "visibility":
-        return low in ("visible", "hidden", "collapse")
+        return low if low in ("visible", "hidden", "collapse") else None
     if prop == "mix-blend-mode":
-        return low in _CSS_BLEND_WORDS
+        return low if low in _CSS_BLEND_WORDS else None
     if prop == "writing-mode":
-        return low in _CSS_WRITING_MODE_WORDS
-    return True
+        return low if low in _CSS_WRITING_MODE_WORDS else None
+    return s
 
 
 def _collect_css_style_text(root: ET.Element) -> str:
@@ -5903,17 +5984,22 @@ def _apply_css_only(root: ET.Element) -> None:
             if prop == "transform":
                 if not _is_valid_css_transform(value):
                     return
+                norm = value
             elif prop == "transform-origin":
                 if not _is_valid_css_transform_origin(value):
                     return
+                norm = value
             elif prop == "transform-box":
                 if not _is_valid_css_transform_box(value):
                     return
-            elif not _is_valid_css_presentation_value(prop, value, allow_css_wide=True):
-                return
+                norm = _trim_svg_ws(value).lower()
+            else:
+                norm = _normalize_css_presentation_value(prop, value, allow_css_wide=True, is_css=True)
+                if norm is None:
+                    return
             prev = winners.get(prop)
             if prev is None or key > prev[0]:
-                winners[prop] = (key, value)
+                winners[prop] = (key, norm)
 
         me: tuple[str, str | None, frozenset[str]] | None = None
         if rules:
@@ -6751,7 +6837,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     here.keep_spaces = _update_keep_spaces(node, here.keep_spaces)
     raw_vis = node.attrib.get("visibility")
     if raw_vis is not None:
-        vis_low = raw_vis.strip().lower()
+        vis_low = _trim_svg_ws(raw_vis).lower()
         if vis_low in ("hidden", "collapse"):
             here.hidden = True
         elif vis_low in ("visible", "initial"):
@@ -6759,7 +6845,17 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     font = here.font
     for p in ("opacity", "fill-opacity", "stroke-opacity"):
-        _settle_remake(node, p, _parse_css_alpha)
+        raw_op = node.attrib.get(p)
+        if raw_op is not None:
+            op_s = _trim_svg_ws(raw_op)
+            if op_s.lower() not in _CSS_WIDE_KEYWORDS:
+                v = _parse_css_alpha(op_s)
+                if v is None:
+                    node.attrib.pop(p, None)
+                else:
+                    clamped = max(0.0, min(1.0, v))
+                    if clamped != v or _parse_svg_number_strict(op_s) is None:
+                        node.attrib[p] = repr(clamped)
     _settle_remake(node, "stroke-width", lambda s, d=diagonal, f=font: _flatten_svg_length_px(s, d, f), non_negative=True)
     _settle_remake(node, "stroke-miterlimit", _parse_svg_number_strict, non_negative=True)
     _settle_remake(node, "stroke-dashoffset", lambda s, d=diagonal, f=font: _flatten_svg_length_px(s, d, f))
@@ -6779,8 +6875,12 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                 else:
                     node.attrib.pop("stroke-dasharray", None)
     raw_bs = node.attrib.get("baseline-shift")
-    if raw_bs is not None and not _is_valid_css_presentation_value("baseline-shift", raw_bs, allow_css_wide=False):
-        node.attrib.pop("baseline-shift", None)
+    if raw_bs is not None:
+        norm_bs = _normalize_css_presentation_value("baseline-shift", raw_bs, allow_css_wide=False, is_css=False)
+        if norm_bs is None:
+            node.attrib.pop("baseline-shift", None)
+        else:
+            node.attrib["baseline-shift"] = norm_bs
     for p in (*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, "color"):
         raw = node.attrib.get(p)
         if raw is None:
@@ -6794,17 +6894,19 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
         elif p == "color":
             if low != "currentcolor" and _is_valid_color_value(vs):
                 here.named["color"] = vs
-        elif not _is_valid_css_presentation_value(p, vs, allow_css_wide=False):
-            continue
-        elif p in ("fill", "stroke"):
-            if low.startswith("url("):
-                here.named[p] = vs.replace('"', "").replace("'", "")
-            else:
-                here.named[p] = vs
-        elif vs.startswith("url("):
-            here.named[p] = vs.replace('"', "").replace("'", "")
         else:
-            here.named[p] = vs
+            norm = _normalize_css_presentation_value(p, vs, allow_css_wide=False, is_css=False)
+            if norm is None:
+                continue
+            if p in ("fill", "stroke"):
+                if norm.lower().startswith("url("):
+                    here.named[p] = norm.replace('"', "").replace("'", "")
+                else:
+                    here.named[p] = norm
+            elif norm.startswith("url("):
+                here.named[p] = norm.replace('"', "").replace("'", "")
+            else:
+                here.named[p] = norm
 
 
 def _settle_points(v: float, here: _SettleAbove) -> str:

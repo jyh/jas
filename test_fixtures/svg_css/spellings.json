@@ -623,7 +623,7 @@
     },
     {
       "name": "css_and_inh_invalid_font_family_keeps_good",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g font-family=\"Courier\"><text x=\"10\" y=\"50\" font-family=\"a b 9\" style=\"font-family:9.\">Hi</text></g></svg>",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g font-family=\"Courier\"><text x=\"10\" y=\"50\" style=\"font-family:9.\">Hi</text></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g font-family=\"Courier\"><text x=\"10\" y=\"50\">Hi</text></g></svg>"
     },
     {
@@ -655,6 +655,56 @@
       "name": "css_style_semicolon_in_quoted_string_keeps_next_decl",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>text{font-family:'Ari;al';stroke-width:9}</style><text x=\"10\" y=\"50\" stroke=\"#000\" stroke-width=\"5\">Hi</text></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" font-family=\"'Ari;al'\" stroke=\"#000\" stroke-width=\"9\">Hi</text></svg>"
+    },
+    {
+      "name": "attr_font_family_with_digit_and_dot_is_kept",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g font-family=\"Courier\"><text x=\"10\" y=\"50\" font-family=\"Source Sans 3\"><tspan font-family=\".SF NS\">Hi</tspan></text></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" font-family=\"Source Sans 3\"><tspan font-family=\".SF NS\">Hi</tspan></text></svg>"
+    },
+    {
+      "name": "css_text_decoration_shorthand_extracts_line_words",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" text-decoration=\"underline red\" style=\"text-decoration:line-through dotted 2px rgb(1, 2, 3)\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" text-decoration=\"line-through\">Hi</text></svg>"
+    },
+    {
+      "name": "attr_text_decoration_shorthand_keeps_underline",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" text-decoration=\"underline solid red\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" text-decoration=\"underline\">Hi</text></svg>"
+    },
+    {
+      "name": "css_text_decoration_shorthand_without_line_word_is_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" text-decoration=\"underline\" style=\"text-decoration:red dotted 2px\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\">Hi</text></svg>"
+    },
+    {
+      "name": "css_text_decoration_shorthand_rejects_unknown_word",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" text-decoration=\"underline\" style=\"text-decoration:underline bad\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" text-decoration=\"underline\">Hi</text></svg>"
+    },
+    {
+      "name": "attr_space_before_unit_keeps_parent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g stroke-width=\"5\" font-size=\"24\"><path d=\"M10 10H90V50\" fill=\"none\" stroke=\"#000\" stroke-width=\"2 px\"/><text x=\"10\" y=\"50\" font-size=\"40 px\">Hi</text></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g stroke-width=\"5\" font-size=\"24\"><path d=\"M10 10H90V50\" fill=\"none\" stroke=\"#000\"/><text x=\"10\" y=\"50\">Hi</text></g></svg>"
+    },
+    {
+      "name": "css_dominant_baseline_text_top_is_rejected",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" dominant-baseline=\"middle\" style=\"dominant-baseline:text-top\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"10\" y=\"50\" dominant-baseline=\"middle\">Hi</text></svg>"
+    },
+    {
+      "name": "css_and_attr_uppercase_keywords_are_lowercased",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"M10 10H90V50\" fill=\"#123456\" stroke=\"#000\" stroke-linecap=\"Square\" stroke-linejoin=\"BEVEL\" fill-rule=\"EVENODD\"/><text x=\"10\" y=\"50\" text-anchor=\"END\" font-style=\"Italic\" style=\"font-weight:BOLD;font-variant:SMALL-CAPS;baseline-shift:SUB\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"M10 10H90V50\" fill=\"#123456\" stroke=\"#000\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" fill-rule=\"evenodd\"/><text x=\"10\" y=\"50\" text-anchor=\"end\" font-style=\"italic\" font-weight=\"bold\" font-variant=\"small-caps\" baseline-shift=\"sub\">Hi</text></svg>"
+    },
+    {
+      "name": "css_nbsp_at_value_end_is_rejected",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"M10 10H90V50\" fill=\"#123456\" stroke=\"#000\" stroke-width=\"5\" opacity=\"0.5\" style=\"stroke-width:&#160;4;opacity:0.2&#160;\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"M10 10H90V50\" fill=\"#123456\" stroke=\"#000\" stroke-width=\"5\" opacity=\"0.5\"/></svg>"
+    },
+    {
+      "name": "opacity_outside_unit_range_is_clamped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"M10 10H90V50\" fill=\"#123456\" stroke=\"#654321\" opacity=\"2\" fill-opacity=\"-0.25\" style=\"stroke-opacity:150%\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"M10 10H90V50\" fill=\"#123456\" stroke=\"#654321\" opacity=\"1\" fill-opacity=\"0\" stroke-opacity=\"1\"/></svg>"
     }
   ]
 }

@@ -6348,14 +6348,14 @@ fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
     let mut out = Vec::new();
     for item in split_css_declarations(body) {
         let Some(colon) = item.find(':') else { continue };
-        let prop = item[..colon].trim().to_ascii_lowercase();
-        let mut value = item[colon + 1..].trim();
+        let prop = trim_svg_ws(&item[..colon]).to_ascii_lowercase();
+        let mut value = trim_svg_ws(&item[colon + 1..]);
         let mut important = false;
         if let Some(bang) = value.rfind('!')
-            && value[bang + 1..].trim().eq_ignore_ascii_case("important")
+            && trim_svg_ws(&value[bang + 1..]).eq_ignore_ascii_case("important")
         {
             important = true;
-            value = value[..bang].trim_end();
+            value = trim_svg_ws(&value[..bang]);
         }
         if value.is_empty()
             || (!PRESENTATION_PROPERTIES.contains(&prop.as_str())
@@ -6514,19 +6514,6 @@ fn is_valid_css_dasharray(raw: &str) -> bool {
     !toks.is_empty() && toks.into_iter().all(|t| is_valid_css_geometry_length(t, true))
 }
 
-fn is_valid_css_font_size(raw: &str) -> bool {
-    let s = trim_svg_ws(raw);
-    if s.is_empty() { return false; }
-    if matches!(
-        s.to_ascii_lowercase().as_str(),
-        "xx-small" | "x-small" | "small" | "medium" | "large"
-            | "x-large" | "xx-large" | "xxx-large" | "smaller" | "larger"
-    ) {
-        return true;
-    }
-    is_valid_css_geometry_length(s, true)
-}
-
 fn is_valid_css_font_weight(raw: &str) -> bool {
     let s = trim_svg_ws(raw);
     if s.is_empty() { return false; }
@@ -6548,21 +6535,91 @@ fn is_valid_css_font_style(raw: &str) -> bool {
     false
 }
 
-fn is_valid_css_text_decoration(raw: &str) -> bool {
-    let s = trim_svg_ws(raw);
-    if s.is_empty() { return false; }
-    let low = s.to_ascii_lowercase();
-    if low == "none" { return true; }
-    let mut count = 0usize;
-    let mut seen: Vec<&str> = Vec::new();
-    for tok in low.split(is_svg_ws_char).filter(|t| !t.is_empty()) {
-        if !matches!(tok, "underline" | "overline" | "line-through" | "blink") || seen.contains(&tok) {
-            return false;
+fn split_css_ws_tokens(s: &str) -> Vec<&str> {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        while i < n && is_svg_ws_char(b[i] as char) {
+            i += 1;
         }
-        seen.push(tok);
-        count += 1;
+        if i >= n { break; }
+        let start = i;
+        let mut depth = 0usize;
+        while i < n {
+            match b[i] {
+                b'(' => depth += 1,
+                b')' if depth > 0 => depth -= 1,
+                c if depth == 0 && is_svg_ws_char(c as char) => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(&s[start..i]);
     }
-    count > 0
+    out
+}
+
+fn is_valid_css_decoration_thickness(tok: &str) -> bool {
+    let low = tok.to_ascii_lowercase();
+    if matches!(low.as_str(), "auto" | "from-font") {
+        return true;
+    }
+    let Some((v, unit)) = foreign::split_css_number_and_unit(tok) else { return false };
+    if v < 0.0 { return false; }
+    let u = unit.to_ascii_lowercase();
+    if u.is_empty() {
+        return v == 0.0;
+    }
+    matches!(u.as_str(), "px" | "in" | "cm" | "mm" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%")
+}
+
+/// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
+/// returning canonical lowercase space-joined line words or `"none"`.
+fn parse_css_text_decoration(raw: &str) -> Option<String> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    let toks = split_css_ws_tokens(s);
+    if toks.is_empty() { return None; }
+    let mut has_none = false;
+    let mut lines: Vec<&'static str> = Vec::new();
+    let mut has_style = false;
+    let mut has_thickness = false;
+    let mut has_color = false;
+    for tok in toks {
+        let low = tok.to_ascii_lowercase();
+        match low.as_str() {
+            "none" => {
+                if has_none || !lines.is_empty() { return None; }
+                has_none = true;
+            }
+            "underline" | "overline" | "line-through" | "blink" => {
+                let canon = match low.as_str() {
+                    "underline" => "underline",
+                    "overline" => "overline",
+                    "line-through" => "line-through",
+                    _ => "blink",
+                };
+                if has_none || lines.contains(&canon) { return None; }
+                lines.push(canon);
+            }
+            "solid" | "double" | "dotted" | "dashed" | "wavy" => {
+                if has_style { return None; }
+                has_style = true;
+            }
+            _ if is_valid_css_decoration_thickness(tok) => {
+                if has_thickness { return None; }
+                has_thickness = true;
+            }
+            _ if low == "currentcolor" || is_valid_color_value(tok) => {
+                if has_color { return None; }
+                has_color = true;
+            }
+            _ => return None,
+        }
+    }
+    Some(if lines.is_empty() { "none".to_string() } else { lines.join(" ") })
 }
 
 fn is_css_ident_start(c: char) -> bool {
@@ -6667,69 +6724,100 @@ fn is_valid_css_font_family(raw: &str) -> bool {
     true
 }
 
-fn is_valid_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool) -> bool {
+/// Validate and normalize one CSS/SVG presentation property value against Chrome's
+/// grammar (Row 702). Lowercases accepted keywords while preserving family names,
+/// URLs, and IDs. For the SVG `font-family` attribute (`is_css == false`), any
+/// non-blank value is preserved so files saved by our apps with unquoted names
+/// like `Source Sans 3` or `.SF NS` reopen with their font intact.
+fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool, is_css: bool) -> Option<String> {
     let s = trim_svg_ws(raw);
-    if s.is_empty() { return false; }
+    if s.is_empty() { return None; }
     let low = s.to_ascii_lowercase();
     if allow_css_wide && matches!(low.as_str(), "inherit" | "initial" | "unset" | "revert") {
-        return true;
+        return Some(low);
     }
     match prop {
-        "fill" | "stroke" => is_valid_paint_value(s),
-        "color" | "stop-color" | "flood-color" | "lighting-color" => is_valid_color_value(s),
-        "transform" => foreign::is_valid_css_transform(s),
-        "transform-origin" => foreign::is_valid_css_transform_origin(s),
-        "transform-box" => foreign::is_valid_css_transform_box(s),
+        "fill" | "stroke" => is_valid_paint_value(s).then(|| s.to_string()),
+        "color" | "stop-color" | "flood-color" | "lighting-color" => is_valid_color_value(s).then(|| s.to_string()),
+        "transform" => foreign::is_valid_css_transform(s).then(|| s.to_string()),
+        "transform-origin" => foreign::is_valid_css_transform_origin(s).then(|| s.to_string()),
+        "transform-box" => foreign::is_valid_css_transform_box(s).then_some(low),
         "opacity" | "fill-opacity" | "stroke-opacity" | "stop-opacity" | "flood-opacity" => {
-            parse_css_alpha(s).is_some()
+            let v = parse_css_alpha(s)?;
+            let clamped = v.clamp(0.0, 1.0);
+            if clamped != v || parse_svg_number_strict(s).is_none() {
+                Some(clamped.to_string())
+            } else {
+                Some(s.to_string())
+            }
         }
-        "stroke-width" => is_valid_css_geometry_length(s, true),
-        "stroke-dashoffset" => is_valid_css_geometry_length(s, false),
-        "stroke-miterlimit" => parse_svg_number_strict(s).is_some_and(|v| v >= 0.0),
-        "stroke-dasharray" => is_valid_css_dasharray(s),
-        "stroke-linecap" => matches!(low.as_str(), "butt" | "round" | "square"),
-        "stroke-linejoin" => matches!(low.as_str(), "miter" | "round" | "bevel"),
-        "fill-rule" | "clip-rule" => matches!(low.as_str(), "nonzero" | "evenodd"),
-        "font-size" => is_valid_css_font_size(s),
-        "font-weight" => is_valid_css_font_weight(s),
-        "font-style" => is_valid_css_font_style(s),
-        "letter-spacing" | "word-spacing" => low == "normal" || is_valid_css_geometry_length(s, false),
-        "text-anchor" => matches!(low.as_str(), "start" | "middle" | "end"),
-        "text-decoration" => is_valid_css_text_decoration(s),
+        "stroke-width" => is_valid_css_geometry_length(s, true).then(|| s.to_string()),
+        "stroke-dashoffset" => is_valid_css_geometry_length(s, false).then(|| s.to_string()),
+        "stroke-miterlimit" => parse_svg_number_strict(s).filter(|&v| v >= 0.0).map(|_| s.to_string()),
+        "stroke-dasharray" => {
+            if low == "none" { Some("none".to_string()) }
+            else { is_valid_css_dasharray(s).then(|| s.to_string()) }
+        }
+        "stroke-linecap" => matches!(low.as_str(), "butt" | "round" | "square").then_some(low),
+        "stroke-linejoin" => matches!(low.as_str(), "miter" | "round" | "bevel").then_some(low),
+        "fill-rule" | "clip-rule" => matches!(low.as_str(), "nonzero" | "evenodd").then_some(low),
+        "font-size" => {
+            if matches!(
+                low.as_str(),
+                "xx-small" | "x-small" | "small" | "medium" | "large"
+                    | "x-large" | "xx-large" | "xxx-large" | "smaller" | "larger"
+            ) {
+                Some(low)
+            } else {
+                is_valid_css_geometry_length(s, true).then(|| s.to_string())
+            }
+        }
+        "font-weight" => is_valid_css_font_weight(s).then_some(low),
+        "font-style" => is_valid_css_font_style(s).then_some(low),
+        "letter-spacing" | "word-spacing" => {
+            if low == "normal" { Some("normal".to_string()) }
+            else { is_valid_css_geometry_length(s, false).then(|| s.to_string()) }
+        }
+        "text-anchor" => matches!(low.as_str(), "start" | "middle" | "end").then_some(low),
+        "text-decoration" => parse_css_text_decoration(s),
         "font-variant" => matches!(
             low.as_str(),
             "normal" | "none" | "small-caps" | "all-small-caps"
                 | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps"
-        ),
+        ).then_some(low),
         "baseline-shift" => {
-            matches!(low.as_str(), "baseline" | "sub" | "super") || is_valid_css_geometry_length(s, false)
+            if matches!(low.as_str(), "baseline" | "sub" | "super") { Some(low) }
+            else { is_valid_css_geometry_length(s, false).then(|| s.to_string()) }
         }
         "dominant-baseline" => matches!(
             low.as_str(),
             "auto" | "alphabetic" | "ideographic" | "middle" | "central" | "mathematical"
                 | "hanging" | "use-script" | "no-change" | "reset-size"
-                | "text-before-edge" | "text-after-edge" | "text-top" | "text-bottom"
-        ),
-        "font-family" => is_valid_css_font_family(s),
+                | "text-before-edge" | "text-after-edge"
+        ).then_some(low),
+        "font-family" => {
+            if !is_css { Some(s.to_string()) }
+            else { is_valid_css_font_family(s).then(|| s.to_string()) }
+        }
         "display" => matches!(
             low.as_str(),
             "inline" | "block" | "list-item" | "inline-block" | "table" | "inline-table"
                 | "table-row-group" | "table-header-group" | "table-footer-group" | "table-row"
                 | "table-column-group" | "table-column" | "table-cell" | "table-caption"
                 | "none" | "flex" | "inline-flex" | "grid" | "inline-grid" | "contents" | "flow-root"
-        ),
-        "visibility" => matches!(low.as_str(), "visible" | "hidden" | "collapse"),
+        ).then_some(low),
+        "visibility" => matches!(low.as_str(), "visible" | "hidden" | "collapse").then_some(low),
         "mix-blend-mode" => matches!(
             low.as_str(),
             "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten"
                 | "color-dodge" | "color-burn" | "hard-light" | "soft-light" | "difference"
                 | "exclusion" | "hue" | "saturation" | "color" | "luminosity"
-        ),
+        ).then_some(low),
         "writing-mode" => matches!(
             low.as_str(),
             "horizontal-tb" | "vertical-rl" | "vertical-lr" | "lr" | "lr-tb" | "rl" | "rl-tb" | "tb" | "tb-rl"
-        ),
-        _ => true,
+        ).then_some(low),
+        _ => Some(s.to_string()),
     }
 }
 
@@ -6764,18 +6852,22 @@ fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement], o
             }
             return;
         }
-        if prop == "transform" {
+        let norm = if prop == "transform" {
             if !foreign::is_valid_css_transform(value) { return; }
+            value.to_string()
         } else if prop == "transform-origin" {
             if !foreign::is_valid_css_transform_origin(value) { return; }
+            value.to_string()
         } else if prop == "transform-box" {
             if !foreign::is_valid_css_transform_box(value) { return; }
-        } else if !is_valid_css_presentation_value(prop, value, true) {
-            return;
-        }
+            trim_svg_ws(value).to_ascii_lowercase()
+        } else {
+            let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return };
+            n
+        };
         let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
         if better {
-            winners.insert(prop.to_string(), (key, value.to_string()));
+            winners.insert(prop.to_string(), (key, norm));
         }
     };
     let me = if !rules.is_empty() {
@@ -9612,7 +9704,8 @@ mod tests {
         assert_ne!(text("9", "9"), bare, "the reader must see the attribute at all");
         assert_eq!(text("16px", "16px"), bare, "px is a user unit");
         assert_eq!(text("12pt", "12pt"), bare, "12pt is 16px");
-        assert_eq!(text(" 16px ", "16 px"), bare, "whitespace around and inside");
+        assert_eq!(text(" 16px ", " 16px "), bare, "whitespace around");
+        assert_eq!(text("16 px", "16 px"), (bare.0, None), "space before unit is invalid");
         // Off the element's 16 default, which a dropped unit falls back to.
         assert_eq!(text("12px", "12px"), text("12", "12"), "px off the default");
         assert_eq!(text("9pt", "9pt"), text("12", "12"), "9pt is 12px, off the default");
@@ -12555,7 +12648,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 131);
+        assert!(cases.len() >= 141);
         each_twin(cases);
     }
 

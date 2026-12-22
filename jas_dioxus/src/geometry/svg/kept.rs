@@ -452,7 +452,7 @@ mod tests {
             Value::Number(n) if at.contains("/color/Rgb/") => vec![json!(if n.as_f64() == Some(1.0) { 51.0 / 255.0 } else { 1.0 })],
             Value::Number(n) => { let f = n.as_f64().unwrap(); vec![json!(if f > 0.0 && f <= 1.0 { f / 2.0 } else { f + 3.0 }), json!(f as i64 - 1), json!(f as i64 + 1)] }
             _ if at.ends_with("/text_anchor") => vec![json!("middle")],
-            _ if at.ends_with("/font_family") => vec![json!("Georgia")],
+            _ if at.ends_with("/font_family") => vec![json!("Source Sans 3")],
             _ if at.ends_with("/font_style") => vec![json!("italic")],
             _ if at.ends_with("/font_variant") => vec![json!("small-caps")],
             _ if at.ends_with("/text_decoration") => vec![json!("underline"), json!(["underline"])],

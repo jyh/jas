@@ -286,9 +286,9 @@ func length(_ s: String, _ whole: Double, _ font: Double) -> Double? {
         let out = v * whole / 100
         return out.isFinite ? out : nil
     }
-    // Space before `%` (`50 %`) is unreadable; named units keep ASCII-ws tolerance
-    // (`aFontSizeWithAUnitReadsAsTheSameLengthWithoutOne`).
-    let unit = trimSvgWs(rawUnit).lowercased()
+    // Space before any unit (`2 px`, `50 %`) is invalid in CSS/SVG lengths (Row 702).
+    if let first = rawUnit.unicodeScalars.first, isSvgWsScalar(first) { return nil }
+    let unit = rawUnit.lowercased()
     let out: Double
     switch unit {
     case "", "px": out = v
@@ -810,7 +810,7 @@ private func isAsciiOnly(_ s: String) -> Bool {
     s.utf8.allSatisfy { $0 < 128 }
 }
 
-private func splitCssNumberAndUnit(_ raw: String) -> (Double, String)? {
+func splitCssNumberAndUnit(_ raw: String) -> (Double, String)? {
     let s = trimSvgWs(raw)
     if s.isEmpty { return nil }
     let bytes = Array(s.utf8)
@@ -1346,17 +1346,33 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     case "default": here.keepSpaces = false
     default: break
     }
-    switch node.said("visibility").map(trimmed) {
-    case "hidden", "collapse": here.hidden = true
-    case "visible", "initial": here.hidden = false
-    default: break
+    if let vis = node.said("visibility") {
+        switch trimSvgWs(vis).lowercased() {
+        case "hidden", "collapse": here.hidden = true
+        case "visible", "initial": here.hidden = false
+        default: break
+        }
     }
     if let style = node.said("style"), let at = style.range(of: "white-space") {
         let v = style[at.upperBound...].drop(while: { $0 == " " || $0 == ":" })
         here.keepSpaces = v.hasPrefix("pre") && !v.hasPrefix("pre-line")
     }
     let (diagonal, font) = (here.diagonal, here.font)
-    for p in ["opacity", "fill-opacity", "stroke-opacity"] { remake(node, p) { parseCssAlpha($0) } }
+    for p in ["opacity", "fill-opacity", "stroke-opacity"] {
+        if let rawOp = node.said(p) {
+            let opS = trimSvgWs(rawOp)
+            if !["inherit", "unset", "revert", "initial"].contains(opS.lowercased()) {
+                if let v = parseCssAlpha(opS) {
+                    let clamped = min(max(v, 0.0), 1.0)
+                    if clamped != v || parseSvgNumberStrict(opS) == nil {
+                        node.say(p, fmtFull(clamped))
+                    }
+                } else {
+                    node.say(p, nil)
+                }
+            }
+        }
+    }
     remakeNonNegative(node, "stroke-width") { length($0, diagonal, font) }
     remakeNonNegative(node, "stroke-miterlimit") { parseSvgNumberStrict($0) }
     remake(node, "stroke-dashoffset") { length($0, diagonal, font) }
@@ -1381,8 +1397,8 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
             }
         }
     }
-    if let rawBs = node.said("baseline-shift"), !isValidCssPresentationValue("baseline-shift", rawBs, allowCssWide: false) {
-        node.say("baseline-shift", nil)
+    if let rawBs = node.said("baseline-shift") {
+        node.say("baseline-shift", normalizeCssPresentationValue("baseline-shift", rawBs, allowCssWide: false, isCss: false))
     }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimSvgWs) else { continue }
@@ -1393,15 +1409,15 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         default:
             if p == "color" {
                 if low != "currentcolor", isValidSvgColorValue(v) { here.named[p] = v }
-            } else if !isValidCssPresentationValue(p, v, allowCssWide: false) {
-                continue
-            } else if p == "fill" || p == "stroke" {
-                here.named[p] = low.hasPrefix("url(") ? v.filter { $0 != "\"" && $0 != "'" } : v
-            } else if v.hasPrefix("url(") {
-                // `url("#g")` is `url(#g)`.
-                here.named[p] = v.filter { $0 != "\"" && $0 != "'" }
-            } else {
-                here.named[p] = v
+            } else if let norm = normalizeCssPresentationValue(p, v, allowCssWide: false, isCss: false) {
+                if p == "fill" || p == "stroke" {
+                    here.named[p] = norm.lowercased().hasPrefix("url(") ? norm.filter { $0 != "\"" && $0 != "'" } : norm
+                } else if norm.hasPrefix("url(") {
+                    // `url("#g")` is `url(#g)`.
+                    here.named[p] = norm.filter { $0 != "\"" && $0 != "'" }
+                } else {
+                    here.named[p] = norm
+                }
             }
         }
     }

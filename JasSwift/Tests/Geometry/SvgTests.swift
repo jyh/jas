@@ -1030,7 +1030,8 @@ private func svgWithTspanMarkup(_ markup: String) -> String {
     #expect(sizes("9", "9") != bare, "the reader must see the attribute at all")
     #expect(sizes("16px", "16px") == bare, "px is a user unit")
     #expect(sizes("12pt", "12pt") == bare, "12pt is 16px")
-    #expect(sizes(" 16px ", "16 px") == bare, "whitespace around and inside")
+    #expect(sizes(" 16px ", " 16px ") == bare, "whitespace around")
+    #expect(sizes("16 px", "16 px") == Sizes(element: bare!.element, tspan: nil), "space before unit is invalid")
     #expect(sizes("12px", "12px") == sizes("12", "12"), "px off the default")
     #expect(sizes("9pt", "9pt") == sizes("12", "12"), "9pt is 12px, off the default")
     // A relative size is the parent's, scaled: the text's is the default 16, the
@@ -3228,7 +3229,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 131)
+    #expect(cases.count >= 141)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
