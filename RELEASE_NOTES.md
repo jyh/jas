@@ -11,6 +11,9 @@ Each entry names what changed, what it replaced, and where the behaviour is
 pinned by an executing test, so a reader can check the claim rather than
 take it.
 
+CI asks for an entry where a rendering golden moves
+(`scripts/check_release_note.py`).
+
 ---
 
 *The entries from 2026-09-02 to 2026-12-21 were written together on 2026-12-21,

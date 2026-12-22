@@ -48,6 +48,12 @@ a commit in the PR declares why, on its own line: `Baseline-Refreeze: <item>: <r
 cause: `selection.drag` was re-frozen once because the app had been wrong, and once because the box's desktop moved
 the window. The declaration makes that a named act a reviewer reads, never a silent one.
 
+**A change to what is drawn has its release note.** `RELEASE_NOTES.md` has an entry for every change to what a saved
+document renders. A PR that changes a file of a painting corpus (`test_fixtures/paint/`, `svg_*/`, `text_bounds/`,
+`brush_overrides/`), or an existing file of `svg/` or `expected/`, adds an entry, or a commit in it says why none is
+due, on its own line: `Release-Note: none: <path or folder/ under test_fixtures/>: <reason>`.
+`scripts/check_release_note.py` asks, in CI, on every PR's own delta. It cannot see a change that no golden shows.
+
 **Windows parity is DIFFERENTIAL against the Mac**, fully automated at levels 1 and 2: the same input script must give
 the same core state, the same widget tree, and a screenshot within tolerance of the Mac's render.
 ⚠️ This supersedes, for the Windows-parity comparison only, the "never as cross-app pixels" clause of
