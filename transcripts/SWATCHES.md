@@ -50,7 +50,10 @@ When no document is open, the panel is fully disabled.
 
 - `LIBRARY_SECTION` — a `disclosure` for one library:
 
-  - A disclosure triangle (click to expand/collapse).
+  - A disclosure triangle. A press on the header (the triangle or the name)
+    folds the section or opens it, and is declared on the section itself
+    (`list_toggle` with `flip: collapsed`). A folded section is laid out as
+    its header alone.
   - The library's name label, read from
     `data.swatch_libraries[lib.id].name`.
   - When expanded: a wrapping container of

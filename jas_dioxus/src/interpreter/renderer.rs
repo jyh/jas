@@ -3145,7 +3145,8 @@ fn run_yaml_effect(
             let mut list = current.as_array().cloned().unwrap_or_default();
             super::state_store::toggle_member(&mut list, value,
                                               lt.get("key").and_then(|v| v.as_str()),
-                                              lt.get("insert").and_then(|v| v.as_object()));
+                                              lt.get("insert").and_then(|v| v.as_object()),
+                                              lt.get("flip").and_then(|v| v.as_str()));
             let mut sps = serde_json::Map::new();
             sps.insert("panel".into(), serde_json::Value::String(pid));
             sps.insert("key".into(), serde_json::Value::String(key.to_string()));
@@ -8223,14 +8224,23 @@ fn render_disclosure(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
         label.to_string()
     };
     let id = get_id(el);
-    let children = render_children(el, ctx, rctx);
+    // The fold is the panel's state (`bind.collapsed`), so the browser must not
+    // keep one of its own: a press (or Enter on the focused header, which the
+    // browser sends as a click) runs the declared behavior and nothing else.
+    let folded = super::panel_layout::folded(el, ctx);
+    let children = if folded { vec![] } else { render_children(el, ctx, rctx) };
+    let on_click = build_click_handler(el, ctx, rctx);
 
     rsx! {
         details {
             id: "{id}",
-            open: true,
+            open: !folded,
             summary {
                 style: "cursor:pointer;font-weight:bold;font-size:11px;padding:2px 4px;color:var(--jas-text,#ccc);",
+                onclick: move |evt| {
+                    evt.prevent_default();
+                    if let Some(ref h) = on_click { h.call(evt); }
+                },
                 "{label_text}"
             }
             for child in children {
@@ -16735,6 +16745,7 @@ mod tests {
                 | "toggle" | "checkbox"   // render_toggle
                 | "tree_view"             // render_tree_view (native)
                 | "placeholder"           // render_placeholder (row 169 slice 3)
+                | "disclosure"            // render_disclosure, on its header (row 662)
         )
     }
 
@@ -16966,6 +16977,39 @@ mod tests {
         assert!(open(&st).as_array().unwrap().iter()
                     .any(|o| o["id"] == first.as_str() && o["collapsed"] == false),
                 "and reopens expanded: {}", open(&st));
+    }
+
+    /// Row 662: the header's declared press, as the web runs a widget's click
+    /// (no menu is running, so the effect must name its panel), turns over the
+    /// fold of the library it stands on, and the panel reads it back.
+    #[test]
+    fn a_press_on_a_sections_header_writes_that_librarys_fold() {
+        fn section(v: &serde_json::Value) -> Option<&serde_json::Value> {
+            if v["type"] == "disclosure" { return Some(v); }
+            match v {
+                serde_json::Value::Object(m) => m.values().find_map(section),
+                serde_json::Value::Array(a) => a.iter().find_map(section),
+                _ => None,
+            }
+        }
+        let ws = super::super::workspace::Workspace::load().expect("workspace");
+        for panel in ["swatches_panel_content", "brushes_panel_content"] {
+            let node = section(&ws.panel(panel).expect("panel")["content"]).expect("a section");
+            let mut st = AppState::new();
+            let read = |st: &AppState| crate::panels::panel_menu::panel_menu_ctx(panel, st)["panel"]["open_libraries"].clone();
+            let id = read(&st)[0]["id"].clone();
+            let mut sps = serde_json::Map::new();
+            sps.insert("panel".into(), serde_json::json!(panel));
+            sps.insert("key".into(), serde_json::json!("open_libraries"));
+            sps.insert("value".into(), serde_json::json!([{"id": "other", "collapsed": false}, {"id": id, "collapsed": false}]));
+            apply_set_panel_state_with_ctx(&sps, &mut st, None);
+            let ctx = serde_json::json!({"lib": {"id": id}, "panel": {"open_libraries": read(&st)}});
+            for want in [true, false] {
+                run_click_behaviors(&resolve_click_behaviors(node, &ctx, "click"), &ctx, &mut st);
+                assert_eq!(read(&st), serde_json::json!([{"id": "other", "collapsed": false},
+                                                         {"id": id, "collapsed": want}]), "{panel}");
+            }
+        }
     }
 
     // ── Brush-library edits run in the web app (BRUSH_LIBRARY_UNDO.md) ──

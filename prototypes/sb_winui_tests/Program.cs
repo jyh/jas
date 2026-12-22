@@ -420,6 +420,22 @@ static class Program
             hits is not null && hits.All(h => h.Id != "lp_name"), "");
         Check("§612: an unparseable plan reads null, never 'no surfaces'",
             PanelWire.HitBoxes("{not json") is null, "");
+        // Row 662: a section is the bar the plan calls `parts.header`, so blank
+        // space in its body takes no press; it carries its name and its fold.
+        const string SectionPlan = """
+            {"height": 90, "chrome": [], "leaves": [], "hidden": [],
+             "containers": [
+               {"path": [0, 0], "rect": {"x": 4, "y": 4, "w": 220, "h": 60}, "type": "disclosure", "id": "", "values": {"label": "Web Colors", "bind.collapsed": "false"}, "static": {}, "events": ["click"], "parts": {"header": {"x": 4, "y": 4, "w": 220, "h": 24}}},
+               {"path": [0, 1], "rect": {"x": 4, "y": 64, "w": 220, "h": 24}, "type": "disclosure", "id": "", "values": {"label": "Greys", "bind.collapsed": "true"}, "static": {}, "events": ["click"], "parts": {"header": {"x": 4, "y": 64, "w": 220, "h": 24}}}]}
+            """;
+        var sections = PanelWire.HitBoxes(SectionPlan);
+        Eq("662: a section's surface is its header, with its name and its fold",
+            "[0,0]:4,4,220x24:Web Colors:open|[0,1]:4,64,220x24:Greys:folded",
+            sections is null ? "(null)" : string.Join("|", sections.Select(h =>
+                $"{h.Path.Replace(" ", "")}:{h.X},{h.Y},{h.W}x{h.H}:{h.Section}:{(h.Folded ? "folded" : "open")}")));
+        Eq("662: a screen reader hears the section's name", "Web Colors",
+            sections is { Count: 2 } ? PanelWire.SurfaceName(sections[0]) : "(none)");
+        Check("662: a row is no section", hits is { Count: 2 } && hits.All(h => h.Section is null && !h.Folded), "");
         // Row 309b (jas STATUS-flask 1077; flask 1075's census): a surface's
         // accessible Name is its plan summary (row 309a resolves `{{brush.name}}`
         // in the row's scope), or EMPTY with none, never its plan path; the path

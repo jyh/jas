@@ -981,10 +981,13 @@ internal static class PanelWire
     /// <summary>
     /// jas §612: a layout container that answers events (a Layers or Artboards
     /// row, the Layers select square), by path; drawn as a transparent surface
-    /// beneath its children, so a child's own control wins the press.
+    /// beneath its children, so a child's own control wins the press. Row 662: a
+    /// section (a `disclosure`) is the bar that the plan calls `parts.header`,
+    /// not its whole rect, with its name in <c>Section</c> and its fold.
     /// </summary>
     internal sealed record HitBox(string Path, string Id, double X, double Y, double W, double H, IReadOnlyList<string> Events,
-                                  string? Background = null, string? Border = null, bool? Selected = null, string? Summary = null);
+                                  string? Background = null, string? Border = null, bool? Selected = null, string? Summary = null,
+                                  string? Section = null, bool Folded = false);
 
     /// <summary>
     /// Row 309b (jas STATUS-flask 1077): a hit surface's accessible Name, its
@@ -1382,6 +1385,13 @@ internal static class PanelWire
                     var p = e.GetProperty("path").EnumerateArray().Select(x => x.GetInt64()).ToArray();
                     if (hidden.Any(h => h.Length <= p.Length && h.SequenceEqual(p.Take(h.Length)))) { continue; }
                     var r = e.GetProperty("rect");
+                    string? section = null;
+                    if (e.TryGetProperty("parts", out var parts) && parts.ValueKind == System.Text.Json.JsonValueKind.Object
+                        && parts.TryGetProperty("header", out var bar))
+                    {
+                        r = bar;
+                        section = Said(e, "values", "label") ?? Said(e, "static", "label") ?? "";
+                    }
                     boxes.Add(new HitBox(
                         e.GetProperty("path").GetRawText(),
                         e.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "",
@@ -1397,7 +1407,9 @@ internal static class PanelWire
                         ReadSelected(e),
                         e.TryGetProperty("static", out var st) && st.ValueKind == System.Text.Json.JsonValueKind.Object
                             && st.TryGetProperty("summary", out var sm) && sm.ValueKind == System.Text.Json.JsonValueKind.String
-                            ? sm.GetString() : null));
+                            ? sm.GetString() : section,
+                        section,
+                        section is not null && Said(e, "values", "bind.collapsed") == "true"));
                 }
             }
             return boxes;
@@ -1407,6 +1419,11 @@ internal static class PanelWire
             return null;
         }
     }
+
+    /// <summary>One string of an entry's `values` or `static`; null when it is not there.</summary>
+    private static string? Said(System.Text.Json.JsonElement entry, string map, string key) =>
+        entry.TryGetProperty(map, out var m) && m.ValueKind == System.Text.Json.JsonValueKind.Object
+        && m.TryGetProperty(key, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
 
     /// <summary>
     /// Whether a gesture on a node is sent as <paramref name="eventName"/>: the

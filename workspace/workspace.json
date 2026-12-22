@@ -13747,11 +13747,28 @@
               "as": "lib"
             },
             "do": {
+              "id": "bp_library",
               "type": "disclosure",
               "label": "{{data.brush_libraries[lib.id].name}}",
               "bind": {
                 "collapsed": "lib.collapsed"
               },
+              "behavior": [
+                {
+                  "event": "click",
+                  "effects": [
+                    {
+                      "list_toggle": {
+                        "target": "panel.open_libraries",
+                        "panel": "brushes",
+                        "value": "lib.id",
+                        "key": "id",
+                        "flip": "collapsed"
+                      }
+                    }
+                  ]
+                }
+              ],
               "children": [
                 {
                   "type": "container",
@@ -23027,11 +23044,28 @@
               "as": "lib"
             },
             "do": {
+              "id": "sp_library",
               "type": "disclosure",
               "label": "{{data.swatch_libraries[lib.id].name}}",
               "bind": {
                 "collapsed": "lib.collapsed"
               },
+              "behavior": [
+                {
+                  "event": "click",
+                  "effects": [
+                    {
+                      "list_toggle": {
+                        "target": "panel.open_libraries",
+                        "panel": "swatches",
+                        "value": "lib.id",
+                        "key": "id",
+                        "flip": "collapsed"
+                      }
+                    }
+                  ]
+                }
+              ],
               "children": [
                 {
                   "type": "container",

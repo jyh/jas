@@ -308,7 +308,25 @@ def _hidden(node: dict, ctx: dict) -> bool:
     return False
 
 
+def _folded(node: dict, ctx: dict) -> bool:
+    """True for a ``disclosure`` whose ``bind.collapsed`` is true in its scope:
+    its children are not drawn and take no space. One that says nothing, or
+    says what cannot be evaluated, is open."""
+    bind = node.get("bind")
+    if node.get("type") != "disclosure" or not isinstance(bind, dict):
+        return False
+    said = bind.get("collapsed")
+    if not isinstance(said, str):
+        return said is True
+    try:
+        return evaluate(said, ctx).to_bool()
+    except Exception:
+        return False
+
+
 def _visible_children(node: dict, ctx: dict) -> list[tuple[int, dict]]:
+    if _folded(node, ctx):
+        return []
     out = []
     for i, c in enumerate(node.get("children") or []):
         if isinstance(c, dict) and not _hidden(c, ctx):
@@ -885,9 +903,10 @@ def _grid2d(children, path, inner_w, gap, cols, ctx) -> tuple[list[dict], int]:
 
 
 def _disclosure(node, path, inner_w, gap, ctx) -> tuple[list[dict], int]:
-    """A disclosure is a header bar (the bound label) + a body. v1 lays out the
-    body (children, column) below a fixed-height header (assumed expanded); the
-    header is drawn by the widget itself (no separate rect). The body's inner
+    """A disclosure is a header bar (the bound label) + a body. The body
+    (children, column) is laid out below a fixed-height header; the header is
+    drawn by the widget itself (no separate rect). Folded, it has no visible
+    children (``_visible_children``) and is its header alone. The body's inner
     foreach (swatch / brush grids) expands through the normal recursion.
     """
     children = _visible_children(node, ctx)

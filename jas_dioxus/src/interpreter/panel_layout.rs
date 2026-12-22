@@ -551,8 +551,24 @@ fn hidden(n: &Value, ctx: &Value) -> bool {
         .any(|e| !super::expr::eval(e, ctx).to_bool())
 }
 
+/// True for a `disclosure` whose `bind.collapsed` is true in its scope: its
+/// children are not drawn and take no space (reference `_folded`). One that
+/// says nothing is open.
+pub(crate) fn folded(n: &Value, ctx: &Value) -> bool {
+    if node_type(n) != "disclosure" {
+        return false;
+    }
+    match n.get("bind").and_then(|b| b.get("collapsed")) {
+        Some(Value::String(e)) => super::expr::eval(e, ctx).to_bool(),
+        said => said == Some(&Value::Bool(true)),
+    }
+}
+
 fn visible_children<'a>(n: &'a Value, ctx: &Value) -> Vec<(i64, &'a Value)> {
     let mut out = vec![];
+    if folded(n, ctx) {
+        return out;
+    }
     if let Some(ch) = n.get("children").and_then(|v| v.as_array()) {
         for (i, c) in ch.iter().enumerate() {
             if !c.is_object() || hidden(c, ctx) {
@@ -1241,12 +1257,8 @@ fn grid(
 
 /// Canonical disclosure header bar height (the widget draws the header; we emit
 /// no separate rect for it).
-const DISCLOSURE_HEADER_H: i64 = 24;
+pub(crate) const DISCLOSURE_HEADER_H: i64 = 24;
 
-/// A disclosure is a header bar (the bound label) + a body. v1 lays out the body
-/// (children, column) below a fixed-height header (assumed expanded); the header
-/// is drawn by the widget itself (no separate rect). The body's inner foreach
-/// (swatch / brush grids) expands through the normal recursion.
 /// B.7: a 2-D `type: grid` -- `cols` columns, `gap` between cells. The
 /// reference's `_grid2d`, line for line: cell width
 /// `(inner_w - gap*(cols-1)) / cols`; the cell at column `c` starts at
@@ -1304,6 +1316,11 @@ fn grid_2d(
     (out, content_h)
 }
 
+/// A disclosure is a header bar (the bound label) + a body. The body (children,
+/// column) is laid out below a fixed-height header; the header is drawn by the
+/// widget itself (no separate rect). Folded, it is its header alone
+/// ([`folded`]). The body's inner foreach (swatch / brush grids) expands
+/// through the normal recursion.
 fn disclosure(
     n: &Value,
     path: &[i64],

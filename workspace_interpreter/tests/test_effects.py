@@ -1,5 +1,8 @@
 """Tests for the effects interpreter."""
 
+import json
+import os
+
 import pytest
 
 from workspace_interpreter.state_store import StateStore
@@ -684,6 +687,30 @@ class TestListToggleKeyed:
         store.set_active_panel("brushes")
         run_effects([{"list_toggle": {"target": "panel.open_libraries", "value": '"a"'}}], {}, store)
         assert store.get_panel("brushes", "open_libraries") == [{"id": "a", "collapsed": True}, "a"]
+
+
+def _list_flip_cases():
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "test_fixtures",
+                        "algorithms", "list_flip.json")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+@pytest.mark.parametrize("case", _list_flip_cases(), ids=lambda c: c["name"])
+def test_list_toggle_flips_a_field_of_the_keyed_entry(case):
+    """`list_toggle: { target, value, key, flip }`: the entry stays and one of
+    its fields is turned over (a library's section folds). Shared corpus."""
+    args = case["args"]
+    store = StateStore()
+    store.init_panel("brushes", {"open_libraries": args["list"]})
+    before = json.dumps(args["list"])
+    run_effects([{"list_toggle": {"target": "panel.open_libraries", "panel": "brushes",
+                                  "value": "param.id", "key": args["key"], "flip": args["flip"]}}],
+                {"param": {"id": args["value"]}}, store)
+    got = store.get_panel("brushes", "open_libraries")
+    # `True == 1` in Python, so the comparison is of the written JSON.
+    assert json.dumps(got, sort_keys=True) == json.dumps(case["expected"], sort_keys=True)
+    assert json.dumps(args["list"]) == before, "the list that was read is not written to"
 
 
 # `select: { target, list, scope, scope_value, mode }` -- the tile-selection

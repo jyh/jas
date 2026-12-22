@@ -259,10 +259,22 @@ content:
         source: "panel.open_libraries"
         as: lib
       do:
+        id: bp_library
         type: disclosure
         label: "{{data.brush_libraries[lib.id].name}}"
         bind:
           collapsed: "lib.collapsed"
+        # A press on the header (the triangle or the name) folds the section or
+        # opens it: this library's `collapsed` in panel.open_libraries.
+        behavior:
+          - event: click
+            effects:
+              - list_toggle:
+                  target: panel.open_libraries
+                  panel: brushes
+                  value: lib.id
+                  key: id
+                  flip: collapsed
         children:
           # Thumbnail View: one tile per brush, in the size the menu names.
           # Both views draw only the types that "Show ... Brushes" leaves on.

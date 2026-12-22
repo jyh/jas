@@ -1998,11 +1998,13 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
                                         "reason": "field_not_writable"})
         return
 
-    # list_toggle: { target, value, panel?, key?, insert? } -- set membership,
+    # list_toggle: { target, value, panel?, key?, insert?, flip? } -- set membership,
     # the checkbox primitive; `panel.<key>` on the named panel when `panel` is
     # given (as set_panel_state), else the active one. With `key`, membership
     # is `item[key] == value` over a list of objects and the item added is
-    # `{key: value}` beside the YAML-literal `insert` fields.
+    # `{key: value}` beside the YAML-literal `insert` fields. With `flip` too,
+    # the entry stays and that field of it is turned over (a library's section
+    # folds); no entry, no change.
     if "list_toggle" in effect:
         lt = effect["list_toggle"]
         target = lt.get("target", "")
@@ -2022,7 +2024,8 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             panel_id = lt.get("panel") or store.get_active_panel_id()
             if panel_id:
                 store.list_toggle(panel_id, parts[1], value,
-                                  key_field=lt.get("key"), insert=lt.get("insert"))
+                                  key_field=lt.get("key"), insert=lt.get("insert"),
+                                  flip=lt.get("flip"))
         return
 
     # dispatch: action_name or { action, params }

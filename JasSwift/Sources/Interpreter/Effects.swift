@@ -661,7 +661,7 @@ private func runOne(
         return
     }
 
-    // list_toggle: { target, value, panel?, key?, insert? }: with `key`,
+    // list_toggle: { target, value, panel?, key?, insert?, flip? }: with `key`,
     // membership is `item[key] == value` over a list of objects (Brushes'
     // open_libraries). Without it: set membership (the Layers type
     // filter, the Layers twirl's collapsed_paths). `panel.<key>` on the named
@@ -674,7 +674,8 @@ private func runOne(
            let panel = (lt["panel"] as? String) ?? store.getActivePanelId() {
             let value = evalExpr(lt["value"], store: store, ctx: ctx)
             store.listToggle(panel, parts[1], valueToAny(value) ?? NSNull(),
-                             keyField: lt["key"] as? String, insert: lt["insert"] as? [String: Any])
+                             keyField: lt["key"] as? String, insert: lt["insert"] as? [String: Any],
+                             flip: lt["flip"] as? String)
         }
         return
     }

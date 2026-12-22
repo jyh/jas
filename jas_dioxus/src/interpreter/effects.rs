@@ -1064,7 +1064,7 @@ fn run_one<'h>(
         return;
     }
 
-    // list_toggle: { target, value, panel?, key?, insert? } — set membership
+    // list_toggle: { target, value, panel?, key?, insert?, flip? } — set membership
     // (the Layers type filter, the Layers twirl's collapsed_paths; keyed over
     // objects, the Brushes panel's open_libraries). `panel.<key>` on the
     // named panel when `panel` is given, as set_panel_state, else the active.
@@ -1081,7 +1081,8 @@ fn run_one<'h>(
             if let Some(panel) = panel {
                 store.list_toggle_keyed(&panel, parts[1], value_to_json(&value),
                                         lt.get("key").and_then(|v| v.as_str()),
-                                        lt.get("insert").and_then(|v| v.as_object()));
+                                        lt.get("insert").and_then(|v| v.as_object()),
+                                        lt.get("flip").and_then(|v| v.as_str()));
             }
         }
         return;
@@ -1706,7 +1707,7 @@ fn save_library(store: &mut StateStore, kind: &str, panel: &str, lib_id: &str, l
         let mut insert = serde_json::Map::new();
         insert.insert("collapsed".to_string(), serde_json::Value::Bool(false));
         store.list_toggle_keyed(panel, "open_libraries",
-                                serde_json::Value::String(slug.clone()), Some("id"), Some(&insert));
+                                serde_json::Value::String(slug.clone()), Some("id"), Some(&insert), None);
         store.set_panel(panel, "selected_library", serde_json::Value::String(slug.clone()));
     }
     store.pending_writes.push(serde_json::json!(
@@ -16093,6 +16094,26 @@ mod tests {
                                  &serde_json::json!({}), &mut store, None, None, None, None);
         assert_eq!(report.unhandled, vec![]);
         store.get_panel("brushes", "open_libraries").clone()
+    }
+
+    /// `flip` with `key`: the entry stays and one of its fields is turned over
+    /// (a library's section folds). Shared corpus, read by all three ports.
+    #[test]
+    fn list_toggle_flips_a_field_of_the_keyed_entry() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/list_flip.json"));
+        let cases: Vec<serde_json::Value> = serde_json::from_str(raw).expect("list_flip.json");
+        assert!(cases.len() >= 8);
+        for c in &cases {
+            let args = &c["args"];
+            let mut store = StateStore::new();
+            store.init_panel("brushes", [("open_libraries".to_string(), args["list"].clone())].into());
+            let report = run_effects(
+                &[serde_json::json!({"list_toggle": {"target": "panel.open_libraries", "panel": "brushes",
+                    "value": "param.id", "key": args["key"], "flip": args["flip"]}})],
+                &serde_json::json!({"param": {"id": args["value"]}}), &mut store, None, None, None, None);
+            assert_eq!(report.unhandled, vec![]);
+            assert_eq!(store.get_panel("brushes", "open_libraries"), &c["expected"], "{}", c["name"]);
+        }
     }
 
     #[test]
