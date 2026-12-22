@@ -558,3 +558,40 @@ private func markerReadout(_ content: String, _ segs: [ParagraphSegment],
                                          measure: m, perCharWidths: widths)
     #expect(plain.glyphs.first(where: { $0.idx == 4 })!.x - plain.glyphs.first(where: { $0.idx == 3 })!.x == 20)
 }
+
+/// Row 703: `letterWidths` pairs whole extended grapheme clusters (Swift `Character`s),
+/// matching Rust `letter_widths` and Chrome 159.
+@Test func letterWidthsMeasuresByGraphemeCluster() {
+    let join: (String) -> Double = { s in
+        switch s {
+        case "क्षि": return 30.7
+        case "हि": return 23.4
+        case "न्दी": return 32.0
+        case "हिन्दी": return 55.4
+        case "👨\u{200d}👩\u{200d}👧": return 30.0
+        case "👨\u{200d}👩\u{200d}👧a": return 46.7
+        case "a": return 16.7
+        case "น้ำ": return 34.1
+        case "f": return 8.3
+        case "e\u{0301}": return 16.7
+        case "s": return 15.0
+        case "fe\u{0301}": return 24.5
+        case "e\u{0301}s": return 30.7
+        case "\n": return 0.0
+        default:
+            return s.unicodeScalars.reduce(0.0) { $0 + (($1 == "\n" || $1 == "\u{200d}") ? 0.0 : 18.0) }
+        }
+    }
+    let wKshi = letterWidths("क्षि", join)
+    #expect(wKshi.count == 1 && abs(wKshi[0] - 30.7) < 1e-6)
+    let wFam = letterWidths("👨\u{200d}👩\u{200d}👧a", join)
+    #expect(wFam.count == 2 && abs(wFam.reduce(0, +) - 46.7) < 1e-6)
+    let wHi = letterWidths("हिन्दी", join).map { ($0 * 10).rounded() / 10 }
+    #expect(wHi == [23.4, 32.0])
+    let wThai = letterWidths("น้ำ", join).map { ($0 * 10).rounded() / 10 }
+    #expect(wThai == [34.1])
+    let wKern = letterWidths("fe\u{0301}s", join).map { ($0 * 10).rounded() / 10 }
+    #expect(wKern == [7.8, 15.7, 15.0])
+    let wNl = letterWidths("क्षि\nक्षि", join).map { ($0 * 10).rounded() / 10 }
+    #expect(wNl == [30.7, 0.0, 30.7])
+}
