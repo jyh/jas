@@ -10793,6 +10793,26 @@ fn render_placeholder(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> 
     let on_click = if disabled { None } else { build_click_handler(el, ctx, rctx) };
     let cursor = if on_click.is_some() { "pointer" } else { "default" };
     let dim = if disabled { "opacity:0.5;" } else { "opacity:1;" };
+    if let Some(preview_key) = el.get("preview").and_then(|v| v.as_str())
+        && matches!(preview_key, "content" | "mask")
+    {
+        let doc = rctx.app.borrow().tab()
+            .map(|t| t.model.document().clone())
+            .unwrap_or_default();
+        let (ground, svg) = crate::element_preview::opacity_preview_svg(&doc, preview_key);
+        let bg = ground.hex();
+        return rsx! {
+            div {
+                id: "{id}",
+                role: "img",
+                "aria-label": ax_name.clone(),
+                style: "width:100%;height:40px;background:{bg};border:1px solid #888;box-sizing:border-box;overflow:hidden;outline:{border};outline-offset:-2px;cursor:{cursor};{dim}",
+                title: "{summary}",
+                onclick: move |evt| if let Some(h) = &on_click { h.call(evt) },
+                dangerous_inner_html: "{svg}",
+            }
+        };
+    }
     rsx! {
         div {
             id: "{id}",

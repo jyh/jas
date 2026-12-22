@@ -476,6 +476,24 @@
       },
       "notes": "The key->action resolution corpus; goldens claimed transitively via expected_json."
     },
+    "test_fixtures/opacity_preview": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "Every case is a hand-authored (svg, selection, key) -> (kind, element_path, ground, dimmed) decision from OPACITY.md §States and §Multi-selection; Rust, Swift, and Python each run the fixture and assert exact agreement.",
+      "claim_style": {
+        "reference": "path reference (opacity_preview/previews.json, workspace_interpreter/tests/test_opacity_preview.py)",
+        "rust": "path literal (include_str! in src/element_preview.rs)",
+        "swift": "path literal (Tests/Panels/OpacityPanelTests.swift opacityPreviewCorpus)"
+      },
+      "notes": "Row 664 (Item 33): what the Opacity panel's content and mask previews draw (element, mask subtree, empty tile, or empty-mask glyph; white or black ground; dimmed at one-third strength when mask.disabled)."
+    },
     "test_fixtures/operations": {
       "kind": "fixtures",
       "required_consumers": [

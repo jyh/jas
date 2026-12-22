@@ -676,7 +676,7 @@ falls back knowingly instead of showing a raw template.
 | `slider` | Range slider | `min`, `max`, `step`, `bind` |
 | `select` | Dropdown | `options`, `bind` |
 | `canvas` | Freeform rendering surface | — |
-| `placeholder` | Not-yet-implemented region | — |
+| `placeholder` | Not-yet-implemented region, or a live Opacity preview tile when `preview` is `content` or `mask` | `preview` (optional: `content` \| `mask`), `bind.checked`, `bind.disabled` |
 | `separator` | Visual divider line | `orientation`: `horizontal` or `vertical` |
 | `spacer` | Flexible empty space | `size`: number (optional, else flex) |
 | `image` | Static image | `src` |

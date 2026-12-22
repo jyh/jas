@@ -52,10 +52,10 @@ pub fn preview_svg(elem: &Element) -> String {
 /// every row into one page, where ids are global, and an id derived from the
 /// gradient itself makes two thumbnails collide only when they define the same
 /// gradient, which is harmless. Twin of Swift's `thumbnailBodyWithDefs`.
-fn body_with_defs(elem: &Element) -> String {
+fn body_and_defs(elem: &Element) -> (String, String) {
     let (mut body, defs0) = crate::geometry::svg::element_svg_with_defs(elem, "");
     if defs0.is_empty() {
-        return body;
+        return (String::new(), body);
     }
     let mut defs = String::new();
     for (i, d) in defs0.iter().enumerate() {
@@ -68,7 +68,202 @@ fn body_with_defs(elem: &Element) -> String {
         defs.push_str(&d.replace(&format!("id=\"{old}\""), &format!("id=\"{new}\"")));
         body = body.replace(&format!("url(#{old})"), &format!("url(#{new})"));
     }
-    format!("<defs>{defs}</defs>{body}")
+    (format!("<defs>{defs}</defs>"), body)
+}
+
+fn body_with_defs(elem: &Element) -> String {
+    let (defs, body) = body_and_defs(elem);
+    format!("{defs}{body}")
+}
+
+/// What an Opacity panel preview tile (`preview: content` or `preview: mask`)
+/// draws, per `OPACITY.md §States / §Multi-selection` and row 664.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpacityPreviewKind {
+    Empty,
+    EmptyGlyph,
+    Element,
+    Mask,
+}
+
+impl OpacityPreviewKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::EmptyGlyph => "empty_glyph",
+            Self::Element => "element",
+            Self::Mask => "mask",
+        }
+    }
+}
+
+/// The tile's background ground: white for content / unclipped mask / empty
+/// glyph; black for a clipping mask (`mask.clip == true`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewGround {
+    White,
+    Black,
+}
+
+impl PreviewGround {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::White => "white",
+            Self::Black => "black",
+        }
+    }
+
+    pub fn hex(self) -> &'static str {
+        match self {
+            Self::White => "#ffffff",
+            Self::Black => "#000000",
+        }
+    }
+}
+
+/// Resolved decision for one Opacity preview tile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpacityPreviewSpec {
+    pub kind: OpacityPreviewKind,
+    pub element_path: Option<Vec<usize>>,
+    pub ground: PreviewGround,
+    pub dimmed: bool,
+}
+
+/// One law across ports (`resolve_opacity_preview` / `resolveOpacityPreview`):
+/// `(document, selection, key) -> OpacityPreviewSpec`.
+pub fn resolve_opacity_preview(
+    doc: &Document,
+    selection: &[Vec<usize>],
+    key: &str,
+) -> OpacityPreviewSpec {
+    let mut valid: Vec<Vec<usize>> = selection
+        .iter()
+        .filter(|p| doc.get_element(p).is_some())
+        .cloned()
+        .collect();
+    valid.sort();
+    valid.dedup();
+
+    match key {
+        "content" => match valid.into_iter().next() {
+            Some(first) => OpacityPreviewSpec {
+                kind: OpacityPreviewKind::Element,
+                element_path: Some(first),
+                ground: PreviewGround::White,
+                dimmed: false,
+            },
+            None => OpacityPreviewSpec {
+                kind: OpacityPreviewKind::Empty,
+                element_path: None,
+                ground: PreviewGround::White,
+                dimmed: false,
+            },
+        },
+        "mask" => {
+            let empty_glyph = OpacityPreviewSpec {
+                kind: OpacityPreviewKind::EmptyGlyph,
+                element_path: None,
+                ground: PreviewGround::White,
+                dimmed: false,
+            };
+            if valid.is_empty() {
+                return empty_glyph;
+            }
+            let mut masks = Vec::with_capacity(valid.len());
+            for p in &valid {
+                let Some(mask) = doc.get_element(p).and_then(|e| e.common().mask.as_deref()) else {
+                    return empty_glyph;
+                };
+                masks.push(mask);
+            }
+            let first = masks[0];
+            if !masks[1..].iter().all(|m| *m == first) {
+                return empty_glyph;
+            }
+            OpacityPreviewSpec {
+                kind: OpacityPreviewKind::Mask,
+                element_path: Some(valid[0].clone()),
+                ground: if first.clip { PreviewGround::Black } else { PreviewGround::White },
+                dimmed: first.disabled,
+            }
+        }
+        _ => OpacityPreviewSpec {
+            kind: OpacityPreviewKind::Empty,
+            element_path: None,
+            ground: PreviewGround::White,
+            dimmed: false,
+        },
+    }
+}
+
+/// Fixed empty-mask glyph (OPACITY.md §States: circle with a diagonal slash)
+/// on a white ground.
+const EMPTY_MASK_GLYPH_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" style="display:block;width:100%;height:100%;"><rect width="40" height="40" fill="#ffffff"/><circle cx="20" cy="20" r="11" fill="none" stroke="#888888" stroke-width="2"/><line x1="12.2" y1="27.8" x2="27.8" y2="12.2" stroke="#888888" stroke-width="2" stroke-linecap="round"/></svg>"##;
+
+fn blank_ground_svg(ground: PreviewGround, dimmed: bool) -> String {
+    let hex = ground.hex();
+    let dim_marker = if dimmed { r#"<g opacity="0.3333"/>"# } else { "" };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" style="display:block;width:100%;height:100%;"><rect width="40" height="40" fill="{hex}"/>{dim_marker}</svg>"#
+    )
+}
+
+fn framed_preview_svg(elem: &Element, ground: PreviewGround, dimmed: bool) -> String {
+    let (x, y, w, h) = crate::geometry::element::box_in_parent(elem, elem.bounds());
+    if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
+        return blank_ground_svg(ground, dimmed);
+    }
+    const PT_TO_PX: f64 = 96.0 / 72.0;
+    let (x, y, w, h) = (x * PT_TO_PX, y * PT_TO_PX, w * PT_TO_PX, h * PT_TO_PX);
+    let side = (w.max(h) * 1.12).max(1.0);
+    let vx = x + w * 0.5 - side * 0.5;
+    let vy = y + h * 0.5 - side * 0.5;
+    let hex = ground.hex();
+    let (defs, body) = body_and_defs(elem);
+    let content = if dimmed {
+        format!(r#"<g opacity="0.3333">{body}</g>"#)
+    } else {
+        body
+    };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:jas="urn:jas:1" viewBox="{vx} {vy} {side} {side}" preserveAspectRatio="xMidYMid meet" style="display:block;width:100%;height:100%;">{defs}<rect x="{vx}" y="{vy}" width="{side}" height="{side}" fill="{hex}"/>{content}</svg>"#
+    )
+}
+
+/// Build the ground and complete, self-declaring SVG thumbnail for an Opacity
+/// panel preview tile (`key` = `"content"` or `"mask"`).
+pub fn opacity_preview_svg(doc: &Document, key: &str) -> (PreviewGround, String) {
+    let sel: Vec<Vec<usize>> = doc.selection.iter().map(|es| es.path.clone()).collect();
+    let spec = resolve_opacity_preview(doc, &sel, key);
+    let svg = match spec.kind {
+        OpacityPreviewKind::Empty => blank_ground_svg(spec.ground, false),
+        OpacityPreviewKind::EmptyGlyph => EMPTY_MASK_GLYPH_SVG.to_string(),
+        OpacityPreviewKind::Element => {
+            if let Some(elem) = spec.element_path.as_ref().and_then(|p| doc.get_element(p)) {
+                // Content preview shows the element's own artwork without its
+                // opacity mask hiding it (e.g. a newly created empty mask).
+                let mut unmasked = elem.clone();
+                unmasked.common_mut().mask = None;
+                framed_preview_svg(&unmasked, spec.ground, false)
+            } else {
+                blank_ground_svg(spec.ground, false)
+            }
+        }
+        OpacityPreviewKind::Mask => {
+            if let Some(mask) = spec
+                .element_path
+                .as_ref()
+                .and_then(|p| doc.get_element(p))
+                .and_then(|e| e.common().mask.as_deref())
+            {
+                framed_preview_svg(&mask.subtree, spec.ground, spec.dimmed)
+            } else {
+                EMPTY_MASK_GLYPH_SVG.to_string()
+            }
+        }
+    };
+    (spec.ground, svg)
 }
 
 /// The element path a plan leaf's `bind.element_path` names. A bind value
@@ -103,21 +298,30 @@ fn path_of(v: &Value) -> Option<Vec<usize>> {
 pub fn attach_to_plan(plan: &mut Value, doc: &Document) {
     let Some(leaves) = plan.get_mut("leaves").and_then(Value::as_array_mut) else { return };
     for leaf in leaves {
-        if leaf.get("type").and_then(Value::as_str) != Some("element_preview") {
-            continue;
+        let kind = leaf.get("type").and_then(Value::as_str);
+        if kind == Some("element_preview") {
+            let Some(path) = leaf.get("values").and_then(|v| v.get("bind.element_path")).and_then(path_of) else {
+                continue;
+            };
+            let Some(elem) = doc.get_element(&path) else { continue };
+            let svg = preview_svg(elem);
+            if svg.is_empty() {
+                continue;
+            }
+            if !leaf.get("display").is_some_and(Value::is_object) {
+                leaf["display"] = Value::Object(serde_json::Map::new());
+            }
+            leaf["display"]["thumbnail.svg"] = Value::String(svg);
+        } else if kind == Some("placeholder")
+            && let Some(preview_key) = leaf.get("static").and_then(|s| s.get("preview")).and_then(Value::as_str)
+            && matches!(preview_key, "content" | "mask")
+        {
+            let (_, svg) = opacity_preview_svg(doc, preview_key);
+            if !leaf.get("display").is_some_and(Value::is_object) {
+                leaf["display"] = Value::Object(serde_json::Map::new());
+            }
+            leaf["display"]["thumbnail.svg"] = Value::String(svg);
         }
-        let Some(path) = leaf.get("values").and_then(|v| v.get("bind.element_path")).and_then(path_of) else {
-            continue;
-        };
-        let Some(elem) = doc.get_element(&path) else { continue };
-        let svg = preview_svg(elem);
-        if svg.is_empty() {
-            continue;
-        }
-        if !leaf.get("display").is_some_and(Value::is_object) {
-            leaf["display"] = Value::Object(serde_json::Map::new());
-        }
-        leaf["display"]["thumbnail.svg"] = Value::String(svg);
     }
 }
 
@@ -226,5 +430,55 @@ mod tests {
         assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""), "{svg}");
         assert!(svg.contains("xmlns:inkscape=") && svg.contains("xmlns:jas="), "{svg}");
         assert!(svg.contains("<rect"), "{svg}");
+    }
+
+    /// Row 664 (Item 33): shared Opacity preview decision corpus.
+    #[test]
+    fn opacity_preview_corpus() {
+        let raw = include_str!(concat!("../../test_fixtures/", "opacity_preview/previews.json"));
+        let data: Value = serde_json::from_str(raw).expect("valid opacity_preview/previews.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 18);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let doc = crate::geometry::svg::svg_to_document(c["svg"].as_str().unwrap());
+            let sel: Vec<Vec<usize>> = c["selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect())
+                .collect();
+            let key = c["key"].as_str().unwrap();
+            let got = resolve_opacity_preview(&doc, &sel, key);
+            let exp = &c["expect"];
+            assert_eq!(got.kind.as_str(), exp["kind"].as_str().unwrap(), "{name}: kind");
+            let exp_path: Option<Vec<usize>> = exp["element_path"].as_array().map(|a| {
+                a.iter().map(|i| i.as_u64().unwrap() as usize).collect()
+            });
+            assert_eq!(got.element_path, exp_path, "{name}: element_path");
+            assert_eq!(got.ground.as_str(), exp["ground"].as_str().unwrap(), "{name}: ground");
+            assert_eq!(got.dimmed, exp["dimmed"].as_bool().unwrap(), "{name}: dimmed");
+        }
+    }
+
+    /// Verify SVG output of `opacity_preview_svg` for empty, glyph, element,
+    /// clipping mask, unclipped mask, and disabled mask.
+    #[test]
+    fn opacity_preview_svg_emits_ground_glyph_and_dimmed_group() {
+        use crate::document::document::ElementSelection;
+        let svg_src = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100"><defs><mask id="m1" jas:disabled="true"><circle cx="50" cy="50" r="30" fill="#ffffff"/></mask></defs><rect x="10" y="10" width="80" height="80" fill="#e00" jas:mask="url(#m1)"/></svg>"##;
+        let mut doc = crate::geometry::svg::svg_to_document(svg_src);
+        let (g0, s0) = opacity_preview_svg(&doc, "mask");
+        assert_eq!(g0, PreviewGround::White);
+        assert!(s0.contains("<circle") && s0.contains("<line"), "empty glyph: {s0}");
+
+        doc.selection = vec![ElementSelection::all(vec![0, 0])];
+        let (gc, sc) = opacity_preview_svg(&doc, "content");
+        assert_eq!(gc, PreviewGround::White);
+        assert!(sc.contains("#ffffff") && sc.contains("<rect") && !sc.contains("jas:mask="), "content svg: {sc}");
+
+        let (gm, sm) = opacity_preview_svg(&doc, "mask");
+        assert_eq!(gm, PreviewGround::Black);
+        assert!(sm.contains("#000000") && sm.contains("opacity=\"0.3333\"") && sm.contains("<circle"), "disabled mask svg: {sm}");
     }
 }

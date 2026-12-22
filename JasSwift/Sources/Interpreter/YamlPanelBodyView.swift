@@ -3060,7 +3060,8 @@ struct YamlElementView: View {
         let summary = element["summary"] as? String
             ?? element["type"] as? String
             ?? "?"
-        // A placeholder may carry `bind.checked` (drawn as a persistent
+        // A placeholder may carry `preview: content|mask` (live Opacity panel
+        // thumbnail, row 664), `bind.checked` (drawn as a persistent
         // highlight: the Opacity previews mark the active editing target),
         // `bind.disabled`, and declared click behaviors, all generic. Until
         // row 169 slice 3 the previews' were a special case keyed on their ids.
@@ -3072,9 +3073,23 @@ struct YamlElementView: View {
         let disabled = flag("disabled")
         let clicks = (element["behavior"] as? [[String: Any]])?
             .contains { ($0["event"] as? String ?? "click") == "click" } ?? false
-        SwiftUI.Text("[\(summary)]")
-            .foregroundColor(.gray)
-            .frame(minHeight: 30)
+        let previewKey = element["preview"] as? String
+        if previewKey == "content" || previewKey == "mask" {
+            let doc = model?.document ?? Document()
+            let (ground, svg) = opacityPreviewSvg(doc, key: previewKey!)
+            ZStack {
+                Rectangle().fill(ground == .black ? SwiftUI.Color.black : SwiftUI.Color.white)
+                if let data = svg.data(using: .utf8),
+                   let img = NSImage(data: data) {
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
+            .compositingGroup()
             .opacity(disabled ? 0.5 : 1)
             .overlay(
                 RoundedRectangle(cornerRadius: 2)
@@ -3088,6 +3103,24 @@ struct YamlElementView: View {
                 guard clicks, !disabled else { return }
                 widgetEvents?.behavior(element, event: "click", modifiers: currentEventModifiers())
             }
+        } else {
+            SwiftUI.Text("[\(summary)]")
+                .foregroundColor(.gray)
+                .frame(minHeight: 30)
+                .opacity(disabled ? 0.5 : 1)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 2)
+                        .stroke(checked
+                                ? SwiftUI.Color(red: 74 / 255, green: 144 / 255, blue: 217 / 255)
+                                : SwiftUI.Color.clear,
+                                lineWidth: 2)
+                )
+                .contentShape(SwiftUI.Rectangle())
+                .onTapGesture {
+                    guard clicks, !disabled else { return }
+                    widgetEvents?.behavior(element, event: "click", modifiers: currentEventModifiers())
+                }
+        }
     }
 
     // MARK: - Select
@@ -4035,9 +4068,9 @@ private func cycleVisibility(_ vis: Visibility) -> Visibility {
 /// every row into one page, where ids are global, and an id derived from the
 /// gradient itself makes two thumbnails collide only when they define the same
 /// gradient, which is harmless. Twin of Rust's `element_preview::body_with_defs`.
-func thumbnailBodyWithDefs(_ elem: Element) -> String {
+func thumbnailBodyAndDefs(_ elem: Element) -> (defs: String, body: String) {
     let (body0, defs0) = elementSvgWithDefs(elem, indent: "")
-    if defs0.isEmpty { return body0 }
+    if defs0.isEmpty { return ("", body0) }
     var body = body0
     var defs: [String] = []
     for (i, d) in defs0.enumerated() {
@@ -4048,7 +4081,12 @@ func thumbnailBodyWithDefs(_ elem: Element) -> String {
         defs.append(d.replacingOccurrences(of: "id=\"\(old)\"", with: "id=\"\(new)\""))
         body = body.replacingOccurrences(of: "url(#\(old))", with: "url(#\(new))")
     }
-    return "<defs>" + defs.joined() + "</defs>" + body
+    return ("<defs>" + defs.joined() + "</defs>", body)
+}
+
+func thumbnailBodyWithDefs(_ elem: Element) -> String {
+    let (defs, body) = thumbnailBodyAndDefs(elem)
+    return defs + body
 }
 
 /// Build a fitted-viewBox SVG fragment for a single element.
