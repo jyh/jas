@@ -3713,13 +3713,34 @@ private struct BufferedTextField: View {
     /// The widget's declared `autofocus`: take focus when it appears.
     var autofocus: Bool = false
     @State private var text: String = ""
+    @State private var written = Written()
     @FocusState private var focused: Bool
+
+    /// The words the app has put into the box since a person last typed in it.
+    /// A class, for the view does not show it.
+    private final class Written { var words: Set<String> = [] }
+
+    private func show(_ value: String) {
+        written.words.insert(value)
+        text = value
+    }
 
     var body: some View {
         TextField(placeholder, text: $text)
             .focused($focused)
+            // SwiftUI puts a new value into the box that has the caret as an edit
+            // that can be undone, as if it were typed, and Cmd+Z would take back
+            // that and not the drawing's last step (``TextBoxCommands``).
+            .onReceive(NotificationCenter.default.publisher(for: NSControl.textDidChangeNotification)) { note in
+                guard focused, let editor = note.userInfo?["NSFieldEditor"] as? NSTextView else { return }
+                if written.words.contains(editor.string) {
+                    editor.undoManager?.removeAllActions()
+                } else {
+                    written.words = []
+                }
+            }
             .onAppear {
-                text = externalValue
+                show(externalValue)
                 if autofocus { DispatchQueue.main.async { focused = true } }
             }
             .onSubmit { keydown?(text, "Enter") }
@@ -3732,7 +3753,7 @@ private struct BufferedTextField: View {
                 // is left, or shows the value as it was (a commit put it back
                 // even if focus stayed), takes the new value, which may not be
                 // the typed one (Web Safe RGB snaps it).
-                if !focused || text == externalValue { text = newValue }
+                if !focused || text == externalValue { show(newValue) }
             }
             // Tab fires onSubmit AND focused→false; Enter fires only
             // onSubmit. The guard in commitIfChanged makes the Tab
@@ -3750,7 +3771,7 @@ private struct BufferedTextField: View {
         // commit makes of it arrives as a change of it. A refused word, which
         // changes nothing, stayed in the box until row 692. A field with a
         // behavior of its own is read again by it, on Enter or `blur`.
-        if keydown == nil, blur == nil { text = externalValue }
+        if keydown == nil, blur == nil { show(externalValue) }
         commit(typed)
     }
 }

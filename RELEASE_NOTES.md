@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a cut, a copy or an undo typed in a text box acts on the text (Mac)
+
+**Affects:** The Mac app, with the caret in a panel's or a dialog's text box.
+
+**What changed.** Cmd+X in a text box deleted the selected shapes, Cmd+A selected the whole drawing, and with nothing selected Cmd+C did nothing at all. Cmd+A, C, X, V, Z and Shift+Cmd+Z act on the text of the box now, as they do on the web since the entry below, and so does an Edit command chosen from the menu bar. An undo with no typing to take back is still the drawing's: after Enter, or in a box that was only clicked into, Cmd+Z takes back the drawing's last step. A word taken back with Cmd+Z is not entered by Enter. One limit: with nothing selected in the drawing, Cut and Copy are still grey in the menu bar while the caret is in a box; their keys work.
+
+**Pinned by:** `anEditCommandIsTheTextBoxesAndEveryOtherOneTheApps`, `aChordTypedInATextBoxGoesNoFurtherWhenItEditsText`, `anUndoIsTheTextBoxesOnlyWhileThereIsTypingToTakeBack` and `theHexBoxTakesItsChordsAndGivesTheUndoBackAfterEnter` (Swift).
+
 ## 2026-12-22 — non-plain text layout measures by extended grapheme cluster, not Unicode scalar (Rust and Python reference)
 
 **Affects:** Saved drawings containing multi-codepoint grapheme clusters — Indic conjuncts (`क्षि`, `हिन्दी`), ZWJ emoji (`👨‍👩‍👧`), Thai combining stacks (`น้ำ`), or decomposed accents (`é`) — in non-plain text (letter-spaced lines, multi-tspan lines, area text wrapping, centred/right-aligned lines, type on a path, or PDF glyph placement).
