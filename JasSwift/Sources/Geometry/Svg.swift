@@ -727,9 +727,8 @@ private func collectStdGradients(
            let id = node.said("id") {
             var stops: [GradientStop] = []
             for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
-                let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
-                let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
-                guard let off = parsed else { continue }
+                let raw = c.attribute(forName: "offset")?.stringValue ?? "0"
+                guard let off = parseSvgNumberOrPct(raw) else { continue }
                 let stopCur = nodeCurrentColor(c, hereColor)
                 let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
                 let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
@@ -838,18 +837,16 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
     // The exact word, as in a browser: anything else is a pad.
     let spread = def.attrs["spreadMethod"].flatMap(SpreadMethod.init(rawValue:)) ?? .pad
     func numObb(_ k: String, _ d: Double) -> Double {
-        guard let v = def.attrs[k]?.trimmingCharacters(in: .whitespaces) else { return d }
-        if v.hasSuffix("%") {
-            return Double(v.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } ?? d
-        }
-        return Double(v) ?? d
+        guard let raw = def.attrs[k], let v = parseSvgNumberOrPct(raw) else { return d }
+        return v
     }
     func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
-        guard let v = def.attrs[k]?.trimmingCharacters(in: .whitespaces) else {
+        guard let raw = def.attrs[k] else {
             return defaultFrac * refPt
         }
+        let v = trimSvgWs(raw)
         if v.hasSuffix("%") {
-            return Double(v.dropLast().trimmingCharacters(in: .whitespaces))
+            return parseSvgNumberStrict(String(v.dropLast()))
                 .map { ($0 / 100) * refPt } ?? (defaultFrac * refPt)
         }
         return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
@@ -2031,7 +2028,7 @@ private func colorFunction(_ s: String) -> Color? {
     let parts = inner.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "/" }).map(String.init)
     guard parts.count >= 3 else { return nil }
     /// Swift reads `nan` and `inf` as numbers; a colour has none of them.
-    func number(_ s: String) -> Double? { Double(s).flatMap { $0.isFinite ? $0 : nil } }
+    func number(_ s: String) -> Double? { parseSvgNumber(s) }
     func part(_ i: Int, _ whole: Double) -> Double? {
         parts[i].hasSuffix("%") ? number(String(parts[i].dropLast())).map { $0 / 100 } : number(parts[i]).map { $0 / whole }
     }
@@ -2440,7 +2437,7 @@ private func parseFill(_ node: XMLElement) -> Fill? {
     // `url(#g) <colour>`: the colour is the element's own fill; a bare
     // `url(#g)` has none (I1b-2, as Rust's `parse_fill`).
     guard let c = parseColor(paintUrlId(val) != nil ? paintFallback(val) : val) else { return nil }
-    let opacity = Double(node.attribute(forName: "fill-opacity")?.stringValue ?? "1") ?? 1.0
+    let opacity = attrF(node, "fill-opacity", 1.0)
     return Fill(color: c, opacity: opacity)
 }
 
@@ -2450,12 +2447,12 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     // colour is the fallback when given, else black (I1b-2, as Rust).
     let urlColor: Color? = paintUrlId(val) != nil ? (parseColor(paintFallback(val)) ?? .black) : nil
     guard let c = urlColor ?? parseColor(val) else { return nil }
-    let width = toPt(Double(node.attribute(forName: "stroke-width")?.stringValue ?? "1") ?? 1.0)
+    let width = toPt(attrF(node, "stroke-width", 1.0))
     let lcStr = node.attribute(forName: "stroke-linecap")?.stringValue ?? "butt"
     let ljStr = node.attribute(forName: "stroke-linejoin")?.stringValue ?? "miter"
     let lc: LineCap = lcStr == "round" ? .round : lcStr == "square" ? .square : .butt
     let lj: LineJoin = ljStr == "round" ? .round : ljStr == "bevel" ? .bevel : .miter
-    let opacity = Double(node.attribute(forName: "stroke-opacity")?.stringValue ?? "1") ?? 1.0
+    let opacity = attrF(node, "stroke-opacity", 1.0)
     // `stroke-dasharray` accepts commas, whitespace, or both as separators
     // (SVG 1.1 "list of lengths"), and `none` for no dashing. Values arrive in
     // px and are stored in pt. The model holds at most SIX, so a longer list
@@ -2470,14 +2467,9 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
             dashPattern.append(toPt(v))
         }
     }
-    let dashOffset: Double
-    if let raw = node.attribute(forName: "stroke-dashoffset")?.stringValue?.trimmingCharacters(in: .whitespaces),
-       let v = Double(raw), v.isFinite, v != 0.0 {
-        dashOffset = toPt(v)
-    } else {
-        dashOffset = 0.0
-    }
-    let miterLimit = Double(node.attribute(forName: "stroke-miterlimit")?.stringValue ?? "") ?? SvgImportMiter.defaultLimit
+    let dashOffsetRaw = attrF(node, "stroke-dashoffset", 0.0)
+    let dashOffset = dashOffsetRaw != 0.0 ? toPt(dashOffsetRaw) : 0.0
+    let miterLimit = attrF(node, "stroke-miterlimit", SvgImportMiter.defaultLimit)
     let dashAlign = (node.attribute(forName: "data-jas-dash-align-anchors")?.stringValue ?? "")
         .trimmingCharacters(in: .whitespaces)
     let dashAlignAnchors = (dashAlign == "true" || dashAlign == "1")
@@ -2485,8 +2477,8 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     // Each defaults to its identity value when the attr is absent (plain SVG).
     let startArrow = Arrowhead(rawValue: node.attribute(forName: "jas:start-arrow")?.stringValue ?? "none") ?? .none
     let endArrow = Arrowhead(rawValue: node.attribute(forName: "jas:end-arrow")?.stringValue ?? "none") ?? .none
-    let startArrowScale = Double(node.attribute(forName: "jas:start-arrow-scale")?.stringValue ?? "100") ?? 100.0
-    let endArrowScale = Double(node.attribute(forName: "jas:end-arrow-scale")?.stringValue ?? "100") ?? 100.0
+    let startArrowScale = attrF(node, "jas:start-arrow-scale", 100.0)
+    let endArrowScale = attrF(node, "jas:end-arrow-scale", 100.0)
     let arrowAlign: ArrowAlign =
         (node.attribute(forName: "jas:arrow-align")?.stringValue == "center_at_end") ? .centerAtEnd : .tipAtEnd
     let align: StrokeAlign
@@ -2810,8 +2802,64 @@ private func parsePathD(_ d: String) -> [PathCommand] {
 
 /// The number `name` says. `inf` and `nan` parse, and a size without an end is no
 /// size, so they are as if the file did not say it.
+/// SVG/CSS ASCII whitespace: space, tab, line feed, form feed, carriage return.
+/// Non-ASCII whitespace (e.g. U+00A0) makes a number unreadable in Chrome.
+func trimSvgWs(_ s: String) -> String {
+    let b = Array(s.utf8)
+    func isWs(_ c: UInt8) -> Bool { c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D }
+    var lo = 0
+    var hi = b.count
+    while lo < hi && isWs(b[lo]) { lo += 1 }
+    while hi > lo && isWs(b[hi - 1]) { hi -= 1 }
+    return String(decoding: b[lo..<hi], as: UTF8.self)
+}
+
+/// Parse an untrimmed SVG/CSS finite ASCII number (`[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`).
+/// Rejects surrounding whitespace, underscores, non-ASCII digits, `NaN`, and `±inf`.
+func parseSvgNumberStrict(_ s: String) -> Double? {
+    let b = Array(s.utf8)
+    let n = b.count
+    var i = (n > 0 && (b[0] == 43 || b[0] == 45)) ? 1 : 0
+    let intStart = i
+    while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+    var any = i > intStart
+    if i < n && b[i] == 46 {
+        i += 1
+        let fracStart = i
+        while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+        any = any || (i > fracStart)
+    }
+    guard any else { return nil }
+    if i < n && (b[i] == 101 || b[i] == 69) {
+        i += 1
+        if i < n && (b[i] == 43 || b[i] == 45) { i += 1 }
+        let expStart = i
+        while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+        guard i > expStart else { return nil }
+    }
+    guard i == n, let v = Double(s), v.isFinite else { return nil }
+    return v
+}
+
+/// Parse an SVG numeric attribute string: trims SVG ASCII whitespace ONLY and
+/// applies ``parseSvgNumberStrict(_:)``.
+func parseSvgNumber(_ s: String) -> Double? {
+    parseSvgNumberStrict(trimSvgWs(s))
+}
+
+/// Parse an SVG number or percentage (`50%` → `0.5`). Space before `%` (`50 %`)
+/// is rejected because the prefix is parsed without re-trimming.
+func parseSvgNumberOrPct(_ s: String) -> Double? {
+    let t = trimSvgWs(s)
+    if t.hasSuffix("%") {
+        return parseSvgNumberStrict(String(t.dropLast())).map { $0 / 100.0 }
+    }
+    return parseSvgNumberStrict(t)
+}
+
 private func attrF(_ node: XMLElement, _ name: String, _ def: Double = 0) -> Double {
-    guard let v = Double(node.attribute(forName: name)?.stringValue ?? ""), v.isFinite else { return def }
+    guard let s = node.attribute(forName: name)?.stringValue,
+          let v = parseSvgNumber(s) else { return def }
     return v
 }
 
@@ -3114,18 +3162,18 @@ private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Doubl
     let (vpW, vpH) = SvgStdGradients.viewportPt
 
     func numFrac(_ k: String, _ d: Double) -> Double {
-        guard let v = mNode.attribute(forName: k)?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) else { return d }
-        if v.hasSuffix("%") {
-            return Double(v.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100.0 } ?? d
-        }
-        return Double(v) ?? d
+        guard let raw = mNode.attribute(forName: k)?.stringValue,
+              let v = parseSvgNumberOrPct(raw) else { return d }
+        return v
     }
     func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
-        guard let v = mNode.attribute(forName: k)?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+        guard let raw = mNode.attribute(forName: k)?.stringValue else {
             return defaultFrac * refPt
         }
+        let v = trimSvgWs(raw)
         if v.hasSuffix("%") {
-            return Double(v.dropLast().trimmingCharacters(in: .whitespaces)).map { ($0 / 100.0) * refPt } ?? (defaultFrac * refPt)
+            return parseSvgNumberStrict(String(v.dropLast()))
+                .map { ($0 / 100.0) * refPt } ?? (defaultFrac * refPt)
         }
         return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
     }
@@ -3618,9 +3666,9 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                 // A share of the path's length. This app writes a percentage; a
                 // file may say how far along, in user units.
                 var startOffset = 0.0
-                let offsetStr = (tpElem.attribute(forName: "startOffset")?.stringValue ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
+                let offsetStr = trimSvgWs(tpElem.attribute(forName: "startOffset")?.stringValue ?? "0")
                 if offsetStr.hasSuffix("%") {
-                    startOffset = (Double(offsetStr.dropLast().trimmingCharacters(in: .whitespaces)) ?? 0) / 100.0
+                    startOffset = (parseSvgNumberStrict(String(offsetStr.dropLast())) ?? 0) / 100.0
                 } else {
                     let along = toPt(absoluteLengthPx(offsetStr) ?? 0), all = pathLength(d)
                     startOffset = all > 0 ? along / all : 0
@@ -3667,7 +3715,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             }
         }
         var th = 0.0
-        if tw > 0, let h = elem.attribute(forName: "jas:box-height")?.stringValue.flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), h.isFinite, h > 0 {
+        if tw > 0, let h = elem.attribute(forName: "jas:box-height")?.stringValue.flatMap(parseSvgNumber), h > 0 {
             th = toPt(h)
         } else if tw > 0 {
             // A file that does not say it (none did before 2026-12-18, nor does
@@ -3824,14 +3872,7 @@ private func flattenStripStyleProp(_ style: String, _ prop: String) -> String {
 }
 
 private func flattenParseOpacity(_ raw: String) -> Double? {
-    let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    let val: Double?
-    if t.hasSuffix("%") {
-        val = Double(t.dropLast().trimmingCharacters(in: .whitespacesAndNewlines)).map { $0 / 100.0 }
-    } else {
-        val = Double(t)
-    }
-    guard let v = val, v.isFinite else { return nil }
+    guard let v = parseSvgNumberOrPct(raw) else { return nil }
     return min(1.0, max(0.0, v))
 }
 
@@ -4865,7 +4906,7 @@ private func parseBoolAttr(_ node: XMLElement, _ name: String, _ def: Bool) -> B
 }
 
 private func parseDoubleAttr(_ node: XMLElement, _ name: String, _ def: Double) -> Double {
-    guard let v = attrAny(node, name), let n = Double(v) else { return def }
+    guard let v = attrAny(node, name), let n = parseSvgNumber(v) else { return def }
     return n
 }
 

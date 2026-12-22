@@ -819,10 +819,7 @@ fn collect_std_gradients(
                     .filter(|c| strip_ns(&c.tag) == "stop")
                     .filter_map(|c| {
                         let raw = c.attrs.get("offset").map(String::as_str).unwrap_or("0");
-                        let offset = match raw.trim().strip_suffix('%') {
-                            Some(pct) => pct.trim().parse::<f64>().ok()? / 100.0,
-                            None => raw.trim().parse::<f64>().ok()?,
-                        }.clamp(0.0, 1.0);
+                        let offset = parse_svg_number_or_pct(raw)?.clamp(0.0, 1.0);
                         let stop_cur = node_current_color(c, here_color);
                         let (color, color_alpha) = resolve_stop_color(
                             c.attrs.get("stop-color").map(String::as_str),
@@ -887,18 +884,12 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         _ => SpreadMethod::Pad,
     };
     let num_obb = |k: &str, d: f64| -> f64 {
-        match def.attrs.get(k).map(|v| v.trim()) {
-            Some(v) => match v.strip_suffix('%') {
-                Some(p) => p.trim().parse::<f64>().map(|x| x / 100.0).unwrap_or(d),
-                None => v.parse::<f64>().unwrap_or(d),
-            },
-            None => d,
-        }
+        def.attrs.get(k).and_then(|v| parse_svg_number_or_pct(v)).unwrap_or(d)
     };
     let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
-        match def.attrs.get(k).map(|v| v.trim()) {
+        match def.attrs.get(k).map(|v| trim_svg_ws(v)) {
             Some(v) => match v.strip_suffix('%') {
-                Some(p) => p.trim().parse::<f64>()
+                Some(p) => parse_svg_number_strict(p)
                     .map(|x| (x / 100.0) * ref_pt)
                     .unwrap_or(default_frac * ref_pt),
                 None => absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt),
@@ -2503,17 +2494,7 @@ fn strip_style_prop(style: &str, prop: &str) -> String {
 }
 
 fn parse_flatten_opacity(s: &str) -> Option<f64> {
-    let t = s.trim();
-    let v = if let Some(pct) = t.strip_suffix('%') {
-        pct.trim().parse::<f64>().ok()? / 100.0
-    } else {
-        t.parse::<f64>().ok()?
-    };
-    if v.is_finite() {
-        Some(v.clamp(0.0, 1.0))
-    } else {
-        None
-    }
+    parse_svg_number_or_pct(s).map(|v| v.clamp(0.0, 1.0))
 }
 
 fn has_deep_group(root: &XmlNode) -> bool {
@@ -3574,12 +3555,62 @@ fn strip_ns(tag: &str) -> &str {
     }
 }
 
-/// The number `name` says. `inf` and `nan` parse, and a size without an end is
-/// no size, so they are as if the file did not say it.
+/// SVG/CSS ASCII whitespace: space, tab, line feed, form feed, carriage return.
+/// Non-ASCII whitespace (e.g. U+00A0) makes a number unreadable in Chrome.
+pub(super) const SVG_WS: &[char] = &[' ', '\t', '\n', '\x0C', '\r'];
+
+pub(super) fn trim_svg_ws(s: &str) -> &str {
+    s.trim_matches(SVG_WS)
+}
+
+/// Parse an untrimmed SVG/CSS finite ASCII number (`[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`).
+/// Rejects surrounding whitespace, underscores, non-ASCII digits, `NaN`, and `±inf`.
+pub(super) fn parse_svg_number_strict(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let int_start = i;
+    while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+    let mut any = i > int_start;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let frac_start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+        any |= i > frac_start;
+    }
+    if !any { return None; }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'+' | b'-')) { i += 1; }
+        let exp_start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+        if i == exp_start { return None; }
+    }
+    if i != b.len() { return None; }
+    s.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+/// Parse an SVG numeric attribute string: trims SVG ASCII whitespace ONLY and
+/// applies [`parse_svg_number_strict`].
+pub(super) fn parse_svg_number(s: &str) -> Option<f64> {
+    parse_svg_number_strict(trim_svg_ws(s))
+}
+
+/// Parse an SVG number or percentage (`50%` → `0.5`). Space before `%` (`50 %`)
+/// is rejected because the prefix is parsed without re-trimming.
+pub(super) fn parse_svg_number_or_pct(s: &str) -> Option<f64> {
+    let t = trim_svg_ws(s);
+    if let Some(p) = t.strip_suffix('%') {
+        parse_svg_number_strict(p).map(|v| v / 100.0)
+    } else {
+        parse_svg_number_strict(t)
+    }
+}
+
+/// The number `name` says. `inf` and `nan` are rejected, and only SVG ASCII
+/// whitespace around the number is stripped.
 fn get_f(node: &XmlNode, name: &str, default: f64) -> f64 {
     node.attrs.get(name)
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|n| n.is_finite())
+        .and_then(|s| parse_svg_number(s))
         .unwrap_or(default)
 }
 
@@ -3635,7 +3666,7 @@ fn parse_color(s: &str) -> Option<Color> {
         .split([',', ' ', '\t', '/']).filter(|p| !p.is_empty()).collect();
     if parts.len() < 3 { return None; }
     // Rust reads `nan` and `inf` as numbers; a colour has none of them.
-    let number = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
+    let number = |s: &str| parse_svg_number(s);
     let part = |i: usize, whole: f64| -> Option<f64> {
         match parts[i].strip_suffix('%') {
             Some(p) => Some(number(p)? / 100.0),
@@ -3751,8 +3782,8 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
         }
         (arr, n as u8)
     };
-    let dash_offset = match get_s(node, "stroke-dashoffset", "").trim().parse::<f64>() {
-        Ok(v) if v.is_finite() && v != 0.0 => pt(v),
+    let dash_offset = match parse_svg_number(get_s(node, "stroke-dashoffset", "")) {
+        Some(v) if v != 0.0 => pt(v),
         _ => 0.0,
     };
     let miter_limit = get_f(node, "stroke-miterlimit", default_miter_limit());
@@ -4639,17 +4670,12 @@ fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f6
     let usu = m_node.attrs.get("maskUnits").map(|s| s.trim()) == Some("userSpaceOnUse");
     let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
     let num_frac = |k: &str, default: f64| -> f64 {
-        let Some(v) = m_node.attrs.get(k).map(|s| s.trim()) else { return default };
-        if let Some(pct) = v.strip_suffix('%') {
-            pct.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n / 100.0).unwrap_or(default)
-        } else {
-            v.parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(default)
-        }
+        m_node.attrs.get(k).and_then(|v| parse_svg_number_or_pct(v)).unwrap_or(default)
     };
     let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
-        let Some(v) = m_node.attrs.get(k).map(|s| s.trim()) else { return default_frac * ref_pt };
+        let Some(v) = m_node.attrs.get(k).map(|s| trim_svg_ws(s)) else { return default_frac * ref_pt };
         if let Some(pct) = v.strip_suffix('%') {
-            pct.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| (n / 100.0) * ref_pt).unwrap_or(default_frac * ref_pt)
+            parse_svg_number_strict(pct).map(|n| (n / 100.0) * ref_pt).unwrap_or(default_frac * ref_pt)
         } else {
             absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt)
         }
@@ -5363,9 +5389,9 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                     let d = parse_path_d(d_str);
                     // A share of the path's length. This app writes a percentage;
                     // a file may say how far along, in user units.
-                    let offset_str = get_s(child, "startOffset", "0").trim();
+                    let offset_str = trim_svg_ws(get_s(child, "startOffset", "0"));
                     let start_offset = match offset_str.strip_suffix('%') {
-                        Some(share) => share.trim().parse::<f64>().unwrap_or(0.0) / 100.0,
+                        Some(share) => parse_svg_number_strict(share).unwrap_or(0.0) / 100.0,
                         None => {
                             let along = pt(absolute_length_px(offset_str).unwrap_or(0.0));
                             let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
@@ -5454,7 +5480,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         tw = pt(v);
                     }
                 }
-            let said = jas_attr(&node.attrs, "box-height").and_then(|h| h.trim().parse::<f64>().ok()).filter(|h| h.is_finite() && *h > 0.0);
+            let said = jas_attr(&node.attrs, "box-height").and_then(|h| parse_svg_number(h)).filter(|h| *h > 0.0);
             let th = if tw > 0.0 && let Some(h) = said { pt(h) } else if tw > 0.0 {
                 // A file that does not say it (none did before 2026-12-18, nor
                 // does another program's) gets room for its letters.
@@ -11463,7 +11489,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 14);
+        assert!(cases.len() >= 25);
         each_twin(cases);
     }
 
