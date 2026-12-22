@@ -1024,7 +1024,7 @@ class SvgImportTest(absltest.TestCase):
     def test_svg_bare_role_attr_on_tspan_is_not_read_as_jas_role(self):
         svg = (
             '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1">'
-            '<g><text x="0" y="0">'
+            '<g><text x="0" y="0" xml:space="preserve">'
             '<tspan role="img">foreign</tspan>'
             '<tspan jas:role="paragraph"></tspan>'
             '</text></g></svg>'
@@ -2452,6 +2452,93 @@ class GradientPlaceRoundsHalfAwayFromZeroTest(absltest.TestCase):
         # The box's diagonal is 1280, so the file's line is 20 to 80 of ours and
         # the stop is at 20.0439453125: to the even digit it would end in 2.
         self.assertIn(20.043945313, [stop.location for stop in g.stops])
+
+
+class SettleTextFullTest(absltest.TestCase):
+    """Unified iterative `foreign::settle_text` in Python: places, units,
+    inherited font, spacing, dominant-baseline, nested `<tspan>`/`<a>` gather,
+    whitespace folding, multi-line joining/splitting, and fill hoisting."""
+
+    def test_deep_nested_tspans_do_not_overflow_stack(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<text x="0" y="20">' + "<tspan>" * 2000 + "hi" + "</tspan>" * 2000 + "</text></svg>"
+        )
+        doc = svg_to_document(svg)
+        t = doc.layers[0].children[0]
+        self.assertEqual(t.content, "hi")
+
+    def test_foreign_text_without_tspan_settles_place_units_font_and_spacing(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<g font-family="Georgia" font-size="16">'
+            '<text x="1em" y="2em" dominant-baseline="middle"'
+            ' letter-spacing="2px" line-height="150%">hi</text>'
+            '</g></svg>'
+        )
+        doc = svg_to_document(svg)
+        t = doc.layers[0].children[0]
+        self.assertEqual(t.font_family, "Georgia")
+        self.assertAlmostEqual(t.x, 12.0, places=6)          # 1em = 16px = 12pt
+        # baseline y = 32px + 0.27*16 = 36.32px -> 27.24pt; top = y - 0.8*12 = 17.64pt
+        self.assertAlmostEqual(t.y, 17.64, places=6)
+        self.assertEqual(t.letter_spacing, "0.125em")
+        self.assertEqual(t.line_height, "18pt")
+
+    def test_tspan_spacing_units_and_words(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="0" y="20" font-size="16">'
+            '<tspan letter-spacing="2px" line-height="24px" baseline-shift="super">hi</tspan>'
+            '</text></svg>'
+        )
+        doc = svg_to_document(svg)
+        ts = doc.layers[0].children[0].tspans[0]
+        self.assertAlmostEqual(ts.letter_spacing, 0.125, places=6)
+        self.assertAlmostEqual(ts.line_height, 1.5, places=6)
+        self.assertAlmostEqual(ts.baseline_shift, 4.0, places=6)  # (16/3)px * 0.75 = 4pt
+
+    def test_multiline_join_split_and_unanimous_fill_hoist(self):
+        # Uniform pitch -> single Text with \n and line-height, unanimous fill hoisted.
+        svg_join = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="10" y="20" font-size="16">'
+            '<tspan x="10" y="20" fill="red">A</tspan>'
+            '<tspan x="10" y="40" fill="red">B</tspan>'
+            '<tspan x="10" y="60" fill="red">C</tspan>'
+            '</text></svg>'
+        )
+        doc_j = svg_to_document(svg_join)
+        t = doc_j.layers[0].children[0]
+        self.assertEqual(t.content, "A\nB\nC")
+        self.assertEqual(t.line_height, "15pt")
+        self.assertAlmostEqual(t.fill.color.r, 1.0, places=6)
+        self.assertTrue(all(sp.fill is None for sp in t.tspans))
+
+        # Different x positions -> split into Group of two Texts.
+        svg_split = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="0" y="20" font-size="16">'
+            '<tspan x="10" y="20">Left</tspan>'
+            '<tspan x="80" y="20">Right</tspan>'
+            '</text></svg>'
+        )
+        doc_s = svg_to_document(svg_split)
+        self.assertEqual(len(doc_s.layers[0].children), 2)
+        self.assertEqual(doc_s.layers[0].children[0].content, "Left")
+        self.assertEqual(doc_s.layers[0].children[1].content, "Right")
+
+    def test_inline_link_flattens_and_keeps_words(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="0" y="20">one <a fill="red">two</a> three</text></svg>'
+        )
+        doc = svg_to_document(svg)
+        t = doc.layers[0].children[0]
+        self.assertEqual(t.content, "one two three")
+        self.assertEqual(len(t.tspans), 3)
+        self.assertIsNotNone(t.tspans[1].fill)
+        self.assertAlmostEqual(t.tspans[1].fill.color.r, 1.0, places=6)
 
 
 if __name__ == "__main__":
