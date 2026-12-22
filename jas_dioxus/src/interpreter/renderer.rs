@@ -17279,6 +17279,8 @@ mod tests {
                 doc.selection.clear();
                 st.tabs[0].model.set_document_for_test(doc);
             }
+            // The stop that is chosen is one that the new gradient has.
+            st.gradient_panel.selected_stop_index = 6;
             super::run_yaml_effects(&effects, &serde_json::json!({"g": g}), &mut st);
             let held = |st: &AppState| st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap().fill_gradient().cloned();
             if selected {
@@ -17291,7 +17293,15 @@ mod tests {
             }
             assert!(held(&st).is_none(), "one step back, or nothing selected");
             assert_eq!((st.gradient_panel.gtype.as_str(), st.gradient_panel.angle, st.gradient_panel.stops.len()), ("radial", 30.0, 3), "the panel shows it");
+            if !selected { assert_eq!(st.gradient_panel.selected_stop_index, 2); }
         }
+        // One colour is no gradient, and two are.
+        let read = |stops: usize| {
+            let mut g = g.clone();
+            g["stops"].as_array_mut().unwrap().truncate(stops);
+            crate::interpreter::gradient_host::gradient_from_library(&g).map(|g| g.stops.len())
+        };
+        assert_eq!((read(1), read(2)), (None, Some(2)));
     }
 
     #[test]
