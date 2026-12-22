@@ -2507,7 +2507,7 @@ pub(crate) mod tests {
     #[test]
     fn a_page_is_printed_in_its_own_letters() {
         use crate::geometry::{font_file::boxes, pdf::{document_to_pdf_in, PrintedFace}};
-        use crate::painter::corpus::apart;
+        use crate::painter::corpus::{apart, strays};
         let faces = |tables: std::collections::BTreeMap<[u8; 4], Vec<u8>>, thicker: f64, slant: f64| -> crate::geometry::pdf::Faces {
             let file = std::rc::Rc::new(boxes::font(&tables).expect("a font"));
             std::rc::Rc::new(move |font: &str| {
@@ -2596,11 +2596,13 @@ pub(crate) mod tests {
             ] {
                 cases.push((name, faces(glyf(), face.0, face.1), drawn, same_as, reads));
             }
-            // One that the face has not is stroked too, in the face it is printed in.
-            let euro = |how: &str| format!("<text x=\"46.68\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" {how}>€</text>");
-            cases.push(("an edge of one it has not", faces(glyf(), 0.0, 0.0), edged(text(blue, "A€B"), red),
-                boxed(blue, &[('A', 0.0), ('B', 48.92)], 0.0) + &euro(&format!("stroke=\"none\" {blue}"))
-                    + &edged(boxed(hollow, &[('A', 0.0), ('B', 48.92)], 0.0), red) + &euro(&format!("{red} {hollow}")), "A€B"));
+            // One that the face has not is stroked too, in the face it is printed in. Spaced, so
+            // that there is white between the edges whichever face a reader has for the €.
+            let euro = |how: &str| format!("<text x=\"56.68\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" {how}>€</text>");
+            let apart_enough = [('A', 0.0), ('B', 68.92)];
+            cases.push(("an edge of one it has not", faces(glyf(), 0.0, 0.0), edged(text(&spaced, "A€B"), red),
+                boxed(blue, &apart_enough, 0.0) + &euro(&format!("stroke=\"none\" {blue}"))
+                    + &edged(boxed(hollow, &apart_enough, 0.0), red) + &euro(&format!("{red} {hollow}")), "A€B"));
         }
         let mut wrong = vec![];
         for (name, faces, drawn, same_as, reads) in &cases {
@@ -2609,8 +2611,8 @@ pub(crate) mod tests {
             let inked = b.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
             let off = apart(width, 3, &a, &b);
             if inked < 50 || off > 0 {
-                let first: Vec<_> = a.chunks(3).zip(b.chunks(3)).enumerate().filter(|(_, (a, b))| a != b)
-                    .take(8).map(|(i, (a, b))| format!("({}, {}) {a:?} for {b:?}", i % width, i / width)).collect();
+                let first: Vec<_> = strays(width, 3, &a, &b).into_iter().chain(strays(width, 3, &b, &a)).take(8)
+                    .map(|i| format!("({}, {}) {:?} for {:?}", i % width, i / width, &a[i * 3..][..3], &b[i * 3..][..3])).collect();
                 wrong.push(format!("{name}: {off} pixels differ of {inked} inked: {}", first.join(", ")));
             }
             let Some(said) = crate::geometry::pdf::of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf) else { return };
