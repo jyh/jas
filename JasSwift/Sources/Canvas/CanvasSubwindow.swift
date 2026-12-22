@@ -850,14 +850,24 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
             }
         }
     } else {
-        var lines = shape.exact
         let dashes = stroke.dashAlignAnchors && !stroke.dashPattern.isEmpty
-        if dashes || cut != nil {
-            let path = CGMutablePath()
-            buildCGPath(path, dashes ? DashRenderer.expandDashedStroke(path: drawn, dashArray: stroke.dashPattern, alignAnchors: true).flatMap { $0 } : drawn)
-            lines = path
-        }
         let side = stroke.on(closed: isClosedPath(shape.cmds))
+        let width = side == .center ? stroke.width : stroke.width * 2
+        let expanded = dashes ? DashRenderer.expandDashedStroke(path: drawn, dashArray: stroke.dashPattern, alignAnchors: true).flatMap { $0 } : drawn
+        // Row 629: CoreGraphics strokes a zero-length square-cap subpath as a
+        // 45-degree rotated diamond instead of an axis-aligned square. Strip
+        // zero-length subpaths before stroking and fill `w × w` squares to
+        // match SVG 2 §13.5.4 / Chrome across both Mac canvas and Mac PDF.
+        let (kept, squareDots): ([PathCommand], [(Double, Double)]) =
+            (cap == .square && width > 0 && width.isFinite) ? splitZeroLengthSubpaths(expanded) : (expanded, [])
+        let lines: CGPath
+        if dashes || cut != nil || !squareDots.isEmpty {
+            let path = CGMutablePath()
+            buildCGPath(path, kept)
+            lines = path
+        } else {
+            lines = shape.exact
+        }
         ctx.saveGState()
         // On one side: twice as wide, and the other side clipped away.
         switch side {
@@ -870,14 +880,29 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
             ctx.addRect(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
             ctx.clip(using: .evenOdd)
         }
-        setStroke(ctx, stroke, width: side == .center ? stroke.width : stroke.width * 2, cap: cap)
-        ctx.addPath(lines)
-        if let gradient {
-            // The outline of the line is new geometry, wound one way all round.
-            ctx.replacePathWithStrokedPath()
-            fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
-        } else {
-            ctx.strokePath()
+        if !kept.isEmpty {
+            setStroke(ctx, stroke, width: width, cap: cap)
+            ctx.addPath(lines)
+            if let gradient {
+                // The outline of the line is new geometry, wound one way all round.
+                ctx.replacePathWithStrokedPath()
+                fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
+            } else {
+                ctx.strokePath()
+            }
+        }
+        if !squareDots.isEmpty {
+            let r = width * 0.5
+            ctx.beginPath()
+            for (x, y) in squareDots {
+                ctx.addRect(CGRect(x: x - r, y: y - r, width: width, height: width))
+            }
+            if let gradient {
+                fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
+            } else {
+                ctx.setFillColor(cgColor(stroke))
+                ctx.fillPath()
+            }
         }
         ctx.restoreGState()
     }
@@ -1102,6 +1127,84 @@ private func buildCGPath(_ path: CGMutablePath, _ cmds: [PathCommand]) {
             lastControl = nil
         }
     }
+}
+
+/// Partition `cmds` into non-zero subpaths (kept for stroking) and the anchor
+/// points of zero-length subpaths that have at least one segment or close
+/// (`M x y L x y`, `M x y Z`, `M x y L x y Z`, degenerate curves/arcs).
+/// Mirrors Rust `painter::split_zero_length_subpaths`.
+private func splitZeroLengthSubpaths(_ cmds: [PathCommand]) -> ([PathCommand], [(Double, Double)]) {
+    let eps = 1e-9
+    func same(_ a: (Double, Double), _ x: Double, _ y: Double) -> Bool {
+        hypot(x - a.0, y - a.1) <= eps
+    }
+    var kept: [PathCommand]? = nil
+    var dots: [(Double, Double)] = []
+    var i = 0
+    while i < cmds.count {
+        guard case .moveTo(let sx, let sy) = cmds[i] else {
+            kept?.append(cmds[i])
+            i += 1
+            continue
+        }
+        let start = (sx, sy)
+        let subStart = i
+        i += 1
+        var hasSeg = false
+        var closed = false
+        var zero = true
+        subpathLoop: while i < cmds.count {
+            switch cmds[i] {
+            case .moveTo:
+                break subpathLoop
+            case .closePath:
+                hasSeg = true
+                closed = true
+                i += 1
+                break subpathLoop
+            case .lineTo(let x, let y), .smoothQuadTo(let x, let y):
+                hasSeg = true
+                if !same(start, x, y) { zero = false }
+                i += 1
+            case .quadTo(let x1, let y1, let x, let y):
+                hasSeg = true
+                if !same(start, x1, y1) || !same(start, x, y) { zero = false }
+                i += 1
+            case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+                hasSeg = true
+                if !same(start, x1, y1) || !same(start, x2, y2) || !same(start, x, y) { zero = false }
+                i += 1
+            case .smoothCurveTo(let x2, let y2, let x, let y):
+                hasSeg = true
+                if !same(start, x2, y2) || !same(start, x, y) { zero = false }
+                i += 1
+            case .arcTo(_, _, _, _, _, let x, let y):
+                hasSeg = true
+                if !same(start, x, y) { zero = false }
+                i += 1
+            }
+        }
+        if closed {
+            while i < cmds.count, case .closePath = cmds[i] {
+                i += 1
+            }
+        }
+        if hasSeg && zero {
+            dots.append(start)
+            if kept == nil {
+                kept = Array(cmds[..<subStart])
+            }
+            if i < cmds.count {
+                if case .moveTo = cmds[i] {
+                } else {
+                    kept?.append(.moveTo(sx, sy))
+                }
+            }
+        } else if kept != nil {
+            kept?.append(contentsOf: cmds[subStart..<i])
+        }
+    }
+    return (kept ?? cmds, dots)
 }
 
 // MARK: - Character-panel attribute parsing (mirrors Rust / OCaml / Python canvas)

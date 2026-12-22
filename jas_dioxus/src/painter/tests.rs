@@ -389,3 +389,82 @@ fn open_zero_length_subpaths_rewrites_closed_and_degenerate_dots() {
         ]
     );
 }
+
+#[test]
+fn split_zero_length_subpaths_extracts_dots_and_keeps_real_subpaths() {
+    use super::{split_zero_length_subpaths, PathCommand as P};
+
+    // Open zero-length line `M x y L x y` is stripped into a single dot.
+    let ml = [P::MoveTo { x: 120.0, y: 104.0 }, P::LineTo { x: 120.0, y: 104.0 }];
+    let (kept, dots) = split_zero_length_subpaths(&ml);
+    assert!(kept.is_empty());
+    assert_eq!(dots, vec![(120.0, 104.0)]);
+
+    // Closed zero-length subpath `M x y Z` is stripped into a single dot.
+    let mz = [P::MoveTo { x: 120.0, y: 104.0 }, P::ClosePath];
+    let (kept, dots) = split_zero_length_subpaths(&mz);
+    assert!(kept.is_empty());
+    assert_eq!(dots, vec![(120.0, 104.0)]);
+
+    // Closed zero-length subpath with explicit segment `M x y L x y Z`.
+    let mlz = [
+        P::MoveTo { x: 120.0, y: 104.0 },
+        P::LineTo { x: 120.0, y: 104.0 },
+        P::ClosePath,
+    ];
+    let (kept, dots) = split_zero_length_subpaths(&mlz);
+    assert!(kept.is_empty());
+    assert_eq!(dots, vec![(120.0, 104.0)]);
+
+    // Bare MoveTo stays untouched (no segment or close => no cap).
+    let m_only = [P::MoveTo { x: 120.0, y: 104.0 }];
+    let (kept, dots) = split_zero_length_subpaths(&m_only);
+    assert!(matches!(kept, std::borrow::Cow::Borrowed(_)));
+    assert!(dots.is_empty());
+
+    // Non-zero closed polygon stays untouched without allocation.
+    let poly = [
+        P::MoveTo { x: 0.0, y: 0.0 },
+        P::LineTo { x: 10.0, y: 0.0 },
+        P::LineTo { x: 0.0, y: 10.0 },
+        P::ClosePath,
+    ];
+    let (kept, dots) = split_zero_length_subpaths(&poly);
+    assert!(matches!(kept, std::borrow::Cow::Borrowed(_)));
+    assert!(dots.is_empty());
+
+    // Mixed path: non-zero subpath preserved, zero-length subpath extracted.
+    let mixed = [
+        P::MoveTo { x: 0.0, y: 0.0 },
+        P::LineTo { x: 10.0, y: 0.0 },
+        P::ClosePath,
+        P::MoveTo { x: 120.0, y: 104.0 },
+        P::LineTo { x: 120.0, y: 104.0 },
+    ];
+    let (kept, dots) = split_zero_length_subpaths(&mixed);
+    assert_eq!(
+        kept.as_ref(),
+        &[
+            P::MoveTo { x: 0.0, y: 0.0 },
+            P::LineTo { x: 10.0, y: 0.0 },
+            P::ClosePath,
+        ]
+    );
+    assert_eq!(dots, vec![(120.0, 104.0)]);
+
+    // Closed zero-length subpath followed directly by LineTo preserves its start point.
+    let z_then_l = [
+        P::MoveTo { x: 10.0, y: 20.0 },
+        P::ClosePath,
+        P::LineTo { x: 50.0, y: 20.0 },
+    ];
+    let (kept, dots) = split_zero_length_subpaths(&z_then_l);
+    assert_eq!(
+        kept.as_ref(),
+        &[
+            P::MoveTo { x: 10.0, y: 20.0 },
+            P::LineTo { x: 50.0, y: 20.0 },
+        ]
+    );
+    assert_eq!(dots, vec![(10.0, 20.0)]);
+}
