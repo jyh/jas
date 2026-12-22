@@ -125,20 +125,7 @@ impl Drop for UserUnitScope {
 /// `None` for relative units (`%`, `em`, `ex`) and anything unparseable:
 /// those say nothing about paper size.
 fn absolute_length_px(s: &str) -> Option<f64> {
-    let s = s.trim();
-    let split = s.find(|c: char| c.is_ascii_alphabetic() || c == '%').unwrap_or(s.len());
-    let (num, unit) = s.split_at(split);
-    let v: f64 = num.trim().parse().ok()?;
-    let per = match unit.trim() {
-        "" | "px" => 1.0,
-        "in" => 96.0,
-        "cm" => 96.0 / 2.54,
-        "mm" => 96.0 / 25.4,
-        "pt" => 96.0 / 72.0,
-        "pc" => 16.0,
-        _ => return None,
-    };
-    Some(v * per)
+    foreign::length(s, f64::NAN, f64::NAN).filter(|v| v.is_finite())
 }
 
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
@@ -3645,17 +3632,19 @@ fn parse_color(s: &str) -> Option<Color> {
     let parts: Vec<&str> = inner.trim_end_matches(')')
         .split([',', ' ', '\t', '/']).filter(|p| !p.is_empty()).collect();
     if parts.len() < 3 { return None; }
+    // Rust reads `nan` and `inf` as numbers; a colour has none of them.
+    let number = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
     let part = |i: usize, whole: f64| -> Option<f64> {
         match parts[i].strip_suffix('%') {
-            Some(p) => Some(p.parse::<f64>().ok()? / 100.0),
-            None => Some(parts[i].parse::<f64>().ok()? / whole),
+            Some(p) => Some(number(p)? / 100.0),
+            None => Some(number(parts[i])? / whole),
         }
     };
     let a = if parts.len() > 3 { part(3, 1.0)? } else { 1.0 };
     match kind.trim_end().to_ascii_lowercase().as_str() {
         "rgb" | "rgba" => Some(Color::Rgb { r: part(0, 255.0)?, g: part(1, 255.0)?, b: part(2, 255.0)?, a }),
         "hsl" | "hsla" => {
-            let hue = parts[0].strip_suffix("deg").unwrap_or(parts[0]).parse::<f64>().ok()?.rem_euclid(360.0);
+            let hue = number(parts[0].strip_suffix("deg").unwrap_or(parts[0]))?.rem_euclid(360.0);
             let (sat, light) = (part(1, 100.0)?.clamp(0.0, 1.0), part(2, 100.0)?.clamp(0.0, 1.0));
             // CSS Color 4, 7.1.
             let at = |n: f64| {
@@ -11452,13 +11441,28 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/unsized_symbols.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid unsized_symbols.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 10);
-        for c in cases {
-            let name = c["name"].as_str().unwrap();
-            let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
-            let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
-            assert_eq!(got, want, "{name}: in-bounds unsized symbol differs from overflow=visible twin");
-        }
+        assert!(cases.len() >= 15);
+        each_twin(cases);
+    }
+
+    /// Every pair of a corpus of twins, and all that differ, not the first.
+    fn each_twin(cases: &[serde_json::Value]) {
+        let read = |c: &serde_json::Value, k: &str| crate::geometry::test_json::document_to_test_json(&svg_to_document(c[k].as_str().unwrap()));
+        let wrong: Vec<String> = cases.iter().filter_map(|c| {
+            let (got, want) = (read(c, "svg"), read(c, "twin"));
+            (got != want).then(|| format!("{}\n  got  {got}\n  want {want}", c["name"]))
+        }).collect();
+        assert!(wrong.is_empty(), "{} of {} differ from their twins:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    }
+
+    /// Rows 638 and 642: two spellings of one drawing.
+    #[test]
+    fn svg_spellings_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 14);
+        each_twin(cases);
     }
 
     #[test]

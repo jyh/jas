@@ -1149,6 +1149,7 @@ private func pathLetters() -> Double {
     let tpSel = try #require(try drawnBox(tpTool, tpCtx, isHighlight))
     #expect(abs(tpSel.midX - tpG6.cx) <= 2.5 && abs(tpSel.width - tpG6.width) <= 3.0,
             "TypeOnPathTool selection for 'e' must sit under glyph 6 ('E' at \(tpG6.cx), w=\(tpG6.width)), got \(tpSel)")
+    tps.blinkEpochMs = textEditNowMs() // on a busy machine the caret had blinked off by now
     let tpCaret = try #require(try drawnBox(tpTool, tpCtx, isCaret))
     #expect(abs(tpCaret.midX - tpEnd.0) <= 2.5,
             "TypeOnPathTool drawn caret at source 6 must sit at end of 'STRASSE' (\(tpEnd.0)), got \(tpCaret)")

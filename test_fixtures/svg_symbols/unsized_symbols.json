@@ -1,5 +1,5 @@
 {
-  "_doc": "Row 627: 10 shortest symfuzz.py (seed 1) drawings whose unsized no-viewBox <symbol> stays wholly inside [0, 0, 100, 100]. Every case must open identically to its overflow=visible twin (main g road) in both Rust and Swift.",
+  "_doc": "Row 627: 10 shortest symfuzz.py (seed 1) drawings whose unsized no-viewBox <symbol> stays wholly inside [0, 0, 100, 100]. Every case must open identically to its overflow=visible twin (main g road) in both Rust and Swift. The cases named `a_clip_on_a_use…` and `a_mask_on_a_use…` (row 641): what a <use> wears is in the use's own place. A shape that is turned or moved inside the symbol stays in a group, which wears it; one that stands still wears it itself.",
   "cases": [
     {
       "name": "symfuzz_seed1_999_use_clip_path",
@@ -50,6 +50,31 @@
       "name": "symfuzz_seed1_381_symbol_multi_child",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><path id=\"base\" d=\"M25 25h6v6z\"/><symbol id=\"s\"><circle cx=\"35\" cy=\"35\" r=\"6\" opacity=\".5\" id=\"i65182\"/></symbol></defs><use href=\"#s\" y=\"2\" opacity=\".8\" style=\"opacity:.3\" font-size=\"8\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><path id=\"base\" d=\"M25 25h6v6z\"/><symbol id=\"s\" overflow=\"visible\"><circle cx=\"35\" cy=\"35\" r=\"6\" opacity=\".5\" id=\"i65182\"/></symbol></defs><use href=\"#s\" y=\"2\" opacity=\".8\" style=\"opacity:.3\" font-size=\"8\"/></svg>"
+    },
+    {
+      "name": "a_clip_on_a_use_does_not_turn_with_the_shape",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><symbol id=\"s\"><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\" transform=\"rotate(30 30 30)\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask></defs><g clip-path=\"url(#c)\"><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\" transform=\"rotate(30 30 30)\"/></g></svg>"
+    },
+    {
+      "name": "a_mask_on_a_use_does_not_turn_with_the_shape",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><symbol id=\"s\"><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\" transform=\"rotate(30 30 30)\"/></symbol></defs><use href=\"#s\" mask=\"url(#m)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask></defs><g mask=\"url(#m)\"><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\" transform=\"rotate(30 30 30)\"/></g></svg>"
+    },
+    {
+      "name": "a_clip_on_a_use_does_not_move_with_the_shape",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><symbol id=\"s\"><rect x=\"4\" y=\"4\" width=\"50\" height=\"16\" transform=\"translate(30 20)\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask></defs><g clip-path=\"url(#c)\"><rect x=\"4\" y=\"4\" width=\"50\" height=\"16\" transform=\"translate(30 20)\"/></g></svg>"
+    },
+    {
+      "name": "a_clip_on_a_use_does_not_move_with_a_use_in_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><symbol id=\"s\"><use href=\"#b\" x=\"30\" y=\"20\"/></symbol><symbol id=\"b\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"16\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask></defs><g clip-path=\"url(#c)\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"16\" transform=\"translate(30 20)\"/></g></svg>"
+    },
+    {
+      "name": "a_clip_on_a_use_of_a_shape_that_stands_still_is_the_shapes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><symbol id=\"s\"><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask></defs><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\" clip-path=\"url(#c)\"/></svg>"
     }
   ]
 }

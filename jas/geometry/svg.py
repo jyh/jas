@@ -1426,24 +1426,30 @@ def _parse_color_opt(s: str) -> Color | None:
         except ValueError:
             return None
         return None
-    m = re.fullmatch(r"(rgba?|hsla?)\s*\(([^)]+)\)", s, re.IGNORECASE)
+    # CSS closes a parenthesis nobody closed at the end of the value.
+    m = re.fullmatch(r"(rgba?|hsla?)\s*\(([^)]+)\)*", s, re.IGNORECASE)
     if m:
         kind = m.group(1).lower()
         parts = [p for p in re.split(r"[, \t/]+", m.group(2).strip()) if p]
         if len(parts) < 3:
             return None
+        def _number(tok: str) -> float:
+            v = float(tok)
+            if not math.isfinite(v):  # Python reads `nan` and `inf` as numbers; a colour has none of them
+                raise ValueError(tok)
+            return v
         def _part(idx: int, whole: float) -> float:
             tok = parts[idx]
             if tok.endswith("%"):
-                return float(tok[:-1]) / 100.0
-            return float(tok) / whole
+                return _number(tok[:-1]) / 100.0
+            return _number(tok) / whole
         try:
             a = _part(3, 1.0) if len(parts) > 3 else 1.0
             if kind in ("rgb", "rgba"):
                 return RgbColor(_part(0, 255.0), _part(1, 255.0), _part(2, 255.0), a)
             if kind in ("hsl", "hsla"):
                 hue_s = parts[0][:-3] if parts[0].endswith("deg") else parts[0]
-                hue = float(hue_s) % 360.0
+                hue = _number(hue_s) % 360.0
                 sat = max(0.0, min(1.0, _part(1, 100.0)))
                 light = max(0.0, min(1.0, _part(2, 100.0)))
                 def _at(n: float) -> float:
@@ -1706,29 +1712,8 @@ _ACTIVE_VIEWPORT_PT: tuple[float, float] = (300.0 * _PX_TO_PT, 150.0 * _PX_TO_PT
 
 
 def _absolute_length_px(s: str) -> float | None:
-    s = s.strip()
-    m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z%]*)", s)
-    if not m:
-        return None
-    try:
-        v = float(m.group(1))
-    except ValueError:
-        return None
-    if not math.isfinite(v):
-        return None
-    unit = m.group(2)
-    per = {
-        "": 1.0,
-        "px": 1.0,
-        "in": 96.0,
-        "cm": 96.0 / 2.54,
-        "mm": 96.0 / 25.4,
-        "pt": 96.0 / 72.0,
-        "pc": 16.0,
-    }.get(unit)
-    if per is None:
-        return None
-    return v * per
+    v = _flatten_svg_length_px(s, math.nan, math.nan)
+    return v if v is not None and math.isfinite(v) else None
 
 
 def _root_user_unit_pt(root: ET.Element) -> float:

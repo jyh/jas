@@ -3100,7 +3100,24 @@ private func visName(_ v: Visibility) -> String {
     #expect(rjEl.mask == nil, "round-join stroke well inside edge must not clip")
 }
 
-/// Row 627: `svg_symbols/unsized_symbols.json` — in-bounds unsized no-viewBox `<symbol>` parity.
+/// Rows 638 and 642: `svg_css/spellings.json`, two spellings of one drawing.
+@Test func svgSpellingsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name)")
+    }
+}
+
+/// Rows 627 and 641: `svg_symbols/unsized_symbols.json`, a symbol and what its `<use>` wears.
 @Test func svgUnsizedSymbolsCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -3108,12 +3125,12 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_symbols/unsized_symbols.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 10)
+    #expect(cases.count >= 15)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
-        #expect(got == want, "\(name): in-bounds unsized symbol differs from overflow=visible twin")
+        #expect(got == want, "\(name): differs from its twin")
     }
 }
 

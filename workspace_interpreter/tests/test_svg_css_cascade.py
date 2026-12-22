@@ -1,4 +1,4 @@
-"""Shared SVG <style> CSS cascade corpus tests (row 619)."""
+"""Shared SVG <style> CSS cascade corpus tests (row 619), and two spellings of one drawing (rows 638, 642)."""
 import json
 import os
 import sys
@@ -10,13 +10,22 @@ from geometry.svg import svg_to_document
 from geometry.test_json import document_to_test_json
 
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_cascade.json")
+SPELLINGS_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "spellings.json")
 
 
 def test_svg_css_cascade_corpus():
-    with open(FIXTURE_PATH, encoding="utf-8") as f:
+    _each_twin(FIXTURE_PATH, 15)
+
+
+def test_svg_spellings_corpus():
+    _each_twin(SPELLINGS_PATH, 14)
+
+
+def _each_twin(path, floor):
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) >= 15
+    assert len(cases) >= floor
 
     wrong = []
     for c in cases:
@@ -24,5 +33,5 @@ def test_svg_css_cascade_corpus():
         got = document_to_test_json(svg_to_document(c["svg"]))
         want = document_to_test_json(svg_to_document(c["twin"]))
         if got != want:
-            wrong.append(f"{name}: parsed stylesheet differs from attribute-only twin\n  got ={got}\n  want={want}")
+            wrong.append(f"{name}: differs from its twin\n  got ={got}\n  want={want}")
     assert not wrong, f"{len(wrong)}/{len(cases)} cases failed:\n" + "\n".join(wrong)

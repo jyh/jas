@@ -688,13 +688,19 @@ private func moveToPlace(_ node: XMLElement, _ here: Above) {
 /// `here` is what the group has taken.
 private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     let inside = elements(node)
+    /// A clip and a mask are in the group's own place. A shape that is turned or moved
+    /// in it would take them along (row 641); an inner drawing has a place of its own.
+    func hasAPlace(_ n: XMLElement) -> Bool {
+        n.said("transform") != nil || n.tag == "svg"
+            || (n.tag == "use" || n.said(openedMark) != nil) && (n.said("x") != nil || n.said("y") != nil)
+    }
     guard node.tag == "g", inside.count == 1, let only = inside.first, isRead(only),
           // Two opacities multiply, two blend modes are two steps, and a live
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
           node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
           ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
-          !(only.tag == "svg" && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
+          !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
     for p in paintNames + fontNames + ["color", "visibility"] where only.said(p).map(takes) ?? false { only.say(p, nil) }

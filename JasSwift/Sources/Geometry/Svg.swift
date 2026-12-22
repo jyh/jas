@@ -1909,20 +1909,7 @@ private func toPt(_ v: Double) -> Double { v * SvgImportUnit.ptPerUnit }
 /// nil for relative units (`%`, `em`, `ex`) and anything unparseable: those
 /// say nothing about paper size. Mirrors Rust `absolute_length_px`.
 private func absoluteLengthPx(_ raw: String) -> Double? {
-    let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    let split = s.firstIndex(where: { ($0.isASCII && $0.isLetter) || $0 == "%" }) ?? s.endIndex
-    guard let v = Double(s[..<split].trimmingCharacters(in: .whitespaces)) else { return nil }
-    let per: Double
-    switch s[split...].trimmingCharacters(in: .whitespaces) {
-    case "", "px": per = 1
-    case "in": per = 96
-    case "cm": per = 96 / 2.54
-    case "mm": per = 96 / 25.4
-    case "pt": per = 96.0 / 72.0
-    case "pc": per = 16
-    default: return nil
-    }
-    return v * per
+    length(raw, .nan, .nan).flatMap { $0.isFinite ? $0 : nil }
 }
 
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
@@ -2042,8 +2029,10 @@ private func colorFunction(_ s: String) -> Color? {
     while inner.hasSuffix(")") { inner = inner.dropLast() }
     let parts = inner.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "/" }).map(String.init)
     guard parts.count >= 3 else { return nil }
+    /// Swift reads `nan` and `inf` as numbers; a colour has none of them.
+    func number(_ s: String) -> Double? { Double(s).flatMap { $0.isFinite ? $0 : nil } }
     func part(_ i: Int, _ whole: Double) -> Double? {
-        parts[i].hasSuffix("%") ? Double(parts[i].dropLast()).map { $0 / 100 } : Double(parts[i]).map { $0 / whole }
+        parts[i].hasSuffix("%") ? number(String(parts[i].dropLast())).map { $0 / 100 } : number(parts[i]).map { $0 / whole }
     }
     guard let a = parts.count > 3 ? part(3, 1) : 1 else { return nil }
     switch s[..<open].trimmingCharacters(in: .whitespaces).lowercased() {
@@ -2051,7 +2040,7 @@ private func colorFunction(_ s: String) -> Color? {
         guard let r = part(0, 255), let g = part(1, 255), let b = part(2, 255) else { return nil }
         return Color(r: r, g: g, b: b, a: a)
     case "hsl", "hsla":
-        guard let turn = Double(parts[0].hasSuffix("deg") ? String(parts[0].dropLast(3)) : parts[0]),
+        guard let turn = number(parts[0].hasSuffix("deg") ? String(parts[0].dropLast(3)) : parts[0]),
               let sat = part(1, 100).map({ min(max($0, 0), 1) }), let light = part(2, 100).map({ min(max($0, 0), 1) })
         else { return nil }
         let rest = turn.truncatingRemainder(dividingBy: 360)

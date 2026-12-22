@@ -611,6 +611,10 @@ fn takes(v: &str) -> bool { matches!(v.trim(), "inherit" | "unset" | "revert") }
 fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     if strip_ns(&node.tag) != "g" || node.children.len() != 1 { return false; }
     let only = &node.children[0];
+    // A clip and a mask are in the group's own place. A shape that is turned or moved
+    // in it would take them along (row 641); an inner drawing has a place of its own.
+    let has_a_place = only.attrs.contains_key("transform") || strip_ns(&only.tag) == "svg"
+        || (strip_ns(&only.tag) == "use" || only.attrs.contains_key(OPENED)) && ["x", "y"].iter().any(|p| only.attrs.contains_key(*p));
     // Two opacities multiply, two blend modes are two steps, a faded group shuts
     // what blends in it off from the page, and a live shape's attributes are its
     // own.
@@ -619,8 +623,7 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
             .iter()
             .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
-        || (strip_ns(&only.tag) == "svg"
-            && (node.attrs.contains_key("clip-path") || node.attrs.contains_key("mask")))
+        || has_a_place && (node.attrs.contains_key("clip-path") || node.attrs.contains_key("mask"))
     { return false; }
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
