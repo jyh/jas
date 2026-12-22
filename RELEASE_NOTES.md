@@ -77,7 +77,7 @@ the number that was a radius is read as one.
 **Pinned by:** `test_fixtures/paint/radials.json`, compared with Chrome's drawing, and
 `test_fixtures/svg_gradients/radial_fields.json`.
 
-## 2026-12-22 — what a `<use>` wears stays where the use is (every app) (#1477)
+## 2026-12-22 — what a `<use>` wears stays where the use is (every app) (#1478)
 
 **Affects:** SVG files of other programs with a `clip-path` or a `mask` on a `<use>`
 whose symbol holds one shape that is turned or moved, or one `<use>` with a place.
