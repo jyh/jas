@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(pasteboard_color(), crate::geometry::element::Color::from_hex(want));
     }
     use crate::document::document::{Document, ElementSelection};
-    use crate::geometry::element::{CommonProps, Element, LayerElem, RectElem};
+    use crate::geometry::element::{CommonProps, Element, LayerElem, PathCommand, RectElem};
     use crate::ffi::{jas_engine_free, jas_engine_new};
 
     /// A 100x80 rect at (20,30) in ONE layer, nothing selected.
@@ -1057,7 +1057,13 @@ mod tests {
             drag(e, (150.0, 100.0), (170.0, 100.0));
             let out = engine.with_document(|d| {
                 let made = d.layers[0].children().unwrap().last().unwrap().clone();
-                (made.fill().map(|f| f.color), made.bounds().3)
+                let Element::Path(path) = &*made else { panic!("a blob is a path: {made:?}") };
+                let ys: Vec<f64> = path.d.iter().filter_map(|c| match c {
+                    PathCommand::MoveTo { y, .. } | PathCommand::LineTo { y, .. } | PathCommand::CurveTo { y, .. } => Some(*y),
+                    _ => None,
+                }).collect();
+                let high = ys.iter().copied().fold(f64::MIN, f64::max) - ys.iter().copied().fold(f64::MAX, f64::min);
+                (made.fill().map(|f| f.color), high)
             });
             unsafe { jas_engine_free(e) };
             out
