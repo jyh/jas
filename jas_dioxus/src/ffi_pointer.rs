@@ -391,10 +391,9 @@ unsafe fn jas_pointer_event_inner(
         }
     }
 
-    // The tool runs on its own store, so hand it the Artboards panel's facts
-    // (selection, anchor) before every event, as the key route does for a
-    // claimed key: the Artboard tool's handles, click and move read them.
-    let facts = engine.artboard_facts();
+    // The tool runs on its own store, so tell it the Artboards panel's facts
+    // (selection, anchor), the paint and its options before every event.
+    let news = engine.tool_news();
     let mut slot = engine.tool_slot();
     if slot.is_none() {
         // Default to the first tool rather than refusing: a shell that never
@@ -409,7 +408,7 @@ unsafe fn jas_pointer_event_inner(
         *slot = Some((0, built));
     }
     let (_, tool) = slot.as_mut().expect("just built");
-    tool.set_document_facts(&facts);
+    tell(tool.as_ref(), &news);
 
     engine.with_model_mut(|m| match kind {
         KIND_PRESS => tool.on_press(m, dx, dy, shift, alt),
@@ -504,8 +503,10 @@ pub(crate) unsafe fn jas_key_event(e: *mut JasEngine, code: u32, mods: u32) -> J
         // so this arm is the not-reached answer too.
         KeyRoute::DeleteSelection => JasStatus::UnknownVerb,
         KeyRoute::ToolChar(ch) => {
+            let news = engine.tool_news();
             let mut slot = engine.tool_slot();
             let Some((_, tool)) = slot.as_mut() else { return JasStatus::UnknownVerb };
+            tell(tool.as_ref(), &news);
             let handled = engine.with_model_mut(|m| tool.on_key_event(m, &ch, km));
             if handled { JasStatus::Ok } else { JasStatus::UnknownVerb }
         }
@@ -514,9 +515,9 @@ pub(crate) unsafe fn jas_key_event(e: *mut JasEngine, code: u32, mods: u32) -> J
             // hand it the Artboards panel's selection the engine's store holds
             // (the Artboard tool's Delete reads `artboards_panel_selection_ids`).
             if engine.tool_slot().as_ref().is_some_and(|(_, t)| t.claims_key(key)) {
-                let facts = engine.artboard_facts();
-                if let Some((_, t)) = engine.tool_slot().as_mut() {
-                    t.set_document_facts(&facts);
+                let news = engine.tool_news();
+                if let Some((_, t)) = engine.tool_slot().as_ref() {
+                    tell(t.as_ref(), &news);
                 }
             }
             let mut slot = engine.tool_slot();
@@ -685,14 +686,19 @@ pub(crate) fn emit_frame(engine: &JasEngine, p: &mut dyn crate::painter::Painter
     if viewed {
         p.pop_state();
     }
-    let facts = engine.artboard_facts();
+    let news = engine.tool_news();
     let slot = engine.tool_slot();
     if let Some((_, tool)) = slot.as_ref() {
-        tool.set_document_facts(&facts);
+        tell(tool.as_ref(), &news);
         let mut ctx = crate::painter::overlay_ctx::OverlayCtx::new(p);
         engine.with_model(|m| tool.draw_overlay(m, &mut ctx));
         ctx.finish();
     }
+}
+
+fn tell(tool: &dyn crate::tools::tool::CanvasTool, (facts, state): &(serde_json::Value, serde_json::Map<String, serde_json::Value>)) {
+    tool.set_document_facts(facts);
+    tool.sync_global_state(state);
 }
 
 fn artboard_rect(ab: &crate::document::artboard::Artboard) -> crate::painter::Rect {
@@ -1024,6 +1030,67 @@ mod tests {
         let e = jas_engine_new();
         unsafe { &*e }.replace_document(crate::geometry::svg::try_svg_to_document(&svg).unwrap());
         e
+    }
+
+    fn drag(e: *mut JasEngine, from: (f64, f64), to: (f64, f64)) {
+        unsafe {
+            jas_pointer_event(e, KIND_PRESS, from.0, from.1, 0);
+            jas_pointer_event(e, KIND_MOVE, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0, MOD_DRAGGING);
+            jas_pointer_event(e, KIND_MOVE, to.0, to.1, MOD_DRAGGING);
+            jas_pointer_event(e, KIND_RELEASE, to.0, to.1, 0);
+        }
+    }
+
+    /// A tool runs on its own store, so what the app knows (the paint, the
+    /// tool's options) reaches it only when the engine hands it over, as the
+    /// web and the Mac do before every event. It did not, and on Windows the
+    /// Blob Brush painted with no fill and at its declared size.
+    #[test]
+    fn a_tool_paints_with_the_apps_paint_and_options() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let blob = |size: Option<f64>| {
+            let e = engine_on_fixture("gradient_tool_setup.svg");
+            let engine = unsafe { &*e };
+            engine.with_model_mut(|m| m.default_fill = Some(crate::geometry::element::Fill::new(crate::geometry::element::Color::rgb(0.0, 1.0, 0.0))));
+            if let Some(v) = size { engine.with_store_mut(|s| s.set("blob_brush_size", serde_json::json!(v))); }
+            unsafe { jas_set_tool(e, selectable_index("blob_brush").unwrap()) };
+            drag(e, (150.0, 100.0), (170.0, 100.0));
+            let out = engine.with_document(|d| {
+                let made = d.layers[0].children().unwrap().last().unwrap().clone();
+                (made.fill().map(|f| f.color), made.bounds().3)
+            });
+            unsafe { jas_engine_free(e) };
+            out
+        };
+        let (fill, declared) = blob(None);
+        assert_eq!(fill, Some(crate::geometry::element::Color::rgb(0.0, 1.0, 0.0)), "the app's fill");
+        let (_, height) = blob(Some(40.0));
+        assert!((height - 40.0).abs() < 1.0, "a tip of 40 paints {height} high, and the declared one {declared}");
+    }
+
+    /// The Gradient tool edits the paint that is on top (GRADIENT_TOOL.md,
+    /// *What the tool edits*), and its handles are that paint's from the first
+    /// frame on: no event has reached the tool when it is drawn.
+    #[test]
+    fn the_gradient_tool_shows_and_edits_the_paint_on_top() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        use crate::painter::recording::RecordingPainter;
+        let e = engine_on_fixture("gradient_tool_setup.svg");
+        let engine = unsafe { &*e };
+        engine.with_model_mut(|m| crate::document::controller::Controller::select_element(m, &vec![0, 4]));
+        let frame = || { let mut p = RecordingPainter::new(); emit_frame(engine, &mut p); p.commands().len() };
+        let bare = frame();
+        unsafe { jas_set_tool(e, selectable_index("gradient").unwrap()) };
+        assert_eq!(frame(), bare, "the fill is on top and is none: no handles");
+        act(e, "toggle_fill_on_top");
+        assert!(frame() > bare, "the stroke is on top: its handles, with no event yet");
+        drag(e, (255.0, 130.0), (255.0, 160.0));
+        engine.with_document(|d| {
+            let it = d.get_element(&vec![0, 4]).unwrap();
+            assert_eq!(it.stroke_gradient().map(|g| g.angle), Some(-90.0), "the stroke's");
+            assert!(it.fill_gradient().is_none(), "and not the fill's");
+        });
+        unsafe { jas_engine_free(e) };
     }
 
     fn selected_paths(e: *mut JasEngine) -> Vec<Vec<usize>> {

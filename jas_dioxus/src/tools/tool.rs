@@ -318,17 +318,18 @@ pub trait CanvasTool {
         Vec::new()
     }
 
-    /// Seed the tool's global `state.*` namespace from the app-level
-    /// state map before an event dispatch, so tool commit-effects that
-    /// read `state.fill_color` / `state.blob_brush_*` see LIVE app
-    /// values instead of the tool store's empty defaults. Without this
+    /// Tell the tool the app-level `state.*` it may read. The host does so
+    /// before every event and before every frame, as for
+    /// [`set_document_facts`](Self::set_document_facts): commit-effects that
+    /// read `state.fill_color` / `state.blob_brush_*`, and an overlay that
+    /// shows the paint on top, see LIVE app values instead of the tool store's empty defaults. Without this
     /// bridge the blob brush commits `fill=None` (hollow) because its
     /// self-contained store never carries the document fill. Default
     /// no-op: native (non-YAML) tools run no state store. YAML-driven
     /// tools override to copy an allowlist of app-level keys into their
     /// store. See BLOB_BRUSH_TOOL.md and TESTING_STRATEGY.md.
     fn sync_global_state(
-        &mut self,
+        &self,
         _state: &serde_json::Map<String, serde_json::Value>,
     ) {
     }

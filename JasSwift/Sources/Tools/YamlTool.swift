@@ -560,6 +560,8 @@ final class YamlTool: CanvasTool {
 
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
         if spec.overlay.isEmpty { return }
+        // What the app holds NOW: the paint on top may have changed since the last event.
+        syncAppState(ctx.model)
         let _reg = registerDocument(ctx.model.document)
         var evalCtx = store.evalContext()
         let opts = ctx.model.document.artboardOptions

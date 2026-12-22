@@ -198,6 +198,10 @@ pub struct YamlTool {
     /// `active_document`. Set by [`CanvasTool::set_document_facts`], also while
     /// a frame is drawn, when the tool is only borrowed.
     document_facts: std::cell::RefCell<serde_json::Map<String, serde_json::Value>>,
+    /// The app's `state.*` as the host last told it ([`BRIDGED_STATE_KEYS`]),
+    /// kept beside the store for the same reason: a handler reads it through
+    /// the store, and an overlay drawn since the last event reads it here.
+    app_state: std::cell::RefCell<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl YamlTool {
@@ -206,7 +210,7 @@ impl YamlTool {
     pub fn new(spec: ToolSpec) -> Self {
         let mut store = StateStore::new();
         store.init_tool(&spec.id, spec.state_defaults.clone());
-        Self { spec, store, document_facts: Default::default() }
+        Self { spec, store, document_facts: Default::default(), app_state: Default::default() }
     }
 
     /// Build directly from raw workspace spec JSON. Returns `None` when
@@ -310,6 +314,9 @@ impl YamlTool {
         let handler = self.spec.handler(event_name);
         if handler.is_empty() {
             return;
+        }
+        for (k, v) in self.app_state.borrow().iter() {
+            self.store.set(k, v.clone());
         }
         // Tools can `dispatch:` workspace actions from their handlers
         // (e.g. zoom.yaml's on_mouseup fires `dispatch: { action:
@@ -610,6 +617,9 @@ impl CanvasTool for YamlTool {
         }
         if let Some(root) = eval_ctx.as_object_mut() {
             root.insert("active_document".into(), active_document);
+            if let Some(state) = root.get_mut("state").and_then(|s| s.as_object_mut()) {
+                state.extend(self.app_state.borrow().clone());
+            }
         }
 
         for overlay in &self.spec.overlay {
@@ -683,19 +693,20 @@ impl CanvasTool for YamlTool {
     }
 
     fn sync_global_state(
-        &mut self,
+        &self,
         state: &serde_json::Map<String, serde_json::Value>,
     ) {
-        // Copy an ALLOWLIST of app-level keys into this tool's global
-        // state.* namespace (StateStore.set writes `self.state`, never
-        // `self.tools`), so commit-effects read live values. The
+        // Take an ALLOWLIST of app-level keys, for this tool's global
+        // state.* namespace (never `tool.*`): `dispatch` puts them in the
+        // store, so commit-effects read live values, and `draw_overlay`
+        // reads them as they are. The
         // allowlist — not a denylist — is what keeps handler-owned
         // globals (e.g. transform_reference_point, written by the
         // scale/rotate/shear tools mid-gesture) from being clobbered:
         // they simply aren't in the set. See BLOB_BRUSH_TOOL.md.
         for k in BRIDGED_STATE_KEYS {
             if let Some(v) = state.get(*k) {
-                self.store.set(k, v.clone());
+                self.app_state.borrow_mut().insert((*k).to_string(), v.clone());
             }
         }
     }

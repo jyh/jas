@@ -1806,6 +1806,7 @@ impl AppState {
             let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(&ctx);
             let mut octx = crate::painter::overlay_ctx::OverlayCtx::new(&mut painter);
             tool.set_document_facts(&self.artboard_tool_facts());
+            tool.sync_global_state(&crate::workspace::dock_panel::build_tool_state_map(self));
             tool.draw_overlay(&tab.model, &mut octx);
             octx.finish();
         }
