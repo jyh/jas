@@ -388,13 +388,43 @@ interact with tspans:
   object (not in edit mode), the Character panel treats it as
   equivalent to a character-range selection covering every
   character. Writes apply uniformly.
+  For **fill** on an object-selected `Text` (or `TextPath`):
+  - **Fill summary (`Mixed`).** The Color panel and fill/stroke widget
+    inspect the effective fill of every non-empty tspan. When all
+    non-empty tspans resolve to the same `Fill?` (including `none`),
+    that value is the element's uniform fill; when any two non-empty
+    tspans differ, the fill summary is **Mixed**. An empty text
+    reports its element-level `fill`.
+  - **Choosing a fill** (Color panel, Swatches, swatch library,
+    Eyedropper, `/` none, reset defaults, fill/stroke swap) applies
+    to every letter: it sets the element's `fill`, clears every
+    tspan's own `fill` override to inherit (`null`), and runs `merge`
+    so adjacent tspans that differed only in fill collapse.
+  - **Colour edits and fill-opacity edits** (`invert`, `complement`,
+    `grayscale`, and fill-opacity changes) act on each range's own
+    colour: they transform the element's `fill` (when present) and
+    each tspan's explicit paint override independently, leave
+    explicit `"none"` overrides as `"none"`, apply identity omission
+    against the transformed element `fill`, and run `merge`.
 - **Character-range selection** (inside a text-edit session). The
   selection is a `(char_start, char_end)` pair over the Text's
   concatenated content. Reads/writes use `split_range` + `merge` to
-  operate on contiguous tspans.
-- **Caret only** (`char_start == char_end`). The Character panel is
-  enabled; writes go to the text-edit session's
-  next-typed-character state (see below), not to the document.
+  operate on contiguous tspans. This applies to the **Color panel**
+  as well as the Character panel when fill is on top: the Color
+  panel summarises the effective fills of the tspans covering
+  `[char_start, char_end)` (showing **Mixed** when letters in the
+  range differ), and a fill write sets `Tspan.fill` over
+  `[char_start, char_end)` alone (preserving each range's fill
+  opacity on a colour pick, setting `"none"` on clear, omitting
+  overrides that match `Text.fill`, and merging). Stroke writes
+  continue to act on the element's stroke.
+- **Caret only** (`char_start == char_end`). The Character and Color
+  panels are enabled; fill writes (when fill is on top) and Character
+  panel writes go to the text-edit session's next-typed-character
+  state (see below), not to the document. At a bare caret the Color
+  panel reads the pending fill override when one is primed, else the
+  effective fill of the character to the left of the caret (or the
+  start of the text at offset 0).
 
 ## Hit testing
 
@@ -619,8 +649,10 @@ Algorithm for applying an attribute `a = v` to a character range
 4. `text = merge(text)` — collapse newly-equal adjacent tspans.
 5. Emit an undo unit.
 
-This algorithm is the same for every Character-panel write. The
-panel does not need special cases per attribute.
+This algorithm is the same for every Character-panel write and for
+per-range `fill` writes from the Color panel (and the
+`set_character_attribute` op with `attribute: "fill"`). The panel
+does not need special cases per attribute.
 
 ## Touch Type tool (cross-reference)
 
