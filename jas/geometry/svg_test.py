@@ -2196,6 +2196,34 @@ class Cause9JasGradientAttrsTest(absltest.TestCase):
         self.assertIsNotNone(r1.fill_gradient)
         self.assertAlmostEqual(r1.fill_gradient.angle, 0.0, places=6)
 
+    def test_parse_gradient_field_by_field_ignores_wrong_typed_fields(self):
+        # Wrong-typed fields (string for color, string for angle, int for dither,
+        # non-list for stops, null radius) fall back field-by-field like Rust/Swift
+        # instead of crashing or rejecting the whole gradient record.
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100">'
+            '<defs><linearGradient id="g"><stop offset="0" stop-color="#0000ff"/><stop offset="1" stop-color="#00ff00"/></linearGradient></defs>'
+            '<rect x="10" y="10" width="40" height="40" fill="url(#g)"'
+            ' jas:fill-gradient="{&quot;type&quot;:&quot;radial&quot;,&quot;angle&quot;:&quot;x&quot;,&quot;aspect_ratio&quot;:150,&quot;radius&quot;:null,&quot;dither&quot;:&quot;5&quot;,&quot;stops&quot;:[{&quot;color&quot;:&quot;x&quot;,&quot;opacity&quot;:true,&quot;location&quot;:&quot;5&quot;}]}"/>'
+            '<rect x="60" y="10" width="30" height="30" fill="url(#g)"'
+            ' jas:fill-gradient="{&quot;angle&quot;:30,&quot;stops&quot;:&quot;5&quot;,&quot;dither&quot;:1}"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r0, r1 = doc.layers[0].children
+        self.assertIsNotNone(r0.fill_gradient)
+        self.assertAlmostEqual(r0.fill_gradient.angle, 0.0, places=6)
+        self.assertAlmostEqual(r0.fill_gradient.radius, 150.0, places=6)
+        self.assertFalse(r0.fill_gradient.dither)
+        self.assertEqual(len(r0.fill_gradient.stops), 1)
+        self.assertEqual(r0.fill_gradient.stops[0].color, "#000000")
+        self.assertAlmostEqual(r0.fill_gradient.stops[0].opacity, 100.0, places=6)
+        self.assertAlmostEqual(r0.fill_gradient.stops[0].location, 0.0, places=6)
+        self.assertIsNotNone(r1.fill_gradient)
+        self.assertAlmostEqual(r1.fill_gradient.angle, 30.0, places=6)
+        self.assertEqual(len(r1.fill_gradient.stops), 0)
+        self.assertFalse(r1.fill_gradient.dither)
+
 
 if __name__ == "__main__":
     absltest.main()

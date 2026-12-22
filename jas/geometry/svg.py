@@ -2227,13 +2227,17 @@ def _oval_axes(m: Transform, r: float) -> tuple[float, float, float]:
     return first * r, det / first * r if first > 0.0 else 0.0, (turn + 180.0 if turn <= -90.0 else turn) + 0.0
 
 
+def _reject_json_constant(c: str):
+    raise ValueError(f"Non-standard JSON constant: {c}")
+
+
 def _parse_jas_gradient_attr(node: ET.Element, name: str) -> Gradient | None:
     raw = _jas_get(node, name)
     if not raw:
         return None
     from geometry.test_json import parse_gradient
     try:
-        return parse_gradient(json.loads(raw))
+        return parse_gradient(json.loads(raw, parse_constant=_reject_json_constant))
     except (ValueError, TypeError, KeyError):
         return None
 
