@@ -54,6 +54,14 @@ read by Rust, Swift, and Python.
 
 **Pinned by:** `test_fixtures/svg_gradients/text_gradient_fill.json`, read by Rust (`svg_text_gradient_fill_corpus`), Swift (`svgTextGradientFillCorpus`), and Python (`test_svg_text_gradient_fill_corpus`).
 
+## 2026-12-22 — lines beginning with Hebrew or Arabic stand left to right on canvas and PDF (Mac)
+
+**Affects:** Text elements whose line starts with a Hebrew or Arabic letter followed by emoji or Latin text (e.g., `שלום 😀 emoji`, `مرحبا world`) on the Mac app's canvas, caret, and exported PDF.
+
+**What changed.** Core Text previously inferred a right-to-left base writing direction from the first strong character, reversing mixed lines (`שלום 😀 emoji` rendered as `emoji 😀 שלום`) and dropping trailing space width after RTL letters during measurement. Text attributes and measurement now set `NSParagraphStyle.baseWritingDirection = .leftToRight` to match SVG's default `direction: ltr` and Chrome; plain Latin and middle-Hebrew lines are unchanged.
+
+**Pinned by:** `JasSwift/Tests/Canvas/BidiWritingDirectionTests.swift` (`hebrewLeadingLineStandsLeftToRightOnCanvasCaretAndPdf`, `arabicLeadingLineStandsLeftToRightOnCanvasCaretAndPdf`, `controlsPlainLatinAndMiddleHebrewDoNotMove`).
+
 ## 2026-12-22 — a shape's place, size, radii, and path data given in CSS are read as a browser reads them (every app)
 
 **Affects:** SVG files that set `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, or `d` (`path("...")` / `none`) via inline `style="..."` or `<style>` rules.
