@@ -882,10 +882,10 @@ fn paint_url_id(v: &str) -> Option<&str> {
 /// own box, clipping with interpolated end colours.
 /// In `userSpaceOnUse`, `%` lengths (including omitted SVG defaults `x1=0%`,
 /// `y1=0%`, `x2=100%`, `y2=0%`, `r=50%`) resolve against the SVG viewport.
-/// RADIAL is re-centred on the bbox (JYH 2026-07-26: the model has no anchor),
-/// and its radius maps to `radius`. `href` inheritance is resolved before
-/// this runs (I1b-3, `resolve_std_gradient_hrefs`). `spreadMethod` and
-/// `fx`/`fy` wait on a model ruling.
+/// RADIAL keeps its centre, its focus, and the oval that its transform and the
+/// box make of its circle (GRADIENT.md, *Where a radial stands*). `href`
+/// inheritance is resolved before this runs (I1b-3,
+/// `resolve_std_gradient_hrefs`). `spreadMethod` is not read yet (step 3 there).
 fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Option<Gradient> {
     if def.stops.len() < 2 {
         return None;
@@ -989,15 +989,53 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
             .collect();
         return Some(Gradient { gtype: GradientType::Linear, angle, stops, ..Gradient::default() });
     }
-    let half = bw.max(bh) / 2.0;
-    let r = if def.user_space {
-        let vp_diag = vp_w.hypot(vp_h) / std::f64::consts::SQRT_2;
-        len_usu("r", 0.5, vp_diag)
+    // The file's circle, and the matrix that lays it on the page: a gradient's
+    // own transform, and the shape's box where the circle is said in parts of it.
+    let own = def.attrs.get("gradientTransform").and_then(|v| parse_transform_str(v, def.user_space)).unwrap_or(Transform::IDENTITY);
+    let said = |k: &str| def.attrs.contains_key(k);
+    let (cx, cy, r, fx, fy, m) = if def.user_space {
+        let c = (len_usu("cx", 0.5, vp_w), len_usu("cy", 0.5, vp_h));
+        let r = len_usu("r", 0.5, vp_w.hypot(vp_h) / std::f64::consts::SQRT_2);
+        (c.0, c.1, r, if said("fx") { len_usu("fx", 0.5, vp_w) } else { c.0 }, if said("fy") { len_usu("fy", 0.5, vp_h) } else { c.1 }, own)
     } else {
-        num_obb("r", 0.5) * bw.max(bh)
+        let c = (num_obb("cx", 0.5), num_obb("cy", 0.5));
+        let on_box = Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by };
+        (c.0, c.1, num_obb("r", 0.5), num_obb("fx", c.0), num_obb("fy", c.1), on_box.multiply(&own))
     };
-    let radius = if half > 0.0 { (100.0 * r / half).clamp(1.0, 1000.0) } else { 100.0 };
-    Some(Gradient { gtype: GradientType::Radial, radius, stops: def.stops.clone(), ..Gradient::default() })
+    let mut g = Gradient { gtype: GradientType::Radial, stops: def.stops.clone(), ..Gradient::default() };
+    let half = bw.max(bh) / 2.0;
+    // The circle's image is an oval, and the colours depend on that oval and on
+    // where the focus goes (GRADIENT.md, *Where a radial stands*).
+    let (first, second, turn) = oval_axes(&m, r);
+    if half > 0.0 && first > 0.0 && first.is_finite() {
+        // No upper bound: a letter under a gradient as wide as the page has many
+        // times its own size.
+        g.radius = 100.0 * first / half;
+        g.aspect_ratio = (100.0 * second / first).clamp(0.01, 100.0);
+        // Snapped, so that a circle is one whatever its matrix was made of.
+        if g.aspect_ratio > 100.0 - 1e-6 { g.aspect_ratio = 100.0 } else { g.angle = turn }
+    }
+    let part = |v: f64, at: f64, len: f64| if len > 0.0 { ((v - at) / len * 1e9).round() / 1e9 } else { 0.5 };
+    let c = m.apply_point(cx, cy);
+    (g.center_x, g.center_y) = (part(c.0, bx, bw), part(c.1, by, bh));
+    if (fx, fy) != (cx, cy) {
+        let f = m.apply_point(fx, fy);
+        (g.focus_x, g.focus_y) = (Some(part(f.0, bx, bw)), Some(part(f.1, by, bh)));
+    }
+    Some(g)
+}
+
+/// The half-axes of the oval that `m` makes of a circle of radius `r`, the
+/// longer first, and how the longer one is turned: degrees, counter-clockwise,
+/// more than -90 and at most 90.
+fn oval_axes(m: &Transform, r: f64) -> (f64, f64, f64) {
+    // m mᵀ is the oval's quadratic form; its eigenvalues are the squares.
+    let (p, q, s) = (m.a * m.a + m.c * m.c, m.b * m.b + m.d * m.d, m.a * m.b + m.c * m.d);
+    let (mid, off) = ((p + q) / 2.0, ((p - q) / 2.0).hypot(s));
+    let det = (m.a * m.d - m.b * m.c).abs();
+    let first = (mid + off).sqrt();
+    let turn = -(0.5 * (2.0 * s).atan2(p - q)).to_degrees();
+    (first * r, if first > 0.0 { det / first * r } else { 0.0 }, if turn <= -90.0 { turn + 180.0 } else { turn } + 0.0)
 }
 
 struct ExportDefsState {
@@ -1035,7 +1073,7 @@ impl Drop for ExportDefsScope {
 /// `bbox` (pt), or `None` for a freeform gradient or fewer than two stops,
 /// which the painter does not draw either. The geometry is the painter's
 /// (`element_render::resolve_gradient`): linear from `centre - hd*u` to
-/// `centre + hd*u`, radial on the centre with [`Gradient::circle_radius`],
+/// `centre + hd*u`, radial by [`Gradient::place_on`],
 /// in the element's own user space. A stop's opacity is the painter's too:
 /// the stop's `opacity` when it is not 100, else the colour's alpha.
 /// Coordinates are written at full precision, because the importer inverts
@@ -1055,9 +1093,20 @@ fn standard_gradient_xml(id: &str, g: &Gradient, bbox: (f64, f64, f64, f64)) -> 
                     id, fmt_full(px(cx - dx)), fmt_full(px(cy - dy)), fmt_full(px(cx + dx)), fmt_full(px(cy + dy)))
         }
         _ => {
-            let r = g.circle_radius(bw, bh);
-            format!("<radialGradient id=\"{}\" gradientUnits=\"userSpaceOnUse\" cx=\"{}\" cy=\"{}\" r=\"{}\">",
-                    id, fmt_full(px(cx)), fmt_full(px(cy)), fmt_full(px(r)))
+            let place = g.place_on(bbox);
+            // An oval is said as a circle on the origin of its own frame.
+            let (at, focus, frame) = match place.frame().and_then(|m| Some((m, m.inverse()?))) {
+                Some((m, back)) => ((0.0, 0.0), back.apply_point(place.focus.0, place.focus.1),
+                    format!(" gradientTransform=\"matrix({} {} {} {} {} {})\"", fmt_full(m.a), fmt_full(m.b), fmt_full(m.c), fmt_full(m.d), fmt_full(px(m.e)), fmt_full(px(m.f)))),
+                None => (place.center, place.focus, String::new()),
+            };
+            let focus = if g.focus_x.is_some() || g.focus_y.is_some() {
+                format!(" fx=\"{}\" fy=\"{}\"", fmt_full(px(focus.0)), fmt_full(px(focus.1)))
+            } else {
+                String::new()
+            };
+            format!("<radialGradient id=\"{}\" gradientUnits=\"userSpaceOnUse\" cx=\"{}\" cy=\"{}\" r=\"{}\"{focus}{frame}>",
+                    id, fmt_full(px(at.0)), fmt_full(px(at.1)), fmt_full(px(place.first)))
         }
     };
     let mut xml = format!("    {open}\n");
@@ -7204,14 +7253,46 @@ mod tests {
                 "the padded ends are flat: {locs:?}");
     }
 
+    /// `paint/radials.json`: what the importer keeps of a radial of another
+    /// program, and that the file we write of it says the same radial again. The
+    /// colours are read by `document::paint`'s `blend_corpus`.
+    /// Reference twin: `workspace_interpreter/tests/test_radials_open.py`.
+    /// Swift twin: `RadialFieldsTests.radialsOfOtherProgramsOpen`.
+    #[test]
+    fn radials_of_other_programs_open() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "paint/radials.json"));
+        let cases = serde_json::from_str::<serde_json::Value>(raw).unwrap()["cases"].as_array().unwrap().clone();
+        assert!(cases.len() >= 15, "the corpus shrank: {}", cases.len());
+        let mut wrong = Vec::new();
+        for c in &cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">{}</svg>", c["svg"].as_str().unwrap());
+            let doc = svg_to_document(&svg);
+            let again = svg_to_document(&without_jas_gradients(&document_to_svg(&doc)));
+            for (from, doc) in [("the file", &doc), ("our own file of it", &again)] {
+                let elem = &doc.layers[0].children().unwrap()[0];
+                let g = if c["on"] == "stroke" { elem.stroke_gradient() } else { elem.fill_gradient() };
+                let Some(g) = g else { wrong.push(format!("{name}, {from}: no gradient")); continue };
+                let got = [("radius", Some(g.radius)), ("aspect_ratio", Some(g.aspect_ratio)), ("angle", Some(g.angle)),
+                           ("center_x", Some(g.center_x)), ("center_y", Some(g.center_y)), ("focus_x", g.focus_x), ("focus_y", g.focus_y)];
+                for (key, got) in got {
+                    let want = c["fields"][key].as_f64();
+                    if got.is_some() != want.is_some() || (got.unwrap_or(0.0) - want.unwrap_or(0.0)).abs() > 1e-3 {
+                        wrong.push(format!("{name}, {from}: {key} is {got:?}, not {want:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// I1b-2b: a radial gradient is saved centred on the painter's box with
     /// the radius the painter draws, so it re-imports with the same radius.
     /// It is on a STROKE, which is written `stroke="url(#…) <colour>"`.
     #[test]
     fn a_radial_stroke_gradient_is_saved_as_a_standard_one() {
-        // A radius, an aspect ratio and both: each is one circle until the oval
-        // is drawn, and the file says that circle.
-        for (radius, aspect_ratio, want) in [(70.0, 100.0, 70.0), (100.0, 70.0, 70.0), (80.0, 50.0, 40.0)] {
+        // A radius, an aspect ratio and both.
+        for (radius, aspect_ratio) in [(70.0, 100.0), (100.0, 70.0), (80.0, 50.0)] {
         let g = Gradient {
             gtype: GradientType::Radial,
             radius,
@@ -7237,8 +7318,8 @@ mod tests {
         let got = layer.children[0].stroke_gradient().expect("a radial gradient");
         assert_eq!(got.gtype, GradientType::Radial);
         // 1e-3, for the root-precision floor the linear arm above documents.
-        assert!((got.radius - want).abs() < 1e-3, "radius {}, not {want}", got.radius);
-        assert_eq!(got.aspect_ratio, 100.0);
+        assert!((got.radius - radius).abs() < 1e-3, "radius {}, not {radius}", got.radius);
+        assert!((got.aspect_ratio - aspect_ratio).abs() < 1e-3, "aspect {}, not {aspect_ratio}", got.aspect_ratio);
         }
     }
 

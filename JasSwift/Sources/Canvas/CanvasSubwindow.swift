@@ -657,14 +657,18 @@ private func drawGradient(_ ctx: CGContext, _ g: Gradient, _ cgGradient: CGGradi
             options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         )
     case .radial:
-        let cx = bbox.midX, cy = bbox.midY
-        let r = g.circleRadius(bbox.width, bbox.height)
+        let place = g.place(on: (bbox.minX, bbox.minY, bbox.width, bbox.height))
+        let (center, focus, frame) = place.circle
+        ctx.saveGState()
+        // An oval is a circle in its own frame. The clip that is set stays where it is.
+        if let m = frame { ctx.concatenate(CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: m.e, ty: m.f)) }
         ctx.drawRadialGradient(
             cgGradient,
-            startCenter: CGPoint(x: cx, y: cy), startRadius: 0,
-            endCenter: CGPoint(x: cx, y: cy), endRadius: r,
+            startCenter: CGPoint(x: focus.x, y: focus.y), startRadius: 0,
+            endCenter: CGPoint(x: center.x, y: center.y), endRadius: place.first,
             options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         )
+        ctx.restoreGState()
     case .freeform:
         break
     }

@@ -17,6 +17,12 @@ private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().d
     try drawsAsItSays(Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/faded.json")), atLeast: 58)
 }
 
+/// `paint/radials.json`, read from pixels: a radial of another program is drawn as
+/// Chrome draws it (GRADIENT.md, Where a radial stands).
+@Test func aRadialIsDrawnAsChromeDrawsIt() throws {
+    try drawsAsItSays(Data(contentsOf: root.appendingPathComponent("test_fixtures/paint/radials.json")), atLeast: 30)
+}
+
 private func drawsAsItSays(_ file: Data, atLeast floor: Int) throws {
     let corpus = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
     func open(_ body: String) -> Document {

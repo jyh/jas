@@ -781,11 +781,15 @@ public struct Gradient: Codable, Equatable, Hashable {
         return g
     }
 
-    /// The radius of the circle that a radial is drawn as on a box `w` by `h`.
-    /// The oval is not drawn yet: its two numbers make one circle, as they did
-    /// when they were one (GRADIENT.md, the four steps).
-    func circleRadius(_ w: Double, _ h: Double) -> Double {
-        (max(w, h) / 2) * max(radius / 100 * aspectRatio / 100, 0.01)
+    /// Where a radial stands on a box (GRADIENT.md, *Where a radial stands*).
+    func place(on box: (Double, Double, Double, Double)) -> RadialPlace {
+        let (x, y, w, h) = box
+        return RadialPlace(
+            center: (x + w * centerX, y + h * centerY),
+            focus: (x + w * (focusX ?? centerX), y + h * (focusY ?? centerY)),
+            first: (max(w, h) / 2) * max(radius / 100, 1e-4),
+            ratio: max(aspectRatio / 100, 1e-4),
+            angle: angle)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -823,6 +827,35 @@ public struct Gradient: Codable, Equatable, Hashable {
         focusY = try c.decodeIfPresent(Double.self, forKey: .focusY)
         spreadMethod = try c.decodeIfPresent(SpreadMethod.self, forKey: .spreadMethod) ?? .pad
         self = fromBefore(saysRadius: said != nil)
+    }
+}
+
+/// A radial gradient on a box: an oval, and the point its colours start from.
+struct RadialPlace {
+    var center: (x: Double, y: Double)
+    /// Where the first stop is.
+    var focus: (x: Double, y: Double)
+    /// The first half-axis.
+    var first: Double
+    /// The second half-axis as a part of the first.
+    var ratio: Double
+    /// How the first half-axis is turned: degrees, counter-clockwise.
+    var angle: Double
+
+    /// The oval's own frame, in which it is a circle of radius `first` on the
+    /// origin, and the way back. Nil for a circle, which needs no frame.
+    var frame: (into: Transform, back: Transform)? {
+        guard ratio != 1 else { return nil }
+        let m = Transform.translate(center.x, center.y).multiply(Transform.rotate(-angle)).multiply(Transform.scale(1, ratio))
+        guard let back = m.inverse() else { return nil }
+        return (m, back)
+    }
+
+    /// The circle to draw, in the oval's frame where there is one.
+    var circle: (center: (x: Double, y: Double), focus: (x: Double, y: Double), frame: Transform?) {
+        guard let (into, back) = frame else { return (center, focus, nil) }
+        let f = back.applyPoint(focus.x, focus.y)
+        return ((0, 0), (f.0, f.1), into)
     }
 }
 

@@ -17,6 +17,7 @@ import Testing
         (root.appendingPathComponent("test_fixtures/paint/live_copies.json"), "copy"),
         (root.appendingPathComponent("test_fixtures/paint/blend.json"), "svg"),
         (root.appendingPathComponent("test_fixtures/paint/faded.json"), "svg"),
+        (root.appendingPathComponent("test_fixtures/paint/radials.json"), "svg"),
         (root.appendingPathComponent("test_fixtures/paint/opacity.json"), "svg"),
         (root.appendingPathComponent("test_fixtures/paint/masks.json"), "drawn"),
         (root.appendingPathComponent("test_fixtures/paint/printed.json"), "drawn"),

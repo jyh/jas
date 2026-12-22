@@ -22,6 +22,22 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a round gradient stands where its file says, and can be an oval (every app)
+
+**Affects:** SVG files of other programs with a radial gradient that is off the middle
+of its shape, has a focus, has a transform, or is on a shape that is not square. In a
+drawing of ours, a radial whose *Aspect Ratio* was changed in the Gradient panel on or
+after 2026-12-21.
+
+**What changed.** Every radial was a circle on the middle of its shape. It has its
+centre, its focus and its oval now, on the screen, in the PDF and in the file we save.
+*Aspect Ratio* on a radial makes an oval, as the panel always said, and *Angle* turns it;
+it made the circle larger or smaller. **A drawing saved before this looks as it did:**
+the number that was a radius is read as one.
+
+**Pinned by:** `test_fixtures/paint/radials.json`, compared with Chrome's drawing, and
+`test_fixtures/svg_gradients/radial_fields.json`.
+
 ## 2026-12-21 — a word of a text keeps its own colour (every app) (#1442)
 
 **Affects:** SVG files with a text in which some words have a fill of their own.

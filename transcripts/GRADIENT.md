@@ -229,11 +229,10 @@ Three types, selected via `LINEAR_BUTTON` / `RADIAL_BUTTON` /
 
 ### Where a radial stands, and how far a gradient goes
 
-*Designed 2026-12-21, in four steps (below). Step 1 is built: the fields are in
-the model, and every codec keeps them. Until step 2, every app draws a radial as
-a circle on the middle of the element's box, with
-`max(width, height) / 2 × radius / 100 × aspect_ratio / 100` as its radius, and
-reads no `angle` for it. That is not what the section above says.*
+*Designed 2026-12-21, in four steps (below). Steps 1 and 2 are built: every codec
+keeps the fields, the apps draw a radial by them, and a file of another program
+opens with its centre, its focus and its oval. `spread_method` is kept and not
+drawn yet, nor read from another program's file.*
 
 A radial of another program has a centre, a focus, a radius, an oval and a
 turn, and any gradient may repeat or mirror past its end. The model had a
@@ -257,7 +256,10 @@ A fraction of a side that has no length is `0.5`.
 an ellipse. The colours depend on that ellipse and on where the focus goes, and
 on nothing else of the transform. So the importer keeps the ellipse's half-axes
 and turn, the longer one first, with the angle in (−90, 90], and `0` for a
-circle.
+circle. (660 random radials, painted from these fields alone by the formula of
+two circles, were each drawn as headless Chrome draws the file.) A focus on its
+circle or outside it is kept too; there Chrome paints a cone and nothing beside
+it, and what each app does is not pinned.
 
 **A file from before.** The canonical gradient (`gradient_json`), which every
 codec carries, writes a new field only when it is not its default, with one
@@ -288,18 +290,20 @@ part to what the contract has:
   edge is the same edge.
 - *An oval, on a stroke*: a stroke under that matrix would be wide one way and
   thin the other. The stroke is the mask, in white (`push_mask_layer`), of a
-  rectangle that has the gradient under the matrix.
+  rectangle that has the gradient under the matrix. The inside of a hollow
+  arrowhead hides the line, so in that mask it is black, and its white is painted
+  under the layer.
 
 The macOS app clips to the path or the stroked path already, and draws the
 gradient under the matrix inside that clip.
 
-**How it will be known to be right.** A corpus
-`test_fixtures/svg_gradients/radial_gradients.json`, each case a small file with
-the colours that Chrome draws at named places: a moved centre, a focus inside,
-on and outside the circle, a box that is not square, a turned and a sheared
-transform, each `spreadMethod` on both kinds, on a fill and on a stroke. Each app
-draws every case, and draws it again after a save. Beside it, a case for the rule
-of old files that is red without the rule, and the 253 real files.
+**How it is known to be right.** `test_fixtures/svg_gradients/radial_fields.json`
+is the wire form and the rule of old files. `test_fixtures/paint/radials.json` is
+radials of other programs, on fills and on strokes: a moved centre, a focus, a box
+that is not square, a turned, a sheared and a mirrored transform. Each case has the
+colours that Chrome draws at named places, which each app's painter and its printed
+page are asked for, and the fields that each importer must keep, from the file and
+from our own file of it.
 
 **In four steps**, each of which leaves every document as it was or as its file
 says:
@@ -757,9 +761,10 @@ element's fill/stroke value.
 | `type = radial` | `<radialGradient>` in `<defs>`, referenced via `fill="url(#gN)"` |
 | `type = freeform` | No SVG equivalent — custom compositing (`pending_renderer`) |
 | `angle` (linear) | Computed into `x1` / `y1` / `x2` / `y2` on `<linearGradient>` |
-| `angle` (radial) | `gradientTransform="rotate(...)"` |
+| radial: centre, `radius` | `cx`, `cy`, `r` |
+| radial: focus | `fx`, `fy`, only where there is one |
+| radial: `aspect_ratio` ≠ 100, and its `angle` | `gradientTransform="matrix(...)"`, the oval's own frame, in which it is a circle on the origin |
 | `aspect_ratio` (linear ≠ 100%) | `gradientTransform="scale(...)"` on the gradient coord system |
-| `aspect_ratio` (radial ≠ 100%) | `gradientTransform="scale(sx, sy)"` |
 | `stops[i].color`, `stops[i].opacity` | `<stop stop-color="..." stop-opacity="..."/>` |
 | `stops[i].location` | `offset="<location/100>"` (SVG uses 0–1) |
 | `stops[i].midpoint_to_next ≠ 50` | Synthesized as an additional intermediate stop between i and i+1; see Round-trip loss |

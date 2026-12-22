@@ -2087,14 +2087,59 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
         ]
         return Gradient(type=GradientType.LINEAR, angle=angle, stops=tuple(remapped))
 
-    half = max(bw, bh) / 2.0
+    # The file's circle, and the matrix that lays it on the page: a gradient's
+    # own transform, and the shape's box where the circle is said in parts of it.
+    own = _parse_transform_str(attrs["gradientTransform"], user_space) if "gradientTransform" in attrs else None
+    own = own or Transform()
     if user_space:
-        vp_diag = math.hypot(vp_w, vp_h) / math.sqrt(2.0)
-        r = _len_usu("r", 0.5, vp_diag)
+        c = (_len_usu("cx", 0.5, vp_w), _len_usu("cy", 0.5, vp_h))
+        r = _len_usu("r", 0.5, math.hypot(vp_w, vp_h) / math.sqrt(2.0))
+        f = (_len_usu("fx", 0.5, vp_w) if "fx" in attrs else c[0],
+             _len_usu("fy", 0.5, vp_h) if "fy" in attrs else c[1])
+        m = own
     else:
-        r = _num_obb("r", 0.5) * max(bw, bh)
-    radius = min(max(100.0 * r / half, 1.0), 1000.0) if half > 0.0 else 100.0
-    return Gradient(type=GradientType.RADIAL, radius=radius, stops=tuple(stops))
+        c = (_num_obb("cx", 0.5), _num_obb("cy", 0.5))
+        r = _num_obb("r", 0.5)
+        f = (_num_obb("fx", c[0]), _num_obb("fy", c[1]))
+        m = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+
+    place: dict[str, float] = {}
+    half = max(bw, bh) / 2.0
+    # The circle's image is an oval, and the colours depend on that oval and on
+    # where the focus goes (GRADIENT.md, *Where a radial stands*).
+    first, second, turn = _oval_axes(m, r)
+    if half > 0.0 and first > 0.0 and math.isfinite(first):
+        # No upper bound: a letter under a gradient as wide as the page has many
+        # times its own size.
+        place["radius"] = 100.0 * first / half
+        aspect = min(max(100.0 * second / first, 0.01), 100.0)
+        # Snapped, so that a circle is one whatever its matrix was made of.
+        if aspect <= 100.0 - 1e-6:
+            place["aspect_ratio"], place["angle"] = aspect, turn
+
+    def part(v: float, at: float, length: float) -> float:
+        return math.floor((v - at) / length * 1e9 + 0.5) / 1e9 if length > 0.0 else 0.5
+
+    x, y = m.apply_point(*c)
+    place["center_x"], place["center_y"] = part(x, bx, bw), part(y, by, bh)
+    if f != c:
+        x, y = m.apply_point(*f)
+        place["focus_x"], place["focus_y"] = part(x, bx, bw), part(y, by, bh)
+    return Gradient(type=GradientType.RADIAL, stops=tuple(stops), **place)
+
+
+def _oval_axes(m: Transform, r: float) -> tuple[float, float, float]:
+    """The half-axes of the oval that `m` makes of a circle of radius `r`, the
+    longer first, and how the longer one is turned: degrees,
+    counter-clockwise, more than -90 and at most 90. Mirrors Rust's
+    `oval_axes`."""
+    # m times its transpose is the oval's quadratic form; its eigenvalues are
+    # the squares.
+    p, q, s = m.a * m.a + m.c * m.c, m.b * m.b + m.d * m.d, m.a * m.b + m.c * m.d
+    first = math.sqrt((p + q) / 2.0 + math.hypot((p - q) / 2.0, s))
+    det = abs(m.a * m.d - m.b * m.c)
+    turn = -math.degrees(0.5 * math.atan2(2.0 * s, p - q))
+    return first * r, det / first * r if first > 0.0 else 0.0, (turn + 180.0 if turn <= -90.0 else turn) + 0.0
 
 
 def _attach_std_gradients(here: dict[str, str], elem: Element) -> Element:

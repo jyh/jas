@@ -903,16 +903,56 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
         }
         return Gradient(type: .linear, angle: angle, stops: stops)
     }
-    let half = max(bw, bh) / 2
-    let r: Double
+    // The file's circle, and the matrix that lays it on the page: a gradient's
+    // own transform, and the shape's box where the circle is said in parts of it.
+    let own = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
+    let c: (Double, Double), f: (Double, Double), r: Double, m: Transform
     if def.userSpace {
-        let vpDiag = hypot(vpW, vpH) / 2.0.squareRoot()
-        r = lenUsu("r", 0.5, vpDiag)
+        c = (lenUsu("cx", 0.5, vpW), lenUsu("cy", 0.5, vpH))
+        r = lenUsu("r", 0.5, hypot(vpW, vpH) / 2.0.squareRoot())
+        f = (def.attrs["fx"] == nil ? c.0 : lenUsu("fx", 0.5, vpW), def.attrs["fy"] == nil ? c.1 : lenUsu("fy", 0.5, vpH))
+        m = own
     } else {
-        r = numObb("r", 0.5) * max(bw, bh)
+        c = (numObb("cx", 0.5), numObb("cy", 0.5))
+        r = numObb("r", 0.5)
+        f = (numObb("fx", c.0), numObb("fy", c.1))
+        m = Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(own)
     }
-    let radius = half > 0 ? min(max(100 * r / half, 1), 1000) : 100
-    return Gradient(type: .radial, stops: def.stops, radius: radius)
+    var g = Gradient(type: .radial, stops: def.stops)
+    let half = max(bw, bh) / 2
+    // The circle's image is an oval, and the colours depend on that oval and on
+    // where the focus goes (GRADIENT.md, *Where a radial stands*).
+    let (first, second, turn) = ovalAxes(m, r)
+    if half > 0, first > 0, first.isFinite {
+        // No upper bound: a letter under a gradient as wide as the page has many
+        // times its own size.
+        g.radius = 100 * first / half
+        g.aspectRatio = min(max(100 * second / first, 0.01), 100)
+        // Snapped, so that a circle is one whatever its matrix was made of.
+        if g.aspectRatio > 100 - 1e-6 { g.aspectRatio = 100 } else { g.angle = turn }
+    }
+    func part(_ v: Double, _ at: Double, _ len: Double) -> Double { len > 0 ? ((v - at) / len * 1e9).rounded() / 1e9 : 0.5 }
+    let at = m.applyPoint(c.0, c.1)
+    g.centerX = part(at.0, bx, bw)
+    g.centerY = part(at.1, by, bh)
+    if f != c {
+        let at = m.applyPoint(f.0, f.1)
+        g.focusX = part(at.0, bx, bw)
+        g.focusY = part(at.1, by, bh)
+    }
+    return g
+}
+
+/// The half-axes of the oval that `m` makes of a circle of radius `r`, the longer
+/// first, and how the longer one is turned: degrees, counter-clockwise, more than
+/// -90 and at most 90. Mirrors Rust's `oval_axes`.
+private func ovalAxes(_ m: Transform, _ r: Double) -> (first: Double, second: Double, turn: Double) {
+    // m mᵀ is the oval's quadratic form; its eigenvalues are the squares.
+    let p = m.a * m.a + m.c * m.c, q = m.b * m.b + m.d * m.d, s = m.a * m.b + m.c * m.d
+    let first = ((p + q) / 2 + hypot((p - q) / 2, s)).squareRoot()
+    let det = abs(m.a * m.d - m.b * m.c)
+    let turn = -(0.5 * atan2(2 * s, p - q)) * 180 / Double.pi
+    return (first * r, first > 0 ? det / first * r : 0, (turn <= -90 ? turn + 180 : turn) + 0.0)
 }
 
 /// The standard gradient elements the export in progress has written, so
@@ -951,8 +991,18 @@ private func standardGradientXml(_ id: String, _ g: Gradient, _ bbox: GradientBB
         let (dx, dy) = (cos(rad) * hd, -sin(rad) * hd)
         xml = "    <linearGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" x1=\"\(fmtFull(px(cx - dx)))\" y1=\"\(fmtFull(px(cy - dy)))\" x2=\"\(fmtFull(px(cx + dx)))\" y2=\"\(fmtFull(px(cy + dy)))\">\n"
     } else {
-        let r = g.circleRadius(bw, bh)
-        xml = "    <radialGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" cx=\"\(fmtFull(px(cx)))\" cy=\"\(fmtFull(px(cy)))\" r=\"\(fmtFull(px(r)))\">\n"
+        let place = g.place(on: bbox)
+        // An oval is said as a circle on the origin of its own frame.
+        let (at, focus, frame) = place.circle
+        xml = "    <radialGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" cx=\"\(fmtFull(px(at.x)))\" cy=\"\(fmtFull(px(at.y)))\" r=\"\(fmtFull(px(place.first)))\""
+        if g.focusX != nil || g.focusY != nil {
+            xml += " fx=\"\(fmtFull(px(focus.x)))\" fy=\"\(fmtFull(px(focus.y)))\""
+        }
+        if let m = frame {
+            let line = [m.a, m.b, m.c, m.d].map(fmtFull) + [fmtFull(px(m.e)), fmtFull(px(m.f))]
+            xml += " gradientTransform=\"matrix(\(line.joined(separator: " ")))\""
+        }
+        xml += ">\n"
     }
     for st in g.stops {
         let (r, gr, b, a) = (Color.fromHex(st.color) ?? .black).toRgba()

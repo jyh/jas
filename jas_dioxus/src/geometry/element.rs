@@ -497,6 +497,30 @@ fn default_center() -> f64 {
     0.5
 }
 
+/// A radial gradient on a box: an oval, and the point its colours start from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RadialPlace {
+    pub center: (f64, f64),
+    /// Where the first stop is.
+    pub focus: (f64, f64),
+    /// The first half-axis.
+    pub first: f64,
+    /// The second half-axis as a part of the first.
+    pub ratio: f64,
+    /// How the first half-axis is turned: degrees, counter-clockwise.
+    pub angle: f64,
+}
+
+impl RadialPlace {
+    /// The oval's own frame, in which it is a circle of radius `first` on the
+    /// origin. None for a circle, which needs no frame.
+    pub fn frame(&self) -> Option<Transform> {
+        (self.ratio != 1.0).then(|| {
+            Transform::rotate(-self.angle).multiply(&Transform::scale(1.0, self.ratio)).translated(self.center.0, self.center.1)
+        })
+    }
+}
+
 impl Default for Gradient {
     fn default() -> Self {
         Self {
@@ -544,11 +568,16 @@ impl Gradient {
         Gradient { radius: self.aspect_ratio, aspect_ratio: 100.0, angle: 0.0, ..self }
     }
 
-    /// The radius of the circle that a radial is drawn as on a box `w` by `h`.
-    /// The oval is not drawn yet: its two numbers make one circle, as they did
-    /// when they were one (GRADIENT.md, the four steps).
-    pub(crate) fn circle_radius(&self, w: f64, h: f64) -> f64 {
-        (w.max(h) / 2.0) * (self.radius / 100.0 * self.aspect_ratio / 100.0).max(0.01)
+    /// Where a radial stands on a box (GRADIENT.md, *Where a radial stands*).
+    pub(crate) fn place_on(&self, (x, y, w, h): (f64, f64, f64, f64)) -> RadialPlace {
+        let at = |fx: f64, fy: f64| (x + w * fx, y + h * fy);
+        RadialPlace {
+            center: at(self.center_x, self.center_y),
+            focus: at(self.focus_x.unwrap_or(self.center_x), self.focus_y.unwrap_or(self.center_y)),
+            first: (w.max(h) / 2.0) * (self.radius / 100.0).max(1e-4),
+            ratio: (self.aspect_ratio / 100.0).max(1e-4),
+            angle: self.angle,
+        }
     }
 
     /// The seed table's gradient (GRADIENT.md §Promotion to gradient): from a
