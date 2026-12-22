@@ -1,0 +1,124 @@
+{
+  "_doc": [
+    "Letter-spacing follows extended grapheme clusters (UAX #29), not Unicode scalars.",
+    "Measured in Chrome 159 (20px Arial, letterSpacing=10px): decomposed 'cafés' takes 5 spacings (same as precomposed 'cafés' and plain 'cafes'), Hebrew 'שָל' takes 2, family emoji + letter '👨‍👩‍👧a' takes 2, Devanagari 'क्षि' takes 1.",
+    "Each port tests every case unspaced, spaced (0.5em), 0em control (bit-for-bit equal to unspaced), and text-anchor=middle.",
+    "cases_unicode_17: words whose letters are joined by rules that Unicode added after 15.1 (the stacks of Khmer, Myanmar, Balinese and Javanese). Rust and the reference read them, and Chrome 159 has the Khmer word and the Myanmar stack the same. Swift's own library does not know these rules yet, so Swift does not read this list."
+  ],
+  "spacing_em": 0.5,
+  "font_size_svg": "40",
+  "cases": [
+    {
+      "name": "decomposed_cafes",
+      "text": "cafés",
+      "expected_spacings": 5,
+      "scalar_count": 6,
+      "chrome_20px_arial": {
+        "letter_spacing_px": 10.0,
+        "unspaced_width": 47.803,
+        "spaced_width": 97.803,
+        "caret_after_accent_cursor": 5,
+        "caret_after_accent_unspaced": 37.803,
+        "caret_after_accent_spaced": 77.803
+      }
+    },
+    {
+      "name": "precomposed_cafes",
+      "text": "cafés",
+      "expected_spacings": 5,
+      "scalar_count": 5
+    },
+    {
+      "name": "plain_cafes",
+      "text": "cafes",
+      "expected_spacings": 5,
+      "scalar_count": 5
+    },
+    {
+      "name": "hebrew_with_point",
+      "text": "שָל",
+      "expected_spacings": 2,
+      "scalar_count": 3
+    },
+    {
+      "name": "family_emoji_and_letter",
+      "text": "👨‍👩‍👧a",
+      "expected_spacings": 2,
+      "scalar_count": 6
+    },
+    {
+      "name": "devanagari_conjunct",
+      "text": "क्षि",
+      "expected_spacings": 1,
+      "scalar_count": 4
+    },
+    {
+      "name": "thai_sara_am",
+      "text": "น้ำ",
+      "expected_spacings": 1,
+      "scalar_count": 3
+    },
+    {
+      "name": "lao_sara_am",
+      "text": "ນ້ຳ",
+      "expected_spacings": 1,
+      "scalar_count": 3
+    },
+    {
+      "name": "flag_and_letter",
+      "text": "🇺🇸a",
+      "expected_spacings": 2,
+      "scalar_count": 3
+    },
+    {
+      "name": "flag_zwj_man",
+      "text": "🇺🇸‍👨",
+      "expected_spacings": 2,
+      "scalar_count": 4
+    },
+    {
+      "name": "myanmar_tall_aa",
+      "text": "ကါ",
+      "expected_spacings": 2,
+      "scalar_count": 2
+    },
+    {
+      "name": "arabic_number_sign",
+      "text": "؀1",
+      "expected_spacings": 1,
+      "scalar_count": 2
+    },
+    {
+      "name": "head_shaking_and_letter",
+      "text": "🙂‍↔️a",
+      "expected_spacings": 2,
+      "scalar_count": 5
+    }
+  ],
+  "cases_unicode_17": [
+    {
+      "name": "khmer_word",
+      "text": "ខ្មែរ",
+      "expected_spacings": 2,
+      "scalar_count": 5
+    },
+    {
+      "name": "myanmar_stack",
+      "text": "က္က",
+      "expected_spacings": 1,
+      "scalar_count": 3
+    },
+    {
+      "name": "balinese_stack",
+      "text": "ᬓ᭄ᬓ",
+      "expected_spacings": 1,
+      "scalar_count": 3
+    },
+    {
+      "name": "javanese_stack",
+      "text": "ꦏ꧀ꦏ",
+      "expected_spacings": 1,
+      "scalar_count": 3
+    }
+  ]
+}

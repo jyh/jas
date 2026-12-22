@@ -167,12 +167,17 @@ pub fn along_path<'a>(
     let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
     let spacing = path_spacing(e);
     let (mut out, mut at) = (vec![], e.start_offset * total);
-    for t in e.tspans.iter().filter(|t| !t.content.is_empty()) {
+    let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
+    // What stands after each character, read over the whole text as the caret has it: a
+    // mark that begins a range is still part of the letter before it.
+    let content = shown.concat();
+    let mut after = crate::algorithms::text_layout::add_grapheme_spacing(
+        &content, vec![0.0; content.chars().count()], spacing).into_iter();
+    for (t, shown) in e.tspans.iter().zip(&shown).filter(|(t, _)| !t.content.is_empty()) {
         let face = over(base.clone(), t);
         let measure = measurer(&face)?;
         let lines = lines_worn(&e.text_decoration, t, face.size);
-        let shown = in_case(&e.text_transform, &e.font_variant, t);
-        for (c, width) in shown.chars().zip(letter_widths(&shown, &*measure)) {
+        for ((c, width), spacing) in shown.chars().zip(letter_widths(shown, &*measure)).zip(after.by_ref()) {
             let text = c.to_string();
             let middle = (at + width / 2.0) / total;
             // None is past a path of no length, as no number is.
@@ -188,7 +193,7 @@ pub fn along_path<'a>(
     Some(out)
 }
 
-/// The spacing after each letter of a type on a path.
+/// The spacing after each letter of a type on a path (a mark is part of its letter).
 fn path_spacing(e: &crate::geometry::element::TextPathElem) -> f64 {
     let em = |v: &str| crate::geometry::tspan::parse_em_as_thousandths(v).unwrap_or(0.0);
     (em(&e.letter_spacing) + em(&e.kerning)) * e.font_size / 1000.0
@@ -201,9 +206,13 @@ pub fn path_letter_widths(
     measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
 ) -> Vec<f64> {
     let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
-    e.tspans.iter().flat_map(|t| {
-        letter_widths(&in_case(&e.text_transform, &e.font_variant, t), &*measurer(&over(base.clone(), t)))
-    }).map(|w| w + path_spacing(e)).collect()
+    let spacing = path_spacing(e);
+    let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
+    let content = shown.concat();
+    let widths: Vec<f64> = e.tspans.iter().zip(&shown).flat_map(|(t, text)| {
+        letter_widths(text, &*measurer(&over(base.clone(), t)))
+    }).collect();
+    crate::algorithms::text_layout::add_grapheme_spacing(&content, widths, spacing)
 }
 
 /// An element baseline shift as `(size_scale, y_shift)`, the flat path's
@@ -687,10 +696,11 @@ fn layout_as_drawn_with_case(
     let shown: Vec<String> = e.tspans.iter().map(|t| if apply_case { cased(e, t) } else { t.content.clone() }).collect();
     let content = shown.concat();
     let widths: Option<Vec<f64>> = (!e.render_is_flat() || spacing != 0.0).then(|| {
-        e.tspans.iter().zip(&shown).filter(|(_, text)| !text.is_empty()).flat_map(|(t, text)| {
+        let raw: Vec<f64> = e.tspans.iter().zip(&shown).filter(|(_, text)| !text.is_empty()).flat_map(|(t, text)| {
             let m = measurer(&run_face(e, t, scale));
-            letter_widths(text, &*m).into_iter().map(|w| w + spacing).collect::<Vec<_>>()
-        }).collect()
+            letter_widths(text, &*m)
+        }).collect();
+        crate::algorithms::text_layout::add_grapheme_spacing(&content, raw, spacing)
     });
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(&e.tspans, &shown, &content, e.is_area_text());
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
@@ -958,8 +968,9 @@ pub fn plan(
     for (t, text) in e.tspans.iter().zip(&shown) {
         if text.is_empty() { continue; }
         let m = measurer(&run_face(e, t, scale))?;
-        widths.extend(letter_widths(text, &*m).into_iter().map(|w| w + spacing));
+        widths.extend(letter_widths(text, &*m));
     }
+    let widths = crate::algorithms::text_layout::add_grapheme_spacing(&content, widths, spacing);
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(
         &e.tspans, &shown, &content, e.is_area_text());
@@ -1040,6 +1051,20 @@ mod tests {
         for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
         // 15 and 22.5 pt: A is 0.65 - 0.05 of the size, and 0.1 of the text's own after it.
         assert!((widths[0] - (0.6 * 15.0 + 1.5)).abs() < 1e-9 && (widths[4] - (0.65 * 22.5 + 1.5)).abs() < 1e-9, "{widths:?}");
+    }
+
+    /// A mark that begins a range is still part of the letter before it: the letter is
+    /// spaced once, where it is drawn as where the caret stands.
+    #[test]
+    fn a_mark_that_begins_a_range_of_a_path_is_spaced_with_its_letter() {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\"><text font-family=\"Arial\" font-size=\"20\" letter-spacing=\"0.5em\"><textPath path=\"M0,50 L400,50\">e<tspan font-size=\"30\">\u{301}s</tspan>x</textPath></text></svg>";
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else { panic!("a text on a path") };
+        let drawn = along_path(&e, &|f| Some(fixed(f.size))).unwrap();
+        let widths = path_letter_widths(&e, &|f| fixed(f.size));
+        let edges: Vec<f64> = widths.iter().scan(0.0, |at, w| { *at += w; Some(*at - w) }).collect();
+        assert_eq!(drawn.iter().map(|l| l.spacing).collect::<Vec<_>>(), [0.0, 7.5, 7.5, 7.5], "once after each letter, to the bit");
+        for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
     }
 
     /// Three tspans, "aa " + "BBBB" (wide) + " cc", wrapping at 120: line 1

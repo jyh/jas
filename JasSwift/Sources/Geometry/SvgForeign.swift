@@ -740,6 +740,7 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           // Two opacities multiply, two blend modes are two steps, and a live
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
+          cssTransformPendingAttrs.allSatisfy({ node.said($0) == nil && only.said($0) == nil }),
           node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
           ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
@@ -792,79 +793,540 @@ func viewBox(_ node: XMLElement) -> [Double]? {
     node.said("viewBox").flatMap(parseViewBox)
 }
 
+let cssTransformAttr = "_css_transform"
+let cssTransformOriginAttr = "_css_transform_origin"
+let cssTransformBoxAttr = "_css_transform_box"
+private let cssTransformPendingAttrs = [
+    cssTransformAttr,
+    cssTransformOriginAttr,
+    cssTransformBoxAttr,
+    "transform-origin",
+]
+
+private func isAsciiOnly(_ s: String) -> Bool {
+    s.utf8.allSatisfy { $0 < 128 }
+}
+
+private func splitCssNumberAndUnit(_ raw: String) -> (Double, String)? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    let bytes = Array(s.utf8)
+    var i = 0
+    if bytes[i] == UInt8(ascii: "+") || bytes[i] == UInt8(ascii: "-") { i += 1 }
+    let intStart = i
+    while i < bytes.count, bytes[i] >= UInt8(ascii: "0"), bytes[i] <= UInt8(ascii: "9") { i += 1 }
+    var hasDigits = i > intStart
+    if i < bytes.count, bytes[i] == UInt8(ascii: ".") {
+        i += 1
+        let fracStart = i
+        while i < bytes.count, bytes[i] >= UInt8(ascii: "0"), bytes[i] <= UInt8(ascii: "9") { i += 1 }
+        hasDigits = hasDigits || (i > fracStart)
+    }
+    if !hasDigits { return nil }
+    if i < bytes.count, bytes[i] == UInt8(ascii: "e") || bytes[i] == UInt8(ascii: "E") {
+        var j = i + 1
+        if j < bytes.count, bytes[j] == UInt8(ascii: "+") || bytes[j] == UInt8(ascii: "-") { j += 1 }
+        let expStart = j
+        while j < bytes.count, bytes[j] >= UInt8(ascii: "0"), bytes[j] <= UInt8(ascii: "9") { j += 1 }
+        if j > expStart { i = j }
+    }
+    let numStr = String(decoding: bytes[..<i], as: UTF8.self)
+    guard let v = parseSvgNumberStrict(numStr) else { return nil }
+    let unitBytes = bytes[i...]
+    guard unitBytes.allSatisfy({ $0 < 128 }) else { return nil }
+    let unit = String(decoding: unitBytes, as: UTF8.self)
+    return (v, unit)
+}
+
+private func parseCssLengthOrPct(_ raw: String, _ whole: Double, _ font: Double, allowUnitless: Bool) -> Double? {
+    guard let (v, unit) = splitCssNumberAndUnit(raw) else { return nil }
+    if unit.isEmpty {
+        return (allowUnitless || v == 0.0) ? v : nil
+    }
+    if unit == "%" {
+        let out = v * whole / 100.0
+        return out.isFinite ? out : nil
+    }
+    let out: Double
+    switch unit.lowercased() {
+    case "px": out = v
+    case "in": out = v * 96.0
+    case "cm": out = v * (96.0 / 2.54)
+    case "mm": out = v * (96.0 / 25.4)
+    case "pt": out = v * (96.0 / 72.0)
+    case "pc": out = v * 16.0
+    case "em", "rem": out = v * font
+    case "ex", "ch": out = v * (font / 2.0)
+    default: return nil
+    }
+    return out.isFinite ? out : nil
+}
+
+private func parseCssLengthOnly(_ raw: String, _ font: Double, allowUnitless: Bool) -> Double? {
+    guard let (_, unit) = splitCssNumberAndUnit(raw), unit != "%" else { return nil }
+    return parseCssLengthOrPct(raw, 0.0, font, allowUnitless: allowUnitless)
+}
+
+private func parseCssAngleDeg(_ raw: String) -> Double? {
+    guard let (v, unit) = splitCssNumberAndUnit(raw) else { return nil }
+    if unit.isEmpty {
+        return v == 0.0 ? 0.0 : nil
+    }
+    let out: Double
+    switch unit.lowercased() {
+    case "deg": out = v
+    case "grad": out = v * 0.9
+    case "rad": out = v * (180.0 / Double.pi)
+    case "turn": out = v * 360.0
+    default: return nil
+    }
+    return out.isFinite ? out : nil
+}
+
+private func parseCssScaleArg(_ raw: String) -> Double? {
+    guard let (v, unit) = splitCssNumberAndUnit(raw) else { return nil }
+    if unit.isEmpty { return v }
+    if unit == "%" {
+        let out = v / 100.0
+        return out.isFinite ? out : nil
+    }
+    return nil
+}
+
+private enum CssTransformParsed {
+    case clear
+    case matrix(Transform)
+}
+
+private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double, _ font: Double) -> CssTransformParsed? {
+    var rest = trimSvgWs(val)
+    if rest.isEmpty { return nil }
+    if isAsciiOnly(rest) {
+        let low = rest.lowercased()
+        if low == "none" || low == "initial" || low == "unset" || low == "revert" {
+            return .clear
+        }
+    }
+    var acc: Transform? = nil
+    while !rest.isEmpty {
+        guard let open = rest.firstIndex(of: "("), open > rest.startIndex else { return nil }
+        let nameRaw = String(rest[..<open])
+        guard isAsciiOnly(nameRaw),
+              nameRaw.utf8.allSatisfy({ ($0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "z")) || ($0 >= UInt8(ascii: "A") && $0 <= UInt8(ascii: "Z")) })
+        else { return nil }
+        let afterOpen = rest.index(after: open)
+        guard let close = rest[afterOpen...].firstIndex(of: ")") else { return nil }
+        let inner = String(rest[afterOpen..<close])
+        if inner.contains("(") { return nil }
+        let parts = inner.split(separator: ",", omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
+        if parts.isEmpty || parts.contains(where: { $0.isEmpty }) { return nil }
+        let name = nameRaw.lowercased()
+        let f: Transform
+        switch (name, parts.count) {
+        case ("matrix", 6):
+            guard let a = parseSvgNumberStrict(parts[0]),
+                  let b = parseSvgNumberStrict(parts[1]),
+                  let c = parseSvgNumberStrict(parts[2]),
+                  let d = parseSvgNumberStrict(parts[3]),
+                  let e = parseSvgNumberStrict(parts[4]),
+                  let ff = parseSvgNumberStrict(parts[5]) else { return nil }
+            f = Transform(a: a, b: b, c: c, d: d, e: e, f: ff)
+        case ("translate", 1):
+            guard let tx = parseCssLengthOrPct(parts[0], refW, font, allowUnitless: false) else { return nil }
+            f = .translate(tx, 0)
+        case ("translate", 2):
+            guard let tx = parseCssLengthOrPct(parts[0], refW, font, allowUnitless: false),
+                  let ty = parseCssLengthOrPct(parts[1], refH, font, allowUnitless: false) else { return nil }
+            f = .translate(tx, ty)
+        case ("translatex", 1):
+            guard let tx = parseCssLengthOrPct(parts[0], refW, font, allowUnitless: false) else { return nil }
+            f = .translate(tx, 0)
+        case ("translatey", 1):
+            guard let ty = parseCssLengthOrPct(parts[0], refH, font, allowUnitless: false) else { return nil }
+            f = .translate(0, ty)
+        case ("scale", 1):
+            guard let s = parseCssScaleArg(parts[0]) else { return nil }
+            f = .scale(s, s)
+        case ("scale", 2):
+            guard let sx = parseCssScaleArg(parts[0]), let sy = parseCssScaleArg(parts[1]) else { return nil }
+            f = .scale(sx, sy)
+        case ("scalex", 1):
+            guard let sx = parseCssScaleArg(parts[0]) else { return nil }
+            f = .scale(sx, 1)
+        case ("scaley", 1):
+            guard let sy = parseCssScaleArg(parts[0]) else { return nil }
+            f = .scale(1, sy)
+        case ("rotate", 1):
+            guard let deg = parseCssAngleDeg(parts[0]) else { return nil }
+            f = .rotate(deg)
+        case ("skew", 1):
+            guard let ax = parseCssAngleDeg(parts[0]) else { return nil }
+            let kx = tan(ax * (Double.pi / 180.0))
+            guard kx.isFinite else { return nil }
+            f = .shear(kx, 0)
+        case ("skew", 2):
+            guard let ax = parseCssAngleDeg(parts[0]), let ay = parseCssAngleDeg(parts[1]) else { return nil }
+            let kx = tan(ax * (Double.pi / 180.0))
+            let ky = tan(ay * (Double.pi / 180.0))
+            guard kx.isFinite && ky.isFinite else { return nil }
+            f = .shear(kx, ky)
+        case ("skewx", 1):
+            guard let ax = parseCssAngleDeg(parts[0]) else { return nil }
+            let kx = tan(ax * (Double.pi / 180.0))
+            guard kx.isFinite else { return nil }
+            f = .shear(kx, 0)
+        case ("skewy", 1):
+            guard let ay = parseCssAngleDeg(parts[0]) else { return nil }
+            let ky = tan(ay * (Double.pi / 180.0))
+            guard ky.isFinite else { return nil }
+            f = .shear(0, ky)
+        default:
+            return nil
+        }
+        guard f.a.isFinite && f.b.isFinite && f.c.isFinite && f.d.isFinite && f.e.isFinite && f.f.isFinite else {
+            return nil
+        }
+        acc = acc.map { $0.multiply(f) } ?? f
+        rest = trimSvgWs(String(rest[rest.index(after: close)...]))
+    }
+    return acc.map { .matrix($0) }
+}
+
+private enum CssTransformBox {
+    case viewBox
+    case fillBox
+    case strokeBox
+}
+
+private func parseCssTransformBox(_ val: String) -> CssTransformBox? {
+    let s = trimSvgWs(val)
+    guard isAsciiOnly(s) else { return nil }
+    switch s.lowercased() {
+    case "view-box", "initial", "unset", "revert": return .viewBox
+    case "fill-box", "content-box": return .fillBox
+    case "stroke-box", "border-box": return .strokeBox
+    default: return nil
+    }
+}
+
+private func parseCssTransformOrigin(
+    _ val: String,
+    _ refX: Double,
+    _ refY: Double,
+    _ refW: Double,
+    _ refH: Double,
+    _ font: Double,
+    allowUnitless: Bool
+) -> (Double, Double)? {
+    let s = trimSvgWs(val)
+    if s.isEmpty { return nil }
+    let tokens = s.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\u{0C}" })
+        .map(String.init)
+    if tokens.isEmpty || tokens.count > 3 { return nil }
+    if tokens.count == 1 && isAsciiOnly(tokens[0]) {
+        let low = tokens[0].lowercased()
+        if low == "initial" || low == "unset" || low == "revert" {
+            return (refX, refY)
+        }
+    }
+    enum Kind { case h, v, c, l }
+    func kindOf(_ tok: String) -> Kind {
+        guard isAsciiOnly(tok) else { return .l }
+        switch tok.lowercased() {
+        case "left", "right": return .h
+        case "top", "bottom": return .v
+        case "center": return .c
+        default: return .l
+        }
+    }
+    func evalX(_ tok: String) -> Double? {
+        if isAsciiOnly(tok) {
+            switch tok.lowercased() {
+            case "left": return 0.0
+            case "center": return 0.5 * refW
+            case "right": return refW
+            default: break
+            }
+        }
+        return parseCssLengthOrPct(tok, refW, font, allowUnitless: allowUnitless)
+    }
+    func evalY(_ tok: String) -> Double? {
+        if isAsciiOnly(tok) {
+            switch tok.lowercased() {
+            case "top": return 0.0
+            case "center": return 0.5 * refH
+            case "bottom": return refH
+            default: break
+            }
+        }
+        return parseCssLengthOrPct(tok, refH, font, allowUnitless: allowUnitless)
+    }
+    if tokens.count == 1 {
+        if kindOf(tokens[0]) == .v {
+            guard let dy = evalY(tokens[0]) else { return nil }
+            return (refX + 0.5 * refW, refY + dy)
+        }
+        guard let dx = evalX(tokens[0]) else { return nil }
+        return (refX + dx, refY + 0.5 * refH)
+    }
+    if tokens.count == 3 {
+        guard parseCssLengthOnly(tokens[2], font, allowUnitless: allowUnitless) != nil else { return nil }
+    }
+    let k0 = kindOf(tokens[0]), k1 = kindOf(tokens[1])
+    let dx: Double?
+    let dy: Double?
+    if (k0 == .h || k0 == .c || k0 == .l) && (k1 == .v || k1 == .c || k1 == .l) {
+        dx = evalX(tokens[0])
+        dy = evalY(tokens[1])
+    } else if (k0 == .v && (k1 == .h || k1 == .c)) || (k0 == .c && k1 == .h) {
+        dx = evalX(tokens[1])
+        dy = evalY(tokens[0])
+    } else {
+        return nil
+    }
+    guard let x = dx, let y = dy else { return nil }
+    return (refX + x, refY + y)
+}
+
+func isValidCssTransform(_ val: String) -> Bool {
+    parseCssTransformList(val, 100.0, 100.0, 16.0) != nil
+}
+
+func isValidCssTransformOrigin(_ val: String) -> Bool {
+    parseCssTransformOrigin(val, 0.0, 0.0, 100.0, 100.0, 16.0, allowUnitless: false) != nil
+}
+
+func isValidCssTransformBox(_ val: String) -> Bool {
+    parseCssTransformBox(val) != nil
+}
+
+private func nodeNeedsBBoxTransform(_ node: XMLElement) -> Bool {
+    guard let raw = node.said(cssTransformBoxAttr), let tb = parseCssTransformBox(raw) else { return false }
+    return tb == .fillBox || tb == .strokeBox
+}
+
+private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
+    func get(_ k: String) -> Double { node.said(k).flatMap(parseSvgNumberStrict) ?? 0.0 }
+    var b: (Double, Double, Double, Double)
+    switch node.tag {
+    case "rect":
+        b = (get("x"), get("y"), max(0.0, get("width")), max(0.0, get("height")))
+    case "circle":
+        let cx = get("cx"), cy = get("cy"), r = max(0.0, get("r"))
+        b = (cx - r, cy - r, 2.0 * r, 2.0 * r)
+    case "ellipse":
+        let cx = get("cx"), cy = get("cy"), rx = max(0.0, get("rx")), ry = max(0.0, get("ry"))
+        b = (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
+    case "line":
+        let x1 = get("x1"), y1 = get("y1"), x2 = get("x2"), y2 = get("y2")
+        b = (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
+    case "polyline", "polygon":
+        let nums = SvgNumbers(node.said("points") ?? "").list()
+        if nums.count < 2 { return nil }
+        var minX = Double.infinity, maxX = -Double.infinity
+        var minY = Double.infinity, maxY = -Double.infinity
+        var idx = 0
+        while idx + 1 < nums.count {
+            minX = min(minX, nums[idx]); maxX = max(maxX, nums[idx])
+            minY = min(minY, nums[idx + 1]); maxY = max(maxY, nums[idx + 1])
+            idx += 2
+        }
+        b = (minX, minY, maxX - minX, maxY - minY)
+    case "path":
+        let cmds = parsePathD(node.said("d") ?? "")
+        if cmds.isEmpty { return nil }
+        let pb = pathBounds(cmds)
+        let inv = unit > 0.0 ? (1.0 / unit) : 1.0
+        b = (pb.0 * inv, pb.1 * inv, pb.2 * inv, pb.3 * inv)
+    default:
+        return nil
+    }
+    if includeStroke, let stRaw = node.said("stroke") {
+        let st = trimSvgWs(stRaw)
+        if !st.isEmpty && st.lowercased() != "none" {
+            let sw = node.said("stroke-width").flatMap(parseSvgNumberStrict) ?? 1.0
+            if sw > 0.0 {
+                let half = sw * 0.5
+                b = (b.0 - half, b.1 - half, b.2 + sw, b.3 + sw)
+            }
+        }
+    }
+    return b
+}
+
+private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
+    if shapeTags.contains(root.tag) {
+        return leafRefBBox(root, includeStroke: includeStroke, unit: unit)
+    }
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    var anyBox = false
+    var stack: [(XMLElement, Transform?)] = elements(root).reversed().map { ($0, nil) }
+    while let (nd, accTf) = stack.popLast() {
+        if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
+        let ownTf = nd.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
+        let curTf: Transform?
+        if let a = accTf, let b = ownTf { curTf = a.multiply(b) }
+        else { curTf = accTf ?? ownTf }
+        if shapeTags.contains(nd.tag) {
+            if let lb = leafRefBBox(nd, includeStroke: includeStroke, unit: unit) {
+                let tb = transformAABB(lb, curTf)
+                minX = min(minX, tb.0); minY = min(minY, tb.1)
+                maxX = max(maxX, tb.0 + tb.2); maxY = max(maxY, tb.1 + tb.3)
+                anyBox = true
+            }
+        } else {
+            for c in elements(nd).reversed() {
+                stack.append((c, curTf))
+            }
+        }
+    }
+    return anyBox ? (minX, minY, maxX - minX, maxY - minY) : nil
+}
+
+private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ unit: Double) {
+    guard cssTransformPendingAttrs.contains(where: { node.said($0) != nil }) else { return }
+    let cssTf = node.said(cssTransformAttr); node.say(cssTransformAttr, nil)
+    let cssOrigin = node.said(cssTransformOriginAttr); node.say(cssTransformOriginAttr, nil)
+    let cssBox = node.said(cssTransformBoxAttr); node.say(cssTransformBoxAttr, nil)
+    let attrOrigin = node.said("transform-origin"); node.say("transform-origin", nil)
+
+    let tbox = cssBox.flatMap(parseCssTransformBox) ?? .viewBox
+    let (rx, ry, rw, rh): (Double, Double, Double, Double)
+    switch tbox {
+    case .viewBox: (rx, ry, rw, rh) = (0.0, 0.0, refW, refH)
+    case .fillBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: false, unit: unit) ?? (0.0, 0.0, 0.0, 0.0)
+    case .strokeBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: true, unit: unit) ?? (0.0, 0.0, 0.0, 0.0)
+    }
+
+    let tfOpt: Transform?
+    if let css = cssTf {
+        switch parseCssTransformList(css, rw, rh, font) {
+        case .some(.clear): tfOpt = nil
+        case .some(.matrix(let m)): tfOpt = m
+        case .none: tfOpt = node.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
+        }
+    } else {
+        tfOpt = node.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
+    }
+
+    guard var tf = tfOpt else {
+        node.say("transform", nil)
+        return
+    }
+
+    let (ox, oy): (Double, Double)
+    if let co = cssOrigin {
+        (ox, oy) = parseCssTransformOrigin(co, rx, ry, rw, rh, font, allowUnitless: false) ?? (rx, ry)
+    } else if let ao = attrOrigin {
+        (ox, oy) = parseCssTransformOrigin(ao, rx, ry, rw, rh, font, allowUnitless: true) ?? (rx, ry)
+    } else {
+        (ox, oy) = (rx, ry)
+    }
+
+    if ox != 0.0 || oy != 0.0 {
+        tf = tf.aroundPoint(ox, oy)
+    }
+    node.say("transform", "matrix(\(fmtFull(tf.a)),\(fmtFull(tf.b)),\(fmtFull(tf.c)),\(fmtFull(tf.d)),\(fmtFull(tf.e)),\(fmtFull(tf.f)))")
+}
+
 private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
-    var stack: [(XMLElement, Above, Bool)] = [(root, rootAbove, isRoot)]
-    while let (node, above, nodeIsRoot) = stack.popLast() {
-        var here = above
-        var settledLeaf = false
-        while true {
-            here = above
-            openFont(node)
-            takeNamed(node, &here)
-            let tag = node.tag
-            // Here it is known what a use's place is a part of, and what the shapes it
-            // opened into take.
-            let opened = node.said(openedMark)
-            if opened == "" {
-                let kids = elements(node)
-                if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
-                    let copy = kids[0]
-                    copy.say(svgSoftVpClipAttr, nil)
-                    if softDepth < 8, here.wide > 0, here.tall > 0 {
-                        let probe = cloneXmlElement(copy, stripIds: false)
-                        settleNode(probe, here, root: false, softDepth: softDepth + 1)
-                        if softSymbolCrossesViewport(probe, wide: here.wide, tall: here.tall) {
-                            copy.name = "svg"
+    enum Step {
+        case enter(XMLElement, Above, Bool)
+        case exit(XMLElement, Double, Double, Double, Double)
+    }
+    var stack: [Step] = [.enter(root, rootAbove, isRoot)]
+    while let step = stack.popLast() {
+        switch step {
+        case .exit(let node, let ow, let oh, let of, let ou):
+            settleTransform(node, ow, oh, of, ou)
+            continue
+        case .enter(let node, let above, let nodeIsRoot):
+            var here = above
+            var settledLeaf = false
+            var outerWide = above.wide
+            var outerTall = above.tall
+            while true {
+                here = above
+                openFont(node)
+                takeNamed(node, &here)
+                let tag = node.tag
+                // Here it is known what a use's place is a part of, and what the shapes it
+                // opened into take.
+                let opened = node.said(openedMark)
+                if opened == "" {
+                    let kids = elements(node)
+                    if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
+                        let copy = kids[0]
+                        copy.say(svgSoftVpClipAttr, nil)
+                        if softDepth < 8, here.wide > 0, here.tall > 0 {
+                            let probe = cloneXmlElement(copy, stripIds: false)
+                            settleNode(probe, here, root: false, softDepth: softDepth + 1)
+                            if softSymbolCrossesViewport(probe, wide: here.wide, tall: here.tall) {
+                                copy.name = "svg"
+                            }
                         }
                     }
                 }
-            }
-            if tag == "use" || opened == "" { moveToPlace(node, here) }
-            if opened != nil {
-                node.say(openedMark, "placed")
-                if foldIntoOnlyChild(node, here) { continue }
-                node.say(openedMark, nil)
-            }
-            // A group's `visibility` is for what is in it: here, each shape is hidden
-            // or it is not.
-            if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
-            switch tag {
-            case "a": node.name = "g"
-            case "switch":
-                node.name = "g"
-                let chosen = firstDrawn((node.children ?? []).compactMap { $0 as? XMLElement })
-                for child in (node.children ?? []) where child !== chosen { child.detach() }
-            case "svg" where !nodeIsRoot: openInnerDrawing(node, &here)
-            case "text":
-                settleText(node, here)
-                settledLeaf = true
-            case _ where shapeTags.contains(tag):
-                plainLengths(node, here)
-                if tag == "rect" || tag == "ellipse" { bothCorners(node) }
-                if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
-                writeNamed(node, here.named, paintNames)
-                settledLeaf = true
-            default: break
+                if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && !nodeNeedsBBoxTransform(node) {
+                    settleTransform(node, here.wide, here.tall, here.font, here.unit)
+                }
+                if tag == "use" || opened == "" { moveToPlace(node, here) }
+                if opened != nil {
+                    node.say(openedMark, "placed")
+                    if foldIntoOnlyChild(node, here) { continue }
+                    node.say(openedMark, nil)
+                }
+                // A group's `visibility` is for what is in it: here, each shape is hidden
+                // or it is not.
+                if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
+                outerWide = here.wide
+                outerTall = here.tall
+                switch tag {
+                case "a": node.name = "g"
+                case "switch":
+                    node.name = "g"
+                    let chosen = firstDrawn((node.children ?? []).compactMap { $0 as? XMLElement })
+                    for child in (node.children ?? []) where child !== chosen { child.detach() }
+                case "svg" where !nodeIsRoot: openInnerDrawing(node, &here)
+                case "text":
+                    settleText(node, here)
+                    settleTransform(node, here.wide, here.tall, here.font, here.unit)
+                    settledLeaf = true
+                case _ where shapeTags.contains(tag):
+                    plainLengths(node, here)
+                    if tag == "rect" || tag == "ellipse" { bothCorners(node) }
+                    if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
+                    writeNamed(node, here.named, paintNames)
+                    settleTransform(node, here.wide, here.tall, here.font, here.unit)
+                    settledLeaf = true
+                default: break
+                }
+                if !settledLeaf {
+                    // Inside an `objectBoundingBox` `<clipPath>` or `<mask>`, percentage
+                    // lengths resolve against the [0, 1] unit square rather than the outer
+                    // SVG viewport (SVG 1.1 §14.3.5 / §14.4). Mirrors Rust `foreign::settle_node`.
+                    if (tag == "clipPath" && node.said("clipPathUnits") == "objectBoundingBox")
+                        || (tag == "mask" && node.said("maskContentUnits") == "objectBoundingBox")
+                    {
+                        here.wide = 1.0
+                        here.tall = 1.0
+                    }
+                    // A live shape's paint is its wrapper's and goes no further.
+                    if node.said("data-jas-live") != nil { here.named = [:] }
+                }
+                break
             }
             if !settledLeaf {
-                // Inside an `objectBoundingBox` `<clipPath>` or `<mask>`, percentage
-                // lengths resolve against the [0, 1] unit square rather than the outer
-                // SVG viewport (SVG 1.1 §14.3.5 / §14.4). Mirrors Rust `foreign::settle_node`.
-                if (tag == "clipPath" && node.said("clipPathUnits") == "objectBoundingBox")
-                    || (tag == "mask" && node.said("maskContentUnits") == "objectBoundingBox")
-                {
-                    here.wide = 1.0
-                    here.tall = 1.0
+                if !nodeIsRoot && nodeNeedsBBoxTransform(node) {
+                    stack.append(.exit(node, outerWide, outerTall, here.font, here.unit))
                 }
-                // A live shape's paint is its wrapper's and goes no further.
-                if node.said("data-jas-live") != nil { here.named = [:] }
-            }
-            break
-        }
-        if !settledLeaf, let kids = node.children {
-            for child in kids.reversed() {
-                if let sub = child as? XMLElement {
-                    stack.append((sub, here, false))
+                if let kids = node.children {
+                    for child in kids.reversed() {
+                        if let sub = child as? XMLElement {
+                            stack.append(.enter(sub, here, false))
+                        }
+                    }
                 }
             }
         }

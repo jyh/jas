@@ -12,6 +12,7 @@ from geometry.test_json import document_to_test_json
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_cascade.json")
 GEOMETRY_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_geometry.json")
 SPELLINGS_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "spellings.json")
+TRANSFORM_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_transform.json")
 
 
 def test_svg_css_cascade_corpus():
@@ -24,6 +25,10 @@ def test_svg_css_geometry_corpus():
 
 def test_svg_spellings_corpus():
     _each_twin(SPELLINGS_PATH, 99)
+
+
+def test_svg_css_transform_corpus():
+    _each_twin(TRANSFORM_PATH, 50)
 
 
 def _each_twin(path, floor):

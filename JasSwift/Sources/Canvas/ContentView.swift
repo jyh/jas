@@ -1147,12 +1147,7 @@ private struct BundleToolbarPaneBody: View {
         var stateMap = ws?.stateDefaults() ?? [:]
         stateMap["active_tool"] = yamlToolString(currentTool)
         let icons = ws?.icons() ?? [:]
-        let themeColors: [String: Any] = {
-            guard let t = ws?.theme(),
-                  let base = t["base"] as? [String: Any],
-                  let colors = base["colors"] as? [String: Any] else { return [:] }
-            return colors
-        }()
+        let themeColors = ws?.themeColors(appearance: theme.name) ?? [:]
         let themeSizes: [String: Any] = {
             guard let t = ws?.theme(),
                   let base = t["base"] as? [String: Any],

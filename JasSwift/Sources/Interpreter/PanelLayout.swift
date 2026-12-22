@@ -221,7 +221,7 @@ public enum PanelLayout {
 
     private static func asInt(_ v: Any?) -> Int? {
         guard let v = v, !(v is NSNull) else { return nil }
-        if let n = v as? NSNumber { return n.intValue }
+        if let i = numI(v) { return i }
         if let s = v as? String { return Int(s.trimmingCharacters(in: .whitespaces)) }
         return nil
     }
@@ -286,7 +286,7 @@ public enum PanelLayout {
 
     static func resolveDim(_ v: Any?, _ avail: Int) -> Int? {
         guard let v = v, !(v is NSNull) else { return nil }
-        if let n = v as? NSNumber { return n.intValue }
+        if let i = numI(v) { return i }
         if let s = v as? String {
             let s = s.trimmingCharacters(in: .whitespaces)
             if s.hasSuffix("%") {
@@ -430,7 +430,7 @@ public enum PanelLayout {
     /// CSS 1/2/4-value shorthand -> (top, right, bottom, left), ints.
     static func parsePadding(_ v: Any?) -> (Int, Int, Int, Int) {
         guard let v = v, !(v is NSNull) else { return (0, 0, 0, 0) }
-        if let n = v as? NSNumber { let i = n.intValue; return (i, i, i, i) }
+        if let i = numI(v) { return (i, i, i, i) }
         var parts: [Int] = []
         if let s = v as? String {
             for p in s.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }) {
@@ -462,7 +462,7 @@ public enum PanelLayout {
     /// `_hidden`). A bound-hidden child that kept its width over-subscribed
     /// its row (the Layers rename field squeezed the indent, flask STATUS §617).
     private static func hidden(_ n: [String: Any], _ ctx: [String: Any]) -> Bool {
-        if let vis = n["visible"] as? Bool, vis == false { return true }
+        if let vis = jsonBool(n["visible"]), vis == false { return true }
         let exprs = [n["visible"] as? String,
                      (n["bind"] as? [String: Any])?["visible"] as? String]
         return exprs.compactMap { $0 }.contains { !evaluate($0, context: ctx).toBool() }

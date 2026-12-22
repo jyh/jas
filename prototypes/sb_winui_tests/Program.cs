@@ -814,6 +814,8 @@ static class Program
         Eq("thumbnail: no key is the blank square", "(null)", PanelWire.Thumbnail(null) ?? "(null)");
         Eq("thumbnail: an empty string is the blank square", "(null)", PanelWire.Thumbnail("  ") ?? "(null)");
         Eq("thumbnail: a fragment is not a document", "(null)", PanelWire.Thumbnail("<rect/>") ?? "(null)");
+        Eq("664: the two previews are pictures", "True,True", $"{PanelWire.ShowsPicture("content")},{PanelWire.ShowsPicture("mask")}");
+        Eq("664: a placeholder that declares none keeps its words", "False,False", $"{PanelWire.ShowsPicture(null)},{PanelWire.ShowsPicture("other")}");
         Eq("swatch: null is no colour", "(null)", ShowRgb(PanelWire.SwatchColor(null)));
         // ─────────────────────────────────────────────────────────────
         // §1.2: a dropdown's `items` channel, read from the core's OWN bytes:

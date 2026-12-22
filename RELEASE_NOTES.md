@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — letter-spacing follows each grapheme cluster, not each codepoint (every app and PDF)
+
+**Affects:** Saved drawings with non-zero `letter-spacing` (or numeric `kerning`) on text containing multi-codepoint grapheme clusters — decomposed accents (`e` + combining acute), Hebrew vowel points, ZWJ emoji sequences, or Indic conjuncts (`क्षि`).
+
+**What changed.** Rust layout, canvas wrapping, type-on-a-path, PDF glyph placement, and the Python reference added `letter-spacing` once per Unicode scalar instead of once per extended grapheme cluster (UAX #29), shifting bounds, caret positions, centred lines, line wraps, and printed PDF glyphs by one extra spacing per combining mark or cluster member (Mac Swift/CoreText already counted grapheme clusters). All active ports and PDF export now apply letter-spacing once per extended grapheme cluster, matching Chrome; text with zero letter-spacing is unchanged.
+
+**Pinned by:** `test_fixtures/text_bounds/letter_spacing_graphemes.json` (read by Rust, Swift, and Python), `pdf_letter_spacing_follows_grapheme_clusters_like_canvas`, and `caret_after_decomposed_accent_matches_chrome_with_letter_spacing` (Rust).
+
 ## 2026-12-22 — a number that ends in a point is no number, and a path in CSS is taken whole or not at all (every app)
 
 **Affects:** SVG files edited by hand, or from other programs, with a number such as `30.`
@@ -37,6 +45,30 @@ fault. An escape in a CSS path that names a letter by its number (`\4d` for `M`)
 
 **Pinned by:** `test_fixtures/svg_css/spellings.json` and `test_fixtures/svg_css/css_geometry.json`,
 read by Rust, Swift, and Python.
+
+## 2026-12-22 — SVG CSS `transform`, `transform-origin`, and `transform-box` are read in every app
+
+**Affects:** SVG files that set `transform`, `transform-origin`, or `transform-box` in inline `style="..."` or `<style>` rules, or set a `transform-origin` presentation attribute on a shape, group, or text element.
+
+**What changed.** CSS `transform`, `transform-origin`, and `transform-box` declarations were previously ignored by all three SVG readers, and `transform-origin` attributes had no effect. All three readers (`jas_dioxus/src/geometry/svg{,/foreign}.rs`, `JasSwift/Sources/Geometry/Svg{,Foreign}.swift`, and `jas/geometry/svg.py`) now evaluate CSS `transform` (`matrix`, `translate`/`translateX`/`translateY`, `scale`/`scaleX`/`scaleY`, `rotate`, `skew`/`skewX`/`skewY`, `none`, and CSS-wide reset keywords with strict CSS unit/comma rules and cascade precedence over the SVG `transform` attribute), `transform-origin` (both presentation attribute and CSS property, keywords/lengths/percentages), and CSS `transform-box` (`view-box`, `fill-box`/`content-box`, `stroke-box`/`border-box`). Invalid CSS declarations are ignored so lower-priority CSS rules or presentation attributes stand.
+
+**Pinned by:** `test_fixtures/svg_css/css_transform.json` (63 Chrome-verified twin cases), executed by `svg_css_transform_corpus` (Rust), `svgCssTransformCorpus` (Swift), and `test_svg_css_transform_corpus` (Python), plus the updated `test_fixtures/svg/css_class_paint{,_inlined}.svg` and `test_fixtures/expected/css_class_paint{,_inlined}.json` goldens.
+
+## 2026-12-22 — text filled with a gradient opens with the gradient's first stop colour (every app)
+
+**Affects:** SVG files that fill `<text>`, `<tspan>`, or `<textPath>` with a standard gradient `url(#id)`.
+
+**What changed.** Text elements do not carry a `fill_gradient` slot in the document model, so `<text fill="url(#g)">`, `<tspan fill="url(#g)">`, and `<textPath fill="url(#g)">` previously opened with `fill = None` and disappeared on canvas and PDF export. All three SVG readers now resolve a standard gradient `url(#id)` on text elements to a solid fill of the gradient's first stop colour (combining `stop-opacity` and `fill-opacity`). Shapes (`<rect>`, etc.) keep their `fill_gradient`, plain coloured text keeps its colour, and unresolved `url(#missing)` references still use their fallback colour or `None`.
+
+**Pinned by:** `test_fixtures/svg_gradients/text_gradient_fill.json`, read by Rust (`svg_text_gradient_fill_corpus`), Swift (`svgTextGradientFillCorpus`), and Python (`test_svg_text_gradient_fill_corpus`).
+
+## 2026-12-22 — lines beginning with Hebrew or Arabic stand left to right on canvas and PDF (Mac)
+
+**Affects:** Text elements whose line starts with a Hebrew or Arabic letter followed by emoji or Latin text (e.g., `שלום 😀 emoji`, `مرحبا world`) on the Mac app's canvas, caret, and exported PDF.
+
+**What changed.** Core Text previously inferred a right-to-left base writing direction from the first strong character, reversing mixed lines (`שלום 😀 emoji` rendered as `emoji 😀 שלום`) and dropping trailing space width after RTL letters during measurement. Text attributes and measurement now set `NSParagraphStyle.baseWritingDirection = .leftToRight` to match SVG's default `direction: ltr` and Chrome; plain Latin and middle-Hebrew lines are unchanged.
+
+**Pinned by:** `JasSwift/Tests/Canvas/BidiWritingDirectionTests.swift` (`hebrewLeadingLineStandsLeftToRightOnCanvasCaretAndPdf`, `arabicLeadingLineStandsLeftToRightOnCanvasCaretAndPdf`, `controlsPlainLatinAndMiddleHebrewDoNotMove`).
 
 ## 2026-12-22 — a shape's place, size, radii, and path data given in CSS are read as a browser reads them (every app)
 

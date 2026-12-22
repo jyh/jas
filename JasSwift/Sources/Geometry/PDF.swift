@@ -841,6 +841,7 @@ private func emitSeparationLabel(_ ctx: CGContext, _ page: Page, _ name: String)
     let attrs: [NSAttributedString.Key: Any] = [
         .font: withFontLookup { NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6) },
         .foregroundColor: NSColor.black,
+        .paragraphStyle: ltrParagraphStyle,
     ]
     let line = CTLineCreateWithAttributedString(
         NSAttributedString(string: name, attributes: attrs))
@@ -962,6 +963,7 @@ private func emitPageInfo(_ ctx: CGContext, tx: Double, ty: Double) {
     let attrs: [NSAttributedString.Key: Any] = [
         .font: withFontLookup { NSFont(name: "Helvetica", size: 6) ?? NSFont.systemFont(ofSize: 6) },
         .foregroundColor: NSColor.black,
+        .paragraphStyle: ltrParagraphStyle,
     ]
     let line = CTLineCreateWithAttributedString(NSAttributedString(string: str as String, attributes: attrs))
     ctx.saveGState()

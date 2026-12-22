@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from collections.abc import Callable
+import unicodedata
 
 
 @dataclass
@@ -167,6 +168,213 @@ def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
 
     return [of(a) if b in ("", "\n") else of(a + b) - of(b)
             for a, b in zip(text, [*text[1:], ""])]
+
+
+# The classes of Unicode 17 (UAX #29) that `unicodedata` does not give, as the Rust app's
+# library has them. A sign that joins two consonants into one stack:
+_INCB_LINKERS = frozenset((
+    0x094D, 0x09CD, 0x0ACD, 0x0B4D, 0x0C4D, 0x0D4D, 0x1039, 0x17D2, 0x1A60, 0x1B44, 0x1BAB,
+    0xA9C0, 0xAAF6, 0x10A3F, 0x11133, 0x113D0, 0x1193E, 0x11A47, 0x11A99, 0x11F42,
+))
+
+# A consonant that can stand in one:
+_INCB_CONSONANT_RANGES = (
+    (0x0915, 0x0939), (0x0958, 0x095F),
+    (0x0995, 0x09A8), (0x09AA, 0x09B0), (0x09B2, 0x09B2), (0x09B6, 0x09B9),
+    (0x09DC, 0x09DD), (0x09DF, 0x09DF), (0x09F0, 0x09F1),
+    (0x0A95, 0x0AA8), (0x0AAA, 0x0AB0), (0x0AB2, 0x0AB3), (0x0AB5, 0x0AB9), (0x0AF9, 0x0AF9),
+    (0x0B15, 0x0B28), (0x0B2A, 0x0B30), (0x0B32, 0x0B33), (0x0B35, 0x0B39),
+    (0x0B5C, 0x0B5D), (0x0B5F, 0x0B5F), (0x0B71, 0x0B71),
+    (0x0C15, 0x0C28), (0x0C2A, 0x0C39), (0x0C58, 0x0C5A),
+    (0x0D15, 0x0D3A),
+    (0x0978, 0x097F), (0x1000, 0x102A), (0x103F, 0x103F), (0x1050, 0x1055), (0x105A, 0x105D),
+    (0x1061, 0x1061), (0x1065, 0x1066), (0x106E, 0x1070), (0x1075, 0x1081), (0x108E, 0x108E),
+    (0x1780, 0x17B3), (0x1A20, 0x1A54), (0x1B0B, 0x1B0C), (0x1B13, 0x1B33), (0x1B45, 0x1B4C),
+    (0x1B83, 0x1BA0), (0x1BAE, 0x1BAF), (0x1BBB, 0x1BBD), (0xA989, 0xA98B), (0xA98F, 0xA9B2),
+    (0xA9E0, 0xA9E4), (0xA9E7, 0xA9EF), (0xA9FA, 0xA9FE), (0xAA60, 0xAA6F), (0xAA71, 0xAA73),
+    (0xAA7A, 0xAA7A), (0xAA7E, 0xAA7F), (0xAAE0, 0xAAEA), (0xABC0, 0xABDA), (0x10A00, 0x10A00),
+    (0x10A10, 0x10A13), (0x10A15, 0x10A17), (0x10A19, 0x10A35), (0x11103, 0x11126), (0x11144, 0x11144),
+    (0x11147, 0x11147), (0x11380, 0x11389), (0x1138B, 0x1138B), (0x1138E, 0x1138E), (0x11390, 0x113B5),
+    (0x11900, 0x11906), (0x11909, 0x11909), (0x1190C, 0x11913), (0x11915, 0x11916), (0x11918, 0x1192F),
+    (0x11A00, 0x11A00), (0x11A0B, 0x11A32), (0x11A50, 0x11A50), (0x11A5C, 0x11A83), (0x11F04, 0x11F10),
+    (0x11F12, 0x11F33),
+)
+
+# A mark by its category that is a letter of its own all the same (Myanmar's tall vowels):
+_NOT_SPACING_MARK_RANGES = (
+    (0x102B, 0x102C), (0x1038, 0x1038), (0x1062, 0x1064), (0x1067, 0x106D), (0x1083, 0x1083),
+    (0x1087, 0x108C), (0x108F, 0x108F), (0x109A, 0x109C), (0x1A61, 0x1A61), (0x1A63, 0x1A64),
+    (0xAA7B, 0xAA7B), (0xAA7D, 0xAA7D), (0x11720, 0x11721),
+)
+
+# A sign that carries on the letter before it, and is no `Mn` or `Me`:
+_EXTEND_RANGES = (
+    (0x200C, 0x200C), (0xFE00, 0xFE0F), (0xE0020, 0xE007F), (0xE0100, 0xE01EF), (0x1F3FB, 0x1F3FF),
+    (0x09BE, 0x09BE), (0x09D7, 0x09D7), (0x0B3E, 0x0B3E), (0x0B57, 0x0B57), (0x0BBE, 0x0BBE),
+    (0x0BD7, 0x0BD7), (0x0CC0, 0x0CC0), (0x0CC2, 0x0CC2), (0x0CC7, 0x0CC8), (0x0CCA, 0x0CCB),
+    (0x0CD5, 0x0CD6), (0x0D3E, 0x0D3E), (0x0D57, 0x0D57), (0x0DCF, 0x0DCF), (0x0DDF, 0x0DDF),
+    (0x1715, 0x1715), (0x1734, 0x1734), (0x1B35, 0x1B35), (0x1B3B, 0x1B3B), (0x1B3D, 0x1B3D),
+    (0x1B43, 0x1B44), (0x1BAA, 0x1BAA), (0x1BF2, 0x1BF3), (0x302E, 0x302F), (0xA953, 0xA953),
+    (0xA9C0, 0xA9C0), (0xFF9E, 0xFF9F), (0x111C0, 0x111C0), (0x11235, 0x11235), (0x1133E, 0x1133E),
+    (0x1134D, 0x1134D), (0x11357, 0x11357), (0x114B0, 0x114B0), (0x114BD, 0x114BD), (0x115AF, 0x115AF),
+    (0x116B6, 0x116B6), (0x11930, 0x11930), (0x1193D, 0x1193D), (0x11F41, 0x11F41), (0x16FF0, 0x16FF1),
+    (0x1D165, 0x1D166), (0x1D16D, 0x1D172),
+)
+
+# A sign that stands before its letter and is part of it (the number signs of Arabic):
+_PREPEND_RANGES = (
+    (0x0600, 0x0605), (0x06DD, 0x06DD), (0x070F, 0x070F), (0x0890, 0x0891), (0x08E2, 0x08E2),
+    (0x0D4E, 0x0D4E), (0x110BD, 0x110BD), (0x110CD, 0x110CD), (0x111C2, 0x111C3), (0x113D1, 0x113D1),
+    (0x1193F, 0x1193F), (0x11941, 0x11941), (0x11A84, 0x11A89), (0x11D46, 0x11D46), (0x11F02, 0x11F02),
+)
+
+
+def _within(cp: int, ranges: tuple[tuple[int, int], ...]) -> bool:
+    return any(lo <= cp <= hi for lo, hi in ranges)
+
+
+def _is_incb_consonant(cp: int) -> bool:
+    return cp >= 0x0915 and _within(cp, _INCB_CONSONANT_RANGES)
+
+
+def _is_ext_pict(ch: str, cp: int, cat: str) -> bool:
+    if 0x1F000 <= cp <= 0x1FAFF:
+        return not 0x1F1E6 <= cp <= 0x1F1FF and not 0x1F3FB <= cp <= 0x1F3FF
+    if cat == "So" and (0x2300 <= cp <= 0x27BF or 0x2B00 <= cp <= 0x2BFF):
+        return True
+    if _within(cp, ((0x2194, 0x2199), (0x21A9, 0x21AA), (0x25FB, 0x25FE), (0x2934, 0x2935))):
+        return True  # arrows and squares, signs of mathematics by their category
+    return cp in (0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139, 0x3030, 0x303D, 0x3297, 0x3299)
+
+
+def _gcb_kind(ch: str) -> str:
+    cp = ord(ch)
+    if cp == 0x000D:
+        return "CR"
+    if cp == 0x000A:
+        return "LF"
+    if cp == 0x200D:
+        return "ZWJ"
+    if 0x1F1E6 <= cp <= 0x1F1FF:
+        return "RI"
+    if (0x1100 <= cp <= 0x115F) or (0xA960 <= cp <= 0xA97C):
+        return "L"
+    if (0x1160 <= cp <= 0x11A7) or (0xD7B0 <= cp <= 0xD7C6):
+        return "V"
+    if (0x11A8 <= cp <= 0x11FF) or (0xD7CB <= cp <= 0xD7FB):
+        return "T"
+    if 0xAC00 <= cp <= 0xD7A3:
+        return "LV" if (cp - 0xAC00) % 28 == 0 else "LVT"
+    if _within(cp, _PREPEND_RANGES):
+        return "Prepend"
+    if cp in (0x0E33, 0x0EB3):  # the `am` of Thai and Lao: a letter by its category
+        return "SpacingMark"
+    cat = unicodedata.category(ch)
+    if cat in ("Mn", "Me") or _within(cp, _EXTEND_RANGES):
+        return "Extend"
+    if cat == "Mc":
+        return "Other" if _within(cp, _NOT_SPACING_MARK_RANGES) else "SpacingMark"
+    if cat in ("Cc", "Zl", "Zp", "Cf"):
+        return "Control"
+    return "Other"
+
+
+def grapheme_end_indices(text: str) -> list[int]:
+    """Return the index of the last Unicode scalar of each extended grapheme
+    cluster (UAX #29, including GB9c Indic Conjunct Break and GB11 ZWJ emoji)."""
+    n = len(text)
+    if n == 0:
+        return []
+    ends: list[int] = []
+    # Track state across cluster for GB9c (Indic), GB11 (ExtPict ZWJ), GB12/13 (RI).
+    # incb_state: 0=none, 1=after Consonant(+Extend*), 2=after Consonant+...+Linker(+Extend*)
+    # pict_state: 0=none, 1=after ExtPict(+Extend*), 2=after ExtPict+Extend*+ZWJ
+    prev_kind = ""
+    incb_state = 0
+    pict_state = 0
+    ri_odd = False
+
+    for i, ch in enumerate(text):
+        cp = ord(ch)
+        cat = unicodedata.category(ch)
+        kind = _gcb_kind(ch)
+        is_pict = _is_ext_pict(ch, cp, cat)
+        is_cons = _is_incb_consonant(cp)
+        is_linker = cp in _INCB_LINKERS
+        is_incb_ext = kind in ("Extend", "ZWJ") and not is_linker and cp != 0x200C
+
+        if i > 0:
+            join = False
+            if prev_kind == "CR" and kind == "LF":
+                join = True  # GB3
+            elif prev_kind in ("Control", "CR", "LF") or kind in ("Control", "CR", "LF"):
+                join = False  # GB4 / GB5
+            elif (
+                (prev_kind == "L" and kind in ("L", "V", "LV", "LVT"))
+                or (prev_kind in ("LV", "V") and kind in ("V", "T"))
+                or (prev_kind in ("LVT", "T") and kind == "T")
+            ):
+                join = True  # GB6 / GB7 / GB8
+            elif kind in ("Extend", "ZWJ", "SpacingMark"):
+                join = True  # GB9 / GB9a
+            elif prev_kind == "Prepend":
+                join = True  # GB9b
+            elif incb_state == 2 and is_cons:
+                join = True  # GB9c
+            elif pict_state == 2 and is_pict:
+                join = True  # GB11
+            elif prev_kind == "RI" and kind == "RI" and ri_odd:
+                join = True  # GB12 / GB13
+
+            if not join:
+                ends.append(i - 1)
+                incb_state = 0
+                pict_state = 0
+                ri_odd = False
+
+        # Update state machines for current scalar.
+        if is_cons:
+            incb_state = 1
+        elif incb_state >= 1 and is_linker:
+            incb_state = 2
+        elif incb_state >= 1 and is_incb_ext:
+            pass
+        else:
+            incb_state = 0
+
+        if is_pict:
+            pict_state = 1
+        elif pict_state == 1 and kind == "Extend":
+            pass
+        elif pict_state == 1 and kind == "ZWJ":
+            pict_state = 2
+        else:
+            pict_state = 0
+
+        if kind == "RI":
+            ri_odd = not ri_odd
+        else:
+            ri_odd = False
+
+        prev_kind = kind
+
+    ends.append(n - 1)
+    return ends
+
+
+def add_grapheme_spacing(text: str, widths: list[float], spacing: float) -> list[float]:
+    """Add ``spacing`` once per extended grapheme cluster (UAX #29), on the
+    last Unicode scalar of each cluster, matching Chrome's CSS ``letter-spacing``
+    and CoreText's ``.kern``. When ``spacing == 0.0``, returns ``widths``
+    unchanged (bit-for-bit identical)."""
+    if spacing == 0.0:
+        return widths
+    out = list(widths)
+    n = len(out)
+    for idx in grapheme_end_indices(text):
+        if idx < n:
+            out[idx] += spacing
+    return out
 
 
 def layout(content: str, max_width: float, font_size: float,
@@ -1440,7 +1648,7 @@ def moved_letters_box(
     base_measure = measure_face(elem.font_family, elem.font_weight, base_style, base_size)
     widths: list[float] | None = None
     if not elem.render_is_flat() or spacing != 0.0:
-        widths = []
+        raw_widths: list[float] = []
         for t, text in zip(elem.tspans, shown):
             if not text:
                 continue
@@ -1449,7 +1657,8 @@ def moved_letters_box(
             weight = t.font_weight if t.font_weight is not None else elem.font_weight
             style = t.font_style if t.font_style is not None else base_style
             m = measure_face(family, weight, style, size)
-            widths.extend(w + spacing for w in letter_widths(text, m))
+            raw_widths.extend(letter_widths(text, m))
+        widths = add_grapheme_spacing(content, raw_widths, spacing)
     segments = build_paragraph_segments(elem.tspans, content, False, shown=shown)
     lay = layout_with_paragraphs(
         content, 0.0, elem._leading(base_size), segments, base_measure, per_char_widths=widths

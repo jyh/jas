@@ -288,6 +288,7 @@ content:
 
         - id: op_preview
           type: placeholder
+          preview: content
           col: 3
           summary: "Opacity preview"
           description: >
@@ -332,6 +333,7 @@ content:
 
         - id: op_mask_preview
           type: placeholder
+          preview: mask
           col: 3
           summary: "Mask preview"
           description: >

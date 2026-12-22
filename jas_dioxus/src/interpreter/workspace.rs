@@ -180,6 +180,12 @@ impl Workspace {
         self.data.get("theme").unwrap_or(&serde_json::Value::Null)
     }
 
+    /// Resolve the active appearance's colours overlaid over the base theme's
+    /// colours (`appearance`, else `theme.active`, else base).
+    pub fn theme_colors(&self, appearance: Option<&str>) -> serde_json::Value {
+        resolved_theme_colors(self.theme(), appearance)
+    }
+
     /// Get the dialogs map.
     pub fn dialogs(&self) -> &serde_json::Value {
         self.data.get("dialogs").unwrap_or(&serde_json::Value::Null)
@@ -207,6 +213,36 @@ impl Workspace {
         }
         defaults
     }
+}
+
+/// Resolve a named appearance's colours overlaid over `theme.base.colors`.
+/// When `appearance` is `None` or empty, reads `theme.active`. An unknown
+/// appearance falls back to the base colours. Mirrors Swift
+/// `resolvedThemeColors` and Python `resolved_theme_colors`.
+pub fn resolved_theme_colors(
+    theme: &serde_json::Value,
+    appearance: Option<&str>,
+) -> serde_json::Value {
+    let mut out = theme
+        .pointer("/base/colors")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let name = appearance
+        .filter(|s| !s.is_empty())
+        .or_else(|| theme.get("active").and_then(|v| v.as_str()));
+    if let Some(app_name) = name
+        && let Some(overrides) = theme
+            .get("appearances")
+            .and_then(|a| a.get(app_name))
+            .and_then(|a| a.get("colors"))
+            .and_then(|c| c.as_object())
+    {
+        for (k, v) in overrides {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    serde_json::Value::Object(out)
 }
 
 /// Map PanelKind to YAML content id.
@@ -642,5 +678,28 @@ mod tests {
         assert!(!bindings.is_empty(), "should find bind:visible expressions");
         assert!(hsb_visible, "HSB sliders should be visible");
         assert!(others_hidden, "non-HSB sliders should be hidden");
+    }
+
+    #[test]
+    fn appearance_theme_colors_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "appearance_theme/appearance_colors.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid appearance_colors.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 4);
+
+        let ws = Workspace::load().expect("workspace loads");
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let app = c["appearance"].as_str().unwrap();
+            let got = ws.theme_colors(Some(app));
+            for (k, want) in c["expected_colors"].as_object().unwrap() {
+                assert_eq!(got.get(k), Some(want), "{name}: {k} mismatch");
+            }
+        }
+        // Control: dark_gray equals base colors verbatim.
+        assert_eq!(
+            ws.theme_colors(Some("dark_gray")),
+            ws.theme().pointer("/base/colors").cloned().unwrap_or_default()
+        );
     }
 }

@@ -139,9 +139,7 @@ public func colorPanelWriteScope(
 /// ports committing different colours. See ``panelChannels(for:)``.
 public func colorFromColorPanelScope(_ panel: [String: Any]) -> Color? {
     func num(_ key: String) -> Double {
-        (panel[key] as? Double)
-            ?? (panel[key] as? Int).map { Double($0) }
-            ?? 0
+        jsonNumber(panel[key]) ?? 0
     }
     // Channels are stored in the YAML's units (hue 0–360, r/g/bl 0–255,
     // everything else 0–100); `Color` wants 0–1 (and hue in degrees).

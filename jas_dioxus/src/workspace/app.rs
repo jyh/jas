@@ -27,82 +27,78 @@ use super::dock_panel::{DragState, DockGroupsView, FloatingDocksView};
 use crate::panels::panel_menu_state::{PanelMenuState, MenuBarState};
 use crate::panels::panel_menu_view::PanelMenuOverlay;
 
-/// JS bootstrap injected at App mount. Defines the appearance globals
-/// (JAS_BASE_THEME, JAS_ALL_APPEARANCES, JAS_APPEARANCES,
-/// activeAppearanceName) and the helper functions the menu_bar +
-/// app_state read via js_sys::eval (getAppearanceList,
-/// getActiveAppearance, applyAppearance, getAllAppearances). Dx
-/// ignores assets/index.html (see project_dioxus_assets memory), so
-/// without this the Appearance menu is empty and theme switching
-/// is a no-op. Mirrors the script block in assets/index.html.
-const APPEARANCE_BOOTSTRAP_JS: &str = r##"
-(function() {
-    window.JAS_BASE_THEME = {
-        colors: {
-            window_bg:"#2e2e2e", pane_bg:"#3c3c3c", pane_bg_dark:"#333333",
-            title_bar_bg:"#2a2a2a", title_bar_text:"#d9d9d9", border:"#555555",
-            text:"#cccccc", text_dim:"#999999", text_body:"#aaaaaa",
-            text_hint:"#777777", text_button:"#888888",
-            tab_active:"#4a4a4a", tab_inactive:"#353535", button_checked:"#505050",
-            accent:"#4a90d9", snap_preview:"rgba(50,120,220,200)",
-            handle_hover:"rgba(74,144,217,0.5)", pane_shadow:"rgba(0,0,0,0.3)"
-        }
-    };
-    window.JAS_ALL_APPEARANCES = {
-        dark_gray: { label: "Dark Gray" },
-        medium_gray: {
-            label: "Medium Gray",
-            colors: {
-                window_bg:"#484848", pane_bg:"#565656", pane_bg_dark:"#4d4d4d",
-                title_bar_bg:"#404040", title_bar_text:"#e0e0e0", border:"#6a6a6a",
-                text:"#dddddd", text_dim:"#aaaaaa", text_body:"#bbbbbb",
-                text_hint:"#888888", text_button:"#999999",
-                tab_active:"#606060", tab_inactive:"#505050", button_checked:"#686868",
-                accent:"#5a9ee6", snap_preview:"rgba(90,158,230,200)",
-                handle_hover:"rgba(90,158,230,0.5)", pane_shadow:"rgba(0,0,0,0.25)"
-            }
-        },
-        light_gray: {
-            label: "Light Gray",
-            colors: {
-                window_bg:"#ececec", pane_bg:"#f0f0f0", pane_bg_dark:"#e6e6e6",
-                title_bar_bg:"#e0e0e0", title_bar_text:"#1d1d1f", border:"#d1d1d1",
-                text:"#1d1d1f", text_dim:"#86868b", text_body:"#3d3d3f",
-                text_hint:"#aeaeb2", text_button:"#6e6e73",
-                tab_active:"#ffffff", tab_inactive:"#e8e8e8", button_checked:"#d4d4d8",
-                accent:"#007aff", snap_preview:"rgba(0,122,255,180)",
-                handle_hover:"rgba(0,122,255,0.3)", pane_shadow:"rgba(0,0,0,0.08)"
-            }
-        }
-    };
-    window.JAS_APPEARANCES = [
-        { name: "dark_gray", label: "Dark Gray" },
-        { name: "medium_gray", label: "Medium Gray" },
-        { name: "light_gray", label: "Light Gray" }
-    ];
-    window.activeAppearanceName = window.activeAppearanceName || "dark_gray";
-    window.applyAppearance = function(name) {
+/// Build the JS appearance bootstrap from `workspace.json`'s theme and
+/// appearances via the single canonical `resolved_theme_colors` function —
+/// replacing the former hand-copied 3-table JS literal (Item 41).
+/// Defines `JAS_BASE_THEME`, `JAS_ALL_APPEARANCES`, `JAS_APPEARANCES`,
+/// `activeAppearanceName`, and the helpers `getAppearanceList`,
+/// `getActiveAppearance`, `applyAppearance`, `getAllAppearances`.
+pub(crate) fn appearance_bootstrap_js(ws: &crate::interpreter::workspace::Workspace) -> String {
+    let theme = ws.theme();
+    let base_colors = crate::interpreter::workspace::resolved_theme_colors(theme, Some("dark_gray"));
+    let default_active = theme.get("active").and_then(|v| v.as_str()).unwrap_or("dark_gray");
+    let mut keys: Vec<String> = theme
+        .get("appearances")
+        .and_then(|v| v.as_object())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    keys.sort_by_key(|k| match k.as_str() {
+        "dark_gray" => (0, k.clone()),
+        "medium_gray" => (1, k.clone()),
+        "light_gray" => (2, k.clone()),
+        _ => (3, k.clone()),
+    });
+    let mut all_apps = serde_json::Map::new();
+    let mut app_list = Vec::new();
+    for name in &keys {
+        let label = theme
+            .get("appearances")
+            .and_then(|a| a.get(name))
+            .and_then(|a| a.get("label"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(name);
+        let resolved = crate::interpreter::workspace::resolved_theme_colors(theme, Some(name));
+        all_apps.insert(
+            name.clone(),
+            serde_json::json!({ "label": label, "colors": resolved }),
+        );
+        app_list.push(serde_json::json!({ "name": name, "label": label }));
+    }
+    let base_json = serde_json::json!({ "colors": base_colors });
+    let all_json = serde_json::Value::Object(all_apps);
+    let list_json = serde_json::Value::Array(app_list);
+    let active_json = serde_json::Value::String(default_active.to_string());
+    format!(
+        r##"
+(function() {{
+    window.JAS_BASE_THEME = {base_json};
+    window.JAS_ALL_APPEARANCES = {all_json};
+    window.JAS_APPEARANCES = {list_json};
+    window.activeAppearanceName = window.activeAppearanceName || {active_json};
+    window.applyAppearance = function(name) {{
         var overrides = window.JAS_ALL_APPEARANCES[name];
-        if (!overrides) {
-            var userApps = JSON.parse(localStorage.getItem("jas_appearances") || "{}");
-            overrides = userApps[name] || {};
-        }
-        var resolved = Object.assign({}, window.JAS_BASE_THEME.colors, overrides.colors || {});
+        if (!overrides) {{
+            var userApps = JSON.parse(localStorage.getItem("jas_appearances") || "{{}}");
+            overrides = userApps[name] || {{}};
+        }}
+        var resolved = Object.assign({{}}, window.JAS_BASE_THEME.colors, overrides.colors || {{}});
         var root = document.documentElement;
-        for (var k in resolved) {
-            if (resolved.hasOwnProperty(k)) {
+        for (var k in resolved) {{
+            if (resolved.hasOwnProperty(k)) {{
                 root.style.setProperty("--jas-" + k.replace(/_/g, "-"), resolved[k]);
-            }
-        }
+            }}
+        }}
         window.activeAppearanceName = name;
-    };
-    window.getActiveAppearance = function() { return window.activeAppearanceName; };
-    window.getAppearanceList = function() { return JSON.stringify(window.JAS_APPEARANCES); };
-    window.getAllAppearances = function() { return JSON.stringify(window.JAS_ALL_APPEARANCES); };
+    }};
+    window.getActiveAppearance = function() {{ return window.activeAppearanceName; }};
+    window.getAppearanceList = function() {{ return JSON.stringify(window.JAS_APPEARANCES); }};
+    window.getAllAppearances = function() {{ return JSON.stringify(window.JAS_ALL_APPEARANCES); }};
     window.applyAppearance(window.activeAppearanceName);
     console.log("[jas] appearance bootstrap loaded:", window.JAS_APPEARANCES.length, "appearances");
-})();
-"##;
+}})();
+"##
+    )
+}
 
 /// A key pressed while nothing has the focus is the app's. When the focused
 /// element goes away (a dialog's button, as it closes the dialog) the browser
@@ -298,12 +294,18 @@ fn YamlToolbarContent(revision: u64) -> Element {
         let app = use_context::<super::app_state::AppHandle>();
         let st = app.borrow();
         let live_state = crate::workspace::dock_panel::build_live_state_map(&st);
+        let appearance = st.workspace_layout.appearance.clone();
         drop(st);
-        let icons = crate::interpreter::workspace::Workspace::load()
-            .map(|w| w.icons().clone()).unwrap_or(serde_json::Value::Null);
+        let ws = crate::interpreter::workspace::Workspace::load();
+        let icons = ws.as_ref().map(|w| w.icons().clone()).unwrap_or(serde_json::Value::Null);
+        let theme_colors = ws
+            .as_ref()
+            .map(|w| w.theme_colors(Some(&appearance)))
+            .unwrap_or(serde_json::Value::Null);
         let eval_ctx = serde_json::json!({
             "state": serde_json::Value::Object(live_state),
             "icons": icons,
+            "theme": { "colors": theme_colors },
         });
         crate::interpreter::renderer::render_element(el, &eval_ctx.into())
     } else {
@@ -321,7 +323,10 @@ pub fn App() -> Element {
     use_hook(|| {
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = js_sys::eval(APPEARANCE_BOOTSTRAP_JS);
+            if let Some(ws) = crate::interpreter::workspace::Workspace::load() {
+                let js = appearance_bootstrap_js(&ws);
+                let _ = js_sys::eval(&js);
+            }
         }
     });
 
@@ -347,7 +352,14 @@ pub fn App() -> Element {
         }
     });
 
-    let app = use_hook(|| Rc::new(RefCell::new(AppState::new())));
+    // The page takes the saved layout's appearance as soon as there is one, as
+    // the panels do (`show_appearance`): the bootstrap above knows only the
+    // workspace's own.
+    let app = use_hook(|| {
+        let state = AppState::new();
+        state.show_appearance();
+        Rc::new(RefCell::new(state))
+    });
 
     // Recorder activation surface (Arc 1 S2): install the
     // window.jas_record_* API and honor ?record=<seam>:<family>.
@@ -1936,6 +1948,20 @@ mod tests {
         (ar - br).abs().max((ag - bg).abs()).max((ab - bb).abs())
     }
 
+    /// The menu's pick is a change of the layout: it is saved with it, and the
+    /// panels read it at once.
+    #[test]
+    fn a_picked_appearance_is_saved_with_the_layout_and_read_by_the_panels() {
+        let mut st = AppState::new();
+        st.workspace_layout.mark_saved();
+        st.set_appearance("light_gray");
+        assert!(st.workspace_layout.needs_save(), "the pick is saved with the layout");
+        let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "stroke_panel_content")
+            .expect("the Stroke panel's scope");
+        assert_eq!(ctx["theme"]["colors"]["text"], "#1d1d1f", "the panel's words are the light theme's");
+    }
+
+
     // ── CHAINPOLISH: the checked accent ring must be visible in EVERY
     //    bundled appearance ───────────────────────────────────────────────
     //
@@ -1945,22 +1971,24 @@ mod tests {
     // ~30/channel of pane_bg. The remedy leans on the accent, which is far
     // from pane_bg in all three. This pins BOTH halves of that decision —
     // lift-too-subtle, accent-clearly-visible — against the appearance tables
-    // the running app actually loads (APPEARANCE_BOOTSTRAP_JS), so the pin can
+    // the running app actually loads (`appearance_bootstrap_js`), so the pin can
     // never silently drift from what the app paints.
     #[test]
     fn checked_accent_ring_is_visible_in_every_appearance() {
         // (name, pane_bg, button_checked, accent) — mirrors theme.yaml base
         // (dark_gray) + workspace/appearances/{medium,light}_gray.json.
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
+        let bootstrap = appearance_bootstrap_js(&ws);
         let appearances = [
             ("dark_gray",   "#3c3c3c", "#505050", "#4a90d9"),
             ("medium_gray", "#565656", "#686868", "#5a9ee6"),
             ("light_gray",  "#f0f0f0", "#d4d4d8", "#007aff"),
         ];
         for (name, pane_bg, button_checked, accent) in appearances {
-            // Tie the pin to the runtime source of truth.
-            assert!(APPEARANCE_BOOTSTRAP_JS.contains(pane_bg),
+            // Tie the pin to the runtime source of truth (generated from workspace.json).
+            assert!(bootstrap.contains(pane_bg),
                 "{name}: pane_bg {pane_bg} present in the appearance bootstrap");
-            assert!(APPEARANCE_BOOTSTRAP_JS.contains(accent),
+            assert!(bootstrap.contains(accent),
                 "{name}: accent {accent} present in the appearance bootstrap");
             // The background lift is genuinely subtle — this is WHY the ring
             // is needed, not decoration.

@@ -539,6 +539,9 @@ internal static class PanelWire
     internal static string? Thumbnail(string? svg) =>
         svg is not null && svg.TrimStart().StartsWith("<svg", StringComparison.Ordinal) ? svg : null;
 
+    /// <summary>Row 664: whether a `placeholder` declares a picture (its `preview` is one the core draws).</summary>
+    internal static bool ShowsPicture(string? preview) => preview is "content" or "mask";
+
     /// <summary>
     /// A `brush_preview` leaf's drawing: the core's `preview.viewbox` and
     /// `preview.svg` (the elements, painted in `currentColor`), the same pair an

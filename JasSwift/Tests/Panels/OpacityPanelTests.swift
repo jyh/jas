@@ -1,3 +1,6 @@
+import AppKit
+import Foundation
+import SwiftUI
 import Testing
 @testable import JasLib
 
@@ -218,4 +221,174 @@ private func setupOneRectSelectionModel() -> Model {
     let layout = WorkspaceLayout.defaultLayout()
     #expect(panelIsChecked(.opacity, cmd: "nonexistent", layout: layout) == false)
     #expect(panelIsChecked(.opacity, cmd: "make_opacity_mask", layout: layout) == false)
+}
+
+// ── Opacity preview law & rendering (Row 664 / Item 33) ──────
+
+@Test func opacityPreviewCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(
+        contentsOf: root.appendingPathComponent("test_fixtures")
+            .appendingPathComponent("opacity_preview/previews.json")
+    )
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 18)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let doc = svgToDocument(try #require(c["svg"] as? String))
+        let rawSel = try #require(c["selection"] as? [[Int]])
+        let key = try #require(c["key"] as? String)
+        let exp = try #require(c["expect"] as? [String: Any])
+        let got = resolveOpacityPreview(doc, selection: rawSel, key: key)
+        #expect(got.kind.rawValue == (exp["kind"] as? String), "\(name): kind")
+        let expPath = exp["element_path"] as? [Int]
+        #expect(got.elementPath == expPath, "\(name): element_path")
+        #expect(got.ground.rawValue == (exp["ground"] as? String), "\(name): ground")
+        #expect(got.dimmed == (exp["dimmed"] as? Bool), "\(name): dimmed")
+    }
+}
+
+@Test func opacityPreviewSvgEmitsGroundGlyphAndDimmedGroup() throws {
+    let svgSrc = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100"><defs><mask id="m1" jas:disabled="true"><circle cx="50" cy="50" r="30" fill="#ffffff"/></mask></defs><rect x="10" y="10" width="80" height="80" fill="#e00" jas:mask="url(#m1)"/></svg>"##
+    var doc = svgToDocument(svgSrc)
+
+    let (g0, s0) = opacityPreviewSvg(doc, key: "mask")
+    #expect(g0 == .white)
+    #expect(s0.contains("<circle") && s0.contains("<line"))
+    #expect(NSImage(data: Data(s0.utf8)) != nil, "empty-mask glyph SVG must decode via NSImage")
+
+    doc = doc.replacing(selection: [.all([0, 0])])
+    let (gc, sc) = opacityPreviewSvg(doc, key: "content")
+    #expect(gc == .white)
+    #expect(sc.contains("#ffffff") && sc.contains("<rect") && !sc.contains("jas:mask="))
+    #expect(NSImage(data: Data(sc.utf8)) != nil, "content preview SVG must decode via NSImage")
+
+    let (gm, sm) = opacityPreviewSvg(doc, key: "mask")
+    #expect(gm == .black)
+    #expect(sm.contains("#000000") && sm.contains("opacity=\"0.3333\"") && sm.contains("<circle"))
+    #expect(NSImage(data: Data(sm.utf8)) != nil, "disabled mask preview SVG must decode via NSImage")
+}
+
+@MainActor
+@Test func opacityPanelRendersPreviewTilesOnMac() throws {
+    let ws = try #require(WorkspaceData.load())
+    let panel = try #require(ws.panel("opacity_panel_content"))
+    let content = try #require(panel["content"] as? [String: Any])
+    let svgSrc = ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><mask id="m1"><circle cx="50" cy="50" r="32" fill="#cccccc"/></mask></defs><rect x="10" y="10" width="80" height="80" fill="#ee2222" mask="url(#m1)"/></svg>"##
+    let photoDir = ProcessInfo.processInfo.environment["JAS_OPACITY_PHOTO_DIR"]
+
+    func rgbaPixels(_ rep: NSBitmapImageRep) throws -> [UInt8] {
+        let cg = try #require(rep.cgImage)
+        let w = cg.width, h = cg.height
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = try #require(CGContext(
+            data: &buf,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return buf
+    }
+
+    func countRedAndBlack(_ rep: NSBitmapImageRep) throws -> (red: Int, black: Int) {
+        let px = try rgbaPixels(rep)
+        var red = 0, black = 0
+        for i in stride(from: 0, to: px.count, by: 4) {
+            let r = px[i], g = px[i + 1], b = px[i + 2]
+            if r > 180 && g < 70 && b < 70 { red += 1 }
+            if r < 15 && g < 15 && b < 15 { black += 1 }
+        }
+        return (red, black)
+    }
+
+    func renderShot(_ name: String, doc: JasLib.Document) throws -> NSBitmapImageRep {
+        let model = Model(document: doc)
+        var ctx = buildSelectionPredicates(model: model)
+        ctx["panel"] = [
+            "blend_mode": "normal",
+            "opacity": 100.0,
+            "thumbnails_hidden": false,
+            "slider_shown": false,
+            "options_shown": false,
+            "new_masks_clipping": true,
+            "new_masks_inverted": false,
+        ]
+        ctx["theme"] = ["colors": ["text": "#e0e0e0", "bg": "#383838"]]
+        let view = YamlPanelBodyView(
+            contentSpec: content,
+            context: ctx,
+            model: model,
+            panelId: "opacity_panel_content",
+            theme: resolveAppearance("dark_gray")
+        )
+        .padding(4)
+        .frame(width: 240, alignment: .topLeading)
+        .background(SwiftUI.Color(red: 0.22, green: 0.22, blue: 0.22))
+
+        // Dark Gray is a dark appearance, and the app says so to the system
+        // (JasApp `.preferredColorScheme`). A test host has no app, and in a light
+        // appearance the system's own controls write in near black.
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(x: 0, y: 0, width: 240, height: 150)
+        let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let dir = photoDir {
+            let png = try #require(rep.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+        return rep
+    }
+
+    // 1. Unselected: white empty content tile, white empty-mask glyph tile.
+    let docNone = svgToDocument(svgSrc)
+    let repNone = try renderShot("mac_opacity_unselected", doc: docNone)
+
+    // 2. Selected masked red rect: red content tile on white, grey circle on black mask tile.
+    let docMasked = docNone.replacing(selection: [.all([0, 0])])
+    let repMasked = try renderShot("mac_opacity_masked", doc: docMasked)
+
+    // 3. Disabled mask (dimmed to 1/3 strength) and Clip off (white ground).
+    let orig = try #require(docNone.tryGetElement([0, 0]))
+    let m = try #require(orig.mask)
+    let disabledDoc = docNone.replaceElement(
+        [0, 0],
+        with: withMask(orig, mask: Mask(subtreeElement: m.subtreeElement, clip: m.clip, invert: m.invert, disabled: true, linked: m.linked, unlinkTransform: m.unlinkTransform))
+    ).replacing(selection: [.all([0, 0])])
+    let repDisabled = try renderShot("mac_opacity_disabled_mask", doc: disabledDoc)
+
+    let unclippedDoc = docNone.replaceElement(
+        [0, 0],
+        with: withMask(orig, mask: Mask(subtreeElement: m.subtreeElement, clip: false, invert: m.invert, disabled: false, linked: m.linked, unlinkTransform: m.unlinkTransform))
+    ).replacing(selection: [.all([0, 0])])
+    let repUnclipped = try renderShot("mac_opacity_unclipped_mask", doc: unclippedDoc)
+
+    // Pixel proofs across all four states:
+    let (noneRed, noneBlack) = try countRedAndBlack(repNone)
+    let (maskedRed, maskedBlack) = try countRedAndBlack(repMasked)
+    let (_, unclippedBlack) = try countRedAndBlack(repUnclipped)
+    #expect(noneRed == 0, "Unselected Mac Opacity panel must have no red content pixels (got \(noneRed))")
+    // The mask's black ground is over 500 dots. The panel's own controls may have a few
+    // near-black ones: none on one Mac, 52 on GitHub's with the same code.
+    let ground = 500
+    #expect(noneBlack < ground, "Unselected Mac Opacity panel must have no black mask ground (got \(noneBlack))")
+    #expect(maskedRed > 500, "Mac Opacity content preview must paint the selected red rect (redPx=\(maskedRed))")
+    #expect(maskedBlack - noneBlack > ground, "Mac Opacity clipping mask preview must paint black ground (blackPx=\(maskedBlack), without a mask \(noneBlack))")
+    #expect(unclippedBlack < maskedBlack / 4, "Clip-off mask preview must switch to white ground (unclippedBlack=\(unclippedBlack) vs maskedBlack=\(maskedBlack))")
+    #expect(try rgbaPixels(repDisabled) != rgbaPixels(repMasked), "Disabled mask preview must dim relative to enabled mask")
 }

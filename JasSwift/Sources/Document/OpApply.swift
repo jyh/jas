@@ -35,7 +35,7 @@ import Foundation
 /// the op rather than crashing).
 private func parsePath(_ v: Any?) -> ElementPath? {
     guard let arr = v as? [Any] else { return nil }
-    return arr.map { ($0 as? NSNumber)?.intValue ?? 0 }
+    return arr.map { jsonInt($0) ?? 0 }
 }
 
 /// Read a string field, or nil if absent / not a string.
@@ -45,7 +45,7 @@ private func strField(_ op: [String: Any], _ key: String) -> String? {
 
 /// Read an f64 field, defaulting to 0.0 (the non-crashing number form).
 private func numField(_ op: [String: Any], _ key: String) -> Double {
-    (op[key] as? NSNumber)?.doubleValue ?? 0.0
+    jsonNumber(op[key]) ?? 0.0
 }
 
 /// Read a list-of-strings field (the `ids` payload for the artboard move
@@ -56,7 +56,7 @@ private func strListField(_ op: [String: Any], _ key: String) -> [String] {
 
 /// Read a usize field (an index), defaulting to 0 (the non-crashing form).
 private func uintField(_ op: [String: Any], _ key: String) -> Int {
-    max(0, (op[key] as? NSNumber)?.intValue ?? 0)
+    max(0, jsonInt(op[key]) ?? 0)
 }
 
 /// Parse a `transform` field — a 6-element matrix `[a,b,c,d,e,f]` — into a
@@ -65,7 +65,7 @@ private func uintField(_ op: [String: Any], _ key: String) -> Int {
 /// crash. Mirrors Rust `parse_transform`.
 private func parseTransform(_ v: Any?) -> Transform {
     guard let arr = v as? [Any], arr.count == 6 else { return .identity }
-    let m = arr.map { ($0 as? NSNumber)?.doubleValue ?? 0.0 }
+    let m = arr.map { jsonNumber($0) ?? 0.0 }
     return Transform(a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5])
 }
 
@@ -2372,7 +2372,7 @@ public func opApply(
     case "boolean_union":
         controller.applyDestructiveBoolean("union")
     case "simplify":
-        controller.simplifySelection(precision: (op["precision"] as? NSNumber)?.doubleValue ?? 0.5)
+        controller.simplifySelection(precision: jsonNumber(op["precision"]) ?? 0.5)
     // Print-config field setters (OP_LOG.md §9 Phase P1). The eight print-config
     // doc.* verbs journal real ops: each op carries a RESOLVED `field`/`value`
     // (and `index` for ink). Routes through the SAME apply helpers as the print

@@ -15,7 +15,9 @@ public func makeMeasurer(family: String, weight: String, style: String, size: Do
     let font = resolveFont(family: family, weight: weight,
                            italic: style == "italic" || style == "oblique",
                            size: size)
-    let attrs: [NSAttributedString.Key: Any] = ligatures ? [.font: font] : [.font: font, .ligature: 0]
+    let attrs: [NSAttributedString.Key: Any] = ligatures
+        ? [.font: font, .paragraphStyle: ltrParagraphStyle]
+        : [.font: font, .ligature: 0, .paragraphStyle: ltrParagraphStyle]
     return { s in
         if s.isEmpty { return 0.0 }
         // The measure holds the font lock too (row 178): measured concurrently

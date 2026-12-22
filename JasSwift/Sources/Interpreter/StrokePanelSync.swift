@@ -198,12 +198,7 @@ public func strokePanelGlobalKey(_ field: String) -> String {
 /// `strokePanelField` as a Double (numeric values arrive as Int / Double /
 /// NSNumber depending on the commit path).
 public func strokePanelNumber(_ store: StateStore, _ field: String) -> Double? {
-    switch strokePanelField(store, field) {
-    case let n as NSNumber: return n.doubleValue
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    default: return nil
-    }
+    jsonNumber(strokePanelField(store, field))
 }
 
 /// Overwrite `base`'s `group` attributes from the Stroke panel state,
@@ -250,7 +245,7 @@ public func strokeWithGroup(
         default: align = .center
         }
     case .dash:
-        let dashed = strokePanelField(store, "dashed") as? Bool ?? false
+        let dashed = jsonBool(strokePanelField(store, "dashed")) ?? false
         var pattern: [Double] = []
         if dashed {
             pattern = [strokePanelNumber(store, "dash_1") ?? 12.0,
@@ -265,7 +260,7 @@ public func strokeWithGroup(
             }
         }
         dashPattern = pattern
-        dashAlignAnchors = strokePanelField(store, "dash_align_anchors") as? Bool ?? false
+        dashAlignAnchors = jsonBool(strokePanelField(store, "dash_align_anchors")) ?? false
     case .startArrow:
         startArrow = Arrowhead(
             fromString: strokePanelField(store, "start_arrowhead") as? String ?? "none")

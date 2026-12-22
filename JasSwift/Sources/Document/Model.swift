@@ -168,7 +168,7 @@ private struct Gesture {
 /// `continue_move`.
 private func continueMove(_ prev: inout PrimitiveOp, _ new: PrimitiveOp) -> Bool {
     guard ["move_selection", "move_by_ids"].contains(new.op) else { return false }
-    func offset(_ op: PrimitiveOp, _ k: String) -> Double { (op.params[k] as? NSNumber)?.doubleValue ?? 0 }
+    func offset(_ op: PrimitiveOp, _ k: String) -> Double { jsonNumber(op.params[k]) ?? 0 }
     func butOffset(_ op: PrimitiveOp) -> String {
         canonicalRecordedValue(op.params.filter { $0.key != "dx" && $0.key != "dy" })
     }
@@ -1431,7 +1431,7 @@ public class Model: ObservableObject {
         let (t, o) = (opJournal.count - 1, tip.ops.count - 1)
         guard continueMove(&opJournal[t].ops[o], pending.ops[0]) else { return false }
         let moved = opJournal[t].ops[o].params
-        let noDistance = ["dx", "dy"].allSatisfy { ((moved[$0] as? NSNumber)?.doubleValue ?? 0) == 0 }
+        let noDistance = ["dx", "dy"].allSatisfy { (jsonNumber(moved[$0]) ?? 0) == 0 }
         if !undoStack.isEmpty { undoStack.removeLast() }
         if noDistance, let c = undoStack.last,
            documentToTestJson(c.doc) == documentToTestJson(document),

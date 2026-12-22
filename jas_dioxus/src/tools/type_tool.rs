@@ -2042,4 +2042,78 @@ cd</text>"#;
         let Element::Text(m_after) = m_model2.document().get_element(&vec![0, 0]).unwrap() else { panic!("no text") };
         assert_eq!(m_after.content(), "straß!e", "press on left half of moved 'E' must type before 'e'");
     }
+
+    /// Item 43 (row 686): the web caret after a decomposed combining accent (`cafe\u{0301}s`)
+    /// stands at Chrome's exact place when letter-spacing is set, and does not move by a bit
+    /// when letter-spacing is 0.
+    #[cfg(not(all(feature = "d2d", windows)))]
+    #[test]
+    fn caret_after_decomposed_accent_matches_chrome_with_letter_spacing() {
+        let fx: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "text_bounds/letter_spacing_graphemes.json")),
+        ).unwrap();
+        let case = fx["cases"].as_array().unwrap().iter()
+            .find(|c| c["name"] == "decomposed_cafes").unwrap();
+        let text = case["text"].as_str().unwrap();
+        let chrome = &case["chrome_20px_arial"];
+        let want_unspaced_caret = chrome["caret_after_accent_unspaced"].as_f64().unwrap();
+        let want_spaced_caret = chrome["caret_after_accent_spaced"].as_f64().unwrap();
+        let want_unspaced_end = chrome["unspaced_width"].as_f64().unwrap();
+        let want_spaced_end = chrome["spaced_width"].as_f64().unwrap();
+        let cursor_after_accent = chrome["caret_after_accent_cursor"].as_u64().unwrap() as usize;
+
+        // Chrome 159 Arial 20px individual/pair widths for "cafe\u{0301}s".
+        fn chrome_arial_20(_font: &str, _size: f64) -> Box<dyn Fn(&str) -> f64> {
+            Box::new(|s: &str| {
+                s.chars().map(|c| match c {
+                    'c' | 's' => 10.0,
+                    'a' | 'e' => 11.123,
+                    'f' => 5.557,
+                    '\u{0301}' => 0.0,
+                    _ => 10.0,
+                }).sum()
+            })
+        }
+
+        // Verify stepping 4 graphemes right from 0 lands at cursor_after_accent (5).
+        let mut stepped = 0;
+        for _ in 0..4 {
+            stepped = crate::tools::text_edit::next_grapheme_scalar(text, stepped);
+        }
+        assert_eq!(stepped, cursor_after_accent);
+
+        crate::text_measure::on_a_page(chrome_arial_20, || {
+            let measure_caret = |ls: &str, cursor: usize| -> f64 {
+                let mut t = TextElem::from_string(
+                    0.0, 0.0, text, "Arial", 20.0, "normal", "normal", "none",
+                    0.0, 0.0, None, None, CommonProps::default(),
+                );
+                t.letter_spacing = ls.into();
+                let mut doc = crate::geometry::svg::svg_to_document(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\"><g/></svg>"
+                );
+                doc.layers[0].children_mut().unwrap().push(std::rc::Rc::new(Element::Text(t.clone())));
+                let mut model = Model::new(doc, None);
+                let mut tool = TypeTool::new();
+                tool.begin_session_existing(&mut model, vec![0, 0], &t, cursor);
+                tool.caret(&model).unwrap().0.0
+            };
+
+            let got_spaced = measure_caret("0.5em", cursor_after_accent);
+            assert!(
+                (got_spaced - want_spaced_caret).abs() < 1e-6,
+                "caret after loose accent with 10px spacing: got {got_spaced}, Chrome is {want_spaced_caret}"
+            );
+            let got_spaced_end = measure_caret("0.5em", text.chars().count());
+            assert!(
+                (got_spaced_end - want_spaced_end).abs() < 1e-6,
+                "caret at end with 10px spacing: got {got_spaced_end}, Chrome is {want_spaced_end}"
+            );
+
+            // 0-spacing control: unchanged bit-for-bit.
+            assert_eq!(measure_caret("", cursor_after_accent), want_unspaced_caret);
+            assert_eq!(measure_caret("0em", cursor_after_accent), want_unspaced_caret);
+            assert_eq!(measure_caret("", text.chars().count()), want_unspaced_end);
+        });
+    }
 }

@@ -503,6 +503,7 @@ impl PdfPainter<'_> {
         let measure = measure.unwrap_or_else(|| crate::text_measure::page_measurer(font, *size));
         // Each letter where the drawing has it, and not where its face would.
         let widths = crate::algorithms::text_layout::letter_widths(text, &*measure);
+        let spaced = crate::algorithms::text_layout::add_grapheme_spacing(text, widths.clone(), *letter_spacing);
         let (mut at, mut x) = (0, *x);
         let letters: Vec<_> = letters.into_iter().zip(drawn).collect();
         type Letter = ((char, Option<(usize, u16)>), bool);
@@ -520,7 +521,9 @@ impl PdfPainter<'_> {
             }
             for piece in piece.chunk_by(|a, b| face(a) == face(b)) {
                 let widths = &widths[at..at + piece.len()];
+                let spaced_piece = &spaced[at..at + piece.len()];
                 let wide: f64 = widths.iter().sum();
+                let spaced_wide: f64 = spaced_piece.iter().sum();
                 match face(&piece[0]) {
                     None => {
                         let part: String = piece.iter().map(|l| l.0.0).collect();
@@ -529,8 +532,8 @@ impl PdfPainter<'_> {
                     Some(face) => {
                         let mut shaped: Vec<(String, u16, f64)> = piece
                             .iter()
-                            .zip(widths)
-                            .map(|(((c, l), _), w)| (c.to_string(), l.expect("of this face").1, w + letter_spacing))
+                            .zip(spaced_piece)
+                            .map(|(((c, l), _), &w)| (c.to_string(), l.expect("of this face").1, w))
                             .collect();
                         if *letter_spacing == 0.0 {
                             shaped = faces[face].file.ligate(shaped);
@@ -538,7 +541,7 @@ impl PdfPainter<'_> {
                         self.own(&faces[face], *size, &shaped, (x, *y), how);
                     }
                 }
-                (at, x) = (at + piece.len(), x + wide + letter_spacing * piece.len() as f64);
+                (at, x) = (at + piece.len(), x + spaced_wide);
             }
         }
     }
@@ -1227,5 +1230,78 @@ mod tests {
             assert!(z_cmap.contains("<005A0061007000660069006E006F>"), "missing Zapfino ToUnicode:\n{z_cmap}");
             assert!(z_cmap.contains("<006600660069>"), "missing ffi ToUnicode:\n{z_cmap}");
         }
+    }
+
+    /// Item 43 (row 686): PDF letter-spacing follows extended grapheme clusters like the
+    /// canvas — a combining mark stays attached to its base glyph with no spacing before it,
+    /// spacing is inserted once per cluster, and a following piece lands at the canvas's x.
+    #[cfg(not(all(feature = "d2d", windows)))]
+    #[test]
+    fn pdf_letter_spacing_follows_grapheme_clusters_like_canvas() {
+        use crate::geometry::{font_file::boxes, pdf::PrintedFace};
+        // Extend the synthetic Boxes font so U+0301 (combining acute) maps to gid 4 with 0 advance.
+        let mut tables = boxes::tables();
+        let cmap = tables.get_mut(b"cmap").unwrap();
+        // Format-4 subtable in boxes::tables() has endCode[2]=0x65e5, startCode[2]=0x65e5, idDelta[2]=4-0x65e5.
+        for pair in [
+            (30usize, 0x0301u16),                 // endCode[2]
+            (40usize, 0x0301u16),                 // startCode[2]
+            (48usize, 4u16.wrapping_sub(0x0301)), // idDelta[2]
+        ] {
+            cmap[pair.0..pair.0 + 2].copy_from_slice(&pair.1.to_be_bytes());
+        }
+        // gid 4 hmtx advance = 0 (at bytes 16..18).
+        tables.get_mut(b"hmtx").unwrap()[16..18].copy_from_slice(&0u16.to_be_bytes());
+        let face_file = std::rc::Rc::new(boxes::font(&tables).expect("synthetic font with U+0301"));
+
+        fn measurer(_font: &str, _size: f64) -> Box<dyn Fn(&str) -> f64> {
+            Box::new(|s: &str| {
+                s.chars().map(|c| match c {
+                    'A' => 6.0,
+                    'B' => 7.0,
+                    '\u{0301}' => 0.0,
+                    _ => 5.0,
+                }).sum()
+            })
+        }
+
+        let render = |ls: f64| -> String {
+            let mut file = PdfBuilder::new();
+            let ff = face_file.clone();
+            file.letters.faces = Some(std::rc::Rc::new(move |_| vec![PrintedFace {
+                file: ff.clone(), thicker: 0.0, slant: 0.0, only: None,
+            }]));
+            let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 99.0, h: 99.0 });
+            // "A\u{0301}B" is in the embedded face (3 scalars, 2 graphemes); "x" falls back to standard.
+            let run = TextRun::FastRun {
+                font: "normal normal Boxes".into(), size: 10.0, text: "A\u{0301}Bx".into(),
+                letter_spacing: ls, x: 1.0, y: 9.0,
+            };
+            crate::text_measure::on_a_page(measurer, || {
+                p.draw_text_run(&run, &Brush::Solid(Color::BLACK), 1.0)
+            });
+            p.finish().0
+        };
+
+        // Spaced (ls = 2.0):
+        // - 'A' (0001) and '\u{0301}' (0004) stay joined with NO -200 shift between them.
+        // - -200 shift (2.0 pt) appears AFTER '\u{0301}' before 'B' (0002).
+        // - Piece 2 ("x") starts at x = 1.0 + (6.0 + 0.0 + 7.0) + 2 * 2.0 = 18.0 (not 20.0).
+        let spaced = render(2.0);
+        assert!(
+            spaced.contains("[<00010004>-200 <0002>] TJ"),
+            "combining mark must stay attached to base glyph with spacing once per cluster, got:\n{spaced}"
+        );
+        assert!(
+            spaced.contains("1 0 0 -1 18 9 Tm\n(x) Tj"),
+            "next piece after 2-grapheme piece must start at x=18 (canvas width), got:\n{spaced}"
+        );
+
+        // 0-spacing control: no shift between glyphs and piece 2 starts at 1.0 + 13.0 = 14.0.
+        let unspaced = render(0.0);
+        assert!(
+            unspaced.contains("[<000100040002>] TJ") && unspaced.contains("1 0 0 -1 14 9 Tm\n(x) Tj"),
+            "0-spacing control must not move by a bit, got:\n{unspaced}"
+        );
     }
 }

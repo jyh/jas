@@ -1121,7 +1121,7 @@ private func invertSvgTransform(_ t: Transform) -> Transform? {
     )
 }
 
-private func transformAABB(_ b: (Double, Double, Double, Double), _ tf: Transform?) -> (Double, Double, Double, Double) {
+func transformAABB(_ b: (Double, Double, Double, Double), _ tf: Transform?) -> (Double, Double, Double, Double) {
     let (bx, by, bw, bh) = b
     guard let t = tf else { return (bx, by, max(bw, 0), max(bh, 0)) }
     let corners = [(bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh)]
@@ -2456,7 +2456,7 @@ private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     if val.trimmingCharacters(in: .whitespaces).lowercased() == "none" {
         return .noFill
     }
-    return parseFill(node).map { .paint($0) }
+    return parseTextFill(node).map { .paint($0) }
 }
 
 private func parseTspan(_ node: XMLElement) -> [Tspan] {
@@ -2719,6 +2719,26 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
     return result
 }
 
+private func stdGradientFirstStop(_ id: String) -> (Color, Double)? {
+    guard let first = SvgStdGradients.defs[id]?.stops.first,
+          let color = parseColor(first.color) else { return nil }
+    return (color, first.opacity / 100.0)
+}
+
+/// Text elements (`<text>`, `<tspan>`, `<textPath>`) do not carry a
+/// `fillGradient`; when their `fill` names a standard gradient `url(#id)`,
+/// take its first stop's colour (combining `stop-opacity` and `fill-opacity`)
+/// instead of opening without a fill (row 677). Mirrors Rust `parse_text_fill`.
+private func parseTextFill(_ node: XMLElement) -> Fill? {
+    guard let val = node.attribute(forName: "fill")?.stringValue,
+          val.trimmingCharacters(in: .whitespaces).lowercased() != "none" else { return nil }
+    if let gid = paintUrlId(val), let (color, stopAlpha) = stdGradientFirstStop(gid) {
+        let opacity = attrF(node, "fill-opacity", 1.0) * stopAlpha
+        return Fill(color: color, opacity: opacity)
+    }
+    return parseFill(node)
+}
+
 private func parseFill(_ node: XMLElement) -> Fill? {
     guard let val = node.attribute(forName: "fill")?.stringValue,
           val.trimmingCharacters(in: .whitespaces).lowercased() != "none" else { return nil }
@@ -2812,7 +2832,7 @@ private func parseTransform(_ node: XMLElement) -> Transform? {
     return parseTransformString(val, scaleLengths: true)
 }
 
-private func parseTransformString(_ val: String, scaleLengths: Bool) -> Transform? {
+func parseTransformString(_ val: String, scaleLengths: Bool) -> Transform? {
     // nil until the first function, which is then taken AS IS: composing it
     // onto the identity would compute `1*(-0) + 0*1 = +0` and lose the sign
     // of a zero entry, and a saved matrix must reopen bit-exactly.
@@ -2963,7 +2983,7 @@ private func isPathCmd(_ c: UInt8) -> Bool {
     }
 }
 
-private func parsePathD(_ d: String) -> [PathCommand] { readPathD(d).segments }
+func parsePathD(_ d: String) -> [PathCommand] { readPathD(d).segments }
 
 /// The segments before the first fault, and whether there is no fault: the text is
 /// one whole path, or no text at all.
@@ -3985,6 +4005,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
         return nil
 
     case "text":
+        let textFill = parseTextFill(elem)
         let ff = elem.attribute(forName: "font-family")?.stringValue ?? "sans-serif"
         // A CSS px is one user unit, so `16px` and `12pt` read as `16` does;
         // a relative size (`em`, `%`) keeps the default. Mirrors Rust.
@@ -4033,7 +4054,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                         baselineShift: bs, lineHeight: lh, letterSpacing: ls,
                         xmlLang: lang, aaMode: aa, rotate: rotate,
                         horizontalScale: hScale, verticalScale: vScale, kerning: kern,
-                        fill: fill, stroke: stroke, opacity: opacity, transform: transform,
+                        fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
                         name: name, id: id))
                 }
                 let tpContent = svgOwnText(tpElem)
@@ -4045,7 +4066,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     baselineShift: bs, lineHeight: lh, letterSpacing: ls,
                     xmlLang: lang, aaMode: aa, rotate: rotate,
                     horizontalScale: hScale, verticalScale: vScale, kerning: kern,
-                    fill: fill, stroke: stroke, opacity: opacity, transform: transform,
+                    fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
                     name: name, id: id))
             }
         }
@@ -4099,7 +4120,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                 horizontalScale: hScale, verticalScale: vScale, kerning: kern,
                 textAnchor: anchor,
                 width: tw, height: th,
-                fill: fill, stroke: stroke, opacity: opacity, transform: transform,
+                fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
                 name: name, id: id))
         }
         return .text(Text(
@@ -4112,7 +4133,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             horizontalScale: hScale, verticalScale: vScale, kerning: kern,
             textAnchor: anchor,
             width: tw, height: th,
-            fill: fill, stroke: stroke, opacity: opacity, transform: transform,
+            fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
             name: name, id: id))
 
     case "g":
@@ -4865,6 +4886,7 @@ private let presentationProperties: Set<String> = [
     "text-transform",
     // CSS alone has it, so only a `style` or a sheet can say it.
     "mix-blend-mode",
+    "transform", "transform-origin", "transform-box",
 ]
 
 /// SVG 2 geometry properties (§4.2). Mirrors Rust `GEOMETRY_PROPERTIES`.
@@ -5220,6 +5242,9 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                 }
                 if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
                 if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
+                if prop == "transform" && !isValidCssTransform(value) { return }
+                if prop == "transform-origin" && !isValidCssTransformOrigin(value) { return }
+                if prop == "transform-box" && !isValidCssTransformBox(value) { return }
                 if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
                 winners[prop] = (key, value)
             }
@@ -5242,8 +5267,15 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                 }
             }
             for (prop, (_, value)) in winners {
-                node.removeAttribute(forName: prop)
-                node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
+                let dest: String
+                switch prop {
+                case "transform": dest = cssTransformAttr
+                case "transform-origin": dest = cssTransformOriginAttr
+                case "transform-box": dest = cssTransformBoxAttr
+                default: dest = prop
+                }
+                node.removeAttribute(forName: dest)
+                node.addAttribute(XMLNode.attribute(withName: dest, stringValue: value) as! XMLNode)
             }
             // A word of CSS is the same word in capitals.
             for p in ["display", "visibility", "mix-blend-mode"] {

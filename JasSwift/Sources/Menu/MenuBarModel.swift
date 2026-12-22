@@ -174,14 +174,17 @@ public struct ResolvedCommand: Equatable {
 public enum ShortcutParam: Equatable {
     case string(String)
     case number(NSNumber)
+    case bool(Bool)
 
     public var string: String? { if case .string(let s) = self { return s } else { return nil } }
     public var number: Double? { if case .number(let n) = self { return n.doubleValue } else { return nil } }
+    public var bool: Bool? { if case .bool(let b) = self { return b } else { return nil } }
     /// The value as JSON data (for the corpus serializer and an action's params).
     public var json: Any {
         switch self {
         case .string(let s): return s
         case .number(let n): return n
+        case .bool(let b): return b
         }
     }
 }
@@ -252,7 +255,9 @@ public func resolveKeyIn(_ chord: KeyChord, shortcuts: [Any]) -> ResolvedCommand
                 for (k, v) in p {
                     if let s = v as? String {
                         params[k] = .string(s)
-                    } else if let n = v as? NSNumber {
+                    } else if let b = jsonBool(v) {
+                        params[k] = .bool(b)
+                    } else if let n = v as? NSNumber, jsonNumber(n) != nil {
                         params[k] = .number(n)
                     }
                 }

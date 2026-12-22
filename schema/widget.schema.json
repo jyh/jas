@@ -132,6 +132,11 @@
         "placeholder": {
           "type": "string"
         },
+        "preview": {
+          "type": "string",
+          "enum": ["content", "mask"],
+          "description": "Optional live Opacity preview mode on a placeholder widget (`content` or `mask`)."
+        },
         "action": {
           "type": "string"
         },

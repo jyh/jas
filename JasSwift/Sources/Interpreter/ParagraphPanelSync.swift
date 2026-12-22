@@ -350,7 +350,7 @@ public func applyParagraphPanelMutualExclusion(
         // is a no-op (the visible button can't be unchecked, only
         // replaced; we still respect a false write but don't promote
         // any other button).
-        if let b = value as? Bool, b {
+        if let b = jsonBool(value), b {
             for k in alignKeys where k != key {
                 store.setPanel(pid, k, false)
             }
@@ -414,9 +414,8 @@ public func paragraphJustificationValues(model: Model?) -> [String: Any] {
         ("hyphenate_capitalized", true, { $0.jasHyphenateCapitalized }),
     ]
     func same(_ a: Any, _ b: Any) -> Bool {
-        if let x = (a as? NSNumber)?.doubleValue ?? (a as? Double),
-           let y = (b as? NSNumber)?.doubleValue ?? (b as? Double) { return abs(x - y) < 1e-9 }
-        if let x = a as? Bool, let y = b as? Bool { return x == y }
+        if let x = jsonBool(a), let y = jsonBool(b) { return x == y }
+        if let x = jsonNumber(a), let y = jsonNumber(b) { return abs(x - y) < 1e-9 }
         if let x = a as? String, let y = b as? String { return x == y }
         return false
     }

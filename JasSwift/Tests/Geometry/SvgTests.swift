@@ -2417,6 +2417,31 @@ private func everyFieldTspan() -> Tspan {
     }
 }
 
+/// Row 677 (Item 38): `<text>`, `<tspan>`, and `<textPath>` filled with a standard
+/// gradient `url(#g)` take the gradient's first stop colour (`svg_gradients/text_gradient_fill.json`).
+@Test func svgTextGradientFillCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_gradients/text_gradient_fill.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 16)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): differs from twin")
+    }
+    let rectDoc = svgToDocument(try #require(json["rect_control_svg"] as? String))
+    guard case .rect(let rect) = rectDoc.layers[0].children[0] else {
+        Issue.record("rect control did not parse as Rect")
+        return
+    }
+    #expect(rect.fill == nil, "rect control must keep fill == nil")
+    #expect((rect.fillGradient?.stops.count ?? 0) >= 2, "rect control must keep fillGradient")
+}
+
 /// Row 606: bare `url(#id)` on fill or stroke has an empty fallback and must not
 /// print an "unrecognized SVG color value" warning to stdout.
 @Test func svgUrlPaintEmitsNoStdoutWarning() throws {
@@ -3221,6 +3246,23 @@ private func visName(_ v: Visibility) -> String {
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
     #expect(cases.count >= 19)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): differs from its twin")
+    }
+}
+
+/// Item 37: `svg_css/css_transform.json` — CSS `transform`, `transform-origin`, `transform-box`.
+@Test func svgCssTransformCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_transform.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 50)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))

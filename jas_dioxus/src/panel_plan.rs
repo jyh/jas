@@ -105,11 +105,15 @@ fn path_of(v: &Value) -> Vec<i64> {
 /// strings (`enabled_when`, `disabled`, a `style` value) and prose
 /// (`description`), and a shell that received those would be handed something
 /// to evaluate or would show a paragraph where a label belongs. Measured on the
-/// compiled workspace (W2-5a): these eight are the display strings panel
+/// compiled workspace (W2-5a): the first eight are the display strings panel
 /// widgets carry. `orientation` joined 2026-10-15: a separator's declared
-/// direction, which a shell otherwise guessed from its rect's shape.
-pub const STATIC_KEYS: [&str; 9] =
-    ["content", "label", "summary", "icon", "name", "unit", "suffix", "placeholder", "orientation"];
+/// direction, which a shell otherwise guessed from its rect's shape. `preview`
+/// joined 2026-12-22 (row 664): what an Opacity preview tile shows, `content`
+/// or `mask`.
+pub const STATIC_KEYS: [&str; 10] = [
+    "content", "label", "summary", "icon", "name", "unit", "suffix",
+    "placeholder", "orientation", "preview",
+];
 
 /// The node keys whose LITERAL bool a shell may act on (W2b-9 prerequisite).
 ///

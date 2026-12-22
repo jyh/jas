@@ -122,10 +122,10 @@ LEDGER = "degree_radian_grouping_exemptions.json"
 # Bump these in the same commit as a real addition or deletion. That friction is
 # the feature: the number is a claim, and a claim nobody restates is a claim
 # nobody rechecks.
-MIN_SWIFT_FILES = 307
-MIN_RUST_FILES = 149
-MIN_SWIFT_CONVERSIONS = 39   # sanctioned `* (pi/180)` / `* (180/pi)` sites
-MIN_RUST_CONVERSIONS = 36    # `.to_radians()` + `.to_degrees()` call sites
+MIN_SWIFT_FILES = 540
+MIN_RUST_FILES = 237
+MIN_SWIFT_CONVERSIONS = 63   # sanctioned `* (pi/180)` / `* (180/pi)` sites
+MIN_RUST_CONVERSIONS = 65    # `.to_radians()` + `.to_degrees()` call sites
 
 # ---------------------------------------------------------------------------
 # Swift. `.pi` is spelled bare (type-inferred), or qualified by any of the three

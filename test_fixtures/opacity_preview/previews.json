@@ -1,0 +1,138 @@
+{
+  "_doc": "Shared Opacity panel preview corpus (Item 33, row 664). Each case gives (svg, selection, key) where key is 'content' or 'mask', and specifies the exact resolved preview: kind ('empty', 'empty_glyph', 'element', 'mask'), element_path (document-order path of the element whose artwork or mask subtree is drawn, or null), ground ('white' or 'black'), and dimmed (true when mask.disabled). Read by Rust, Swift, and Python.",
+  "cases": [
+    {
+      "name": "nothing_selected_content",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" fill=\"#e00\"/></svg>",
+      "selection": [],
+      "key": "content",
+      "expect": { "kind": "empty", "element_path": null, "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "nothing_selected_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" fill=\"#e00\"/></svg>",
+      "selection": [],
+      "key": "mask",
+      "expect": { "kind": "empty_glyph", "element_path": null, "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "one_unmasked_content",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" fill=\"#e00\"/></svg>",
+      "selection": [[0, 0]],
+      "key": "content",
+      "expect": { "kind": "element", "element_path": [0, 0], "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "one_unmasked_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" fill=\"#e00\"/></svg>",
+      "selection": [[0, 0]],
+      "key": "mask",
+      "expect": { "kind": "empty_glyph", "element_path": null, "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "two_unmasked_reverse_selection_picks_first_in_document_order_content",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#e00\"/><circle cx=\"70\" cy=\"70\" r=\"20\" fill=\"#00e\"/></svg>",
+      "selection": [[0, 1], [0, 0]],
+      "key": "content",
+      "expect": { "kind": "element", "element_path": [0, 0], "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "two_unmasked_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#e00\"/><circle cx=\"70\" cy=\"70\" r=\"20\" fill=\"#00e\"/></svg>",
+      "selection": [[0, 1], [0, 0]],
+      "key": "mask",
+      "expect": { "kind": "empty_glyph", "element_path": null, "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "one_masked_clipping_content",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"#e00\" mask=\"url(#m1)\"/></svg>",
+      "selection": [[0, 0]],
+      "key": "content",
+      "expect": { "kind": "element", "element_path": [0, 0], "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "one_masked_clipping_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"#e00\" mask=\"url(#m1)\"/></svg>",
+      "selection": [[0, 0]],
+      "key": "mask",
+      "expect": { "kind": "mask", "element_path": [0, 0], "ground": "black", "dimmed": false }
+    },
+    {
+      "name": "two_equal_masks_content",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#e00\" mask=\"url(#m1)\"/><rect x=\"50\" y=\"50\" width=\"40\" height=\"40\" fill=\"#00e\" mask=\"url(#m1)\"/></svg>",
+      "selection": [[0, 1], [0, 0]],
+      "key": "content",
+      "expect": { "kind": "element", "element_path": [0, 0], "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "two_equal_masks_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#e00\" mask=\"url(#m1)\"/><rect x=\"50\" y=\"50\" width=\"40\" height=\"40\" fill=\"#00e\" mask=\"url(#m1)\"/></svg>",
+      "selection": [[0, 1], [0, 0]],
+      "key": "mask",
+      "expect": { "kind": "mask", "element_path": [0, 0], "ground": "black", "dimmed": false }
+    },
+    {
+      "name": "two_unlike_masks_subtree_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask><mask id=\"m2\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"60\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#e00\" mask=\"url(#m1)\"/><rect x=\"50\" y=\"50\" width=\"40\" height=\"40\" fill=\"#00e\" mask=\"url(#m2)\"/></svg>",
+      "selection": [[0, 0], [0, 1]],
+      "key": "mask",
+      "expect": { "kind": "empty_glyph", "element_path": null, "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "two_unlike_masks_clip_flag_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask><mask id=\"m2\" jas:clip=\"false\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#e00\" mask=\"url(#m1)\"/><rect x=\"50\" y=\"50\" width=\"40\" height=\"40\" fill=\"#00e\" mask=\"url(#m2)\"/></svg>",
+      "selection": [[0, 0], [0, 1]],
+      "key": "mask",
+      "expect": { "kind": "empty_glyph", "element_path": null, "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "one_of_two_masked_content",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#e00\" mask=\"url(#m1)\"/><rect x=\"50\" y=\"50\" width=\"40\" height=\"40\" fill=\"#00e\"/></svg>",
+      "selection": [[0, 0], [0, 1]],
+      "key": "content",
+      "expect": { "kind": "element", "element_path": [0, 0], "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "one_of_two_masked_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#e00\" mask=\"url(#m1)\"/><rect x=\"50\" y=\"50\" width=\"40\" height=\"40\" fill=\"#00e\"/></svg>",
+      "selection": [[0, 0], [0, 1]],
+      "key": "mask",
+      "expect": { "kind": "empty_glyph", "element_path": null, "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "disabled_mask_clipping_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\" jas:disabled=\"true\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#ffffff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"#e00\" jas:mask=\"url(#m1)\"/></svg>",
+      "selection": [[0, 0]],
+      "key": "mask",
+      "expect": { "kind": "mask", "element_path": [0, 0], "ground": "black", "dimmed": true }
+    },
+    {
+      "name": "mask_with_clip_off_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\" jas:clip=\"false\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#404040\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"#e00\" mask=\"url(#m1)\"/></svg>",
+      "selection": [[0, 0]],
+      "key": "mask",
+      "expect": { "kind": "mask", "element_path": [0, 0], "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "disabled_mask_with_clip_off_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\" jas:clip=\"false\" jas:disabled=\"true\"><circle cx=\"50\" cy=\"50\" r=\"30\" fill=\"#404040\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"#e00\" jas:mask=\"url(#m1)\"/></svg>",
+      "selection": [[0, 0]],
+      "key": "mask",
+      "expect": { "kind": "mask", "element_path": [0, 0], "ground": "white", "dimmed": true }
+    },
+    {
+      "name": "selected_group_content",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><g id=\"grp\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#e00\"/><circle cx=\"60\" cy=\"60\" r=\"20\" fill=\"#00e\"/></g></g></svg>",
+      "selection": [[0, 0]],
+      "key": "content",
+      "expect": { "kind": "element", "element_path": [0, 0], "ground": "white", "dimmed": false }
+    },
+    {
+      "name": "selected_group_masked_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m1\"><rect x=\"10\" y=\"10\" width=\"70\" height=\"70\" fill=\"#ffffff\"/></mask></defs><g><g id=\"grp\" mask=\"url(#m1)\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#e00\"/><circle cx=\"60\" cy=\"60\" r=\"20\" fill=\"#00e\"/></g></g></svg>",
+      "selection": [[0, 0]],
+      "key": "mask",
+      "expect": { "kind": "mask", "element_path": [0, 0], "ground": "black", "dimmed": false }
+    }
+  ]
+}

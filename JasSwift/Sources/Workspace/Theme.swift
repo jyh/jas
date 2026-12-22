@@ -6,6 +6,7 @@ import AppKit
 
 /// A resolved appearance theme with all UI colors.
 public struct Theme {
+    public let name: String
     public let windowBg: NSColor
     public let paneBg: NSColor
     public let paneBgDark: NSColor
@@ -55,73 +56,49 @@ public let predefinedAppearances: [AppearanceEntry] = [
 /// Default appearance name.
 public let defaultAppearanceName = "dark_gray"
 
-/// Resolve an appearance by name.
-public func resolveAppearance(_ name: String) -> Theme {
-    switch name {
-    case "medium_gray":
-        return Theme(
-            windowBg: NSColor(hex: "#484848"),
-            paneBg: NSColor(hex: "#565656"),
-            paneBgDark: NSColor(hex: "#4d4d4d"),
-            titleBarBg: NSColor(hex: "#404040"),
-            titleBarText: NSColor(hex: "#e0e0e0"),
-            border: NSColor(hex: "#6a6a6a"),
-            text: NSColor(hex: "#dddddd"),
-            textDim: NSColor(hex: "#aaaaaa"),
-            textBody: NSColor(hex: "#bbbbbb"),
-            textHint: NSColor(hex: "#888888"),
-            textButton: NSColor(hex: "#999999"),
-            tabActive: NSColor(hex: "#606060"),
-            tabInactive: NSColor(hex: "#505050"),
-            buttonChecked: NSColor(hex: "#686868"),
-            accent: NSColor(hex: "#5a9ee6"),
-            snapPreview: NSColor(red: 90/255, green: 158/255, blue: 230/255, alpha: 200/255),
-            handleHover: NSColor(red: 90/255, green: 158/255, blue: 230/255, alpha: 0.5),
-            paneShadow: NSColor(white: 0, alpha: 0.25)
-        )
-    case "light_gray":
-        return Theme(
-            windowBg: NSColor(hex: "#ececec"),
-            paneBg: NSColor(hex: "#f0f0f0"),
-            paneBgDark: NSColor(hex: "#e6e6e6"),
-            titleBarBg: NSColor(hex: "#e0e0e0"),
-            titleBarText: NSColor(hex: "#1d1d1f"),
-            border: NSColor(hex: "#d1d1d1"),
-            text: NSColor(hex: "#1d1d1f"),
-            textDim: NSColor(hex: "#86868b"),
-            textBody: NSColor(hex: "#3d3d3f"),
-            textHint: NSColor(hex: "#aeaeb2"),
-            textButton: NSColor(hex: "#6e6e73"),
-            tabActive: NSColor(hex: "#ffffff"),
-            tabInactive: NSColor(hex: "#e8e8e8"),
-            buttonChecked: NSColor(hex: "#d4d4d8"),
-            accent: NSColor(hex: "#007aff"),
-            snapPreview: NSColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 180/255),
-            handleHover: NSColor(red: 0/255, green: 122/255, blue: 255/255, alpha: 0.3),
-            paneShadow: NSColor(white: 0, alpha: 0.08)
-        )
-    default: // dark_gray
-        return Theme(
-            windowBg: NSColor(hex: "#2e2e2e"),
-            paneBg: NSColor(hex: "#3c3c3c"),
-            paneBgDark: NSColor(hex: "#333333"),
-            titleBarBg: NSColor(hex: "#2a2a2a"),
-            titleBarText: NSColor(hex: "#d9d9d9"),
-            border: NSColor(hex: "#555555"),
-            text: NSColor(hex: "#cccccc"),
-            textDim: NSColor(hex: "#999999"),
-            textBody: NSColor(hex: "#aaaaaa"),
-            textHint: NSColor(hex: "#777777"),
-            textButton: NSColor(hex: "#888888"),
-            tabActive: NSColor(hex: "#4a4a4a"),
-            tabInactive: NSColor(hex: "#353535"),
-            buttonChecked: NSColor(hex: "#505050"),
-            accent: NSColor(hex: "#4a90d9"),
-            snapPreview: NSColor(red: 50/255, green: 120/255, blue: 220/255, alpha: 200/255),
-            handleHover: NSColor(red: 74/255, green: 144/255, blue: 217/255, alpha: 0.5),
-            paneShadow: NSColor(white: 0, alpha: 0.3)
-        )
+/// Parse a CSS `#rrggbb` or `rgba(r,g,b,a)` string from workspace theme tables.
+private func themeColor(_ raw: Any?, fallback: NSColor) -> NSColor {
+    guard let s = raw as? String else { return fallback }
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.hasPrefix("#") { return NSColor(hex: t) }
+    if t.lowercased().hasPrefix("rgba("), t.hasSuffix(")") {
+        let inner = t.dropFirst(5).dropLast()
+        let parts = inner.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        if parts.count == 4 {
+            let a = parts[3] > 1.0 ? parts[3] / 255.0 : parts[3]
+            return NSColor(red: parts[0] / 255.0, green: parts[1] / 255.0, blue: parts[2] / 255.0, alpha: a)
+        }
     }
+    return fallback
+}
+
+/// Resolve an appearance by name from `workspace.json` via `resolvedThemeColors`
+/// (falling back to the bundled Dark Gray defaults only when the workspace
+/// cannot be loaded).
+public func resolveAppearance(_ name: String) -> Theme {
+    let resolvedName = predefinedAppearances.contains { $0.name == name } ? name : defaultAppearanceName
+    let colors = WorkspaceData.load()?.themeColors(appearance: resolvedName) ?? [:]
+    return Theme(
+        name: resolvedName,
+        windowBg: themeColor(colors["window_bg"], fallback: NSColor(hex: "#2e2e2e")),
+        paneBg: themeColor(colors["pane_bg"], fallback: NSColor(hex: "#3c3c3c")),
+        paneBgDark: themeColor(colors["pane_bg_dark"], fallback: NSColor(hex: "#333333")),
+        titleBarBg: themeColor(colors["title_bar_bg"], fallback: NSColor(hex: "#2a2a2a")),
+        titleBarText: themeColor(colors["title_bar_text"], fallback: NSColor(hex: "#d9d9d9")),
+        border: themeColor(colors["border"], fallback: NSColor(hex: "#555555")),
+        text: themeColor(colors["text"], fallback: NSColor(hex: "#cccccc")),
+        textDim: themeColor(colors["text_dim"], fallback: NSColor(hex: "#999999")),
+        textBody: themeColor(colors["text_body"], fallback: NSColor(hex: "#aaaaaa")),
+        textHint: themeColor(colors["text_hint"], fallback: NSColor(hex: "#777777")),
+        textButton: themeColor(colors["text_button"], fallback: NSColor(hex: "#888888")),
+        tabActive: themeColor(colors["tab_active"], fallback: NSColor(hex: "#4a4a4a")),
+        tabInactive: themeColor(colors["tab_inactive"], fallback: NSColor(hex: "#353535")),
+        buttonChecked: themeColor(colors["button_checked"], fallback: NSColor(hex: "#505050")),
+        accent: themeColor(colors["accent"], fallback: NSColor(hex: "#4a90d9")),
+        snapPreview: themeColor(colors["snap_preview"], fallback: NSColor(red: 50/255, green: 120/255, blue: 220/255, alpha: 200/255)),
+        handleHover: themeColor(colors["handle_hover"], fallback: NSColor(red: 74/255, green: 144/255, blue: 217/255, alpha: 0.5)),
+        paneShadow: themeColor(colors["pane_shadow"], fallback: NSColor(white: 0, alpha: 0.3))
+    )
 }
 
 // MARK: - NSColor hex initializer
