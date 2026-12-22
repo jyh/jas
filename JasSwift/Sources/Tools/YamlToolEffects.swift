@@ -1287,7 +1287,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     effects["doc.gradient.probe_hit"] = { spec, ctx, store in
         guard let args = spec as? [String: Any] else { return nil }
         let p = (x: evalNumber(args["x"], store: store, ctx: ctx), y: evalNumber(args["y"], store: store, ctx: ctx))
-        let hit = gradientHandleAt(model.document, fillOnTop: store.get("fill_on_top") as? Bool ?? true, p,
+        let hit = gradientHandleAt(model.document, fillOnTop: jsonBool(store.get("fill_on_top")) ?? true, p,
                                    reach: evalNumber(args["reach"], store: store, ctx: ctx) / model.zoomLevel,
                                    alt: evalBool(args["alt"], store: store, ctx: ctx))
         store.setTool("gradient", "handle", hit?.rawValue)
@@ -1304,7 +1304,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         if case .string(let name) = evalExprAsValue(args["handle"], store: store, ctx: ctx) {
             handle = GradientHandle(rawValue: name)
         }
-        gradientDragTo(model, fillOnTop: store.get("fill_on_top") as? Bool ?? true, handle: handle,
+        gradientDragTo(model, fillOnTop: jsonBool(store.get("fill_on_top")) ?? true, handle: handle,
                        press: (n("press_x"), n("press_y")), to: (n("x"), n("y")),
                        shift: evalBool(args["shift"], store: store, ctx: ctx), reach: n("reach") / model.zoomLevel)
         return nil
@@ -1759,7 +1759,7 @@ private func paintbrushStrokeWidth(
     if let json = overrides,
        let data = json.data(using: .utf8),
        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-       let sz = obj["size"] as? Double {
+       let sz = jsonNumber(obj["size"]) {
         return sz
     }
     // Parse "libId/brushSlug" and look up brush.size from libraries.
@@ -1774,9 +1774,7 @@ private func paintbrushStrokeWidth(
     }
     for brush in arr {
         if let s = brush["slug"] as? String, s == brushSlug {
-            if let sz = brush["size"] as? Double { return sz }
-            if let sz = brush["size"] as? Int { return Double(sz) }
-            return stateWidth
+            return jsonNumber(brush["size"]) ?? stateWidth
         }
     }
     return stateWidth
@@ -2272,9 +2270,8 @@ private func decodePath(_ v: Any?) -> ElementPath? {
     }
     var out: ElementPath = []
     for item in arr {
-        if let n = item as? NSNumber { out.append(n.intValue) }
-        else if let i = item as? Int { out.append(i) }
-        else { return nil }
+        guard let i = jsonInt(item) else { return nil }
+        out.append(i)
     }
     return out
 }
@@ -2412,9 +2409,7 @@ private func pathCommitAnchorEdit(
         return
     }
     let anchorIdx: Int = {
-        if let n = store.getTool("anchor_point", "hit_anchor_idx") as? Int { return n }
-        if let n = store.getTool("anchor_point", "hit_anchor_idx") as? NSNumber { return n.intValue }
-        return 0
+        jsonInt(store.getTool("anchor_point", "hit_anchor_idx")) ?? 0
     }()
     guard case .path(let pe) = model.document.getElement(path) else { return }
     // Each arm is one undoable anchor-point edit: editDocument self-brackets
@@ -2595,9 +2590,7 @@ private func pathMoveLatchedHandle(
         return
     }
     let anchorIdx: Int = {
-        if let n = store.getTool("partial_selection", "handle_anchor_idx") as? Int { return n }
-        if let n = store.getTool("partial_selection", "handle_anchor_idx") as? NSNumber { return n.intValue }
-        return 0
+        jsonInt(store.getTool("partial_selection", "handle_anchor_idx")) ?? 0
     }()
     let handleType = (store.getTool("partial_selection", "handle_type") as? String) ?? ""
     Controller(model: model).movePathHandle(
@@ -2648,10 +2641,7 @@ private func paintbrushEditCommit(
         return
     }
     let entryIdx: Int = {
-        let v = store.getTool("paintbrush", "edit_entry_idx")
-        if let n = v as? Int { return n }
-        if let n = v as? NSNumber { return n.intValue }
-        return -1
+        jsonInt(store.getTool("paintbrush", "edit_entry_idx")) ?? -1
     }()
     guard entryIdx >= 0 else { return }
     let dragPoints = pointBuffersPoints(buffer)
@@ -2962,9 +2952,9 @@ private func blobBrushEffectiveTip(
     guard (brush["type"] as? String) == "calligraphic" else {
         return (defaultSize, defaultAngle, defaultRoundness)
     }
-    let size = (brush["size"] as? NSNumber)?.doubleValue ?? defaultSize
-    let angle = (brush["angle"] as? NSNumber)?.doubleValue ?? defaultAngle
-    let roundness = (brush["roundness"] as? NSNumber)?.doubleValue ?? defaultRoundness
+    let size = jsonNumber(brush["size"]) ?? defaultSize
+    let angle = jsonNumber(brush["angle"]) ?? defaultAngle
+    let roundness = jsonNumber(brush["roundness"]) ?? defaultRoundness
 
     // Apply state.stroke_brush_overrides (compact JSON) if present.
     let overridesVal = evalExprAsValue("state.stroke_brush_overrides",
@@ -2976,9 +2966,9 @@ private func blobBrushEffectiveTip(
     else {
         return (size, angle, roundness)
     }
-    let sizeOut = (obj["size"] as? NSNumber)?.doubleValue ?? size
-    let angleOut = (obj["angle"] as? NSNumber)?.doubleValue ?? angle
-    let roundnessOut = (obj["roundness"] as? NSNumber)?.doubleValue ?? roundness
+    let sizeOut = jsonNumber(obj["size"]) ?? size
+    let angleOut = jsonNumber(obj["angle"]) ?? angle
+    let roundnessOut = jsonNumber(obj["roundness"]) ?? roundness
     return (sizeOut, angleOut, roundnessOut)
 }
 
@@ -3503,8 +3493,8 @@ private func resolveReferencePoint(
     let evalCtx = store.evalContext(extra: ctx)
     let v = evaluate("state.transform_reference_point", context: evalCtx)
     if case .list(let items) = v, items.count >= 2 {
-        let rx = (items[0].value as? NSNumber)?.doubleValue ?? Double.nan
-        let ry = (items[1].value as? NSNumber)?.doubleValue ?? Double.nan
+        let rx = jsonNumber(items[0].value) ?? Double.nan
+        let ry = jsonNumber(items[1].value) ?? Double.nan
         if !rx.isNaN && !ry.isNaN { return (rx, ry) }
     }
     // Fallback: the middle of what the page shows selected, the box the
@@ -3742,9 +3732,7 @@ private func shearApply(
 
 private func evalNumber(_ arg: Any?, store: StateStore, ctx: [String: Any]) -> Double {
     if arg == nil { return 0 }
-    if let n = arg as? NSNumber { return n.doubleValue }
-    if let d = arg as? Double { return d }
-    if let i = arg as? Int { return Double(i) }
+    if let n = jsonNumber(arg) { return n }
     if let s = arg as? String {
         let evalCtx = store.evalContext(extra: ctx)
         let v = evaluate(s, context: evalCtx)
@@ -3763,8 +3751,8 @@ internal func readPrefNumber(_ key: String, default defaultValue: Double) -> Dou
     if let overridden = ViewportPrefOverride.values[key] { return overridden }
     if let prefs = Preferences.current(),
        let viewport = prefs["viewport"] as? [String: Any],
-       let n = viewport[key] as? NSNumber {
-        return n.doubleValue
+       let n = jsonNumber(viewport[key]) {
+        return n
     }
     return defaultValue
 }
@@ -3796,8 +3784,8 @@ public enum ViewportPrefOverride {
 internal func readToolZoomState(_ ctx: [String: Any], _ key: String, default defaultValue: Double) -> Double {
     if let tool = ctx["tool"] as? [String: Any],
        let zoom = tool["zoom"] as? [String: Any],
-       let n = zoom[key] as? NSNumber {
-        return n.doubleValue
+       let n = jsonNumber(zoom[key]) {
+        return n
     }
     return defaultValue
 }
@@ -3836,7 +3824,7 @@ internal func documentBounds(_ doc: Document) -> (x: Double, y: Double, w: Doubl
 
 private func evalBool(_ arg: Any?, store: StateStore, ctx: [String: Any]) -> Bool {
     if arg == nil { return false }
-    if let b = arg as? Bool { return b }
+    if let b = jsonBool(arg) { return b }
     if let s = arg as? String {
         let evalCtx = store.evalContext(extra: ctx)
         let v = evaluate(s, context: evalCtx)
@@ -3872,13 +3860,8 @@ private func extractPath(
     if let arr = spec as? [Any] {
         var out: ElementPath = []
         for item in arr {
-            if let n = item as? NSNumber {
-                out.append(n.intValue)
-            } else if let i = item as? Int {
-                out.append(i)
-            } else {
-                return nil
-            }
+            guard let i = jsonInt(item) else { return nil }
+            out.append(i)
         }
         return out
     }
@@ -3892,15 +3875,8 @@ private func extractPath(
             // AnyJSON.value is Any — downcast each entry to an int.
             var out: ElementPath = []
             for item in items {
-                if let n = item.value as? NSNumber {
-                    out.append(n.intValue)
-                } else if let i = item.value as? Int {
-                    out.append(i)
-                } else if let d = item.value as? Double, let i = intIfIntegral(d) {
-                    out.append(i)
-                } else {
-                    return nil
-                }
+                guard let i = jsonInt(item.value) else { return nil }
+                out.append(i)
             }
             return out
         }

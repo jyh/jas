@@ -295,7 +295,7 @@ struct YamlDialogOverlay: View {
     private func isModal(_ ds: YamlDialogState) -> Bool {
         guard let ws = WorkspaceData.load(),
               let dlgDef = ws.dialog(ds.id),
-              let m = dlgDef["modal"] as? Bool else { return true }
+              let m = jsonBool(dlgDef["modal"]) else { return true }
         return m
     }
 
@@ -576,7 +576,7 @@ final class FlyoutEscapeMonitor {
 /// is not a positive number). A modal dialog falls back to 500; a popover to
 /// its intrinsic size.
 func declaredDialogWidth(_ dlgDef: [String: Any]?) -> CGFloat? {
-    guard let w = dlgDef?["width"] as? NSNumber, w.doubleValue > 0 else { return nil }
-    return CGFloat(w.doubleValue)
+    guard let w = jsonNumber(dlgDef?["width"]), w > 0 else { return nil }
+    return CGFloat(w)
 }
 

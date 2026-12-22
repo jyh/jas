@@ -310,27 +310,20 @@ private func charStr(_ store: StateStore, _ field: String) -> String {
 /// (`character_law.py`, `kerning_attr(str(...))`), so 50 and "50" are one
 /// entry. `charStr` alone dropped every number to the "Auto" default.
 private func charKerning(_ store: StateStore) -> String {
-    switch characterPanelField(store, "kerning") {
-    case let n as NSNumber where !(n is NSString): return String(n.doubleValue)
-    case let d as Double: return String(d)
-    case let i as Int: return String(i)
-    default: return charStr(store, "kerning")
-    }
+    let raw = characterPanelField(store, "kerning")
+    if let i = jsonInt(raw) { return String(i) }
+    if let d = jsonNumber(raw) { return String(d) }
+    return charStr(store, "kerning")
 }
 
 private func charNum(_ store: StateStore, _ field: String) -> Double {
-    switch characterPanelField(store, field) {
-    case let n as NSNumber: return n.doubleValue
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    default:
-        return (characterPanelDefaults[field] as? Double) ?? 0.0
-    }
+    if let d = jsonNumber(characterPanelField(store, field)) { return d }
+    return jsonNumber(characterPanelDefaults[field]) ?? 0.0
 }
 
 private func charFlag(_ store: StateStore, _ field: String) -> Bool {
-    if let b = characterPanelField(store, field) as? Bool { return b }
-    return (characterPanelDefaults[field] as? Bool) ?? false
+    if let b = jsonBool(characterPanelField(store, field)) { return b }
+    return jsonBool(characterPanelDefaults[field]) ?? false
 }
 
 /// The element's `kerning` attribute for a Kerning combo entry. Named modes
@@ -565,14 +558,9 @@ public func characterPanelWithElementSiblings(
     _ panel: [String: Any], base: CharacterAttrs, group: CharacterEditGroup
 ) -> [String: Any] {
     var out = panel
-    func flag(_ key: String) -> Bool { (panel[key] as? Bool) ?? false }
+    func flag(_ key: String) -> Bool { jsonBool(panel[key]) ?? false }
     func num(_ key: String) -> Double {
-        switch panel[key] {
-        case let n as NSNumber: return n.doubleValue
-        case let d as Double: return d
-        case let i as Int: return Double(i)
-        default: return 0.0
-        }
+        jsonNumber(panel[key]) ?? 0.0
     }
     switch group {
     case .decoration(let field):
@@ -638,12 +626,7 @@ public func textDecorationFromFlags(underline: Bool, strikethrough: Bool) -> Str
 
 /// A stored panel value as a Double, whatever numeric box it arrived in.
 private func asDoubleValue(_ v: Any) -> Double? {
-    switch v {
-    case let n as NSNumber: return n.doubleValue
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    default: return nil
-    }
+    jsonNumber(v)
 }
 
 /// Read the first selected Text / TextPath element and derive the

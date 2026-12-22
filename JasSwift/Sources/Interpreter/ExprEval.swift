@@ -1284,7 +1284,7 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         for k in min(a, b)...max(a, b) {
             guard let p = paths[k] else { continue }
             out.append(p)
-            if (rows[k].value as? [String: Any])?["collapsed"] as? Bool == true {
+            if jsonBool((rows[k].value as? [String: Any])?["collapsed"]) == true {
                 out += every.filter { $0.count > p.count && Array($0.prefix(p.count)) == p }
             }
         }
@@ -1334,13 +1334,17 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         guard args.count == 4 else { return .null }
         let vals = args.map { evalNode($0, ctx) }
         func jsonPath(_ v: Any) -> [Int]? {
-            let v = (v as? [String: Any])?["__path__"] ?? v
-            return v as? [Int]
+            let raw = (v as? [String: Any])?["__path__"] ?? v
+            guard let arr = raw as? [Any] else { return nil }
+            let ints = arr.compactMap { jsonInt($0) }
+            return ints.count == arr.count ? ints : nil
         }
         func asPath(_ v: Value) -> [Int]? {
             switch v {
             case .path(let p): return p
-            case .list(let l): return l.map { $0.value } as? [Int]
+            case .list(let l):
+                let ints = l.compactMap { jsonInt($0.value) }
+                return ints.count == l.count ? ints : nil
             default: return nil
             }
         }
@@ -1362,8 +1366,10 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         guard args.count == 2 else { return .null }
         let vals = args.map { evalNode($0, ctx) }
         func jsonPath(_ v: Any?) -> [Int]? {
-            let v = (v as? [String: Any])?["__path__"] ?? v
-            return v as? [Int]
+            let raw = (v as? [String: Any])?["__path__"] ?? v
+            guard let arr = raw as? [Any] else { return nil }
+            let ints = arr.compactMap { jsonInt($0) }
+            return ints.count == arr.count ? ints : nil
         }
         guard case .list(let rows) = vals[0] else { return .null }
         var byPath: [[Int]: AnyJSON] = [:]

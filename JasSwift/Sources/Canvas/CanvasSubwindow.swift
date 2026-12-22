@@ -124,11 +124,7 @@ private var _currentPaintPrecision: Double = DEFAULT_PRECISION
 /// The store's `boolean_precision`, read as the Boolean ops read it
 /// (`booleanOptionsFromStore`), or the default when absent.
 func canvasPaintPrecision(store: StateStore) -> Double {
-    switch store.get("boolean_precision") {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    default: return BooleanOptions().precision
-    }
+    jsonNumber(store.get("boolean_precision")) ?? BooleanOptions().precision
 }
 
 /// Run `body` with `precision` installed as the paint precision, restoring
@@ -162,10 +158,7 @@ func calligraphicFromJson(_ brush: [String: Any]) -> CalligraphicBrush? {
 /// brushed render handled the path; false to fall back to the plain
 /// stroke pipeline (missing brush, non-Calligraphic type).
 private func artNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
+    jsonNumber(v)
 }
 
 /// Build an `ArtBrush` from the library JSON (inline polygon artwork
@@ -185,8 +178,8 @@ func artFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> ArtBrush? {
     }
     return ArtBrush(artworkWidth: width, artworkHeight: height, artwork: artwork,
                     scale: artNum(brush["scale"]) ?? 100.0,
-                    flipAcross: (brush["flip_across"] as? Bool) ?? false,
-                    flipAlong: (brush["flip_along"] as? Bool) ?? false,
+                    flipAcross: jsonBool(brush["flip_across"]) ?? false,
+                    flipAlong: jsonBool(brush["flip_along"]) ?? false,
                     strokeWeight: strokeWeight)
 }
 
@@ -214,8 +207,8 @@ func patternFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> PatternB
     return PatternBrush(tileWidth: width, tileHeight: height, side: polys,
                         scale: artNum(brush["scale"]) ?? 100.0,
                         spacing: artNum(brush["spacing"]) ?? 0.0,
-                        flipAcross: (brush["flip_across"] as? Bool) ?? false,
-                        flipAlong: (brush["flip_along"] as? Bool) ?? false,
+                        flipAcross: jsonBool(brush["flip_across"]) ?? false,
+                        flipAlong: jsonBool(brush["flip_along"]) ?? false,
                         strokeWeight: strokeWeight)
 }
 
@@ -3952,9 +3945,10 @@ class CanvasNSView: NSView {
         let keyObjectPath: ElementPath? = {
             guard let model = controller?.model,
                   let dict = model.stateStore.get("align_key_object_path") as? [String: Any],
-                  let arr = dict["__path__"] as? [Int]
+                  let rawArr = dict["__path__"] as? [Any]
             else { return nil }
-            return arr
+            let arr = rawArr.compactMap { jsonInt($0) }
+            return arr.count == rawArr.count ? arr : nil
         }()
         drawSelectionOverlays(ctx, document, keyObjectPath,
                               zoom: CGFloat(controller?.model.zoomLevel ?? 1))

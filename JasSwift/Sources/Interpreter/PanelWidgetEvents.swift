@@ -233,9 +233,8 @@ struct PanelWidgetEvents {
             // defaults don't yet match the selection) still derives Auto
             // from the element's actual font size.
             let live = characterPanelLiveOverrides(model: model)
-            let fs = (live?["font_size"] as? Double)
-                ?? ((model.stateStore.getPanel("character_panel_content", "font_size")
-                     as? NSNumber)?.doubleValue ?? 12.0)
+            let fs = jsonNumber(live?["font_size"])
+                ?? (jsonNumber(model.stateStore.getPanel("character_panel_content", "font_size")) ?? 12.0)
             value = fs * 1.2
         }
         commitPanelWidgetValue(model: model, panelId: pid, key: key, value: value,

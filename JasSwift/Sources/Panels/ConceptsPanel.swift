@@ -151,7 +151,7 @@ public enum ConceptsPanel {
             guard let src = exprV as? String else { continue }
             // A change equal to the current value is no change.
             if case .number(let n) = evaluate(src, context: ctx),
-               (gen.params[name] as? NSNumber)?.doubleValue != n {
+               jsonNumber(gen.params[name]) != n {
                 changes[name] = n
             }
         }
@@ -233,8 +233,5 @@ public enum ConceptsPanel {
 /// Read a Double out of an expression-list item (NSNumber / Double / Int),
 /// defaulting to 0 (the non-crashing form), for the fitter result splitting.
 private func fitterNum(_ v: Any) -> Double {
-    if let d = v as? Double { return d }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let i = v as? Int { return Double(i) }
-    return 0
+    jsonNumber(v) ?? 0
 }

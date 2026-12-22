@@ -544,7 +544,7 @@ private func runOne(
 
     // toggle: state_key
     if let key = effect["toggle"] as? String {
-        let current = store.get(key) as? Bool ?? false
+        let current = jsonBool(store.get(key)) ?? false
         store.set(key, !current)
         return
     }
@@ -561,8 +561,8 @@ private func runOne(
     // increment: { key, by }
     if let inc = effect["increment"] as? [String: Any] {
         let key = inc["key"] as? String ?? ""
-        let by = (inc["by"] as? NSNumber)?.doubleValue ?? 1.0
-        let current = (store.get(key) as? NSNumber)?.doubleValue ?? 0.0
+        let by = jsonNumber(inc["by"]) ?? 1.0
+        let current = jsonNumber(store.get(key)) ?? 0.0
         store.set(key, current + by)
         return
     }
@@ -570,8 +570,8 @@ private func runOne(
     // decrement: { key, by }
     if let dec = effect["decrement"] as? [String: Any] {
         let key = dec["key"] as? String ?? ""
-        let by = (dec["by"] as? NSNumber)?.doubleValue ?? 1.0
-        let current = (store.get(key) as? NSNumber)?.doubleValue ?? 0.0
+        let by = jsonNumber(dec["by"]) ?? 1.0
+        let current = jsonNumber(store.get(key)) ?? 0.0
         store.set(key, current - by)
         return
     }
@@ -862,7 +862,7 @@ private func runOne(
            let rt = valueToAny(evalExpr(rtExpr, store: store, ctx: ctx)) as? String,
            rt.hasPrefix("dialog."), rt.count > "dialog.".count {
             store.pushDialog(resultTo: String(rt.dropFirst("dialog.".count)))
-        } else if let odDict = od as? [String: Any], odDict["nested"] as? Bool == true,
+        } else if let odDict = od as? [String: Any], jsonBool(odDict["nested"]) == true,
                   store.getDialogId() != nil {
             // Row 324: `nested: true` pushes the new dialog over the open one
             // with NO result field, so Cancel and a close return to the parent
@@ -922,7 +922,7 @@ private func runOne(
         // through the doc.preview.capture platform effect to avoid
         // a direct Model handle in the interpreter.
         // See SCALE_TOOL.md §Preview.
-        if let docPreview = dlgDef["doc_preview"] as? Bool, docPreview {
+        if let docPreview = jsonBool(dlgDef["doc_preview"]), docPreview {
             if let cap = platformEffects["doc.preview.capture"] {
                 _ = cap([:], ctx, store)
             }
@@ -981,7 +981,7 @@ private func runOne(
     // start_timer: { id, delay_ms, effects }
     if let st = effect["start_timer"] as? [String: Any] {
         let timerId = st["id"] as? String ?? ""
-        let delayMs = (st["delay_ms"] as? NSNumber)?.intValue ?? 250
+        let delayMs = jsonInt(st["delay_ms"]) ?? 250
         let nestedEffects = st["effects"] as? [Any] ?? []
         TimerManager.shared.startTimer(id: timerId, delayMs: delayMs) {
             var timerDiags: [Diagnostic] = []
@@ -1022,7 +1022,7 @@ private func runOne(
         for (k, v) in paragraphPanelLiveOverrides(model: m) {
             pstore.setPanel(paragraphPanelScopeId, k, v)
         }
-        let cur = (pstore.getPanel(paragraphPanelScopeId, field) as? Bool) ?? false
+        let cur = jsonBool(pstore.getPanel(paragraphPanelScopeId, field)) ?? false
         pstore.setPanel(paragraphPanelScopeId, field, !cur)
         applyParagraphPanelToSelection(store: pstore, controller: Controller(model: m))
         return
@@ -1143,7 +1143,7 @@ func applyStrokePanelToSelection(
             }
             if profileEdit {
                 let profile = strokePanelField(store, "profile") as? String ?? "uniform"
-                let flipped = strokePanelField(store, "profile_flipped") as? Bool ?? false
+                let flipped = jsonBool(strokePanelField(store, "profile_flipped")) ?? false
                 controller.setSelectionWidthProfile { leaf in
                     profileToWidthPoints(
                         profile: profile,
@@ -1562,12 +1562,7 @@ public func dragMidpoint(_ stops: [GradientStop], pair: Int, location: Any?) -> 
 /// a widget commit and from a library tile alike. Same reading as
 /// ``strokePanelNumber``.
 private func gradientNumber(_ store: StateStore, _ key: String) -> Double? {
-    switch store.get(key) {
-    case let n as NSNumber: return n.doubleValue
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    default: return nil
-    }
+    jsonNumber(store.get(key))
 }
 
 /// What the selection's active attribute holds, per GRADIENT.md
@@ -1654,12 +1649,7 @@ public func demoteToSolidOps(_ doc: Document, fillOnTop: Bool) -> [[String: Any]
 /// `gradient_host::set_render_field`.
 func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradient? {
     func num(_ v: Any?) -> Double? {
-        switch v {
-        case let n as NSNumber where !(v is Bool): return n.doubleValue
-        case let d as Double: return d
-        case let i as Int: return Double(i)
-        default: return nil
-        }
+        jsonNumber(v)
     }
     var out = g
     switch key {
@@ -1672,7 +1662,7 @@ func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradie
     case "gradient_method":
         guard let v = (value as? String).flatMap(GradientMethod.init(rawValue:)) else { return nil }; out.method = v
     case "gradient_dither":
-        guard let v = value as? Bool else { return nil }; out.dither = v
+        guard let v = jsonBool(value) else { return nil }; out.dither = v
     case "gradient_stroke_sub_mode":
         guard let v = (value as? String).flatMap(StrokeSubMode.init(rawValue:)) else { return nil }; out.strokeSubMode = v
     case gradientValueKey: return gradientFromLibrary(value)
@@ -1689,7 +1679,7 @@ func settingGradientField(_ g: Gradient, _ key: String, _ value: Any?) -> Gradie
 /// first member's (GRADIENT.md §Multi-selection). Mirrors
 /// `gradient_host::live_values`.
 public func gradientPanelLiveOverrides(model: Model) -> [String: Any] {
-    let fillOnTop = (model.stateStore.get("fill_on_top") as? Bool) ?? true
+    let fillOnTop = jsonBool(model.stateStore.get("fill_on_top")) ?? true
     let g: Gradient
     let preview: Bool
     switch selectionGradient(model.document, fillOnTop: fillOnTop) {
@@ -1745,7 +1735,7 @@ func gradientPanelValues(_ g: Gradient) -> [String: Any] {
 /// stops, so a first edit on a solid element wrote a gradient with an empty
 /// stop list, against the spec's seed table.
 public func applyGradientPanelToSelection(store: StateStore, controller: Controller, key: String? = nil) {
-    let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
+    let fillOnTop = jsonBool(store.get("fill_on_top")) ?? true
     // The panel shows a tile's gradient also where nothing is selected, and
     // before the Gradient panel has first rendered (`setPanel` is a no-op on
     // an uninitialised scope).
@@ -1773,7 +1763,7 @@ public func applyGradientPanelToSelection(store: StateStore, controller: Control
     } else if let key = key, let field = gradientStopKeys[key] {
         // A stop combo: the selected stop of the same base, by the stop-edit
         // law; the panel's selected index follows the stop.
-        let index = (store.getPanel("gradient_panel_content", "selected_stop_index") as? NSNumber)?.intValue ?? -1
+        let index = jsonInt(store.getPanel("gradient_panel_content", "selected_stop_index")) ?? -1
         guard let (stops, moved) = stopKeyEdit(g.stops, index: index, field: field,
                                             value: store.get(key)) else { return }
         g = g.with(stops: stops)
@@ -1781,7 +1771,7 @@ public func applyGradientPanelToSelection(store: StateStore, controller: Control
     } else if key == gradientMidpointKey {
         // The Location combo on a midpoint: the selected pair, by the slider
         // law's drag_midpoint; the selection does not move.
-        let pair = (store.getPanel("gradient_panel_content", "selected_midpoint_index") as? NSNumber)?.intValue ?? -1
+        let pair = jsonInt(store.getPanel("gradient_panel_content", "selected_midpoint_index")) ?? -1
         guard let stops = dragMidpoint(g.stops, pair: pair, location: store.get(gradientMidpointKey)) else { return }
         g = g.with(stops: stops)
     } else {
@@ -1828,13 +1818,13 @@ private func applyGradientPanelToMixed(store: StateStore, controller: Controller
         edit = { g in g.with(stops: stops) }
     } else if let key = key, let field = gradientStopKeys[key] {
         guard let first = firstMemberGradient(controller.model.document, fillOnTop: fillOnTop) else { return }
-        let index = (store.getPanel("gradient_panel_content", "selected_stop_index") as? NSNumber)?.intValue ?? -1
+        let index = jsonInt(store.getPanel("gradient_panel_content", "selected_stop_index")) ?? -1
         guard let (stops, moved) = stopKeyEdit(first.stops, index: index, field: field, value: store.get(key)) else { return }
         store.setPanel("gradient_panel_content", "selected_stop_index", moved)
         edit = { g in g.with(stops: stops) }
     } else if key == gradientMidpointKey {
         guard let first = firstMemberGradient(controller.model.document, fillOnTop: fillOnTop) else { return }
-        let pair = (store.getPanel("gradient_panel_content", "selected_midpoint_index") as? NSNumber)?.intValue ?? -1
+        let pair = jsonInt(store.getPanel("gradient_panel_content", "selected_midpoint_index")) ?? -1
         guard let stops = dragMidpoint(first.stops, pair: pair, location: store.get(gradientMidpointKey)) else { return }
         edit = { g in g.with(stops: stops) }
     } else {
@@ -1860,7 +1850,7 @@ private func applyGradientPanelToMixed(store: StateStore, controller: Controller
 /// Demote the selection's active-attribute gradient back to a solid.
 /// The underlying solid Fill / Stroke value is left untouched.
 public func demoteGradientPanelSelection(store: StateStore, controller: Controller) {
-    let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
+    let fillOnTop = jsonBool(store.get("fill_on_top")) ?? true
     if fillOnTop {
         controller.setSelectionFillGradient(nil)
     } else {
@@ -1918,7 +1908,7 @@ private let characterPanelKeys: Set<String> = [
 /// "nothing changed".
 func buildPanelFullOverrides(_ panel: [String: Any]) -> Tspan {
     let fontFamily = (panel["font_family"] as? String) ?? "sans-serif"
-    let fontSize = (panel["font_size"] as? NSNumber)?.doubleValue ?? 12.0
+    let fontSize = jsonNumber(panel["font_size"]) ?? 12.0
     var fw: String? = nil
     var fst: String? = nil
     if let style = panel["style_name"] as? String {
@@ -1930,31 +1920,31 @@ func buildPanelFullOverrides(_ panel: [String: Any]) -> Tspan {
         default: break
         }
     }
-    let underline = panel["underline"] as? Bool ?? false
-    let strikethrough = panel["strikethrough"] as? Bool ?? false
+    let underline = jsonBool(panel["underline"]) ?? false
+    let strikethrough = jsonBool(panel["strikethrough"]) ?? false
     let td: [String] = [
         strikethrough ? "line-through" : nil,
         underline ? "underline" : nil,
     ].compactMap { $0 }
-    let allCaps = panel["all_caps"] as? Bool ?? false
-    let smallCaps = panel["small_caps"] as? Bool ?? false
+    let allCaps = jsonBool(panel["all_caps"]) ?? false
+    let smallCaps = jsonBool(panel["small_caps"]) ?? false
     let tt = allCaps ? "uppercase" : ""
     let fv = (smallCaps && !allCaps) ? "small-caps" : ""
     let lang = panel["language"] as? String ?? ""
-    let rot = (panel["character_rotation"] as? NSNumber)?.doubleValue ?? 0.0
+    let rot = jsonNumber(panel["character_rotation"]) ?? 0.0
     // Leading → line_height (pt). Always emitted; identity-omission TBD.
-    let leading = (panel["leading"] as? NSNumber)?.doubleValue ?? (fontSize * 1.2)
+    let leading = jsonNumber(panel["leading"]) ?? (fontSize * 1.2)
     // Tracking → letter_spacing (em). Panel unit is 1/1000 em.
-    let tracking = (panel["tracking"] as? NSNumber)?.doubleValue ?? 0.0
+    let tracking = jsonNumber(panel["tracking"]) ?? 0.0
     let letterSpacing = tracking / 1000.0
     // Super/sub on a range can't ride as a "super"/"sub" keyword on
     // the tspan (Tspan.baselineShift is Double pt only), so encode the
     // same visual the canvas applies at element level: shrink fontSize
     // to 70%, shift baseline by ±35%/20% of the parent fontSize.
     // Numeric baseline_shift wins when super/sub is off.
-    let superOn = panel["superscript"] as? Bool ?? false
-    let subOn = panel["subscript"] as? Bool ?? false
-    let bsNum = (panel["baseline_shift"] as? NSNumber)?.doubleValue ?? 0.0
+    let superOn = jsonBool(panel["superscript"]) ?? false
+    let subOn = jsonBool(panel["subscript"]) ?? false
+    let bsNum = jsonNumber(panel["baseline_shift"]) ?? 0.0
     let effFontSize: Double = (superOn || subOn) ? fontSize * 0.7 : fontSize
     // CoreText draws our text with a flipped textMatrix, so positive
     // baselineOffset visually moves DOWN — encode super as a negative
@@ -2178,7 +2168,7 @@ func buildPanelPendingTemplate(_ panel: [String: Any], _ elem: Element) -> Tspan
     if let v = panel["font_family"] as? String, v != elemFF {
         fontFamily = v; any = true
     }
-    if let v = (panel["font_size"] as? NSNumber)?.doubleValue,
+    if let v = jsonNumber(panel["font_size"]),
        abs(v - elemFS) > 1e-6 {
         fontSize = v; any = true
     }
@@ -2197,8 +2187,8 @@ func buildPanelPendingTemplate(_ panel: [String: Any], _ elem: Element) -> Tspan
     }
     // text-decoration: parse both sides into sorted sets so "none"
     // and "" (no decoration) collapse.
-    let underline = panel["underline"] as? Bool ?? false
-    let strikethrough = panel["strikethrough"] as? Bool ?? false
+    let underline = jsonBool(panel["underline"]) ?? false
+    let strikethrough = jsonBool(panel["strikethrough"]) ?? false
     let panelTd: [String] = [
         strikethrough ? "line-through" : nil,
         underline ? "underline" : nil,
@@ -2212,18 +2202,18 @@ func buildPanelPendingTemplate(_ panel: [String: Any], _ elem: Element) -> Tspan
         textDecoration = panelTd; any = true
     }
     // text-transform: All Caps flag.
-    let allCaps = panel["all_caps"] as? Bool ?? false
+    let allCaps = jsonBool(panel["all_caps"]) ?? false
     let tt = allCaps ? "uppercase" : ""
     if tt != elemTT { textTransform = tt; any = true }
     // font-variant: Small Caps flag (when All Caps is off).
-    let smallCaps = panel["small_caps"] as? Bool ?? false
+    let smallCaps = jsonBool(panel["small_caps"]) ?? false
     let fv = (smallCaps && !allCaps) ? "small-caps" : ""
     if fv != elemFV { fontVariant = fv; any = true }
     if let v = panel["language"] as? String, v != elemXL {
         xmlLang = v; any = true
     }
     // Character rotation: Double on the panel, string on the element.
-    let rot = (panel["character_rotation"] as? NSNumber)?.doubleValue ?? 0.0
+    let rot = jsonNumber(panel["character_rotation"]) ?? 0.0
     let rotStr = rot == 0.0 ? "" : _fmtNum(rot)
     if rotStr != elemRot {
         rotate = rot == 0.0 ? nil : rot
@@ -2231,22 +2221,22 @@ func buildPanelPendingTemplate(_ panel: [String: Any], _ elem: Element) -> Tspan
     }
     // Leading → line_height (pt). Element stores as CSS length
     // string; empty round-trips to auto (120% of font_size).
-    let leading = (panel["leading"] as? NSNumber)?.doubleValue
+    let leading = jsonNumber(panel["leading"])
     let elemLhVal = _parsePtValue(elemLH) ?? (elemFS * 1.2)
     if let leading = leading, abs(leading - elemLhVal) > 1e-6 {
         lineHeight = leading; any = true
     }
     // Tracking → letter_spacing (em). Panel unit is 1/1000 em.
-    let tracking = (panel["tracking"] as? NSNumber)?.doubleValue ?? 0.0
+    let tracking = jsonNumber(panel["tracking"]) ?? 0.0
     let elemTracking = (_parseEmValue(elemLS) ?? 0.0) * 1000.0
     if abs(tracking - elemTracking) > 1e-6 {
         letterSpacing = tracking / 1000.0; any = true
     }
     // Baseline shift numeric: skipped when super / sub is on.
-    let superOn = panel["superscript"] as? Bool ?? false
-    let subOn = panel["subscript"] as? Bool ?? false
+    let superOn = jsonBool(panel["superscript"]) ?? false
+    let subOn = jsonBool(panel["subscript"]) ?? false
     if !superOn && !subOn {
-        let bs = (panel["baseline_shift"] as? NSNumber)?.doubleValue ?? 0.0
+        let bs = jsonNumber(panel["baseline_shift"]) ?? 0.0
         let elemBsVal = _parsePtValue(elemBS) ?? 0.0
         if abs(bs - elemBsVal) > 1e-6 {
             baselineShift = bs; any = true
@@ -2448,13 +2438,13 @@ public func applyParagraphPanelToSelection(store: StateStore, controller: Contro
     let pid = "paragraph_panel_content"
     _ = pid
 
-    let leftIndent = (p["left_indent"] as? NSNumber)?.doubleValue ?? 0
-    let rightIndent = (p["right_indent"] as? NSNumber)?.doubleValue ?? 0
-    let firstLineIndent = (p["first_line_indent"] as? NSNumber)?.doubleValue ?? 0
-    let spaceBefore = (p["space_before"] as? NSNumber)?.doubleValue ?? 0
-    let spaceAfter = (p["space_after"] as? NSNumber)?.doubleValue ?? 0
-    let hyph = (p["hyphenate"] as? Bool) ?? false
-    let hangPunct = (p["hanging_punctuation"] as? Bool) ?? false
+    let leftIndent = jsonNumber(p["left_indent"]) ?? 0
+    let rightIndent = jsonNumber(p["right_indent"]) ?? 0
+    let firstLineIndent = jsonNumber(p["first_line_indent"]) ?? 0
+    let spaceBefore = jsonNumber(p["space_before"]) ?? 0
+    let spaceAfter = jsonNumber(p["space_after"]) ?? 0
+    let hyph = jsonBool(p["hyphenate"]) ?? false
+    let hangPunct = jsonBool(p["hanging_punctuation"]) ?? false
     let bullets = (p["bullets"] as? String) ?? ""
     let numbered = (p["numbered_list"] as? String) ?? ""
     let listStyle: String? = !bullets.isEmpty ? bullets
@@ -2462,12 +2452,12 @@ public func applyParagraphPanelToSelection(store: StateStore, controller: Contro
 
     // Alignment radio → (text-align, text-align-last). Default
     // ALIGN_LEFT_BUTTON omits both attrs per identity rule.
-    let alignCenter = (p["align_center"] as? Bool) ?? false
-    let alignRight = (p["align_right"] as? Bool) ?? false
-    let justifyLeft = (p["justify_left"] as? Bool) ?? false
-    let justifyCenter = (p["justify_center"] as? Bool) ?? false
-    let justifyRight = (p["justify_right"] as? Bool) ?? false
-    let justifyAll = (p["justify_all"] as? Bool) ?? false
+    let alignCenter = jsonBool(p["align_center"]) ?? false
+    let alignRight = jsonBool(p["align_right"]) ?? false
+    let justifyLeft = jsonBool(p["justify_left"]) ?? false
+    let justifyCenter = jsonBool(p["justify_center"]) ?? false
+    let justifyRight = jsonBool(p["justify_right"]) ?? false
+    let justifyAll = jsonBool(p["justify_all"]) ?? false
     let textAlign: String?
     let textAlignLast: String?
     if alignCenter { textAlign = "center"; textAlignLast = nil }
@@ -3052,9 +3042,9 @@ public func applySelectEffect(_ spec: [String: Any], ctx: [String: Any], store: 
 
     // Read modifier state from the event ctx for mode "auto".
     let event = ctx["event"] as? [String: Any]
-    let shift = (event?["shift"] as? Bool) ?? false
-    let ctrlOrMeta = ((event?["ctrl"] as? Bool) ?? false)
-        || ((event?["meta"] as? Bool) ?? false)
+    let shift = jsonBool(event?["shift"]) ?? false
+    let ctrlOrMeta = (jsonBool(event?["ctrl"]) ?? false)
+        || (jsonBool(event?["meta"]) ?? false)
     let effectiveMode: String
     switch mode {
     case "auto":
@@ -3084,12 +3074,8 @@ public func applySelectEffect(_ spec: [String: Any], ctx: [String: Any], store: 
             newList = curList + [target as Any]
         }
     case "extend":
-        if let anchor = curList.first, let a = anchor as? Int, let t = target as? Int {
+        if let anchor = curList.first, let a = jsonInt(anchor), let t = jsonInt(target) {
             let lo = min(a, t), hi = max(a, t)
-            newList = (lo...hi).map { $0 as Any }
-        } else if let anchorN = (curList.first as? NSNumber)?.intValue,
-                  let targetN = (target as? NSNumber)?.intValue {
-            let lo = min(anchorN, targetN), hi = max(anchorN, targetN)
             newList = (lo...hi).map { $0 as Any }
         } else {
             newList = [target as Any]
@@ -3103,16 +3089,12 @@ public func applySelectEffect(_ spec: [String: Any], ctx: [String: Any], store: 
 /// covers the common types stored in panel state (strings, ints, doubles,
 /// bools, NSNull).
 private func anyEqual(_ a: Any?, _ b: Any?) -> Bool {
-    switch (a, b) {
-    case (nil, nil): return true
-    case (is NSNull, is NSNull): return true
-    case (let x as String, let y as String): return x == y
-    case (let x as Bool, let y as Bool): return x == y
-    case (let x as Int, let y as Int): return x == y
-    case (let x as Double, let y as Double): return x == y
-    case (let x as NSNumber, let y as NSNumber): return x == y
-    default: return false
-    }
+    if a == nil && b == nil { return true }
+    if a is NSNull && b is NSNull { return true }
+    if let x = a as? String, let y = b as? String { return x == y }
+    if let x = jsonBool(a), let y = jsonBool(b) { return x == y }
+    if let x = jsonNumber(a), let y = jsonNumber(b) { return x == y }
+    return false
 }
 
 /// One app-level colour write, as handed to the `apply_active_color` hook.
@@ -3377,7 +3359,10 @@ public func tryDesignateAlignKeyObject(model: Model, store: StateStore,
     }
     let currentKey: ElementPath? = {
         if let dict = store.get("align_key_object_path") as? [String: Any],
-           let arr = dict["__path__"] as? [Int] { return arr }
+           let rawArr = dict["__path__"] as? [Any] {
+            let arr = rawArr.compactMap { jsonInt($0) }
+            if arr.count == rawArr.count { return arr }
+        }
         return nil
     }()
     let pid = "align_panel_content"
@@ -3441,10 +3426,10 @@ public func gradientStopColourAt(_ doc: Document, docX: Double, docY: Double, fi
 /// stop-colour key. True when the press was the pick's, hit or miss.
 /// Mirrors `gradient_host::pick_stop_colour`.
 public func gradientStopPickPressIntercept(model: Model, store: StateStore, docX: Double, docY: Double) -> Bool {
-    let armed = (store.get(gradientPickingKey) as? Bool) ?? (store.get(gradientPickingKey) as? NSNumber)?.boolValue ?? false
+    let armed = jsonBool(store.get(gradientPickingKey)) ?? false
     guard armed else { return false }
     store.set(gradientPickingKey, false)
-    let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
+    let fillOnTop = jsonBool(store.get("fill_on_top")) ?? true
     guard let colour = gradientStopColourAt(model.document, docX: docX, docY: docY, fillOnTop: fillOnTop) else {
         return true
     }
@@ -3458,7 +3443,7 @@ public func gradientStopPickPressIntercept(model: Model, store: StateStore, docX
 /// was the pick's, so nothing else may see it. Mirrors
 /// `gradient_host::cancel_pick`.
 public func gradientStopPickEscapeIntercept(store: StateStore) -> Bool {
-    let armed = (store.get(gradientPickingKey) as? Bool) ?? (store.get(gradientPickingKey) as? NSNumber)?.boolValue ?? false
+    let armed = jsonBool(store.get(gradientPickingKey)) ?? false
     guard armed else { return false }
     store.set(gradientPickingKey, false)
     return true
@@ -3555,7 +3540,7 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
                 if let e = spec["mask"] as? String {
                     return evaluate(e, context: model.stateStore.evalContext(extra: callCtx)).toBool()
                 }
-                return spec["mask"] as? Bool ?? false
+                return jsonBool(spec["mask"]) ?? false
             }()
             if mask, let path = model.document.selection.first?.path {
                 model.editingTarget = .mask(path)
@@ -3607,7 +3592,7 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
             return nil
         },
         "apply_fill_on_top": { _, _, store in
-            if let b = store.get("fill_on_top") as? Bool { model.fillOnTop = b }
+            if let b = jsonBool(store.get("fill_on_top")) { model.fillOnTop = b }
             return nil
         },
     ]
@@ -3625,14 +3610,9 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
     ]
     func booleanOptionsFromStore(_ store: StateStore) -> BooleanOptions {
         let def = BooleanOptions()
-        let precision: Double
-        switch store.get("boolean_precision") {
-        case let d as Double: precision = d
-        case let i as Int: precision = Double(i)
-        default: precision = def.precision
-        }
-        let rrp = (store.get("boolean_remove_redundant_points") as? Bool) ?? def.removeRedundantPoints
-        let drup = (store.get("boolean_divide_remove_unpainted") as? Bool) ?? def.divideRemoveUnpainted
+        let precision = jsonNumber(store.get("boolean_precision")) ?? def.precision
+        let rrp = jsonBool(store.get("boolean_remove_redundant_points")) ?? def.removeRedundantPoints
+        let drup = jsonBool(store.get("boolean_divide_remove_unpainted")) ?? def.divideRemoveUnpainted
         return BooleanOptions(precision: precision,
                               removeRedundantPoints: rrp,
                               divideRemoveUnpainted: drup)

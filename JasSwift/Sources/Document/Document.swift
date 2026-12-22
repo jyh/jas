@@ -821,7 +821,7 @@ func conceptDefFromRegistry(_ conceptId: String) -> ConceptDef? {
     guard let ws = WorkspaceData.load(),
           let c = ws.concept(conceptId),
           let generator = c["generator"] as? String else { return nil }
-    let closed = (c["closed"] as? Bool) ?? true
+    let closed = jsonBool(c["closed"]) ?? true
     return ConceptDef(generator: generator, closed: closed)
 }
 

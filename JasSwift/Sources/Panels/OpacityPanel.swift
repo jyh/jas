@@ -82,7 +82,7 @@ public enum OpacityPanel {
         }
         for (k, v) in opacityHeldPanelState(layout.opacityPanel) { store.setPanel(pid, k, v) }
         panelDispatchRow(.opacity, action: cmd, params: [:], model: model)
-        let flag = { (k: String, old: Bool) in (store.getPanel(pid, k) as? Bool) ?? old }
+        let flag = { (k: String, old: Bool) in jsonBool(store.getPanel(pid, k)) ?? old }
         layout.opacityPanel.thumbnailsHidden = flag("thumbnails_hidden", layout.opacityPanel.thumbnailsHidden)
         layout.opacityPanel.optionsShown = flag("options_shown", layout.opacityPanel.optionsShown)
         layout.opacityPanel.newMasksClipping = flag("new_masks_clipping", layout.opacityPanel.newMasksClipping)

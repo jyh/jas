@@ -399,13 +399,11 @@ package func workspaceToTestJson(_ layout: WorkspaceLayout) -> String {
 // MARK: - Public API: test JSON -> workspace
 
 private func parseF(_ v: Any?) -> Double {
-    if let n = v as? NSNumber { return n.doubleValue }
-    return 0.0
+    jsonNumber(v) ?? 0.0
 }
 
 private func parseInt(_ v: Any?) -> Int {
-    if let n = v as? NSNumber { return n.intValue }
-    return 0
+    jsonInt(v) ?? 0
 }
 
 private func parseDockEdge(_ v: Any?) -> DockEdge {
@@ -492,7 +490,7 @@ private func parsePaneConfig(_ v: Any?) -> PaneConfig {
         label: d["label"] as? String ?? "",
         minWidth: parseF(d["min_width"]),
         minHeight: parseF(d["min_height"]),
-        fixedWidth: d["fixed_width"] as? Bool ?? false,
+        fixedWidth: jsonBool(d["fixed_width"]) ?? false,
         collapsedWidth: (d["collapsed_width"] is NSNull || d["collapsed_width"] == nil)
             ? nil : parseF(d["collapsed_width"]),
         doubleClickAction: parseDoubleClickAction(d["double_click_action"])
@@ -528,7 +526,7 @@ private func parsePaneLayout(_ v: Any?) -> PaneLayout {
         snaps: snaps,
         zOrder: zOrder,
         hiddenPanes: hiddenPanes,
-        canvasMaximized: d["canvas_maximized"] as? Bool ?? false,
+        canvasMaximized: jsonBool(d["canvas_maximized"]) ?? false,
         viewportWidth: parseF(d["viewport_width"]),
         viewportHeight: parseF(d["viewport_height"]),
         nextPaneId: parseInt(d["next_pane_id"])
@@ -541,7 +539,7 @@ private func parsePanelGroup(_ v: Any?) -> PanelGroup {
     return PanelGroup(
         panels: panels,
         active: parseInt(d["active"]),
-        collapsed: d["collapsed"] as? Bool ?? false,
+        collapsed: jsonBool(d["collapsed"]) ?? false,
         height: (d["height"] is NSNull || d["height"] == nil) ? nil : parseF(d["height"])
     )
 }
@@ -555,8 +553,8 @@ private func parseDock(_ v: Any?) -> Dock {
     return Dock.fromParts(
         id: DockId(parseInt(d["id"])),
         groups: groups,
-        collapsed: d["collapsed"] as? Bool ?? false,
-        autoHide: d["auto_hide"] as? Bool ?? false,
+        collapsed: jsonBool(d["collapsed"]) ?? false,
+        autoHide: jsonBool(d["auto_hide"]) ?? false,
         width: parseF(d["width"]),
         minWidth: parseF(d["min_width"])
     )

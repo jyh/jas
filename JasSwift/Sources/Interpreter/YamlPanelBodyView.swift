@@ -85,8 +85,7 @@ func resolveIconButtonSize(
     style: [String: Any], context: [String: Any], flyoutDefault: CGFloat?
 ) -> CGFloat {
     if let raw = style["size"] {
-        if let n = raw as? Double { return CGFloat(n) }
-        if let n = raw as? Int { return CGFloat(n) }
+        if let n = jsonNumber(raw) { return CGFloat(n) }
         if let s = raw as? String {
             // ``{{theme.sizes.tool_button}}`` and friends: resolve the
             // template against the eval context (the toolbar context
@@ -389,7 +388,7 @@ struct YamlElementView: View {
     /// this one) and an identified one is a driver's target, so neither is
     /// hidden.
     static func hidesStrippedChrome(_ el: [String: Any], _ context: [String: Any]) -> Bool {
-        el[chromeMarkKey] as? Bool == true && containerAxLabel(el, context) == nil
+        jsonBool(el[chromeMarkKey]) == true && containerAxLabel(el, context) == nil
             && yamlAxIdentifier(el, context).isEmpty
     }
 
@@ -702,7 +701,7 @@ struct YamlElementView: View {
         let items = evaluateToList(sourceExpr, context: context)
 
         let layout = element["layout"] as? String ?? "column"
-        let gap = (element["style"] as? [String: Any])?["gap"] as? CGFloat ?? 0
+        let gap = jsonNumber((element["style"] as? [String: Any])?["gap"]).map { CGFloat($0) } ?? 0
 
         if layout == "wrap" {
             // Read the template's intrinsic width (e.g. swatch
@@ -984,7 +983,7 @@ struct YamlElementView: View {
         let layout = element["layout"] as? String ?? "column"
         let etype = element["type"] as? String ?? "container"
         let isRow = layout == "row" || etype == "row"
-        let gap = (element["style"] as? [String: Any])?["gap"] as? CGFloat ?? 0
+        let gap = jsonNumber((element["style"] as? [String: Any])?["gap"]).map { CGFloat($0) } ?? 0
 
         if isRow {
             // Bootstrap-style: when row children declare `col: N`,
@@ -997,7 +996,7 @@ struct YamlElementView: View {
             // 60-pt fill/stroke widget or a 64-pt color gradient
             // collapsed and overflowed.
             let children = (element["children"] as? [[String: Any]]) ?? []
-            let weights = children.map { ($0["col"] as? Int) ?? 0 }
+            let weights = children.map { jsonInt($0["col"]) ?? 0 }
             let hasWeights = weights.contains { $0 > 0 }
             if hasWeights {
                 bootstrapRow(children: children, weights: weights, gap: gap)
@@ -1047,8 +1046,8 @@ struct YamlElementView: View {
 
     @ViewBuilder
     private func renderGrid() -> some View {
-        let cols = element["cols"] as? Int ?? 2
-        let gap = element["gap"] as? CGFloat ?? 0
+        let cols = jsonInt(element["cols"]) ?? 2
+        let gap = jsonNumber(element["gap"]).map { CGFloat($0) } ?? 0
         let children = element["children"] as? [[String: Any]] ?? []
 
         LazyVGrid(
@@ -1070,7 +1069,7 @@ struct YamlElementView: View {
             ? evaluateText(content, context: context)
             : content
         let style = element["style"] as? [String: Any]
-        let fontSize = style?["font_size"] as? CGFloat ?? 12
+        let fontSize = jsonNumber(style?["font_size"]).map { CGFloat($0) } ?? 12
         // Resolve style.color: hex literal, or `{{theme.colors.X}}`
         // template — without this, panel labels render with SwiftUI's
         // default Text color which is too dark for the dark gray
@@ -1199,12 +1198,7 @@ struct YamlElementView: View {
             return element["name"] as? String ?? ""
         }()
         let style = element["style"] as? [String: Any] ?? [:]
-        let w: CGFloat = {
-            if let n = style["width"] as? CGFloat { return n }
-            if let n = style["width"] as? Double { return CGFloat(n) }
-            if let n = style["width"] as? Int { return CGFloat(n) }
-            return 20
-        }()
+        let w: CGFloat = jsonNumber(style["width"]).map { CGFloat($0) } ?? 20
         return SwiftUI.Group {
             if let theme = theme, !name.isEmpty,
                WorkspaceIconCache.shared.lookup(name) != nil {
@@ -1569,13 +1563,11 @@ struct YamlElementView: View {
 
     @ViewBuilder
     private func renderSlider() -> some View {
-        let minVal = element["min"] as? Double ?? 0
-        let maxVal = element["max"] as? Double ?? 100
+        let minVal = jsonNumber(element["min"]) ?? 0
+        let maxVal = jsonNumber(element["max"]) ?? 100
         // step: snap stride; 0/absent = continuous. Web Safe RGB
         // sliders pass step: 51 so values snap to the web-safe palette.
-        let stepVal = (element["step"] as? Double)
-            ?? (element["step"] as? Int).map { Double($0) }
-            ?? 0
+        let stepVal = jsonNumber(element["step"]) ?? 0
         let bind = element["bind"] as? [String: Any]
         let valueExpr: String? = (element["bind"] as? String)
             ?? bind?["value"] as? String
@@ -1658,8 +1650,7 @@ struct YamlElementView: View {
         // to the declared bounds is WidgetEvent's; an UNDECLARED bound does
         // not clamp.) Read as Double: YAML gives an integer literal as Int and
         // a fractional one as Double, and jas_dioxus reads both as f64.
-        let minClamp = (element["min"] as? Double)
-            ?? (element["min"] as? Int).map(Double.init)
+        let minClamp = jsonNumber(element["min"])
         // Bind may be a bare string ("dialog.h") or an object form
         // ({value: "panel.x"}). Color picker fields use the bare-string
         // form via the radio_field_row template, and WidgetEvent writes
@@ -1765,7 +1756,7 @@ struct YamlElementView: View {
             blur: declared.contains("blur")
                 ? { text in entry?.textEntry(el, event: "blur", text: text) }
                 : nil,
-            autofocus: (element["autofocus"] as? Bool) ?? false
+            autofocus: jsonBool(element["autofocus"]) ?? false
         )
             .modifier(PanelFieldLook())
             .disabled(evalBindDisabled())
@@ -1784,7 +1775,7 @@ struct YamlElementView: View {
     @ViewBuilder
     private func renderLengthInput() -> some View {
         let unit = element["unit"] as? String ?? "pt"
-        let precision = element["precision"] as? Int ?? 2
+        let precision = jsonInt(element["precision"]) ?? 2
         let placeholder = element["placeholder"] as? String ?? ""
 
         let bind = element["bind"] as? [String: Any]
@@ -2186,7 +2177,7 @@ struct YamlElementView: View {
     @ViewBuilder
     private func renderColorSwatch() -> some View {
         let size = swatchSide(element, context)
-        let hollow = element["hollow"] as? Bool ?? false
+        let hollow = jsonBool(element["hollow"]) ?? false
 
         // The colour and the "is this an explicit none" answer, decided by
         // ``swatchColorBind`` — a free function so it is testable without a
@@ -2359,7 +2350,7 @@ struct YamlElementView: View {
         for e in effects {
             guard let dict = e as? [String: Any],
                   let st = dict["start_timer"] as? [String: Any] else { continue }
-            let delay = (st["delay_ms"] as? NSNumber)?.intValue ?? 250
+            let delay = jsonInt(st["delay_ms"]) ?? 250
             maxDelay = max(maxDelay ?? 0, delay)
         }
         return maxDelay
@@ -2453,8 +2444,8 @@ struct YamlElementView: View {
     private func extractStops(_ stops: [[String: Any]]) -> [(SwiftUI.Color, Double)] {
         stops.compactMap { s in
             guard let color = s["color"] as? String else { return nil }
-            let loc = (s["location"] as? Double) ?? (s["location"] as? NSNumber).map { $0.doubleValue } ?? 0.0
-            let opacity = (s["opacity"] as? Double) ?? (s["opacity"] as? NSNumber).map { $0.doubleValue } ?? 100.0
+            let loc = jsonNumber(s["location"]) ?? 0.0
+            let opacity = jsonNumber(s["opacity"]) ?? 100.0
             return (cssHexColor(color, opacity: opacity / 100.0), loc / 100.0)
         }
     }
@@ -2469,7 +2460,7 @@ struct YamlElementView: View {
         let gtype = (gradientObj?["type"] as? String) ?? "linear"
         let stopsArr = (gradientObj?["stops"] as? [[String: Any]]) ?? []
         let stops = extractStops(stopsArr)
-        let angle = (gradientObj?["angle"] as? Double) ?? 0
+        let angle = jsonNumber(gradientObj?["angle"]) ?? 0
 
         gradientTileBody(
             sz: sz, stops: stops, gtype: gtype, angle: angle
@@ -2580,9 +2571,9 @@ struct YamlElementView: View {
 
                 // Midpoint markers (diamonds, above bar)
                 ForEach(0..<max(stopsRaw.count - 1, 0), id: \.self) { i in
-                    let left = (stopsRaw[i]["location"] as? Double) ?? 0.0
-                    let right = (stopsRaw[i + 1]["location"] as? Double) ?? 100.0
-                    let pct = (stopsRaw[i]["midpoint_to_next"] as? Double) ?? 50.0
+                    let left = jsonNumber(stopsRaw[i]["location"]) ?? 0.0
+                    let right = jsonNumber(stopsRaw[i + 1]["location"]) ?? 100.0
+                    let pct = jsonNumber(stopsRaw[i]["midpoint_to_next"]) ?? 50.0
                     let midLoc = left + (right - left) * (pct / 100.0)
                     let x = CGFloat(midLoc / 100.0) * geo.size.width - 5
                     Rectangle()
@@ -2666,9 +2657,9 @@ struct YamlElementView: View {
     /// Each diamond's location in percent along the bar.
     private func sliderMidpoints(_ stopsRaw: [[String: Any]]) -> [Double] {
         (0..<max(stopsRaw.count - 1, 0)).map { i in
-            let left = (stopsRaw[i]["location"] as? Double) ?? 0.0
-            let right = (stopsRaw[i + 1]["location"] as? Double) ?? 100.0
-            let pct = (stopsRaw[i]["midpoint_to_next"] as? Double) ?? 50.0
+            let left = jsonNumber(stopsRaw[i]["location"]) ?? 0.0
+            let right = jsonNumber(stopsRaw[i + 1]["location"]) ?? 100.0
+            let pct = jsonNumber(stopsRaw[i]["midpoint_to_next"]) ?? 50.0
             return left + (right - left) * (pct / 100.0)
         }
     }
@@ -2680,9 +2671,9 @@ struct YamlElementView: View {
         width: CGFloat,
         selected: Bool
     ) -> some View {
-        let loc = (stop["location"] as? Double) ?? 0.0
+        let loc = jsonNumber(stop["location"]) ?? 0.0
         let colorHex = (stop["color"] as? String) ?? "#000000"
-        let opacity = (stop["opacity"] as? Double) ?? 100.0
+        let opacity = jsonNumber(stop["opacity"]) ?? 100.0
         let x = CGFloat(loc / 100.0) * width - 7
         SwiftUI.Circle()
             .fill(cssHexColor(colorHex, opacity: opacity / 100.0))
@@ -2716,12 +2707,8 @@ struct YamlElementView: View {
         // panel's swatch divider was blowing the row up to the
         // full panel height), and a horizontal one stretches across
         // its parent, which is fine but worth being explicit.
-        let explicitHeight = (style?["height"] as? CGFloat)
-            ?? (style?["height"] as? Double).map { CGFloat($0) }
-            ?? (style?["height"] as? Int).map { CGFloat($0) }
-        let explicitWidth = (style?["width"] as? CGFloat)
-            ?? (style?["width"] as? Double).map { CGFloat($0) }
-            ?? (style?["width"] as? Int).map { CGFloat($0) }
+        let explicitHeight = jsonNumber(style?["height"]).map { CGFloat($0) }
+        let explicitWidth = jsonNumber(style?["width"]).map { CGFloat($0) }
         if orientation == "vertical" {
             Rectangle()
                 .fill(SwiftUI.Color.gray.opacity(0.5))
@@ -2810,9 +2797,7 @@ struct YamlElementView: View {
     static func spacerWidth(_ element: [String: Any], context: [String: Any]) -> CGFloat? {
         guard let style = element["style"] as? [String: Any],
               let raw = style["width"], !(raw is NSNull) else { return nil }
-        if let n = raw as? Int { return CGFloat(max(n, 0)) }
-        if let n = raw as? Double { return CGFloat(max(n, 0)) }
-        if let n = raw as? CGFloat { return max(n, 0) }
+        if let n = jsonNumber(raw) { return CGFloat(max(n, 0)) }
         if let t = raw as? String {
             let resolved = evaluateText(t, context: context)
                 .trimmingCharacters(in: .whitespaces)
@@ -2826,7 +2811,7 @@ struct YamlElementView: View {
 
     @ViewBuilder
     private func renderElementPreview() -> some View {
-        let sz = (element["style"] as? [String: Any])?["size"] as? Int ?? 32
+        let sz = jsonInt((element["style"] as? [String: Any])?["size"]) ?? 32
         Rectangle()
             .fill(SwiftUI.Color.white)
             .overlay(Rectangle().stroke(SwiftUI.Color.gray, lineWidth: 1))
@@ -3173,18 +3158,8 @@ struct YamlElementView: View {
         let summary = element["summary"] as? String ?? ""
         let iconName = element["icon"] as? String ?? ""
         let style = element["style"] as? [String: Any] ?? [:]
-        let w: CGFloat = {
-            if let n = style["width"] as? CGFloat { return n }
-            if let n = style["width"] as? Double { return CGFloat(n) }
-            if let n = style["width"] as? Int { return CGFloat(n) }
-            return 48
-        }()
-        let h: CGFloat = {
-            if let n = style["height"] as? CGFloat { return n }
-            if let n = style["height"] as? Double { return CGFloat(n) }
-            if let n = style["height"] as? Int { return CGFloat(n) }
-            return 26
-        }()
+        let w: CGFloat = jsonNumber(style["width"]).map { CGFloat($0) } ?? 48
+        let h: CGFloat = jsonNumber(style["height"]).map { CGFloat($0) } ?? 26
 
         // Resolve the visible glyph (when no SVG icon is supplied).
         let visibleGlyph: String = {
@@ -3268,12 +3243,7 @@ struct YamlElementView: View {
             // spec used by the 6 character-formatting toggles.
             let summary = element["summary"] as? String ?? ""
             let style = element["style"] as? [String: Any] ?? [:]
-            let w: CGFloat = {
-                if let n = style["width"] as? CGFloat { return n }
-                if let n = style["width"] as? Double { return CGFloat(n) }
-                if let n = style["width"] as? Int { return CGFloat(n) }
-                return 28
-            }()
+            let w: CGFloat = jsonNumber(style["width"]).map { CGFloat($0) } ?? 28
             let checkedBg: SwiftUI.Color = theme.map {
                 SwiftUI.Color(nsColor: $0.buttonChecked)
             } ?? SwiftUI.Color.gray.opacity(0.3)
@@ -3565,18 +3535,12 @@ func widgetSelectedIn(_ element: [String: Any], context: [String: Any]) -> Bool 
 /// string / bool values from list members (stored as `Any`) against an
 /// evaluated identity value. Mirrors the Rust `list_contains_value` compare.
 func widgetSelectedInIdEquals(_ a: Any?, _ b: Any?) -> Bool {
-    switch (a, b) {
-    case (nil, nil): return true
-    case (is NSNull, is NSNull): return true
-    case (let x as String, let y as String): return x == y
-    case (let x as Bool, let y as Bool): return x == y
-    case (let x as Int, let y as Int): return x == y
-    case (let x as Double, let y as Double): return x == y
-    case (let x as Int, let y as Double): return Double(x) == y
-    case (let x as Double, let y as Int): return x == Double(y)
-    case (let x as NSNumber, let y as NSNumber): return x == y
-    default: return false
-    }
+    if a == nil && b == nil { return true }
+    if a is NSNull && b is NSNull { return true }
+    if let x = a as? String, let y = b as? String { return x == y }
+    if let x = jsonBool(a), let y = jsonBool(b) { return x == y }
+    if let x = jsonNumber(a), let y = jsonNumber(b) { return x == y }
+    return false
 }
 
 /// Wire a click-bearing widget's declared pointer behaviors. Applies the same
@@ -4369,9 +4333,12 @@ struct TreeViewContent: View {
         // Row 343: each row's eye, lock and twirl, named from the spec.
         var btnLabels: [ElementPath: [String?]] = [:]
         for r in elementTree(doc) {
-            if let p = r["path"] as? [Int] {
-                axLabels[p] = treeRowAxLabels(treeSpec, row: r)
-                btnLabels[p] = treeRowButtonLabels(treeSpec, row: r)
+            if let rawP = r["path"] as? [Any] {
+                let p = rawP.compactMap { jsonInt($0) }
+                if p.count == rawP.count {
+                    axLabels[p] = treeRowAxLabels(treeSpec, row: r)
+                    btnLabels[p] = treeRowButtonLabels(treeSpec, row: r)
+                }
             }
         }
         let firstSelected = selectedPaths.sorted(by: { $0.lexicographicallyPrecedes($1) }).first
@@ -5159,16 +5126,14 @@ func swatchSide(_ element: [String: Any], _ context: [String: Any]) -> CGFloat {
 
 /// A number of an element's `style`, or nil.
 private func styleNumber(_ element: [String: Any], _ key: String) -> CGFloat? {
-    ((element["style"] as? [String: Any])?[key] as? NSNumber).map { CGFloat($0.doubleValue) }
+    jsonNumber((element["style"] as? [String: Any])?[key]).map { CGFloat($0) }
 }
 
 /// A style dimension in points: a number, or a template that yields one in this
 /// scope (row 648: a brush tile's width and height follow its menu), as the
 /// shared plan reads it. nil for anything else, `"100%"` included.
 func styleDimension(_ v: Any?, _ context: [String: Any]) -> CGFloat? {
-    if let n = v as? CGFloat { return n }
-    if let n = v as? Double { return CGFloat(n) }
-    if let n = v as? Int { return CGFloat(n) }
+    if let n = jsonNumber(v) { return CGFloat(n) }
     if let s = PanelLayout.dim(v, context) as? String, (v as? String)?.contains("{{") == true {
         return Double(s.trimmingCharacters(in: .whitespaces)).flatMap { $0.isFinite ? CGFloat($0) : nil }
     }

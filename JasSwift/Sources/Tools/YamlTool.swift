@@ -28,9 +28,7 @@ public func cursorForYamlToolState(
         toolState?[key] as? String ?? ""
     }
     func readBool(_ key: String) -> Bool {
-        if let b = toolState?[key] as? Bool { return b }
-        if let n = toolState?[key] as? NSNumber, !(n is NSString) { return n.boolValue }
-        return false
+        jsonBool(toolState?[key]) ?? false
     }
     switch toolId {
     case "hand":
@@ -727,9 +725,7 @@ func parseOverlayColor(_ s: String) -> CGColor? {
 /// Evaluate a render field that may be a number literal or a string
 /// expression. Missing → 0.
 private func evalOverlayNumber(_ field: Any?, _ ctx: [String: Any]) -> Double {
-    if let n = field as? NSNumber { return n.doubleValue }
-    if let d = field as? Double { return d }
-    if let i = field as? Int { return Double(i) }
+    if let n = jsonNumber(field) { return n }
     if let s = field as? String {
         if case .number(let n) = evaluate(s, context: ctx) { return n }
     }
@@ -823,7 +819,7 @@ private func strokeCased(_ cgCtx: CGContext, _ points: [CGPoint], closed: Bool =
 /// radial's oval and first half-axis, and a mark for each handle, at one size
 /// whatever the zoom. Twin of Rust `draw_gradient_handles`.
 private func drawGradientHandles(_ cgCtx: CGContext, _ evalCtx: [String: Any], model: Model) {
-    let fillOnTop = (evalCtx["state"] as? [String: Any])?["fill_on_top"] as? Bool ?? true
+    let fillOnTop = jsonBool((evalCtx["state"] as? [String: Any])?["fill_on_top"]) ?? true
     guard let shown = gradientShown(model.document, fillOnTop: fillOnTop) else { return }
     let screen = { (p: GradientPoint) in
         CGPoint(x: p.x * model.zoomLevel + model.viewOffsetX, y: p.y * model.zoomLevel + model.viewOffsetY)
@@ -1378,7 +1374,7 @@ private func drawPartialSelectionOverlay(
 /// Evaluate an overlay guard-style boolean (string expression or
 /// JSON bool). Missing / unparseable → false.
 private func evaluateOverlayBool(_ field: Any?, _ ctx: [String: Any]) -> Bool {
-    if let b = field as? Bool { return b }
+    if let b = jsonBool(field) { return b }
     if let s = field as? String {
         return evaluate(s, context: ctx).toBool()
     }
@@ -1425,12 +1421,11 @@ private func drawBufferPolylineOverlay(
 
     // Close-at-release hint.
     let hintOn: Bool = {
-        switch spec["close_hint"] {
-        case let b as Bool: return b
-        case let s as String:
+        if let b = jsonBool(spec["close_hint"]) { return b }
+        if let s = spec["close_hint"] as? String {
             return evaluate(s, context: evalCtx).toBool()
-        default: return false
         }
+        return false
     }()
     if hintOn, let last = pts.last, let stroke = style.stroke {
         cgCtx.setStrokeColor(stroke)
@@ -1488,11 +1483,9 @@ private func drawOvalCursorOverlay(
         ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
 
     let dashed: Bool = {
-        switch spec["dashed"] {
-        case let b as Bool: return b
-        case let s as String: return evaluate(s, context: ctx).toBool()
-        default: return false
-        }
+        if let b = jsonBool(spec["dashed"]) { return b }
+        if let s = spec["dashed"] as? String { return evaluate(s, context: ctx).toBool() }
+        return false
     }()
     let mode: String = {
         switch spec["mode"] {
@@ -1649,18 +1642,19 @@ private func cgColorFromAny(_ v: Any) -> CGColor? {
                            blue: CGFloat(b), alpha: CGFloat(a))
         }
     }
-    if let arr = v as? [Double], arr.count >= 3 {
-        return CGColor(srgbRed: CGFloat(arr[0]), green: CGFloat(arr[1]),
-                       blue: CGFloat(arr[2]),
-                       alpha: arr.count >= 4 ? CGFloat(arr[3]) : 1)
+    if let rawArr = v as? [Any], rawArr.count >= 3,
+       let r = jsonNumber(rawArr[0]), let g = jsonNumber(rawArr[1]), let b = jsonNumber(rawArr[2]) {
+        let a = rawArr.count >= 4 ? (jsonNumber(rawArr[3]) ?? 1) : 1
+        return CGColor(srgbRed: CGFloat(r), green: CGFloat(g),
+                       blue: CGFloat(b), alpha: CGFloat(a))
     }
     if let d = v as? [String: Any],
-       let r = d["r"] as? Double,
-       let g = d["g"] as? Double,
-       let b = d["b"] as? Double {
+       let r = jsonNumber(d["r"]),
+       let g = jsonNumber(d["g"]),
+       let b = jsonNumber(d["b"]) {
         return CGColor(srgbRed: CGFloat(r), green: CGFloat(g),
                        blue: CGFloat(b),
-                       alpha: CGFloat((d["a"] as? Double) ?? 1))
+                       alpha: CGFloat(jsonNumber(d["a"]) ?? 1))
     }
     return nil
 }
@@ -1712,8 +1706,8 @@ private func resolveOverlayRefPoint(
     if let expr = render["ref_point"] as? String {
         let v = evaluate(expr, context: evalCtx)
         if case .list(let items) = v, items.count >= 2 {
-            let rx = (items[0].value as? NSNumber)?.doubleValue ?? Double.nan
-            let ry = (items[1].value as? NSNumber)?.doubleValue ?? Double.nan
+            let rx = jsonNumber(items[0].value) ?? Double.nan
+            let ry = jsonNumber(items[1].value) ?? Double.nan
             if !rx.isNaN && !ry.isNaN { return (rx, ry) }
         }
     }

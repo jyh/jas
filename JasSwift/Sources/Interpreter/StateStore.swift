@@ -548,8 +548,9 @@ public class StateStore {
         if let x = a as? NSObject, x.isEqual(b) { return true }
         func indexPath(_ v: Any) -> [Int]? {
             let v = (v as? [String: Any]).flatMap { $0.count == 1 ? $0["__path__"] : nil } ?? v
-            guard let l = v as? [Any], l.allSatisfy({ $0 is Int || $0 is NSNumber }) else { return nil }
-            return l.compactMap { ($0 as? NSNumber)?.intValue ?? ($0 as? Int) }
+            guard let l = v as? [Any] else { return nil }
+            let ints = l.compactMap { jsonInt($0) }
+            return ints.count == l.count ? ints : nil
         }
         guard let pa = indexPath(a), let pb = indexPath(b) else { return false }
         return pa == pb
