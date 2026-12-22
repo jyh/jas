@@ -3481,7 +3481,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     aa_mode=aa, rotate=rotate, horizontal_scale=hs,
                     vertical_scale=vs, kerning=kern,
                     fill=fill, stroke=stroke, opacity=opacity, transform=transform,
-                    id=eid, locked=locked)
+                    name=name, id=eid, locked=locked)
                 if tp_tspans:
                     # Override the seeded-from-content tspans with the
                     # parsed children so per-range overrides survive.
@@ -3522,7 +3522,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             text_anchor=_text_anchor_from_attr(node.get("text-anchor")),
             width=tw, height=th,
             fill=fill, stroke=stroke, opacity=opacity, transform=transform,
-            id=eid, locked=locked)
+            id=eid, name=name, locked=locked)
         if tspan_children:
             t = dataclasses.replace(t, tspans=tspan_children)
         return t
@@ -5202,8 +5202,8 @@ def svg_to_document(svg: str) -> Document:
             if isinstance(elem, Layer):
                 layers.append(elem)
             elif isinstance(elem, Group) and _strip_ns(child.tag) == "g":
-                # Promote top-level <g> groups to layers (id & mask carried over).
-                layers.append(Layer(children=elem.children, name="",
+                # Promote top-level <g> groups to layers (name, id & mask carried over).
+                layers.append(Layer(children=elem.children, name=elem.name or "",
                                     opacity=elem.opacity, transform=elem.transform,
                                     blend_mode=elem.blend_mode, visibility=elem.visibility,
                                     locked=elem.locked,

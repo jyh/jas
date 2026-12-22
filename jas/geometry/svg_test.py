@@ -1887,6 +1887,24 @@ class DedupeLiveChildrenIdsTest(absltest.TestCase):
         self.assertIsNone(cs.operands[0].id)
         self.assertEqual(cs.operands[1].id, "op2")
         self.assertIsNone(r2.id)
+class InkscapeLabelNameTest(absltest.TestCase):
+    """`inkscape:label` survives on `<text>`, `<textPath>`, and promoted top-level `<g>` layers."""
+
+    def test_label_preserved_on_text_textpath_and_promoted_group_layer(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg"'
+            ' xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"'
+            ' viewBox="0 0 200 100">'
+            '<defs><path id="p1" d="M 0 0 L 100 0"/></defs>'
+            '<g inkscape:label="Promoted Group">'
+            '<text x="10" y="40" inkscape:label="A note">words</text>'
+            '<text inkscape:label="Curved"><textPath href="#p1">along</textPath></text>'
+            '</g></svg>'
+        )
+        doc = svg_to_document(svg)
+        self.assertEqual(doc.layers[0].name, "Promoted Group")
+        self.assertEqual(doc.layers[0].children[0].name, "A note")
+        self.assertEqual(doc.layers[0].children[1].name, "Curved")
 
 
 if __name__ == "__main__":
