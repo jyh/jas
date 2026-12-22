@@ -41,14 +41,61 @@ import Testing
 }
 
 @Test func resolveToolOptionsReadsPanelFromBundle() {
-    // magic_wand declares tool_options_panel → magic_wand (the only
-    // panel-options tool in the bundle today).
+    // Every tool declaring tool_options_panel resolves to .panel(id)
+    // and maps via panelIdToKind to the matching PanelKind.
     let tools = WorkspaceData.load()?.data["tools"] as? [String: Any] ?? [:]
     #expect(resolveToolOptions(tools: tools, activeTool: "magic_wand")
             == .panel("magic_wand"))
-    // …and the panel id maps to a real PanelKind, so the dispatch can
-    // actually show a panel.
     #expect(panelIdToKind("magic_wand") == .magicWand)
+    #expect(resolveToolOptions(tools: tools, activeTool: "gradient")
+            == .panel("gradient"))
+    #expect(panelIdToKind("gradient") == .gradient)
+}
+
+@Test func panelIdToKindResolvesEveryToolOptionsPanelAndSpecPanel() {
+    let ws = WorkspaceData.load()
+    #expect(ws != nil, "workspace bundle should load")
+    guard let ws else { return }
+
+    let tools = ws.data["tools"] as? [String: Any] ?? [:]
+    #expect(!tools.isEmpty, "bundle tools map should be present")
+    var toolPanels: [String] = []
+    for (toolId, raw) in tools {
+        guard let spec = raw as? [String: Any],
+              let panelId = spec["tool_options_panel"] as? String,
+              !panelId.isEmpty else { continue }
+        #expect(resolveToolOptions(tools: tools, activeTool: toolId) == .panel(panelId),
+                "tool \(toolId) should resolve to panel \(panelId)")
+        let kind = panelIdToKind(panelId)
+        #expect(kind != nil,
+                "tool \(toolId) declares tool_options_panel \"\(panelId)\" but panelIdToKind returned nil")
+        if let kind {
+            #expect(layoutPanelKindStr(kind) == panelId)
+        }
+        toolPanels.append(panelId)
+    }
+    #expect(toolPanels.contains("magic_wand"))
+    #expect(toolPanels.contains("gradient"))
+
+    let panels = ws.panels() ?? [:]
+    var specCount = 0
+    for contentId in panels.keys.sorted() {
+        let suffix = "_panel_content"
+        #expect(contentId.hasSuffix(suffix), "unexpected panel key \(contentId)")
+        guard contentId.hasSuffix(suffix) else { continue }
+        let shortId = String(contentId.dropLast(suffix.count))
+        let kind = panelIdToKind(shortId)
+        #expect(kind != nil, "spec panel \"\(shortId)\" (from \(contentId)) returned nil")
+        if let kind {
+            #expect(layoutPanelKindStr(kind) == shortId)
+        }
+        specCount += 1
+    }
+    #expect(specCount >= 16)
+
+    #expect(panelIdToKind("unknown_panel") == nil)
+    #expect(panelIdToKind("") == nil)
+    #expect(panelIdToKind("layers_panel_content") == nil)
 }
 
 @Test func resolveToolOptionsReadsActionFromBundle() {

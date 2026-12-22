@@ -291,12 +291,14 @@ class WorkspaceData {
 }
 
 /// Map a tool yaml's `tool_options_panel` string id to the matching
-/// PanelKind. Returns nil if the id does not name a known panel.
+/// PanelKind, derived from the compiled bundle's `panels` map (every
+/// `<id>_panel_content` declared under `workspace/panels/*.yaml`) via the
+/// canonical `layoutParsePanelKind` / `layoutPanelKindStr` round-trip.
+/// Returns nil if the id does not name a declared bundle panel.
 public func panelIdToKind(_ id: String) -> PanelKind? {
-    switch id {
-    case "magic_wand": return .magicWand
-    default: return nil
-    }
+    guard WorkspaceData.load()?.panel("\(id)_panel_content") != nil else { return nil }
+    let kind = layoutParsePanelKind(id)
+    return layoutPanelKindStr(kind) == id ? kind : nil
 }
 
 /// The three ways a tool can surface its options when its toolbar icon

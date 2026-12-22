@@ -4630,15 +4630,20 @@ fn render_button(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
 use super::tool_options::{is_toolbar_tool_slot, tool_options_dest_for_yaml_id, ToolOptionsDest};
 
 /// Map a YAML panel id (the value of `tool_options_panel`) to its
-/// `PanelKind`. Returns `None` when the id matches no known panel — the
-/// toolbar dblclick is then a silent no-op. Mirrors the pre-bundle
-/// native toolbar's `panel_id_to_kind`.
+/// `PanelKind`, derived from the compiled bundle's `panels` map (every
+/// `<id>_panel_content` declared under `workspace/panels/*.yaml`) via the
+/// canonical `parse_panel_kind` / `panel_kind_str` round-trip. Returns `None`
+/// when the id is not a declared bundle panel or has no matching `PanelKind`
+/// — the toolbar dblclick is then a silent no-op.
 fn panel_id_to_kind(id: &str) -> Option<PanelKind> {
-    Some(match id {
-        "magic_wand" => PanelKind::MagicWand,
-        // Add other tool panels here as they gain tool_options_panel.
-        _ => return None,
-    })
+    let ws = super::workspace::Workspace::load()?;
+    ws.data().get("panels")?.get(&format!("{id}_panel_content"))?;
+    let kind = crate::workspace::layout_apply::parse_panel_kind(id);
+    if crate::workspace::layout_apply::panel_kind_str(kind) == id {
+        Some(kind)
+    } else {
+        None
+    }
 }
 
 /// Resolve an icon_button's checked state and the color its highlight uses
@@ -16582,6 +16587,59 @@ mod tests {
     fn panel_id_to_kind_maps_magic_wand() {
         assert_eq!(super::panel_id_to_kind("magic_wand"), Some(PanelKind::MagicWand));
         assert_eq!(super::panel_id_to_kind("unknown_panel"), None);
+    }
+
+    #[test]
+    fn panel_id_to_kind_resolves_every_tool_options_panel_and_spec_panel() {
+        use crate::workspace::layout_apply::panel_kind_str;
+        let ws = super::super::workspace::Workspace::load().expect("workspace bundle loads");
+        let tools = ws
+            .data()
+            .get("tools")
+            .and_then(|t| t.as_object())
+            .expect("bundle has tools map");
+        let mut tool_panels = Vec::new();
+        for (yaml_id, tool) in tools {
+            if let Some(panel_id) = tool
+                .get("tool_options_panel")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                assert_eq!(
+                    super::tool_options_dest_for_yaml_id(yaml_id),
+                    Some(super::ToolOptionsDest::Panel(panel_id.to_string())),
+                    "tool {yaml_id} should resolve to panel {panel_id}"
+                );
+                let kind = super::panel_id_to_kind(panel_id).unwrap_or_else(|| {
+                    panic!(
+                        "tool {yaml_id} declares tool_options_panel {panel_id:?}, \
+                         but panel_id_to_kind returned None"
+                    )
+                });
+                assert_eq!(panel_kind_str(kind), panel_id);
+                tool_panels.push(panel_id.to_string());
+            }
+        }
+        assert!(tool_panels.iter().any(|p| p == "magic_wand"));
+        assert!(tool_panels.iter().any(|p| p == "gradient"));
+
+        let panels = ws.panels().as_object().expect("bundle has panels map");
+        let mut spec_count = 0usize;
+        for content_id in panels.keys() {
+            let short = content_id
+                .strip_suffix("_panel_content")
+                .unwrap_or_else(|| panic!("unexpected panel key {content_id:?}"));
+            let kind = super::panel_id_to_kind(short).unwrap_or_else(|| {
+                panic!("spec panel {short:?} (from {content_id:?}) returned None")
+            });
+            assert_eq!(panel_kind_str(kind), short);
+            spec_count += 1;
+        }
+        assert!(spec_count >= 16, "expected at least 16 spec panels, got {spec_count}");
+
+        assert_eq!(super::panel_id_to_kind("unknown_panel"), None);
+        assert_eq!(super::panel_id_to_kind(""), None);
+        assert_eq!(super::panel_id_to_kind("layers_panel_content"), None);
     }
 
     #[test]
