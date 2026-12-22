@@ -2766,6 +2766,21 @@ mod tests {
         assert_eq!(plan["leaves"][0]["values"]["bind.value"], json!("Layer 1.50"), "{plan}");
     }
 
+    /// Row 656: a leaf's words have the size that its `style` gives them, when
+    /// that is a number.
+    #[test]
+    fn a_leaf_carries_the_size_of_its_words() {
+        for (style, want) in [
+            (json!({"font_size": 10}), json!({"font_size": 10})),
+            (json!({"font_size": 9.5, "width": 64}), json!({"font_size": 9.5})),
+            (json!({"font_size": "{{panel.size}}"}), json!({})),
+            (json!({}), json!({})),
+        ] {
+            assert_eq!(Value::Object(super::numbers_of(&json!({"type": "text", "style": style}))), want);
+        }
+        assert_eq!(Value::Object(super::numbers_of(&json!({"type": "slider", "min": 0, "font_size": 7}))), json!({"min": 0}));
+    }
+
     /// Row 183: a `number_input` carries `display["bind.value"]`, the number by
     /// the shared rule (`fmt_num`: at most four decimals, trailing zeros gone),
     /// beside its canonical `values`, which stays unrounded.

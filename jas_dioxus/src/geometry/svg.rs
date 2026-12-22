@@ -10380,6 +10380,14 @@ mod tests {
         }
     }
 
+    /// A colour of the app's own whose alpha prints 1 is written opaque. (A
+    /// file's alpha becomes the paint's opacity, so no case of the corpus is one.)
+    #[test]
+    fn a_colour_whose_alpha_prints_one_is_written_opaque() {
+        assert_eq!(color_str(&Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 0.99999 }), "rgb(255,0,0)");
+        assert_eq!(color_str(&Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 0.9999 }), "rgba(255,0,0,0.9999)");
+    }
+
     #[test]
     fn default_attrs_idempotence_corpus() {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/default_attrs_idempotence.json"));

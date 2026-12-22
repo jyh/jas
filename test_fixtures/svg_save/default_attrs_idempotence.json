@@ -1,5 +1,5 @@
 {
-  "description": "Save-1 == Save-2 idempotence for attributes whose 4dp formatted value equals their SVG default (stroke-dashoffset printing 0, opacity/fill-opacity/stroke-opacity/rgba alpha printing 1), with positive controls just past the rounding threshold.",
+  "description": "Save-1 == Save-2 idempotence for attributes whose 4dp formatted value equals their SVG default (stroke-dashoffset printing 0, opacity/fill-opacity/stroke-opacity/rgba alpha printing 1), with positive controls just past the rounding threshold. And the root box, which is the box of the shapes as they are saved: the cases in a group scaled by three hold one field each whose rounding moves that box.",
   "cases": [
     {
       "name": "dashoffset_tiny_positive_omitted",
@@ -96,6 +96,66 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><text x=\"4\" y=\"0.00005\" font-size=\"12.00001\" fill=\"#000\">w</text></svg>",
       "forbid": ["viewBox=\"4 -9.6 "],
       "require": ["viewBox=\"4 -9.5999 "]
+    },
+    {
+      "name": "rect_width_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g transform=\"scale(3)\"><rect x=\"0\" y=\"0\" width=\"10.00004\" height=\"10\" fill=\"#ff0000\" stroke=\"none\"/></g></g></svg>",
+      "forbid": ["30.0001"],
+      "require": []
+    },
+    {
+      "name": "line_start_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g transform=\"scale(3)\"><line x1=\"-10.00004\" y1=\"0\" x2=\"0\" y2=\"10\" stroke=\"#ff0000\" stroke-width=\"2\"/></g></g></svg>",
+      "forbid": ["36.0001"],
+      "require": []
+    },
+    {
+      "name": "polyline_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g transform=\"scale(3)\"><polyline points=\"0,0 10.00004,0 10,10\" fill=\"#ff0000\" stroke=\"none\"/></g></g></svg>",
+      "forbid": ["30.0001"],
+      "require": []
+    },
+    {
+      "name": "polygon_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g transform=\"scale(3)\"><polygon points=\"0,0 10.00004,0 10,10\" fill=\"#ff0000\" stroke=\"none\"/></g></g></svg>",
+      "forbid": ["30.0001"],
+      "require": []
+    },
+    {
+      "name": "path_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g transform=\"scale(3)\"><path d=\"M0,0 L10.00004,0 L10,10 Z\" fill=\"#ff0000\" stroke=\"none\"/></g></g></svg>",
+      "forbid": ["30.0001"],
+      "require": []
+    },
+    {
+      "name": "stroke_width_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g transform=\"scale(3)\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"none\" stroke=\"#ff0000\" stroke-width=\"2.00004\"/></g></g></svg>",
+      "forbid": ["36.0001"],
+      "require": []
+    },
+    {
+      "name": "a_move_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g transform=\"scale(3)\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\" stroke=\"none\" transform=\"translate(5.00004,7.00004)\"/></g></g></svg>",
+      "forbid": ["15.0001", "21.0001"],
+      "require": []
+    },
+    {
+      "name": "a_groups_move_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g transform=\"scale(3)\"><g transform=\"translate(5.00004,7.00004)\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#ff0000\" stroke=\"none\"/><rect x=\"2\" y=\"2\" width=\"3\" height=\"3\" fill=\"#ff0000\" stroke=\"none\"/></g></g></g></svg>",
+      "forbid": ["15.0001", "21.0001"],
+      "require": []
+    },
+    {
+      "name": "a_gradients_box_is_the_saved_shapes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff0000\"/><stop offset=\"1\" stop-color=\"#0000ff\"/></linearGradient></defs><g><rect x=\"0\" y=\"0\" width=\"10.00004\" height=\"10\" fill=\"url(#g)\" stroke=\"none\"/></g></svg>",
+      "forbid": ["10.00004"],
+      "require": []
+    },
+    {
+      "name": "a_symbol_sub4dp_in_a_scaled_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><symbol id=\"s\"><rect x=\"0\" y=\"0\" width=\"10.00004\" height=\"10\" fill=\"#ff0000\" stroke=\"none\"/><rect x=\"1\" y=\"1\" width=\"2\" height=\"2\" fill=\"#ff0000\" stroke=\"none\"/></symbol></defs><g><g transform=\"scale(3)\"><use href=\"#s\"/></g></g></svg>",
+      "forbid": ["30.0001"],
+      "require": []
     }
   ]
 }
