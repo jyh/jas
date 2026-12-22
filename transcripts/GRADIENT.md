@@ -285,6 +285,12 @@ part to what the contract has:
   `reflect`. For a radial with a focus the end circle moves along the line from
   the focus through the centre, which is the same family of circles. After 256
   lengths the last colour goes on.
+  *One length* of a radial runs from its focus to its last stop. A linear always
+  spans its box, so one length of it runs from its first stop to its last. The
+  importer adds a stop, in the colour next to it, at an end of the file's length
+  that has none. A linear whose length in the file reaches outside the line it has
+  here cannot be said so: its stops are said again on that line, as a `pad`, which
+  is the same picture inside the box.
 - *An oval, on a fill*: the shape's path taken back through the oval's matrix,
   and filled with a circle's gradient under that matrix (`push_state`). The
   edge is the same edge.
@@ -296,6 +302,9 @@ part to what the contract has:
 
 The macOS app clips to the path or the stroked path already, and draws the
 gradient under the matrix inside that clip.
+It draws a repeated gradient length by length: on a line of 1,024 pixels Chrome's
+canvas drew 256 lengths said as stops with no pixel wrong, and CoreGraphics was
+right to 8 of 255 up to 64 lengths and wrong by up to 31 at 256.
 
 **How it is known to be right.** `test_fixtures/svg_gradients/radial_fields.json`
 is the wire form and the rule of old files. `test_fixtures/paint/radials.json` is
