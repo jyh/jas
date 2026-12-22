@@ -76,6 +76,13 @@ the number that was a radius is read as one.
 
 **Pinned by:** `test_fixtures/paint/radials.json`, compared with Chrome's drawing, and
 `test_fixtures/svg_gradients/radial_fields.json`.
+## 2026-12-21 — an unsized `<symbol>` without `viewBox` clips shapes that cross its origin or viewport edges (every app)
+
+**Affects:** SVG files containing `<use href="#s">` pointing to a `<symbol>` with no `viewBox`, no `width`/`height`, and no `overflow="visible"` or `overflow="auto"`, where a shape extends into negative symbol coordinates (`x < 0` or `y < 0`) or beyond `100%` of the enclosing viewport.
+
+**What changed.** Unsized no-`viewBox` `<symbol>` instances were left completely unclipped, so shapes extending left or above the symbol's origin drew outside the browser's implicit `[0, 0, 100%, 100%]` viewport clip. They are now clipped at `[0, 0, 100%, 100%]` whenever any child crosses an edge (matching Chrome), while in-bounds symbols (such as glyph `<symbol>` definitions) continue to unfold with no added group or mask.
+
+**Pinned by:** `row627_unsized_symbol_clips_only_when_crossing_viewport` / `row627UnsizedSymbolClipsOnlyWhenCrossingViewport`, and `nested_svg_and_boxed_symbol_clip_at_their_edges` / `nestedSvgAndBoxedSymbolClipAtTheirEdges`.
 
 ## 2026-12-21 — a coloured word's own underline takes the word's colour (every app) (#1456)
 

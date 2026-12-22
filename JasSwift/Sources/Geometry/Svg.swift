@@ -3278,6 +3278,53 @@ private func stripOuterPropsForMaskWrapper(_ elem: Element) -> (inner: Element, 
     return (inner, t, op, bm, vis)
 }
 
+private func maxTransformScale(_ tf: Transform?) -> Double {
+    guard let t = tf else { return 1.0 }
+    return max(hypot(t.a, t.b), hypot(t.c, t.d))
+}
+
+private func maxStrokePad(_ elem: Element) -> Double {
+    let ownPad = elem.stroke.map { s -> Double in
+        let half = s.width * 0.5
+        switch s.linejoin {
+        case .miter: return half * max(s.miterLimit, 1.0)
+        case .round, .bevel: return half
+        }
+    } ?? 0.0
+    let childPad: Double
+    switch elem {
+    case .group(let g):
+        childPad = g.children.reduce(0.0) { max($0, maxStrokePad($1)) }
+    case .layer(let l):
+        childPad = l.children.reduce(0.0) { max($0, maxStrokePad($1)) }
+    case .live(.transformed(let t)):
+        childPad = maxStrokePad(t.child) * maxTransformScale(t.matrix)
+    case .line, .rect, .ellipse, .polyline, .polygon, .path, .text, .textPath, .live:
+        childPad = 0.0
+    }
+    return max(ownPad, childPad) * maxTransformScale(elem.transform)
+}
+
+private func elementFitsInRect(_ elem: Element, rx: Double, ry: Double, rw: Double, rh: Double) -> Bool {
+    func childFits(_ c: Element) -> Bool {
+        let (x, y, w, h) = transformedElementBounds(c)
+        let pad = maxStrokePad(c)
+        return x.isFinite && y.isFinite && w.isFinite && h.isFinite
+            && x - pad >= rx && y - pad >= ry
+            && x + w + pad <= rx + rw && y + h + pad <= ry + rh
+    }
+    switch elem {
+    case .group(let g): return g.children.allSatisfy(childFits)
+    case .layer(let l): return l.children.allSatisfy(childFits)
+    default: return childFits(elem)
+    }
+}
+
+func softSymbolCrossesViewport(_ node: XMLElement, wide: Double, tall: Double) -> Bool {
+    guard let elem = parseElement(node) else { return false }
+    return !elementFitsInRect(elem, rx: 0.0, ry: 0.0, rw: toPt(wide), rh: toPt(tall))
+}
+
 private func resolveVpClip(_ node: XMLElement) -> Mask? {
     guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue?
         .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -3291,8 +3338,7 @@ private func resolveVpClip(_ node: XMLElement) -> Mask? {
           parts.allSatisfy({ $0.isFinite }),
           parts[2] > 0, parts[3] > 0 else { return nil }
     let rect = Element.rect(Rect(
-        x: toPt(parts[0]), y: toPt(parts[1]),
-        width: toPt(parts[2]), height: toPt(parts[3]),
+        x: toPt(parts[0]), y: toPt(parts[1]), width: toPt(parts[2]), height: toPt(parts[3]),
         fill: Fill(color: .white, opacity: 1.0), stroke: nil
     ))
     return Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
@@ -3302,14 +3348,15 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     let explicitClip: Mask? = node.attribute(forName: "clip-path")?.stringValue
         .flatMap(paintUrlId)
         .flatMap { resolveClipPath($0, target: elem) }
+    let vpClip = resolveVpClip(node)
     let clipMask: Mask?
-    if var vp = resolveVpClip(node), let ex = explicitClip {
+    if var vp = vpClip, let ex = explicitClip {
         vp = Mask(subtreeElement: withMask(vp.subtreeElement, mask: ex),
                   clip: vp.clip, invert: vp.invert, disabled: vp.disabled,
                   linked: vp.linked, unlinkTransform: vp.unlinkTransform)
         clipMask = vp
     } else {
-        clipMask = resolveVpClip(node) ?? explicitClip
+        clipMask = vpClip ?? explicitClip
     }
     let savedMask: Mask?
     if let jv = node.attribute(forName: "jas:mask")?.stringValue, let id = paintUrlId(jv) {
@@ -4367,7 +4414,12 @@ public func svgToDocument(_ svg: String) -> Document {
     applyCssOnly(root)
     flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
-    settleForeignSvg(root, unit: rootUserUnitPt(root))
+    let unit = rootUserUnitPt(root)
+    SvgImportUnit.$ptPerUnit.withValue(unit) {
+        SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
+            settleForeignSvg(root, unit: unit)
+        }
+    }
     // Row 574: `<use>` expansion during `settleForeignSvg` can compose shallow
     // definitions into >64 nested groups; flatten a second time (fast no-op
     // when depth <= 64).
@@ -4377,7 +4429,7 @@ public func svgToDocument(_ svg: String) -> Document {
     resolveStdGradientHrefs(&gradients)
     let maskDefs = MaskDefsState()
     collectMaskDefs(root, into: maskDefs)
-    return SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root)) {
+    return SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
                 SvgStdGradients.$viewportPt.withValue(rootViewportPt(root)) {

@@ -491,11 +491,12 @@ private final class Opening {
             // letter `width="100%" height="100%"` of a symbol that is `visible`,
             // and that letter is one shape, not a shape in a group.
             let sized = [useNode, copy].contains { $0.said("width") != nil || $0.said("height") != nil }
+            let cuts = nestedSvgClips(copy, copy.said("style").map(flattenParseStyleMap))
+            let softCut = copy.tag == "symbol" && copy.said("viewBox") == nil && !sized && cuts
             let boxed = copy.tag == "svg"
-                || (copy.tag == "symbol"
-                    && (copy.said("viewBox") != nil
-                        || sized && nestedSvgClips(copy, copy.said("style").map(flattenParseStyleMap))))
+                || (copy.tag == "symbol" && (copy.said("viewBox") != nil || sized && cuts))
             if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
+            if softCut { copy.say(svgSoftVpClipAttr, "") }
             for p in ["href", "xlink:href"] { useNode.removeAttribute(forName: p) }
             for p in ["width", "height"] {
                 if boxed, let v = useNode.said(p) { copy.say(p, v) }
@@ -744,7 +745,7 @@ func viewBox(_ node: XMLElement) -> [Double]? {
     return v
 }
 
-private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool) {
+private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
     var stack: [(XMLElement, Above, Bool)] = [(root, rootAbove, isRoot)]
     while let (node, above, nodeIsRoot) = stack.popLast() {
         var here = above
@@ -757,6 +758,20 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             // Here it is known what a use's place is a part of, and what the shapes it
             // opened into take.
             let opened = node.said(openedMark)
+            if opened == "" {
+                let kids = elements(node)
+                if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
+                    let copy = kids[0]
+                    copy.say(svgSoftVpClipAttr, nil)
+                    if softDepth < 8, here.wide > 0, here.tall > 0 {
+                        let probe = cloneXmlElement(copy, stripIds: false)
+                        settleNode(probe, here, root: false, softDepth: softDepth + 1)
+                        if softSymbolCrossesViewport(probe, wide: here.wide, tall: here.tall) {
+                            copy.name = "svg"
+                        }
+                    }
+                }
+            }
             if tag == "use" || opened == "" { moveToPlace(node, here) }
             if opened != nil {
                 node.say(openedMark, "placed")
@@ -909,6 +924,7 @@ func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
 }
 
 let svgVpClipAttr = "data-jas-vp-clip"
+private let svgSoftVpClipAttr = "data-jas-soft-vp-clip"
 
 func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double) -> (tf: String?, childW: Double, childH: Double, clip: [Double]?) {
     func side(_ p: String, _ whole: Double, _ or: Double) -> Double { node.said(p).flatMap { length($0, whole, font) } ?? or }

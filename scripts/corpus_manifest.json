@@ -625,6 +625,22 @@
       },
       "notes": "Row 607 PR A: SVG <clipPath> import (userSpaceOnUse, objectBoundingBox, clip-rule, multi-shape union, transforms, nested clipPath, hidden children) and clip+mask ordering alongside saved <mask id='jas-mN'> round-trip."
     },
+    "test_fixtures/svg_symbols": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pairs an in-bounds unsized no-viewBox <symbol> SVG with its overflow=visible twin (main g road) and asserts identical canonical test JSON in Rust and Swift",
+      "claim_style": {
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_unsized_symbols_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgUnsizedSymbolsCorpus)"
+      },
+      "notes": "Row 627: unsized no-viewBox <symbol> clipping parity — ten shortest symfuzz cases inside the viewport open identically to main's g road in both Rust and Swift."
+    },
     "test_fixtures/svg_css": {
       "kind": "fixtures",
       "required_consumers": [

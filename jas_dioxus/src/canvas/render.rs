@@ -4500,6 +4500,30 @@ mod laid_out_runs_pixel_tests {
                 r##"<use href="#s" x="40" y="40" width="80" height="80"/>"##,
                 r##"<rect x="20" y="20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/>"##,
             ),
+            (
+                "unsized_symbol_origin_clip",
+                r##"<symbol id="s"><rect x="-20" y="-20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+                r##"<use href="#s" x="40" y="40"/>"##,
+                r##"<rect x="40" y="40" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "unsized_symbol_overflow_visible",
+                r##"<symbol id="s" overflow="visible"><rect x="-20" y="-20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+                r##"<use href="#s" x="40" y="40"/>"##,
+                r##"<rect x="20" y="20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "unsized_symbol_overflow_auto",
+                r##"<symbol id="s" overflow="auto"><rect x="-20" y="-20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+                r##"<use href="#s" x="40" y="40"/>"##,
+                r##"<rect x="20" y="20" width="100" height="100" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "unsized_symbol_far_edge_clip",
+                r##"<symbol id="s"><rect x="160" y="20" width="160" height="40" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+                r##"<use href="#s" transform="scale(0.5)"/>"##,
+                r##"<rect x="80" y="10" width="40" height="20" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
         ];
         let render = |defs: &str, body: &str| {
             let doc = crate::geometry::svg::svg_to_document(&format!(
