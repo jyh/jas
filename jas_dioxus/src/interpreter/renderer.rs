@@ -16476,6 +16476,36 @@ mod tests {
         assert_eq!(view(&st)["any_modified"], serde_json::json!(false), "no document");
     }
 
+    /// Every name a dialog's body reads from a scope is in the scope the web
+    /// draws it with: `active_document` and `theme` were not, so Artboard
+    /// Options wrote no count, left Delete live with one artboard, and Scale
+    /// framed its groups in white.
+    #[test]
+    fn a_dialogs_body_finds_every_scope_it_reads() {
+        use crate::interpreter::dialog_state::{body_reads, body_scope, build_dialog_state};
+        let st = make_state_with_artboards(&["aaa00001"]);
+        let mut live = crate::workspace::dock_panel::build_live_state_map(&st);
+        live.insert("stroke_brush".into(), serde_json::json!("default_brushes/basic"));
+        let outer = super::build_dialog_outer_scope(&st);
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let scope_of = |id: &str| {
+            let ds = build_dialog_state(id, &serde_json::Map::new(), &live, &outer).unwrap();
+            body_scope(&ds, &live, &outer)
+        };
+        let (mut asked, mut missing) = (0, vec![]);
+        for (id, def) in ws.data()["dialogs"].as_object().unwrap() {
+            let (n, m) = body_reads(&def["content"], &scope_of(id));
+            asked += n;
+            missing.extend(m.into_iter().map(|p| format!("{id}: {p}")));
+        }
+        assert!(missing.is_empty(), "{missing:#?}");
+        assert!(asked >= 15, "the bodies read {asked}");
+        let scope: super::Scope = scope_of("artboard_options").into();
+        assert_eq!(super::expr::eval_text("Artboards: {{active_document.artboards_count}}", &scope), "Artboards: 1");
+        let scope: super::Scope = scope_of("blob_brush_tool_options").into();
+        assert_eq!(super::expr::eval_text("{{brush_type_of(state.stroke_brush)}}", &scope), "calligraphic");
+    }
+
     #[test]
     fn build_dialog_outer_scope_has_panel_and_active_document() {
         let mut st = make_state_with_artboards(&["aaa00001"]);

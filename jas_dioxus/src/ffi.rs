@@ -2672,7 +2672,7 @@ fn dialog_ctx(engine: &JasEngine, store_ctx: &serde_json::Value) -> serde_json::
             ctx[key] = v.clone();
         }
     }
-    ctx
+    crate::interpreter::dialog_state::with_body_globals(ctx)
 }
 
 /// **A widget of the open dialog, acted on** (the dialog door, design
@@ -6880,6 +6880,30 @@ mod tests {
     /// `panel.reference_point` (the 3x3 widget and the X / Y display); the
     /// engine's scope carried only `dialog` and `param`, so it read "" (flask
     /// STATUS §281).
+    /// The Windows half of `a_dialogs_body_finds_every_scope_it_reads`.
+    #[test]
+    fn a_planned_dialog_finds_every_scope_it_reads() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        let ws = Workspace::load().unwrap();
+        let (mut asked, mut missing) = (0, vec![]);
+        for (id, def) in ws.data()["dialogs"].as_object().unwrap() {
+            let store_ctx = {
+                let mut store = engine_of(e).store.borrow_mut();
+                store.init_panel("artboards", [("reference_point".to_string(), serde_json::json!("center"))].into());
+                store.set_active_panel(Some("artboards"));
+                store.init_dialog(id, Default::default(), None);
+                store.eval_context()
+            };
+            let (n, m) = crate::interpreter::dialog_state::body_reads(&def["content"], &dialog_ctx(engine_of(e), &store_ctx));
+            asked += n;
+            missing.extend(m.into_iter().map(|p| format!("{id}: {p}")));
+        }
+        unsafe { jas_engine_free(e) };
+        assert!(missing.is_empty(), "{missing:#?}");
+        assert!(asked >= 15, "the bodies read {asked}");
+    }
+
     #[test]
     fn the_dialog_scope_reads_the_active_panels_fields() {
         let _counters = crate::ffi_instr::test_lock::lock();

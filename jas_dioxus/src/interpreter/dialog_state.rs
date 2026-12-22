@@ -189,6 +189,67 @@ impl DialogState {
     }
 }
 
+/// `scope` with what a dialog's body reads by name and no opener holds: the
+/// `theme`'s colours, and the `brush_libraries` that `brush_type_of` looks its
+/// brush up in, from the scope's own `data`.
+pub fn with_body_globals(mut scope: serde_json::Value) -> serde_json::Value {
+    let colors = Workspace::load().and_then(|ws| ws.theme().pointer("/base/colors").cloned());
+    let libraries = scope.pointer("/data/brush_libraries").cloned();
+    if let Some(m) = scope.as_object_mut() {
+        m.insert("theme".into(), serde_json::json!({ "colors": colors }));
+        if let Some(l) = libraries { m.insert("brush_libraries".into(), l); }
+    }
+    scope
+}
+
+/// The scope a dialog's BODY is drawn with: the opener's scopes
+/// (`active_document`, `panel`, `data`), the live `state`, the `theme`'s
+/// colours, and the dialog's own `dialog` (its computed fields evaluated with
+/// the opener's scopes in view) and `param`.
+pub fn body_scope(
+    ds: &DialogState,
+    live_state: &serde_json::Map<String, serde_json::Value>,
+    outer_scope: &serde_json::Value,
+) -> serde_json::Value {
+    let mut scope = with_body_globals(outer_scope.clone());
+    scope["icons"] = Workspace::load().map(|ws| ws.icons().clone()).unwrap_or_default();
+    scope["state"] = serde_json::Value::Object(live_state.clone());
+    scope["dialog"] = serde_json::Value::Object(ds.eval_context_with_outer(Some(outer_scope)));
+    scope["param"] = ds.params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    scope
+}
+
+/// What the expressions of a dialog's `content` read from the scopes around
+/// it: how many reads, and the ones `scope` cannot answer.
+#[cfg(test)]
+pub(crate) fn body_reads(content: &serde_json::Value, scope: &serde_json::Value) -> (usize, Vec<String>) {
+    fn said(v: &serde_json::Value, key: &str, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(m) => for (k, v) in m {
+                if !matches!(k.as_str(), "description" | "summary") { said(v, if key == "bind" { key } else { k }, out); }
+            },
+            serde_json::Value::Array(a) => for v in a { said(v, key, out); },
+            serde_json::Value::String(s) if matches!(key, "bind" | "source") => out.push(s.clone()),
+            serde_json::Value::String(s) => out.extend(s.split("{{").skip(1).filter_map(|t| t.split_once("}}")).map(|(e, _)| e.to_string())),
+            _ => {}
+        }
+    }
+    let mut all = vec![];
+    said(content, "", &mut all);
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+    let mut reads = vec![];
+    for e in &all {
+        for root in ["active_document", "data", "panel", "state", "theme"] {
+            for (at, _) in e.match_indices(&format!("{root}.")).filter(|(i, _)| !e[..*i].ends_with(word)) {
+                reads.push(e[at..].chars().take_while(|c| word(*c)).collect::<String>());
+            }
+        }
+        if e.contains("brush_type_of(") { reads.push("brush_libraries".into()); }
+    }
+    let missing = reads.iter().filter(|p| scope.pointer(&format!("/{}", p.replace('.', "/"))).is_none()).cloned().collect();
+    (reads.len(), missing)
+}
+
 /// Open dialog `dialog_id`: its definition's state defaults, `raw_params`
 /// resolved against `live_state`, then its init expressions, which see
 /// `outer_scope`'s top-level keys (e.g. `panel`, `active_document`) beside
