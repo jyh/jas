@@ -215,6 +215,12 @@ pub fn can_outline_text() -> bool {
     }
 }
 
+/// Whether the letters of a text can be stroked: by their outlines, or on a page, which
+/// strokes the letters themselves (row 678).
+pub fn can_stroke_text() -> bool {
+    can_outline_text() || PAGE.get().is_some()
+}
+
 /// Extract vector path commands for a text run at its baseline origin `(x, y)`,
 /// used by the painter lowering for stroked text (row 578).
 pub fn try_text_run_outline(

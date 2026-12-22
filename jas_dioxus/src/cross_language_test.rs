@@ -2592,6 +2592,35 @@ pub(crate) mod tests {
                 "AB",
             ));
         }
+        // A letter with a stroke has its edge drawn over its inside: the page strokes the
+        // letters themselves. Four points wide, so that its sides are where
+        // pixels meet: a reader moves the sides of a box there, and not those of a letter.
+        {
+            let red = "stroke=\"rgb(200,0,0)\" stroke-width=\"5.3333\"";
+            let edged = |s: String, edge: &str| s.replace("stroke=\"none\"", edge);
+            let inside_then_edge = |fill: &str, edge: &str, letters: &[(char, f64)]| boxed(fill, letters, 0.0) + &edged(boxed("fill=\"none\"", letters, 0.0), edge);
+            let hollow = "fill=\"none\"";
+            let (seen_through, faded) = ("stroke=\"rgba(200,0,0,0.5)\" stroke-width=\"5.3333\"", "stroke=\"rgb(200,0,0)\" stroke-width=\"5.3333\" stroke-opacity=\"0.5\"");
+            let ab = [('A', 0.0), ('B', 37.8)];
+            for (name, face, drawn, same_as, reads) in [
+                ("an edge and no inside", (0.0, 0.0), edged(text(hollow, "A B"), red), edged(boxed(hollow, &ab, 0.0), red), "A B"),
+                ("an edge and an inside", (0.0, 0.0), edged(text(blue, "A B"), red), inside_then_edge(blue, red, &ab), "A B"),
+                ("an edge, spaced", (0.0, 0.0), edged(text(&spaced, line), red), inside_then_edge(blue, red, &at), line),
+                ("an edge that is seen through", (0.0, 0.0), edged(text(blue, "A B"), seen_through), inside_then_edge(blue, seen_through, &ab), "A B"),
+                ("an edge that is faded", (0.0, 0.0), edged(text(blue, "A B"), faded), inside_then_edge(blue, faded, &ab), "A B"),
+                ("an edge of a slanted letter", (0.0, 0.25), edged(text(hollow, "A"), red), format!("<path d=\"M24,60 L31,32 L47,32 L40,60 Z\" {hollow} {red}/>"), "A"),
+                // A letter made thicker has a thicker edge, as a canvas draws it.
+                ("an edge of a thicker letter", (0.1, 0.0), edged(text(blue, "A B"), red),
+                    boxed(blue, &ab, 2.0) + &edged(boxed(hollow, &ab, 0.0), "stroke=\"rgb(200,0,0)\" stroke-width=\"9.3333\""), "A B"),
+            ] {
+                cases.push((name, faces(glyf(), face.0, face.1), drawn, same_as, reads));
+            }
+            // One that the face has not is stroked too, in the face it is printed in.
+            let euro = |how: &str| format!("<text x=\"46.68\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" {how}>€</text>");
+            cases.push(("an edge of one it has not", faces(glyf(), 0.0, 0.0), edged(text(blue, "A€B"), red),
+                boxed(blue, &[('A', 0.0), ('B', 48.92)], 0.0) + &euro(&format!("stroke=\"none\" {blue}"))
+                    + &edged(boxed(hollow, &[('A', 0.0), ('B', 48.92)], 0.0), red) + &euro(&format!("{red} {hollow}")), "A€B"));
+        }
         let mut wrong = vec![];
         for (name, faces, drawn, same_as, reads) in &cases {
             let (pdf, twin) = (document_to_pdf_in(&open(drawn), faces), crate::geometry::pdf::document_to_pdf(&open(same_as)));

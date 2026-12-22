@@ -581,6 +581,14 @@ pub enum TextRun {
         size: f64,
         glyphs: Vec<PlacedGlyph>,
     },
+    /// The edges of `of`'s letters and not their insides, for a page where the platform
+    /// has no outlines of them (the web): a page can stroke the letters themselves.
+    /// `said`: their insides were drawn just before, so that the text is said already.
+    Edge {
+        of: Box<TextRun>,
+        stroke: StrokeStyle,
+        said: bool,
+    },
 }
 
 // ---------------------------------------------------------------------------

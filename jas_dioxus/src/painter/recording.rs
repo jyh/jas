@@ -458,6 +458,10 @@ fn textrun_json(r: &TextRun) -> J {
                 ("glyph_id", J::Int(g.glyph_id as i64)), ("x", J::F(g.x)), ("y", J::F(g.y)),
             ])).collect())),
         ]),
+        TextRun::Edge { of, stroke, said } => J::Obj(vec![
+            ("mode", J::Str("edge".into())),
+            ("of", textrun_json(of)), ("stroke", stroke_json(stroke)), ("said", J::Bool(*said)),
+        ]),
     }
 }
 

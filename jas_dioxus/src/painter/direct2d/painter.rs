@@ -1231,6 +1231,11 @@ impl<'a> Painter for Direct2DPainter<'a> {
                         Some("text run not drawn: the font could not be resolved");
                 }
             }
+            // Letters are stroked by their outlines here, so an edge comes only when
+            // there were none to be had.
+            TextRun::Edge { .. } => {
+                self.text_refusal = Some("text run not drawn: the font could not be resolved");
+            }
             // PlacedGlyphs is PH3 shaping and unbuilt. It is recorded as a
             // refusal for the same reason: a mode that draws nothing must not
             // be counted as a frame that drew.

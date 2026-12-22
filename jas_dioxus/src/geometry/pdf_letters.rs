@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::geometry::font_file::FontFile;
 use crate::geometry::pdf::PdfBuilder;
-use crate::painter::{Brush, Rect};
+use crate::painter::{Brush, Rect, StrokeStyle};
 
 /// A face of the drawing, as a page prints in it. A platform that has no bold or no
 /// slanted letters of a family makes them of the plain ones, and so does the page.
@@ -46,6 +46,8 @@ pub struct RasterRun<'a> {
     pub x: f64,
     pub y: f64,
     pub brush: &'a Brush,
+    /// Its letters' edges are drawn, and not their insides.
+    pub edge: Option<&'a StrokeStyle>,
     /// Pixels per local user unit (4.0 × page scale = 288 dpi on the PDF page).
     pub scale: f64,
 }
@@ -438,7 +440,9 @@ pub(crate) fn canvas_pictures() -> Pictures {
                 .filter(|v| v.is_finite())
                 .unwrap_or(0.0)
         };
-        let pad = (run.size * 0.25).max(3.0);
+        // An edge goes past its letter by half its width, and by more at a sharp corner.
+        let past = run.edge.map_or(0.0, |s| s.width / 2.0 * if s.join == crate::geometry::element::LineJoin::Miter { s.miter.clamp(1.5, 10.0) } else { 1.5 });
+        let pad = (run.size * 0.25).max(3.0) + past;
         let left_ext = metric_f64("actualBoundingBoxLeft").max(0.0) + pad;
         let right_ext = metric_f64("actualBoundingBoxRight").max(advance) + pad;
         let ascent = metric_f64("actualBoundingBoxAscent").max(run.size * 1.1) + pad;
@@ -463,16 +467,19 @@ pub(crate) fn canvas_pictures() -> Pictures {
 
         let draw_x = ox / scale;
         let draw_y = oy / scale;
-        fn apply_brush(ctx: &web_sys::CanvasRenderingContext2d, brush: &Brush, dx: f64, dy: f64) {
+        fn apply_brush(ctx: &web_sys::CanvasRenderingContext2d, brush: &Brush, edge: bool, dx: f64, dy: f64) {
+            let set = |style: &JsValue| {
+                let _ = js_sys::Reflect::set(ctx.as_ref(), &if edge { "strokeStyle" } else { "fillStyle" }.into(), style);
+            };
             match brush {
                 Brush::Solid(c) => {
                     let (r, g, b, _) = c.to_rgba();
-                    ctx.set_fill_style_str(&format!(
+                    set(&JsValue::from_str(&format!(
                         "rgb({},{},{})",
                         (r * 255.0).round().clamp(0.0, 255.0) as u8,
                         (g * 255.0).round().clamp(0.0, 255.0) as u8,
                         (b * 255.0).round().clamp(0.0, 255.0) as u8,
-                    ));
+                    )));
                 }
                 Brush::Linear(g) => {
                     let cg = ctx.create_linear_gradient(g.x0 + dx, g.y0 + dy, g.x1 + dx, g.y1 + dy);
@@ -483,7 +490,7 @@ pub(crate) fn canvas_pictures() -> Pictures {
                             &format!("rgba({},{},{},{})", (r * 255.0).round() as u8, (gr * 255.0).round() as u8, (b * 255.0).round() as u8, a),
                         );
                     }
-                    ctx.set_fill_style_canvas_gradient(&cg);
+                    set(&cg);
                 }
                 Brush::Radial(g) => {
                     if let Ok(cg) = ctx.create_radial_gradient(g.x0 + dx, g.y0 + dy, g.r0, g.x1 + dx, g.y1 + dy, g.r1) {
@@ -494,16 +501,22 @@ pub(crate) fn canvas_pictures() -> Pictures {
                                 &format!("rgba({},{},{},{})", (r * 255.0).round() as u8, (gr * 255.0).round() as u8, (b * 255.0).round() as u8, a),
                             );
                         }
-                        ctx.set_fill_style_canvas_gradient(&cg);
+                        set(&cg);
                     } else {
-                        ctx.set_fill_style_str("rgb(0,0,0)");
+                        set(&"rgb(0,0,0)".into());
                     }
                 }
-                Brush::Again(a) => apply_brush(ctx, &a.said(), dx, dy),
+                Brush::Again(a) => apply_brush(ctx, &a.said(), edge, dx, dy),
             }
         }
-        apply_brush(&ctx, run.brush, draw_x - run.x, draw_y - run.y);
-        ctx.fill_text(run.text, draw_x, draw_y).ok()?;
+        apply_brush(&ctx, run.brush, run.edge.is_some(), draw_x - run.x, draw_y - run.y);
+        match run.edge {
+            None => ctx.fill_text(run.text, draw_x, draw_y).ok()?,
+            Some(s) => {
+                crate::painter::canvas2d::set_stroke_style(&ctx, s);
+                ctx.stroke_text(run.text, draw_x, draw_y).ok()?;
+            }
+        }
         let data = ctx.get_image_data(0.0, 0.0, w_px as f64, h_px as f64).ok()?.data().0;
 
         let Some(inked) = Inked::of(&data, w_px as usize, h_px as usize) else {

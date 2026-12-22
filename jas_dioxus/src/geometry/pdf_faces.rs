@@ -57,7 +57,8 @@ fn spelled(text: &str) -> String {
             '\u{2212}' => out.push('–'),
             '\u{2010}' | '\u{2011}' => out.push('-'),
             '\u{2000}'..='\u{200a}' | '\u{202f}' => out.push(' '),
-            '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{fe00}'..='\u{fe0f}' => {}
+            // What only says where a word may be broken, or how two letters stand.
+            '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{fe00}'..='\u{fe0f}' => {}
             c => out.push(c),
         }
     }

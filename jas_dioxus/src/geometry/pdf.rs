@@ -1534,6 +1534,79 @@ mod tests {
         }
     }
 
+    /// Row 678: a text with a stroke is on the page of a platform that has no outlines
+    /// of its letters (the web): the letters themselves are stroked, over their inside,
+    /// wherever letters are drawn.
+    #[cfg(not(all(feature = "d2d", windows)))]
+    #[test]
+    fn a_text_with_a_stroke_is_on_the_page() {
+        let paint = r#"font-family="Arial" font-size="20" stroke="rgb(0,0,255)" stroke-width="2" stroke-linejoin="round""#;
+        let framed = r#"style="inline-size: 200px; white-space: pre-wrap;" jas:box-height="160""#;
+        for (place, body, words) in [
+            ("a line", format!(r#"<text x="10" y="40" FILL {paint}>Both</text>"#), vec!["Both"]),
+            ("a line in two styles", format!(r#"<text x="10" y="40" FILL {paint}>Bo<tspan font-weight="bold">th</tspan></text>"#), vec!["Bo", "th"]),
+            ("letters turned one by one", format!(r#"<text x="10" y="40" rotate="30" FILL {paint}>Hi</text>"#), vec!["H", "i"]),
+            ("a frame", format!(r#"<text x="10" y="40" {framed} FILL {paint}>Both</text>"#), vec!["Both"]),
+            ("a path", format!(r#"<text FILL {paint}><textPath path="M10 60 L300 60">Hi</textPath></text>"#), vec!["H", "i"]),
+        ] {
+            for (fill, inside) in [(r#"fill="rgb(255,0,0)""#, true), (r#"fill="none""#, false)] {
+                let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 200" width="400" height="200">{}</svg>"#, body.replace("FILL", fill));
+                let s = String::from_utf8_lossy(&in_standard_faces(&crate::geometry::svg::svg_to_document(&svg))).into_owned();
+                for word in &words {
+                    let shown: Vec<&str> = s.split("BT\n").skip(1).filter(|b| b.split("ET\n").next().unwrap().contains(&format!("({word}) Tj"))).collect();
+                    assert_eq!(shown.len(), 1 + inside as usize, "{place}, {fill}: {word} is shown {} times\n{s}", shown.len());
+                    let edge = shown.last().unwrap().split("ET\n").next().unwrap();
+                    assert!(edge.contains("1.5 w\n1 j\n") && edge.contains("1 Tr\n"), "{place}, {fill}: {word} has no edge: {edge}");
+                    assert!(!inside || !shown[0].split("ET\n").next().unwrap().contains(" Tr\n"), "{place}: the inside is a plain one");
+                }
+                assert_eq!((s.contains("0 0 1 RG\n"), s.contains("1 0 0 rg\n")), (true, inside), "{place}, {fill}");
+            }
+        }
+    }
+
+    /// An edge that a page cannot hold as letters is a picture of the edge, by its own
+    /// width, over the picture of the inside; and the text is said once for both.
+    #[cfg(not(all(feature = "d2d", windows)))]
+    #[test]
+    fn a_stroked_line_that_is_a_picture_is_said_once() {
+        use std::cell::RefCell;
+        for (fill, want) in [("rgb(30,60,90)", vec![None, Some(1.5)]), ("none", vec![Some(1.5)])] {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><text x="10" y="30" font-family="Arial" font-size="20" fill="{fill}" stroke="rgb(200,0,0)" stroke-width="2">עברית</text></svg>"#);
+            let calls: Rc<RefCell<Vec<Option<f64>>>> = Rc::default();
+            let seen = calls.clone();
+            let pictures: Pictures = Rc::new(move |run: &RasterRun<'_>| {
+                seen.borrow_mut().push(run.edge.map(|s| s.width));
+                Some(RunPicture { rect: Rect { x: run.x, y: run.y - run.size, w: 60.0, h: run.size }, advance: 60.0, width: 2, height: 2, rgb: vec![200; 12], alpha: vec![200; 4] })
+            });
+            let pdf = document_to_pdf_with(&crate::geometry::svg::svg_to_document(&svg), &(Rc::new(|_: &str| vec![]) as Faces), Some(pictures));
+            assert_eq!(*calls.borrow(), want, "fill {fill}");
+            assert_eq!(String::from_utf8_lossy(&pdf).matches("3 Tr\n").count(), 1, "fill {fill}: the text is said once");
+        }
+    }
+
+    /// Row 679: a hyphen that only says where a word may be broken is not a letter: no
+    /// face prints it, it has no width, and the word is found whole.
+    #[test]
+    fn a_soft_hyphen_is_not_printed() {
+        use crate::geometry::font_file::boxes;
+        let doc = crate::geometry::svg::svg_to_document("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\" fill=\"rgb(0,0,0)\" stroke=\"none\">so\u{ad}ft</text></svg>");
+        let s = String::from_utf8_lossy(&in_standard_faces(&doc)).into_owned();
+        assert!(s.contains("(soft) Tj"), "{s}");
+        // A face that has one: the box of a B stands for it.
+        let mut of = boxes::tables();
+        let cmap = of.get_mut(b"cmap").unwrap();
+        for at in [12 + 14 + 4, 12 + 16 + 8 + 4] { cmap[at..at + 2].copy_from_slice(&0xadu16.to_be_bytes()); }
+        cmap[12 + 16 + 16 + 4..][..2].copy_from_slice(&4u16.wrapping_sub(0xad).to_be_bytes());
+        let file = Rc::new(boxes::font(&of).unwrap());
+        assert_eq!(file.glyph('\u{ad}'), Some(4), "the control: the face has the letter");
+        let faces: Faces = Rc::new(move |_: &str| vec![PrintedFace { file: file.clone(), thicker: 0.0, slant: 0.0, only: None }]);
+        let page = |words: &str| {
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\" fill=\"rgb(0,0,0)\" stroke=\"none\">{words}</text></svg>");
+            document_to_pdf_in(&crate::geometry::svg::svg_to_document(&svg), &faces)
+        };
+        assert!(page("A\u{ad}B") == page("AB"), "the page of a word with one is the page of the word without");
+    }
+
     /// A scaled complex-script run rasterizes at 288 dpi ON THE PAGE (4 × page scale),
     /// and an opacity/blend mode on the run carries into the image's ExtGState.
     #[test]

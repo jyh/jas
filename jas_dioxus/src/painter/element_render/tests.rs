@@ -4891,7 +4891,8 @@ fn fake_outline(_font: &str, size: f64, text: &str, _ls: f64, x: f64, y: f64) ->
 
 /// Row 578: stroked text lowers through glyph outlines on the frozen `Painter`
 /// seam (fill then stroke, stroke over fill; stroke-only without fill; unstroked
-/// stays on `draw_text_run`; without an outliner `text_needs_legacy` refuses it).
+/// stays on `draw_text_run`; without an outliner `text_needs_legacy` refuses it, but on
+/// a page, whose letters are stroked themselves).
 #[test]
 fn stroked_text_emits_fill_then_stroke_outlines() {
     use crate::geometry::element::{Color, CommonProps, Element, Fill, PathCommand, Stroke, TextElem, TextPathElem};
@@ -4907,17 +4908,34 @@ fn stroked_text_emits_fill_then_stroke_outlines() {
     );
     #[cfg(not(all(feature = "d2d", windows)))]
     assert!(text_needs_legacy(&stroked_flat), "without an outliner, stroked text must fall back to legacy");
-    // And a text on a path, on a page that measures its letters: there only its
-    // stroke can send it to legacy, which the unstroked control shows.
+    // On a page both are drawn (row 678): the letters, and then their edges, which say
+    // whether the letters were drawn under them.
     #[cfg(not(all(feature = "d2d", windows)))]
     on_a_page(page_measurer, || {
         let on_a_path = |stroke| TextPathElem::from_string(
             vec![PathCommand::MoveTo { x: 20.0, y: 100.0 }, PathCommand::LineTo { x: 220.0, y: 100.0 }],
             "I", 0.0, "Arial", 100.0, "bold", "normal", "none", Some(Fill::new(yellow)), stroke, CommonProps::default(),
         );
-        assert!(!super::text_path_needs_legacy(&on_a_path(None)), "the control: an unstroked text on a path converts");
-        assert!(super::text_path_needs_legacy(&on_a_path(Some(Stroke::new(blue, 12.0)))),
-            "without an outliner, a stroked text on a path must fall back to legacy");
+        let hollow = TextElem { fill: None, ..stroked_flat.clone() };
+        for (name, e, want) in [
+            ("flat", Element::Text(stroked_flat.clone()), vec![None, Some((12.0, true))]),
+            ("no fill", Element::Text(hollow), vec![Some((12.0, false))]),
+            ("on a path", Element::TextPath(on_a_path(Some(Stroke::new(blue, 12.0)))), vec![None, Some((12.0, true))]),
+            ("on a path, no stroke", Element::TextPath(on_a_path(None)), vec![None]),
+        ] {
+            assert!(!super::element_needs_legacy(&e, crate::painter::capability::Caps::NONE), "{name}");
+            let mut rec = RecordingPainter::new();
+            emit_element(&mut rec, &e, 1.0);
+            let runs: Vec<_> = rec.commands().iter().filter_map(|c| match c {
+                Command::DrawTextRun { run: crate::painter::TextRun::Edge { of, stroke, said }, brush, .. } => {
+                    assert!(matches!(**of, crate::painter::TextRun::FastRun { .. }) && *brush == crate::painter::Brush::Solid(blue), "{name}: {c:?}");
+                    Some(Some((stroke.width, *said)))
+                }
+                Command::DrawTextRun { .. } => Some(None),
+                _ => None,
+            }).collect();
+            assert_eq!(runs, want, "{name}: {:?}", rec.commands());
+        }
     });
 
     with_test_outliner(fake_outline, || {
