@@ -771,7 +771,7 @@ impl CanvasTool for TypeOnPathTool {
 
         // Caret.
         if cursor_visible(session.blink_epoch_ms)
-            && let Some((cx, cy, angle)) = lay.cursor_pos(cm.to_drawn(session.insertion)) {
+            && let Some((cx, cy, angle)) = self.caret_pos(model) {
                 // The caret's rotated frame pops at the end of this branch.
         // ⭐ ROW DU: the CtxSaveGuard is GONE, not forgotten. It scoped a
         // canvas save/restore to the end of this body; `OverlayCtx::finish()`
@@ -1234,5 +1234,77 @@ mod tests {
         tool2.on_key_event(&mut model2, "!", KeyMods::default());
         let Element::TextPath(after_mid) = model2.document().get_element(&vec![0, 0]).unwrap() else { panic!("no textpath") };
         assert_eq!(after_mid.content(), "straß!e", "press on left half of final 'E' on path must type before 'e'");
+    }
+
+    /// Row 625: TypeOnPathTool::draw_overlay paints the selection highlight
+    /// under the mapped drawn letter alone (last letter `'e'` of `"straße"` ->
+    /// `'E'` at glyph 6, not `'S'` at glyph 5) and paints the caret at the
+    /// mapped end of `"STRASSE"`.
+    #[test]
+    fn row625_path_overlay_selection_and_caret_mapped() {
+        use crate::geometry::element::Transform;
+        use crate::painter::recording::{Command, RecordingPainter};
+
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let mut model = Model::new(doc, None);
+        let Element::TextPath(tp) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no textpath") };
+        let mut tool = TypeOnPathTool::new();
+        tool.begin_session_existing(&mut model, vec![0, 0], &tp, 5);
+        tool.session.as_mut().unwrap().set_insertion(6, true);
+        let (_, lay) = tool.build_layout(&model).unwrap();
+        let g6 = &lay.glyphs[6];
+        let (end_x, _, _) = lay.cursor_pos(7).unwrap();
+
+        let mut rec = RecordingPainter::new();
+        {
+            let mut ctx = OverlayCtx::new(&mut rec);
+            tool.draw_overlay(&model, &mut ctx);
+            ctx.finish();
+        }
+
+        let mut stack = vec![Transform::IDENTITY];
+        let mut sel_centers: Vec<f64> = Vec::new();
+        let mut caret_xs: Vec<f64> = Vec::new();
+        for cmd in rec.commands() {
+            match cmd {
+                Command::PushState { transform } => {
+                    let cur = stack.last().copied().unwrap_or(Transform::IDENTITY);
+                    stack.push(cur.multiply(transform));
+                }
+                Command::PopState => {
+                    stack.pop();
+                }
+                Command::FillRect { rect, .. } => {
+                    let cur = stack.last().copied().unwrap_or(Transform::IDENTITY);
+                    let (cx, _) = cur.apply_point(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+                    sel_centers.push(cx);
+                }
+                Command::StrokePath { path, .. } => {
+                    // The caret is a vertical 2-point line at x=0 in its translated frame.
+                    if path.len() == 2 {
+                        if let (PathCommand::MoveTo { x: x0, .. }, PathCommand::LineTo { x: x1, .. }) = (path[0], path[1]) {
+                            if x0.abs() < 1e-6 && x1.abs() < 1e-6 {
+                                let cur = stack.last().copied().unwrap_or(Transform::IDENTITY);
+                                let (cx, _) = cur.apply_point(0.0, 0.0);
+                                caret_xs.push(cx);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(sel_centers.len(), 1, "selecting last letter 'e' must highlight exactly one glyph, got {sel_centers:?}");
+        assert!(
+            (sel_centers[0] - g6.cx).abs() < 1e-3,
+            "path selection for last letter 'e' must sit under glyph 6 ('E' at {}), got {}",
+            g6.cx, sel_centers[0]
+        );
+        let caret_x = *caret_xs.last().expect("expected drawn caret stroke in path overlay");
+        assert!(
+            (caret_x - end_x).abs() < 1e-3,
+            "drawn path caret at source index 6 must sit at end of 'STRASSE' ({end_x}), got {caret_x}"
+        );
     }
 }

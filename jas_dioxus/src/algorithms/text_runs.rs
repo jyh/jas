@@ -1672,4 +1672,55 @@ mod tests {
         let got: Vec<(String, f64, f64)> = p.lines[1].runs.iter().map(|r| (r.text.clone(), r.x, r.rotate)).collect();
         assert_eq!(got, vec![("ab".into(), -40.0, 0.0), ("c".into(), -20.0, -30.0), ("d".into(), -10.0, -30.0)]);
     }
+
+    /// Row 625: CaseMap table covering lowercase expansion (`İ` -> 2 chars in Rust),
+    /// `font-variant="small-caps"`, per-tspan case overrides, and `to_source`
+    /// snapping from inside 2-char (`ß` -> `SS`) and 3-char (`ﬃ` -> `FFI`) expansions.
+    #[test]
+    fn row625_case_map_table() {
+        // 1. Lowercase expansion: U+0130 ('İ') lowercases to 2 Rust chars ('i' + U+0307).
+        let lower_spans = [tspan("İa", None)];
+        let lower = CaseMap::from_tspans(&lower_spans, "lowercase", "normal");
+        assert_eq!((lower.to_drawn(0), lower.to_drawn(1), lower.to_drawn(2)), (0, 2, 3));
+        assert_eq!((lower.to_source(0), lower.to_source(1), lower.to_source(2), lower.to_source(3)), (0, 1, 1, 2));
+
+        // 2. Small-caps (`font-variant="small-caps"`, `text-transform="none"`): 'ß' -> "SS".
+        let sc_spans = [tspan("ßa", None)];
+        let sc = CaseMap::from_tspans(&sc_spans, "none", "small-caps");
+        assert_eq!((sc.to_drawn(0), sc.to_drawn(1), sc.to_drawn(2)), (0, 2, 3));
+        assert_eq!((sc.to_source(0), sc.to_source(2), sc.to_source(3)), (0, 1, 2));
+
+        // 3. Per-tspan case overrides: word's own text_transform and font_variant
+        //    win over the enclosing text's.
+        let mut upper_word = tspan("ßb", None);
+        upper_word.text_transform = Some("uppercase".into());
+        let word_up = CaseMap::from_tspans(&[tspan("a", None), upper_word], "none", "normal");
+        assert_eq!((word_up.to_drawn(0), word_up.to_drawn(1), word_up.to_drawn(2), word_up.to_drawn(3)), (0, 1, 3, 4));
+        assert_eq!((word_up.to_source(1), word_up.to_source(3), word_up.to_source(4)), (1, 2, 3));
+
+        let mut sc_word = tspan("ßb", None);
+        sc_word.font_variant = Some("small-caps".into());
+        let word_sc = CaseMap::from_tspans(&[tspan("a", None), sc_word], "none", "normal");
+        assert_eq!((word_sc.to_drawn(1), word_sc.to_drawn(2), word_sc.to_drawn(3)), (1, 3, 4));
+
+        let mut plain_word = tspan("ßb", None);
+        plain_word.text_transform = Some("none".into());
+        let word_plain = CaseMap::from_tspans(&[tspan("ß", None), plain_word], "uppercase", "normal");
+        assert_eq!((word_plain.to_drawn(0), word_plain.to_drawn(1), word_plain.to_drawn(2), word_plain.to_drawn(3)), (0, 2, 3, 4));
+
+        // 4. `to_source` from inside an expanded letter:
+        //    - 2-char expansion ("aßb" -> "ASSB"): drawn 2 is midpoint inside 'ß' (lo=1, hi=3)
+        //      and must snap forward to 2 (not always back to start 1).
+        //    - 3-char expansion ("ﬃ" -> "FFI"): drawn 1 is closer to start (0), drawn 2 to end (1).
+        let two = CaseMap::from_tspans(&[tspan("aßb", None)], "uppercase", "normal");
+        assert_eq!(two.to_source(0), 0);
+        assert_eq!(two.to_source(1), 1);
+        assert_eq!(two.to_source(2), 2);
+        assert_eq!(two.to_source(3), 2);
+        assert_eq!(two.to_source(4), 3);
+
+        let three = CaseMap::from_tspans(&[tspan("ﬃ", None)], "uppercase", "normal");
+        assert_eq!((three.to_drawn(0), three.to_drawn(1)), (0, 3));
+        assert_eq!((three.to_source(0), three.to_source(1), three.to_source(2), three.to_source(3)), (0, 0, 1, 1));
+    }
 }

@@ -492,7 +492,7 @@ class TypeOnPathTool: CanvasTool {
             }
         }
 
-        if cursorVisible(s.blinkEpochMs), let p = lay.cursorPos(cm.toDrawn(s.insertion)) {
+        if cursorVisible(s.blinkEpochMs), let p = caretPos(ctx) {
             let color: Color
             if let f = tp.fill { color = f.color }
             else if let st = tp.stroke { color = st.color }

@@ -1016,3 +1016,133 @@ private func pathLetters() -> Double {
         #expect(afterMid.content == "straß!e", "TypeOnPathTool press on left half of final 'E' must type before 'e'")
     }
 }
+
+/// Row 625 review arms: CaseMap table (lowercase, small-caps, per-tspan overrides,
+/// `toSource` inside multi-char expansions), mid-line ArrowUp/ArrowDown (`ßab\nßab`),
+/// moved text (`dx`) ranges/caret/press/selection, and drawn selection + caret overlays
+/// on both `TypeTool` and `TypeOnPathTool`.
+@Test func row625CaseMapUpDownMovedAndDrawnOverlays() throws {
+    // 1. CaseMap table.
+    let lower = CaseMap(tspans: [Tspan(id: 0, content: "İa")], textTransform: "lowercase", fontVariant: "normal")
+    let lowerI = applyTextTransform("lowercase", "normal", "İ").count
+    #expect(lower.toDrawn(0) == 0 && lower.toDrawn(1) == lowerI && lower.toDrawn(2) == lowerI + 1)
+    #expect(lower.toSource(lowerI) == 1 && lower.toSource(lowerI + 1) == 2)
+
+    let sc = CaseMap(tspans: [Tspan(id: 0, content: "ßa")], textTransform: "none", fontVariant: "small-caps")
+    #expect(sc.toDrawn(0) == 0 && sc.toDrawn(1) == 2 && sc.toDrawn(2) == 3)
+    #expect(sc.toSource(0) == 0 && sc.toSource(2) == 1 && sc.toSource(3) == 2)
+
+    let wordUp = CaseMap(
+        tspans: [Tspan(id: 0, content: "a"), Tspan(id: 1, content: "ßb", textTransform: "uppercase")],
+        textTransform: "none", fontVariant: "normal"
+    )
+    #expect(wordUp.toDrawn(1) == 1 && wordUp.toDrawn(2) == 3 && wordUp.toDrawn(3) == 4)
+    #expect(wordUp.toSource(3) == 2 && wordUp.toSource(4) == 3)
+
+    let wordSc = CaseMap(
+        tspans: [Tspan(id: 0, content: "a"), Tspan(id: 1, content: "ßb", fontVariant: "small-caps")],
+        textTransform: "none", fontVariant: "normal"
+    )
+    #expect(wordSc.toDrawn(1) == 1 && wordSc.toDrawn(2) == 3 && wordSc.toDrawn(3) == 4)
+
+    let wordPlain = CaseMap(
+        tspans: [Tspan(id: 0, content: "ß"), Tspan(id: 1, content: "ßb", textTransform: "none")],
+        textTransform: "uppercase", fontVariant: "normal"
+    )
+    #expect(wordPlain.toDrawn(1) == 2 && wordPlain.toDrawn(2) == 3 && wordPlain.toDrawn(3) == 4)
+
+    let two = CaseMap(tspans: [Tspan(id: 0, content: "aßb")], textTransform: "uppercase", fontVariant: "normal")
+    #expect(two.toSource(0) == 0 && two.toSource(1) == 1 && two.toSource(2) == 2 && two.toSource(3) == 2 && two.toSource(4) == 3)
+
+    let three = CaseMap(tspans: [Tspan(id: 0, content: "ﬃ")], textTransform: "uppercase", fontVariant: "normal")
+    #expect(three.toDrawn(1) == 3 && three.toSource(0) == 0 && three.toSource(1) == 0 && three.toSource(2) == 1 && three.toSource(3) == 1)
+
+    // 2. Mid-line ArrowUp / ArrowDown on "ßab\nßab" in capitals.
+    let udSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">ßab\nßab</text></g></svg>"
+    let udDoc = svgToDocument(udSvg)
+    guard case .text(let udT) = udDoc.getElement([0, 0]) else { Issue.record("no ud text"); return }
+    let udLay = anchored(udT, textAsDrawn(udT).layout)
+    let udModel = Model(document: udDoc), udCtx = context(udModel)
+    let udTool = TypeTool()
+    click(udTool, udCtx, (udT.x + 1.0, udT.y + udLay.lines[0].top + udLay.lines[0].height * 0.5))
+    let udS = try #require(udTool.currentSession)
+    udS.setInsertion(6, extend: false)
+    _ = udTool.onKeyEvent(udCtx, "ArrowUp", KeyMods())
+    #expect(udS.insertion == 2, "ArrowUp after 'a' on line 2 must land after 'a' on line 1 (source 2)")
+    _ = udTool.onKeyEvent(udCtx, "ArrowDown", KeyMods())
+    #expect(udS.insertion == 6, "ArrowDown after 'a' on line 1 must land after 'a' on line 2 (source 6)")
+
+    // 3. Plain TypeTool drawn selection for last letter 'e' (source 5..6): blue under 'E' alone.
+    let plainSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#
+    let pDoc = svgToDocument(plainSvg)
+    guard case .text(let pt) = pDoc.getElement([0, 0]) else { Issue.record("no plain text"); return }
+    let pLay = anchored(pt, textAsDrawn(pt).layout)
+    let pModel = Model(document: pDoc), pCtx = context(pModel)
+    let pTool = TypeTool()
+    click(pTool, pCtx, (pt.x + 1.0, pt.y + pLay.lines[0].top + pLay.lines[0].height * 0.5))
+    let ps = try #require(pTool.currentSession)
+    ps.setInsertion(5, extend: false)
+    ps.setInsertion(6, extend: true)
+    let pBox = try #require(try drawnBox(pTool, pCtx, isHighlight))
+    let wantX = pt.x + pLay.glyphs[6].x
+    let wantEndX = pt.x + pLay.lines[0].width
+    #expect(abs(pBox.minX - wantX) <= 2.0 && abs(pBox.maxX - wantEndX) <= 2.0,
+            "TypeTool selection for 'e' must sit under glyph 6 ('E': \(wantX)...\(wantEndX)), got \(pBox)")
+
+    // 4. Moved text (`dx` on second tspan): measured in cased letters ("STR" + "ASSE"),
+    //    caret at source 6 at right of 'E', drawn selection (5, 6) under moved 'E',
+    //    and press on left half of moved 'E' types before 'e'.
+    let movedSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">str<tspan dx="0.5em">aße</tspan></text></g></svg>"#
+    let mDoc = svgToDocument(movedSvg)
+    guard case .text(let mt) = mDoc.getElement([0, 0]) else { Issue.record("no moved text"); return }
+    #expect(isNudged(mt), "tspan with dx must be nudged")
+    let ranges = movedRanges(mt)
+    #expect(ranges.count == 2 && ranges[0].start == 0 && ranges[0].end == 3 && ranges[1].start == 3 && ranges[1].end == 7,
+            "movedRanges must measure cased letters ('STR' + 'ASSE' = 7 drawn chars)")
+    let r1 = ranges[1]
+    let eLeft = mt.x + r1.transform.applyPoint(r1.edges[3], 0.0).0
+    let eRight = mt.x + r1.transform.applyPoint(r1.edges[4], 0.0).0
+    let mMidY = mt.y + r1.transform.applyPoint(0.0, -0.3 * r1.size).1
+
+    let mModel = Model(document: mDoc), mCtx = context(mModel)
+    let mTool = TypeTool()
+    click(mTool, mCtx, (eRight - 1.0, mMidY))
+    let ms = try #require(mTool.currentSession)
+    ms.setInsertion(6, extend: false)
+    let (mTop, _) = try #require(mTool.caret(mCtx))
+    #expect(abs(mTop.0 - eRight) < 1e-3, "moved text caret at source 6 must stand at right edge of 'E' (\(eRight)), got \(mTop.0)")
+
+    ms.setInsertion(5, extend: false)
+    ms.setInsertion(6, extend: true)
+    let mBox = try #require(try drawnBox(mTool, mCtx, isHighlight))
+    #expect(abs(mBox.minX - eLeft) <= 2.0 && abs(mBox.maxX - eRight) <= 2.0,
+            "moved text selection for 'e' must span \(eLeft)...\(eRight), got \(mBox)")
+
+    let mModel2 = Model(document: svgToDocument(movedSvg)), mCtx2 = context(mModel2)
+    let mTool2 = TypeTool()
+    click(mTool2, mCtx2, (eLeft + 1.0, mMidY))
+    _ = mTool2.onKeyEvent(mCtx2, "!", KeyMods())
+    if case .text(let mAfter) = mModel2.document.getElement([0, 0]) {
+        #expect(mAfter.content == "straß!e", "press on left half of moved 'E' must type before 'e'")
+    }
+
+    // 5. TypeOnPathTool drawn selection (5, 6) and drawn caret at 6.
+    let pathSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#
+    let tpDoc = svgToDocument(pathSvg)
+    guard case .textPath(let tp) = tpDoc.getElement([0, 0]) else { Issue.record("no textPath"); return }
+    let tpLay = layoutPathLetters(tp.d, startOffset: tp.startOffset, fontSize: tp.fontSize, widths: textPerCharWidths(tp.tspans, element: tp))
+    let tpG6 = tpLay.glyphs[6]
+    let tpEnd = try #require(tpLay.cursorPos(7))
+    let tpModel = Model(document: tpDoc), tpCtx = context(tpModel)
+    let tpTool = TypeOnPathTool()
+    click(tpTool, tpCtx, (tpEnd.0 - 1.0, tpEnd.1))
+    let tps = try #require(tpTool.currentSession)
+    tps.setInsertion(5, extend: false)
+    tps.setInsertion(6, extend: true)
+    let tpSel = try #require(try drawnBox(tpTool, tpCtx, isHighlight))
+    #expect(abs(tpSel.midX - tpG6.cx) <= 2.5 && abs(tpSel.width - tpG6.width) <= 3.0,
+            "TypeOnPathTool selection for 'e' must sit under glyph 6 ('E' at \(tpG6.cx), w=\(tpG6.width)), got \(tpSel)")
+    let tpCaret = try #require(try drawnBox(tpTool, tpCtx, isCaret))
+    #expect(abs(tpCaret.midX - tpEnd.0) <= 2.5,
+            "TypeOnPathTool drawn caret at source 6 must sit at end of 'STRASSE' (\(tpEnd.0)), got \(tpCaret)")
+}
