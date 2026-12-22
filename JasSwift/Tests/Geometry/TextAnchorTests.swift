@@ -186,3 +186,35 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
     #expect(loaded > 0, "no case in the grid separates (x + w) - x from w: the subject is not loaded")
     print("ROW414-GRID cases=\(cases) loaded=\(loaded)")
 }
+
+/// Runs `test_fixtures/text_bounds/styled_point_text_bounds.json` — point-text
+/// bounds for tracked, kerned, scaled, shifted, styled, uppercased, and
+/// paragraph-indented text across Rust, Swift, and Python.
+@Test func styledPointTextBoundsFollowTheLaw() throws {
+    let fx = try readFixture("text_bounds/styled_point_text_bounds.json")
+    let cases = try #require(fx["cases"] as? [[String: Any]])
+    #expect(cases.count >= 9)
+    func plainCw(_ size: Double) -> Double {
+        Text(x: 0, y: 0, content: "a", fontFamily: "Courier New", fontSize: size).bounds.2
+    }
+    let cw30 = plainCw(30), cw21 = plainCw(21), cw60 = plainCw(60)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let inner = try #require(c["svg"] as? String)
+        let doc = svgToDocument(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\"><g>\(inner)</g></svg>"
+        )
+        let (bx, by, bw, bh) = doc.layers[0].children[0].bounds
+        let wantL = try #require(c["left_base"] as? Double) + (try #require(c["left_cw30"] as? Double)) * cw30
+        let wantT = try #require(c["top"] as? Double)
+        let wantW = try #require(c["width_base"] as? Double)
+            + (try #require(c["width_cw30"] as? Double)) * cw30
+            + (try #require(c["width_cw21"] as? Double)) * cw21
+            + (try #require(c["width_cw60"] as? Double)) * cw60
+        let wantH = try #require(c["height"] as? Double)
+        #expect(abs(bx - wantL) < 1e-3, "\(name): left \(bx), want \(wantL)")
+        #expect(abs(by - wantT) < 1e-3, "\(name): top \(by), want \(wantT)")
+        #expect(abs(bw - wantW) < 1e-3, "\(name): width \(bw), want \(wantW)")
+        #expect(abs(bh - wantH) < 1e-3, "\(name): height \(bh), want \(wantH)")
+    }
+}

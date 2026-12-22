@@ -117,7 +117,7 @@
    "name": "name_path",
    "id": "id_path",
    "mask": {
-    "subtree": "rect(1, 2, 3x4, fill #ffffff)",
+    "subtree": "rect(1.5, 3, 4.5x6, fill #ffffff)",
     "clip": true,
     "invert": true,
     "disabled": false,
@@ -326,7 +326,7 @@
   },
   "svg": {
    "common.locked": "PRESERVED",
-   "common.mask": "DROPPED",
+   "common.mask": "PRESERVED",
    "common.mode": "PRESERVED",
    "common.tool_origin": "PRESERVED",
    "common.visibility": "PRESERVED",
@@ -433,7 +433,7 @@
   },
   "svg": {
    "common.tool_origin": "REPRESENTABLE_BUT_DROPPED (Rust, until this wave). `jas:tool-origin` is written by JasSwift's <path> arm AND parsed by Rust's own `parse_common` for every element -- so the representation exists, this port's reader consumes it, and only this port's writer omitted it. Closed in the same wave as this fixture.",
-   "common.mask": "NO_COUNTERPART as things stand. SVG has <mask>, but neither port writes or reads any mask construct, and jas's Mask carries `invert`, `disabled`, `linked` and `unlink_transform` with no SVG analogue. Documented, not guessed.",
+   "common.mask": "PRESERVED as of row 607 PR A + row 564 PR B (2026-12-20). Written as a standard `<mask id=\"jas-mN\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\">` in `<defs>` with `jas:clip`, `jas:invert`, `jas:disabled`, `jas:linked`, and `jas:unlink-transform` beside it, plus white ground / `<filter>` / undo-transform helpers for foreign SVG viewers (unwrapped on reopen) and `jas:mask` when disabled. The saturated mask rect uses 1.5 / 3 / 4.5 / 6 pt = 2 / 4 / 6 / 8 px exactly so the SVG round trip reads DROPPED only for an omission and never for 4dp px rounding (same convention as `stroke.dash_pattern`).",
    "common.visibility": "PRESERVED as of 2026-12-18, and not watched here before: a hidden element is `display=\"none\"`, SVG's own, and one shown as an outline is `jas:visibility=\"outline\"`. Until then the reader said the state was runtime-only and cited a rationale in DOCUMENT.md that was never written there; hide a layer, save, open, and it was back on the page.",
   "common.mode": "PRESERVED as of 2026-12-18, as `mix-blend-mode` in the element's `style`: CSS names the same 16 modes, so every other program blends it too, and theirs are read. It read NO_COUNTERPART until then, though CSS had the counterpart all along: save a drawing with a Multiply shape, open it, and the shape was Normal. The shared vector is `svg/kept_looks.svg`.",
    "fill_gradient": "CLOSED 2026-10-09 (I1b-1). Standard SVG gradients cannot carry `midpoint_to_next`, `aspect_ratio`, `method`, `dither`, `stroke_sub_mode` or freeform nodes, so both writers emit `jas:fill-gradient` carrying the canonical test-JSON gradient (the one form both ports already write byte-identically), and both readers parse it; JasSwift's normalizeElement forwards it. The standard <linearGradient>/<radialGradient> beside it, for other apps, is I1b-2: written and read in both ports for linear and radial, at the painter's geometry; freeform has no standard form.",

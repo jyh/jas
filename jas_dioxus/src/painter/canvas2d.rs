@@ -396,6 +396,84 @@ fn winding(w: FillRule) -> CanvasWindingRule {
     }
 }
 
+/// Collect start points of subpaths that contain at least one drawing segment or
+/// `ClosePath` yet stay at their starting point (zero geometric length, SVG 2
+/// §13.5.4 / Row 592b). Bare `MoveTo` commands with no following segment are
+/// ignored, matching Chrome.
+fn zero_length_subpaths(path: &[PathCommand]) -> Vec<(f64, f64)> {
+    const EPS: f64 = 1e-9;
+    let mut out = Vec::new();
+    let mut start: Option<(f64, f64)> = None;
+    let mut has_seg = false;
+    let mut zero = true;
+    let same = |a: (f64, f64), x: f64, y: f64| (x - a.0).hypot(y - a.1) <= EPS;
+    for cmd in path {
+        match *cmd {
+            PathCommand::MoveTo { x, y } => {
+                if let Some(p) = start {
+                    if has_seg && zero {
+                        out.push(p);
+                    }
+                }
+                start = Some((x, y));
+                has_seg = false;
+                zero = true;
+            }
+            PathCommand::LineTo { x, y } | PathCommand::SmoothQuadTo { x, y } => {
+                if let Some(p) = start {
+                    has_seg = true;
+                    if !same(p, x, y) {
+                        zero = false;
+                    }
+                }
+            }
+            PathCommand::QuadTo { x1, y1, x, y } => {
+                if let Some(p) = start {
+                    has_seg = true;
+                    if !same(p, x1, y1) || !same(p, x, y) {
+                        zero = false;
+                    }
+                }
+            }
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                if let Some(p) = start {
+                    has_seg = true;
+                    if !same(p, x1, y1) || !same(p, x2, y2) || !same(p, x, y) {
+                        zero = false;
+                    }
+                }
+            }
+            PathCommand::SmoothCurveTo { x2, y2, x, y } => {
+                if let Some(p) = start {
+                    has_seg = true;
+                    if !same(p, x2, y2) || !same(p, x, y) {
+                        zero = false;
+                    }
+                }
+            }
+            PathCommand::ArcTo { x, y, .. } => {
+                if let Some(p) = start {
+                    has_seg = true;
+                    if !same(p, x, y) {
+                        zero = false;
+                    }
+                }
+            }
+            PathCommand::ClosePath => {
+                if start.is_some() {
+                    has_seg = true;
+                }
+            }
+        }
+    }
+    if let Some(p) = start {
+        if has_seg && zero {
+            out.push(p);
+        }
+    }
+    out
+}
+
 impl Painter for Canvas2dPainter<'_> {
     /// ⚖️ THIS BACKEND ANSWERS YES — AND THE FIXTURES SAY SO, NOT THIS COMMENT.
     ///
@@ -438,6 +516,33 @@ impl Painter for Canvas2dPainter<'_> {
         self.apply_alpha(paint_alpha);
         self.build_path(path);
         self.target().stroke();
+        // Row 592(b): HTML Canvas2D drops zero-length subpaths before stroking,
+        // whereas SVG (and Chrome/CoreGraphics/Direct2D) draws a round/square cap
+        // of diameter `stroke.width` when a subpath has at least one segment/close
+        // and zero geometric length.
+        if stroke.width > 0.0 && matches!(stroke.cap, LineCap::Round | LineCap::Square) {
+            let dots = zero_length_subpaths(path);
+            if !dots.is_empty() {
+                let r = stroke.width * 0.5;
+                self.set_fill_brush(brush);
+                self.apply_alpha(paint_alpha);
+                for (x, y) in dots {
+                    match stroke.cap {
+                        LineCap::Round => {
+                            self.target().begin_path();
+                            let _ = self.target().ellipse(
+                                x, y, r, r, 0.0, 0.0, std::f64::consts::TAU,
+                            );
+                            self.target().fill();
+                        }
+                        LineCap::Square => {
+                            self.target().fill_rect(x - r, y - r, stroke.width, stroke.width);
+                        }
+                        LineCap::Butt => {}
+                    }
+                }
+            }
+        }
     }
 
     fn fill_rect(&mut self, r: Rect, brush: &Brush, paint_alpha: f64) {

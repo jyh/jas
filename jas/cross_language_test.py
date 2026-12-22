@@ -135,7 +135,7 @@ def _survival_saturated_path():
         visibility=Visibility.OUTLINE,
         blend_mode=BlendMode.MULTIPLY,
         mask=Mask(
-            subtree=Rect(x=1.0, y=2.0, width=3.0, height=4.0,
+            subtree=Rect(x=1.5, y=3.0, width=4.5, height=6.0,
                          fill=Fill(color=Color.rgb(1.0, 1.0, 1.0))),
             clip=True, invert=True, disabled=False, linked=False,
             unlink_transform=Transform(a=1.0, b=0.0, c=0.0, d=1.0,

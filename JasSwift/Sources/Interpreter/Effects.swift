@@ -2045,6 +2045,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     return Tspan(
         id: t.id, content: t.content,
         baselineShift: baselineShift, dx: t.dx,
+        fill: t.fill,
         fontFamily: fontFamily, fontSize: fontSize,
         fontStyle: fontStyle, fontVariant: fontVariant,
         fontWeight: fontWeight,
@@ -2786,6 +2787,7 @@ private func withHyphenationAttrs(
     Tspan(
         id: t.id, content: t.content,
         baselineShift: t.baselineShift, dx: t.dx,
+        fill: t.fill,
         fontFamily: t.fontFamily, fontSize: t.fontSize,
         fontStyle: t.fontStyle, fontVariant: t.fontVariant,
         fontWeight: t.fontWeight,
@@ -2836,6 +2838,7 @@ private func withJustificationAttrs(
     Tspan(
         id: t.id, content: t.content,
         baselineShift: t.baselineShift, dx: t.dx,
+        fill: t.fill,
         fontFamily: t.fontFamily, fontSize: t.fontSize,
         fontStyle: t.fontStyle, fontVariant: t.fontVariant,
         fontWeight: t.fontWeight,

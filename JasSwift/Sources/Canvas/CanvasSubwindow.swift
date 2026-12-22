@@ -381,8 +381,8 @@ private func cgColor(_ stroke: Stroke) -> CGColor { cgColor(stroke.color, opacit
 /// under neighbor fills, and CoreText honours the context stroke via
 /// `kCTForegroundColorFromContextAttributeName`.
 private func drawTextLine(_ ctx: CGContext, _ attrStr: NSAttributedString, at pos: CGPoint,
-                          fill: Fill?, stroke: Stroke?) {
-    if fill != nil {
+                          fill: Fill?, stroke: Stroke?, hasTspanFill: Bool = false) {
+    if fill != nil || hasTspanFill {
         ctx.setTextDrawingMode(.fill)
         ctx.textPosition = pos
         CTLineDraw(CTLineCreateWithAttributedString(attrStr), ctx)
@@ -412,18 +412,19 @@ private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
         let size = t.fontSize ?? v.fontSize, style = t.fontStyle ?? v.fontStyle
         let face = resolveFace(family: t.fontFamily ?? v.fontFamily, weight: t.fontWeight ?? v.fontWeight,
                                italic: style == "italic" || style == "oblique", size: size)
-        let attrStr = NSAttributedString(string: t.content, attributes: face.attributes(color))
+        let effFill = t.effectiveFill(v.fill)
+        let attrStr = NSAttributedString(string: t.content, attributes: face.attributes(letterColor(effFill)))
         let letters = CTLineCreateWithAttributedString(attrStr)
-        return (t, size, attrStr, CTLineGetTypographicBounds(letters, nil, nil, nil))
+        return (t, size, effFill, attrStr, CTLineGetTypographicBounds(letters, nil, nil, nil))
     }
-    var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.3 })
-    for (t, size, attrStr, width) in ranges {
+    var x = v.x + v.anchorShift(ranges.reduce(0) { $0 + ($1.0.dx ?? 0) * $1.1 + $1.4 })
+    for (t, size, effFill, attrStr, width) in ranges {
         x += (t.dx ?? 0) * size
         ctx.saveGState()
         ctx.translateBy(x: x, y: v.y + 0.8 * v.fontSize - (t.baselineShift ?? 0))
         applyTransform(ctx, t.transform)
         ctx.rotate(by: (t.rotate ?? 0) * (Double.pi / 180))
-        drawTextLine(ctx, attrStr, at: .zero, fill: v.fill, stroke: v.stroke)
+        drawTextLine(ctx, attrStr, at: .zero, fill: effFill, stroke: v.stroke)
         ctx.setFillColor(color.cgColor)
         for l in linesWorn(v.textDecoration, t, size) { ctx.fill(CGRect(x: 0, y: l.below - l.thick / 2, width: width, height: l.thick)) }
         ctx.restoreGState()
@@ -1167,6 +1168,8 @@ func letterSpacingPx(_ letterSpacing: String, _ kerning: String, fontSize: Doubl
 struct TextAsDrawn {
     /// The words as drawn, in the case the Character panel asks for.
     let content: String
+    /// Per-tspan displayed strings (aligned with `v.tspans`), whose joined text is `content`.
+    let shown: [String]
     let paragraphs: [ParagraphSegment]
     let layout: TextLayout
     let widths: [Double]
@@ -1303,12 +1306,17 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
     let effectiveFs = v.fontSize * sizeScale
     let measure = measurer ?? makeMeasurer(family: v.fontFamily, weight: v.fontWeight,
                                            style: v.fontStyle, size: effectiveFs)
-    // text_transform / font_variant: uppercase or lowercase the content
-    // before layout. Small-caps renders as uppercase for now.
-    let content = cased ? applyTextTransform(v.textTransform, v.fontVariant, v.content) : v.content
+    // text_transform / font_variant: uppercase or lowercase each tspan before
+    // layout (small-caps renders as uppercase for now). Counting `shown` keeps
+    // paragraph and tspan boundaries aligned even when a case transform changes
+    // the character count (e.g. "ß" -> "SS").
+    let shown = v.tspans.map { t in
+        cased ? applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content) : t.content
+    }
+    let content = shown.joined()
     // The paragraph wrappers' indents, spaces and alignment; none is one
     // default paragraph.
-    let paragraphs = buildParagraphSegments(tspans: v.tspans, content: content, isArea: v.isAreaText)
+    let paragraphs = buildParagraphSegments(tspans: v.tspans, content: content, isArea: v.isAreaText, shown: shown)
     // Each character in its own tspan's font, as it is drawn.
     let widths = measurer != nil ? [] : textPerCharWidths(
         v.tspans, element: v, sizeScale: sizeScale, cased: cased,
@@ -1333,8 +1341,8 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
         var cumDx = 0.0
         var at = 0
         let gs = layout.lines[0].glyphStart..<layout.lines[0].glyphEnd
-        for t in v.tspans where !t.content.isEmpty {
-            let n = t.content.count
+        for (t, text) in zip(v.tspans, shown) where !text.isEmpty {
+            let n = text.count
             cumDx += (t.dx ?? 0) * (t.fontSize ?? v.fontSize)
             if cumDx != 0 {
                 for g in gs where layout.glyphs[g].idx >= at && layout.glyphs[g].idx < at + n {
@@ -1346,7 +1354,7 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
         }
         if let last = gs.last { layout.lines[0].width = layout.glyphs[last].right }
     }
-    return TextAsDrawn(content: content, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
+    return TextAsDrawn(content: content, shown: shown, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
 }
 
 /// From a point text's `y` to 0.2 of its size under the last of its `lines`, its
@@ -1966,8 +1974,9 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
                 let mutable = NSMutableAttributedString()
                 var charPos = 0
-                for t in v.tspans {
-                    let len = t.content.unicodeScalars.count
+                for (t, shownText) in zip(v.tspans, drawn.shown) {
+                    let charsInT = Array(shownText)
+                    let len = charsInT.count
                     let tStart = charPos
                     let tEnd = charPos + len
                     charPos = tEnd
@@ -1976,16 +1985,13 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     if overlapStart >= overlapEnd { continue }
                     let localStart = overlapStart - tStart
                     let localEnd = overlapEnd - tStart
-                    let scalars = Array(t.content.unicodeScalars)
-                    let raw = String(String.UnicodeScalarView(scalars[localStart..<localEnd]))
-                    let effTT = t.textTransform ?? v.textTransform
-                    let effFV = t.fontVariant ?? v.fontVariant
-                    let portion = applyTextTransform(effTT, effFV, raw)
+                    let portion = String(charsInT[localStart..<localEnd])
                     let effFamily = t.fontFamily ?? v.fontFamily
                     let effSize = t.fontSize ?? effectiveFs
                     let effItalic = t.fontStyle.map { $0 == "italic" || $0 == "oblique" }
                         ?? parentItalicFlag
-                    var pAttrs = resolveFace(family: effFamily, weight: t.fontWeight ?? v.fontWeight, italic: effItalic, size: effSize).attributes(color)
+                    let runColor = letterColor(t.effectiveFill(v.fill))
+                    var pAttrs = resolveFace(family: effFamily, weight: t.fontWeight ?? v.fontWeight, italic: effItalic, size: effSize).attributes(runColor)
                     if let bs = t.baselineShift, bs != 0 {
                         // + is UP (CHARACTER.md). CoreText's offset is in TEXT
                         // space, which `textMatrix` (d = -1) flips against
@@ -2044,17 +2050,16 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
                 var charPos = 0
                 var strPos = 0
-                for t in v.tspans {
+                for (t, shownText) in zip(v.tspans, drawn.shown) {
+                    let charsInT = Array(shownText)
                     let tStart = charPos
-                    charPos += t.content.unicodeScalars.count
+                    charPos += charsInT.count
                     let s = max(line.start, tStart), e = min(line.end, charPos)
                     if s >= e { continue }
                     // This portion's slice of `lineStr`, which appends each
                     // portion's case-transformed text in tspan order.
-                    let own = String(String.UnicodeScalarView(
-                        Array(t.content.unicodeScalars)[(s - tStart)..<(e - tStart)]))
-                    let len = (applyTextTransform(t.textTransform ?? v.textTransform,
-                        t.fontVariant ?? v.fontVariant, own) as NSString).length
+                    let own = String(charsInT[(s - tStart)..<(e - tStart)])
+                    let len = (own as NSString).length
                     // The portion's own shift moves its baseline (y down), in the
                     // place of the attribute.
                     let mPiece = NSMutableAttributedString(
@@ -2090,11 +2095,12 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     }
                     for p in pieces {
                         guard let first = p.first, let last = p.last else { continue }
+                        let anyTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
                         if angle == 0 {
                             guard let x = glyphX(first.idx) else { continue }
                             let span = NSRange(location: first.r.location,
                                                length: last.r.location + last.r.length - first.r.location)
-                            drawTextLine(ctx, piece.attributedSubstring(from: span), at: CGPoint(x: x, y: portionY), fill: v.fill, stroke: v.stroke)
+                            drawTextLine(ctx, piece.attributedSubstring(from: span), at: CGPoint(x: x, y: portionY), fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
                             continue
                         }
                         for g in p {
@@ -2102,13 +2108,14 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                             ctx.saveGState()
                             ctx.translateBy(x: x, y: portionY)
                             ctx.rotate(by: angle)
-                            drawTextLine(ctx, piece.attributedSubstring(from: g.r), at: .zero, fill: v.fill, stroke: v.stroke)
+                            drawTextLine(ctx, piece.attributedSubstring(from: g.r), at: .zero, fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
                             ctx.restoreGState()
                         }
                     }
                 }
             } else if styled || (rotRad == 0.0 && !stretched) {
-                drawTextLine(ctx, lineStr, at: CGPoint(x: lineX, y: baselineY), fill: v.fill, stroke: v.stroke)
+                let anyTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
+                drawTextLine(ctx, lineStr, at: CGPoint(x: lineX, y: baselineY), fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
             } else if rotRad == 0.0 {
                 // Justified line: render word-by-word so each word
                 // lands at the x the composer computed (with stretched
@@ -2148,7 +2155,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     ctx.restoreGState()
                 }
             }
-            for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad) {
+            for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad, shown: drawn.shown) {
                 ctx.saveGState()
                 ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
                 ctx.rotate(by: l.angle)
@@ -2176,8 +2183,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 if styled && lineStr.length > 0 {
                     hAttrs = lineStr.attributes(at: lineStr.length - 1, effectiveRange: nil)
                     var pos = 0
-                    for t in v.tspans {
-                        pos += t.content.unicodeScalars.count
+                    for (t, shownText) in zip(v.tspans, drawn.shown) {
+                        pos += shownText.count
                         if line.end <= pos {
                             hAngle = t.rotate.map { $0 * (Double.pi / 180) } ?? rotRad
                             break
@@ -3293,22 +3300,68 @@ class CanvasNSView: NSView {
 
     override func resetCursorRects() {
         discardCursorRects()
-        // Active tool can override the per-tool cursor (e.g. the type
-        // tool hides the cursor when the pointer is inside the text it
-        // is currently editing, so the rendered caret is not occluded).
-        if let override = tools[onToolRead?() ?? currentTool]?.cursorOverride() {
-            switch override {
-            case "none":
-                addCursorRect(bounds, cursor: CanvasNSView.hiddenCursor)
-                return
-            case "ibeam":
-                addCursorRect(bounds, cursor: NSCursor.iBeam)
-                return
-            default:
-                break
+        let tool = onToolRead?() ?? currentTool
+        let resolved = resolvedCursor(for: tool)
+        addCursorRect(bounds, cursor: resolved)
+    }
+
+    /// Resolve the active `NSCursor` for `tool`, consulting `cursorOverride()`
+    /// through the shared `CanvasCursor` mapping table (Row 528). Preserves
+    /// bespoke pen/pencil/eraser tool artwork when those YAML tools report
+    /// their static `"crosshair"` default.
+    private func resolvedCursor(for tool: Tool) -> NSCursor {
+        if let override = tools[tool]?.cursorOverride() {
+            let usesBespokeDefault: Bool = {
+                switch tool {
+                case .pen, .addAnchorPoint, .deleteAnchorPoint, .pencil, .pathEraser:
+                    return override == "crosshair"
+                default:
+                    return false
+                }
+            }()
+            if !usesBespokeDefault, let kind = CanvasCursor.kind(for: override) {
+                return nsCursor(for: kind)
             }
         }
-        addCursorRect(bounds, cursor: cursorForTool(onToolRead?() ?? currentTool))
+        return cursorForTool(tool)
+    }
+
+    func nsCursor(for kind: CanvasCursorKind) -> NSCursor {
+        switch kind {
+        case .arrow:            return NSCursor.arrow
+        case .hollowArrow:      return makeArrowCursor(fill: .white, stroke: .black)
+        case .hollowArrowPlus:  return makeInteriorSelectionCursor()
+        case .crosshair:        return NSCursor.crosshair
+        case .eyedropper:       return NSCursor.crosshair
+        case .openHand:         return NSCursor.openHand
+        case .closedHand:       return NSCursor.closedHand
+        case .zoomIn:           return CanvasNSView.zoomInCursor
+        case .zoomOut:          return CanvasNSView.zoomOutCursor
+        case .move:             return CanvasNSView.moveCursor
+        case .copy:             return NSCursor.dragCopy
+        case .nwseResize:       return CanvasNSView.nwseResizeCursor
+        case .neswResize:       return CanvasNSView.neswResizeCursor
+        case .nsResize:         return NSCursor.resizeUpDown
+        case .ewResize:         return NSCursor.resizeLeftRight
+        case .ibeam:            return NSCursor.iBeam
+        case .hidden:           return CanvasNSView.hiddenCursor
+        }
+    }
+
+    /// Last canonical cursor override observed on this view; used to
+    /// invalidate AppKit cursor rects only when the active tool's cursor
+    /// actually changes.
+    private var lastResolvedCursorOverride: String?
+    private var lastMouseLocationInView: NSPoint?
+    private var isPointerDragging = false
+
+    private func refreshCursorIfNeeded() {
+        let tool = onToolRead?() ?? currentTool
+        let next = tools[tool]?.cursorOverride()
+        if next != lastResolvedCursorOverride {
+            lastResolvedCursorOverride = next
+            window?.invalidateCursorRects(for: self)
+        }
     }
 
     /// A 1×1 fully-transparent cursor used to "hide" the pointer over the
@@ -3317,6 +3370,110 @@ class CanvasNSView: NSView {
         let img = NSImage(size: NSSize(width: 1, height: 1))
         return NSCursor(image: img, hotSpot: .zero)
     }()
+
+    /// Custom 4-way move cursor for Artboard interior hover / drag.
+    static let moveCursor: NSCursor = {
+        let size = NSSize(width: 24, height: 24)
+        let image = NSImage(size: size, flipped: true) { _ in
+            let path = NSBezierPath()
+            // Horizontal shaft + arrowheads
+            path.move(to: NSPoint(x: 4, y: 12))
+            path.line(to: NSPoint(x: 20, y: 12))
+            path.move(to: NSPoint(x: 7, y: 9))
+            path.line(to: NSPoint(x: 4, y: 12))
+            path.line(to: NSPoint(x: 7, y: 15))
+            path.move(to: NSPoint(x: 17, y: 9))
+            path.line(to: NSPoint(x: 20, y: 12))
+            path.line(to: NSPoint(x: 17, y: 15))
+            // Vertical shaft + arrowheads
+            path.move(to: NSPoint(x: 12, y: 4))
+            path.line(to: NSPoint(x: 12, y: 20))
+            path.move(to: NSPoint(x: 9, y: 7))
+            path.line(to: NSPoint(x: 12, y: 4))
+            path.line(to: NSPoint(x: 15, y: 7))
+            path.move(to: NSPoint(x: 9, y: 17))
+            path.line(to: NSPoint(x: 12, y: 20))
+            path.line(to: NSPoint(x: 15, y: 17))
+            NSColor.white.setStroke()
+            path.lineWidth = 3.2
+            path.stroke()
+            NSColor.black.setStroke()
+            path.lineWidth = 1.6
+            path.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
+    }()
+
+    /// Custom diagonal resize cursor (NW-SE when `nwse == true`, NE-SW otherwise).
+    private static func makeDiagonalResizeCursor(nwse: Bool) -> NSCursor {
+        let size = NSSize(width: 24, height: 24)
+        let image = NSImage(size: size, flipped: true) { _ in
+            let p1 = nwse ? NSPoint(x: 5, y: 5) : NSPoint(x: 19, y: 5)
+            let p2 = nwse ? NSPoint(x: 19, y: 19) : NSPoint(x: 5, y: 19)
+            let path = NSBezierPath()
+            path.move(to: p1)
+            path.line(to: p2)
+            if nwse {
+                path.move(to: NSPoint(x: 5, y: 11))
+                path.line(to: p1)
+                path.line(to: NSPoint(x: 11, y: 5))
+                path.move(to: NSPoint(x: 19, y: 13))
+                path.line(to: p2)
+                path.line(to: NSPoint(x: 13, y: 19))
+            } else {
+                path.move(to: NSPoint(x: 13, y: 5))
+                path.line(to: p1)
+                path.line(to: NSPoint(x: 19, y: 11))
+                path.move(to: NSPoint(x: 5, y: 13))
+                path.line(to: p2)
+                path.line(to: NSPoint(x: 11, y: 19))
+            }
+            NSColor.white.setStroke()
+            path.lineWidth = 3.2
+            path.stroke()
+            NSColor.black.setStroke()
+            path.lineWidth = 1.6
+            path.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
+    }
+
+    static let nwseResizeCursor: NSCursor = makeDiagonalResizeCursor(nwse: true)
+    static let neswResizeCursor: NSCursor = makeDiagonalResizeCursor(nwse: false)
+
+    /// Custom magnifier cursor with `+` (`plus == true`) or `−` (`plus == false`).
+    private static func makeZoomCursor(plus: Bool) -> NSCursor {
+        let size = NSSize(width: 24, height: 24)
+        let image = NSImage(size: size, flipped: true) { _ in
+            let lens = NSBezierPath(ovalIn: NSRect(x: 3, y: 3, width: 13, height: 13))
+            NSColor.white.withAlphaComponent(0.85).setFill()
+            lens.fill()
+            let stroke = NSBezierPath()
+            stroke.append(lens)
+            stroke.move(to: NSPoint(x: 14, y: 14))
+            stroke.line(to: NSPoint(x: 20, y: 20))
+            // Minus bar
+            stroke.move(to: NSPoint(x: 6.5, y: 9.5))
+            stroke.line(to: NSPoint(x: 12.5, y: 9.5))
+            if plus {
+                stroke.move(to: NSPoint(x: 9.5, y: 6.5))
+                stroke.line(to: NSPoint(x: 9.5, y: 12.5))
+            }
+            NSColor.white.setStroke()
+            stroke.lineWidth = 3.0
+            stroke.stroke()
+            NSColor.black.setStroke()
+            stroke.lineWidth = 1.6
+            stroke.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 9.5, y: 9.5))
+    }
+
+    static let zoomInCursor: NSCursor = makeZoomCursor(plus: true)
+    static let zoomOutCursor: NSCursor = makeZoomCursor(plus: false)
 
     private func cursorForTool(_ tool: Tool) -> NSCursor {
         switch tool {
@@ -3341,77 +3498,9 @@ class CanvasNSView: NSView {
         case .typeOnPath:
             return makeTypeOnPathCursor()
         case .hand:
-            // Open vs closed hand depends on whether a Hand-tool
-            // pan is in flight. Per HAND_TOOL.md §Cursor states.
-            // The tool's mode is stored in tool.hand.mode in the
-            // Model's StateStore.
-            if let model = controller?.model {
-                let toolCtx = model.stateStore.evalContext()["tool"] as? [String: Any]
-                let handCtx = toolCtx?["hand"] as? [String: Any]
-                let mode = handCtx?["mode"] as? String ?? ""
-                if mode == "panning" { return NSCursor.closedHand }
-            }
             return NSCursor.openHand
         case .zoom:
-            // Zoom cursor stays the standard crosshair-with-plus
-            // visual; AppKit doesn't have a native zoom-in cursor,
-            // so crosshair is the closest match. Alt-flip to a
-            // minus-decorated variant is deferred.
-            return NSCursor.crosshair
-        case .artboard:
-            // Artboard cursor is dynamic per ARTBOARD_TOOL.md
-            // §Cursor states — varies based on hover_kind / mode /
-            // alt_held. Phase 2.1 returns the idle crosshair as the
-            // baseline; the dynamic move / copy / 8-direction
-            // resize cursor logic lands in a focused follow-up that
-            // mirrors the Rust cursor_css_override implementation.
-            if let model = controller?.model {
-                let toolCtx = model.stateStore.evalContext()["tool"] as? [String: Any]
-                let abCtx = toolCtx?["artboard"] as? [String: Any]
-                let mode = abCtx?["mode"] as? String ?? ""
-                let altHeld = abCtx?["alt_held"] as? Bool ?? false
-                let hitHandle = abCtx?["hit_handle_pos"] as? String ?? ""
-                let hover = abCtx?["hover_kind"] as? String ?? ""
-                func resizeCursor(_ pos: String) -> NSCursor {
-                    // AppKit lacks ns/ew/nesw/nwse-resize stocks at
-                    // the public API level; return resize-row /
-                    // resize-column variants as the closest match
-                    // and defer 8-direction custom cursors to a
-                    // follow-up.
-                    switch pos {
-                    case "n", "s": return NSCursor.resizeUpDown
-                    case "e", "w": return NSCursor.resizeLeftRight
-                    default: return NSCursor.crosshair
-                    }
-                }
-                // During drag — reflect the gesture.
-                switch mode {
-                case "moving", "moving_pending":
-                    return NSCursor.openHand
-                case "duplicating", "duplicating_pending":
-                    return NSCursor.dragCopy
-                case "resizing":
-                    return resizeCursor(hitHandle)
-                case "creating":
-                    return NSCursor.crosshair
-                default:
-                    break
-                }
-                // Idle — reflect what's under the pointer.
-                if hover.hasPrefix("handle:") {
-                    let pos = String(hover.dropFirst("handle:".count))
-                    return resizeCursor(pos)
-                }
-                switch hover {
-                case "interior":
-                    return altHeld ? NSCursor.dragCopy : NSCursor.openHand
-                case "empty":
-                    return NSCursor.crosshair
-                default:
-                    return NSCursor.crosshair
-                }
-            }
-            return NSCursor.crosshair
+            return CanvasNSView.zoomInCursor
         default:
             return NSCursor.crosshair
         }
@@ -4144,8 +4233,10 @@ class CanvasNSView: NSView {
             return
         }
         if let ctx = toolContext, activeTool.onKeyUp(ctx, keyCode: event.keyCode) {
+            refreshCursorIfNeeded()
             return
         }
+        refreshCursorIfNeeded()
         super.keyUp(with: event)
     }
 
@@ -4182,10 +4273,13 @@ class CanvasNSView: NSView {
             return
         }
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+        lastMouseLocationInView = pt
+        isPointerDragging = true
         activeTool.onPress(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt)
         // A key the press deselected is cleared (ALIGN.md §Panel state).
         syncAlignKeyObjectFromSelection(model: ctx.model, store: ctx.model.stateStore)
         ensureBlinkTimer()
+        refreshCursorIfNeeded()
     }
 
     // MARK: - Navigation gestures (scroll pan / pinch zoom)
@@ -4427,23 +4521,38 @@ class CanvasNSView: NSView {
         applyNavIntent(intent)
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard let ctx = toolContext, !isPointerDragging,
+              let pt = lastMouseLocationInView, bounds.contains(pt) else {
+            refreshCursorIfNeeded()
+            return
+        }
+        let shift = event.modifierFlags.contains(.shift)
+        let alt = event.modifierFlags.contains(.option)
+        activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
+        activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: false)
+        refreshCursorIfNeeded()
+    }
+
     override func mouseMoved(with event: NSEvent) {
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
+        lastMouseLocationInView = pt
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: false, alt: alt, dragging: false)
-        // Cursor override (e.g. "none" inside the edited text) depends on
-        // the live pointer position, so invalidate the cursor rects on
-        // every move while a tool is editing.
         if activeTool.isEditing() {
             window?.invalidateCursorRects(for: self)
+        } else {
+            refreshCursorIfNeeded()
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
+        lastMouseLocationInView = pt
         let shift = event.modifierFlags.contains(.shift)
         // PATH B: read the LIVE Option modifier here, mirroring how mouseDown /
         // mouseUp already read it for onPress / onRelease. This is the seam that
@@ -4452,11 +4561,14 @@ class CanvasNSView: NSView {
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
         activeTool.onMove(ctx, x: pt.x, y: pt.y, shift: shift, alt: alt, dragging: true)
+        refreshCursorIfNeeded()
     }
 
     override func mouseUp(with event: NSEvent) {
+        isPointerDragging = false
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
+        lastMouseLocationInView = pt
         let shift = event.modifierFlags.contains(.shift)
         let alt = event.modifierFlags.contains(.option)
         activeTool.setDocumentFacts(artboardToolFacts(ctx.model))
@@ -4470,6 +4582,7 @@ class CanvasNSView: NSView {
         // A dialog the tool opened (Scale's Alt-click) moves to the model's
         // store, where the app's dialog view reads it (flask STATUS §285).
         handOffToolEvent(activeTool, model: ctx.model)
+        refreshCursorIfNeeded()
     }
 
     // MARK: - Test helper
@@ -4481,6 +4594,55 @@ class CanvasNSView: NSView {
         activeTool.onPress(ctx, x: start.x, y: start.y, shift: extend, alt: false)
         activeTool.onMove(ctx, x: end.x, y: end.y, shift: extend, alt: false, dragging: true)
         activeTool.onRelease(ctx, x: end.x, y: end.y, shift: extend, alt: false)
+    }
+}
+
+/// Row 528: macOS shell cursor kinds mapped from the canonical cursor
+/// vocabulary in `test_fixtures/cursor_states/cursor_states.json`.
+public enum CanvasCursorKind: String, Equatable, CaseIterable {
+    case arrow = "arrow"
+    case hollowArrow = "hollow_arrow"
+    case hollowArrowPlus = "hollow_arrow_plus"
+    case crosshair = "crosshair"
+    case eyedropper = "eyedropper"
+    case openHand = "open_hand"
+    case closedHand = "closed_hand"
+    case zoomIn = "zoom_in"
+    case zoomOut = "zoom_out"
+    case move = "move"
+    case copy = "copy"
+    case nwseResize = "nwse_resize"
+    case neswResize = "nesw_resize"
+    case nsResize = "ns_resize"
+    case ewResize = "ew_resize"
+    case ibeam = "ibeam"
+    case hidden = "hidden"
+}
+
+/// Pure canonical-token -> `CanvasCursorKind` table for the Mac shell, pinned
+/// against `test_fixtures/cursor_states/cursor_states.json`.
+public enum CanvasCursor {
+    public static func kind(for canonical: String) -> CanvasCursorKind? {
+        switch canonical {
+        case "arrow", "default":       return .arrow
+        case "hollow_arrow":           return .hollowArrow
+        case "hollow_arrow_plus":      return .hollowArrowPlus
+        case "crosshair":              return .crosshair
+        case "eyedropper":             return .eyedropper
+        case "open_hand", "grab":      return .openHand
+        case "grabbing":               return .closedHand
+        case "zoom_in", "zoom-in":     return .zoomIn
+        case "zoom_out", "zoom-out":   return .zoomOut
+        case "move":                   return .move
+        case "copy":                   return .copy
+        case "nwse-resize":            return .nwseResize
+        case "nesw-resize":            return .neswResize
+        case "ns-resize":              return .nsResize
+        case "ew-resize":              return .ewResize
+        case "text", "ibeam":          return .ibeam
+        case "none":                   return .hidden
+        default:                       return nil
+        }
     }
 }
 

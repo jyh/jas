@@ -92,3 +92,57 @@ import Testing
         #expect(right.b > right.r + 40, "\(label): right bristle pixels should be blue from gradient, got \(right)")
     }
 }
+
+/// Row 592(a): nested `<svg>` and boxed `<symbol>` clip at their viewport
+/// edges unless `overflow="visible"`.
+@MainActor @Test func nestedSvgAndBoxedSymbolClipAtTheirEdges() throws {
+    let cases: [(String, String, String, String)] = [
+        (
+            "nested_svg_default",
+            "",
+            #"<svg x="40" y="40" width="80" height="80"><rect x="-20" y="-20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/></svg>"#,
+            #"<rect x="40" y="40" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/>"#
+        ),
+        (
+            "nested_svg_overflow_visible",
+            "",
+            #"<svg x="40" y="40" width="80" height="80" overflow="visible"><rect x="-20" y="-20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/></svg>"#,
+            #"<rect x="20" y="20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/>"#
+        ),
+        (
+            "nested_svg_viewbox_meet",
+            "",
+            #"<svg x="20" y="40" width="160" height="80" viewBox="0 0 40 40"><rect x="-30" y="0" width="100" height="40" fill="rgb(220,40,40)" stroke="none"/></svg>"#,
+            #"<rect x="20" y="40" width="160" height="80" fill="rgb(220,40,40)" stroke="none"/>"#
+        ),
+        (
+            "boxed_symbol_default",
+            ##"<symbol id="s" viewBox="0 0 40 40"><rect x="-10" y="-10" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+            ##"<use href="#s" x="40" y="40" width="80" height="80"/>"##,
+            ##"<rect x="40" y="40" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/>"##
+        ),
+        (
+            "boxed_symbol_overflow_visible",
+            ##"<symbol id="s" viewBox="0 0 40 40" overflow="visible"><rect x="-10" y="-10" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+            ##"<use href="#s" x="40" y="40" width="80" height="80"/>"##,
+            ##"<rect x="20" y="20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/>"##
+        ),
+    ]
+    func render(_ defs: String, _ body: String) throws -> [UInt8] {
+        let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240"><defs>\#(defs)</defs><g>\#(body)</g></svg>"#)
+        let n = 200, srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                        space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        cg.translateBy(x: 0, y: CGFloat(n)); cg.scaleBy(x: 1, y: -1)
+        try withCanvasRefResolver(DocResolver(doc)) { drawElement(cg, try #require(doc.layers[0].children.first)) }
+        let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
+        return Array(UnsafeBufferPointer(start: px, count: n * n * 4))
+    }
+    let wrong: [String] = try cases.compactMap { name, defs, drawn, same in
+        let a = try render(defs, drawn), b = try render("", same)
+        let inked = stride(from: 3, to: b.count, by: 4).filter { b[$0] > 0 }.count
+        let off = stride(from: 0, to: a.count, by: 4).filter { i in (0..<4).contains { abs(Int(a[i + $0]) - Int(b[i + $0])) > 2 } }.count
+        return inked >= 50 && off == 0 ? nil : "\(name): \(off) pixels differ of \(inked) inked"
+    }
+    #expect(wrong.isEmpty, "\(wrong.count) wrong:\n\(wrong.joined(separator: "\n"))")
+}

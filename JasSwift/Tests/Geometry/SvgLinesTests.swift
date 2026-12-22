@@ -41,6 +41,15 @@ private func area(_ words: String) -> Document {
     #expect(again(d) == ["wwww wwww\nw"])
 }
 
+/// A letter that is two in capitals moves no line: the places count the letters
+/// the file holds, not those the canvas draws.
+@Test func aLetterThatIsTwoInCapitalsMovesNoLine() {
+    let d = doc(#"<text x="10" y="50" xml:space="preserve" text-transform="uppercase" \#(four)>aß&#10;bcd&#10;e</text>"#)
+    #expect(saved(d) == #"<tspan x="10" y="50">aß</tspan><tspan display="none">&#10;</tspan><tspan x="10" y="74">bcd</tspan>"#
+        + #"<tspan display="none">&#10;</tspan><tspan x="10" y="98">e</tspan>"#)
+    #expect(again(d) == ["aß\nbcd\ne"])
+}
+
 /// A styled run that wraps is cut at the wrap and is one run again.
 @Test func aRunThatWrapsIsOneRunAgain() {
     let d = area(#"<tspan>wwww </tspan><tspan font-weight="bold">wwww wwww</tspan><tspan> wwww</tspan>"#)

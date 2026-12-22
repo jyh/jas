@@ -519,5 +519,41 @@
     ],
     "expected_json": "artboard_duplicate_one_of_two_selected_expected.json",
     "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "Row 530: a group across an artboard's edge recurses to its leaves — leaves wholly inside move",
+      "by the artboard's displacement (even through a group transform or nested subgroup) while leaves",
+      "outside or straddling the edge stay put; a group wholly inside still moves whole, and one that",
+               "wears a mask is not taken apart: its mask would stay, and hide what had moved."
+    ],
+    "name": "artboard_move_group_leaf_by_leaf",
+    "setup_svg": "group_across_artboard_edge.svg",
+    "tool": "artboard",
+    "events": [
+      {"kind": "press", "x": 100, "y": 100},
+      {"kind": "move", "x": 130, "y": 120, "dragging": true},
+      {"kind": "move", "x": 160, "y": 140, "dragging": true},
+      {"kind": "release", "x": 160, "y": 140}
+    ],
+    "expected_json": "artboard_move_group_leaf_by_leaf_expected.json",
+    "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "Row 530: Alt-drag duplicate on a group across an artboard's edge copies only the leaves wholly",
+      "inside (preserving their enclosing group's transform/structure) and leaves outside leaves behind."
+    ],
+    "name": "artboard_duplicate_group_leaf_by_leaf",
+    "setup_svg": "group_across_artboard_edge.svg",
+    "tool": "artboard",
+    "events": [
+      {"kind": "press", "x": 100, "y": 100, "alt": true},
+      {"kind": "move", "x": 130, "y": 120, "dragging": true, "alt": true},
+      {"kind": "move", "x": 160, "y": 140, "dragging": true, "alt": true},
+      {"kind": "release", "x": 160, "y": 140, "alt": true}
+    ],
+    "expected_json": "artboard_duplicate_group_leaf_by_leaf_expected.json",
+    "expected_can_undo": true
   }
 ]

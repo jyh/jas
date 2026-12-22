@@ -181,6 +181,11 @@ const LIVE: u8 = 32;
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
 const OPENED: &str = "data-jas-opened";
+/// Internal transient attribute carrying a nested `<svg>` (or boxed `<symbol>`)
+/// viewport clip rect in post-viewBox local user units (`cx cy cw ch`, or
+/// `"empty"` when `width <= 0 || height <= 0`), consumed by
+/// `apply_clip_and_mask_attrs` (Row 592a).
+pub(super) const VP_CLIP: &str = "data-jas-vp-clip";
 
 /// An element a `<use>` can name.
 struct Named<'a> {
@@ -197,8 +202,19 @@ struct Named<'a> {
 /// document does not keep; a reference would draw that wrong, or nothing. So it
 /// is opened here, before any paint is handed down, as the shapes it draws.
 fn open_uses(root: &mut XmlNode) {
-    fn any(n: &XmlNode) -> bool { n.children.iter().any(|c| matches!(strip_ns(&c.tag), "use" | "textPath") || any(c)) }
-    if !any(root) { return; }
+    let has_use_or_tp = {
+        let mut stack: Vec<&XmlNode> = root.children.iter().collect();
+        let mut found = false;
+        while let Some(n) = stack.pop() {
+            if matches!(strip_ns(&n.tag), "use" | "textPath") {
+                found = true;
+                break;
+            }
+            stack.extend(n.children.iter());
+        }
+        found
+    };
+    if !has_use_or_tp { return; }
     let source = root.clone();
     let mut named = HashMap::new();
     let mut masters: Vec<&XmlNode> = Vec::new();
@@ -241,12 +257,17 @@ fn is_read(n: &XmlNode) -> bool {
     SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t)
 }
 
-fn name_all<'a>(node: &'a XmlNode, held: bool, out: &mut HashMap<&'a str, Named<'a>>) {
-    let held = held && is_read(node);
-    if let Some(id) = node.attrs.get("id") { out.entry(id).or_insert(Named { node, held }); }
-    // Of a switch, one child is drawn.
-    let drawn = (strip_ns(&node.tag) == "switch").then(|| first_drawn(&node.children));
-    for (i, c) in node.children.iter().enumerate() { name_all(c, held && drawn.is_none_or(|d| d == Some(i)), out); }
+fn name_all<'a>(root: &'a XmlNode, root_held: bool, out: &mut HashMap<&'a str, Named<'a>>) {
+    let mut stack: Vec<(&'a XmlNode, bool)> = vec![(root, root_held)];
+    while let Some((node, held)) = stack.pop() {
+        let held = held && is_read(node);
+        if let Some(id) = node.attrs.get("id") { out.entry(id).or_insert(Named { node, held }); }
+        // Of a switch, one child is drawn.
+        let drawn = (strip_ns(&node.tag) == "switch").then(|| first_drawn(&node.children));
+        for (i, c) in node.children.iter().enumerate().rev() {
+            stack.push((c, held && drawn.is_none_or(|d| d == Some(i))));
+        }
+    }
 }
 
 /// The paint and the font a drawing must say to look the same anywhere, each a
@@ -255,9 +276,9 @@ const FOUR: [&str; 4] = ["fill", "stroke", "font-family", "font-size"];
 
 struct Opening<'a> {
     named: HashMap<&'a str, Named<'a>>,
-    /// Of a target that says all its paint, how many live copies deep it goes.
+    /// Of a target that says all its paint, `(live_use_hops, container_depth)`.
     /// Asked once, as uses of uses ask it again and again.
-    painted: HashMap<*const XmlNode, Option<u8>>,
+    painted: HashMap<*const XmlNode, Option<(u8, usize)>>,
     /// The ids being opened, so one that draws itself stops.
     inside: Vec<String>,
     room: usize,
@@ -270,22 +291,163 @@ impl<'a> Opening<'a> {
     }
 
     /// The document will not hold `node`, nor what is in it.
-    fn let_go(&mut self, node: &XmlNode) {
-        if let Some(named) = node.attrs.get("id").and_then(|id| self.named.get_mut(id.as_str())) && std::ptr::eq(named.node, node) {
-            named.held = false;
+    fn let_go(&mut self, root: &XmlNode) {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if let Some(named) = node.attrs.get("id").and_then(|id| self.named.get_mut(id.as_str())) && std::ptr::eq(named.node, node) {
+                named.held = false;
+            }
+            stack.extend(node.children.iter());
         }
-        for c in &node.children { self.let_go(c); }
     }
 
-    fn walk(&mut self, node: &mut XmlNode) {
-        for child in &mut node.children {
-            match strip_ns(&child.tag) {
-                "use" => self.settle_use(child),
-                "textPath" => self.bring_path(child),
-                _ => self.walk(child),
+    fn walk(&mut self, root: &mut XmlNode) {
+        enum WFrame {
+            Children {
+                elem: Option<XmlNode>,
+                remaining: std::vec::IntoIter<XmlNode>,
+                done: Vec<XmlNode>,
+                groups: usize,
+            },
+            FinalizeUse {
+                use_node: XmlNode,
+            },
+        }
+
+        let finalize_use = |mut use_node: XmlNode, mut copy: XmlNode| -> XmlNode {
+            let tag = strip_ns(&copy.tag);
+            // A copy that is still a use is a live one.
+            if copy.children.is_empty() && !SHAPES.contains(&tag) && tag != "use" {
+                return nothing();
+            }
+            // A symbol with a box is a drawing in a drawing, as large as the use
+            // says (Row 592a): a `viewBox`, which scales it, or a size that cuts
+            // it. A size that does neither is no box: many programs write each
+            // letter `width="100%" height="100%"` of a symbol that is `visible`,
+            // and that letter is one shape, not a shape in a group.
+            let sized = [&use_node, &copy].iter().any(|n| n.attrs.contains_key("width") || n.attrs.contains_key("height"));
+            let cuts = || super::nested_svg_clips(&copy.attrs, &copy.attrs.get("style").map(|s| super::parse_inline_style_map(s)));
+            let boxed = tag == "svg" || (tag == "symbol" && (copy.attrs.contains_key("viewBox") || sized && cuts()));
+            if boxed || tag == "symbol" { copy.tag = if boxed { "svg" } else { "g" }.into(); }
+            for p in ["href", "xlink:href"] { use_node.attrs.remove(p); }
+            for p in ["width", "height"] {
+                if let Some(v) = use_node.attrs.remove(p).filter(|_| boxed) { copy.attrs.insert(p.into(), v); }
+            }
+            use_node.tag = "g".into();
+            use_node.text = String::new();
+            use_node.children = vec![copy];
+            use_node.attrs.insert(OPENED.into(), String::new());
+            use_node
+        };
+
+        let root_kids = std::mem::take(&mut root.children);
+        let mut stack = vec![WFrame::Children {
+            elem: None,
+            remaining: root_kids.into_iter(),
+            done: Vec::new(),
+            groups: 0,
+        }];
+
+        let finish_node = |mut finished: XmlNode, stack: &mut Vec<WFrame>, inside: &mut Vec<String>| {
+            loop {
+                match stack.last_mut() {
+                    Some(WFrame::Children { done, .. }) => {
+                        if finished.tag != "nothing" {
+                            done.push(finished);
+                        }
+                        break;
+                    }
+                    Some(WFrame::FinalizeUse { .. }) => {
+                        let Some(WFrame::FinalizeUse { use_node }) = stack.pop() else { unreachable!() };
+                        inside.pop();
+                        finished = finalize_use(use_node, finished);
+                    }
+                    None => break,
+                }
+            }
+        };
+
+        while let Some(top) = stack.last_mut() {
+            let WFrame::Children { remaining, groups, .. } = top else {
+                unreachable!("FinalizeUse is always beneath an active child");
+            };
+            let parent_groups = *groups;
+            if let Some(mut child) = remaining.next() {
+                let mut cur_groups = parent_groups;
+                loop {
+                    let tag = strip_ns(&child.tag);
+                    match tag {
+                        "use" => {
+                            let Some((target, held)) = self.target(&child) else {
+                                finish_node(child, &mut stack, &mut self.inside);
+                                break;
+                            };
+                            // A use of a hidden element draws nothing; a live copy of one is drawn.
+                            if target.attrs.get("display").is_some_and(|d| d.trim() == "none") {
+                                child.attrs.insert("display".into(), "none".into());
+                            }
+                            if held
+                                && self.target_painted(target, 0)
+                                    .is_some_and(|(_, tg)| cur_groups + tg <= super::MAX_GROUP_DEPTH)
+                            {
+                                finish_node(child, &mut stack, &mut self.inside);
+                                break;
+                            }
+                            let id = target.attrs.get("id").cloned().unwrap_or_default();
+                            if self.inside.len() >= DEEPEST || self.inside.contains(&id) {
+                                finish_node(nothing(), &mut stack, &mut self.inside);
+                                break;
+                            }
+                            let Some(copy) = self.copy(target) else {
+                                finish_node(nothing(), &mut stack, &mut self.inside);
+                                break;
+                            };
+                            self.inside.push(id);
+                            stack.push(WFrame::FinalizeUse { use_node: child });
+                            cur_groups += 1;
+                            child = copy;
+                            if strip_ns(&child.tag) == "use" {
+                                continue;
+                            }
+                            let c_is_container = matches!(strip_ns(&child.tag), "g" | "a" | "switch" | "svg");
+                            let kids = std::mem::take(&mut child.children);
+                            stack.push(WFrame::Children {
+                                elem: Some(child),
+                                remaining: kids.into_iter(),
+                                done: Vec::new(),
+                                groups: cur_groups + usize::from(c_is_container),
+                            });
+                            break;
+                        }
+                        "textPath" => {
+                            self.bring_path(&mut child);
+                            finish_node(child, &mut stack, &mut self.inside);
+                            break;
+                        }
+                        _ => {
+                            let c_is_container = matches!(tag, "g" | "a" | "switch" | "svg");
+                            let kids = std::mem::take(&mut child.children);
+                            stack.push(WFrame::Children {
+                                elem: Some(child),
+                                remaining: kids.into_iter(),
+                                done: Vec::new(),
+                                groups: cur_groups + usize::from(c_is_container),
+                            });
+                            break;
+                        }
+                    }
+                }
+            } else {
+                let Some(WFrame::Children { elem, mut done, .. }) = stack.pop() else { unreachable!() };
+                done.retain(|c| c.tag != "nothing");
+                if let Some(mut el) = elem {
+                    el.children = done;
+                    finish_node(el, &mut stack, &mut self.inside);
+                } else {
+                    root.children = done;
+                }
             }
         }
-        node.children.retain(|c| c.tag != "nothing");
     }
 
     /// Text on a path may name the path instead of holding it.
@@ -297,10 +459,12 @@ impl<'a> Opening<'a> {
     }
 
     /// Whether every shape under `node` says its own paint (and a text its
-    /// font), so that nothing it is drawn with comes from where it stands.
+    /// font), so that nothing it is drawn with comes from where it stands, AND
+    /// its effective container depth across live `<use>` hops stays within
+    /// `MAX_GROUP_DEPTH` (64).
     fn paints_itself(&mut self, node: &XmlNode) -> bool { self.target_painted(node, 0).is_some() }
 
-    fn target_painted(&mut self, node: &XmlNode, depth: u8) -> Option<u8> {
+    fn target_painted(&mut self, node: &XmlNode, depth: u8) -> Option<(u8, usize)> {
         let key = std::ptr::from_ref(node);
         if let Some(known) = self.painted.get(&key) { return *known; }
         // One that draws itself never gets to say.
@@ -310,68 +474,107 @@ impl<'a> Opening<'a> {
         all
     }
 
-    fn all_painted(&mut self, node: &XmlNode, above: u8, depth: u8) -> Option<u8> {
-        let says = |p: &str| node.attrs.get(p).is_some_and(|v| {
-            !takes(v)
-                && !v.trim().eq_ignore_ascii_case("currentcolor")
-                && (!matches!(p, "fill" | "stroke") || is_valid_paint_value(v))
-        });
-        // One that says itself whether it is seen is opened: a live copy of a
-        // hidden thing is drawn.
-        if node.attrs.get("visibility").is_some_and(|v| !takes(v)) { return None; }
-        let said = FOUR.iter().enumerate().filter(|(_, p)| says(p)).fold(above, |said, (i, _)| said | 1 << i);
-        let tag = strip_ns(&node.tag);
-        match tag {
-            "line" => (said & 0b10 != 0).then_some(0),
-            "text" => (said == 0b1111).then_some(0),
-            t if SHAPES.contains(&t) => (said & 0b11 == 0b11).then_some(0),
-            // A live copy takes nothing from where it stands.
-            "use" => match self.target(node) {
-                None => Some(0),
-                Some((t, held)) if held && depth < LIVE => self.target_painted(t, depth + 1).map(|deep| deep + 1).filter(|deep| *deep <= LIVE),
-                _ => None,
-            },
-            _ => node.children.iter().try_fold(0, |deep, c| Some(deep.max(self.all_painted(c, said, depth)?))),
+    fn all_painted(&mut self, root: &XmlNode, init_above: u8, depth: u8) -> Option<(u8, usize)> {
+        let mut stack: Vec<(&XmlNode, u8, usize)> = vec![(root, init_above, 0)];
+        let mut max_hops: u8 = 0;
+        let mut max_groups: usize = 0;
+        while let Some((node, above, rel_groups)) = stack.pop() {
+            let says = |p: &str| node.attrs.get(p).is_some_and(|v| {
+                !takes(v)
+                    && !v.trim().eq_ignore_ascii_case("currentcolor")
+                    && (!matches!(p, "fill" | "stroke") || is_valid_paint_value(v))
+            });
+            // One that says itself whether it is seen is opened: a live copy of a
+            // hidden thing is drawn.
+            if node.attrs.get("visibility").is_some_and(|v| !takes(v)) { return None; }
+            let said = FOUR.iter().enumerate().filter(|(_, p)| says(p)).fold(above, |said, (i, _)| said | 1 << i);
+            let tag = strip_ns(&node.tag);
+            let is_container = matches!(tag, "g" | "a" | "switch" | "svg");
+            let g = rel_groups + usize::from(is_container);
+            if g > super::MAX_GROUP_DEPTH {
+                return None;
+            }
+            match tag {
+                "line" => {
+                    if said & 0b10 == 0 { return None; }
+                    max_groups = max_groups.max(g);
+                }
+                "text" => {
+                    if said != 0b1111 { return None; }
+                    max_groups = max_groups.max(g);
+                }
+                t if SHAPES.contains(&t) => {
+                    if said & 0b11 != 0b11 { return None; }
+                    max_groups = max_groups.max(g);
+                }
+                // A live copy takes nothing from where it stands.
+                "use" => match self.target(node) {
+                    None => { max_groups = max_groups.max(g); }
+                    Some((t, held)) if held && depth < LIVE => {
+                        let (sub_hops, sub_g) = self.target_painted(t, depth + 1)?;
+                        let total_hops = sub_hops + 1;
+                        let total_g = g + sub_g;
+                        if total_hops > LIVE || total_g > super::MAX_GROUP_DEPTH {
+                            return None;
+                        }
+                        max_hops = max_hops.max(total_hops);
+                        max_groups = max_groups.max(total_g);
+                    }
+                    _ => return None,
+                },
+                _ => {
+                    max_groups = max_groups.max(g);
+                    for c in node.children.iter().rev() {
+                        stack.push((c, said, g));
+                    }
+                }
+            }
         }
-    }
-
-    fn settle_use(&mut self, node: &mut XmlNode) {
-        let Some((target, held)) = self.target(node) else { return };
-        // A use of a hidden element draws nothing; a live copy of one is drawn.
-        if target.attrs.get("display").is_some_and(|d| d.trim() == "none") {
-            node.attrs.insert("display".into(), "none".into());
-        }
-        if held && self.paints_itself(target) { return; }
-        let id = target.attrs.get("id").cloned().unwrap_or_default();
-        if self.inside.len() >= DEEPEST || self.inside.contains(&id) { *node = nothing(); return; }
-        let Some(mut copy) = self.copy(target) else { *node = nothing(); return };
-        self.inside.push(id);
-        if strip_ns(&copy.tag) == "use" { self.settle_use(&mut copy) } else { self.walk(&mut copy) }
-        self.inside.pop();
-        let tag = strip_ns(&copy.tag);
-        // A copy that is still a use is a live one.
-        if copy.children.is_empty() && !SHAPES.contains(&tag) && tag != "use" { *node = nothing(); return; }
-        // A symbol with a box is a drawing in a drawing, as large as the use
-        // says.
-        let boxed = tag == "svg" || (tag == "symbol" && copy.attrs.contains_key("viewBox"));
-        if boxed || tag == "symbol" { copy.tag = if boxed { "svg" } else { "g" }.into(); }
-        for p in ["href", "xlink:href"] { node.attrs.remove(p); }
-        for p in ["width", "height"] {
-            if let Some(v) = node.attrs.remove(p).filter(|_| boxed) { copy.attrs.insert(p.into(), v); }
-        }
-        node.tag = "g".into();
-        node.text = String::new();
-        node.children = vec![copy];
-        node.attrs.insert(OPENED.into(), String::new());
+        Some((max_hops, max_groups))
     }
 
     /// A copy with no ids: the target keeps its own. `None` past the room.
-    fn copy(&mut self, node: &XmlNode) -> Option<XmlNode> {
+    fn copy(&mut self, root: &XmlNode) -> Option<XmlNode> {
+        struct CFrame<'b> {
+            tag: String,
+            attrs: HashMap<String, String>,
+            text: String,
+            remaining: std::slice::Iter<'b, XmlNode>,
+            children: Vec<XmlNode>,
+        }
         self.room = self.room.checked_sub(1)?;
-        let mut attrs = node.attrs.clone();
-        attrs.remove("id");
-        let children = node.children.iter().map(|c| self.copy(c)).collect::<Option<_>>()?;
-        Some(XmlNode { tag: node.tag.clone(), attrs, children, text: node.text.clone() })
+        let mut root_attrs = root.attrs.clone();
+        root_attrs.remove("id");
+        let mut stack = vec![CFrame {
+            tag: root.tag.clone(),
+            attrs: root_attrs,
+            text: root.text.clone(),
+            remaining: root.children.iter(),
+            children: Vec::with_capacity(root.children.len()),
+        }];
+        while let Some(top) = stack.last_mut() {
+            if let Some(c) = top.remaining.next() {
+                self.room = self.room.checked_sub(1)?;
+                let mut attrs = c.attrs.clone();
+                attrs.remove("id");
+                stack.push(CFrame {
+                    tag: c.tag.clone(),
+                    attrs,
+                    text: c.text.clone(),
+                    remaining: c.children.iter(),
+                    children: Vec::with_capacity(c.children.len()),
+                });
+            } else {
+                let done = stack.pop().unwrap();
+                let built = XmlNode { tag: done.tag, attrs: done.attrs, children: done.children, text: done.text };
+                if let Some(parent) = stack.last_mut() {
+                    parent.children.push(built);
+                } else {
+                    return Some(built);
+                }
+            }
+        }
+        None
     }
 }
 
@@ -404,7 +607,12 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     // own.
     if !is_read(only) || only.attrs.contains_key("data-jas-live")
         || node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode")
-        || ["opacity", "mix-blend-mode", "display"].iter().any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p)) { return false; }
+        || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
+            .iter()
+            .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
+        || (strip_ns(&only.tag) == "svg"
+            && (node.attrs.contains_key("clip-path") || node.attrs.contains_key("mask")))
+    { return false; }
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
     open_font(&mut only);
@@ -462,54 +670,111 @@ pub(super) fn view_box_attrs(attrs: &HashMap<String, String>) -> Option<[f64; 4]
     (v[2] > 0.0 && v[3] > 0.0).then_some(v)
 }
 
-fn settle_node(node: &mut XmlNode, above: &Above, root: bool) {
-    let mut here = above.clone();
-    open_font(node);
-    take_named(node, &mut here);
-    let tag = strip_ns(&node.tag).to_string();
-    // Here it is known what a use's place is a part of, and what the shapes it
-    // opened into take.
-    let opened = node.attrs.remove(OPENED);
-    if tag == "use" || opened.as_deref() == Some("") { move_to_place(node, &here); }
-    if opened.is_some() {
-        node.attrs.insert(OPENED.into(), "placed".into());
-        if fold_into_only_child(node, &here) { return settle_node(node, above, root); }
-        node.attrs.remove(OPENED);
+fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool) {
+    struct SFrame {
+        elem: Option<XmlNode>,
+        here: Above,
+        remaining: std::vec::IntoIter<XmlNode>,
+        done: Vec<XmlNode>,
     }
-    // A group's `visibility` is for what is in it: here, each shape is hidden
-    // or it is not.
-    if here.hidden && (SHAPES.contains(&tag.as_str()) || matches!(tag.as_str(), "text" | "use")) {
-        node.attrs.insert("display".into(), "none".into());
+
+    // Settle a single node's own attributes/tag. Returns `Some(here)` when its
+    // children should be settled iteratively, or `None` when settled as a leaf.
+    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool) -> Option<Above> {
+        loop {
+            let mut here = above.clone();
+            open_font(node);
+            take_named(node, &mut here);
+            let tag = strip_ns(&node.tag).to_string();
+            // Here it is known what a use's place is a part of, and what the shapes it
+            // opened into take.
+            let opened = node.attrs.remove(OPENED);
+            if tag == "use" || opened.as_deref() == Some("") { move_to_place(node, &here); }
+            if opened.is_some() {
+                node.attrs.insert(OPENED.into(), "placed".into());
+                if fold_into_only_child(node, &here) {
+                    continue;
+                }
+                node.attrs.remove(OPENED);
+            }
+            // A group's `visibility` is for what is in it: here, each shape is hidden
+            // or it is not.
+            if here.hidden && (SHAPES.contains(&tag.as_str()) || matches!(tag.as_str(), "text" | "use")) {
+                node.attrs.insert("display".into(), "none".into());
+            }
+            match tag.as_str() {
+                "a" => node.tag = "g".into(),
+                "switch" => {
+                    node.tag = "g".into();
+                    let chosen = first_drawn(&node.children).map(|i| node.children.swap_remove(i));
+                    node.children = chosen.into_iter().collect();
+                }
+                "svg" if !is_root => open_inner_drawing(node, &mut here),
+                "clipPath" if node.attrs.get("clipPathUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
+                    here.wide = 1.0;
+                    here.tall = 1.0;
+                }
+                "mask" if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
+                    here.wide = 1.0;
+                    here.tall = 1.0;
+                }
+                "text" => {
+                    settle_text(node, here);
+                    return None;
+                }
+                t if SHAPES.contains(&t) => {
+                    plain_lengths(node, &here);
+                    if matches!(t, "rect" | "ellipse") { both_corners(node); }
+                    if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
+                    write_named(node, &here.named, PAINT);
+                    return None;
+                }
+                _ => {}
+            }
+            // A live shape's paint is its wrapper's and goes no further.
+            if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
+            return Some(here);
+        }
     }
-    match tag.as_str() {
-        "a" => node.tag = "g".into(),
-        "switch" => {
-            node.tag = "g".into();
-            let chosen = first_drawn(&node.children).map(|i| node.children.swap_remove(i));
-            node.children = chosen.into_iter().collect();
+
+    let Some(root_here) = settle_one(root, root_above, is_root) else { return };
+    let root_kids = std::mem::take(&mut root.children);
+    let mut stack = vec![SFrame {
+        elem: None,
+        here: root_here,
+        remaining: root_kids.into_iter(),
+        done: Vec::new(),
+    }];
+    while let Some(top) = stack.last_mut() {
+        if let Some(mut child) = top.remaining.next() {
+            let parent_here = top.here.clone();
+            if let Some(child_here) = settle_one(&mut child, &parent_here, false) {
+                if child.children.is_empty() {
+                    top.done.push(child);
+                } else {
+                    let kids = std::mem::take(&mut child.children);
+                    stack.push(SFrame {
+                        elem: Some(child),
+                        here: child_here,
+                        remaining: kids.into_iter(),
+                        done: Vec::new(),
+                    });
+                }
+            } else {
+                top.done.push(child);
+            }
+        } else {
+            let done = stack.pop().unwrap();
+            if let Some(parent) = stack.last_mut() {
+                if let Some(mut el) = done.elem {
+                    el.children = done.done;
+                    parent.done.push(el);
+                }
+            } else {
+                root.children = done.done;
+            }
         }
-        "svg" if !root => open_inner_drawing(node, &mut here),
-        "clipPath" if node.attrs.get("clipPathUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
-            here.wide = 1.0;
-            here.tall = 1.0;
-        }
-        "mask" if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
-            here.wide = 1.0;
-            here.tall = 1.0;
-        }
-        "text" => return settle_text(node, here),
-        t if SHAPES.contains(&t) => {
-            plain_lengths(node, &here);
-            if t == "rect" { both_corners(node); }
-            if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
-            write_named(node, &here.named, PAINT);
-            return;
-        }
-        _ => {}
     }
-    // A live shape's paint is its wrapper's and goes no further.
-    if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
-    for child in &mut node.children { settle_node(child, &here, false); }
 }
 
 const BLACK: &str = "rgb(0,0,0)";
@@ -597,7 +862,7 @@ fn plain_lengths(node: &mut XmlNode, here: &Above) {
     remake(node, "r", |s| length(s, diagonal, here.font));
 }
 
-/// A rectangle that names one corner radius has both.
+/// A rectangle or ellipse that names one radius (or `auto` for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 fn both_corners(node: &mut XmlNode) {
     match (node.attrs.get("rx").cloned(), node.attrs.get("ry").cloned()) {
         (Some(v), None) => { node.attrs.insert("ry".into(), v); }
@@ -635,7 +900,7 @@ pub(super) fn inner_svg_viewport(
     parent_w: f64,
     parent_h: f64,
     font: f64,
-) -> (Option<String>, f64, f64) {
+) -> (Option<String>, f64, f64, Option<[f64; 4]>) {
     let side = |p: &str, whole: f64, or: f64| attrs.get(p).and_then(|v| length(v, whole, font)).unwrap_or(or);
     let (x, y) = (side("x", parent_w, 0.0), side("y", parent_h, 0.0));
     let (w, h) = (side("width", parent_w, parent_w), side("height", parent_h, parent_h));
@@ -655,18 +920,35 @@ pub(super) fn inner_svg_viewport(
     }
     let tf = ((sx, sy, tx, ty) != (1.0, 1.0, 0.0, 0.0))
         .then(|| format!("matrix({sx},0,0,{sy},{tx},{ty})"));
-    (tf, cw, ch)
+    let clip = (w > 0.0 && h > 0.0 && sx > 0.0 && sy > 0.0)
+        .then(|| [(x - tx) / sx, (y - ty) / sy, w / sx, h / sy]);
+    (tf, cw, ch, clip)
 }
 
-/// A drawing in a drawing is a group, moved to its place and scaled so its
-/// `viewBox` fits (SVG 1.1 §7.8). What it would clip is kept.
+/// A drawing in a drawing is a group, moved to its place, scaled so its
+/// `viewBox` fits (SVG 1.1 §7.8), and clipped to its viewport edges unless
+/// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
-    let (tf, cw, ch) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font);
+    let (tf, cw, ch, clip) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font);
+    let style_map = node.attrs.get("style").map(|s| super::parse_inline_style_map(s));
+    let clips = super::nested_svg_clips(&node.attrs, &style_map);
     node.tag = "g".into();
     (here.wide, here.tall) = (cw, ch);
     if let Some(m) = tf {
         let outer = node.attrs.get("transform").map(|t| format!("{t} ")).unwrap_or_default();
         node.attrs.insert("transform".into(), format!("{outer}{m}"));
+    }
+    if clips {
+        match clip {
+            Some([cx, cy, rw, rh]) => {
+                node.attrs.insert(VP_CLIP.into(), format!("{cx} {cy} {rw} {rh}"));
+            }
+            None => {
+                node.attrs.insert(VP_CLIP.into(), "empty".into());
+            }
+        }
+    } else {
+        node.attrs.remove(VP_CLIP);
     }
 }
 
@@ -719,11 +1001,18 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
 }
 
 /// Whether the tspans say their spacing as this app does (TSPAN.md).
-fn our_tspans(node: &XmlNode) -> bool {
-    node.children.iter().filter(|c| strip_ns(&c.tag) == "tspan").all(|c| {
-        is_number(c, "letter-spacing", "em") && is_number(c, "line-height", "")
-            && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", "")) && our_tspans(c)
-    })
+fn our_tspans(root: &XmlNode) -> bool {
+    let mut stack: Vec<&XmlNode> = root.children.iter().filter(|c| strip_ns(&c.tag) == "tspan").collect();
+    while let Some(c) = stack.pop() {
+        if !(is_number(c, "letter-spacing", "em")
+            && is_number(c, "line-height", "")
+            && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", "")))
+        {
+            return false;
+        }
+        stack.extend(c.children.iter().filter(|k| strip_ns(&k.tag) == "tspan"));
+    }
+    true
 }
 
 /// Whether a node says nothing for `p`, or a number and then `unit`.
@@ -763,7 +1052,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     runs.retain(|r| !(r.bare && r.text.is_empty()));
     // Places along a path are the path's: the letters follow one another on it.
     if ours || path.is_some() {
-        return write_text(node, path, &here, runs);
+        return write_text(node, path, &here, runs, ours);
     }
     let mut lines = lines_of(runs, x, y);
     if let Some(pitch) = join_lines(&mut lines, here.font) {
@@ -773,7 +1062,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         let line = lines.pop().unwrap_or(Line { x, y, runs: Vec::new() });
         node.attrs.insert("x".into(), line.x.to_string());
         node.attrs.insert("y".into(), line.y.to_string());
-        return write_text(node, None, &here, line.runs);
+        return write_text(node, None, &here, line.runs, false);
     }
     // Letters in places no one text has are a text for each place.
     let rest = std::mem::take(&mut node.children);
@@ -785,7 +1074,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: Vec::new(), text: String::new() };
         t.attrs.insert("x".into(), line.x.to_string());
         t.attrs.insert("y".into(), line.y.to_string());
-        write_text(&mut t, None, &here, line.runs);
+        write_text(&mut t, None, &here, line.runs, false);
         t
     }).collect();
     node.children.extend(rest);
@@ -890,17 +1179,48 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
 }
 
 /// Write the runs and everything they take from above as this app writes a text.
-fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, runs: Vec<Run>) {
+fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
     let mut named = here.named.clone();
-    let has_tspans = runs.iter().any(|r| !r.bare);
-    // The model keeps one paint for a whole text. Where every letter wears the
-    // same, that is the text's, whichever element said it.
-    let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
-    if let Some(first) = paints.next() && paints.all(|p| p == first) {
-        for p in PAINT.iter().copied().chain(["color"]) {
-            match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+    // For foreign files: where every letter wears the same paint, lift it to
+    // the text element; where runs differ in fill, keep each differing run's
+    // fill (and fill-opacity) on its tspan. For our own saved files (`ours`),
+    // keep the authored text and tspan paints verbatim so round-tripping never
+    // drops or moves a tspan's explicit fill override.
+    if !ours {
+        let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
+        if let Some(first) = paints.next() && paints.all(|p| p == first) {
+            for p in PAINT.iter().copied().chain(["color"]) {
+                match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+            }
         }
     }
+    named.entry("fill").or_insert_with(|| BLACK.into());
+    if !ours {
+        let text_paint = paint_of(&named);
+        for r in &mut runs {
+            let rp = paint_of(&r.named);
+            let same_fill = rp.get("fill") == text_paint.get("fill")
+                && rp.get("fill-opacity") == text_paint.get("fill-opacity");
+            if same_fill {
+                r.attrs.remove("fill");
+                r.attrs.remove("fill-opacity");
+            } else {
+                if let Some(f) = rp.get("fill") {
+                    r.attrs.insert("fill".into(), f.clone());
+                }
+                match rp.get("fill-opacity") {
+                    Some(op) if rp.get("fill").map(|s| !s.eq_ignore_ascii_case("none")).unwrap_or(true) => {
+                        r.attrs.insert("fill-opacity".into(), op.clone());
+                    }
+                    _ => {
+                        r.attrs.remove("fill-opacity");
+                    }
+                }
+                r.bare = false;
+            }
+        }
+    }
+    let has_tspans = runs.iter().any(|r| !r.bare);
     let holder = match path { Some(i) => &mut node.children[i], None => &mut *node };
     holder.children.retain(|c| !matches!(strip_ns(&c.tag), TEXT | "tspan" | "a"));
     if has_tspans {
@@ -909,7 +1229,6 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, runs: Vec<R
     } else {
         holder.text = runs.into_iter().map(|r| r.text).collect();
     }
-    named.entry("fill").or_insert_with(|| BLACK.into());
     write_named(node, &named, PAINT);
     write_named(node, &named, FONT);
 }
@@ -931,42 +1250,90 @@ fn paint_of(named: &HashMap<&'static str, String>) -> HashMap<&'static str, Stri
 /// are in says; `None` for the text itself. `next` is the place waiting for the
 /// next letters.
 fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, ours: bool, next: &mut Place, out: &mut Vec<Run>) {
-    for mut child in std::mem::take(&mut node.children) {
-        match strip_ns(&child.tag) {
-            TEXT => {
-                let text = std::mem::take(&mut child.text);
-                // The file's indentation is no letter, and takes no place.
-                let letters = !text.trim().is_empty() || (here.keep_spaces && !text.contains('\n'));
-                out.push(Run {
-                    attrs: outer.cloned().unwrap_or_default(), named: here.named.clone(), text,
-                    bare: outer.is_none(), keep_spaces: here.keep_spaces,
-                    at: if letters { std::mem::take(next) } else { Place::default() },
-                });
-            }
-            "tspan" | "a" => {
-                let link = strip_ns(&child.tag) == "a";
-                let mut inner = here.clone();
-                open_font(&mut child);
-                take_named(&mut child, &mut inner);
-                if !ours {
-                    tspan_spacing(&mut child, &inner, here.font);
-                    *next = take_place(&mut child, &inner, *next);
-                }
-                let mut says = if link { HashMap::new() } else { child.attrs.clone() };
-                for (p, v) in outer.iter().copied().flatten() {
-                    says.entry(p.clone()).or_insert_with(|| v.clone());
-                }
-                let before = out.len();
-                gather(&mut child, (!link || outer.is_some()).then_some(&says), &inner, ours, next, out);
-                // An empty tspan of the text's own: a paragraph mark.
-                if out.len() == before && outer.is_none() && !link {
+    struct GFrame {
+        outer: Option<HashMap<String, String>>,
+        here: Above,
+        remaining: std::vec::IntoIter<XmlNode>,
+        // Only the root frame keeps non-tspan/non-text children back on `node`.
+        is_root: bool,
+        before_len: usize,
+        emit_empty_if_unchanged: bool,
+        says_if_empty: Option<HashMap<String, String>>,
+    }
+    let root_kids = std::mem::take(&mut node.children);
+    let mut stack = vec![GFrame {
+        outer: outer.cloned(),
+        here: here.clone(),
+        remaining: root_kids.into_iter(),
+        is_root: true,
+        before_len: out.len(),
+        emit_empty_if_unchanged: false,
+        says_if_empty: None,
+    }];
+    while let Some(top) = stack.last_mut() {
+        if let Some(mut child) = top.remaining.next() {
+            match strip_ns(&child.tag) {
+                TEXT => {
+                    let text = std::mem::take(&mut child.text);
+                    // The file's indentation is no letter, and takes no place.
+                    let letters = !text.trim().is_empty() || (top.here.keep_spaces && !text.contains('\n'));
                     out.push(Run {
-                        attrs: says, named: inner.named, text: String::new(), bare: false, keep_spaces: inner.keep_spaces,
-                        at: Place::default(),
+                        attrs: top.outer.clone().unwrap_or_default(),
+                        named: top.here.named.clone(),
+                        text,
+                        bare: top.outer.is_none(),
+                        keep_spaces: top.here.keep_spaces,
+                        at: if letters { std::mem::take(next) } else { Place::default() },
                     });
                 }
+                "tspan" | "a" => {
+                    let link = strip_ns(&child.tag) == "a";
+                    let mut inner = top.here.clone();
+                    open_font(&mut child);
+                    take_named(&mut child, &mut inner);
+                    if !ours {
+                        tspan_spacing(&mut child, &inner, top.here.font);
+                        *next = take_place(&mut child, &inner, *next);
+                    }
+                    let mut says = if link { HashMap::new() } else { child.attrs.clone() };
+                    if let Some(parent_outer) = &top.outer {
+                        for (p, v) in parent_outer {
+                            says.entry(p.clone()).or_insert_with(|| v.clone());
+                        }
+                    }
+                    let parent_outer_none = top.outer.is_none();
+                    let next_outer = (!link || !parent_outer_none).then(|| says.clone());
+                    let emit_empty = parent_outer_none && !link;
+                    let kids = std::mem::take(&mut child.children);
+                    stack.push(GFrame {
+                        outer: next_outer,
+                        here: inner,
+                        remaining: kids.into_iter(),
+                        is_root: false,
+                        before_len: out.len(),
+                        emit_empty_if_unchanged: emit_empty,
+                        says_if_empty: emit_empty.then_some(says),
+                    });
+                }
+                _ => {
+                    if top.is_root {
+                        node.children.push(child);
+                    }
+                }
             }
-            _ => node.children.push(child),
+        } else {
+            let done = stack.pop().unwrap();
+            // An empty tspan of the text's own: a paragraph mark.
+            if done.emit_empty_if_unchanged && out.len() == done.before_len {
+                out.push(Run {
+                    attrs: done.says_if_empty.unwrap_or_default(),
+                    named: done.here.named,
+                    text: String::new(),
+                    bare: false,
+                    keep_spaces: done.here.keep_spaces,
+                    at: Place::default(),
+                });
+            }
         }
     }
 }

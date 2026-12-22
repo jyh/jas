@@ -559,11 +559,26 @@ fn transform_json(t: &Option<Transform>) -> String {
     }
 }
 
+fn tspan_fill_json(fill: &Option<crate::geometry::tspan::TspanFill>) -> String {
+    match fill {
+        None => "null".to_string(),
+        Some(crate::geometry::tspan::TspanFill::None) => "\"none\"".to_string(),
+        Some(crate::geometry::tspan::TspanFill::Paint(f)) => fill_json(&Some(*f)),
+    }
+}
+
 fn tspan_json(t: &crate::geometry::tspan::Tspan) -> String {
     let mut o = JsonObj::new();
     o.opt_num("baseline_shift", t.baseline_shift);
     o.str_val("content", &t.content);
     o.opt_num("dx", t.dx);
+    // Per-tspan fill is additive: emitted only when set (`"none"` or a Fill
+    // object), so every golden and frozen Windows baseline written before the
+    // field existed stays byte-identical (same convention as `text_anchor`,
+    // `stroke.miter_limit`, and binary slot 51).
+    if t.fill.is_some() {
+        o.raw("fill", tspan_fill_json(&t.fill));
+    }
     o.opt_str("font_family", &t.font_family);
     o.opt_num("font_size", t.font_size);
     o.opt_str("font_style", &t.font_style);
@@ -1392,12 +1407,23 @@ fn parse_tspan_id(v: &serde_json::Value) -> u32 {
     d as u32
 }
 
+fn parse_tspan_fill(v: &serde_json::Value) -> Option<crate::geometry::tspan::TspanFill> {
+    if v.is_null() {
+        return None;
+    }
+    if v.as_str() == Some("none") {
+        return Some(crate::geometry::tspan::TspanFill::None);
+    }
+    parse_fill(v).map(crate::geometry::tspan::TspanFill::Paint)
+}
+
 fn parse_tspan(v: &serde_json::Value) -> crate::geometry::tspan::Tspan {
     crate::geometry::tspan::Tspan {
         id: parse_tspan_id(&v["id"]),
         content: v["content"].as_str().unwrap_or("").to_string(),
         baseline_shift: v["baseline_shift"].as_f64(),
         dx: v["dx"].as_f64(),
+        fill: parse_tspan_fill(&v["fill"]),
         font_family: parse_str_opt(&v["font_family"]),
         font_size: v["font_size"].as_f64(),
         font_style: parse_str_opt(&v["font_style"]),
@@ -3263,12 +3289,19 @@ mod tests {
         assert!(fields.len() > 40, "the field census read too little of tspan.rs: {fields:?}");
         let text = parse_element(&serde_json::json!({
             "type": "text", "x": 0.0, "y": 0.0, "font_size": 12.0,
-            "tspans": [{"id": 1, "content": "t"}],
+            "tspans": [{"id": 1, "content": "t", "fill": "none"}],
         }));
         let emitted: serde_json::Value = serde_json::from_str(&element_json(&text)).unwrap();
         let mut keys: Vec<String> = emitted["tspans"][0].as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(keys, fields, "tspan_json's keys differ from Tspan's fields");
+        // Additive identity omission: `fill: None` (inherit) omits `"fill"`.
+        let plain = parse_element(&serde_json::json!({
+            "type": "text", "x": 0.0, "y": 0.0, "font_size": 12.0,
+            "tspans": [{"id": 1, "content": "t"}],
+        }));
+        let plain_emitted: serde_json::Value = serde_json::from_str(&element_json(&plain)).unwrap();
+        assert!(plain_emitted["tspans"][0].as_object().unwrap().get("fill").is_none());
     }
 
     /// SITE: `text_decoration_json` — the element-wide `text_decoration` list.

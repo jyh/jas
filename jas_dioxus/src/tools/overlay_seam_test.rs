@@ -99,6 +99,18 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
         let mut t = tool(id);
         let mut m = model_with_a_selected_rect();
 
+        // Row 529: `artboard`'s outline preview only draws when
+        // `update_while_dragging` is OFF (when ON, the artboard moves live on
+        // the document and no outline overlay is needed). Before row 529,
+        // `draw_overlay` omitted `active_document`, so `not null` falsely
+        // opened the guard even with `update_while_dragging = true`. Turn it
+        // off here so the outline preview legitimately exercises the seam.
+        if id == "artboard" {
+            let mut doc = m.document().clone();
+            doc.artboard_options.update_while_dragging = false;
+            m.with_txn(|mm| mm.set_document(doc));
+        }
+
         // BOTH gestures, because tools guard on different ones: a marquee
         // needs a DRAG, while `blob_brush` / `eyedropper` gate a cursor
         // ornament on `has_hovered`, which a non-dragging move is what sets.
@@ -419,4 +431,32 @@ fn a_turned_text_is_one_session_with_its_handle_in_place() {
     let mut m = model(doc(&format!("<path d=\"M100,200 L300,200\" fill=\"none\" stroke=\"rgb(0,0,0)\"{turned}/>")));
     click(&mut t, &mut m, (75.0, 225.0));
     assert!((offset(&m) - 0.5).abs() < 1e-6, "the text starts where it was pressed: {}", offset(&m));
+}
+
+/// An artboard that moves with the pointer has no outline beside it, and one that
+/// waits for the release has it where it will go (ARTBOARD_TOOL.md "Update while
+/// dragging"). The guard reads the open document: an overlay that was not told of one
+/// drew the outline whatever the preference said.
+#[test]
+fn a_dragged_artboard_has_an_outline_only_when_it_does_not_move_live() {
+    for live in [true, false] {
+        let mut m = model_with_a_selected_rect();
+        let mut doc = m.document().clone();
+        let mut a = crate::document::artboard::Artboard::default_with_id("A".into());
+        (a.x, a.y, a.width, a.height) = (0.0, 0.0, 200.0, 200.0);
+        doc.artboards = vec![a];
+        doc.artboard_options.update_while_dragging = live;
+        m.with_txn(|mm| mm.set_document(doc));
+        let mut t = tool("artboard");
+        t.activate(&mut m);
+        t.set_document_facts(&serde_json::json!({"artboards_panel_selection_ids": ["A"]}));
+        t.on_press(&mut m, 100.0, 100.0, false, false);
+        t.on_move(&mut m, 160.0, 140.0, false, false, true);
+        let outlines: Vec<_> = overlay_of(&t, &m).iter().filter_map(|c| match c {
+            Command::StrokeRect { rect, .. } if rect.w == 200.0 && rect.h == 200.0 => Some((rect.x, rect.y)),
+            _ => None,
+        }).collect();
+        assert_eq!(outlines, if live { vec![] } else { vec![(60.0, 40.0)] }, "moving live: {live}");
+        assert_eq!(m.document().artboards[0].x, if live { 60.0 } else { 0.0 }, "control: the artboard itself, {live}");
+    }
 }

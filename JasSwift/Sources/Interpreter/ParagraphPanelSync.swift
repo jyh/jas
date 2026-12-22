@@ -198,6 +198,7 @@ public func ensureParagraphWrapper(_ tspans: inout [Tspan]) -> [Int] {
         let demoted = Tspan(
             id: src.id, content: src.content,
             baselineShift: src.baselineShift, dx: src.dx,
+            fill: src.fill,
             fontFamily: src.fontFamily, fontSize: src.fontSize,
             fontStyle: src.fontStyle, fontVariant: src.fontVariant,
             fontWeight: src.fontWeight,
@@ -240,6 +241,7 @@ public func withJasRole(_ t: Tspan, _ role: String?) -> Tspan {
     Tspan(
         id: t.id, content: t.content,
         baselineShift: t.baselineShift, dx: t.dx,
+        fill: t.fill,
         fontFamily: t.fontFamily, fontSize: t.fontSize,
         fontStyle: t.fontStyle, fontVariant: t.fontVariant,
         fontWeight: t.fontWeight,
@@ -292,6 +294,7 @@ public func withParagraphAttrs(
     Tspan(
         id: t.id, content: t.content,
         baselineShift: t.baselineShift, dx: t.dx,
+        fill: t.fill,
         fontFamily: t.fontFamily, fontSize: t.fontSize,
         fontStyle: t.fontStyle, fontVariant: t.fontVariant,
         fontWeight: t.fontWeight,

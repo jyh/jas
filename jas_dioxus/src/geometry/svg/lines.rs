@@ -22,7 +22,7 @@
 
 use super::foreign::TEXT;
 use super::{escape_xml, fmt, px, strip_ns, XmlNode};
-use crate::algorithms::text_runs::layout_as_drawn;
+use crate::algorithms::text_runs::{layout_as_drawn, layout_as_drawn_uncased};
 use crate::geometry::element::TextElem;
 
 /// The mark on a text whose lines are placed.
@@ -50,7 +50,13 @@ pub(super) fn place(e: &TextElem, y: f64) -> Option<Placed> {
     if !e.is_area_text() && !paragraphs && !e.tspans.iter().any(|t| t.content.contains('\n')) {
         return None;
     }
-    let layout = layout_as_drawn(e, &crate::text_measure::face_measurer);
+    // A case transform that changes how many characters there are (e.g. "ß" ->
+    // "SS") is not laid out cased here: the places count the source characters
+    // the file holds. Mirrors Swift `SvgLines.swift`.
+    let mut layout = layout_as_drawn(e, &crate::text_measure::face_measurer);
+    if layout.char_count != e.content().chars().count() {
+        layout = layout_as_drawn_uncased(e, &crate::text_measure::face_measurer);
+    }
     let top = layout.lines.first()?.baseline_y;
     let lines: Vec<Line> = layout.lines.iter().map(|l| Line {
         start: l.start,
@@ -96,11 +102,20 @@ fn is_place(n: &XmlNode) -> bool {
 /// Whether any letters under `node` are given a place. (`dx` says none: this
 /// app writes a tspan's own.)
 pub(super) fn has_places(node: &XmlNode) -> bool {
-    node.children.iter().any(|c| match strip_ns(&c.tag) {
-        "tspan" => ["x", "y", "dy"].iter().any(|p| c.attrs.contains_key(*p)) || has_places(c),
-        "a" => has_places(c),
-        _ => false,
-    })
+    let mut stack: Vec<&XmlNode> = node.children.iter().collect();
+    while let Some(c) = stack.pop() {
+        match strip_ns(&c.tag) {
+            "tspan" => {
+                if ["x", "y", "dy"].iter().any(|p| c.attrs.contains_key(*p)) {
+                    return true;
+                }
+                stack.extend(c.children.iter());
+            }
+            "a" => stack.extend(c.children.iter()),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Take the places out of a text this app placed: its words again, in the
@@ -108,29 +123,74 @@ pub(super) fn has_places(node: &XmlNode) -> bool {
 /// keeps the tspan that says so, and not its place. Outside a place a line end
 /// is an editor's indentation: the model's own are each in one.
 pub(super) fn take_away(node: &mut XmlNode) {
-    let placed = is_place(node);
-    let mut kept: Vec<XmlNode> = Vec::new();
+    struct Frame {
+        elem: Option<XmlNode>,
+        placed: bool,
+        remaining: std::vec::IntoIter<XmlNode>,
+        kept: Vec<XmlNode>,
+        unwrap: bool,
+    }
     let put = |kept: &mut Vec<XmlNode>, text: String| match kept.last_mut() {
         Some(last) if last.tag == TEXT => last.text.push_str(&text),
         _ => kept.push(XmlNode { tag: TEXT.into(), attrs: Default::default(), children: Vec::new(), text }),
     };
-    for mut c in std::mem::take(&mut node.children) {
-        if is_place(&c) {
-            take_away(&mut c);
-            for mut inside in std::mem::take(&mut c.children) {
-                if inside.tag == TEXT { put(&mut kept, std::mem::take(&mut inside.text)) } else { kept.push(inside) }
-            }
-        } else if c.tag == TEXT {
-            if placed || !(c.text.contains('\n') && c.text.trim().is_empty()) { put(&mut kept, std::mem::take(&mut c.text)); }
-        } else {
-            if matches!(strip_ns(&c.tag), "tspan" | "a") {
+    let root_placed = is_place(node);
+    let root_kids = std::mem::take(&mut node.children);
+    let mut stack = vec![Frame {
+        elem: None,
+        placed: root_placed,
+        remaining: root_kids.into_iter(),
+        kept: Vec::new(),
+        unwrap: false,
+    }];
+    while let Some(top) = stack.last_mut() {
+        if let Some(mut c) = top.remaining.next() {
+            if is_place(&c) {
+                let kids = std::mem::take(&mut c.children);
+                stack.push(Frame {
+                    elem: Some(c),
+                    placed: true,
+                    remaining: kids.into_iter(),
+                    kept: Vec::new(),
+                    unwrap: true,
+                });
+            } else if c.tag == TEXT {
+                if top.placed || !(c.text.contains('\n') && c.text.trim().is_empty()) {
+                    put(&mut top.kept, std::mem::take(&mut c.text));
+                }
+            } else if matches!(strip_ns(&c.tag), "tspan" | "a") {
                 for p in ["x", "y"] { c.attrs.remove(p); }
-                take_away(&mut c);
+                let kids = std::mem::take(&mut c.children);
+                stack.push(Frame {
+                    elem: Some(c),
+                    placed: false,
+                    remaining: kids.into_iter(),
+                    kept: Vec::new(),
+                    unwrap: false,
+                });
+            } else {
+                top.kept.push(c);
             }
-            kept.push(c);
+        } else {
+            let done = stack.pop().unwrap();
+            if let Some(parent) = stack.last_mut() {
+                if done.unwrap {
+                    for mut inside in done.kept {
+                        if inside.tag == TEXT {
+                            put(&mut parent.kept, std::mem::take(&mut inside.text));
+                        } else {
+                            parent.kept.push(inside);
+                        }
+                    }
+                } else if let Some(mut el) = done.elem {
+                    el.children = done.kept;
+                    parent.kept.push(el);
+                }
+            } else {
+                node.children = done.kept;
+            }
         }
     }
-    node.children = kept;
 }
 
 #[cfg(test)]
@@ -187,6 +247,17 @@ mod tests {
             r#"<tspan x="10" y="50">wwww </tspan><tspan x="10" y="74">wwww</tspan>"#,
             r#"<tspan display="none">&#10;</tspan><tspan x="10" y="98">w</tspan>"#));
         assert_eq!(words(&svg_to_document(&document_to_svg(&d))), [("wwww wwww\nw".to_string(), false)]);
+    }
+
+    /// A letter that is two in capitals moves no line: the places count the letters
+    /// the file holds, not those the canvas draws.
+    #[test]
+    fn a_letter_that_is_two_in_capitals_moves_no_line() {
+        let d = doc(&format!(r#"<text x="10" y="50" xml:space="preserve" text-transform="uppercase" {FOUR}>aß&#10;bcd&#10;e</text>"#));
+        assert_eq!(saved(&d), concat!(
+            r#"<tspan x="10" y="50">aß</tspan><tspan display="none">&#10;</tspan><tspan x="10" y="74">bcd</tspan>"#,
+            r#"<tspan display="none">&#10;</tspan><tspan x="10" y="98">e</tspan>"#));
+        assert_eq!(words(&svg_to_document(&document_to_svg(&d))), [("aß\nbcd\ne".to_string(), false)]);
     }
 
     /// A styled run that wraps is cut at the wrap and is one run again.

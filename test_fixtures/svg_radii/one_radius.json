@@ -1,0 +1,75 @@
+{
+  "_doc": "Shared SVG one-radius (<rect>, <ellipse>) and currentColor import corpus (row 591b). Each case pairs a source SVG with an explicit twin SVG; Rust, Swift, and Python must parse each pair into identical canonical test JSON.",
+  "cases": [
+    {
+      "name": "rect_rx_and_ry",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"8\" ry=\"8\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"8\" ry=\"8\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "ellipse_rx_and_ry",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"20\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"20\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "rect_rx_alone",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"8\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"8\" ry=\"8\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "rect_ry_alone",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" ry=\"8\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"8\" ry=\"8\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "rect_rx_auto_ry_given",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"auto\" ry=\"8\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"8\" ry=\"8\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "rect_rx_given_ry_zero",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"8\" ry=\"0\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"8\" ry=\"0\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "ellipse_rx_alone",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"20\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "ellipse_ry_alone",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" ry=\"20\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"20\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "ellipse_rx_given_ry_auto",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"auto\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"20\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "ellipse_rx_given_ry_zero",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"0\" fill=\"#000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"0\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "currentcolor_from_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g color=\"#00ff00\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"currentColor\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#00ff00\"/></g></svg>"
+    },
+    {
+      "name": "color_currentcolor_in_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g color=\"#00ff00\"><g color=\"currentColor\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"currentColor\"/></g></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><g><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#00ff00\"/></g></g></svg>"
+    },
+    {
+      "name": "currentcolor_own_color",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" color=\"#00ff00\" fill=\"currentColor\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "stroke_currentcolor",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g color=\"#00ff00\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"none\" stroke=\"currentColor\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"none\" stroke=\"#00ff00\"/></g></svg>"
+    }
+  ]
+}

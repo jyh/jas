@@ -49,16 +49,21 @@ LANGUAGES: list = []
 # decodes with the locale codec, which is cp1252 on Windows and mangles any
 # non-ASCII a lane emits. See the runner note in
 # `cross_language_algorithms.py` for the failure this actually caused.
+CRATE = os.path.join(REPO_ROOT, "jas_dioxus")
+
+
 def run_rust(args: list[str]) -> str:
     result = subprocess.run(
-        ["cargo", "run", "--bin", "workspace_roundtrip",
-         "-q", "--"] + args,
-        cwd=os.path.join(REPO_ROOT, "jas_dioxus"),
+        [lane_report.rust_tool("workspace_roundtrip", CRATE)] + args,
+        cwd=CRATE,
         capture_output=True, text=True, encoding="utf-8", timeout=30,
     )
     if result.returncode != 0:
         raise RuntimeError(f"Rust failed: {result.stderr}")
     return result.stdout
+
+
+SWIFT_PACKAGE = os.path.join(REPO_ROOT, "JasSwift")
 
 
 def run_swift(args: list[str]) -> str:
@@ -67,8 +72,8 @@ def run_swift(args: list[str]) -> str:
         # and the CI `swift build` pre-build — a roundtrip's output is
         # opt-level-independent, and release-only left the binary to compile
         # on-demand inside the 60s timeout (finding #25).
-        ["swift", "run", "WorkspaceRoundtrip"] + args,
-        cwd=os.path.join(REPO_ROOT, "JasSwift"),
+        [lane_report.swift_tool("WorkspaceRoundtrip", SWIFT_PACKAGE)] + args,
+        cwd=SWIFT_PACKAGE,
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     if result.returncode != 0:

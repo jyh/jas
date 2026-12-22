@@ -238,11 +238,13 @@ KNOWN_GAP_KEYS_KEY = "_known_gap_keys"
 # rather than deferred again.
 # ---------------------------------------------------------------
 
+CRATE = os.path.join(REPO_ROOT, "jas_dioxus")
+
+
 def run_rust(algo, fixture_path):
     result = subprocess.run(
-        ["cargo", "run", "--bin", "algorithm_roundtrip",
-         "--no-default-features", "--", algo, fixture_path],
-        cwd=os.path.join(REPO_ROOT, "jas_dioxus"),
+        [lane_report.rust_tool("algorithm_roundtrip", CRATE, "--no-default-features"), algo, fixture_path],
+        cwd=CRATE,
         capture_output=True, text=True, encoding="utf-8", timeout=30,
     )
     if result.returncode != 0:
@@ -250,10 +252,13 @@ def run_rust(algo, fixture_path):
     return result.stdout
 
 
+SWIFT_PACKAGE = os.path.join(REPO_ROOT, "JasSwift")
+
+
 def run_swift(algo, fixture_path):
     result = subprocess.run(
-        ["swift", "run", "AlgorithmRoundtrip", algo, fixture_path],
-        cwd=os.path.join(REPO_ROOT, "JasSwift"),
+        [lane_report.swift_tool("AlgorithmRoundtrip", SWIFT_PACKAGE), algo, fixture_path],
+        cwd=SWIFT_PACKAGE,
         capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
     if result.returncode != 0:

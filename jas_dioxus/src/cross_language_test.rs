@@ -2462,6 +2462,35 @@ pub(crate) mod tests {
             let alone = format!("{}<text x=\"{}\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" stroke=\"none\" {blue}>€</text>", boxed(blue, &[('A', 0.0), ('B', b)], 0.0), 20.0 + euro);
             cases.push((name, faces(glyf(), 0.0, 0.0), text(how, "A€B"), alone, "A€B"));
         }
+        // A variable TrueType font (fvar + avar + gvar with IUP and composite shift) prints each
+        // weight with its own instanced outlines and widths, without faking bold with a stroke.
+        {
+            let reg = std::rc::Rc::new(boxes::font(&boxes::variable_tables()).expect("variable font"));
+            let bold = std::rc::Rc::new(reg.at_weight(700).expect("variable bold"));
+            let var_faces: crate::geometry::pdf::Faces = std::rc::Rc::new(move |font: &str| {
+                if !font.ends_with("Boxes") { return vec![]; }
+                let file = if font.contains(" 700 ") || font.contains(" bold ") { bold.clone() } else { reg.clone() };
+                vec![PrintedFace { file, thicker: 0.0, slant: 0.0, only: None }]
+            });
+            let bold_boxed = |letters: &[(char, f64)]| letters.iter().map(|(c, pen)| {
+                let (x, w, h) = match c { 'A' => (4.0, 20.0, 30.0), 'B' => (18.0, 20.0, 30.0), _ => (4.0, 32.0, 32.0) };
+                format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" stroke=\"none\" {blue}/>", 20.0 + pen + x, 60.0 - h, w, h)
+            }).collect::<String>();
+            cases.push((
+                "variable weight",
+                var_faces.clone(),
+                text(&format!("font-weight=\"bold\" {blue}"), "A B"),
+                bold_boxed(&[('A', 0.0), ('B', 40.0)]),
+                "A B",
+            ));
+            cases.push((
+                "two weights of one variable font",
+                var_faces,
+                text(blue, "A<tspan font-weight=\"bold\">B</tspan>"),
+                format!("{}{}", boxed(blue, &[('A', 0.0)], 0.0), bold_boxed(&[('B', 26.68)])),
+                "AB",
+            ));
+        }
         let mut wrong = vec![];
         for (name, faces, drawn, same_as, reads) in &cases {
             let (pdf, twin) = (document_to_pdf_in(&open(drawn), faces), crate::geometry::pdf::document_to_pdf(&open(same_as)));
@@ -2487,6 +2516,38 @@ pub(crate) mod tests {
         };
         let (none, cut, whole) = (held("none"), held("subset"), held("complete"));
         assert!(none.is_empty() && cut.len() == 1 && whole.len() == 1 && cut < whole, "{none:?} {cut:?} {whole:?}");
+    }
+
+    /// Row 613: Skia's bold named instance (`gvar`) prints into PDF with its own bold
+    /// outlines and widths (distinct from Regular, readable by `pdftotext`).
+    #[test]
+    fn a_variable_face_skia_bold_prints_as_bold() {
+        use crate::geometry::{font_file::FontFile, pdf::{document_to_pdf_in, Faces, PrintedFace}};
+        use crate::painter::corpus::apart;
+        let Ok(bytes) = std::fs::read("/System/Library/Fonts/Supplemental/Skia.ttf") else { return };
+        let reg = std::rc::Rc::new(FontFile::read(&bytes, "Skia-Regular").expect("Skia-Regular"));
+        let bold = std::rc::Rc::new(FontFile::read(&bytes, "Skia-Regular_Bold").expect("Skia-Regular_Bold"));
+        let make_faces = |file: std::rc::Rc<FontFile>| -> Faces {
+            std::rc::Rc::new(move |font: &str| {
+                if font.ends_with("Skia") { vec![PrintedFace { file: file.clone(), thicker: 0.0, slant: 0.0, only: None }] } else { vec![] }
+            })
+        };
+        let doc = crate::geometry::svg::svg_to_document(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\"><g>\
+             <text x=\"20\" y=\"60\" font-family=\"Skia\" font-size=\"24\" font-weight=\"bold\" fill=\"rgb(30,60,90)\" stroke=\"none\">Skia, its own bold</text>\
+             </g></svg>",
+        );
+        let pdf_bold = document_to_pdf_in(&doc, &make_faces(bold));
+        let pdf_reg = document_to_pdf_in(&doc, &make_faces(reg));
+        assert!(String::from_utf8_lossy(&pdf_bold).contains("+Skia-Regular_Bold"), "PDF embeds Skia-Regular_Bold");
+        let (Some((w, px_bold)), Some((_, px_reg))) = (drawn_page(&pdf_bold), drawn_page(&pdf_reg)) else { return };
+        let ink = |px: &[u8]| px.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
+        let (ink_bold, ink_reg) = (ink(&px_bold), ink(&px_reg));
+        assert!(ink_bold > ink_reg + 150, "Skia Bold ({ink_bold} inked) should be noticeably heavier than Regular ({ink_reg} inked)");
+        let off = apart(w, 3, &px_bold, &px_reg);
+        assert!(off > 100, "Skia Bold vs Regular differed by only {off} pixels");
+        let Some(said) = of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf_bold) else { return };
+        assert_eq!(String::from_utf8_lossy(&said).trim(), "Skia, its own bold");
     }
 
     /// THE PRINTED PAGE IS THE DRAWING (PRINT.md, What is printed): the corpora
@@ -9692,7 +9753,7 @@ pub(crate) mod tests {
                 visibility: Visibility::Outline,
                 mask: Some(Box::new(Mask {
                     subtree: Box::new(Element::Rect(RectElem {
-                        x: 1.0, y: 2.0, width: 3.0, height: 4.0, rx: 0.0, ry: 0.0,
+                        x: 1.5, y: 3.0, width: 4.5, height: 6.0, rx: 0.0, ry: 0.0,
                         fill: Some(Fill::new(Color::Rgb { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })),
                         stroke: None,
                         common: CommonProps::default(),
@@ -11036,6 +11097,50 @@ pub(crate) mod tests {
             loaded > 0,
             "no case in the grid separates (x + w) - x from w: the subject is not loaded"
         );
+    }
+
+    // Runs test_fixtures/text_bounds/styled_point_text_bounds.json — point-text
+    // bounds for tracked, kerned, scaled, shifted, styled, uppercased, and
+    // paragraph-indented text across Rust, Swift, and Python.
+    #[test]
+    fn styled_point_text_bounds_follow_the_law() {
+        use crate::geometry::element::{CommonProps, Element, TextElem};
+        use crate::geometry::svg::svg_to_document;
+        let raw = read_fixture("text_bounds/styled_point_text_bounds.json");
+        let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let plain_cw = |size: f64| -> f64 {
+            let te = TextElem::from_string(
+                0.0, 0.0, "a", "Courier New", size, "normal", "normal", "none",
+                0.0, 0.0, None, None, CommonProps::default(),
+            );
+            Element::Text(te).bounds().2
+        };
+        let (cw30, cw21, cw60) = (plain_cw(30.0), plain_cw(21.0), plain_cw(60.0));
+        let cases = fx["cases"].as_array().unwrap();
+        assert!(cases.len() >= 9);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\"><g>{}</g></svg>",
+                c["svg"].as_str().unwrap()
+            );
+            let doc = svg_to_document(&svg);
+            let Element::Text(te) = doc.layers[0].children().unwrap()[0].as_ref() else {
+                panic!("{name}: expected Text element");
+            };
+            let (bx, by, bw, bh) = Element::Text(te.clone()).bounds();
+            let want_l = c["left_base"].as_f64().unwrap() + c["left_cw30"].as_f64().unwrap() * cw30;
+            let want_t = c["top"].as_f64().unwrap();
+            let want_w = c["width_base"].as_f64().unwrap()
+                + c["width_cw30"].as_f64().unwrap() * cw30
+                + c["width_cw21"].as_f64().unwrap() * cw21
+                + c["width_cw60"].as_f64().unwrap() * cw60;
+            let want_h = c["height"].as_f64().unwrap();
+            assert!((bx - want_l).abs() < 1e-4, "{name}: left {bx}, want {want_l}");
+            assert!((by - want_t).abs() < 1e-4, "{name}: top {by}, want {want_t}");
+            assert!((bw - want_w).abs() < 1e-4, "{name}: width {bw}, want {want_w}");
+            assert!((bh - want_h).abs() < 1e-4, "{name}: height {bh}, want {want_h}");
+        }
     }
 
     // Runs test_fixtures/brush_overrides/effective_brush.json — the effective

@@ -41,14 +41,15 @@ func hyphenationBiasInt(_ v: Double) -> Int {
 public func buildParagraphSegments(
     tspans: [Tspan],
     content: String,
-    isArea: Bool
+    isArea: Bool,
+    shown: [String]? = nil
 ) -> [ParagraphSegment] {
     let totalChars = content.count
     var segs: [ParagraphSegment] = []
     var cursor = 0
     var current: ParagraphSegment? = nil
-    for t in tspans {
-        let bodyChars = t.content.count
+    for (ti, t) in tspans.enumerated() {
+        let bodyChars = (shown != nil && ti < shown!.count) ? shown![ti].count : t.content.count
         if t.jasRole == "paragraph" {
             if var seg = current {
                 seg.charEnd = cursor

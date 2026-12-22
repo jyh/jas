@@ -252,3 +252,50 @@ def test_deep_groups_10000_open_save_reopen():
         c_reopened = svg_mod.svg_to_document(c_saved)
         assert _max_container_depth(c_reopened) <= 64
         assert len([e for (e, _) in _walk_with_ctm(c_reopened) if isinstance(e, Rect)]) == 1
+
+
+def test_row574_use_chains_and_deep_non_containers_open_save_click():
+    """Row 574: deep <use> chains (expanded and live) and 10,000 nested
+    non-container XML tags (<defs>, <unknown>, <symbol>, <tspan>) must open,
+    save, and hit-test without RecursionError."""
+    from workspace_interpreter.doc_primitives import hit_test, hit_test_deep, register_document
+
+    h = '<svg xmlns="http://www.w3.org/2000/svg" width="100pt" height="100pt" viewBox="0 0 100 100">'
+    leaf = '<rect x="10" y="10" width="20" height="20" fill="rgb(255,0,0)" stroke="none"/>'
+    sib = '<rect x="80" y="80" width="1" height="1" fill="rgb(0,0,255)" stroke="none"/>'
+
+    # 1. 10,000 nested <g> hit-test (open + save + click)
+    g10k = h + "<g>" * 10000 + leaf + "</g>" * 10000 + "</svg>"
+    doc10k = svg_mod.svg_to_document(g10k)
+    assert _max_container_depth(doc10k) <= 64
+    register_document(doc10k)
+    assert hit_test(15.0, 15.0) is not None
+    assert hit_test_deep(15.0, 15.0) is not None
+
+    # 2. Expanded & live <use> chains
+    defs_exp = '<g id="v0" opacity="0.999">' + '<g opacity="0.999">' * 45 + leaf + sib + "</g>" * 45 + "</g>"
+    for i in range(1, 50):
+        defs_exp += f'<g id="v{i}" opacity="0.999">' + '<g opacity="0.999">' * 45 + f'<use href="#v{i - 1}"/>' + sib + "</g>" * 45 + "</g>"
+    use_exp = h + f'<defs>{defs_exp}</defs><use href="#v49"/></svg>'
+
+    defs_live = '<g id="s0" opacity="0.999">' + '<g opacity="0.999">' * 58 + leaf + sib + "</g>" * 58 + "</g>"
+    for i in range(1, 31):
+        defs_live += f'<g id="s{i}" opacity="0.999">' + '<g opacity="0.999">' * 58 + f'<use href="#s{i - 1}"/>' + sib + "</g>" * 58 + "</g>"
+    live_use = h + f'<defs>{defs_live}</defs><use href="#s30"/></svg>'
+
+    for label, svg in (("use_expand_opacity", use_exp), ("live_use_1800", live_use)):
+        doc = svg_mod.svg_to_document(svg)
+        saved = svg_mod.document_to_svg(doc)
+        assert saved, f"{label}: empty save"
+        register_document(doc)
+        assert hit_test(15.0, 15.0) is not None, f"{label}: hit_test missed"
+        assert hit_test_deep(15.0, 15.0) is not None, f"{label}: hit_test_deep missed"
+
+    # 3. 10,000 nested non-container tags
+    for tag in ("defs", "foo", "symbol"):
+        svg = h + f"<{tag}>" * 10000 + leaf + f"</{tag}>" * 10000 + "</svg>"
+        doc = svg_mod.svg_to_document(svg)
+        assert svg_mod.document_to_svg(doc)
+    tspan_svg = h + "<text>" + "<tspan>" * 10000 + "hi" + "</tspan>" * 10000 + "</text></svg>"
+    tdoc = svg_mod.svg_to_document(tspan_svg)
+    assert svg_mod.document_to_svg(tdoc)

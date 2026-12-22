@@ -467,7 +467,9 @@ fn emit_text_piece(
 /// line's baseline; then the list markers. The router admits only what this
 /// draws (`runs_need_legacy`).
 fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextElem, eff: f64) {
-    if e.fill.is_none() && e.stroke.is_none() { return }
+    let has_any_fill = e.fill.is_some()
+        || e.tspans.iter().any(|t| matches!(t.fill, Some(crate::geometry::tspan::TspanFill::Paint(_))));
+    if !has_any_fill && e.stroke.is_none() { return; }
     let real = |face: &crate::algorithms::text_runs::RunFace| {
         let (font, size) = walk_font(face);
         crate::text_measure::try_make_measurer(&font, size)
@@ -484,6 +486,8 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
     }
     for line in plan.lines {
         for r in line.runs {
+            let rf = e.tspans[r.tspan].effective_fill(&e.fill);
+            if rf.is_none() && e.stroke.is_none() { continue; }
             // The plan resolves the run's size (a baseline shift scales it).
             let (font, _) = tspan_font(e, &e.tspans[r.tspan]);
             let (x, y) = (e.x + r.x, e.y + line.baseline_y + r.dy);
@@ -495,7 +499,7 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
                 emit_text_piece(
                     p,
                     &TextRun::FastRun { font, size: r.size, text: r.text, letter_spacing: 0.0, x: 0.0, y: 0.0 },
-                    e.fill.as_ref(),
+                    rf.as_ref(),
                     e.stroke.as_ref(),
                     eff,
                 );
@@ -505,14 +509,13 @@ fn emit_laid_out_runs(p: &mut dyn Painter, e: &crate::geometry::element::TextEle
             emit_text_piece(
                 p,
                 &TextRun::FastRun { font, size: r.size, text: r.text, letter_spacing: plan.letter_spacing, x, y },
-                e.fill.as_ref(),
+                rf.as_ref(),
                 e.stroke.as_ref(),
                 eff,
             );
         }
     }
-    // The plan's decoration lines, stroked in the fill as node 20 strokes a
-    // flat text's (legacy's `draw_text_decorations`).
+    // The plan's decoration lines and list markers keep the element's own fill.
     if let Some(f) = e.fill.as_ref() {
         let brush = Brush::Solid(f.color);
         for d in &plan.decorations {
@@ -668,8 +671,7 @@ fn emit_measured_lines(
     };
     let leading = crate::algorithms::text_runs::leading(e, size);
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
-    let segments = crate::algorithms::text_layout_paragraph::build_segments_from_text(
-        &e.tspans, &content, e.is_area_text());
+    let segments = crate::algorithms::text_runs::build_cased_segments(e, &content);
     let widths = crate::algorithms::text_layout::letter_widths(&content, measure);
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
         &content, max_w, leading, &segments, measure, Some(&widths));
@@ -789,7 +791,9 @@ fn tspan_needs_legacy(t: &crate::geometry::tspan::Tspan) -> bool {
 /// where it starts, each line it wears in its frame. What the element says of its
 /// spacing or its scale is not, beside such a range ([`takes_the_runs`]).
 fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextElem, eff: f64) {
-    if e.fill.is_none() && e.stroke.is_none() { return }
+    let has_any_fill = e.fill.is_some()
+        || e.tspans.iter().any(|t| matches!(t.fill, Some(crate::geometry::tspan::TspanFill::Paint(_))));
+    if !has_any_fill && e.stroke.is_none() { return; }
     // ⛔ A RANGE THAT CANNOT BE MEASURED ENDS THE LINE. The router refused any
     // element whose own font does not resolve, so this is a range's: after it every
     // place would be a guess, and nothing more is drawn.
@@ -815,17 +819,18 @@ fn emit_segmented_text(p: &mut dyn Painter, e: &crate::geometry::element::TextEl
                 .multiply(&t.transform.unwrap_or(super::Transform::IDENTITY))
                 .multiply(&super::Transform { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 }));
         }
+        let rf = t.effective_fill(&e.fill);
         emit_text_piece(
             p,
             &TextRun::FastRun { font, size, text: t.content.clone(), letter_spacing: 0.0, x: sx, y: sy },
-            e.fill.as_ref(),
+            rf.as_ref(),
             e.stroke.as_ref(),
             eff,
         );
-        if let (Some(width), Some(f)) = (width, e.fill.as_ref()) {
-            let (brush, alpha) = (Brush::Solid(f.color), eff * f.opacity);
+        if let (Some(width), Some(ef)) = (width, e.fill.as_ref()) {
+            let brush = Brush::Solid(ef.color);
             for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, size) {
-                emit_text_line(p, sx, sx + width, sy + below, thick, &brush, alpha);
+                emit_text_line(p, sx, sx + width, sy + below, thick, &brush, eff * ef.opacity);
             }
         }
         if framed { p.pop_state(); }

@@ -238,3 +238,32 @@ private func loadTool(_ id: String) -> YamlTool? {
     let bmp = makeBitmapContext()
     tool.drawOverlay(ctx, bmp)
 }
+
+/// An artboard that moves with the pointer has no outline beside it, and one that
+/// waits for the release has it where it will go (ARTBOARD_TOOL.md "Update while
+/// dragging"). Twin of Rust `a_dragged_artboard_has_an_outline_only_when_it_does_not_move_live`.
+@Test func aDraggedArtboardHasAnOutlineOnlyWhenItDoesNotMoveLive() throws {
+    for live in [true, false] {
+        let ws = try #require(WorkspaceData.load())
+        let spec = try #require((ws.data["tools"] as? [String: Any])?["artboard"] as? [String: Any])
+        let tool = try #require(YamlTool.fromWorkspaceTool(spec))
+        let model = Model(document: Document(
+            layers: [Layer(children: [])], selectedLayer: 0, selection: [],
+            artboards: [Artboard(id: "A", name: "A", x: 0, y: 0, width: 200, height: 200)],
+            artboardOptions: ArtboardOptions(fadeRegionOutsideArtboard: true, updateWhileDragging: live)))
+        let ctx = makeCtxFor(model)
+        tool.activate(ctx)
+        tool.setDocumentFacts(["artboards_panel_selection_ids": ["A"]])
+        tool.onPress(ctx, x: 100, y: 100, shift: false, alt: false)
+        tool.onMove(ctx, x: 160, y: 140, shift: false, alt: false, dragging: true)
+        let size = 300, bmp = makeBitmapContext(size)
+        tool.drawOverlay(ctx, bmp)
+        // The column at 170 is off every handle, and an outline crosses it whether it
+        // stands at the pointer's place (60) or, drawn beside an artboard that has
+        // already moved, at twice it (120).
+        let data = try #require(bmp.data).assumingMemoryBound(to: UInt8.self)
+        let inked = (0..<size).filter { data[($0 * size + 170) * 4 + 3] > 0 }
+        #expect(inked.isEmpty == live, "moving live: \(live), rows \(inked)")
+        #expect(model.document.artboards[0].x == (live ? 60 : 0), "control: the artboard itself")
+    }
+}

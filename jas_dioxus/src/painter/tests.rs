@@ -303,3 +303,89 @@ fn the_r6c_scope_line_is_the_same_in_the_amendment_the_ruling_and_the_gate() {
         assert!(flat.contains(LINE), "{rel} does not carry the ratified r.6c line: {LINE:?}");
     }
 }
+
+#[test]
+fn open_zero_length_subpaths_rewrites_closed_and_degenerate_dots() {
+    use super::{open_zero_length_subpaths, PathCommand as P};
+
+    // Closed zero-length subpath `M x y Z` becomes open `M x y L x y`.
+    let mz = [P::MoveTo { x: 120.0, y: 104.0 }, P::ClosePath];
+    assert_eq!(
+        open_zero_length_subpaths(&mz).as_ref(),
+        &[P::MoveTo { x: 120.0, y: 104.0 }, P::LineTo { x: 120.0, y: 104.0 }]
+    );
+
+    // Closed zero-length subpath with explicit zero-length segment `M x y L x y Z`.
+    let mlz = [
+        P::MoveTo { x: 120.0, y: 104.0 },
+        P::LineTo { x: 120.0, y: 104.0 },
+        P::ClosePath,
+    ];
+    assert_eq!(
+        open_zero_length_subpaths(&mlz).as_ref(),
+        &[P::MoveTo { x: 120.0, y: 104.0 }, P::LineTo { x: 120.0, y: 104.0 }]
+    );
+
+    // Zero-length closed curve subpath.
+    let mcz = [
+        P::MoveTo { x: 50.0, y: 60.0 },
+        P::CurveTo { x1: 50.0, y1: 60.0, x2: 50.0, y2: 60.0, x: 50.0, y: 60.0 },
+        P::ClosePath,
+    ];
+    assert_eq!(
+        open_zero_length_subpaths(&mcz).as_ref(),
+        &[P::MoveTo { x: 50.0, y: 60.0 }, P::LineTo { x: 50.0, y: 60.0 }]
+    );
+
+    // Bare MoveTo stays untouched (no segment or close).
+    let m_only = [P::MoveTo { x: 120.0, y: 104.0 }];
+    assert!(matches!(open_zero_length_subpaths(&m_only), std::borrow::Cow::Borrowed(_)));
+
+    // Already open `M x y L x y` stays untouched without allocation.
+    let ml = [P::MoveTo { x: 120.0, y: 104.0 }, P::LineTo { x: 120.0, y: 104.0 }];
+    assert!(matches!(open_zero_length_subpaths(&ml), std::borrow::Cow::Borrowed(_)));
+
+    // Non-zero closed polygon stays closed without allocation.
+    let poly = [
+        P::MoveTo { x: 0.0, y: 0.0 },
+        P::LineTo { x: 10.0, y: 0.0 },
+        P::LineTo { x: 0.0, y: 10.0 },
+        P::ClosePath,
+    ];
+    assert!(matches!(open_zero_length_subpaths(&poly), std::borrow::Cow::Borrowed(_)));
+
+    // Mixed path: non-zero closed subpath preserved, zero-length closed subpath opened.
+    let mixed = [
+        P::MoveTo { x: 0.0, y: 0.0 },
+        P::LineTo { x: 10.0, y: 0.0 },
+        P::ClosePath,
+        P::MoveTo { x: 120.0, y: 104.0 },
+        P::ClosePath,
+    ];
+    assert_eq!(
+        open_zero_length_subpaths(&mixed).as_ref(),
+        &[
+            P::MoveTo { x: 0.0, y: 0.0 },
+            P::LineTo { x: 10.0, y: 0.0 },
+            P::ClosePath,
+            P::MoveTo { x: 120.0, y: 104.0 },
+            P::LineTo { x: 120.0, y: 104.0 },
+        ]
+    );
+
+    // Closed zero-length subpath followed directly by LineTo without MoveTo.
+    let z_then_l = [
+        P::MoveTo { x: 10.0, y: 20.0 },
+        P::ClosePath,
+        P::LineTo { x: 50.0, y: 20.0 },
+    ];
+    assert_eq!(
+        open_zero_length_subpaths(&z_then_l).as_ref(),
+        &[
+            P::MoveTo { x: 10.0, y: 20.0 },
+            P::LineTo { x: 10.0, y: 20.0 },
+            P::MoveTo { x: 10.0, y: 20.0 },
+            P::LineTo { x: 50.0, y: 20.0 },
+        ]
+    );
+}

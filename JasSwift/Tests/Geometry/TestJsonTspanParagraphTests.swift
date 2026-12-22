@@ -62,9 +62,14 @@ private func textDocJson(_ tspan: [String: Any]) -> String {
     }
     let fields = Set(Mirror(reflecting: Tspan(content: "t")).children.compactMap { $0.label.map(snake) })
     #expect(fields.count > 40, "the field census read too little of Tspan: \(fields.sorted())")
-    guard let back = firstTspan(documentToTestJson(testJsonToDocument(textDocJson(["id": 1, "content": "t"])))) else {
+    guard let back = firstTspan(documentToTestJson(testJsonToDocument(textDocJson(["id": 1, "content": "t", "fill": "none"])))) else {
         Issue.record("no tspan in the emitted document"); return
     }
     let keys = Set(back.keys)
     #expect(keys == fields, "writer only: \(keys.subtracting(fields).sorted()); struct only: \(fields.subtracting(keys).sorted())")
+    // Additive identity omission: nil fill (inherit) omits "fill".
+    guard let plain = firstTspan(documentToTestJson(testJsonToDocument(textDocJson(["id": 1, "content": "t"])))) else {
+        Issue.record("no plain tspan in the emitted document"); return
+    }
+    #expect(plain["fill"] == nil, "nil fill should be omitted from test_json")
 }

@@ -511,6 +511,17 @@ private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") |
 /// `tspanSvg` around its content already written as XML.
 private func tspanSvg(_ t: Tspan, around body: String) -> String {
     var attrs = ""
+    if let fill = t.fill {
+        switch fill {
+        case .noFill:
+            attrs += " fill=\"none\""
+        case .paint(let f):
+            attrs += " fill=\"\(colorStr(f.color))\""
+            if f.opacity < 1.0 {
+                attrs += " fill-opacity=\"\(fmt(f.opacity))\""
+            }
+        }
+    }
     if let v = t.fontFamily {
         attrs += " font-family=\"\(escapeXml(v))\""
     }
@@ -703,33 +714,40 @@ private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (C
 }
 
 private func collectStdGradients(
-    _ node: XMLElement,
+    _ root: XMLElement,
     inheritedColor: (Color, Double)? = nil,
     into out: inout [String: StdGradientDef]
 ) {
-    let hereColor = nodeCurrentColor(node, inheritedColor)
-    let tag = node.localName ?? ""
-    if tag == "linearGradient" || tag == "radialGradient",
-       let id = node.attribute(forName: "id")?.stringValue {
-        var stops: [GradientStop] = []
-        for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
-            let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
-            let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
-            guard let off = parsed else { continue }
-            let stopCur = nodeCurrentColor(c, hereColor)
-            let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
-            let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
-            stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
-                                      location: min(max(off, 0), 1) * 100, midpointToNext: 50))
+    var stack: [(XMLElement, (Color, Double)?)] = [(root, inheritedColor)]
+    while let (node, parentColor) = stack.popLast() {
+        let hereColor = nodeCurrentColor(node, parentColor)
+        let tag = node.localName ?? ""
+        if tag == "linearGradient" || tag == "radialGradient",
+           let id = node.said("id") {
+            var stops: [GradientStop] = []
+            for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
+                let raw = (c.attribute(forName: "offset")?.stringValue ?? "0").trimmingCharacters(in: .whitespaces)
+                let parsed: Double? = raw.hasSuffix("%") ? Double(raw.dropLast().trimmingCharacters(in: .whitespaces)).map { $0 / 100 } : Double(raw)
+                guard let off = parsed else { continue }
+                let stopCur = nodeCurrentColor(c, hereColor)
+                let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
+                let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
+                stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
+                                          location: min(max(off, 0), 1) * 100, midpointToNext: 50))
+            }
+            var attrs: [String: String] = [:]
+            for a in node.attributes ?? [] { if let n = a.name, let v = a.stringValue { attrs[n] = v } }
+            out[id] = StdGradientDef(radial: tag == "radialGradient",
+                                     userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
+                                     attrs: attrs, stops: stops)
         }
-        var attrs: [String: String] = [:]
-        for a in node.attributes ?? [] { if let n = a.name, let v = a.stringValue { attrs[n] = v } }
-        out[id] = StdGradientDef(radial: tag == "radialGradient",
-                                 userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
-                                 attrs: attrs, stops: stops)
-    }
-    for case let c as XMLElement in node.children ?? [] {
-        collectStdGradients(c, inheritedColor: hereColor, into: &out)
+        if let kids = node.children {
+            for child in kids.reversed() {
+                if let c = child as? XMLElement {
+                    stack.append((c, hereColor))
+                }
+            }
+        }
     }
 }
 
@@ -977,49 +995,178 @@ private func addStandardGradients(_ elem: Element, _ out: String) -> String {
     return out
 }
 
+private func isIdentityTransform(_ t: Transform) -> Bool {
+    abs(t.a - 1) < 1e-9 && abs(t.b) < 1e-9 && abs(t.c) < 1e-9
+        && abs(t.d - 1) < 1e-9 && abs(t.e) < 1e-9 && abs(t.f) < 1e-9
+}
+
+private func invertSvgTransform(_ t: Transform) -> Transform? {
+    let det = t.a * t.d - t.b * t.c
+    guard abs(det) > 1e-12 else { return nil }
+    return Transform(
+        a: t.d / det, b: -t.b / det, c: -t.c / det, d: t.a / det,
+        e: (t.c * t.f - t.d * t.e) / det, f: (t.b * t.e - t.a * t.f) / det
+    )
+}
+
+private func transformAABB(_ b: (Double, Double, Double, Double), _ tf: Transform?) -> (Double, Double, Double, Double) {
+    let (bx, by, bw, bh) = b
+    guard let t = tf else { return (bx, by, max(bw, 0), max(bh, 0)) }
+    let corners = [(bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh)]
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    for (x, y) in corners {
+        let wx = t.a * x + t.c * y + t.e
+        let wy = t.b * x + t.d * y + t.f
+        minX = min(minX, wx); minY = min(minY, wy)
+        maxX = max(maxX, wx); maxY = max(maxY, wy)
+    }
+    return (minX, minY, max(maxX - minX, 0), max(maxY - minY, 0))
+}
+
+private func unionBBox(_ acc: (Double, Double, Double, Double)?, _ b: (Double, Double, Double, Double)) -> (Double, Double, Double, Double)? {
+    guard b.2 > 0 && b.3 > 0 else { return acc }
+    guard let a = acc else { return b }
+    let x0 = min(a.0, b.0), y0 = min(a.1, b.1)
+    let x1 = max(a.0 + a.2, b.0 + b.2), y1 = max(a.1 + a.3, b.1 + b.3)
+    return (x0, y0, x1 - x0, y1 - y0)
+}
+
+/// Extra stroke padding needed when `gradientBBox` returns unstroked bounds.
+private func maskStrokePad(_ elem: Element) -> Double {
+    switch elem {
+    case .rect(let r): return (r.stroke?.width ?? 0) * 2
+    case .ellipse(let e): return (e.stroke?.width ?? 0) * 2
+    case .polygon(let p): return (p.stroke?.width ?? 0) * 2
+    case .polyline(let p): return (p.stroke?.width ?? 0) * 2
+    case .group(let g): return g.children.reduce(0.0) { max($0, maskStrokePad($1)) }
+    case .layer(let l): return l.children.reduce(0.0) { max($0, maskStrokePad($1)) }
+    case .line, .path, .text, .textPath, .live: return 0
+    }
+}
+
 /// During an export, serialize `elem.mask` as `<mask id="jas-mN" ...>` in
 /// `<defs>` and return ` mask="url(#jas-mN)"` (enabled) or
 /// ` jas:mask="url(#jas-mN)"` (disabled, so other SVG viewers do not apply
-/// a disabled mask). Mirrors Rust `export_mask_attr`.
+/// a disabled mask). Row 607 PR A + row 564 PR B. Mirrors Rust `export_mask_attr`.
 private func exportMaskAttr(_ elem: Element) -> String {
     guard let mask = elem.mask, let box = SvgExportDefs.box else { return "" }
     box.maskSeq += 1
-    let id = "jas-m\(box.maskSeq)"
-    let subtreeXml = elementSvg(mask.subtreeElement, indent: "      ")
-    let (ex, ey, ew, eh) = gradientBBox(elem)
-    let mb = mask.subtreeElement.bounds
-    let (mx, my, mw, mh): (Double, Double, Double, Double)
-    if let t = mask.subtreeElement.transform {
-        let corners = [
-            (mb.x, mb.y),
-            (mb.x + mb.width, mb.y),
-            (mb.x, mb.y + mb.height),
-            (mb.x + mb.width, mb.y + mb.height),
-        ]
-        var minX = Double.infinity, minY = Double.infinity
-        var maxX = -Double.infinity, maxY = -Double.infinity
-        for (x, y) in corners {
-            let wx = t.a * x + t.c * y + t.e
-            let wy = t.b * x + t.d * y + t.f
-            minX = min(minX, wx); minY = min(minY, wy)
-            maxX = max(maxX, wx); maxY = max(maxY, wy)
+    let seq = box.maskSeq
+    let id = "jas-m\(seq)"
+
+    let elemTf = elem.transform
+    let undoTf: Transform?
+    if mask.linked {
+        undoTf = nil
+    } else {
+        let raw: Transform?
+        if let e = elemTf {
+            raw = invertSvgTransform(e).map { eInv in
+                mask.unlinkTransform.map { eInv.multiply($0) } ?? eInv
+            }
+        } else {
+            raw = mask.unlinkTransform
         }
-        (mx, my, mw, mh) = (minX, minY, max(maxX - minX, 0), max(maxY - minY, 0))
-    } else {
-        (mx, my, mw, mh) = (mb.x, mb.y, max(mb.width, 0), max(mb.height, 0))
+        undoTf = raw.flatMap { isIdentityTransform($0) ? nil : $0 }
     }
-    let (ux, uy, uw, uh): (Double, Double, Double, Double)
-    if ew > 0 && eh > 0 && mw > 0 && mh > 0 {
-        let x0 = min(ex, mx), y0 = min(ey, my)
-        let x1 = max(ex + ew, mx + mw), y1 = max(ey + eh, my + mh)
-        (ux, uy, uw, uh) = (x0, y0, x1 - x0, y1 - y0)
-    } else if mw > 0 && mh > 0 {
-        (ux, uy, uw, uh) = (mx, my, mw, mh)
-    } else if ew > 0 && eh > 0 {
-        (ux, uy, uw, uh) = (ex, ey, ew, eh)
-    } else {
-        (ux, uy, uw, uh) = (0, 0, 1, 1)
+
+    var (ex, ey, ew, eh) = gradientBBox(elem)
+    let pad = maskStrokePad(elem)
+    if pad > 0 && ew >= 0 && eh >= 0 {
+        ex -= pad; ey -= pad; ew += pad * 2; eh += pad * 2
     }
+
+    let subTf = mask.subtreeElement.transform
+    let subLocalTf: Transform?
+    switch (undoTf, subTf) {
+    case (let u?, let s?): subLocalTf = u.multiply(s)
+    case (let u?, nil): subLocalTf = u
+    case (nil, let s?): subLocalTf = s
+    case (nil, nil): subLocalTf = nil
+    }
+    let mb = mask.subtreeElement.bounds
+    let subBounds = (mb.x, mb.y, mb.width, mb.height)
+    let maskLocalBox = transformAABB(subBounds, subLocalTf)
+
+    var revealBoxLocal: (Double, Double, Double, Double)? = nil
+    var revealHoleXml: String? = nil
+    if !mask.clip && !mask.invert {
+        let maskXf = mask.linked ? elemTf : mask.unlinkTransform
+        let parentTf: Transform?
+        switch (maskXf, subTf) {
+        case (let m?, let s?): parentTf = m.multiply(s)
+        case (let m?, nil): parentTf = m
+        case (nil, let s?): parentTf = s
+        case (nil, nil): parentTf = nil
+        }
+        let (pbx, pby, pbw, pbh) = transformAABB(subBounds, parentTf)
+        if pbw > 0 && pbh > 0 {
+            if let e = elemTf {
+                if let eInv = invertSvgTransform(e) {
+                    let corners = [
+                        (pbx, pby), (pbx + pbw, pby),
+                        (pbx + pbw, pby + pbh), (pbx, pby + pbh),
+                    ]
+                    let mapped = corners.map { (x, y) in
+                        (eInv.a * x + eInv.c * y + eInv.e, eInv.b * x + eInv.d * y + eInv.f)
+                    }
+                    let minX = mapped.map { $0.0 }.min()!
+                    let minY = mapped.map { $0.1 }.min()!
+                    let maxX = mapped.map { $0.0 }.max()!
+                    let maxY = mapped.map { $0.1 }.max()!
+                    revealBoxLocal = (minX, minY, max(maxX - minX, 0), max(maxY - minY, 0))
+                    if abs(e.b) < 1e-9 && abs(e.c) < 1e-9 {
+                        revealHoleXml = "      <rect x=\"\(fmt(px(minX)))\" y=\"\(fmt(px(minY)))\" width=\"\(fmt(px(max(maxX - minX, 0))))\" height=\"\(fmt(px(max(maxY - minY, 0))))\" fill=\"rgb(0,0,0)\" stroke=\"none\" data-jas-mask-helper=\"bbox\"/>"
+                    } else {
+                        let pts = mapped.map { "\(fmt(px($0.0))),\(fmt(px($0.1)))" }.joined(separator: " ")
+                        revealHoleXml = "      <polygon points=\"\(pts)\" fill=\"rgb(0,0,0)\" stroke=\"none\" data-jas-mask-helper=\"bbox\"/>"
+                    }
+                }
+            } else {
+                revealBoxLocal = (pbx, pby, pbw, pbh)
+                revealHoleXml = "      <rect x=\"\(fmt(px(pbx)))\" y=\"\(fmt(px(pby)))\" width=\"\(fmt(px(pbw)))\" height=\"\(fmt(px(pbh)))\" fill=\"rgb(0,0,0)\" stroke=\"none\" data-jas-mask-helper=\"bbox\"/>"
+            }
+        }
+    }
+
+    var acc = unionBBox(nil, (ex, ey, ew, eh))
+    acc = unionBBox(acc, maskLocalBox)
+    if let rb = revealBoxLocal { acc = unionBBox(acc, rb) }
+    let (ux, uy, uw, uh) = acc ?? (0, 0, 1, 1)
+
+    let needsFilter = mask.invert || !mask.clip
+    let subIndent: String
+    switch (needsFilter, undoTf != nil) {
+    case (false, false): subIndent = "      "
+    case (true, false), (false, true): subIndent = "        "
+    case (true, true): subIndent = "          "
+    }
+    var inner = elementSvg(mask.subtreeElement, indent: subIndent)
+    if let u = undoTf {
+        let gIndent = needsFilter ? "        " : "      "
+        inner = "\(gIndent)<g transform=\"\(matrixValue(u))\" data-jas-mask-helper=\"unlink\">\n\(inner)\n\(gIndent)</g>"
+    }
+
+    var filterXml: String? = nil
+    let body: String
+    if needsFilter {
+        let fid = "jas-mf\(seq)"
+        let values = mask.invert
+            ? "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"
+            : "0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"
+        filterXml = "    <filter id=\"\(fid)\" filterUnits=\"userSpaceOnUse\" x=\"\(fmt(px(ux)))\" y=\"\(fmt(px(uy)))\" width=\"\(fmt(px(uw)))\" height=\"\(fmt(px(uh)))\" color-interpolation-filters=\"sRGB\"><feColorMatrix type=\"matrix\" values=\"\(values)\"/></filter>"
+        let ground = "      <rect x=\"\(fmt(px(ux)))\" y=\"\(fmt(px(uy)))\" width=\"\(fmt(px(uw)))\" height=\"\(fmt(px(uh)))\" fill=\"rgb(255,255,255)\" stroke=\"none\" data-jas-mask-helper=\"ground\"/>"
+        let wrapped = "      <g filter=\"url(#\(fid))\" data-jas-mask-helper=\"subtree\">\n\(inner)\n      </g>"
+        if let hole = revealHoleXml {
+            body = "\(ground)\n\(hole)\n\(wrapped)"
+        } else {
+            body = "\(ground)\n\(wrapped)"
+        }
+    } else {
+        body = inner
+    }
+
     var flags = ""
     if !mask.clip { flags += " jas:clip=\"false\"" }
     if mask.invert { flags += " jas:invert=\"true\"" }
@@ -1031,8 +1178,9 @@ private func exportMaskAttr(_ elem: Element) -> String {
     let maskXml =
         "    <mask id=\"\(id)\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\"" +
         " x=\"\(fmt(px(ux)))\" y=\"\(fmt(px(uy)))\" width=\"\(fmt(px(uw)))\" height=\"\(fmt(px(uh)))\"\(flags)>\n" +
-        "\(subtreeXml)\n" +
+        "\(body)\n" +
         "    </mask>"
+    if let fx = filterXml { box.defs.append(fx) }
     box.defs.append(maskXml)
     return mask.disabled ? " jas:mask=\"url(#\(id))\"" : " mask=\"url(#\(id))\""
 }
@@ -1610,21 +1758,41 @@ private func isOldJasSvg(_ root: XMLElement) -> Bool {
     var hasInkLayer = false
     var hasInkMeta = false
 
-    func walk(_ el: XMLElement) {
-        if el.uri == jasNs || (el.name?.hasPrefix("jas:") ?? false) {
-            hasJas = true
-        }
-        if let namespaces = el.namespaces {
+    // Iterative walk carrying active prefix->URI bindings so we never call
+    // Foundation's O(depth) `el.uri` / `a.uri` ancestor walk on deep trees.
+    var stack: [(XMLElement, [String: String])] = [(root, [:])]
+    while let (el, parentNs) = stack.popLast() {
+        var nsMap = parentNs
+        if let namespaces = el.namespaces, !namespaces.isEmpty {
             for ns in namespaces {
-                if ns.stringValue == jasNs { hasJas = true }
-                if ns.stringValue == inkNs { hasInkNs = true }
+                let uri = ns.stringValue ?? ""
+                if uri == jasNs { hasJas = true }
+                if uri == inkNs { hasInkNs = true }
+                nsMap[ns.name ?? ""] = uri
             }
         }
+        let elName = el.name ?? ""
+        if elName.hasPrefix("jas:") {
+            hasJas = true
+        } else if let colon = elName.firstIndex(of: ":") {
+            if nsMap[String(elName[..<colon])] == jasNs { hasJas = true }
+        } else if nsMap[""] == jasNs {
+            hasJas = true
+        }
+        let isG = el.localName == "g"
         if let attrs = el.attributes {
             for a in attrs {
                 let name = a.name ?? ""
-                let local = a.localName ?? ""
-                let uri = a.uri ?? ""
+                let local: String
+                let uri: String
+                if let colon = name.firstIndex(of: ":") {
+                    let prefix = String(name[..<colon])
+                    local = String(name[name.index(after: colon)...])
+                    uri = nsMap[prefix] ?? ""
+                } else {
+                    local = name
+                    uri = ""
+                }
                 if uri == jasNs || name.hasPrefix("jas:") || name.hasPrefix("urn:jas:1:") || name.hasPrefix("data-jas-") {
                     hasJas = true
                 }
@@ -1632,7 +1800,7 @@ private func isOldJasSvg(_ root: XMLElement) -> Bool {
                     || (uri == sodNs && local == "docname") || name == "sodipodi:docname" {
                     hasInkMeta = true
                 }
-                if el.localName == "g"
+                if isG
                     && ((uri == inkNs && local == "groupmode") || name == "inkscape:groupmode")
                     && a.stringValue == "layer" {
                     hasInkLayer = true
@@ -1642,13 +1810,12 @@ private func isOldJasSvg(_ root: XMLElement) -> Bool {
         if let children = el.children {
             for child in children {
                 if let sub = child as? XMLElement {
-                    walk(sub)
+                    stack.append((sub, nsMap))
                 }
             }
         }
     }
 
-    walk(root)
     return hasJas || (hasInkNs && hasInkLayer && !hasInkMeta)
 }
 
@@ -1924,12 +2091,22 @@ private func emValue(_ raw: String) -> Double? {
 
 /// A `<tspan>` as one or more Tspans (a multi-value `rotate` splits it), each
 /// carrying the per-range character attributes `tspanSvg` writes.
+private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
+    guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
+    if val.trimmingCharacters(in: .whitespaces).lowercased() == "none" {
+        return .noFill
+    }
+    return parseFill(node).map { .paint($0) }
+}
+
 private func parseTspan(_ node: XMLElement) -> [Tspan] {
     let a = { (name: String) in node.attribute(forName: name)?.stringValue }
+    let fill = parseTspanFill(node)
     return parseTspanLayout(node).map { t in
         mergeFields(t,
             baselineShift: .some(a("baseline-shift").flatMap(tspanBaselineShift)),
             dx: .some(a("dx").flatMap(emValue)),
+            fill: .some(fill),
             fontVariant: .some(a("font-variant")),
             jasAaMode: .some(a("jas:aa-mode")),
             jasFractionalWidths: .some(a("jas:fractional-widths").map { $0 == "true" }),
@@ -2143,6 +2320,7 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
         t = Tspan(
             id: UInt32(i), content: t.content,
             baselineShift: t.baselineShift, dx: t.dx,
+            fill: t.fill,
             fontFamily: t.fontFamily, fontSize: t.fontSize,
             fontStyle: t.fontStyle, fontVariant: t.fontVariant,
             fontWeight: t.fontWeight,
@@ -2917,10 +3095,18 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     defer { state.visitingMasks.remove(maskId) }
 
     if forceDisabled || isJasSavedMask(mNode) {
-        var children: [Element] = []
-        for case let child as XMLElement in mNode.children ?? [] {
-            if let parsed = parseElement(child) { children.append(parsed) }
+        func collectJasMaskChildren(_ node: XMLElement, into out: inout [Element]) {
+            for case let child as XMLElement in node.children ?? [] {
+                switch child.attribute(forName: "data-jas-mask-helper")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                case "ground", "bbox": continue
+                case "subtree", "unlink": collectJasMaskChildren(child, into: &out)
+                default:
+                    if let parsed = parseElement(child) { out.append(parsed) }
+                }
+            }
         }
+        var children: [Element] = []
+        collectJasMaskChildren(mNode, into: &children)
         let subtree: Element = children.count == 1 ? children[0] : .group(Group(children: children))
         let clip = mNode.attribute(forName: "jas:clip")?.stringValue != "false"
         let invert = mNode.attribute(forName: "jas:invert")?.stringValue == "true"
@@ -3010,10 +3196,39 @@ private func stripOuterPropsForMaskWrapper(_ elem: Element) -> (inner: Element, 
     return (inner, t, op, bm, vis)
 }
 
+private func resolveVpClip(_ node: XMLElement) -> Mask? {
+    guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty else { return nil }
+    if raw == "empty" {
+        return Mask(subtreeElement: .group(Group(children: [])),
+                    clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+    }
+    let parts = raw.split(whereSeparator: { $0.isWhitespace }).compactMap { Double($0) }
+    guard parts.count == 4,
+          parts.allSatisfy({ $0.isFinite }),
+          parts[2] > 0, parts[3] > 0 else { return nil }
+    let rect = Element.rect(Rect(
+        x: toPt(parts[0]), y: toPt(parts[1]),
+        width: toPt(parts[2]), height: toPt(parts[3]),
+        fill: Fill(color: .white, opacity: 1.0), stroke: nil
+    ))
+    return Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+}
+
 private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Element {
-    let clipMask: Mask? = node.attribute(forName: "clip-path")?.stringValue
+    let explicitClip: Mask? = node.attribute(forName: "clip-path")?.stringValue
         .flatMap(paintUrlId)
         .flatMap { resolveClipPath($0, target: elem) }
+    let clipMask: Mask?
+    if var vp = resolveVpClip(node), let ex = explicitClip {
+        vp = Mask(subtreeElement: withMask(vp.subtreeElement, mask: ex),
+                  clip: vp.clip, invert: vp.invert, disabled: vp.disabled,
+                  linked: vp.linked, unlinkTransform: vp.unlinkTransform)
+        clipMask = vp
+    } else {
+        clipMask = resolveVpClip(node) ?? explicitClip
+    }
     let savedMask: Mask?
     if let jv = node.attribute(forName: "jas:mask")?.stringValue, let id = paintUrlId(jv) {
         savedMask = resolveMaskNode(id, target: elem, forceDisabled: true)
@@ -3437,7 +3652,7 @@ func svgRootElement(_ svg: String) -> XMLElement? {
 
 // MARK: - Deep nested group flattening (Row 615)
 
-private let maxGroupDepth = 64
+let maxGroupDepth = 64
 private let flattenUseCloneLimit = 100_000
 private let flattenInheritedAttrs: [String] = [
     "fill", "fill-opacity", "fill-rule",
@@ -3455,7 +3670,7 @@ private let flattenNonVisualTags: Set<String> = [
     "clipPath", "mask", "filter", "pattern", "marker",
 ]
 
-private func flattenParseStyleMap(_ style: String) -> [String: String] {
+func flattenParseStyleMap(_ style: String) -> [String: String] {
     var map: [String: String] = [:]
     for item in style.split(separator: ";", omittingEmptySubsequences: false) {
         guard let colon = item.firstIndex(of: ":") else { continue }
@@ -3541,9 +3756,11 @@ private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]
     return raw
 }
 
-private func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
+/// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
+/// or `auto`, which a browser draws whole too.
+func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
     let ov = flattenAttrOrStyle(elem, styleMap, "overflow")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return ov != "visible"
+    return ov != "visible" && ov != "auto"
 }
 
 private func hasDeepGroup(_ root: XMLElement) -> Bool {
@@ -4069,6 +4286,10 @@ public func svgToDocument(_ svg: String) -> Document {
     flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
     settleForeignSvg(root, unit: rootUserUnitPt(root))
+    // Row 574: `<use>` expansion during `settleForeignSvg` can compose shallow
+    // definitions into >64 nested groups; flatten a second time (fast no-op
+    // when depth <= 64).
+    flattenDeepGroups(root)
     var gradients: [String: StdGradientDef] = [:]
     collectStdGradients(root, into: &gradients)
     resolveStdGradientHrefs(&gradients)
@@ -4354,8 +4575,8 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
             var pushedAbove = false
             if !rules.isEmpty {
                 let me = CssElement(
-                    tag: node.localName ?? node.name ?? "", id: node.attribute(forName: "id")?.stringValue,
-                    classes: Set((node.attribute(forName: "class")?.stringValue ?? "").split(whereSeparator: \.isWhitespace).map(String.init)))
+                    tag: node.localName ?? node.name ?? "", id: node.said("id"),
+                    classes: Set((node.said("class") ?? "").split(whereSeparator: \.isWhitespace).map(String.init)))
                 for rule in rules where cssSelects(rule.steps[...], me, above[...]) {
                     for (i, d) in rule.decls.enumerated() {
                         offer(d.prop, (d.important ? 3 : 1, rule.weight, rule.order, i), d.value)
@@ -4364,7 +4585,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                 above.append(me)
                 pushedAbove = true
             }
-            if let style = node.attribute(forName: "style")?.stringValue {
+            if let style = node.said("style") {
                 for (i, d) in parseCssDeclarations(style).enumerated() {
                     offer(d.prop, (d.important ? 4 : 2, 0, 0, i), d.value)
                 }

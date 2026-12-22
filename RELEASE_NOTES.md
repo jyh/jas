@@ -13,6 +13,26 @@ take it.
 
 ---
 
+*No entry was written between 2026-08-31 and 2026-12-19, though what a document
+renders changed often in that time. They are being written from the merged pull
+requests; until then this page is not complete for those months.*
+
+## 2026-12-19 — a mask's light counts (macOS app), and another program's masks are read (every app)
+
+**Affects:** in the macOS app, every document with an opacity mask whose artwork
+is painted in **anything but white**. In every app, SVG files of other programs
+that hold a `<mask>`.
+
+**What changed.** The macOS app weighed a mask by its artwork's raw alpha, so a
+black mask hid nothing. It now weighs it by its light, as the browser app does:
+black hides, white shows, gray does a part of each (BT.601 on the premultiplied
+colour), on the screen and in the PDF. And opening an SVG reads `mask="url(#…)"`
+as an opacity mask, where it was left out with a notice.
+
+**Pinned by:** `test_fixtures/paint/masks.json` (the black and dark-grey cases),
+`MaskCompositeIsolationTests`, and `test_fixtures/svg_masks/masks_open.json`, which
+Rust, Swift and the reference all read.
+
 ## 2026-08-31 — nested opacity compounds, and a masked element is no longer dimmed twice (macOS app)
 
 **Affects:** in the macOS app, every document with **opacity anywhere but on a
@@ -86,8 +106,8 @@ a black-opaque mask should read as fully transparent, a white one as fully
 opaque, a gray one as partial. The macOS app composites the artwork's **raw
 alpha** instead, so a mask painted in anything but white still differs from the
 browser, which promotes to luminance. This entry moves the arm from doing
-nothing to doing the browser's own fallback; the luminance difference is
-recorded and not yet closed.
+nothing to doing the browser's own fallback; the luminance difference was
+closed on 2026-12-19 (the entry above).
 
 **Pinned by:** `MaskCompositeIsolationTests.aClipInMaskErasesWhereTheArtworkIsAbsent`
 and `…anInvertedMaskErasesWhereTheArtworkIs`.

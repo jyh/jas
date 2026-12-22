@@ -393,7 +393,7 @@ fn pack_tspan(t: &crate::geometry::tspan::Tspan) -> Value {
         ]),
         None => vnil(),
     };
-    Value::Array(vec![
+    let mut arr = vec![
         vuint(t.id as usize),
         vstr(&t.content),
         opt_f64(t.baseline_shift),
@@ -445,7 +445,16 @@ fn pack_tspan(t: &crate::geometry::tspan::Tspan) -> Value {
         opt_f64(t.jas_hyphenate_zone),
         opt_f64(t.jas_hyphenate_bias),
         opt_bool(t.jas_hyphenate_capitalized),
-    ])
+    ];
+    // Slot 51: three-state per-range fill override (omitted when None/inherit
+    // so existing binary wire goldens stay byte-identical).
+    if let Some(fill) = &t.fill {
+        arr.push(match fill {
+            crate::geometry::tspan::TspanFill::None => vstr("none"),
+            crate::geometry::tspan::TspanFill::Paint(f) => pack_fill(&Some(*f)),
+        });
+    }
+    Value::Array(arr)
 }
 
 /// Inverse of `pack_tspan`. Tolerant of trailing field additions:
@@ -471,11 +480,19 @@ fn unpack_tspan(v: &Value) -> Result<crate::geometry::tspan::Tspan, String> {
         }),
         _ => None,
     };
+    let fill = match get(51) {
+        Value::Nil => None,
+        Value::String(s) if s.as_str() == Some("none") => {
+            Some(crate::geometry::tspan::TspanFill::None)
+        }
+        other => unpack_fill(other)?.map(crate::geometry::tspan::TspanFill::Paint),
+    };
     Ok(Tspan {
         id,
         content,
         baseline_shift: as_opt_f64(get(2))?,
         dx: as_opt_f64(get(3))?,
+        fill,
         font_family: as_opt_str(get(4))?,
         font_size: as_opt_f64(get(5))?,
         font_style: as_opt_str(get(6))?,
@@ -2387,6 +2404,10 @@ mod tests {
             id: 7,
             content: "hi".to_string(),
             baseline_shift: Some(1.5), dx: Some(2.5),
+            fill: Some(crate::geometry::tspan::TspanFill::Paint(Fill {
+                color: Color::rgb(1.0, 0.0, 0.0),
+                opacity: 0.75,
+            })),
             font_family: Some("Georgia".to_string()), font_size: Some(13.5),
             font_style: Some("italic".to_string()),
             font_variant: Some("small-caps".to_string()),

@@ -39,7 +39,19 @@ pick() {
   # shapes apart in the message. That use is driven by the message arms.
   if [ -n "$_b" ] \
      && [ "$_b" != "0000000000000000000000000000000000000000" ] \
-     && git merge-base --is-ancestor "$_b" HEAD 2>/dev/null; then
+     && git merge-base --is-ancestor "$_b" HEAD 2>/dev/null \
+     && [ "$_b" != "$(git rev-parse HEAD)" ]; then
+    # ⛔ A PUSH THAT MERGES THE DEFAULT BRANCH IN (row 280's siblings; found on saltbench #270, 2026-12-20): BEFORE..HEAD
+    #   then holds the mainline's own commits, scanned when they landed, and saltbench's delta gate re-flagged lines its
+    #   ratchets accept (1,132 commits, three accepted lines). When the merge-base with origin/main is NOT under BEFORE, this
+    #   push brought the mainline in, and what is new is what the branch adds over it. The self-test's r4 arms drive it.
+    _mb=$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null || true)
+    if [ -n "$_mb" ] && [ "$_mb" != "$(git rev-parse HEAD)" ] \
+       && ! git merge-base --is-ancestor "$_mb" "$_b" 2>/dev/null; then
+      echo "this push brought origin/main in ($_mb is not under BEFORE): scanning what the branch adds over it" >&2
+      printf '%s..HEAD\n' "$_mb"
+      return 0
+    fi
     printf '%s..HEAD\n' "$_b"
     return 0
   fi
@@ -52,8 +64,9 @@ pick() {
       echo "BEFORE names commits not in this checkout (history rewritten)." >&2
     fi
   fi
-  if git rev-parse --verify origin/main >/dev/null 2>&1; then
-    _mb=$(git merge-base origin/main HEAD 2>/dev/null || true)
+  # The remote-tracking ref by its FULL name (saltbench #532, #533): a tag or local head named origin/main outranks it.
+  if git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1; then
+    _mb=$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null || true)
     if [ -n "$_mb" ] && [ "$_mb" != "$(git rev-parse HEAD)" ]; then
       echo "scanning this branch's own delta against origin/main" >&2
       printf '%s..HEAD\n' "$_mb"
@@ -118,6 +131,9 @@ self_test() {
   arm "empty BEFORE falls to the branch delta"      ""      "$BASE..HEAD" 2
   arm "all-zero BEFORE (new branch)"                "0000000000000000000000000000000000000000" "$BASE..HEAD" 2
   arm "unreachable BEFORE (orphaning rewrite)"      "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" "$BASE..HEAD" 2
+  # A NO-OP PUSH (BEFORE IS HEAD: a re-run, or a push of nothing new) must not scan HEAD..HEAD, an empty range the gates
+  # read as a false red; it takes the branch delta, as salt's inline copy does with its `!= HEAD` clause.
+  arm "a no-op push (BEFORE IS HEAD) takes the branch delta, not an empty range" "$TWO" "$BASE..HEAD" 2
 
   # ⛔ THE ARM THIS FILE WAS WRITTEN FOR. Keep the removed commit alive on
   # another ref -- a split stacked PR -- then rewind this branch. cat-file still
@@ -163,6 +179,9 @@ self_test() {
   echo b > f; git add -A; git commit -qm c2
   git update-ref refs/remotes/origin/main "$(git rev-parse HEAD)"
   arm "merge-base IS HEAD -> tip-only, not empty"   ""      "HEAD~1..HEAD" 1
+  # An ordinary push to main itself: origin/main IS HEAD, so the merge-in test must not fire (its range would be EMPTY).
+  arm "an ordinary push to main keeps BEFORE (origin/main IS HEAD)" "$(git rev-parse HEAD~1)" "$(git rev-parse HEAD~1)..HEAD" 1
+  arm "a no-op push to main (BEFORE IS HEAD) scans the tip, not nothing" "$(git rev-parse HEAD)" "HEAD~1..HEAD" 1
 
   # nothing usable at all: one commit, no origin/main
   r3="$tmp/r3"; git init -q -b main "$r3"; cd "$r3" || return 1
@@ -170,13 +189,46 @@ self_test() {
   echo a > f; git add -A; git commit -qm only
   arm "no BEFORE, no origin/main, no HEAD~1 -> FAIL" "" "<FAIL>" 0
 
+  # ⛔ A PUSH THAT MERGES THE DEFAULT BRANCH IN (row 280's siblings, 2026-12-20; found on saltbench #270). A branch cut at
+  # c1 (f1, f2), origin/main moved on (m1), the branch merged it (M), then one more commit (f3). BEFORE=f2 is an ancestor of
+  # M, and BEFORE..HEAD holds m1: a commit the mainline scanned when it landed, whose lines its ratchets may accept. What
+  # the push adds is what the branch adds over origin/main: m1..HEAD.
+  r4="$tmp/r4"; git init -q -b main "$r4"; cd "$r4" || return 1
+  git config user.email s@t; git config user.name selftest; git config commit.gpgsign false
+  echo a > f; git add -A; git commit -qm c1; C1=$(git rev-parse HEAD)
+  git checkout -q -b feat
+  echo b > g; git add -A; git commit -qm f1; F1=$(git rev-parse HEAD)
+  echo c > g; git add -A; git commit -qm f2; F2=$(git rev-parse HEAD)
+  git checkout -q main
+  echo m > h; git add -A; git commit -qm m1; M1=$(git rev-parse HEAD)
+  git update-ref refs/remotes/origin/main "$M1"
+  git checkout -q feat; git merge -q --no-edit main; MRG=$(git rev-parse HEAD)
+  echo d > g; git add -A; git commit -qm f3
+  git checkout -q --detach "$MRG"
+  arm "a push that merges origin/main in scans what the branch adds"  "$F2"  "$M1..HEAD"  3
+  git checkout -q feat
+  arm "the push after that merge keeps BEFORE (control)"              "$MRG" "$MRG..HEAD" 1
+  # A tag or local head NAMED origin/main outranks refs/remotes/origin/main in rev-parse and merge-base (saltbench #532,
+  # #533): it must choose neither the first arm's merge-in test nor the branch delta.
+  git checkout -q --detach "$F2"
+  git tag origin/main "$F1"
+  arm "a tag named origin/main on the push's first new commit (BEFORE c1)" "$C1" "$C1..HEAD" 2
+  arm "a tag named origin/main on the first commit (empty BEFORE)"         ""    "$C1..HEAD" 2
+  git tag -d origin/main >/dev/null
+  git tag origin/main "$F2"
+  arm "a tag named origin/main on the head (empty BEFORE): the branch delta, not the tip" "" "$C1..HEAD" 2
+  git tag -d origin/main >/dev/null
+  git branch origin/main "$F2"
+  arm "a local head named origin/main at the head (empty BEFORE)"          ""    "$C1..HEAD" 2
+  git branch -q -D origin/main
+
   cd "$here" || return 1
   rm -rf "$tmp"
   if [ "$fails" -ne 0 ]; then
     echo "pick_scan_range SELF-TEST: $fails failure(s)" >&2
     return 1
   fi
-  echo "pick_scan_range SELF-TEST: OK (10 arms; the ancestry arm keeps the removed"
+  echo "pick_scan_range SELF-TEST: OK (19 arms; the ancestry arm keeps the removed"
   echo "  commit alive on another ref, which is the case cat-file cannot see;"
   echo "  every arm asserts its range names at least one commit)"
   return 0

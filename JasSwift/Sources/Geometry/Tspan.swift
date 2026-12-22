@@ -11,11 +11,21 @@ import Foundation
 /// Rust — the pure-function primitives (split, merge, split_range,
 /// resolve_id) live in a later module when partial-tspan editing
 /// lands on the Swift side.
+/// Three-state per-range fill override on a `Tspan`:
+/// - `nil` on `Tspan.fill` inherits the enclosing `Text`'s fill.
+/// - `.noFill` suppresses fill (`fill="none"`).
+/// - `.paint(Fill)` overrides with the given `Fill`.
+public enum TspanFill: Equatable {
+    case noFill
+    case paint(Fill)
+}
+
 public struct Tspan: Equatable {
     public let id: UInt32
     public let content: String
     public let baselineShift: Double?
     public let dx: Double?
+    public let fill: TspanFill?
     public let fontFamily: String?
     public let fontSize: Double?
     public let fontStyle: String?
@@ -96,6 +106,7 @@ public struct Tspan: Equatable {
 
     public init(id: UInt32 = 0, content: String = "",
                 baselineShift: Double? = nil, dx: Double? = nil,
+                fill: TspanFill? = nil,
                 fontFamily: String? = nil, fontSize: Double? = nil,
                 fontStyle: String? = nil, fontVariant: String? = nil,
                 fontWeight: String? = nil,
@@ -133,6 +144,7 @@ public struct Tspan: Equatable {
                 xmlLang: String? = nil) {
         self.id = id; self.content = content
         self.baselineShift = baselineShift; self.dx = dx
+        self.fill = fill
         self.fontFamily = fontFamily; self.fontSize = fontSize
         self.fontStyle = fontStyle; self.fontVariant = fontVariant
         self.fontWeight = fontWeight
@@ -177,11 +189,22 @@ public struct Tspan: Equatable {
     /// Default tspan: empty content, id 0, every override nil.
     public static func defaultTspan() -> Tspan { Tspan() }
 
+    /// Resolve this tspan's effective fill against the enclosing element's
+    /// fill: inherit when `self.fill` is `nil`, suppress on `.none`, or use
+    /// the tspan's own `Fill`.
+    public func effectiveFill(_ parent: Fill?) -> Fill? {
+        switch fill {
+        case nil: return parent
+        case .some(.noFill): return nil
+        case .some(.paint(let f)): return f
+        }
+    }
+
     /// True if every override field is nil. A tspan with no
     /// overrides is purely content — it inherits everything from
     /// its parent element.
     public var hasNoOverrides: Bool {
-        baselineShift == nil && dx == nil
+        baselineShift == nil && dx == nil && fill == nil
             && fontFamily == nil && fontSize == nil
             && fontStyle == nil && fontVariant == nil && fontWeight == nil
             && jasAaMode == nil && jasFractionalWidths == nil

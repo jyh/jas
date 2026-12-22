@@ -1,0 +1,95 @@
+{
+  "_doc": "Shared SVG <style> CSS cascade corpus (row 619). Every case pairs a stylesheet SVG with an attribute-only twin (no <style>, no inline style=); all three ports (Rust, Swift, Python) must parse each pair into identical canonical documents.",
+  "cases": [
+    {
+      "name": "plain_class",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{fill:#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "sheet_beats_attribute",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{fill:#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\" fill=\"#ff0000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "later_rule_same_weight",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{fill:#ff0000} .a{fill:#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "comma_list_one_unread",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>rect:hover, .a{fill:#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "inline_beats_sheet",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{fill:#ff0000}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\" style=\"fill:#00ff00\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "universal_star",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>*{fill:#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "two_classes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a.b{fill:#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a b\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "descendant_combinator",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.p rect{fill:#00ff00}</style><g class=\"p\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></g></svg>"
+    },
+    {
+      "name": "child_combinator",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.p > rect{fill:#00ff00}</style><g class=\"p\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></g></svg>"
+    },
+    {
+      "name": "specificity_id_over_type",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>#r{fill:#00ff00} rect{fill:#ff0000}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "specificity_class_over_type",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{fill:#00ff00} rect{fill:#ff0000}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "important_over_inline",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{fill:#00ff00 !important}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\" style=\"fill:#ff0000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "geometry_not_from_sheet",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{x:50}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\" fill=\"#00ff00\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "media_block_skipped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>@media print { rect{fill:#ff0000} }</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "font_face_skipped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>@font-face { font-family: q; } .a{fill:#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "child_combinator_skips_grandchild",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.p > rect{fill:#ff0000}</style><g class=\"p\"><g><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></g></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><g><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></g></g></svg>"
+    },
+    {
+      "name": "inline_important_beats_sheet_important",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>.a{fill:#ff0000 !important}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\" style=\"fill:#00ff00 !important\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    },
+    {
+      "name": "a_note_before_a_rule_and_in_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>/* the green one; .a{fill:#ff0000} */ .a{fill:/* was red */#00ff00}</style><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" class=\"a\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00ff00\"/></svg>"
+    }
+  ]
+}

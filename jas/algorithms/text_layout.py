@@ -171,34 +171,41 @@ def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
 
 def layout(content: str, max_width: float, font_size: float,
            measure: Callable[[str], float],
-           first_line_extra: float = 0.0) -> TextLayout:
+           first_line_extra: float = 0.0,
+           per_char_widths: list[float] | None = None) -> TextLayout:
     return _layout_inner(content, max_width, font_size, None, measure,
-                         first_line_extra)
+                         first_line_extra, per_char_widths)
 
 
 def layout_with_hyphen(content: str, max_width: float, font_size: float,
                         opts: HyphenOpts,
                         measure: Callable[[str], float],
-                        first_line_extra: float = 0.0) -> TextLayout:
+                        first_line_extra: float = 0.0,
+                        per_char_widths: list[float] | None = None) -> TextLayout:
     """Variant of :func:`layout` that consults hyphenation patterns
     when a non-whitespace token doesn't fit on the current line.
     Used by :func:`layout_with_paragraphs` for non-justify segments
     where ``seg.hyphenate`` is set. Mirrors Rust
     ``layout_with_hyphen``."""
     return _layout_inner(content, max_width, font_size, opts, measure,
-                         first_line_extra)
+                         first_line_extra, per_char_widths)
 
 
 def _layout_inner(content: str, max_width: float, font_size: float,
                    hyph_opts: HyphenOpts | None,
                    measure: Callable[[str], float],
-                   first_line_extra: float = 0.0) -> TextLayout:
+                   first_line_extra: float = 0.0,
+                   per_char_widths: list[float] | None = None) -> TextLayout:
     line_height = font_size
     ascent = font_size * 0.8
     glyphs: list[Glyph] = []
     lines: list[LineInfo] = []
     chars = list(content)
-    widths = letter_widths(content, measure)
+    widths = (
+        per_char_widths
+        if per_char_widths is not None and len(per_char_widths) == len(chars)
+        else letter_widths(content, measure)
+    )
     n = len(chars)
     idx = 0
     line_no = 0
@@ -501,6 +508,7 @@ def layout_with_paragraphs(
     font_size: float,
     paragraphs: list[ParagraphSegment],
     measure: Callable[[str], float],
+    per_char_widths: list[float] | None = None,
 ) -> TextLayout:
     """Paragraph-aware layout. For each segment lays out the covered
     slice with the segment's effective wrap width
@@ -588,6 +596,11 @@ def layout_with_paragraphs(
         if pi > 0:
             y_offset += seg.space_before
         slice_str = ''.join(chars[seg.char_start:seg.char_end])
+        seg_widths = (
+            per_char_widths[seg.char_start:seg.char_end]
+            if per_char_widths is not None and len(per_char_widths) == n
+            else None
+        )
         # Phase 6: an active list adds marker_gap to the effective
         # left indent (so the marker has room before the text) AND
         # suppresses first_line_indent — the marker already occupies
@@ -615,7 +628,7 @@ def layout_with_paragraphs(
                                                 first_line_extra)
             para = kp_para if kp_para is not None else layout(
                 slice_str, effective_max, font_size, measure,
-                first_line_extra)
+                first_line_extra, seg_widths)
         elif seg.hyphenate and effective_max > 0.0:
             # Non-justify segment with hyphenate enabled: greedy
             # layout with the hyphenation-aware breakpoint search.
@@ -626,10 +639,10 @@ def layout_with_paragraphs(
                 allow_capitalized=getattr(seg, "hyphenate_capitalized", False))
             para = layout_with_hyphen(slice_str, effective_max,
                                        font_size, opts, measure,
-                                       first_line_extra)
+                                       first_line_extra, seg_widths)
         else:
             para = layout(slice_str, effective_max, font_size, measure,
-                          first_line_extra)
+                          first_line_extra, seg_widths)
         first_line_no_in_combined = line_count
         # A segment may span multiple sub-paragraphs (the user typed
         # "a\nb\nc" then applied panel attrs — one wrapper covers all
@@ -746,6 +759,7 @@ def build_paragraph_segments(
     tspans: tuple,  # tuple[Tspan, ...] — avoid circular import
     content: str,
     is_area: bool,
+    shown: list[str] | None = None,
 ) -> list[ParagraphSegment]:
     """Build [ParagraphSegment] list from a Text/TextPath's tspans.
     Each tspan whose ``jas_role == "paragraph"`` is a wrapper that
@@ -755,8 +769,8 @@ def build_paragraph_segments(
     segs: list[ParagraphSegment] = []
     cursor = 0
     current: ParagraphSegment | None = None
-    for t in tspans:
-        body_chars = len(t.content)
+    for ti, t in enumerate(tspans):
+        body_chars = len(shown[ti]) if shown is not None and ti < len(shown) else len(t.content)
         if t.jas_role == "paragraph":
             if current is not None:
                 current.char_end = cursor
@@ -1343,26 +1357,131 @@ def moved_ranges(elem, measure_face: Callable[[str, str, str, float], Callable[[
     return out
 
 
-def moved_letters_box(elem, measure_face: Callable[[str, str, str, float], Callable[[str], float]]) -> tuple[float, float, float, float]:
-    """Element-relative ``(left, top, width, height)`` of a nudged single-line
-    point text. Mirrors Rust ``text_runs::moved_letters_box`` (nudged arm)."""
-    ranges = moved_ranges(elem, measure_face)
-    if not ranges:
-        return (0.0, 0.0, 0.0, elem.font_size)
-    min_x = float("inf")
-    min_y = float("inf")
-    max_x = float("-inf")
-    max_y = float("-inf")
-    for r in ranges:
-        w = r.edges[-1] if r.edges else 0.0
-        for lx, ly in ((0.0, -0.8 * r.size), (w, -0.8 * r.size),
-                       (0.0, 0.2 * r.size), (w, 0.2 * r.size)):
-            px, py = r.transform.apply_point(lx, ly)
-            if px < min_x: min_x = px
-            if py < min_y: min_y = py
-            if px > max_x: max_x = px
-            if py > max_y: max_y = py
-    return (min_x, min_y, max_x - min_x, max_y - min_y)
+def _parse_em(s: str) -> float | None:
+    """Parse an em-valued CSS string (e.g. ``'0.5em'`` or ``'0.2'``)."""
+    import math
+    s = s.strip()
+    if not s:
+        return None
+    if s.endswith("em"):
+        s = s[:-2]
+    try:
+        v = float(s)
+        return v if math.isfinite(v) else None
+    except ValueError:
+        return None
+
+
+def _cased_tspan(elem, t) -> str:
+    """Apply tspan-over-element case transform, mirroring Rust ``in_case`` and
+    Swift ``applyTextTransform``."""
+    tt = t.text_transform if t.text_transform is not None else elem.text_transform
+    fv = t.font_variant if t.font_variant is not None else elem.font_variant
+    if tt == "uppercase" or fv == "small-caps":
+        return t.content.upper()
+    if tt == "lowercase":
+        return t.content.lower()
+    return t.content
+
+
+def moved_letters_box(
+    elem,
+    measure_face: Callable[[str, str, str, float], Callable[[str], float]],
+) -> tuple[float, float, float, float] | None:
+    """Element-relative ``(left, top, width, height)`` of a point text whenever
+    something moves its letters from where a plain line of them would sit
+    (nudged ``dx``/tspan transform, tracking/kerning, scale, baseline shift,
+    case transform, per-tspan face overrides, or paragraph wrappers). Returns
+    ``None`` when nothing does, so ``Text.bounds`` uses the plain widest-line
+    fast path. Mirrors Rust ``text_runs::moved_letters_box`` and Swift
+    ``movedLettersBox``."""
+    if is_nudged(elem):
+        ranges = moved_ranges(elem, measure_face)
+        if not ranges:
+            return (0.0, 0.0, 0.0, elem.font_size)
+        min_x = float("inf")
+        min_y = float("inf")
+        max_x = float("-inf")
+        max_y = float("-inf")
+        for r in ranges:
+            w = r.edges[-1] if r.edges else 0.0
+            for lx, ly in ((0.0, -0.8 * r.size), (w, -0.8 * r.size),
+                           (0.0, 0.2 * r.size), (w, 0.2 * r.size)):
+                px, py = r.transform.apply_point(lx, ly)
+                if px < min_x: min_x = px
+                if py < min_y: min_y = py
+                if px > max_x: max_x = px
+                if py > max_y: max_y = py
+        return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+    plain = all(
+        s == ""
+        for s in (
+            elem.letter_spacing,
+            elem.kerning,
+            elem.horizontal_scale,
+            elem.vertical_scale,
+            elem.baseline_shift,
+            elem.text_transform,
+            elem.font_variant,
+        )
+    )
+    has_para = any(t.jas_role == "paragraph" for t in elem.tspans)
+    if plain and elem.render_is_flat() and not has_para:
+        return None
+
+    from geometry.element import _percent
+    scale, dy = elem._baseline_shift()
+    base_size = elem.font_size * scale
+    spacing = ((_parse_em(elem.letter_spacing) or 0.0) + (_parse_em(elem.kerning) or 0.0)) * base_size
+    shown = [_cased_tspan(elem, t) for t in elem.tspans]
+    content = "".join(shown)
+    base_style = "italic" if elem.font_style in ("italic", "oblique") else "normal"
+    base_measure = measure_face(elem.font_family, elem.font_weight, base_style, base_size)
+    widths: list[float] | None = None
+    if not elem.render_is_flat() or spacing != 0.0:
+        widths = []
+        for t, text in zip(elem.tspans, shown):
+            if not text:
+                continue
+            family = t.font_family if t.font_family is not None else elem.font_family
+            size = t.font_size if t.font_size is not None else base_size
+            weight = t.font_weight if t.font_weight is not None else elem.font_weight
+            style = t.font_style if t.font_style is not None else base_style
+            m = measure_face(family, weight, style, size)
+            widths.extend(w + spacing for w in letter_widths(text, m))
+    segments = build_paragraph_segments(elem.tspans, content, False, shown=shown)
+    lay = layout_with_paragraphs(
+        content, 0.0, elem._leading(base_size), segments, base_measure, per_char_widths=widths
+    )
+    left = float("inf")
+    right = float("-inf")
+    for line in lay.lines:
+        if line.glyph_start < line.glyph_end:
+            first = lay.glyphs[line.glyph_start]
+            last = lay.glyphs[line.glyph_end - 1]
+            shift = elem.anchor_shift(last.right - first.x)
+            l_x = first.x + shift
+            r_x = last.right + shift
+        else:
+            l_x = line.width
+            r_x = line.width
+        if l_x < left:
+            left = l_x
+        if r_x > right:
+            right = r_x
+    if has_para:
+        for seg in segments:
+            if seg.list_style and seg.char_end > seg.char_start:
+                if seg.left_indent < left:
+                    left = seg.left_indent
+                if seg.left_indent > right:
+                    right = seg.left_indent
+    top_shift = 0.8 * elem.font_size * (1.0 - scale) + dy
+    h = _percent(elem.horizontal_scale)
+    v = _percent(elem.vertical_scale)
+    height = elem._point_text_height(len(lay.lines))
+    return (left * h, top_shift * v, (right - left) * h, height * v)
 
 
 def moved_caret(elem, ranges: list[MovedRange], cursor: int) -> tuple[tuple[float, float], tuple[float, float]]:

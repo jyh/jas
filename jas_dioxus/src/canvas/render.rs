@@ -1230,8 +1230,7 @@ fn draw_element_body(
             // attributes are pt — convert to px (1pt == 1px in the
             // canvas coordinate space we use). Alignment maps the
             // §Alignment sub-mapping per area / point text.
-            let segments = crate::algorithms::text_layout_paragraph::
-                build_segments_from_text(&e.tspans, &content_str, e.is_area_text());
+            let segments = crate::algorithms::text_runs::build_cased_segments(e, &content_str);
             // Tracking and kerning are IN the layout: each character's width
             // carries the advance `letterSpacing` draws with, so a tracked line
             // wraps and aligns at the width it is drawn at (the shared plan's
@@ -1485,6 +1484,8 @@ fn draw_laid_out_runs(
     }
     for line in &plan.lines {
         for r in &line.runs {
+            let eff_fill = e.tspans[r.tspan].effective_fill(&e.fill);
+            if eff_fill.is_none() && e.stroke.is_none() { continue; }
             // The plan resolves the run's size (a baseline shift scales it).
             let face = crate::algorithms::text_runs::tspan_face(e, &e.tspans[r.tspan]);
             ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: r.size, ..face }));
@@ -1494,22 +1495,21 @@ fn draw_laid_out_runs(
                 ctx.save();
                 ctx.translate(x, y).ok();
                 ctx.rotate(r.rotate.to_radians()).ok();
-                paint_text(ctx, &r.text, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+                paint_text(ctx, &r.text, 0.0, 0.0, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
                 ctx.restore();
             } else {
-                paint_text(ctx, &r.text, x, y, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+                paint_text(ctx, &r.text, x, y, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
             }
         }
     }
     if spaced {
         let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"), &js_sys::JsString::from("0px"));
     }
+    let elem_fill_op = apply_fill(ctx, e.fill.as_ref());
+    ctx.set_global_alpha(base_alpha * elem_fill_op);
     for d in &plan.decorations {
-        let color = match e.fill.as_ref() {
-            Some(f) => css_color(&f.color),
-            None => "currentColor".to_string(),
-        };
-        ctx.set_stroke_style_str(&color);
+        let Some(f) = e.fill.as_ref() else { continue };
+        ctx.set_stroke_style_str(&css_color(&f.color));
         ctx.set_line_width(d.thickness);
         ctx.begin_path();
         if d.rotate != 0.0 {
@@ -1587,6 +1587,7 @@ fn draw_segmented_text(
         // Conditional guarded save: `Some` only when this tspan needs its own
         // frame. Dropped explicitly below, at the site of the paired manual
         // restore() (see CtxSaveGuard).
+        let eff_fill = t.effective_fill(&e.fill);
         let tspan_guard = if has_rotate || has_transform {
             let guard = CtxSaveGuard::new(ctx);
             ctx.translate(cx, tspan_baseline).ok();
@@ -1596,18 +1597,22 @@ fn draw_segmented_text(
             if has_rotate {
                 ctx.rotate(rotate_rad).ok();
             }
-            paint_text(ctx, &t.content, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+            paint_text(ctx, &t.content, 0.0, 0.0, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
             Some(guard)
         } else {
-            paint_text(ctx, &t.content, cx, tspan_baseline, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
+            paint_text(ctx, &t.content, cx, tspan_baseline, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
             None
         };
 
         let w = crate::tools::text_measure::make_measurer(&font, eff_size)(&t.content);
         // In the tspan's own frame, so that a line turns with its letters.
         let (x, y) = if has_rotate || has_transform { (0.0, 0.0) } else { (cx, tspan_baseline) };
-        for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
-            draw_text_line(ctx, x, x + w, y + below, thick, e.fill.as_ref());
+        if let Some(ef) = e.fill.as_ref() {
+            let elem_fill_op = apply_fill(ctx, Some(ef));
+            ctx.set_global_alpha(base_alpha * elem_fill_op);
+            for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
+                draw_text_line(ctx, x, x + w, y + below, thick, Some(ef));
+            }
         }
         // Pop the tspan frame here rather than at the loop-body end, so the
         // guarded span is exactly the former save/restore span.
@@ -4459,6 +4464,63 @@ mod laid_out_runs_pixel_tests {
         looks_like_its_twin("strokes", include_str!(concat!("../../../test_fixtures/", "paint/strokes.json")), 50);
     }
 
+    /// Row 592(a): nested `<svg>` and boxed `<symbol>` clip at their viewport
+    /// edges unless `overflow="visible"`.
+    #[wasm_bindgen_test]
+    fn nested_svg_and_boxed_symbol_clip_at_their_edges() {
+        let cases: &[(&str, &str, &str, &str)] = &[
+            (
+                "nested_svg_default",
+                "",
+                r##"<svg x="40" y="40" width="80" height="80"><rect x="-20" y="-20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/></svg>"##,
+                r##"<rect x="40" y="40" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "nested_svg_overflow_visible",
+                "",
+                r##"<svg x="40" y="40" width="80" height="80" overflow="visible"><rect x="-20" y="-20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/></svg>"##,
+                r##"<rect x="20" y="20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "nested_svg_viewbox_meet",
+                "",
+                r##"<svg x="20" y="40" width="160" height="80" viewBox="0 0 40 40"><rect x="-30" y="0" width="100" height="40" fill="rgb(220,40,40)" stroke="none"/></svg>"##,
+                r##"<rect x="20" y="40" width="160" height="80" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "boxed_symbol_default",
+                r##"<symbol id="s" viewBox="0 0 40 40"><rect x="-10" y="-10" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+                r##"<use href="#s" x="40" y="40" width="80" height="80"/>"##,
+                r##"<rect x="40" y="40" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+            (
+                "boxed_symbol_overflow_visible",
+                r##"<symbol id="s" viewBox="0 0 40 40" overflow="visible"><rect x="-10" y="-10" width="80" height="80" fill="rgb(220,40,40)" stroke="none"/></symbol>"##,
+                r##"<use href="#s" x="40" y="40" width="80" height="80"/>"##,
+                r##"<rect x="20" y="20" width="160" height="160" fill="rgb(220,40,40)" stroke="none"/>"##,
+            ),
+        ];
+        let render = |defs: &str, body: &str| {
+            let doc = crate::geometry::svg::svg_to_document(&format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240"><defs>{defs}</defs><g>{body}</g></svg>"##
+            ));
+            let s = WebSurface::offscreen(200, 200).expect("DOM surface");
+            for e in doc.layers[0].children().unwrap() {
+                draw_element(s.ctx(), TargetSize::of(&s), e, Visibility::Preview);
+            }
+            s.read_rgba(0, 0, 200, 200).expect("in bounds")
+        };
+        let wrong: Vec<String> = cases.iter().filter_map(|(name, defs, drawn, same)| {
+            let (a, b) = (render(defs, drawn), render("", same));
+            let inked = b.chunks(4).filter(|p| p[3] > 0).count();
+            let off = a.chunks(4).zip(b.chunks(4))
+                .filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 2))
+                .count();
+            (inked < 50 || off > 0).then(|| format!("{name}: {off} pixels differ of {inked} inked"))
+        }).collect();
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// `paint/text.json`, read from pixels: a text looks as the Character panel says,
     /// on a line, in a frame and on a path.
     #[wasm_bindgen_test]
@@ -4929,5 +4991,97 @@ mod a7_knockout_pixel_tests {
         let xs = [fx::OVERLAP_X, fx::LEAF_X];
         let (ko, ordinary) = (render_at(&doc, &xs), render_at(&plain, &xs));
         assert_eq!(ko, ordinary, "the unshapeable page must draw as the neither-flag page");
+    }
+
+    /// Row 574: 10,000 nested `<g>`, 64 kept real `<g>` (transform, opacity/draw_apart,
+    /// clip-path), `<use>` expansion chains (both expanded and live), and 10,000 nested
+    /// non-container XML tags must all open, paint, click (`hit_test` + `hit_test_deep`),
+    /// and save cleanly on the real 1 MB WASM stack.
+    #[wasm_bindgen_test]
+    fn row574_deep_groups_open_paint_click_save_on_wasm_stack() {
+        use crate::document::id_index::rebuild_id_index;
+        use crate::geometry::svg::{document_to_svg, try_svg_to_document};
+        use crate::interpreter::doc_primitives::{hit_test, hit_test_deep, register_document};
+        use crate::interpreter::expr_types::Value;
+
+        let check = |label: &str, svg: &str, expect_hit: bool| {
+            let doc = try_svg_to_document(svg).unwrap_or_else(|| panic!("{label}: open returned None"));
+            let s = WebSurface::offscreen(64, 64).expect("offscreen");
+            let ctx = s.ctx().clone();
+            let idx = rebuild_id_index(&doc);
+            render(
+                &ctx, 64.0, 64.0, &doc, 1.0, &[], None, None,
+                &serde_json::json!({}), &idx, 1, 1.0,
+            );
+            if expect_hit {
+                let px = s.read_rgba(15, 15, 1, 1).expect("read_rgba");
+                assert!(px[3] > 0, "{label}: painted rect at (15,15) had alpha 0: {px:?}");
+                let (h_top, h_deep) = {
+                    let _g = register_document(doc.clone());
+                    (hit_test(15.0, 15.0), hit_test_deep(15.0, 15.0))
+                };
+                assert!(matches!(h_top, Value::Path(_)), "{label}: hit_test missed: {h_top:?}");
+                assert!(matches!(h_deep, Value::Path(_)), "{label}: hit_test_deep missed: {h_deep:?}");
+            }
+            let saved = document_to_svg(&doc);
+            assert!(!saved.is_empty(), "{label}: save empty");
+        };
+
+        let h = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64pt" height="64pt" viewBox="0 0 64 64">"#;
+        let leaf = r#"<rect x="10" y="10" width="20" height="20" fill="rgb(255,0,0)" stroke="none"/>"#;
+        let sib = r#"<rect x="50" y="50" width="1" height="1" fill="rgb(0,0,255)" stroke="none"/>"#;
+
+        // 1. 10,000 nested plain <g>
+        let svg_10k = format!("{h}{}{leaf}{}</svg>", "<g>".repeat(10_000), "</g>".repeat(10_000));
+        check("10k_plain_g", &svg_10k, true);
+
+        // 2. 64 nested real <g transform="translate(0,0)"> with 2 children each (all 64 kept)
+        let mut svg_64_tf = String::from(h);
+        for _ in 0..64 { svg_64_tf.push_str(r#"<g transform="translate(0,0)">"#); }
+        svg_64_tf.push_str(leaf);
+        for _ in 0..64 { svg_64_tf.push_str(sib); svg_64_tf.push_str("</g>"); }
+        svg_64_tf.push_str("</svg>");
+        check("64_real_tf_g", &svg_64_tf, true);
+
+        // 3. 64 nested <g opacity="0.995"> with 2 children each (64 nested draw_apart layers)
+        let mut svg_64_op = String::from(h);
+        for _ in 0..64 { svg_64_op.push_str(r#"<g opacity="0.995">"#); }
+        svg_64_op.push_str(leaf);
+        for _ in 0..64 { svg_64_op.push_str(sib); svg_64_op.push_str("</g>"); }
+        svg_64_op.push_str("</svg>");
+        check("64_real_opacity_g", &svg_64_op, true);
+
+        // 4. 64 nested clipped <g>
+        let mut svg_64_clip = format!(r#"{h}<defs><clipPath id="c"><rect x="0" y="0" width="64" height="64"/></clipPath></defs>"#);
+        for _ in 0..64 { svg_64_clip.push_str(r#"<g clip-path="url(#c)">"#); }
+        svg_64_clip.push_str(leaf);
+        for _ in 0..64 { svg_64_clip.push_str(sib); svg_64_clip.push_str("</g>"); }
+        svg_64_clip.push_str("</svg>");
+        check("64_real_clip_g", &svg_64_clip, true);
+
+        // 5. Expanded <use> chain exceeding 64 after settle (10 links x 45 groups = 450)
+        let mut defs_exp = format!(
+            r#"<g id="u0" opacity="0.999">{}{leaf}{sib}{}</g>"#,
+            r#"<g opacity="0.999">"#.repeat(45),
+            "</g>".repeat(45),
+        );
+        for i in 1..10 {
+            defs_exp.push_str(&format!(
+                r##"<g id="u{i}" opacity="0.999">{}<use href="#u{prev}"/>{sib}{}</g>"##,
+                r#"<g opacity="0.999">"#.repeat(45),
+                "</g>".repeat(45),
+                prev = i - 1,
+            ));
+        }
+        let svg_use_exp = format!(r##"{h}<defs>{defs_exp}</defs><use href="#u9"/></svg>"##);
+        check("use_chain_450_g", &svg_use_exp, true);
+
+        // 6. 10,000 nested non-container tags (<defs>, <foo>, <tspan>, <symbol>)
+        for tag in ["defs", "foo", "symbol"] {
+            let s = format!("{h}{}{leaf}{}</svg>", format!("<{tag}>").repeat(10_000), format!("</{tag}>").repeat(10_000));
+            check(&format!("10k_{tag}"), &s, false);
+        }
+        let svg_tspan = format!("{h}<text>{}hi{}</text></svg>", "<tspan>".repeat(10_000), "</tspan>".repeat(10_000));
+        check("10k_tspan", &svg_tspan, false);
     }
 }

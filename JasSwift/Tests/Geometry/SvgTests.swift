@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import JasLib
@@ -1960,6 +1961,7 @@ private func everyFieldTspan() -> Tspan {
     Tspan(
         id: 0, content: "Word",
         baselineShift: 3.5, dx: 0.25,
+        fill: .paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 0.5)),
         fontFamily: "Helvetica", fontSize: 12,
         fontStyle: "italic", fontVariant: "small-caps",
         fontWeight: "bold",
@@ -2002,7 +2004,9 @@ private func everyFieldTspan() -> Tspan {
     // ONE field alone on a text's only tspan, which the writer could take for
     // an override-free flat text: each survives.
     for one in [Tspan(content: "W", baselineShift: -2), Tspan(content: "W", textTransform: "uppercase"),
-                Tspan(content: "W", xmlLang: "de")] {
+                Tspan(content: "W", xmlLang: "de"),
+                Tspan(content: "W", fill: .paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 1.0))),
+                Tspan(content: "W", fill: .noFill)] {
         let d = svgToDocument(documentToSvg(Document(layers: [Layer(children: [
             .text(Text(x: 0, y: 20, tspans: [one], fontFamily: "sans-serif", fontSize: 16)),
         ])])))
@@ -2740,6 +2744,96 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Row 574: shipped-app open, paint (`CGContext` bitmap), click (`docHitTest` +
+/// `docHitTestDeep`), PDF, and save/reopen on 10,000 nested `<g>`, 64 kept real
+/// `<g>` (transform, opacity/drawApart, clipPath), `<use>` expansion chains
+/// (expanded & live), and 10,000 nested non-container tags.
+@Test @MainActor func svgRow574OpenPaintClickSaveDeepGroupsAndUseChains() throws {
+    let h = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64pt\" height=\"64pt\" viewBox=\"0 0 64 64\">"
+    let leaf = "<rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>"
+    let sib = "<rect x=\"50\" y=\"50\" width=\"1\" height=\"1\" fill=\"rgb(0,0,255)\" stroke=\"none\"/>"
+
+    func check(_ label: String, _ svg: String, expectHit: Bool) throws {
+        let doc = svgToDocument(svg)
+        #expect(maxContainerDepth(doc) <= 64, "\(label): depth > 64")
+        let w = 64, hh = 64
+        var buf = [UInt8](repeating: 0, count: w * hh * 4)
+        let ctx = try #require(CGContext(
+            data: &buf, width: w, height: hh, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        // Flip y to match canvas coordinates (origin top-left).
+        ctx.translateBy(x: 0, y: CGFloat(hh))
+        ctx.scaleBy(x: 1, y: -1)
+        withCanvasRefResolver(DocResolver(doc)) {
+            for layer in doc.layers {
+                drawElement(ctx, .layer(layer))
+            }
+        }
+        if expectHit {
+            let alpha = buf[(15 * w + 15) * 4 + 3]
+            #expect(alpha > 0, "\(label): painted rect at (15,15) had alpha 0")
+            let reg = registerDocument(doc)
+            defer { _ = reg }
+            let h1 = docHitTest(15, 15)
+            let h2 = docHitTestDeep(15, 15)
+            if case .path = h1 {} else { Issue.record("\(label): docHitTest missed: \(h1)") }
+            if case .path = h2 {} else { Issue.record("\(label): docHitTestDeep missed: \(h2)") }
+        }
+        let pdf = documentToPdf(doc)
+        #expect(pdf.starts(with: Data("%PDF-".utf8)), "\(label): PDF export failed")
+        let saved = documentToSvg(doc)
+        #expect(!saved.isEmpty, "\(label): save empty")
+    }
+
+    // 1. 10,000 nested <g>
+    try check("10k_g", h + String(repeating: "<g>", count: 10_000) + leaf + String(repeating: "</g>", count: 10_000) + "</svg>", expectHit: true)
+
+    // 2. 64 kept real <g> with transform, opacity (drawApart), and clip-path
+    try check("64_tf_g",
+              h + String(repeating: "<g transform=\"translate(0,0)\">", count: 64) + leaf
+                + String(repeating: sib + "</g>", count: 64) + "</svg>",
+              expectHit: true)
+    try check("64_opacity_g",
+              h + String(repeating: "<g opacity=\"0.995\">", count: 64) + leaf
+                + String(repeating: sib + "</g>", count: 64) + "</svg>",
+              expectHit: true)
+    try check("64_clip_g",
+              h + "<defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"64\" height=\"64\"/></clipPath></defs>"
+                + String(repeating: "<g clip-path=\"url(#c)\">", count: 64) + leaf
+                + String(repeating: sib + "</g>", count: 64) + "</svg>",
+              expectHit: true)
+
+    // 3. Expanded <use> chain (50 x 45 = 2,250 groups after settle)
+    var defsExp = "<g id=\"v0\" opacity=\"0.999\">" + String(repeating: "<g opacity=\"0.999\">", count: 45)
+        + "<rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/>" + sib + String(repeating: "</g>", count: 45) + "</g>"
+    for i in 1..<50 {
+        defsExp += "<g id=\"v\(i)\" opacity=\"0.999\">" + String(repeating: "<g opacity=\"0.999\">", count: 45)
+            + "<use href=\"#v\(i - 1)\"/>" + sib + String(repeating: "</g>", count: 45) + "</g>"
+    }
+    try check("use_expand_opacity", h + "<defs>" + defsExp + "</defs><use href=\"#v49\"/></svg>", expectHit: true)
+
+    // 4. Live self-painted <use> chain (30 x 58 = 1,740 effective depth)
+    var defsLive = "<g id=\"s0\" opacity=\"0.999\">" + String(repeating: "<g opacity=\"0.999\">", count: 58)
+        + leaf + sib + String(repeating: "</g>", count: 58) + "</g>"
+    for i in 1..<31 {
+        defsLive += "<g id=\"s\(i)\" opacity=\"0.999\">" + String(repeating: "<g opacity=\"0.999\">", count: 58)
+            + "<use href=\"#s\(i - 1)\"/>" + sib + String(repeating: "</g>", count: 58) + "</g>"
+    }
+    try check("live_use_1800", h + "<defs>" + defsLive + "</defs><use href=\"#s30\"/></svg>", expectHit: true)
+
+    // 5. 10,000 nested non-container tags (<defs>, <foo>, <symbol>, <tspan>)
+    for tag in ["defs", "foo", "symbol"] {
+        try check("10k_\(tag)",
+                  h + String(repeating: "<\(tag)>", count: 10_000) + leaf + String(repeating: "</\(tag)>", count: 10_000) + "</svg>",
+                  expectHit: false)
+    }
+    try check("10k_tspan",
+              h + "<text>" + String(repeating: "<tspan>", count: 10_000) + "hi" + String(repeating: "</tspan>", count: 10_000) + "</text></svg>",
+              expectHit: false)
+}
+
 /// Row 607 PR A: `svg_clips/clip_paths.json` — `<clipPath>` on opening and saved `<mask>` round-trip.
 @Test func svgClipPathsCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
@@ -2806,6 +2900,11 @@ private func visName(_ v: Visibility) -> String {
         let doc = svgToDocument(svg)
         guard let (elem, parent) = findWithParent(doc.layers.map { .layer($0) }, targetId) else {
             Issue.record("\(name): target id=\(targetId) not found"); continue
+        }
+        // No kind: nothing clips it.
+        if c["expect_subtree_kind"] is NSNull {
+            #expect(elem.mask == nil, "\(name): clipped")
+            continue
         }
         let mask = try #require(elem.mask, "\(name): element mask missing")
         #expect(mask.clip && !mask.invert && !mask.disabled && mask.linked, "\(name): unexpected mask flags")
@@ -2881,6 +2980,100 @@ private func visName(_ v: Visibility) -> String {
     #expect(oldR.mask == nil)
     let legacyOut = documentToSvg(legacyDoc)
     #expect(!legacyOut.contains("<mask") && !legacyOut.contains("mask="))
+}
+
+@Test func nestedSvgAndBoxedSymbolViewportClip() throws {
+    func findId(_ nodes: [Element], _ id: String) -> Element? {
+        for n in nodes {
+            if n.id == id { return n }
+            let kids: [Element]
+            switch n {
+            case .layer(let l): kids = l.children
+            case .group(let g): kids = g.children
+            default: kids = []
+            }
+            if let found = findId(kids, id) { return found }
+        }
+        return nil
+    }
+
+    let vis = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="40" y="40" width="80" height="80" overflow="visible"><rect x="-20" y="-20" width="160" height="160" fill="#e00"/></svg></svg>"##)
+    let vt = try #require(findId(vis.layers.map { .layer($0) }, "t"))
+    #expect(vt.mask == nil, "overflow=visible must not clip")
+
+    let meet = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="20" y="40" width="160" height="80" viewBox="0 0 40 40"><rect x="-30" y="0" width="100" height="40" fill="#e00"/></svg></svg>"##)
+    let mt = try #require(findId(meet.layers.map { .layer($0) }, "t"))
+    let mm = try #require(mt.mask)
+    if case .rect(let r) = mm.subtreeElement {
+        #expect(abs(r.x - (-15.0)) < 1e-3 && abs(r.y) < 1e-3 && abs(r.width - 60.0) < 1e-3 && abs(r.height - 30.0) < 1e-3)
+    } else {
+        Issue.record("expected rect clip subtree")
+    }
+
+    let sym = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s" viewBox="0 0 40 40"><rect x="-10" y="-10" width="80" height="80" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##)
+    let st = try #require(findId(sym.layers.map { .layer($0) }, "t"))
+    let sm = try #require(st.mask)
+    if case .rect(let r) = sm.subtreeElement {
+        #expect(abs(r.width - 30.0) < 1e-3 && abs(r.height - 30.0) < 1e-3)
+    } else {
+        Issue.record("expected rect clip subtree on boxed symbol")
+    }
+
+    let symVis = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s" viewBox="0 0 40 40" overflow="visible"><rect x="-10" y="-10" width="80" height="80" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##)
+    let svt = try #require(findId(symVis.layers.map { .layer($0) }, "t"))
+    #expect(svt.mask == nil, "symbol overflow=visible must not clip")
+
+    let symWh = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><symbol id="s"><rect x="-20" y="-20" width="160" height="160" fill="#e00"/></symbol></defs><use id="t" href="#s" x="40" y="40" width="80" height="80"/></svg>"##)
+    let swh = try #require(findId(symWh.layers.map { .layer($0) }, "t"))
+    let swhm = try #require(swh.mask)
+    if case .rect(let r) = swhm.subtreeElement {
+        #expect(abs(r.width - 60.0) < 1e-3 && abs(r.height - 60.0) < 1e-3)
+    } else {
+        Issue.record("expected rect clip subtree on sized symbol")
+    }
+
+    let zero = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><svg id="t" x="40" y="40" width="0" height="80"><rect width="80" height="80" fill="#e00"/></svg></svg>"##)
+    let zt = try #require(findId(zero.layers.map { .layer($0) }, "t"))
+    let zm = try #require(zt.mask)
+    if case .group(let g) = zm.subtreeElement {
+        #expect(g.children.isEmpty)
+    } else {
+        Issue.record("expected empty group clip subtree for zero-width nested svg")
+    }
+}
+
+/// Row 619: `svg_css/css_cascade.json` — `<style>` cascade parity across ports.
+@Test func svgCssCascadeCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 15)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
+    }
+}
+
+/// Row 591(b): `svg_radii/one_radius.json` — one-radius `<rect>`/`<ellipse>` and `currentColor`.
+@Test func svgOneRadiusCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_radii/one_radius.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): parsed SVG differs from twin")
+    }
 }
 
 @Test func namedviewWritesRealSodipodiNamespaceAndReadsBoth() {
@@ -3049,4 +3242,134 @@ private func visName(_ v: Visibility) -> String {
     #expect(abs(it.a - 3.0) < 1e-9 && abs(it.d - 3.0) < 1e-9)
     let ct = try #require(r.transform)
     #expect(abs(ct.b - 1.0) < 1e-9 && abs(ct.c - (-1.0)) < 1e-9 && abs(ct.e - 225.0) < 1e-6)
+}
+
+@Test func tspanFillPreservedAcrossMergeCopyIdentityOmitAndImport() throws {
+    let red = TspanFill.paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 0.5))
+    let blue = TspanFill.paint(Fill(color: .rgb(r: 0, g: 0, b: 1, a: 1), opacity: 1.0))
+    let a = Tspan(id: 0, content: "a", fill: nil)
+    let b = Tspan(id: 1, content: "b", fill: .noFill)
+    let c = Tspan(id: 2, content: "cd", fill: red)
+    let d = Tspan(id: 3, content: "e", fill: blue)
+    let e = Tspan(id: 4, content: "f", fill: blue)
+    // mergeTspans keeps differing fill states separate and merges equal fills.
+    let merged = mergeTspans([a, b, c, d, e])
+    #expect(merged.count == 4)
+    #expect(merged[0].fill == nil)
+    #expect(merged[1].fill == .noFill)
+    #expect(merged[2].fill == red)
+    #expect(merged[3].content == "ef" && merged[3].fill == blue)
+    // withContent (via copyTspanRange / reconcileTspanContent) preserves fill.
+    let copied = copyTspanRange([a, b, c], charStart: 1, charEnd: 3)
+    #expect(copied.count == 2)
+    #expect(copied[0].fill == .noFill && copied[1].fill == red)
+    // mergeTspanOverrides copies fill.
+    #expect(mergeTspanOverrides(a, c).fill == red)
+    // identityOmitTspan preserves fill.
+    let elem = Element.text(Text(x: 0, y: 0, tspans: [c], fontFamily: "sans-serif", fontSize: 12))
+    #expect(identityOmitTspan(c, elem).fill == red)
+    // Clipboard JSON round-trips all three states cleanly.
+    let clip = tspansToJsonClipboard([a, b, c])
+    let back = try #require(tspansFromJsonClipboard(clip))
+    #expect(back.count == 3)
+    #expect(back[0].fill == nil)
+    #expect(back[1].fill == .noFill)
+    #expect(back[2].fill == red)
+    // Foreign SVG import keeps differing range fills and fill="none".
+    let foreignSvg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">
+      <text x="10" y="30" fill="#00f">blue <tspan fill="#f00">red</tspan><tspan fill="none">gap</tspan></text>
+    </svg>
+    """
+    let doc = svgToDocument(foreignSvg)
+    guard case .text(let txt) = doc.layers[0].children[0] else {
+        Issue.record("expected Text"); return
+    }
+    #expect(txt.tspans.count == 3)
+    #expect(txt.tspans[0].fill == nil)
+    #expect(txt.tspans[1].fill == .paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 1.0)))
+    #expect(txt.tspans[2].fill == .noFill)
+}
+
+/// Row 564 PR B: `svg_masks/masks_save_chrome.json` — saved opacity mask lowering
+/// (white ground, black/white filter, unlink transform undo, disabled, master)
+/// and lossless round-trip.
+@Test func svgMasksSaveChromeCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_masks/masks_save_chrome.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 8)
+
+    func findById(_ nodes: [Element], _ id: String) -> Element? {
+        for n in nodes {
+            if n.id == id { return n }
+            switch n {
+            case .layer(let l): if let f = findById(l.children, id) { return f }
+            case .group(let g): if let f = findById(g.children, id) { return f }
+            default: break
+            }
+        }
+        return nil
+    }
+    func elemKind(_ e: Element) -> String {
+        switch e {
+        case .rect: return "rect"
+        case .path: return "path"
+        case .group: return "group"
+        default: return "other"
+        }
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let src = try #require(c["svg"] as? String)
+        let targetId = try #require(c["target_id"] as? String)
+        let inSymbols = (c["in_symbols"] as? Bool) ?? false
+
+        let doc = svgToDocument(src)
+        let saved = documentToSvg(doc)
+        #expect(svgUnreadParts(saved).isEmpty, "\(name): saved SVG produced unread parts: \(svgUnreadParts(saved))")
+
+        for needle in (c["expect_must_contain"] as? [String] ?? []) {
+            #expect(saved.contains(needle), "\(name): saved SVG missing `\(needle)`:\n\(saved)")
+        }
+        for needle in (c["expect_must_not_contain"] as? [String] ?? []) {
+            #expect(!saved.contains(needle), "\(name): saved SVG unexpectedly contains `\(needle)`:\n\(saved)")
+        }
+
+        let reopened = svgToDocument(saved)
+        let elemOpt: Element? = inSymbols
+            ? reopened.symbols.first { $0.id == targetId }
+            : findById(reopened.layers.map { .layer($0) }, targetId)
+        let elem = try #require(elemOpt, "\(name): target id=\(targetId) not found after round-trip")
+        let mask = try #require(elem.mask, "\(name): mask missing after round-trip")
+        #expect(mask.clip == (c["expect_clip"] as? Bool), "\(name): clip")
+        #expect(mask.invert == (c["expect_invert"] as? Bool), "\(name): invert")
+        #expect(mask.disabled == (c["expect_disabled"] as? Bool), "\(name): disabled")
+        #expect(mask.linked == (c["expect_linked"] as? Bool), "\(name): linked")
+        if let wantUt = c["expect_unlink_transform"] as? [Double] {
+            let ut = try #require(mask.unlinkTransform, "\(name): unlinkTransform missing")
+            let got = [ut.a, ut.b, ut.c, ut.d, ut.e, ut.f]
+            for (i, (gv, wv)) in zip(got, wantUt).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): unlinkTransform[\(i)]=\(gv), expected \(wv)")
+            }
+        } else {
+            #expect(mask.unlinkTransform == nil, "\(name): expected nil unlinkTransform")
+        }
+        let sub = mask.subtreeElement
+        #expect(elemKind(sub) == (c["expect_subtree_kind"] as? String), "\(name): subtree kind")
+        if let wantR = c["expect_subtree_rect"] as? [Double] {
+            guard case .rect(let r) = sub else { Issue.record("\(name): expected Rect subtree"); continue }
+            let gotR = [r.x, r.y, r.width, r.height]
+            for (i, (gv, wv)) in zip(gotR, wantR).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): rect[\(i)]=\(gv), expected \(wv)")
+            }
+        }
+        if (c["expect_subtree_has_no_transform"] as? Bool) == true {
+            #expect(sub.transform == nil, "\(name): subtree must not absorb undo transform")
+        }
+    }
 }

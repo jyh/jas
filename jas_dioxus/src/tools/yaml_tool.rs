@@ -283,6 +283,7 @@ impl YamlTool {
     /// runs its YAML here, and without the count the condition reads null and
     /// the delete would strand a live reference without asking.
     fn active_document_payload(model: &Model) -> serde_json::Value {
+        let opts = &model.document().artboard_options;
         serde_json::json!({
             "view_offset_x": model.view_offset_x,
             "view_offset_y": model.view_offset_y,
@@ -292,6 +293,10 @@ impl YamlTool {
             "isolation_root": model.isolation_stack.last(),
             "selection_orphan_count":
                 crate::interpreter::document_views::selection_orphan_count(model.document()),
+            "artboard_options": {
+                "fade_region_outside_artboard": opts.fade_region_outside_artboard,
+                "update_while_dragging": opts.update_while_dragging,
+            },
         })
     }
 
@@ -487,109 +492,9 @@ impl CanvasTool for YamlTool {
     }
 
     fn cursor_css_override(&self) -> Option<String> {
-        // Tool-specific dynamic cursor handling. Hand flips between
-        // "grab" (idle) and "grabbing" (during drag). Zoom flips
-        // between "zoom-in" (idle) and "zoom-out" (Alt held during
-        // drag). Phase 1 reads tool state for the in-flight bits;
-        // Alt-during-idle flipping (no drag) is deferred since it
-        // requires keyboard handling outside the tool. Per
-        // HAND_TOOL.md §Cursor states and ZOOM_TOOL.md §Cursor
-        // states.
-        match self.spec.id.as_str() {
-            "hand" => {
-                let mode = self.store.eval_context()
-                    .get("tool")
-                    .and_then(|t| t.get("hand"))
-                    .and_then(|h| h.get("mode"))
-                    .and_then(|m| m.as_str())
-                    .map(String::from)
-                    .unwrap_or_default();
-                if mode == "panning" {
-                    Some("grabbing".into())
-                } else {
-                    self.spec.cursor.clone()
-                }
-            }
-            "zoom" => {
-                let ctx = self.store.eval_context();
-                let alt_held = ctx.get("tool")
-                    .and_then(|t| t.get("zoom"))
-                    .and_then(|z| z.get("alt_held"))
-                    .and_then(|a| a.as_bool())
-                    .unwrap_or(false);
-                // alt_held is updated on every on_mousemove (drag or
-                // idle), so the cursor flip tracks modifier state as
-                // soon as the cursor moves with Alt held -- not only
-                // during a scrubby drag. Mode is no longer part of
-                // the gate; both idle Alt-click and drag-with-Alt
-                // want the zoom-out glyph.
-                if alt_held {
-                    Some("zoom-out".into())
-                } else {
-                    self.spec.cursor.clone()
-                }
-            }
-            "artboard" => {
-                // Per ARTBOARD_TOOL.md §Cursor states. During a drag
-                // the cursor reflects the gesture in flight (move /
-                // copy / 8-way directional resize). At idle the
-                // cursor reflects what's under the pointer (handle /
-                // interior / empty), set by doc.artboard.probe_hover
-                // on each mousemove.
-                let ctx = self.store.eval_context();
-                let read_str = |k: &str| -> String {
-                    ctx.get("tool")
-                        .and_then(|t| t.get("artboard"))
-                        .and_then(|a| a.get(k))
-                        .and_then(|v| v.as_str())
-                        .map(String::from)
-                        .unwrap_or_default()
-                };
-                let read_bool = |k: &str| -> bool {
-                    ctx.get("tool")
-                        .and_then(|t| t.get("artboard"))
-                        .and_then(|a| a.get(k))
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false)
-                };
-                let mode = read_str("mode");
-                let alt_held = read_bool("alt_held");
-                let handle_pos = read_str("hit_handle_pos");
-
-                let resize_cursor_for = |pos: &str| -> &'static str {
-                    match pos {
-                        "nw" | "se" => "nwse-resize",
-                        "ne" | "sw" => "nesw-resize",
-                        "n" | "s" => "ns-resize",
-                        "e" | "w" => "ew-resize",
-                        _ => "default",
-                    }
-                };
-
-                // During drag — reflect the gesture.
-                match mode.as_str() {
-                    "moving" | "moving_pending" => return Some("move".into()),
-                    "duplicating" | "duplicating_pending" => return Some("copy".into()),
-                    "resizing" => {
-                        return Some(resize_cursor_for(&handle_pos).into());
-                    }
-                    "creating" => return Some("crosshair".into()),
-                    _ => {}
-                }
-
-                // Idle — reflect what's under the pointer.
-                let hover = read_str("hover_kind");
-                if let Some(rest) = hover.strip_prefix("handle:") {
-                    return Some(resize_cursor_for(rest).into());
-                }
-                match hover.as_str() {
-                    "interior" => Some(if alt_held { "copy" } else { "move" }.into()),
-                    "empty" => Some("crosshair".into()),
-                    _ => self.spec.cursor.clone(),
-                }
-            }
-            _ => self.spec.cursor.clone(),
-        }
+        let ctx = self.store.eval_context();
+        let tool_state = ctx.get("tool").and_then(|t| t.get(&self.spec.id));
+        cursor_for_yaml_tool_state(&self.spec.id, self.spec.cursor.as_deref(), tool_state)
     }
 
     fn on_double_click(&mut self, model: &mut Model, x: f64, y: f64) {
@@ -695,7 +600,14 @@ impl CanvasTool for YamlTool {
         // Document registration lets overlay expressions call
         // hit_test / selection_contains — same pattern as dispatch().
         let _guard = doc_primitives::register_document(model.document().clone());
-        let eval_ctx = self.store.eval_context();
+        let mut eval_ctx = self.store.eval_context();
+        let mut active_document = Self::active_document_payload(model);
+        if let Some(o) = active_document.as_object_mut() {
+            o.extend(self.document_facts.clone());
+        }
+        if let Some(root) = eval_ctx.as_object_mut() {
+            root.insert("active_document".into(), active_document);
+        }
 
         for overlay in &self.spec.overlay {
             // Guard: if present, must evaluate truthy for this overlay
@@ -911,57 +823,154 @@ fn draw_artboard_resize_handles(
     }
 }
 
-/// Draw the outline-preview rectangle for in-flight move / resize /
+/// Pure geometry for `artboard_outline_preview` (Row 529): compute the
+/// in-flight document-space outline rectangles for move, resize, or duplicate
+/// when `update_while_dragging` is OFF (the document itself is untouched during
+/// live frames). Twin of Swift `artboardOutlinePreviewRects`.
+pub(crate) fn artboard_outline_preview_rects(
+    doc: &crate::document::document::Document,
+    mode: &str,
+    hit_id: &str,
+    dup_source_id: &str,
+    panel_selection: &[String],
+    handle_pos: &str,
+    doc_press: (f64, f64),
+    doc_cursor: (f64, f64),
+    shift_held: bool,
+    alt_held: bool,
+) -> Vec<(f64, f64, f64, f64)> {
+    let (mut dx, mut dy) = (doc_cursor.0 - doc_press.0, doc_cursor.1 - doc_press.1);
+    if shift_held {
+        if dx.abs() > dy.abs() { dy = 0.0; } else { dx = 0.0; }
+    }
+    match mode {
+        "moving" => {
+            let ids: Vec<&str> = if panel_selection.is_empty() {
+                if hit_id.is_empty() { Vec::new() } else { vec![hit_id] }
+            } else {
+                panel_selection.iter().map(String::as_str).collect()
+            };
+            doc.artboards
+                .iter()
+                .filter(|ab| ids.contains(&ab.id.as_str()))
+                .map(|ab| (ab.x + dx, ab.y + dy, ab.width, ab.height))
+                .collect()
+        }
+        "duplicating" => {
+            let src = if !dup_source_id.is_empty() { dup_source_id } else { hit_id };
+            doc.artboards
+                .iter()
+                .find(|ab| ab.id == src)
+                .map(|ab| vec![(ab.x + dx, ab.y + dy, ab.width, ab.height)])
+                .unwrap_or_default()
+        }
+        "resizing" => {
+            doc.artboards
+                .iter()
+                .find(|ab| ab.id == hit_id)
+                .map(|ab| {
+                    vec![crate::interpreter::effects::artboard_resize_compute(
+                        handle_pos,
+                        ab.x, ab.y, ab.width, ab.height,
+                        doc_cursor.0, doc_cursor.1,
+                        shift_held, alt_held,
+                    )]
+                })
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Draw the outline-preview rectangle(s) for in-flight move / resize /
 /// duplicate gestures when document.artboard_options.update_while_dragging
-/// is false. The native renderer composes the in-flight bounds from
-/// the gesture's mode + handle position + press/cursor + modifiers.
-/// Phase 1.4 implementation: simple stroked rectangle in theme accent
-/// color; refinements (handle previews on the outline, dimension
-/// readout) are phase 2.
+/// is false (Row 529, ARTBOARD_TOOL.md §Update while dragging).
 fn draw_artboard_outline_preview(
     ctx: &mut OverlayCtx,
     render: &serde_json::Value,
     eval_ctx: &serde_json::Value,
     model: &crate::document::model::Model,
 ) {
-    let mode_expr = render.get("mode").and_then(|v| v.as_str()).unwrap_or("");
-    let mode = match crate::interpreter::expr::eval(mode_expr, eval_ctx) {
-        crate::interpreter::expr_types::Value::Str(s) => s,
-        _ => return,
+    let eval_str = |key: &str| -> String {
+        let expr = render.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        if expr.is_empty() { return String::new(); }
+        match crate::interpreter::expr::eval(expr, eval_ctx) {
+            crate::interpreter::expr_types::Value::Str(s) => s,
+            _ => String::new(),
+        }
     };
-    let id_expr = render
-        .get("artboard_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let id_val = crate::interpreter::expr::eval(id_expr, eval_ctx);
-    let id = match id_val {
-        crate::interpreter::expr_types::Value::Str(s) => s,
-        _ => return,
+    let eval_bool_field = |key: &str| -> bool {
+        let expr = render.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        if expr.is_empty() { return false; }
+        crate::interpreter::expr::eval(expr, eval_ctx).to_bool()
     };
+    let mode = eval_str("mode");
+    let hit_id = eval_str("artboard_id");
+    let handle_pos = eval_str("handle_pos");
+    let shift_held = eval_bool_field("shift_held");
+    let alt_held = eval_bool_field("alt_held");
     let press_x = eval_number_field(eval_ctx, render.get("press_x"));
     let press_y = eval_number_field(eval_ctx, render.get("press_y"));
     let cursor_x = eval_number_field(eval_ctx, render.get("cursor_x"));
     let cursor_y = eval_number_field(eval_ctx, render.get("cursor_y"));
 
-    let doc = model.document();
-    // The preview is drawn against the model's CURRENT document state
-    // (post-restore_preview_snapshot). For move / duplicate, the
-    // artboard with `id` already lives at its in-flight position; we
-    // draw a stroked outline around it. For resize, similar.
-    let Some(ab) = doc.artboards.iter().find(|a| a.id == id) else { return; };
+    let dup_source_id = eval_ctx
+        .get("tool")
+        .and_then(|t| t.get("artboard"))
+        .and_then(|a| a.get("duplicate_source_id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let panel_sel: Vec<String> = eval_ctx
+        .get("active_document")
+        .and_then(|ad| ad.get("artboards_panel_selection_ids"))
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+
     let zoom = model.zoom_level;
     let offx = model.view_offset_x;
     let offy = model.view_offset_y;
-    let vx = ab.x * zoom + offx;
-    let vy = ab.y * zoom + offy;
-    let vw = ab.width * zoom;
-    let vh = ab.height * zoom;
+    let to_doc = |sx: f64, sy: f64| -> (f64, f64) {
+        if zoom == 0.0 { (sx, sy) } else { ((sx - offx) / zoom, (sy - offy) / zoom) }
+    };
+    let rects = artboard_outline_preview_rects(
+        model.document(),
+        &mode,
+        &hit_id,
+        dup_source_id,
+        &panel_sel,
+        &handle_pos,
+        to_doc(press_x, press_y),
+        to_doc(cursor_x, cursor_y),
+        shift_held,
+        alt_held,
+    );
+    if rects.is_empty() { return; }
+
     ctx.set_stroke_style_str("rgb(0, 120, 255)");
     ctx.set_line_width(1.0);
-    ctx.stroke_rect(vx, vy, vw, vh);
-    // Suppress unused warnings — these would be consumed by the
-    // phase-2 refinements (handle previews, dimension readout).
-    let _ = (press_x, press_y, cursor_x, cursor_y, mode);
+    for (x, y, w, h) in rects {
+        let vx = x * zoom + offx;
+        let vy = y * zoom + offy;
+        let vw = w * zoom;
+        let vh = h * zoom;
+        ctx.stroke_rect(vx, vy, vw, vh);
+        if mode == "resizing" {
+            // ARTBOARD_TOOL.md §Update while dragging: resize handles render
+            // on the outline so the user has something to hold visually.
+            const HANDLE_SIZE: f64 = 8.0;
+            let half = HANDLE_SIZE / 2.0;
+            let handles = [
+                (vx, vy), (vx + vw / 2.0, vy), (vx + vw, vy), (vx + vw, vy + vh / 2.0),
+                (vx + vw, vy + vh), (vx + vw / 2.0, vy + vh), (vx, vy + vh), (vx, vy + vh / 2.0),
+            ];
+            ctx.set_fill_style_str("#ffffff");
+            for (hx, hy) in handles {
+                ctx.fill_rect(hx - half, hy - half, HANDLE_SIZE, HANDLE_SIZE);
+                ctx.stroke_rect(hx - half, hy - half, HANDLE_SIZE, HANDLE_SIZE);
+            }
+        }
+    }
 }
 
 fn draw_marquee_rect_overlay(
@@ -2152,6 +2161,167 @@ fn draw_bbox_ghost(
     ctx.stroke();
     // Reset dash so subsequent native strokes aren't unexpectedly dashed.
     ctx.set_line_dash(&[]);
+}
+
+/// Pure cursor rule for YAML-driven tools (Row 528). Maps `(tool_id,
+/// spec_cursor, tool_state)` to the canonical cursor token. Shared by
+/// `YamlTool::cursor_css_override`, the Windows FFI export `jas_canvas_cursor`,
+/// and pinned against `test_fixtures/cursor_states/cursor_states.json`.
+/// Swift twin: `cursorForYamlToolState` in `JasSwift/Sources/Tools/YamlTool.swift`.
+pub fn cursor_for_yaml_tool_state(
+    tool_id: &str,
+    spec_cursor: Option<&str>,
+    tool_state: Option<&serde_json::Value>,
+) -> Option<String> {
+    let read_str = |k: &str| -> &str {
+        tool_state
+            .and_then(|s| s.get(k))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+    };
+    let read_bool = |k: &str| -> bool {
+        tool_state
+            .and_then(|s| s.get(k))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    };
+    match tool_id {
+        "hand" => {
+            if read_str("mode") == "panning" {
+                Some("grabbing".into())
+            } else {
+                spec_cursor.map(String::from)
+            }
+        }
+        "zoom" => {
+            if read_bool("alt_held") {
+                Some("zoom-out".into())
+            } else {
+                spec_cursor.map(String::from)
+            }
+        }
+        "artboard" => {
+            let resize_cursor_for = |pos: &str| -> &'static str {
+                match pos {
+                    "nw" | "se" => "nwse-resize",
+                    "ne" | "sw" => "nesw-resize",
+                    "n" | "s" => "ns-resize",
+                    "e" | "w" => "ew-resize",
+                    _ => "default",
+                }
+            };
+            match read_str("mode") {
+                "moving" | "moving_pending" => return Some("move".into()),
+                "duplicating" | "duplicating_pending" => return Some("copy".into()),
+                "resizing" => return Some(resize_cursor_for(read_str("hit_handle_pos")).into()),
+                "creating" => return Some("crosshair".into()),
+                _ => {}
+            }
+            let hover = read_str("hover_kind");
+            if let Some(rest) = hover.strip_prefix("handle:") {
+                return Some(resize_cursor_for(rest).into());
+            }
+            match hover {
+                "interior" => Some(if read_bool("alt_held") { "copy" } else { "move" }.into()),
+                "empty" => Some("crosshair".into()),
+                _ => spec_cursor.map(String::from),
+            }
+        }
+        _ => spec_cursor.map(String::from),
+    }
+}
+
+/// Every canonical cursor token in `test_fixtures/cursor_states/cursor_states.json`.
+const CANONICAL_CURSOR_TOKENS: &[&str] = &[
+    "arrow",
+    "default",
+    "hollow_arrow",
+    "hollow_arrow_plus",
+    "crosshair",
+    "eyedropper",
+    "open_hand",
+    "grab",
+    "grabbing",
+    "zoom_in",
+    "zoom-in",
+    "zoom_out",
+    "zoom-out",
+    "move",
+    "copy",
+    "nwse-resize",
+    "nesw-resize",
+    "ns-resize",
+    "ew-resize",
+    "text",
+    "none",
+];
+
+/// Normalize any tool's `cursor_css_override()` into a `&'static str` canonical
+/// cursor token from `test_fixtures/cursor_states/cursor_states.json`. Used by
+/// the Windows FFI export `jas_canvas_cursor` so no allocation crosses the ABI
+/// and inline web SVG `url(...)` strings never reach native shells.
+pub fn canonical_cursor_token(tool_id: &str, override_css: Option<&str>) -> &'static str {
+    if let Some(raw) = override_css {
+        if raw == "ibeam" {
+            return "text";
+        }
+        if let Some(&tok) = CANONICAL_CURSOR_TOKENS.iter().find(|&&t| t == raw) {
+            return tok;
+        }
+        if raw.starts_with("url(") && raw.ends_with(", text") {
+            return "text";
+        }
+        if raw.starts_with("url(") && raw.ends_with(", crosshair") {
+            return "crosshair";
+        }
+        return "default";
+    }
+    match tool_id {
+        "type" | "type_on_path" => "text",
+        "selection" => "arrow",
+        "partial_selection" => "hollow_arrow",
+        "interior_selection" => "hollow_arrow_plus",
+        "hand" => "open_hand",
+        "zoom" => "zoom_in",
+        "eyedropper" => "eyedropper",
+        "blob_brush" => "none",
+        _ => "crosshair",
+    }
+}
+
+/// CSS `cursor` value for the Partial Selection tool. Inline SVG with a 2-color
+/// (white fill / black stroke) arrow shape; hotspot at the tip near (1, 1).
+const HOLLOW_ARROW_CSS: &str = "url(\"data:image/svg+xml;utf8,\
+    <svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'>\
+    <path d='M1.5,1.5 L1.5,15 L5,11.5 L7.5,17 L10,16 L7.5,11 L13,11 Z' \
+    fill='white' stroke='black' stroke-width='1.5' stroke-linejoin='miter'/>\
+    </svg>\") 1 1, default";
+
+/// CSS `cursor` value for Interior Selection. Same hollow arrow as
+/// `HOLLOW_ARROW_CSS` plus a "+" badge at the upper-right (around 13, 4)
+/// signalling group-drill-in. Hotspot still at the arrow tip (1, 1).
+const HOLLOW_ARROW_PLUS_CSS: &str = "url(\"data:image/svg+xml;utf8,\
+    <svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'>\
+    <path d='M1.5,1.5 L1.5,15 L5,11.5 L7.5,17 L10,16 L7.5,11 L13,11 Z' \
+    fill='white' stroke='black' stroke-width='1.5' stroke-linejoin='miter'/>\
+    <path d='M13,2 L13,8 M10,5 L16,5' stroke='black' stroke-width='1.5' stroke-linecap='square'/>\
+    </svg>\") 1 1, default";
+
+/// Translate a canonical/yaml cursor name into a value the browser recognizes
+/// as a CSS `cursor` keyword. Shared by the web canvas (`workspace/app.rs`) and
+/// pinned against `test_fixtures/cursor_states/cursor_states.json`.
+pub fn yaml_cursor_to_css(name: &str) -> &str {
+    match name {
+        "open_hand" => "grab",
+        "arrow" => "default",
+        "zoom_in" => "zoom-in",
+        "zoom_out" => "zoom-out",
+        "eyedropper" => "crosshair",
+        "ibeam" => "text",
+        "hollow_arrow" => HOLLOW_ARROW_CSS,
+        "hollow_arrow_plus" => HOLLOW_ARROW_PLUS_CSS,
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -7371,6 +7541,188 @@ mod tests {
             format!("{:?}", model.document().artboards),
             before_empty,
             "a sub-threshold click on empty canvas creates nothing",
+        );
+    }
+
+    #[test]
+    fn row528_cursor_states_table_and_web_shell_mapping() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "cursor_states/cursor_states.json"));
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("valid cursor_states.json");
+
+        let rows = fixture["tool_states"].as_array().expect("tool_states array");
+        assert!(rows.len() >= 35);
+        for row in rows {
+            let id = row["id"].as_str().expect("id");
+            let tool = row["tool"].as_str().expect("tool");
+            let spec_cursor = row["spec_cursor"].as_str();
+            let expected = row["expected"].as_str().expect("expected");
+            let got = cursor_for_yaml_tool_state(tool, spec_cursor, row.get("state"));
+            assert_eq!(
+                got.as_deref(),
+                Some(expected),
+                "cursor_states.json row {id}: expected {expected:?}, got {got:?}"
+            );
+            assert_eq!(
+                canonical_cursor_token(tool, got.as_deref()),
+                expected,
+                "canonical_cursor_token must preserve {id}'s token {expected:?}"
+            );
+        }
+
+        let shells = fixture["shell_mappings"].as_object().expect("shell_mappings object");
+        assert!(shells.len() >= 20);
+        for (token, entry) in shells {
+            let expected_web = entry["web"].as_str().expect("web string");
+            let got_css = yaml_cursor_to_css(token);
+            if expected_web == "custom_svg" {
+                assert!(
+                    got_css.starts_with("url(\"data:image/svg+xml"),
+                    "web cursor for {token:?} should be an inline SVG data URL, got {got_css:?}"
+                );
+            } else {
+                assert_eq!(
+                    got_css, expected_web,
+                    "web cursor for {token:?}: expected {expected_web:?}, got {got_css:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn row529_update_while_dragging_off_live_frames_change_no_document() {
+        use crate::geometry::element::{CommonProps, Element, RectElem};
+        use crate::geometry::test_json::document_to_test_json;
+        use std::rc::Rc;
+
+        let Some(mut tool) = artboard_yaml_tool() else { return };
+        let mut model = model_with_one_artboard();
+        // Add a contained rect and set update_while_dragging = false.
+        let mut doc = model.document().clone();
+        doc.artboard_options.update_while_dragging = false;
+        if let Element::Layer(ref mut le) = doc.layers[0] {
+            le.children.push(Rc::new(Element::Rect(RectElem {
+                common: CommonProps::default(),
+                x: 20.0,
+                y: 20.0,
+                width: 40.0,
+                height: 40.0,
+                rx: 0.0,
+                ry: 0.0,
+                fill: None,
+                fill_gradient: None,
+                stroke: None,
+                stroke_gradient: None,
+            })));
+        }
+        model.with_txn(|m| m.set_document(doc));
+        tool.activate(&mut model);
+        tool.set_document_facts(&serde_json::json!({
+            "artboards_panel_selection_ids": ["A"],
+        }));
+
+        let before = document_to_test_json(model.document());
+
+        // 1. Move: live frame must leave document completely unchanged; outline
+        //    preview draws at the in-flight rect (60, 40, 200, 200); release commits.
+        tool.on_press(&mut model, 100.0, 100.0, false, false);
+        tool.on_move(&mut model, 160.0, 140.0, false, false, true);
+        assert_eq!(
+            document_to_test_json(model.document()),
+            before,
+            "move live frame with update_while_dragging=false must not write the document",
+        );
+        {
+            use crate::painter::overlay_ctx::OverlayCtx;
+            use crate::painter::recording::RecordingPainter;
+            let mut rec = RecordingPainter::new();
+            let mut octx = OverlayCtx::new(&mut rec);
+            tool.draw_overlay(&model, &mut octx);
+            let json = rec.to_canonical_json();
+            assert!(
+                json.contains("\"x\": 60") && json.contains("\"y\": 40") && json.contains("\"w\": 200"),
+                "outline preview must stroke the in-flight moved rect (60,40,200,200), got:\n{json}"
+            );
+        }
+        tool.on_release(&mut model, 160.0, 140.0, false, false);
+        assert_eq!(artboard_a_rect(&model), (60.0, 40.0, 200.0, 200.0));
+        model.undo();
+        assert_eq!(document_to_test_json(model.document()), before);
+
+        // 2. Resize (SE corner at 200,200): live frame unchanged; release commits.
+        tool.on_press(&mut model, 200.0, 200.0, false, false);
+        tool.on_move(&mut model, 260.0, 250.0, false, false, true);
+        assert_eq!(
+            document_to_test_json(model.document()),
+            before,
+            "resize live frame with update_while_dragging=false must not write the document",
+        );
+        tool.on_release(&mut model, 260.0, 250.0, false, false);
+        assert_eq!(artboard_a_rect(&model), (0.0, 0.0, 260.0, 250.0));
+        model.undo();
+        assert_eq!(document_to_test_json(model.document()), before);
+
+        // 3. Alt-drag duplicate: live frame unchanged; release commits copy.
+        tool.on_press(&mut model, 100.0, 100.0, false, true);
+        tool.on_move(&mut model, 160.0, 140.0, false, true, true);
+        assert_eq!(
+            document_to_test_json(model.document()),
+            before,
+            "duplicate live frame with update_while_dragging=false must not write the document",
+        );
+        tool.on_release(&mut model, 160.0, 140.0, false, true);
+        assert_eq!(model.document().artboards.len(), 2);
+        let copy = &model.document().artboards[1];
+        assert_eq!((copy.x, copy.y, copy.width, copy.height), (60.0, 40.0, 200.0, 200.0));
+        model.undo();
+        assert_eq!(document_to_test_json(model.document()), before);
+
+        // 4. Control: with update_while_dragging=true, live move writes immediately.
+        let mut doc_on = model.document().clone();
+        doc_on.artboard_options.update_while_dragging = true;
+        model.with_txn(|m| m.set_document(doc_on));
+        tool.on_press(&mut model, 100.0, 100.0, false, false);
+        tool.on_move(&mut model, 160.0, 140.0, false, false, true);
+        assert_eq!(
+            artboard_a_rect(&model),
+            (60.0, 40.0, 200.0, 200.0),
+            "control: update_while_dragging=true still writes on live move",
+        );
+        tool.on_release(&mut model, 160.0, 140.0, false, false);
+    }
+
+    #[test]
+    fn row529_outline_preview_tracks_move_duplicate_and_resize() {
+        use crate::document::artboard::Artboard;
+        use crate::document::document::Document;
+
+        let mut doc = Document::default();
+        doc.artboards.clear();
+        let mut a = Artboard::default_with_id("A".into());
+        a.x = 0.0; a.y = 0.0; a.width = 200.0; a.height = 200.0;
+        let mut b = Artboard::default_with_id("B".into());
+        b.x = 300.0; b.y = 0.0; b.width = 100.0; b.height = 100.0;
+        doc.artboards.push(a);
+        doc.artboards.push(b);
+
+        // Single move
+        assert_eq!(
+            artboard_outline_preview_rects(&doc, "moving", "A", "", &["A".into()], "", (100.0, 100.0), (160.0, 140.0), false, false),
+            vec![(60.0, 40.0, 200.0, 200.0)]
+        );
+        // Shift-constrained multi-select move (|dx|=60 > |dy|=20 -> dy=0)
+        assert_eq!(
+            artboard_outline_preview_rects(&doc, "moving", "A", "", &["A".into(), "B".into()], "", (100.0, 100.0), (160.0, 120.0), true, false),
+            vec![(60.0, 0.0, 200.0, 200.0), (360.0, 0.0, 100.0, 100.0)]
+        );
+        // Duplicate: hit_id is the minted copy not yet in doc.artboards; resolves duplicate_source_id "A".
+        assert_eq!(
+            artboard_outline_preview_rects(&doc, "duplicating", "minted_copy_id", "A", &["A".into()], "", (100.0, 100.0), (160.0, 140.0), false, true),
+            vec![(60.0, 40.0, 200.0, 200.0)]
+        );
+        // Resize SE corner to (260, 250)
+        assert_eq!(
+            artboard_outline_preview_rects(&doc, "resizing", "A", "", &["A".into()], "se", (200.0, 200.0), (260.0, 250.0), false, false),
+            vec![(0.0, 0.0, 260.0, 250.0)]
         );
     }
 }

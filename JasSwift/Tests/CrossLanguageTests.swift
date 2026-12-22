@@ -7467,7 +7467,7 @@ private func saturatedPath() -> Path {
         locked: true,
         visibility: .outline,
         blendMode: .multiply,
-        mask: Mask(subtreeElement: .rect(Rect(x: 1, y: 2, width: 3, height: 4,
+        mask: Mask(subtreeElement: .rect(Rect(x: 1.5, y: 3, width: 4.5, height: 6,
                                               fill: Fill(color: Color(r: 1, g: 1, b: 1)))),
                    clip: true, invert: true, disabled: false, linked: false,
                    unlinkTransform: Transform(a: 1, b: 0, c: 0, d: 1, e: 9, f: 9)),

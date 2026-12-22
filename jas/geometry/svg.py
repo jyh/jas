@@ -204,6 +204,11 @@ def _tspan_svg(t) -> str:
     font-weight, font-style, text-decoration.
     """
     attrs = ""
+    if t.fill is not None:
+        if t.fill == "none":
+            attrs += ' fill="none"'
+        else:
+            attrs += _fill_attrs(t.fill)
     if t.font_family is not None:
         attrs += f' font-family="{escape(t.font_family)}"'
     if t.font_size is not None:
@@ -378,9 +383,15 @@ def _own_paint(elem: Element) -> str:
 
 
 def _blend_mode(node: ET.Element) -> BlendMode:
-    said = re.search(r"mix-blend-mode\s*:\s*([a-z-]+)", node.get("style", ""))
+    attr = (node.get("mix-blend-mode") or "").strip().lower()
+    if attr:
+        try:
+            return BlendMode(attr.replace("-", "_"))
+        except ValueError:
+            return BlendMode.NORMAL
+    said = re.search(r"mix-blend-mode\s*:\s*([a-z-]+)", node.get("style", ""), flags=re.IGNORECASE)
     try:
-        return BlendMode(said.group(1).replace("-", "_")) if said else BlendMode.NORMAL
+        return BlendMode(said.group(1).lower().replace("-", "_")) if said else BlendMode.NORMAL
     except ValueError:
         return BlendMode.NORMAL
 
@@ -474,42 +485,209 @@ class _ExportOriginals:
 _EXPORT_ORIGINALS: _ExportOriginals | None = None
 
 
+def _is_identity_transform(t: Transform) -> bool:
+    return (
+        abs(t.a - 1.0) < 1e-9
+        and abs(t.b) < 1e-9
+        and abs(t.c) < 1e-9
+        and abs(t.d - 1.0) < 1e-9
+        and abs(t.e) < 1e-9
+        and abs(t.f) < 1e-9
+    )
+
+
+def _invert_svg_transform(t: Transform) -> Transform | None:
+    det = t.a * t.d - t.b * t.c
+    if abs(det) <= 1e-12:
+        return None
+    return Transform(
+        a=t.d / det,
+        b=-t.b / det,
+        c=-t.c / det,
+        d=t.a / det,
+        e=(t.c * t.f - t.d * t.e) / det,
+        f=(t.b * t.e - t.a * t.f) / det,
+    )
+
+
+def _transform_aabb(b: tuple[float, float, float, float], tf: Transform | None) -> tuple[float, float, float, float]:
+    bx, by, bw, bh = b
+    if tf is None:
+        return (bx, by, max(bw, 0.0), max(bh, 0.0))
+    corners = ((bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh))
+    xs = [tf.a * x + tf.c * y + tf.e for x, y in corners]
+    ys = [tf.b * x + tf.d * y + tf.f for x, y in corners]
+    x0, y0 = min(xs), min(ys)
+    return (x0, y0, max(max(xs) - x0, 0.0), max(max(ys) - y0, 0.0))
+
+
+def _union_bbox(
+    acc: tuple[float, float, float, float] | None,
+    b: tuple[float, float, float, float],
+) -> tuple[float, float, float, float] | None:
+    if not (b[2] > 0.0 and b[3] > 0.0):
+        return acc
+    if acc is None:
+        return b
+    x0 = min(acc[0], b[0])
+    y0 = min(acc[1], b[1])
+    x1 = max(acc[0] + acc[2], b[0] + b[2])
+    y1 = max(acc[1] + acc[3], b[1] + b[3])
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def _mask_stroke_pad(elem: Element) -> float:
+    if isinstance(elem, (Rect, Ellipse, Polygon, Polyline)):
+        st = getattr(elem, "stroke", None)
+        return (st.width * 2.0) if st is not None else 0.0
+    if isinstance(elem, (Group, Layer)):
+        return max((_mask_stroke_pad(c) for c in elem.children), default=0.0)
+    return 0.0
+
+
 def _export_mask_attr(elem: Element) -> str:
     """Serialize ``elem.mask`` as ``<mask id="jas-mN" ...>`` in ``<defs>``
     during ``document_to_svg`` and return `` mask="url(#jas-mN)"`` (enabled)
-    or `` jas:mask="url(#jas-mN)"`` (disabled). Mirrors Rust ``export_mask_attr``."""
+    or `` jas:mask="url(#jas-mN)"`` (disabled). Row 607 PR A + row 564 PR B.
+    Mirrors Rust ``export_mask_attr``."""
     mask = getattr(elem, "mask", None)
     if mask is None or _EXPORT_MASK_STATE is None:
         return ""
     defs_list, seq_box = _EXPORT_MASK_STATE
     seq_box[0] += 1
-    mid = f"jas-m{seq_box[0]}"
-    sub_xml = _element_svg(mask.subtree, "      ")
+    seq = seq_box[0]
+    mid = f"jas-m{seq}"
+
+    elem_tf = getattr(elem, "transform", None)
+    if mask.linked:
+        undo_tf: Transform | None = None
+    else:
+        if elem_tf is not None:
+            e_inv = _invert_svg_transform(elem_tf)
+            if e_inv is None:
+                raw: Transform | None = None
+            elif mask.unlink_transform is not None:
+                raw = e_inv.multiply(mask.unlink_transform)
+            else:
+                raw = e_inv
+        else:
+            raw = mask.unlink_transform
+        undo_tf = None if (raw is None or _is_identity_transform(raw)) else raw
+
     ex, ey, ew, eh = _gradient_bbox(elem)
-    mbx, mby, mbw, mbh = mask.subtree.bounds()
+    pad = _mask_stroke_pad(elem)
+    if pad > 0.0 and ew >= 0.0 and eh >= 0.0:
+        ex -= pad
+        ey -= pad
+        ew += pad * 2.0
+        eh += pad * 2.0
+
     sub_tf = getattr(mask.subtree, "transform", None)
-    if sub_tf is not None:
-        corners = (
-            (mbx, mby),
-            (mbx + mbw, mby),
-            (mbx, mby + mbh),
-            (mbx + mbw, mby + mbh),
+    if undo_tf is not None and sub_tf is not None:
+        sub_local_tf: Transform | None = undo_tf.multiply(sub_tf)
+    else:
+        sub_local_tf = undo_tf or sub_tf
+    sub_bounds = mask.subtree.bounds()
+    mask_local_box = _transform_aabb(sub_bounds, sub_local_tf)
+
+    reveal_box_local: tuple[float, float, float, float] | None = None
+    reveal_hole_xml: str | None = None
+    if not mask.clip and not mask.invert:
+        mask_xf = elem_tf if mask.linked else mask.unlink_transform
+        if mask_xf is not None and sub_tf is not None:
+            parent_tf: Transform | None = mask_xf.multiply(sub_tf)
+        else:
+            parent_tf = mask_xf or sub_tf
+        pbx, pby, pbw, pbh = _transform_aabb(sub_bounds, parent_tf)
+        if pbw > 0.0 and pbh > 0.0:
+            if elem_tf is not None:
+                e_inv = _invert_svg_transform(elem_tf)
+                if e_inv is not None:
+                    corners = (
+                        (pbx, pby),
+                        (pbx + pbw, pby),
+                        (pbx + pbw, pby + pbh),
+                        (pbx, pby + pbh),
+                    )
+                    mapped = [
+                        (e_inv.a * x + e_inv.c * y + e_inv.e, e_inv.b * x + e_inv.d * y + e_inv.f)
+                        for x, y in corners
+                    ]
+                    min_x = min(p[0] for p in mapped)
+                    min_y = min(p[1] for p in mapped)
+                    max_x = max(p[0] for p in mapped)
+                    max_y = max(p[1] for p in mapped)
+                    reveal_box_local = (min_x, min_y, max(max_x - min_x, 0.0), max(max_y - min_y, 0.0))
+                    if abs(elem_tf.b) < 1e-9 and abs(elem_tf.c) < 1e-9:
+                        reveal_hole_xml = (
+                            f'      <rect x="{_fmt(_px(min_x))}" y="{_fmt(_px(min_y))}"'
+                            f' width="{_fmt(_px(max(max_x - min_x, 0.0)))}" height="{_fmt(_px(max(max_y - min_y, 0.0)))}"'
+                            f' fill="rgb(0,0,0)" stroke="none" data-jas-mask-helper="bbox"/>'
+                        )
+                    else:
+                        pts = " ".join(f"{_fmt(_px(x))},{_fmt(_px(y))}" for x, y in mapped)
+                        reveal_hole_xml = (
+                            f'      <polygon points="{pts}" fill="rgb(0,0,0)" stroke="none" data-jas-mask-helper="bbox"/>'
+                        )
+            else:
+                reveal_box_local = (pbx, pby, pbw, pbh)
+                reveal_hole_xml = (
+                    f'      <rect x="{_fmt(_px(pbx))}" y="{_fmt(_px(pby))}"'
+                    f' width="{_fmt(_px(pbw))}" height="{_fmt(_px(pbh))}"'
+                    f' fill="rgb(0,0,0)" stroke="none" data-jas-mask-helper="bbox"/>'
+                )
+
+    acc = _union_bbox(None, (ex, ey, ew, eh))
+    acc = _union_bbox(acc, mask_local_box)
+    if reveal_box_local is not None:
+        acc = _union_bbox(acc, reveal_box_local)
+    ux, uy, uw, uh = acc if acc is not None else (0.0, 0.0, 1.0, 1.0)
+
+    needs_filter = mask.invert or (not mask.clip)
+    if not needs_filter and undo_tf is None:
+        sub_indent = "      "
+    elif needs_filter and undo_tf is not None:
+        sub_indent = "          "
+    else:
+        sub_indent = "        "
+    inner = _element_svg(mask.subtree, sub_indent)
+    if undo_tf is not None:
+        g_indent = "        " if needs_filter else "      "
+        inner = (
+            f'{g_indent}<g transform="{_matrix_value(undo_tf)}" data-jas-mask-helper="unlink">\n'
+            f'{inner}\n'
+            f'{g_indent}</g>'
         )
-        xs = [sub_tf.a * x + sub_tf.c * y + sub_tf.e for x, y in corners]
-        ys = [sub_tf.b * x + sub_tf.d * y + sub_tf.f for x, y in corners]
-        mx, my = min(xs), min(ys)
-        mw, mh = max(max(xs) - mx, 0.0), max(max(ys) - my, 0.0)
+
+    filter_xml: str | None = None
+    if needs_filter:
+        fid = f"jas-mf{seq}"
+        values = (
+            "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"
+            if mask.invert
+            else "0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"
+        )
+        filter_xml = (
+            f'    <filter id="{fid}" filterUnits="userSpaceOnUse"'
+            f' x="{_fmt(_px(ux))}" y="{_fmt(_px(uy))}"'
+            f' width="{_fmt(_px(uw))}" height="{_fmt(_px(uh))}"'
+            f' color-interpolation-filters="sRGB">'
+            f'<feColorMatrix type="matrix" values="{values}"/></filter>'
+        )
+        ground = (
+            f'      <rect x="{_fmt(_px(ux))}" y="{_fmt(_px(uy))}"'
+            f' width="{_fmt(_px(uw))}" height="{_fmt(_px(uh))}"'
+            f' fill="rgb(255,255,255)" stroke="none" data-jas-mask-helper="ground"/>'
+        )
+        wrapped = (
+            f'      <g filter="url(#{fid})" data-jas-mask-helper="subtree">\n'
+            f'{inner}\n'
+            f'      </g>'
+        )
+        body = f"{ground}\n{reveal_hole_xml}\n{wrapped}" if reveal_hole_xml else f"{ground}\n{wrapped}"
     else:
-        mx, my, mw, mh = mbx, mby, max(mbw, 0.0), max(mbh, 0.0)
-    if ew > 0.0 and eh > 0.0 and mw > 0.0 and mh > 0.0:
-        ux, uy = min(ex, mx), min(ey, my)
-        uw, uh = max(ex + ew, mx + mw) - ux, max(ey + eh, my + mh) - uy
-    elif mw > 0.0 and mh > 0.0:
-        ux, uy, uw, uh = mx, my, mw, mh
-    elif ew > 0.0 and eh > 0.0:
-        ux, uy, uw, uh = ex, ey, ew, eh
-    else:
-        ux, uy, uw, uh = 0.0, 0.0, 1.0, 1.0
+        body = inner
+
     flags = ""
     if not mask.clip:
         flags += ' jas:clip="false"'
@@ -525,9 +703,11 @@ def _export_mask_attr(elem: Element) -> str:
         f'    <mask id="{mid}" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"'
         f' x="{_fmt(_px(ux))}" y="{_fmt(_px(uy))}"'
         f' width="{_fmt(_px(uw))}" height="{_fmt(_px(uh))}"{flags}>\n'
-        f'{sub_xml}\n'
+        f'{body}\n'
         f'    </mask>'
     )
+    if filter_xml is not None:
+        defs_list.append(filter_xml)
     defs_list.append(mask_xml)
     return f' jas:mask="url(#{mid})"' if mask.disabled else f' mask="url(#{mid})"'
 
@@ -1630,57 +1810,61 @@ def _rgb_to_hex(r: float, g: float, b: float) -> str:
 
 
 def _collect_std_gradients(
-    node: ET.Element,
-    inherited_color: tuple[RgbColor, float] | None,
+    root: ET.Element,
+    init_color: tuple[RgbColor, float] | None,
     out: dict[str, dict],
 ) -> None:
-    here_color = _node_current_color_rgb(node, inherited_color)
-    tag = _strip_ns(node.tag)
-    if tag in ("linearGradient", "radialGradient"):
-        gid = node.get("id")
-        if gid:
-            stops: list[GradientStop] = []
-            for c in node:
-                if _strip_ns(c.tag) != "stop":
-                    continue
-                raw_off = (c.get("offset") or "0").strip()
-                try:
-                    if raw_off.endswith("%"):
-                        off = float(raw_off[:-1].strip()) / 100.0
+    stack: list[tuple[ET.Element, tuple[RgbColor, float] | None]] = [(root, init_color)]
+    while stack:
+        node, inherited_color = stack.pop()
+        here_color = _node_current_color_rgb(node, inherited_color)
+        tag = _strip_ns(node.tag)
+        if tag in ("linearGradient", "radialGradient"):
+            gid = node.get("id")
+            if gid:
+                stops: list[GradientStop] = []
+                for c in node:
+                    if _strip_ns(c.tag) != "stop":
+                        continue
+                    raw_off = (c.get("offset") or "0").strip()
+                    try:
+                        if raw_off.endswith("%"):
+                            off = float(raw_off[:-1].strip()) / 100.0
+                        else:
+                            off = float(raw_off)
+                    except ValueError:
+                        continue
+                    if not math.isfinite(off):
+                        continue
+                    off = min(max(off, 0.0), 1.0)
+                    stop_cur = _node_current_color_rgb(c, here_color)
+                    c_style = _inline_style_map(c)
+                    sc_raw = c_style.get("stop-color", c.get("stop-color"))
+                    so_raw = c_style.get("stop-opacity", c.get("stop-opacity"))
+                    col, col_alpha = _resolve_stop_color(sc_raw, stop_cur)
+                    r, g, b, _ = col.to_rgba()
+                    op = min(max(_safe_float(so_raw, 1.0), 0.0), 1.0) * col_alpha
+                    stops.append(GradientStop(
+                        color=_rgb_to_hex(r, g, b),
+                        location=off * 100.0,
+                        opacity=op * 100.0,
+                        midpoint_to_next=50.0,
+                    ))
+                attrs: dict[str, str] = {}
+                for k, v in node.attrib.items():
+                    if k == f"{{{_XLINK_NS}}}href":
+                        attrs["xlink:href"] = v
                     else:
-                        off = float(raw_off)
-                except ValueError:
-                    continue
-                if not math.isfinite(off):
-                    continue
-                off = min(max(off, 0.0), 1.0)
-                stop_cur = _node_current_color_rgb(c, here_color)
-                c_style = _inline_style_map(c)
-                sc_raw = c_style.get("stop-color", c.get("stop-color"))
-                so_raw = c_style.get("stop-opacity", c.get("stop-opacity"))
-                col, col_alpha = _resolve_stop_color(sc_raw, stop_cur)
-                r, g, b, _ = col.to_rgba()
-                op = min(max(_safe_float(so_raw, 1.0), 0.0), 1.0) * col_alpha
-                stops.append(GradientStop(
-                    color=_rgb_to_hex(r, g, b),
-                    location=off * 100.0,
-                    opacity=op * 100.0,
-                    midpoint_to_next=50.0,
-                ))
-            attrs: dict[str, str] = {}
-            for k, v in node.attrib.items():
-                if k == f"{{{_XLINK_NS}}}href":
-                    attrs["xlink:href"] = v
-                else:
-                    attrs[_strip_ns(k)] = v
-            out[gid] = {
-                "radial": tag == "radialGradient",
-                "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
-                "attrs": attrs,
-                "stops": stops,
-            }
-    for child in node:
-        _collect_std_gradients(child, here_color, out)
+                        attrs[_strip_ns(k)] = v
+                out[gid] = {
+                    "radial": tag == "radialGradient",
+                    "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
+                    "attrs": attrs,
+                    "stops": stops,
+                }
+        children = list(node)
+        for child in reversed(children):
+            stack.append((child, here_color))
 
 
 def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
@@ -2306,6 +2490,13 @@ def _parse_tspan(node) -> list:
     """
     from geometry.tspan import Tspan
     content = node.text or ""
+    raw_fill = node.get("fill")
+    if raw_fill is None:
+        tspan_fill = None
+    elif raw_fill.strip().lower() == "none":
+        tspan_fill = "none"
+    else:
+        tspan_fill = _parse_fill(node)
     font_family = node.get("font-family")
     fs_str = node.get("font-size")
     font_size = _pt(float(fs_str)) if fs_str else None
@@ -2382,6 +2573,7 @@ def _parse_tspan(node) -> list:
     jas_hyphenate_bias = _opt_float(_jas_get(node, "hyphenate-bias"))
     jas_hyphenate_capitalized = _opt_bool(_jas_get(node, "hyphenate-capitalized"))
     base_kwargs = dict(
+        fill=tspan_fill,
         font_family=font_family, font_size=font_size,
         font_style=font_style, font_weight=font_weight,
         text_decoration=decoration, baseline_shift=baseline_shift,
@@ -2768,11 +2960,20 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
     prev_scale = _USER_UNIT_SCALE
     try:
         if force_disabled or _is_jas_saved_mask(m_node):
+            def _collect_jas_mask_children(node: ET.Element, out: list[Element]) -> None:
+                for ch in node:
+                    helper = (ch.get("data-jas-mask-helper") or "").strip()
+                    if helper in ("ground", "bbox"):
+                        continue
+                    if helper in ("subtree", "unlink"):
+                        _collect_jas_mask_children(ch, out)
+                    else:
+                        parsed = _parse_element(ch, {})
+                        if parsed is not None:
+                            out.append(parsed)
+
             children: list[Element] = []
-            for child in m_node:
-                parsed = _parse_element(child, {})
-                if parsed is not None:
-                    children.append(parsed)
+            _collect_jas_mask_children(m_node, children)
             subtree: Element = children[0] if len(children) == 1 else Group(children=tuple(children))
             clip = _jas_get(m_node, "clip") != "false"
             invert = _jas_get(m_node, "invert") == "true"
@@ -2837,14 +3038,52 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         _VISITING_MASKS.discard(mask_id)
 
 
+_VP_CLIP_ATTR = "data-jas-vp-clip"
+
+
+def _resolve_vp_clip(node: ET.Element) -> Mask | None:
+    raw = (node.get(_VP_CLIP_ATTR) or "").strip()
+    if not raw:
+        return None
+    if raw == "empty":
+        return Mask(
+            subtree=Group(children=()),
+            clip=True, invert=False, disabled=False, linked=True, unlink_transform=None,
+        )
+    parts = raw.split()
+    if len(parts) != 4:
+        return None
+    try:
+        cx, cy, cw, ch = (float(p) for p in parts)
+    except ValueError:
+        return None
+    if not (math.isfinite(cx) and math.isfinite(cy) and math.isfinite(cw) and math.isfinite(ch) and cw > 0.0 and ch > 0.0):
+        return None
+    rect = Rect(
+        x=_pt(cx), y=_pt(cy), width=_pt(cw), height=_pt(ch),
+        fill=Fill(color=RgbColor(1.0, 1.0, 1.0, 1.0), opacity=1.0), stroke=None,
+    )
+    return Mask(
+        subtree=rect,
+        clip=True, invert=False, disabled=False, linked=True, unlink_transform=None,
+    )
+
+
 def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
     styles = _inline_style_map(node)
     clip_val = styles.get("clip-path") or node.get("clip-path")
-    clip_mask: Mask | None = None
+    explicit_clip: Mask | None = None
     if clip_val:
         cid = _paint_url_id(clip_val)
         if cid:
-            clip_mask = _resolve_clip_path(cid, elem)
+            explicit_clip = _resolve_clip_path(cid, elem)
+    vp_clip = _resolve_vp_clip(node)
+    if vp_clip is not None and explicit_clip is not None:
+        clip_mask: Mask | None = dataclasses.replace(
+            vp_clip, subtree=with_mask(vp_clip.subtree, explicit_clip)
+        )
+    else:
+        clip_mask = vp_clip if vp_clip is not None else explicit_clip
     jas_mask_val = _jas_get(node, "mask")
     std_mask_val = styles.get("mask") or node.get("mask")
     saved_mask: Mask | None = None
@@ -2932,14 +3171,36 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             opacity=opacity, transform=transform,
             name=name, id=eid, locked=locked)
 
+    def paired_radii() -> tuple[float, float]:
+        def opt_r(attr: str) -> float | None:
+            raw = node.get(attr)
+            if raw is None:
+                return None
+            s = raw.strip()
+            if not s or s.lower() == "auto":
+                return None
+            try:
+                v = float(s)
+            except ValueError:
+                return None
+            return v if math.isfinite(v) else None
+
+        rx_raw, ry_raw = opt_r("rx"), opt_r("ry")
+        if rx_raw is not None and ry_raw is None:
+            ry_raw = rx_raw
+        elif ry_raw is not None and rx_raw is None:
+            rx_raw = ry_raw
+        return (_pt(rx_raw or 0.0), _pt(ry_raw or 0.0))
+
     if tag == "rect":
+        rx, ry = paired_radii()
         return Rect(
             x=_pt(_safe_float(node.get("x"))),
             y=_pt(_safe_float(node.get("y"))),
             width=_pt(_safe_float(node.get("width"))),
             height=_pt(_safe_float(node.get("height"))),
-            rx=_pt(_safe_float(node.get("rx"))),
-            ry=_pt(_safe_float(node.get("ry"))),
+            rx=rx,
+            ry=ry,
             fill=fill, stroke=stroke, opacity=opacity, transform=transform,
             name=name, id=eid, locked=locked)
 
@@ -2955,11 +3216,12 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             name=name, id=eid, locked=locked)
 
     if tag == "ellipse":
+        rx, ry = paired_radii()
         return Ellipse(
             cx=_pt(_safe_float(node.get("cx"))),
             cy=_pt(_safe_float(node.get("cy"))),
-            rx=_pt(_safe_float(node.get("rx"))),
-            ry=_pt(_safe_float(node.get("ry"))),
+            rx=rx,
+            ry=ry,
             fill=fill, stroke=stroke, opacity=opacity, transform=transform,
             name=name, id=eid, locked=locked)
 
@@ -3676,8 +3938,10 @@ def _flatten_non_none_prop(attrib: dict[str, str], style_map: dict[str, str] | N
 
 
 def _flatten_nested_svg_clips(attrib: dict[str, str], style_map: dict[str, str] | None) -> bool:
+    """Whether a drawing in a drawing is cut at its edges: unless it says
+    ``visible``, or ``auto``, which a browser draws whole too."""
     ov = _flatten_attr_or_style(attrib, style_map, "overflow")
-    return not (ov is not None and ov.strip().lower() == "visible")
+    return not (ov is not None and ov.strip().lower() in ("visible", "auto"))
 
 
 def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) -> float | None:
@@ -3726,7 +3990,7 @@ def _flatten_view_box(attrib: dict[str, str]) -> tuple[float, float, float, floa
 
 def _flatten_inner_svg_viewport(
     attrib: dict[str, str], parent_w: float, parent_h: float, font: float = 16.0
-) -> tuple[str | None, float, float]:
+) -> tuple[str | None, float, float, tuple[float, float, float, float] | None]:
     def side(prop: str, whole: float, default: float) -> float:
         val = _flatten_svg_length_px(attrib.get(prop), whole, font)
         return val if val is not None else default
@@ -3761,7 +4025,12 @@ def _flatten_inner_svg_viewport(
         if (sx, sy, tx, ty) != (1.0, 1.0, 0.0, 0.0)
         else None
     )
-    return (tf, cw, ch)
+    clip = (
+        ((x - tx) / sx, (y - ty) / sy, w / sx, h / sy)
+        if (w > 0.0 and h > 0.0 and sx > 0.0 and sy > 0.0)
+        else None
+    )
+    return (tf, cw, ch, clip)
 
 
 def _flatten_first_drawn(children: list[ET.Element]) -> ET.Element | None:
@@ -3775,29 +4044,314 @@ def _flatten_first_drawn(children: list[ET.Element]) -> ET.Element | None:
     return can[0] if can else None
 
 
-def _apply_css_only(root: ET.Element) -> None:
-    """Apply simple `<style>` rules iteratively before deep flattening so
-    `class` rules are materialized before any deep container is opened."""
-    rules = _unread_collect_css_rules(root)
-    if not rules:
-        return
+# SVG 1.1 presentation attributes (§M.2), plus the CSS text properties this
+# codec reads as attributes on text and `mix-blend-mode`. Mirrors Rust
+# `PRESENTATION_PROPERTIES` and Swift `presentationProperties` (Row 619).
+_CSS_PRESENTATION_PROPERTIES: frozenset[str] = frozenset({
+    "alignment-baseline", "baseline-shift", "clip", "clip-path", "clip-rule",
+    "color", "color-interpolation", "color-interpolation-filters",
+    "color-profile", "color-rendering", "cursor", "direction", "display",
+    "dominant-baseline", "enable-background", "fill", "fill-opacity",
+    "fill-rule", "filter", "flood-color", "flood-opacity", "font",
+    "font-family", "font-size", "font-size-adjust", "font-stretch",
+    "font-style", "font-variant", "font-weight",
+    "glyph-orientation-horizontal", "glyph-orientation-vertical",
+    "image-rendering", "kerning", "letter-spacing", "lighting-color",
+    "marker", "marker-end", "marker-mid", "marker-start", "mask", "opacity",
+    "overflow", "pointer-events", "shape-rendering", "stop-color",
+    "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
+    "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+    "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
+    "text-rendering", "unicode-bidi", "visibility", "word-spacing",
+    "writing-mode",
+    "line-height", "text-align", "text-align-last", "text-indent",
+    "text-transform",
+    "mix-blend-mode",
+})
+
+_CSS_WIDE_KEYWORDS: frozenset[str] = frozenset({"inherit", "initial", "unset", "revert"})
+
+
+def _strip_css_comments(s: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        pos = s.find("/*", i)
+        if pos < 0:
+            out.append(s[i:])
+            break
+        out.append(s[i:pos])
+        end = s.find("*/", pos + 2)
+        if end < 0:
+            break
+        i = end + 2
+    return "".join(out)
+
+
+def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
+    """Parse `prop: value [!important]; ...`, keeping only presentation properties."""
+    out: list[tuple[str, str, bool]] = []
+    for item in body.split(";"):
+        colon = item.find(":")
+        if colon < 0:
+            continue
+        prop = item[:colon].strip().lower()
+        value = item[colon + 1:].strip()
+        important = False
+        bang = value.rfind("!")
+        if bang >= 0 and value[bang + 1:].strip().lower() == "important":
+            important = True
+            value = value[:bang].rstrip()
+        if not value or prop not in _CSS_PRESENTATION_PROPERTIES:
+            continue
+        out.append((prop, value, important))
+    return out
+
+
+def _strip_presentation_from_style(style: str) -> str:
+    kept: list[str] = []
+    for item in style.split(";"):
+        s = item.strip()
+        if not s:
+            continue
+        colon = s.find(":")
+        if colon < 0:
+            continue
+        prop = s[:colon].strip().lower()
+        if prop in _CSS_PRESENTATION_PROPERTIES:
+            continue
+        kept.append(s)
+    return "; ".join(kept)
+
+
+def _css_parse_ident(s: str) -> tuple[str, str] | None:
+    i = 0
+    n = len(s)
+    while i < n and (s[i].isascii() and (s[i].isalnum() or s[i] in "-_")):
+        i += 1
+    if i == 0 or s[0].isdigit():
+        return None
+    return (s[:i], s[i:])
+
+
+def _parse_css_selector(sel: str) -> tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int] | None:
+    """Parse one CSS selector into (steps, specificity_weight) mirroring Rust `parse_selector`."""
+    steps: list[tuple[str | None, str | None, tuple[str, ...], bool]] = []
+    weight = 0
+    rest = sel.strip()
+    if not rest:
+        return None
+    while True:
+        child = False
+        if steps and rest.startswith(">"):
+            child = True
+            rest = rest[1:].lstrip()
+        start_len = len(rest)
+        tag: str | None = None
+        elem_id: str | None = None
+        classes: list[str] = []
+        if rest.startswith("*"):
+            rest = rest[1:]
+        else:
+            parsed = _css_parse_ident(rest)
+            if parsed is not None:
+                tag, rest = parsed
+                weight += 1
+        while True:
+            if rest.startswith("."):
+                parsed = _css_parse_ident(rest[1:])
+                if parsed is None:
+                    return None
+                cls, rest = parsed
+                classes.append(cls)
+                weight += 1_000
+            elif rest.startswith("#"):
+                parsed = _css_parse_ident(rest[1:])
+                if parsed is None:
+                    return None
+                nid, rest = parsed
+                if elem_id is not None and elem_id != nid:
+                    return None
+                elem_id = nid
+                weight += 1_000_000
+            else:
+                break
+        if len(rest) == start_len:
+            return None
+        steps.append((tag, elem_id, tuple(classes), child))
+        gap = rest.lstrip()
+        if not gap:
+            return (steps, weight)
+        if len(gap) == len(rest) and not gap.startswith(">"):
+            return None
+        rest = gap
+
+
+def _css_step_matches(
+    step: tuple[str | None, str | None, tuple[str, ...], bool],
+    elem: tuple[str, str | None, frozenset[str]],
+) -> bool:
+    s_tag, s_id, s_classes, _ = step
+    e_tag, e_id, e_classes = elem
+    if s_tag is not None and s_tag != e_tag:
+        return False
+    if s_id is not None and s_id != e_id:
+        return False
+    return all(c in e_classes for c in s_classes)
+
+
+def _css_selects(
+    steps: list[tuple[str | None, str | None, tuple[str, ...], bool]],
+    elem: tuple[str, str | None, frozenset[str]],
+    above: list[tuple[str, str | None, frozenset[str]]],
+) -> bool:
+    if not steps:
+        return True
+    last = steps[-1]
+    if not _css_step_matches(last, elem):
+        return False
+    if len(steps) == 1:
+        return True
+    rest = steps[:-1]
+    nearest = max(0, len(above) - 1) if last[3] else 0
+    for i in range(len(above) - 1, nearest - 1, -1):
+        if _css_selects(rest, above[i], above[:i]):
+            return True
+    return False
+
+
+def _skip_css_at_rule(s: str) -> str:
+    """Skip one at-rule starting at `s[0] == '@'`: through `;` or balanced `{...}`."""
+    semi = s.find(";")
+    brace = s.find("{")
+    if semi >= 0 and (brace < 0 or semi < brace):
+        return s[semi + 1:]
+    if brace >= 0:
+        depth = 0
+        for idx in range(brace, len(s)):
+            c = s[idx]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    return s[idx + 1:]
+        return ""
+    return ""
+
+
+def _parse_css_stylesheet(
+    text: str,
+) -> list[tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int, list[tuple[str, str, bool]], int]]:
+    rest = _strip_css_comments(text)
+    rules: list[tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int, list[tuple[str, str, bool]], int]] = []
+    order = 0
+    while True:
+        rest = rest.lstrip()
+        if not rest:
+            break
+        if rest.startswith("@"):
+            rest = _skip_css_at_rule(rest)
+            continue
+        open_idx = rest.find("{")
+        if open_idx < 0:
+            break
+        close_idx = rest.find("}", open_idx)
+        if close_idx < 0:
+            break
+        selectors = rest[:open_idx]
+        decls = _parse_css_declarations(rest[open_idx + 1:close_idx])
+        for sel in selectors.split(","):
+            parsed = _parse_css_selector(sel)
+            if parsed is not None:
+                steps, weight = parsed
+                rules.append((steps, weight, decls, order))
+        order += 1
+        rest = rest[close_idx + 1:]
+    return rules
+
+
+def _collect_css_style_text(root: ET.Element) -> str:
+    chunks: list[str] = []
     stack: list[ET.Element] = [root]
     while stack:
         node = stack.pop()
-        tag = _strip_ns(node.tag)
-        elem_id = node.attrib.get("id", "")
-        classes = set((node.attrib.get("class") or "").split())
-        winners: dict[str, str] = {}
-        for sel, decls in rules:
-            if _unread_selector_matches(sel, tag, elem_id, classes):
-                winners.update(decls)
-        if winners:
-            inline_keys = set(_flatten_parse_style_map(node.attrib["style"]).keys()) if "style" in node.attrib else set()
-            for prop, val in winners.items():
-                if prop not in inline_keys:
-                    node.attrib[prop] = val
+        if _strip_ns(node.tag) == "style":
+            chunks.append("".join(node.itertext()))
+            chunks.append("\n")
         for child in reversed(list(node)):
             stack.append(child)
+    return "".join(chunks)
+
+
+def _apply_css_only(root: ET.Element) -> None:
+    """Apply `<style>` rules and inline `style` attributes iteratively,
+    matching Rust `apply_css_only` and Swift `applyCssOnly` (Row 619)."""
+    sheet = _collect_css_style_text(root)
+    rules = _parse_css_stylesheet(sheet) if sheet.strip() else []
+
+    # Iterative DFS maintaining ancestor list `above` (outermost first) so
+    # arbitrarily deep SVG trees never overflow Python's recursion limit.
+    above: list[tuple[str, str | None, frozenset[str]]] = []
+    # Stack entries: (node, entering) where entering=True processes node & pushes
+    # children, entering=False pops `above`.
+    stack: list[tuple[ET.Element, bool]] = [(root, True)]
+    while stack:
+        node, entering = stack.pop()
+        if not entering:
+            above.pop()
+            continue
+        winners: dict[str, tuple[tuple[int, int, int, int], str]] = {}
+
+        def offer(prop: str, key: tuple[int, int, int, int], value: str) -> None:
+            low = value.strip().lower()
+            if prop in ("fill", "stroke") and low not in _CSS_WIDE_KEYWORDS and not _is_valid_paint_value(value):
+                return
+            if prop in ("color", "stop-color") and low not in _CSS_WIDE_KEYWORDS and not _is_valid_color_value(value):
+                return
+            prev = winners.get(prop)
+            if prev is None or key > prev[0]:
+                winners[prop] = (key, value)
+
+        me: tuple[str, str | None, frozenset[str]] | None = None
+        if rules:
+            me = (
+                _strip_ns(node.tag),
+                node.attrib.get("id"),
+                frozenset((node.attrib.get("class") or "").split()),
+            )
+            for steps, weight, decls, order in rules:
+                if _css_selects(steps, me, above):
+                    for idx, (prop, val, important) in enumerate(decls):
+                        tier = 3 if important else 1
+                        offer(prop, (tier, weight, order, idx), val)
+
+        raw_style = node.attrib.get("style")
+        if raw_style is not None:
+            for idx, (prop, val, important) in enumerate(_parse_css_declarations(raw_style)):
+                tier = 4 if important else 2
+                offer(prop, (tier, 0, 0, idx), val)
+            rem = _strip_presentation_from_style(raw_style)
+            if rem:
+                node.attrib["style"] = rem
+            else:
+                node.attrib.pop("style", None)
+
+        for prop, (_, val) in winners.items():
+            node.attrib[prop] = val
+
+        for prop in ("display", "visibility", "mix-blend-mode"):
+            if prop in node.attrib:
+                node.attrib[prop] = node.attrib[prop].lower()
+
+        kids = list(node)
+        if kids:
+            if me is not None:
+                above.append(me)
+                stack.append((node, False))
+            for child in reversed(kids):
+                stack.append((child, True))
 
 
 def _settle_containers(root: ET.Element) -> None:
@@ -3826,11 +4380,20 @@ def _settle_containers(root: ET.Element) -> None:
                 chosen = _flatten_first_drawn(list(node))
                 node[:] = [chosen] if chosen is not None else []
             elif local == "svg":
-                vp_tf, child_w, child_h = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+                vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+                style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
+                clips = _flatten_nested_svg_clips(node.attrib, style_map)
                 node.tag = g_tag
                 if vp_tf is not None:
                     outer = (node.attrib.get("transform") or "").strip()
                     node.attrib["transform"] = f"{outer} {vp_tf}" if outer else vp_tf
+                if clips:
+                    if vp_clip is not None:
+                        node.attrib[_VP_CLIP_ATTR] = f"{vp_clip[0]!r} {vp_clip[1]!r} {vp_clip[2]!r} {vp_clip[3]!r}"
+                    else:
+                        node.attrib[_VP_CLIP_ATTR] = "empty"
+                else:
+                    node.attrib.pop(_VP_CLIP_ATTR, None)
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):
             stack.append((child, depth + 1, child_in_text, child_w, child_h))
@@ -3896,7 +4459,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
 
         if local == "svg" and depth > 0:
-            vp_tf, child_w, child_h = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+            vp_tf, child_w, child_h, _ = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
             svg_clips = _flatten_nested_svg_clips(node.attrib, style_map)
         else:
             vp_tf, child_w, child_h, svg_clips = None, vp_w, vp_h, False

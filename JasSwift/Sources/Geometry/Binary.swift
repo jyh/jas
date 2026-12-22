@@ -620,7 +620,7 @@ private func packTspan(_ t: Tspan) -> MsgValue {
     } else {
         transform = .nil
     }
-    return .array([
+    var arr: [MsgValue] = [
         vint(Int(t.id)),
         vstr(t.content),
         optF64(t.baselineShift),
@@ -678,7 +678,16 @@ private func packTspan(_ t: Tspan) -> MsgValue {
         optF64(t.jasHyphenateZone),
         optF64(t.jasHyphenateBias),
         optBool(t.jasHyphenateCapitalized),
-    ])
+    ]
+    // Slot 51: three-state per-range fill override (omitted when nil/inherit
+    // so existing binary wire goldens stay byte-identical).
+    if let fill = t.fill {
+        switch fill {
+        case .noFill: arr.append(vstr("none"))
+        case .paint(let f): arr.append(packFill(f))
+        }
+    }
+    return .array(arr)
 }
 
 private func unpackTspan(_ v: MsgValue) throws -> Tspan {
@@ -703,6 +712,12 @@ private func unpackTspan(_ v: MsgValue) throws -> Tspan {
     } else {
         transform = nil
     }
+    let fill: TspanFill?
+    switch get(51) {
+    case .nil: fill = nil
+    case .string(let s) where s == "none": fill = .noFill
+    case let other: fill = try unpackFill(other).map { .paint($0) }
+    }
     // NOTE: the argument order below must match `Tspan.init`'s declaration
     // order, not the WIRE order -- Swift enforces the former. The wire order is
     // the `get(n)` indices, which are Rust's slot numbers.
@@ -710,6 +725,7 @@ private func unpackTspan(_ v: MsgValue) throws -> Tspan {
         id: id, content: content,
         baselineShift: asOptF64(get(2)),
         dx: asOptF64(get(3)),
+        fill: fill,
         fontFamily: asOptStr(get(4)),
         fontSize: asOptF64(get(5)),
         fontStyle: asOptStr(get(6)),
