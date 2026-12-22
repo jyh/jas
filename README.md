@@ -6,17 +6,17 @@
 ### ✨ [**Try it on the web → jyh.github.io/jas**](https://jyh.github.io/jas/)
 
 No install — the full editor (the Rust/Dioxus port compiled to WebAssembly)
-runs entirely in your browser. ~2 MB download, no accounts, no analytics,
+runs entirely in your browser. ~2.5 MB download, no accounts, no analytics,
 no third-party requests; static hosting on GitHub Pages.
 
-Jas is a small, inspectable vector-illustration editor (shapes, a full Pen/Pencil path suite, native in-place text, SVG round-tripping) built as **four parallel native implementations held to one behaviour by a shared corpus** — Rust, Swift, OCaml, and Python — plus a thin Flask web reference renderer, all driven from one shared executable YAML specification. Cross-language differential testing against the shared spec is how correctness is enforced, rather than trusting any single implementation. As of the `five-port-parity` tag (2026-07-22), active development continues in the **Rust and Swift** ports; the OCaml and Python-Qt ports are preserved at that tag as the N-version study concluded, verified by tag-pinned CI canaries in [`.github/workflows/test.yml`](.github/workflows/test.yml) (see `POLICY.md` §1). New features land in Rust, get tuned, then propagate to Swift with matching tests.
+Jas is a small, inspectable vector-illustration editor (shapes, a full Pen/Pencil path suite, native in-place text, SVG round-tripping) built as **four parallel native implementations held to one behaviour by a shared corpus** — Rust, Swift, OCaml, and Python — plus a thin Flask web reference renderer, all driven from one shared executable YAML specification ([`workspace/`](workspace/)). Cross-language differential testing against the shared spec is how correctness is enforced, rather than trusting any single implementation. As of the `five-port-parity` tag (2026-07-22), active development continues in the **Rust and Swift** ports; the OCaml and Python-Qt ports are preserved at that tag as the N-version study concluded, verified by tag-pinned CI canaries in [`.github/workflows/test.yml`](.github/workflows/test.yml) (see `POLICY.md` §1). New features start in the shared spec and its test corpus, land in Rust, get tuned, then propagate to Swift with matching tests.
 
-This repository is the artifact for the paper **"Jas: AI-Paired Engineering as a Revival of N-Version Programming"** (Jason Hickey) — [read it on arXiv](https://arxiv.org/abs/2606.07828). (Its working source in [`article/`](article/) still carries the draft title, "Five Implementations, One Spec"; the published v1 prints the title above.) The founding vision lives in [`transcripts/AI.md`](transcripts/AI.md) and per-feature prompt transcripts in [`transcripts/`](transcripts/). Status: actively maintained, Apache-2.0.
+This repository is the artifact for the paper **"Jas: AI-Paired Engineering as a Revival of N-Version Programming"** (Jason Hickey) — [read it on arXiv](https://arxiv.org/abs/2606.07828). (Its working source in [`article/`](article/) still carries the draft title, "Five Implementations, One Spec"; the published v1 prints the title above.) The founding vision lives in [`transcripts/AI.md`](transcripts/AI.md), the original prompts in [`transcripts/TRANSCRIPT.md`](transcripts/TRANSCRIPT.md), and the per-feature specifications in [`transcripts/`](transcripts/). Status: actively maintained, Apache-2.0.
 *(The paper's “five” are the four native ports plus the Flask reference renderer, and the count was accurate at publication — arXiv v1 stands as the published record; development has since narrowed to Rust and Swift per `POLICY.md` §1. The difference is evolution, not error.)*
 
 ## The five ports, one panel
 
-The same color panel, rendered by each implementation from the shared spec — visual parity is the point:
+The Color panel, rendered by each implementation from the shared spec (pictures added in May 2026; Rust and Flask are in RGB mode, the others in HSB). The shared corpus compares the panel's layout across the native apps, not its pixels:
 
 | Rust (Dioxus) | Swift (AppKit) | Python (Qt) | OCaml (GTK) | Flask (web ref.) |
 |:---:|:---:|:---:|:---:|:---:|
@@ -36,25 +36,32 @@ agreement stated below.
 | Implementation | UI framework           | Directory      | Status | How to run                |
 |----------------|------------------------|----------------|--------|---------------------------|
 | Rust           | Dioxus (HTML5 canvas)  | [`jas_dioxus/`](jas_dioxus/) | **active** | `cd jas_dioxus && dx serve`   |
-| Swift          | AppKit                 | [`JasSwift/`](JasSwift/)     | **active** | `cd JasSwift && swift run Jas` |
-| Python         | Qt / PySide6           | [`jas/`](jas/)               | frozen at `five-port-parity` | `cd jas && python jas_app.py` |
-| OCaml          | GTK 3 / lablgtk3       | [`jas_ocaml/`](jas_ocaml/)   | frozen at `five-port-parity` | `cd jas_ocaml && ./run.sh`    |
+| Swift          | SwiftUI + AppKit       | [`JasSwift/`](JasSwift/)     | **active** | `cd JasSwift && swift run Jas` |
+| Python         | Qt / PySide6           | [`jas/`](jas/)               | frozen at `five-port-parity` | `cd jas && python jas_app.py` ([from the tag](#running)) |
+| OCaml          | GTK 3 / lablgtk3       | [`jas_ocaml/`](jas_ocaml/)   | frozen at `five-port-parity` | `cd jas_ocaml && ./run.sh` ([from the tag](#running)) |
 | Flask (ref.)   | Flask + JS (web)       | [`jas_flask/`](jas_flask/)   | reference renderer | `cd jas_flask && flask run`   |
+
+A Windows app is in progress in [`prototypes/sb_winui/`](prototypes/sb_winui/):
+a C#/WinUI 3 shell over the Rust core. CI builds a zip of it on every push to
+`main` and keeps the zip as a workflow artifact
+([`installer.yml`](.github/workflows/installer.yml)); no release carries it yet.
 
 As of the `five-port-parity` tag the four native apps agree on everything
 that the shared corpus compares: the document model, the operations,
 expressions, ten tool gestures and the panel layout. Canvas drawing was not
 compared across them (the layer table in
 [`TESTING_STRATEGY.md`](TESTING_STRATEGY.md)). Since then the two active apps
-each draw the painting corpora (`test_fixtures/paint/`), in which every case
-has a twin that says how it must look. The N-version study those four ports served
+are each tested against the painting corpora (`test_fixtures/paint/`), in which
+every case says how it must look: by a twin drawing, or by the colours or the
+opacity expected. The N-version study those four ports served
 is complete (see the paper); ongoing development continues in Rust and
 Swift, with the frozen ports preserved exactly as tagged and verified by
 tag-pinned CI canaries in [`.github/workflows/test.yml`](.github/workflows/test.yml)
 (`POLICY.md` §1). The canaries check out the tag itself. The Python app's
 domain layer (`jas/document`, `jas/geometry`, `jas/algorithms`) is shared with
-the live reference interpreter, so it is not frozen on `main` (same section). New features land in Rust first,
-get tuned, and are then propagated to Swift with matching tests. Because of
+the live reference interpreter, so it is not frozen on `main` (same section). New features start in the
+shared spec and its test corpus (`POLICY.md` §3), land in Rust, get tuned, and
+are then propagated to Swift with matching tests. Because of
 this, *Rust is the most complete application*.
 
 ## Why four copies?
@@ -68,12 +75,15 @@ constraint, not a historical accident. It enforces:
 - **Framework-independent logic** — the model, document, geometry,
   text layout, and tool state machines are all pure code, testable
   without a window or a running event loop.
-- **Framework-specific edges** — rendering, cursor overrides, file
-  dialogs, and the toolbar bitmaps live in each app's canvas module,
-  and nowhere else.
-- **Cross-language equivalence as a test** — when something diverges
-  (kerning, UTF-8 handling, SVG y-convention), the bug is visible
-  because only one port exhibits it.
+- **Framework-specific edges** — rendering, cursor overrides, menus,
+  and file dialogs are native code in each app, mostly in its
+  `canvas/`, `menu/` and `workspace/` modules (the Rust app also has
+  `painter/`).
+- **Cross-language equivalence as a test** — when one port diverges
+  from the others (kerning, UTF-8 handling, SVG y-convention), the
+  comparison shows it. A bug that every port shares compares equal, so
+  the cross-language runners also check pinned expected results, and
+  count the two kinds of check apart (`TESTING_STRATEGY.md` §1.1).
 
 ## What it does
 
@@ -89,22 +99,31 @@ supports:
   a drag.
 - **Text and Type on a Path** — a fully native in-place text editor
   with word-wrap, soft-wrap navigation, per-character hit-testing,
-  undo/redo (collapsed to a single document snapshot per session), a
+  undo/redo (collapsed to a single document undo step per session,
+  unless another command runs in the middle of it), a
   blinking caret, selection highlighting, multi-line area text, and a
   Type-on-Path variant where glyphs flow along a curve with an
   interactive start-offset handle.
 - **Selection** — three modes (Selection, Partial Selection, Interior
   Selection) covering element selection, control-point selection, and
   group-traversal selection, with marquee, shift-extend, alt-copy,
-  keyboard nudge, and hit-testing against filled, stroked, and curved
-  shapes.
+  keyboard nudge (Rust and Swift), and hit-testing against filled,
+  stroked, and curved shapes.
+- **More tools** — Paintbrush, Blob Brush, Magic Wand, Lasso,
+  Eyedropper, Artboard, Scale, Rotate, Shear, Hand, and Zoom; and, in
+  Rust and Swift, a Gradient tool.
+- **Panels** — sixteen: Align, Artboards, Boolean, Brushes, Character,
+  Color, Concepts, Gradient, Layers, Magic Wand, Opacity, Paragraph,
+  Properties, Stroke, Swatches, and Symbols.
 - **Document model** — immutable `Document` with nested layers and
   groups, an observable `Model` with an undo/redo stack, and a
   `Controller` for every mutation operation. Documents are never
   mutated; every edit produces a new `Document`.
 - **SVG I/O** — each app can export its current document to SVG and
-  reopen SVGs it wrote. Text y-coordinates are converted between the
+  reopen SVGs it wrote; the active apps also open SVG files written by
+  other programs. Text y-coordinates are converted between the
   SVG baseline and the layout-box top so files round-trip stably.
+- **PDF export** — each app can export its current document to PDF.
 - **Menu and keyboard** — a standard menu bar plus keyboard
   shortcuts for tools and common edit commands.
 
@@ -115,13 +134,16 @@ short:
 
 - [ARCH.md](ARCH.md) — MVC architecture, Model/Controller/Canvas
   boundaries, the `CanvasTool` interface, and the directory layout
-  every port mirrors.
+  the ports follow.
 - [DOCUMENT.md](DOCUMENT.md) — the immutable `Document`, layers,
   element types, path commands, bounds, and control-point conventions.
 - [SELECTION.md](SELECTION.md) — selection state, the three modes, hit
   testing, marquee intersection, and selection operations.
-- [TOOLS.md](TOOLS.md) — the toolbar, shared constants, and each of
-  the tools (state machines, overlays, keyboard handling).
+- [TOOLS.md](TOOLS.md) — the `CanvasTool` interface, shared constants,
+  and seventeen of the thirty tools in detail (state machines, overlays,
+  keyboard handling), last revised in April 2026. The other thirteen are
+  described in [`transcripts/`](transcripts/). Every tool but Type and
+  Type on a Path is defined in [`workspace/tools/`](workspace/tools/).
 - [WORKSPACE.md](WORKSPACE.md) — the workspace layout system: pane
   positioning, dock panels, snap constraints, the working-copy save
   pattern, and persistence across all four implementations.
@@ -131,28 +153,42 @@ short:
   shortcut set used as a reference.
 - [REQUIREMENTS.md](REQUIREMENTS.md) — the high-level product
   requirements the project started from.
-- [`transcripts/`](transcripts/) — the original per-feature prompts used
-  to bootstrap each feature.
+- [`transcripts/`](transcripts/) — the per-feature specifications and
+  manual test scripts, still maintained, and the original prompts
+  ([`TRANSCRIPT.md`](transcripts/TRANSCRIPT.md)).
 
 ## Project structure
 
-Each implementation mirrors the same module layout. Names differ
-slightly per language but the split is identical:
+The four native apps follow one module layout. Names differ slightly per
+language, and some parts sit elsewhere in some ports: for example, the
+Rust menu code is in `workspace/`, and Swift and OCaml keep the
+`CanvasTool` interface in `canvas/`.
 
 | Directory         | Contents                                                                                     |
 |-------------------|----------------------------------------------------------------------------------------------|
-| `geometry/`       | Element types, `PathCommand`, bounds, control-point positions, SVG import/export, unit conversion, text layout (word-wrap, UTF-8, glyph index), path-text layout (arc-length glyph placement), curve fitting |
+| `geometry/`       | Element types, `PathCommand`, bounds, control-point positions, SVG import/export, unit conversion |
 | `document/`       | Immutable `Document`, observable `Model` with undo/redo, `Controller` with all mutation operations |
-| `tools/`          | `CanvasTool` interface, `ToolContext` facade, shared constants, toolbar, and every tool implementation (selection tools, drawing tools, Pen, Pencil, Path Eraser, Smooth, Anchor Point editors, Type, Type on a Path, plus the shared `text_edit` session and `text_measure` helper) |
+| `tools/`          | `CanvasTool` interface (with a `ToolContext` facade in Swift, Python and OCaml), shared constants, the runtime for the tools that are written once in the shared spec ([`workspace/tools/`](workspace/tools/)), and the two native tools, Type and Type on a Path, with their shared `text_edit` session |
 | `workspace/`      | Workspace layout: pane positions and snap constraints, dock/panel management, persistence, and the working-copy save pattern |
 | `canvas/`         | Rendering via the platform 2D API, hit-testing, cursor management, and event dispatch to the active tool |
 | `panels/`         | Dock-panel bodies and panel-specific glue over the shared YAML panel interpreter             |
-| `algorithms/`     | Path/geometry algorithms (booleans, offset, simplify, brush outlines, planar map) pinned by the cross-language corpus |
+| `algorithms/`     | Text layout (word-wrap, UTF-8, glyph index), path-text layout (arc-length glyph placement), curve fitting, and path/geometry algorithms (booleans, offset, simplify, brush outlines, planar map), pinned by the cross-language corpus |
 | `interpreter/`    | The YAML workspace/expression interpreter (the Python app consumes the shared `workspace_interpreter/` directly instead of an in-app copy) |
 | `menu/`           | The application menu bar and its command table                                              |
-| `assets/icons/`   | Shared PNG/SVG cursors and toolbar icons used by all four apps                               |
+| `assets/icons/`   | PNG/SVG cursor and icon artwork; the Swift, Python and OCaml apps load their cursors from here, and the Rust app embeds its own |
 
 ## Running
+
+The Python and OCaml apps are preserved at the `five-port-parity` tag. To
+run or test them as they were frozen, check the tag out beside your clone
+and use the commands for those two there:
+
+```bash
+git worktree add ../jas-parity five-port-parity
+```
+
+On `main` they meet a newer spec and newer test fixtures, and part of the
+Python suite is known to fail.
 
 ### Python (Qt)
 
@@ -161,7 +197,8 @@ cd jas
 python jas_app.py
 ```
 
-Requires PySide6 (see `requirements.txt`).
+Requires PySide6 and the other packages in the root `requirements.txt`
+(`pip install -r ../requirements.txt`).
 
 ### OCaml (GTK)
 
@@ -170,8 +207,9 @@ cd jas_ocaml
 ./run.sh       # wraps `dune exec bin/main.exe`
 ```
 
-Requires a recent OCaml with `lablgtk3`, `cairo2`, `xmlm`, and `str`
-(see `dune-project`).
+Requires a recent OCaml (CI uses 5.2) with `dune`, `lablgtk3`, `xmlm`,
+`yojson`, `msgpck`, and `camlzip` (see `lib/dune`); the tests also need
+`alcotest`.
 
 ### Rust (Dioxus, browser)
 
@@ -180,7 +218,7 @@ cd jas_dioxus
 dx serve       # opens the app in a browser via WebAssembly
 ```
 
-Requires the Dioxus CLI (`dx`) and a recent Rust toolchain.
+Requires the Dioxus CLI (`dx`; CI uses 0.7.9) and a recent Rust toolchain.
 
 ### Swift (AppKit)
 
@@ -193,20 +231,24 @@ The product name is required: the package declares four executable targets
 (`Jas`, `SvgRoundtrip`, `WorkspaceRoundtrip`, `AlgorithmRoundtrip`), so a bare
 `swift run` exits with *"multiple executable products available"*.
 
-Requires macOS and a recent Swift toolchain.
+Requires macOS 13 or later and a recent Swift toolchain; the tests need
+Swift 6.2 or later (Xcode 26).
 
 ## Tests
 
-Each port has its own test runner. On every change to shared logic the
-blocking suites are Rust, Swift, and the `workspace_interpreter/`
-reference; the frozen OCaml and Python-Qt suites run as CI canaries
-against the `five-port-parity` tag (`POLICY.md` §1).
+Each port has its own test runner. On every pull request and every push
+to `main`, CI runs the Rust, Swift, and `workspace_interpreter/`
+reference suites, the cross-language comparison of Rust and Swift, and
+Windows and WebAssembly jobs; a failure in any of them turns the run
+red. The frozen OCaml and Python-Qt suites run beside them as canaries
+against the `five-port-parity` tag (`POLICY.md` §1), and their result
+does not change the run's.
 
 ```bash
-# Python
+# Python (from the tag)
 cd jas && PYTHONPATH=. python -m pytest
 
-# OCaml
+# OCaml (from the tag)
 cd jas_ocaml && dune runtest
 
 # Rust
@@ -218,14 +260,16 @@ cd JasSwift && swift test
 
 Rust and Swift counts continue to grow; the Python and OCaml suites are
 pinned green at the `five-port-parity` tag. Tests are organized by
-module and run without any GUI dependency — they exercise the pure
-model, geometry, text layout, SVG, and tool state machines directly,
-so they run in milliseconds.
+module. Most of them exercise the pure model, geometry, text layout,
+SVG, and tool state machines directly, without opening a window; some
+start Qt or GTK, or draw to a bitmap. In CI, once compiled, the Python
+and Rust suites take under a minute, and the Swift suite two to three
+minutes.
 
 ## Terminology
 
-Two house terms recur in the transcripts, the design notes, and a handful
-of source comments, and are defined here so they are not initialisms
+Three house terms recur in the transcripts, the design notes, and many
+source comments, and are defined here so that none of them is a name
 without a referent:
 
 - **JYH** — Jason Hickey, the project's author and maintainer. Design
@@ -234,9 +278,14 @@ without a referent:
   *when* a behaviour was chosen and *why*, not just what the code does.
 - **fleet council** — this project's design-review session: a working
   meeting between the maintainer and the AI pair in which open questions
-  are put, decided, and written down. A comment citing a fleet council is
-  pointing at the transcript where that decision was made, in
-  [`transcripts/`](transcripts/).
+  are put, decided, and written down. A comment citing a fleet council
+  gives the date of the meeting. The minutes are not in this repository;
+  some of the decisions are written up in [`transcripts/`](transcripts/),
+  for example in
+  [`EDIT_SEMANTICS_FREEZE.md`](transcripts/EDIT_SEMANTICS_FREEZE.md).
+- **row N** — in a comment such as “row 533”, usually the number of an
+  item in the project's work list: the item that the code or the test
+  came from. The list is not in this repository.
 
 ## License
 
