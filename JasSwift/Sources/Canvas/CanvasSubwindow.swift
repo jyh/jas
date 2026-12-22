@@ -626,23 +626,29 @@ private func makeCGGradient(_ g: Gradient, opacity: Double = 1, opaque: Bool = f
 /// a rule means winding, which is why this argument is not optional.
 private func fillCurrentPathWithGradient(_ ctx: CGContext, _ g: Gradient, _ bbox: CGRect,
                                          _ fillRule: FillRule, opacity: Double) {
-    guard let cgGradient = makeCGGradient(g, opacity: opacity) else { return }
+    guard makeCGGradient(g) != nil else { return }
     ctx.saveGState()
     defer { ctx.restoreGState() }
     ctx.clip(using: cgFillRule(fillRule))
     // A PDF draws a gradient's colours and not how it fades, so there it is drawn
     // whole, through a picture of that.
-    if _printedPage != nil, opacity < 1 || g.stops.contains(where: { $0.opacity < 100 }),
-       let whole = makeCGGradient(g, opacity: 1, opaque: true) {
-        clip(ctx, toAlphaOf: { drawGradient($0, g, cgGradient, bbox) })
-        drawGradient(ctx, g, whole, bbox)
+    if _printedPage != nil, opacity < 1 || g.stops.contains(where: { $0.opacity < 100 }) {
+        clip(ctx, toAlphaOf: { drawGradient($0, g, bbox, opacity: opacity) })
+        drawGradient(ctx, g, bbox, opacity: 1, opaque: true)
     } else {
-        drawGradient(ctx, g, cgGradient, bbox)
+        drawGradient(ctx, g, bbox, opacity: opacity)
     }
 }
 
-/// Draw a gradient laid out on `bbox` wherever the context lets it.
-private func drawGradient(_ ctx: CGContext, _ g: Gradient, _ cgGradient: CGGradient, _ bbox: CGRect) {
+/// Draw a gradient laid out on `bbox` wherever the context lets it. One that
+/// repeats or reflects has its stops said again as far as the clip shows.
+private func drawGradient(_ ctx: CGContext, _ g: Gradient, _ bbox: CGRect, opacity: Double, opaque: Bool = false) {
+    func made(_ stops: [GradientStop]) -> CGGradient? { makeCGGradient(g.with(stops: stops), opacity: opacity, opaque: opaque) }
+    func seen() -> [(x: Double, y: Double)] {
+        let box = ctx.boundingBoxOfClipPath
+        guard g.spreadMethod != .pad, !box.isNull, !box.isInfinite else { return [] }
+        return [(box.minX, box.minY), (box.maxX, box.minY), (box.maxX, box.maxY), (box.minX, box.maxY)]
+    }
     switch g.type {
     case .linear:
         let rad = g.angle * (Double.pi / 180)
@@ -650,25 +656,29 @@ private func drawGradient(_ ctx: CGContext, _ g: Gradient, _ cgGradient: CGGradi
         let cx = bbox.midX, cy = bbox.midY
         let dx = cos(rad) * halfDiag
         let dy = -sin(rad) * halfDiag  // canvas y is down
+        let line = saidAgain(g.stops, g.spreadMethod, from: (cx - dx, cy - dy), to: (cx + dx, cy + dy), seen: seen())
+        guard let cgGradient = made(line.stops) else { return }
         ctx.drawLinearGradient(
             cgGradient,
-            start: CGPoint(x: cx - dx, y: cy - dy),
-            end: CGPoint(x: cx + dx, y: cy + dy),
+            start: CGPoint(x: line.from.x, y: line.from.y),
+            end: CGPoint(x: line.to.x, y: line.to.y),
             options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         )
     case .radial:
         let place = g.place(on: (bbox.minX, bbox.minY, bbox.width, bbox.height))
         let (center, focus, frame) = place.circle
         ctx.saveGState()
+        defer { ctx.restoreGState() }
         // An oval is a circle in its own frame. The clip that is set stays where it is.
         if let m = frame { ctx.concatenate(CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: m.e, ty: m.f)) }
+        let circle = saidAgain(g.stops, g.spreadMethod, focus: focus, center: center, radius: place.first, seen: seen())
+        guard let cgGradient = made(circle.stops) else { return }
         ctx.drawRadialGradient(
             cgGradient,
             startCenter: CGPoint(x: focus.x, y: focus.y), startRadius: 0,
-            endCenter: CGPoint(x: center.x, y: center.y), endRadius: place.first,
+            endCenter: CGPoint(x: circle.center.x, y: circle.center.y), endRadius: circle.radius,
             options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         )
-        ctx.restoreGState()
     case .freeform:
         break
     }

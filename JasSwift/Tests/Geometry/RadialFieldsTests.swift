@@ -137,6 +137,52 @@ private func everyFieldSet() -> Gradient {
     }
 }
 
+/// `paint/spreads.json`: what the importer keeps of a gradient of another program
+/// that repeats or reflects, and that the file we write of it says the same one
+/// again. Rust twin: `svg.rs::spreads_of_other_programs_open`; the reference's:
+/// `workspace_interpreter/tests/test_spreads_open.py`.
+@Test func spreadsOfOtherProgramsOpen() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("paint/spreads.json"))
+    let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 19)
+    func channels(_ hex: String) throws -> [Double] {
+        let c = try #require(Color.fromHex(hex)).toRgba()
+        return [c.0, c.1, c.2].map { ($0 * 255).rounded() }
+    }
+    for c in cases {
+        let name = try #require(c["name"] as? String), body = try #require(c["svg"] as? String)
+        let want = try #require(c["fields"] as? [String: Any]), stops = try #require(want["stops"] as? [[Any]])
+        let doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">\(body)</svg>")
+        let ours = documentToSvg(doc).replacingOccurrences(of: #" jas:(fill|stroke)-gradient="[^"]*""#, with: "",
+                                                           options: .regularExpression)
+        #expect(!ours.contains("jas:fill-gradient") && !ours.contains("jas:stroke-gradient"), "\(name): the control")
+        for (from, doc) in [("the file", doc), ("our own file of it", svgToDocument(ours))] {
+            let elem = doc.getElement([0, 0])
+            guard let g = c["on"] as? String == "stroke" ? elem.strokeGradient : elem.fillGradient else {
+                Issue.record("\(name), \(from): no gradient"); continue
+            }
+            #expect(g.type.rawValue == want["type"] as? String, "\(name), \(from)")
+            #expect(g.spreadMethod.rawValue == want["spread_method"] as? String, "\(name), \(from)")
+            #expect(g.stops.count == stops.count, "\(name), \(from): \(g.stops)")
+            for (stop, said) in zip(g.stops, stops) {
+                let at = try #require((said[0] as? NSNumber)?.doubleValue), colour = try #require(said[1] as? String)
+                #expect(abs(stop.location - at) < 1e-3, "\(name), \(from): \(stop.location), not \(at)")
+                for (a, b) in zip(try channels(stop.color), try channels(colour)) {
+                    #expect(abs(a - b) <= 1, "\(name), \(from): \(stop.color), not \(colour)")
+                }
+            }
+            for (key, value) in [("angle", g.angle), ("radius", g.radius)] {
+                guard let said = (want[key] as? NSNumber)?.doubleValue else { continue }
+                #expect(abs(value - said) < 1e-3, "\(name), \(from): \(key) is \(value), not \(said)")
+            }
+        }
+    }
+}
+
 /// Every way the Gradient panel edits a gradient changes what it names and
 /// nothing else: a radial keeps its centre, its focus, its radius and its
 /// spread. (Each of these built the gradient again from its parts, so a new

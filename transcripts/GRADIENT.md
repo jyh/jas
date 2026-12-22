@@ -309,9 +309,11 @@ part to what the contract has:
 
 The macOS app clips to the path or the stroked path already, and draws the
 gradient under the matrix inside that clip.
-It draws a repeated gradient length by length: on a line of 1,024 pixels Chrome's
-canvas drew 256 lengths said as stops with no pixel wrong, and CoreGraphics was
-right to 8 of 255 up to 64 lengths and wrong by up to 31 at 256.
+
+Stops said again are exact in Chrome: on a line of 1,024 pixels it drew 256
+lengths with no pixel wrong. CoreGraphics reads a gradient at 1,040 places,
+however it is said, so there a colour may stand up to a thousandth of the painted
+width from its place: within 2 of 255 up to 16 lengths, 8 at 64 and 31 at 256.
 
 **How it is known to be right.** `test_fixtures/svg_gradients/radial_fields.json`
 is the wire form and the rule of old files. `test_fixtures/paint/radials.json` is
