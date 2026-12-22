@@ -139,6 +139,22 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\" width=\"200\" height=\"200\"><svg id=\"t\" x=\"40\" y=\"40\" width=\"80\" height=\"80\" overflow=\"auto\"><rect x=\"-20\" y=\"-20\" width=\"160\" height=\"160\" fill=\"#e00\"/></svg></svg>",
       "target_id": "t",
       "expect_subtree_kind": null
+    },
+    {
+      "name": "clip_shape_strips_id",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><path id=\"path7\" d=\"M10 10 H110 V110 H10 Z\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_multi_shape_strips_ids",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><rect id=\"r7\" x=\"10\" y=\"10\" width=\"50\" height=\"50\"/><circle id=\"c7\" cx=\"80\" cy=\"80\" r=\"30\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_child_count": 2,
+      "expect_nested_mask": false
     }
   ]
 }
