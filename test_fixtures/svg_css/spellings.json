@@ -170,6 +170,11 @@
       "name": "line_feed_before_percent_is_unreadable",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#f00\"/><stop offset=\"50&#10;%\" stop-color=\"#0f0\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient></defs><rect x=\"1\" y=\"1\" width=\"20\" height=\"30\" rx=\"25&#10;%\" ry=\"6\" fill=\"url(#g)\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#f00\"/><stop offset=\"bogus\" stop-color=\"#0f0\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient></defs><rect x=\"1\" y=\"1\" width=\"20\" height=\"30\" rx=\"bogus\" ry=\"6\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "start_offset_space_before_percent_is_unreadable",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text font-size=\"20\"><textPath path=\"M10 40H190\" startOffset=\"50 %\">along</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 60\"><text font-size=\"20\"><textPath path=\"M10 40H190\" startOffset=\"0\">along</textPath></text></svg>"
     }
   ]
 }
