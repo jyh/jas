@@ -9,7 +9,7 @@ No install — the full editor (the Rust/Dioxus port compiled to WebAssembly)
 runs entirely in your browser. ~2 MB download, no accounts, no analytics,
 no third-party requests; static hosting on GitHub Pages.
 
-Jas is a small, inspectable vector-illustration editor (shapes, a full Pen/Pencil path suite, native in-place text, SVG round-tripping) built as **four parallel, behaviourally-identical native implementations** — Rust, Swift, OCaml, and Python — plus a thin Flask web reference renderer, all driven from one shared executable YAML specification. Cross-language differential testing against the shared spec is how correctness is enforced, rather than trusting any single implementation. As of the `five-port-parity` tag (2026-07-22), active development continues in the **Rust and Swift** ports; the OCaml and Python-Qt ports are preserved at that tag as the N-version study concluded, verified by tag-pinned CI canaries in [`.github/workflows/test.yml`](.github/workflows/test.yml) (see `POLICY.md` §1). New features land in Rust, get tuned, then propagate to Swift with matching tests.
+Jas is a small, inspectable vector-illustration editor (shapes, a full Pen/Pencil path suite, native in-place text, SVG round-tripping) built as **four parallel native implementations held to one behaviour by a shared corpus** — Rust, Swift, OCaml, and Python — plus a thin Flask web reference renderer, all driven from one shared executable YAML specification. Cross-language differential testing against the shared spec is how correctness is enforced, rather than trusting any single implementation. As of the `five-port-parity` tag (2026-07-22), active development continues in the **Rust and Swift** ports; the OCaml and Python-Qt ports are preserved at that tag as the N-version study concluded, verified by tag-pinned CI canaries in [`.github/workflows/test.yml`](.github/workflows/test.yml) (see `POLICY.md` §1). New features land in Rust, get tuned, then propagate to Swift with matching tests.
 
 This repository is the artifact for the paper **"Jas: AI-Paired Engineering as a Revival of N-Version Programming"** (Jason Hickey) — [read it on arXiv](https://arxiv.org/abs/2606.07828). (Its working source in [`article/`](article/) still carries the draft title, "Five Implementations, One Spec"; the published v1 prints the title above.) The founding vision lives in [`transcripts/AI.md`](transcripts/AI.md) and per-feature prompt transcripts in [`transcripts/`](transcripts/). Status: actively maintained, Apache-2.0.
 *(The paper's “five” are the four native ports plus the Flask reference renderer, and the count was accurate at publication — arXiv v1 stands as the published record; development has since narrowed to Rust and Swift per `POLICY.md` §1. The difference is evolution, not error.)*
@@ -23,14 +23,15 @@ The same color panel, rendered by each implementation from the shared spec — v
 | ![Rust / Dioxus color panel](article/figures/color_panel/jas_dioxus.png) | ![Swift / AppKit color panel](article/figures/color_panel/jas_swift.png) | ![Python / Qt color panel](article/figures/color_panel/jas_python.png) | ![OCaml / GTK color panel](article/figures/color_panel/jas_ocaml.png) | ![Flask web color panel](article/figures/color_panel/jas_flask.png) |
 
 Jas is a vector graphics editor — a small, inspectable vector illustration
-application — built as **four parallel, behaviourally-identical native
-implementations** of the same application, one per language, each tracking
+application — built as **four parallel native implementations** of the
+same application, held to one behaviour by a shared corpus (what it compares
+is said below the table), one per language, each tracking
 the same architecture, the same document model, the same tool set, and the
 same tests. A fifth implementation, **Flask** (`jas_flask/`), is a thin,
 non-gating web reference renderer of the shared YAML/JSON artifacts — it is
 *not* a source of truth and *not* an interactive-parity target (see
-`TESTING_STRATEGY.md` §6), so it is excluded from the "behave identically"
-guarantees below.
+`TESTING_STRATEGY.md` §6), so it is no part of the
+agreement stated below.
 
 | Implementation | UI framework           | Directory      | Status | How to run                |
 |----------------|------------------------|----------------|--------|---------------------------|
@@ -40,10 +41,13 @@ guarantees below.
 | OCaml          | GTK 3 / lablgtk3       | [`jas_ocaml/`](jas_ocaml/)   | frozen at `five-port-parity` | `cd jas_ocaml && ./run.sh`    |
 | Flask (ref.)   | Flask + JS (web)       | [`jas_flask/`](jas_flask/)   | reference renderer | `cd jas_flask && flask run`   |
 
-The four native apps behave identically as of the `five-port-parity` tag:
-the same SVG round-trips through all of them, the same in-canvas text editor
-reacts to the same key events, the same selection tool picks the same
-elements from the same marquee. The N-version study those four ports served
+As of the `five-port-parity` tag the four native apps agree on everything
+that the shared corpus compares: the document model, the operations,
+expressions, ten tool gestures and the panel layout. Canvas drawing was not
+compared across them (the layer table in
+[`TESTING_STRATEGY.md`](TESTING_STRATEGY.md)). Since then the two active apps
+each draw the painting corpora (`test_fixtures/paint/`), in which every case
+has a twin that says how it must look. The N-version study those four ports served
 is complete (see the paper); ongoing development continues in Rust and
 Swift, with the frozen ports preserved exactly as tagged and verified by
 tag-pinned CI canaries in [`.github/workflows/test.yml`](.github/workflows/test.yml)
