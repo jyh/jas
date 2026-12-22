@@ -3240,15 +3240,10 @@ impl Controller {
                 );
                 new_t.tspans = tspans;
                 if let (Some(first), Some(last)) = (first, last) {
-                    for i in first..=last {
-                        apply_attr_to_tspan(&mut new_t.tspans[i], attribute, value);
-                    }
-                    for i in first..=last {
-                        omit_text_identity(
-                            &mut new_t.tspans[i],
-                            &parent_for_omission,
-                            attribute,
-                        );
+                    // Not a paragraph's marker inside the range: it is empty.
+                    for ts in new_t.tspans[first..=last].iter_mut().filter(|ts| !ts.content.is_empty()) {
+                        apply_attr_to_tspan(ts, attribute, value);
+                        omit_text_identity(ts, &parent_for_omission, attribute);
                     }
                 }
                 new_t.tspans = crate::geometry::tspan::merge(&new_t.tspans);
@@ -3267,15 +3262,9 @@ impl Controller {
                 );
                 new_tp.tspans = tspans;
                 if let (Some(first), Some(last)) = (first, last) {
-                    for i in first..=last {
-                        apply_attr_to_tspan(&mut new_tp.tspans[i], attribute, value);
-                    }
-                    for i in first..=last {
-                        omit_textpath_identity(
-                            &mut new_tp.tspans[i],
-                            &parent_for_omission,
-                            attribute,
-                        );
+                    for ts in new_tp.tspans[first..=last].iter_mut().filter(|ts| !ts.content.is_empty()) {
+                        apply_attr_to_tspan(ts, attribute, value);
+                        omit_textpath_identity(ts, &parent_for_omission, attribute);
                     }
                 }
                 new_tp.tspans = crate::geometry::tspan::merge(&new_tp.tspans);

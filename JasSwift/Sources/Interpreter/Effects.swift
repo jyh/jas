@@ -2081,7 +2081,8 @@ func applyOverridesToTspanRange(
                                                  charEnd: charEnd)
     guard let f = first, let l = last else { return split }
     var out = split
-    for i in f...l {
+    // Not a paragraph's marker inside the range: it is empty.
+    for i in f...l where !out[i].content.isEmpty {
         var merged = mergeTspanOverrides(out[i], overrides)
         if let e = elem {
             merged = identityOmitTspan(merged, e)

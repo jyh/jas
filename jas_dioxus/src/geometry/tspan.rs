@@ -594,23 +594,48 @@ pub fn split_range(
     (result, first_idx, last_idx)
 }
 
-/// Merge adjacent tspans with identical resolved override sets, drop
-/// empty-content tspans unconditionally. Preserves the "at least one
-/// tspan" invariant: if every tspan would collapse to empty, returns a
-/// single default tspan.
+/// Whether `t` marks where a paragraph starts and carries the paragraph's
+/// attributes. It is empty, except in files that write the paragraph's letters
+/// into it.
+pub fn is_paragraph_marker(t: &Tspan) -> bool {
+    t.jas_role.as_deref() == Some("paragraph")
+}
+
+/// Merge adjacent tspans with identical resolved override sets, and drop the
+/// empty ones, but for the marker of a paragraph that has letters: it carries
+/// the paragraph's attributes, and nothing is merged across it.
+///
+/// A text with no letters keeps its first marker, if it has one, and one empty
+/// tspan (the "at least one tspan" invariant).
 ///
 /// The surviving (left) tspan keeps its id; the right tspan's id is
 /// dropped.
 pub fn merge(tspans: &[Tspan]) -> Vec<Tspan> {
-    let filtered: Vec<&Tspan> = tspans.iter().filter(|t| !t.content.is_empty()).collect();
-    if filtered.is_empty() {
-        return vec![Tspan::default_tspan()];
+    if tspans.iter().all(|t| t.content.is_empty()) {
+        let Some(marker) = tspans.iter().find(|t| is_paragraph_marker(t)) else {
+            return vec![Tspan::default_tspan()];
+        };
+        let body = Tspan { id: marker.id + 1, ..Tspan::default_tspan() };
+        return vec![marker.clone(), body];
     }
 
-    let mut result: Vec<Tspan> = Vec::with_capacity(filtered.len());
-    for t in filtered {
+    // Only a marker is ever empty in the result.
+    fn drop_bare_marker(result: &mut Vec<Tspan>) {
+        if result.last().is_some_and(|t| t.content.is_empty()) {
+            result.pop();
+        }
+    }
+    let mut result: Vec<Tspan> = Vec::with_capacity(tspans.len());
+    for t in tspans {
+        let marker = is_paragraph_marker(t);
+        if t.content.is_empty() && !marker {
+            continue;
+        }
+        if marker {
+            drop_bare_marker(&mut result);
+        }
         match result.last_mut() {
-            Some(prev) if attrs_equal(prev, t) => {
+            Some(prev) if !marker && !is_paragraph_marker(prev) && attrs_equal(prev, t) => {
                 prev.content.push_str(&t.content);
             }
             _ => {
@@ -618,6 +643,7 @@ pub fn merge(tspans: &[Tspan]) -> Vec<Tspan> {
             }
         }
     }
+    drop_bare_marker(&mut result);
     result
 }
 
@@ -691,7 +717,8 @@ pub fn copy_range(original: &[Tspan], char_start: usize, char_end: usize) -> Vec
 /// Splice `to_insert` into `original` at character position
 /// `char_pos`. When `char_pos` lands inside a tspan, that tspan
 /// splits around the insertion; when at a boundary, the new tspans
-/// slot between neighbours cleanly. Ids on `to_insert` are
+/// slot between neighbours cleanly; at a paragraph's end they go
+/// before the next paragraph's marker. Ids on `to_insert` are
 /// reassigned to avoid collision with `original`'s ids, so the
 /// caller can reuse tspans copied from the same or a different
 /// element without worrying about id clashes.
@@ -729,7 +756,8 @@ pub fn insert_tspans_at(
     for t in original {
         let t_len = t.content.chars().count();
         let t_end = cursor + t_len;
-        if t_end <= pos {
+        let next_paragraph = t_len == 0 && pos > 0 && cursor == pos && is_paragraph_marker(t);
+        if t_end <= pos && !next_paragraph {
             before.push(t.clone());
         } else if cursor >= pos {
             after.push(t.clone());
@@ -828,6 +856,9 @@ pub fn reconcile_content(original: &[Tspan], new_content: &str) -> Vec<Tspan> {
         let mut absorbed = false;
         for tspan in result.iter_mut() {
             let t_len = tspan.content.len();
+            if t_len == 0 && is_paragraph_marker(tspan) {
+                continue;
+            }
             if pos <= t_len {
                 let mut s = String::with_capacity(t_len + new_middle.len());
                 s.push_str(&tspan.content[..pos]);
@@ -840,13 +871,9 @@ pub fn reconcile_content(original: &[Tspan], new_content: &str) -> Vec<Tspan> {
             pos -= t_len;
         }
         if !absorbed {
-            if let Some(last) = result.last_mut() {
-                last.content.push_str(new_middle);
-            } else {
-                let mut t = Tspan::default_tspan();
-                t.content = new_middle.to_string();
-                result.push(t);
-            }
+            // A paragraph's marker and nothing else.
+            let id = result.iter().map(|t| t.id).max().map_or(0, |m| m + 1);
+            result.push(Tspan { id, content: new_middle.to_string(), ..Tspan::default_tspan() });
         }
         return merge(&result);
     }
@@ -1019,6 +1046,24 @@ mod tests {
             let expected_tspans = parse_tspans(&v["expected"]["tspans"]);
             let got = merge(&input_tspans);
             assert_eq!(got, expected_tspans, "vector {}", v["name"]);
+        }
+    }
+
+    #[test]
+    fn reconcile_matches_fixtures() {
+        for v in load("algorithms/tspan_reconcile.json")["vectors"].as_array().unwrap() {
+            let got = reconcile_content(&parse_tspans(&v["input"]["tspans"]), v["input"]["content"].as_str().unwrap());
+            assert_eq!(got, parse_tspans(&v["expected"]["tspans"]), "vector {}", v["name"]);
+        }
+    }
+
+    #[test]
+    fn insert_matches_fixtures() {
+        for v in load("algorithms/tspan_insert.json")["vectors"].as_array().unwrap() {
+            let input = &v["input"];
+            let at = input["at"].as_u64().unwrap() as usize;
+            let got = insert_tspans_at(&parse_tspans(&input["tspans"]), at, &parse_tspans(&input["insert"]));
+            assert_eq!(got, parse_tspans(&v["expected"]["tspans"]), "vector {}", v["name"]);
         }
     }
 

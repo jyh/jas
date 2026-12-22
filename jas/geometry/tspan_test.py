@@ -60,6 +60,9 @@ def _tspan_from_json(d: dict[str, Any]) -> Tspan:
         jas_fractional_widths=d.get("jas_fractional_widths"),
         jas_kerning_mode=d.get("jas_kerning_mode"),
         jas_no_break=d.get("jas_no_break"),
+        jas_role=d.get("jas_role"),
+        jas_left_indent=d.get("jas_left_indent"),
+        text_align=d.get("text_align"),
         letter_spacing=d.get("letter_spacing"),
         line_height=d.get("line_height"),
         rotate=d.get("rotate"),
@@ -152,6 +155,23 @@ class TestMergeFixtures:
             input_tspans = _parse_tspans(v["input"])
             expected_tspans = _parse_tspans(v["expected"])
             assert merge(input_tspans) == expected_tspans, f"vector {v['name']}"
+
+
+class TestReconcileFixtures:
+    def test_matches(self):
+        file = _load("algorithms/tspan_reconcile.json")
+        for v in file["vectors"]:
+            got = reconcile_content(_parse_tspans(v["input"]), v["input"]["content"])
+            assert got == _parse_tspans(v["expected"]), f"vector {v['name']}"
+
+
+class TestInsertFixtures:
+    def test_matches(self):
+        file = _load("algorithms/tspan_insert.json")
+        for v in file["vectors"]:
+            got = insert_tspans_at(_parse_tspans(v["input"]), v["input"]["at"],
+                                   _parse_tspans(v["input"]["insert"]))
+            assert got == _parse_tspans(v["expected"]), f"vector {v['name']}"
 
 
 # ── Hand-written sanity tests ───────────────────────────────────

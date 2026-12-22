@@ -18,6 +18,14 @@ indentation, space-before / space-after, bullets, hyphenate, hanging
 punctuation — live on this wrapper tspan. Character-level tspans
 (see `CHARACTER.md`) nest inside the paragraph wrapper.
 
+In a document the wrapper is an empty tspan that marks where its
+paragraph starts; the letters follow it. Typing, pasting, deleting
+and styling letters leave it and its attributes alone. It goes with
+the last of its paragraph's letters, or when a deletion joins its
+paragraph to the one before; a text with no letters left keeps the
+first (`TSPAN.md`, Merge adjacent equal and Put edited letters
+back).
+
 The panel operates on **paragraph sets**:
 
 - Caret with no range → the enclosing paragraph.
