@@ -970,7 +970,7 @@ private func ovalAxes(_ m: Transform, _ r: Double) -> (first: Double, second: Do
     let p = m.a * m.a + m.c * m.c, q = m.b * m.b + m.d * m.d, s = m.a * m.b + m.c * m.d
     let first = ((p + q) / 2 + hypot((p - q) / 2, s)).squareRoot()
     let det = abs(m.a * m.d - m.b * m.c)
-    let turn = -(0.5 * atan2(2 * s, p - q)) * 180 / Double.pi
+    let turn = -(0.5 * atan2(2 * s, p - q)) * (180 / Double.pi)
     return (first * r, first > 0 ? det / first * r : 0, (turn <= -90 ? turn + 180 : turn) + 0.0)
 }
 
