@@ -4586,7 +4586,9 @@ def _flatten_nested_svg_clips(attrib: dict[str, str], style_map: dict[str, str] 
     return not (ov is not None and ov.strip().lower() in ("visible", "auto"))
 
 
-def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) -> float | None:
+def _flatten_svg_length_px(
+    raw: str | None, whole: float, font: float = 16.0, root_font: float | None = None
+) -> float | None:
     if raw is None:
         return None
     s = _trim_svg_ws(raw)
@@ -4602,11 +4604,15 @@ def _flatten_svg_length_px(raw: str | None, whole: float, font: float = 16.0) ->
     unit = m.group(3).lower()
     if sep and unit:
         return None
+    rf = font if root_font is None else root_font
     if unit == "%":
         out = v * whole / 100.0
         return out if math.isfinite(out) else None
-    if unit in ("em", "rem"):
+    if unit == "em":
         out = v * font
+        return out if math.isfinite(out) else None
+    if unit == "rem":
+        out = v * rf
         return out if math.isfinite(out) else None
     if unit in ("ex", "ch"):
         out = v * font * 0.5
@@ -4632,10 +4638,10 @@ def _flatten_view_box(attrib: dict[str, str]) -> tuple[float, float, float, floa
 
 
 def _flatten_inner_svg_viewport(
-    attrib: dict[str, str], parent_w: float, parent_h: float, font: float = 16.0
+    attrib: dict[str, str], parent_w: float, parent_h: float, font: float = 16.0, root_font: float = 16.0
 ) -> tuple[str | None, float, float, tuple[float, float, float, float] | None]:
     def side(prop: str, whole: float, default: float) -> float:
-        val = _flatten_svg_length_px(attrib.get(prop), whole, font)
+        val = _flatten_svg_length_px(attrib.get(prop), whole, font, root_font)
         return val if val is not None else default
 
     x = side("x", parent_w, 0.0)
@@ -4762,7 +4768,9 @@ def _split_css_number_and_unit(raw: str) -> tuple[float, str] | None:
     return (v, unit)
 
 
-def _parse_css_length_or_pct(raw: str, whole: float, font: float, allow_unitless: bool) -> float | None:
+def _parse_css_length_or_pct(
+    raw: str, whole: float, font: float, allow_unitless: bool, root_font: float = 16.0
+) -> float | None:
     parsed = _split_css_number_and_unit(raw)
     if parsed is None:
         return None
@@ -4789,8 +4797,10 @@ def _parse_css_length_or_pct(raw: str, whole: float, font: float, allow_unitless
         out = v * (96.0 / 72.0)
     elif u == "pc":
         out = v * 16.0
-    elif u in ("em", "rem"):
+    elif u == "em":
         out = v * font
+    elif u == "rem":
+        out = v * root_font
     elif u in ("ex", "ch"):
         out = v * (font / 2.0)
     else:
@@ -4798,11 +4808,13 @@ def _parse_css_length_or_pct(raw: str, whole: float, font: float, allow_unitless
     return out if math.isfinite(out) else None
 
 
-def _parse_css_length_only(raw: str, font: float, allow_unitless: bool) -> float | None:
+def _parse_css_length_only(
+    raw: str, font: float, allow_unitless: bool, root_font: float = 16.0
+) -> float | None:
     parsed = _split_css_number_and_unit(raw)
     if parsed is None or parsed[1] == "%":
         return None
-    return _parse_css_length_or_pct(raw, 0.0, font, allow_unitless)
+    return _parse_css_length_or_pct(raw, 0.0, font, allow_unitless, root_font)
 
 
 def _parse_css_angle_deg(raw: str) -> float | None:
@@ -4886,7 +4898,9 @@ def _m4_rotate3d(rx_v: float, ry_v: float, rz_v: float, deg: float) -> list[floa
     ]
 
 
-def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float) -> tuple[bool, Transform | None]:
+def _parse_css_transform_list(
+    val: str, ref_w: float, ref_h: float, font: float, root_font: float = 16.0
+) -> tuple[bool, Transform | None]:
     """Parse a CSS `transform` value in user units, composing a single 4x4 matrix
     and flattening to 2D once at the end (CSS Transforms 2).
     Returns `(True, Transform)` on valid function list, `(True, None)` on
@@ -4935,30 +4949,30 @@ def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float)
                 return (False, None)
             m = list(nums)
         elif name == "translate" and len(parts) in (1, 2):
-            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False)
-            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False) if len(parts) == 2 else 0.0
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font)
+            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False, root_font) if len(parts) == 2 else 0.0
             if tx is None or ty is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 0.0, 1.0]
         elif name == "translate3d" and len(parts) == 3:
-            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False)
-            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False)
-            tz = _parse_css_length_only(parts[2], font, False)
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font)
+            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False, root_font)
+            tz = _parse_css_length_only(parts[2], font, False, root_font)
             if tx is None or ty is None or tz is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0]
         elif name == "translatex" and len(parts) == 1:
-            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False)
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font)
             if tx is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, 0.0, 0.0, 1.0]
         elif name == "translatey" and len(parts) == 1:
-            ty = _parse_css_length_or_pct(parts[0], ref_h, font, False)
+            ty = _parse_css_length_or_pct(parts[0], ref_h, font, False, root_font)
             if ty is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, ty, 0.0, 1.0]
         elif name == "translatez" and len(parts) == 1:
-            tz = _parse_css_length_only(parts[0], font, False)
+            tz = _parse_css_length_only(parts[0], font, False, root_font)
             if tz is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, tz, 1.0]
@@ -5065,6 +5079,7 @@ def _parse_css_transform_origin(
     ref_h: float,
     font: float,
     allow_unitless: bool,
+    root_font: float = 16.0,
 ) -> tuple[float, float] | None:
     s = _trim_svg_ws(val)
     if not s:
@@ -5093,7 +5108,7 @@ def _parse_css_transform_origin(
             return 0.5 * ref_w
         if low == "right":
             return ref_w
-        return _parse_css_length_or_pct(tok, ref_w, font, allow_unitless)
+        return _parse_css_length_or_pct(tok, ref_w, font, allow_unitless, root_font)
 
     def eval_y(tok: str) -> float | None:
         low = tok.lower() if tok.isascii() else ""
@@ -5103,7 +5118,7 @@ def _parse_css_transform_origin(
             return 0.5 * ref_h
         if low == "bottom":
             return ref_h
-        return _parse_css_length_or_pct(tok, ref_h, font, allow_unitless)
+        return _parse_css_length_or_pct(tok, ref_h, font, allow_unitless, root_font)
 
     if len(tokens) == 1:
         k0 = kind_of(tokens[0])
@@ -5114,7 +5129,7 @@ def _parse_css_transform_origin(
         return (ref_x + dx, ref_y + 0.5 * ref_h) if dx is not None else None
 
     if len(tokens) == 3:
-        if _parse_css_length_only(tokens[2], font, allow_unitless) is None:
+        if _parse_css_length_only(tokens[2], font, allow_unitless, root_font) is None:
             return None
 
     k0, k1 = kind_of(tokens[0]), kind_of(tokens[1])
@@ -5289,6 +5304,7 @@ def _settle_transform(
     ref_h: float,
     font: float,
     unit: float,
+    root_font: float = 16.0,
     parent_tf=None,
 ) -> None:
     """Resolve CSS `transform`, `transform-origin`, and `transform-box` into a plain SVG `transform` attribute."""
@@ -5315,10 +5331,10 @@ def _settle_transform(
             elif parent_tf[0] == "matrix":
                 tf = parent_tf[1]
             else:
-                ok, parsed = _parse_css_transform_list(parent_tf[1], rw, rh, parent_tf[2])
+                ok, parsed = _parse_css_transform_list(parent_tf[1], rw, rh, parent_tf[2], root_font)
                 tf = parsed if ok else None
         else:
-            ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font)
+            ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font, root_font)
             if ok:
                 tf = parsed
             else:
@@ -5333,9 +5349,9 @@ def _settle_transform(
         return
 
     if css_origin is not None:
-        origin = _parse_css_transform_origin(css_origin, rx, ry, rw, rh, font, False) or (rx, ry)
+        origin = _parse_css_transform_origin(css_origin, rx, ry, rw, rh, font, False, root_font) or (rx, ry)
     elif attr_origin is not None:
-        origin = _parse_css_transform_origin(attr_origin, rx, ry, rw, rh, font, True) or (rx, ry)
+        origin = _parse_css_transform_origin(attr_origin, rx, ry, rw, rh, font, True, root_font) or (rx, ry)
     else:
         origin = (rx, ry)
 
@@ -6364,7 +6380,7 @@ def _settle_is_plain_float(s: str) -> bool:
     return _parse_svg_number_strict(s) is not None
 
 
-def _settle_font_size(raw: str, parent: float) -> float | None:
+def _settle_font_size(raw: str, parent: float, root_font: float = 16.0) -> float | None:
     s = _trim_svg_ws(raw)
     low = s.lower()
     if low in _SETTLE_FONT_SIZE_KEYWORDS:
@@ -6373,7 +6389,7 @@ def _settle_font_size(raw: str, parent: float) -> float | None:
         return parent / 1.2
     if low == "larger":
         return parent * 1.2
-    v = _flatten_svg_length_px(s, parent, parent)
+    v = _flatten_svg_length_px(s, parent, parent, root_font)
     return v if (v is not None and v >= 0.0) else None
 
 
@@ -6393,12 +6409,14 @@ def _use_inkscape_groupmode(node: ET.Element) -> str | None:
     return node.attrib.get(f"{{{_INKSCAPE_NS}}}groupmode") or node.attrib.get("inkscape:groupmode")
 
 
-def _move_to_place(node: ET.Element, vp_w: float, vp_h: float, font: float = 16.0) -> None:
+def _move_to_place(
+    node: ET.Element, vp_w: float, vp_h: float, font: float = 16.0, root_font: float = 16.0
+) -> None:
     """Fold a `<use>` (or opened `<use>`) `x`/`y` attributes into its innermost transform."""
     x_raw = node.attrib.pop("x", None)
     y_raw = node.attrib.pop("y", None)
-    x = _flatten_svg_length_px(x_raw, vp_w, font) if x_raw is not None else 0.0
-    y = _flatten_svg_length_px(y_raw, vp_h, font) if y_raw is not None else 0.0
+    x = _flatten_svg_length_px(x_raw, vp_w, font, root_font) if x_raw is not None else 0.0
+    y = _flatten_svg_length_px(y_raw, vp_h, font, root_font) if y_raw is not None else 0.0
     x = x if x is not None else 0.0
     y = y if y is not None else 0.0
     if x != 0.0 or y != 0.0:
@@ -6456,12 +6474,12 @@ def _settle_open_font(node: ET.Element) -> None:
             node.attrib[p] = v
 
 
-def _settle_plain_size(node: ET.Element, parent: float) -> float | None:
+def _settle_plain_size(node: ET.Element, parent: float, root_font: float = 16.0) -> float | None:
     raw = node.attrib.pop("font-size", None)
     if raw is None:
         return None
     s = _trim_svg_ws(raw)
-    v = _settle_font_size(s, parent)
+    v = _settle_font_size(s, parent, root_font)
     if v is None:
         return None
     node.attrib["font-size"] = s if _settle_is_plain_float(s) else repr(v)
@@ -6552,7 +6570,7 @@ def _soft_symbol_crosses_viewport(node: ET.Element, wide: float, tall: float) ->
     return not _element_fits_in_rect(elem, 0.0, 0.0, _pt(wide), _pt(tall))
 
 
-def _fold_into_only_child(node: ET.Element, font: float = 16.0) -> bool:
+def _fold_into_only_child(node: ET.Element, font: float = 16.0, root_font: float = 16.0) -> bool:
     """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
     (mirroring Rust `foreign::fold_into_only_child`). Mutates `node` in place."""
     if _strip_ns(node.tag) != "g" or len(node) != 1:
@@ -6580,7 +6598,7 @@ def _fold_into_only_child(node: ET.Element, font: float = 16.0) -> bool:
     for p in list(only.attrib.keys()):
         if p in _SETTLE_INHERITED_PROPS and only.attrib[p].strip() in _SETTLE_TAKES:
             del only.attrib[p]
-    _settle_plain_size(only, font)
+    _settle_plain_size(only, font, root_font)
     outer_tf = node.attrib.pop("transform", None)
     inner_tf = only.attrib.pop("transform", None)
     if outer_tf is not None and inner_tf is not None:
@@ -7038,7 +7056,7 @@ def _round_half_away(v: float) -> float:
 
 
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "keep_spaces", "hidden", "unit", "parent_tf")
+    __slots__ = ("named", "wide", "tall", "font", "root_font", "keep_spaces", "hidden", "unit", "parent_tf")
 
     def __init__(
         self,
@@ -7049,12 +7067,14 @@ class _SettleAbove:
         keep_spaces: bool,
         hidden: bool,
         unit: float,
-        parent_tf: Transform | None = None,
+        root_font: float = 16.0,
+        parent_tf=None,
     ) -> None:
         self.named = named
         self.wide = wide
         self.tall = tall
         self.font = font
+        self.root_font = root_font
         self.keep_spaces = keep_spaces
         self.hidden = hidden
         self.unit = unit
@@ -7063,7 +7083,7 @@ class _SettleAbove:
     def clone(self) -> "_SettleAbove":
         return _SettleAbove(
             dict(self.named), self.wide, self.tall, self.font,
-            self.keep_spaces, self.hidden, self.unit, self.parent_tf,
+            self.keep_spaces, self.hidden, self.unit, self.root_font, self.parent_tf,
         )
 
 
@@ -7110,7 +7130,7 @@ class _SettleLine:
 def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     """Mirror Rust `foreign::take_named`: update font, space preservation,
     visibility, length-valued paint/stroke attrs, and inherited named props."""
-    fs_v = _settle_plain_size(node, here.font)
+    fs_v = _settle_plain_size(node, here.font, here.root_font)
     if fs_v is not None:
         here.font = fs_v
     here.keep_spaces = _update_keep_spaces(node, here.keep_spaces)
@@ -7123,6 +7143,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
             here.hidden = False
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     font = here.font
+    root_font = here.root_font
     for p in ("opacity", "fill-opacity", "stroke-opacity"):
         raw_op = node.attrib.get(p)
         if raw_op is not None:
@@ -7135,9 +7156,9 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                     clamped = max(0.0, min(1.0, v))
                     if clamped != v or _parse_svg_number_strict(op_s) is None:
                         node.attrib[p] = repr(clamped)
-    _settle_remake(node, "stroke-width", lambda s, d=diagonal, f=font: _flatten_svg_length_px(s, d, f), non_negative=True)
+    _settle_remake(node, "stroke-width", lambda s, d=diagonal, f=font, rf=root_font: _flatten_svg_length_px(s, d, f, rf), non_negative=True)
     _settle_remake(node, "stroke-miterlimit", _parse_svg_number_strict, non_negative=True)
-    _settle_remake(node, "stroke-dashoffset", lambda s, d=diagonal, f=font: _flatten_svg_length_px(s, d, f))
+    _settle_remake(node, "stroke-dashoffset", lambda s, d=diagonal, f=font, rf=root_font: _flatten_svg_length_px(s, d, f, rf))
     raw_da = node.attrib.get("stroke-dasharray")
     if raw_da is not None:
         da_s = _trim_svg_ws(raw_da)
@@ -7147,7 +7168,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
             if not toks:
                 node.attrib.pop("stroke-dasharray", None)
             else:
-                parsed_da = [_flatten_svg_length_px(t, diagonal, font) for t in toks]
+                parsed_da = [_flatten_svg_length_px(t, diagonal, font, root_font) for t in toks]
                 if all(v is not None and v >= 0.0 for v in parsed_da):
                     if any(c == "%" or ("a" <= c.lower() <= "z") for c in da_s):
                         node.attrib["stroke-dasharray"] = " ".join(repr(v) for v in parsed_da)
@@ -7214,7 +7235,7 @@ def _settle_take_place(node: ET.Element, here: _SettleAbove, before: _SettlePlac
         toks = [t for t in re.split(r"[,\s]+", raw) if t]
         if not toks:
             return None
-        return _flatten_svg_length_px(toks[0], whole, here.font)
+        return _flatten_svg_length_px(toks[0], whole, here.font, here.root_font)
 
     rx = _read("x", here.wide)
     ry = _read("y", here.tall)
@@ -7232,14 +7253,14 @@ def _settle_tspan_spacing(node: ET.Element, here: _SettleAbove, around: float) -
     """Mirror Rust `foreign::tspan_spacing`."""
     ls_raw = node.attrib.pop("letter-spacing", None)
     if ls_raw is not None and here.font > 0.0:
-        ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font)
+        ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
         if ls_v is not None:
             node.attrib["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
 
     def _read_lh(s: str) -> float | None:
         if here.font <= 0.0:
             return None
-        v = _flatten_svg_length_px(s, here.font, here.font)
+        v = _flatten_svg_length_px(s, here.font, here.font, here.root_font)
         return (v / here.font) if v is not None else None
 
     def _read_bs(s: str) -> float | None:
@@ -7247,7 +7268,7 @@ def _settle_tspan_spacing(node: ET.Element, here: _SettleAbove, around: float) -
             return around / 3.0
         if s == "sub":
             return -around / 5.0
-        v = _flatten_svg_length_px(s, around, here.font)
+        v = _flatten_svg_length_px(s, around, here.font, here.root_font)
         return v if (v is not None and v != 0.0) else None
 
     _settle_remake(node, "line-height", _read_lh)
@@ -7527,7 +7548,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         start = _settle_take_place(node, here, start)
         if "letter-spacing" in here.named:
             ls_raw = here.named["letter-spacing"]
-            ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font)
+            ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
             if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
                 here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
             else:
@@ -7538,7 +7559,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             if lh_num is not None:
                 lh_px: float | None = lh_num * here.font
             else:
-                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font)
+                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font)
             here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
         dom_b = here.named.pop("dominant-baseline", None)
         if dom_b is not None:
@@ -7599,6 +7620,7 @@ def _settle_node(
     is_root: bool,
     soft_depth: int,
     init_keep_spaces: bool = False,
+    root_font: float = 16.0,
 ) -> None:
     """Iterative foreign-SVG settling walk matching Rust `foreign::settle_node`."""
     import copy as _copy
@@ -7612,12 +7634,12 @@ def _settle_node(
 
     # Stack items: (is_exit, node, is_node_root, in_text, above)
     stack: list[tuple[bool, ET.Element, bool, bool, _SettleAbove]] = [
-        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit))
+        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font))
     ]
     while stack:
         is_exit, node, is_node_root, in_text, above = stack.pop()
         if is_exit:
-            _settle_transform(node, above.wide, above.tall, above.font, above.unit, above.parent_tf)
+            _settle_transform(node, above.wide, above.tall, above.font, above.unit, above.root_font, above.parent_tf)
             continue
         while True:
             here = above.clone()
@@ -7635,18 +7657,18 @@ def _settle_node(
                     probe = _copy.deepcopy(node[0])
                     _settle_node(
                         probe, here.wide, here.tall, here.font, here.hidden, here.named,
-                        False, soft_depth + 1, here.keep_spaces,
+                        False, soft_depth + 1, here.keep_spaces, here.root_font,
                     )
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
             next_parent_tf = None if is_node_root else _node_inherited_transform_value(node, here.font, here.parent_tf)
             if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.parent_tf)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
             if local == "use" or opened == "":
-                _move_to_place(node, here.wide, here.tall, here.font)
+                _move_to_place(node, here.wide, here.tall, here.font, here.root_font)
             if opened is not None:
                 node.attrib[_USE_OPENED_ATTR] = "placed"
-                if _fold_into_only_child(node, here.font):
+                if _fold_into_only_child(node, here.font, here.root_font):
                     continue
                 node.attrib.pop(_USE_OPENED_ATTR, None)
             break
@@ -7663,7 +7685,7 @@ def _settle_node(
                 chosen = _flatten_first_drawn(list(node))
                 node[:] = [chosen] if chosen is not None else []
             elif local == "svg":
-                vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, here.wide, here.tall, here.font)
+                vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, here.wide, here.tall, here.font, here.root_font)
                 style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
                 clips = _flatten_nested_svg_clips(node.attrib, style_map)
                 node.tag = g_tag
@@ -7684,15 +7706,15 @@ def _settle_node(
                 here.wide, here.tall = 1.0, 1.0
             elif local == "text":
                 _settle_text(node, here, g_tag, text_tag, tspan_tag)
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.parent_tf)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
                 continue
             elif local in _SETTLE_SHAPES:
                 diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
                 for p in ("x", "width", "cx", "rx", "x1", "x2"):
-                    _settle_remake(node, p, lambda s, w=here.wide, f=here.font: _flatten_svg_length_px(s, w, f))
+                    _settle_remake(node, p, lambda s, w=here.wide, f=here.font, rf=here.root_font: _flatten_svg_length_px(s, w, f, rf))
                 for p in ("y", "height", "cy", "ry", "y1", "y2"):
-                    _settle_remake(node, p, lambda s, h=here.tall, f=here.font: _flatten_svg_length_px(s, h, f))
-                _settle_remake(node, "r", lambda s, d=diagonal, f=here.font: _flatten_svg_length_px(s, d, f))
+                    _settle_remake(node, p, lambda s, h=here.tall, f=here.font, rf=here.root_font: _flatten_svg_length_px(s, h, f, rf))
+                _settle_remake(node, "r", lambda s, d=diagonal, f=here.font, rf=here.root_font: _flatten_svg_length_px(s, d, f, rf))
                 if local in ("rect", "ellipse"):
                     for attr in ("rx", "ry"):
                         raw_r = node.attrib.get(attr)
@@ -7709,14 +7731,14 @@ def _settle_node(
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS)
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.parent_tf)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
                 continue
 
         if "data-jas-live" in node.attrib:
             here.named.clear()
 
         if not is_node_root and _node_needs_bbox_transform(node):
-            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.parent_tf)))
+            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.root_font, here.parent_tf)))
 
         here.parent_tf = next_parent_tf
 
@@ -7730,15 +7752,18 @@ def _settle_containers(root: ET.Element) -> None:
     elements to `<g>`, normalize lengths/units, and hand down inherited paint, stroke,
     and visibility attributes (Rows 626/627/639/641; mirrors Rust `foreign::settle`
     and Swift `settleForeignSvg`)."""
+    _settle_open_font(root)
+    rf = _settle_plain_size(root, 16.0, 16.0)
+    root_font = rf if rf is not None else 16.0
     vb = _flatten_view_box(root.attrib)
     if vb is not None:
         root_w, root_h = vb[2], vb[3]
     else:
-        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, 16.0)
-        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, 16.0)
+        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, root_font, root_font)
+        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, root_font, root_font)
         root_w = rw if rw is not None else 300.0
         root_h = rh if rh is not None else 150.0
-    _settle_node(root, root_w, root_h, 16.0, False, {}, True, 0)
+    _settle_node(root, root_w, root_h, root_font, False, {}, True, 0, False, root_font)
 
 
 def _has_deep_group(root: ET.Element) -> bool:
