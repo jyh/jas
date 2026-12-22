@@ -916,24 +916,12 @@ private func isUtf8Boundary(_ s: String, byteOffset: Int) -> Bool {
 
 // MARK: - rebuild helpers
 
-/// Return a copy of `t` with a new content string (and optionally a
-/// new id). Needed because `Tspan` stores every field as `let`, so
-/// copy-on-modify goes through the full init.
+/// Return a copy of `t` with a new content string (and optionally a new id).
 private func withContent(_ t: Tspan, content: String, idOverride: UInt32? = nil) -> Tspan {
-    Tspan(
-        id: idOverride ?? t.id, content: content,
-        baselineShift: t.baselineShift, dx: t.dx,
-        fill: t.fill,
-        fontFamily: t.fontFamily, fontSize: t.fontSize,
-        fontStyle: t.fontStyle, fontVariant: t.fontVariant,
-        fontWeight: t.fontWeight,
-        jasAaMode: t.jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-        letterSpacing: t.letterSpacing, lineHeight: t.lineHeight,
-        rotate: t.rotate, styleName: t.styleName,
-        textDecoration: t.textDecoration, textRendering: t.textRendering,
-        textTransform: t.textTransform, transform: t.transform,
-        xmlLang: t.xmlLang)
+    var copy = t
+    copy.content = content
+    copy.id = idOverride ?? t.id
+    return copy
 }
 
 private func withId(_ t: Tspan, id: UInt32) -> Tspan {
