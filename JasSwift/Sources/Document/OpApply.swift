@@ -2470,8 +2470,7 @@ public func opApply(
             controller.setSelectionFill(nil)
         } else if let s = rawColor as? String,
                   let color = Color.fromHex(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            if let rawOp = op["opacity"], !(rawOp is Bool),
-               let opacity = (rawOp as? Double) ?? (rawOp as? Int).map(Double.init) {
+            if let opacity = jsonNumber(op["opacity"]) {
                 let clamped = min(1.0, max(0.0, opacity))
                 controller.setSelectionFill(Fill(color: color, opacity: clamped))
             } else {
@@ -2481,10 +2480,7 @@ public func opApply(
     case "edit_selection_color":
         guard let edit = strField(op, "edit") else { return reqErr(op, "edit") }
         guard let fillOnTop = requiredBool(op, "fill_on_top") else { return reqErr(op, "fill_on_top") }
-        let opacity: Double? = {
-            guard let raw = op["opacity"], !(raw is Bool) else { return nil }
-            return (raw as? Double) ?? (raw as? Int).map(Double.init)
-        }()
+        let opacity = jsonNumber(op["opacity"])
         if edit == "fill_opacity" && opacity == nil {
             return reqErr(op, "opacity")
         }

@@ -116,6 +116,88 @@ private func makeModelWithTwoArtboards() -> Model {
             "undo restores the pre-edit grid_size")
 }
 
+/// Row 675 (Item 36a): JSONSerialization literal `0` and `1` in LayersPanel's
+/// `doc.set_artboard_field`, `doc.set_document_setup_field`, `doc.create_artboard`,
+/// and `doc.set_artboard_options_field` must stay numbers (never misclassified as
+/// `.bool`), and JSON `true`/`false` must stay bools (never `.number`).
+@Test func layersPanelJsonLiteralZeroAndOneAreNumbersNotBools() throws {
+    func parseJsonObj(_ s: String) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any])
+    }
+    let model = makeModelWithTwoArtboards()
+    let effects = LayersPanel.layersPanelPlatformEffects(model: model, onCloseDialog: nil)
+    let setAb = try #require(effects["doc.set_artboard_field"])
+    let setSetup = try #require(effects["doc.set_document_setup_field"])
+    let createAb = try #require(effects["doc.create_artboard"])
+    let setAbOpt = try #require(effects["doc.set_artboard_options_field"])
+
+    // Move ab1.x to 50 first so setting x = 0 and x = 1 are observable changes.
+    _ = setAb(try parseJsonObj(#"{"id":"'ab1'","field":"x","value":50}"#), [:], model.stateStore)
+    #expect(model.document.artboards[0].x == 50.0)
+    _ = setAb(try parseJsonObj(#"{"id":"'ab1'","field":"x","value":0}"#), [:], model.stateStore)
+    #expect(model.document.artboards[0].x == 0.0, "JSON literal 0 must set ab1.x = 0")
+    _ = setAb(try parseJsonObj(#"{"id":"'ab1'","field":"x","value":1}"#), [:], model.stateStore)
+    #expect(model.document.artboards[0].x == 1.0, "JSON literal 1 must set ab1.x = 1")
+    // JSON true must NOT set numeric x.
+    _ = setAb(try parseJsonObj(#"{"id":"'ab1'","field":"x","value":true}"#), [:], model.stateStore)
+    #expect(model.document.artboards[0].x == 1.0, "JSON literal true must not alter ab1.x")
+
+    // Print-config handler: bleed_top 5 -> 0 -> 1.
+    _ = setSetup(try parseJsonObj(#"{"field":"bleed_top","value":5}"#), [:], model.stateStore)
+    #expect(model.document.documentSetup.bleedTop == 5.0)
+    _ = setSetup(try parseJsonObj(#"{"field":"bleed_top","value":0}"#), [:], model.stateStore)
+    #expect(model.document.documentSetup.bleedTop == 0.0, "JSON literal 0 must set bleed_top = 0")
+    _ = setSetup(try parseJsonObj(#"{"field":"bleed_top","value":1}"#), [:], model.stateStore)
+    #expect(model.document.documentSetup.bleedTop == 1.0, "JSON literal 1 must set bleed_top = 1")
+
+    // create_artboard: JSON true for bool field must stay bool (not 1.0), and JSON 1 for x stays 1.0.
+    _ = createAb(try parseJsonObj(#"{"x":1,"y":0,"show_center_mark":true}"#), [:], model.stateStore)
+    let created = try #require(model.document.artboards.last)
+    #expect(created.x == 1.0 && created.y == 0.0)
+    #expect(created.showCenterMark == true, "JSON true in create_artboard must set showCenterMark = true")
+
+    // set_artboard_options_field: JSON 1 must NOT set a boolean option to true.
+    let beforeFade = model.document.artboardOptions.fadeRegionOutsideArtboard
+    _ = setAbOpt(try parseJsonObj(#"{"field":"fade_region_outside_artboard","value":1}"#), [:], model.stateStore)
+    #expect(model.document.artboardOptions.fadeRegionOutsideArtboard == beforeFade,
+            "JSON literal 1 must not toggle fade_region_outside_artboard")
+}
+
+/// Regression for Item 36(a): `set_selection_fill` ignores JSON `opacity: true`
+/// (preserving existing opacity instead of treating `true` as `1.0`) while
+/// accepting JSON `opacity: 0` and `opacity: 1`.
+@Test func opApplySetSelectionFillRejectsJsonBoolOpacity() throws {
+    func parseJsonObj(_ s: String) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any])
+    }
+    let rect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10,
+                                 fill: Fill(color: Color(r: 0, g: 0, b: 0), opacity: 0.5)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [rect], visibility: .preview)],
+                                         selection: [.all([0, 0])]))
+    let ctrl = Controller(model: model)
+
+    _ = opApply(model, ctrl, try parseJsonObj(##"{"op":"set_selection_fill","color":"#00aa00","opacity":true}"##))
+    if case .rect(let r) = model.document.layers[0].children[0] {
+        #expect(r.fill?.opacity == 0.5, "JSON opacity: true must not overwrite opacity to 1.0")
+    } else {
+        Issue.record("expected rect")
+    }
+
+    _ = opApply(model, ctrl, try parseJsonObj(##"{"op":"set_selection_fill","color":"#00aa00","opacity":0}"##))
+    if case .rect(let r) = model.document.layers[0].children[0] {
+        #expect(r.fill?.opacity == 0.0, "JSON opacity: 0 must set opacity to 0.0")
+    } else {
+        Issue.record("expected rect")
+    }
+
+    _ = opApply(model, ctrl, try parseJsonObj(##"{"op":"set_selection_fill","color":"#00aa00","opacity":1}"##))
+    if case .rect(let r) = model.document.layers[0].children[0] {
+        #expect(r.fill?.opacity == 1.0, "JSON opacity: 1 must set opacity to 1.0")
+    } else {
+        Issue.record("expected rect")
+    }
+}
+
 @Test func productionRouteJournalsPrintPreferencesSetter() {
     let model = Model(document: Document(layers: [
         Layer(name: "A", children: [], visibility: .preview),

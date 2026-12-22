@@ -44,10 +44,7 @@ struct Diagnostic {
 // MARK: - Schema table (derived from workspace.json)
 
 private func schemaBoolFlag(_ raw: Any?, default defaultValue: Bool) -> Bool {
-    guard let n = raw as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else {
-        return defaultValue
-    }
-    return n.boolValue
+    jsonBool(raw) ?? defaultValue
 }
 
 /// Build a SchemaEntry from a compiled `workspace/state.yaml` or panel `state:`
@@ -137,7 +134,7 @@ func coerceValue(_ value: Any?, entry: SchemaEntry) -> (Any?, String?) {
 
     switch entry.fieldType {
     case .bool:
-        if let b = value as? Bool { return (b, nil) }
+        if let b = jsonBool(value) { return (b, nil) }
         if let s = value as? String {
             if s == "true" { return (true, nil) }
             if s == "false" { return (false, nil) }
@@ -145,13 +142,7 @@ func coerceValue(_ value: Any?, entry: SchemaEntry) -> (Any?, String?) {
         return (nil, "type_mismatch")
 
     case .number:
-        // Reject Bool before trying numeric coercion
-        if value is Bool { return (nil, "type_mismatch") }
-        if let n = value as? Double { return (n, nil) }
-        if let n = value as? Int { return (Double(n), nil) }
-        if let n = value as? NSNumber {
-            if !(value is Bool) { return (n.doubleValue, nil) }
-        }
+        if let n = jsonNumber(value) { return (n, nil) }
         // The regex-then-Double pair this line used to spell out inline now
         // lives in WidgetCommit.swift as `numericStringValue`, so the
         // `number_input` widget commits through the same grammar. Same strings

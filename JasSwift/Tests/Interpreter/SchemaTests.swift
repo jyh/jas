@@ -1,4 +1,5 @@
 import Testing
+import Foundation
 @testable import JasLib
 
 // MARK: - coerceValue: bool
@@ -77,6 +78,40 @@ import Testing
     let entry = getSchemaEntry("stroke_width")!
     let (_, err) = coerceValue(true, entry: entry)
     #expect(err == "type_mismatch")
+}
+
+/// Row 675 (Item 36a): JSONSerialization boxes JSON `0`/`1`/`1.0` as `__NSCFNumber`
+/// that answers `is Bool == true` and bridges to `as? Bool`. `.number` must accept
+/// JSON 0/1/1.0 (never reject them as bools) and reject JSON true/false; `.bool`
+/// must accept JSON true/false and reject JSON 0/1/1.0; native Swift values match.
+@Test func coerceJsonZeroAndOneAndBool() throws {
+    let raw = #"{"z":0,"o":1,"of":1.0,"t":true,"f":false}"#.data(using: .utf8)!
+    let obj = try #require(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    let numEntry = try #require(getSchemaEntry("stroke_width"))
+    let boolEntry = try #require(getSchemaEntry("fill_on_top"))
+
+    for (k, want) in [("z", 0.0), ("o", 1.0), ("of", 1.0)] {
+        let (v, err) = coerceValue(obj[k], entry: numEntry)
+        #expect(err == nil, "JSON \(k) must be accepted by .number (got \(String(describing: err)))")
+        #expect(v as? Double == want, "JSON \(k) coerced value")
+        let (_, bErr) = coerceValue(obj[k], entry: boolEntry)
+        #expect(bErr == "type_mismatch", "JSON \(k) must be rejected by .bool")
+    }
+    for (k, want) in [("t", true), ("f", false)] {
+        let (v, err) = coerceValue(obj[k], entry: boolEntry)
+        #expect(err == nil, "JSON \(k) must be accepted by .bool")
+        #expect(v as? Bool == want, "JSON \(k) coerced value")
+        let (_, nErr) = coerceValue(obj[k], entry: numEntry)
+        #expect(nErr == "type_mismatch", "JSON \(k) must be rejected by .number")
+    }
+    // Native Swift values must keep working identically.
+    #expect(coerceValue(0, entry: numEntry).1 == nil)
+    #expect(coerceValue(1, entry: numEntry).1 == nil)
+    #expect(coerceValue(1.0, entry: numEntry).1 == nil)
+    #expect(coerceValue(0, entry: boolEntry).1 == "type_mismatch")
+    #expect(coerceValue(1, entry: boolEntry).1 == "type_mismatch")
+    #expect(coerceValue(true, entry: numEntry).1 == "type_mismatch")
+    #expect(coerceValue(true, entry: boolEntry).0 as? Bool == true)
 }
 
 // MARK: - coerceValue: color

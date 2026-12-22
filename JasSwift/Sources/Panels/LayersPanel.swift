@@ -697,7 +697,7 @@ public enum LayersPanel {
                     // saturatingInt mirrors Rust's `n as usize` (risk R9).
                     index = saturatingInt(n)
                 }
-            } else if let n = spec["index"] as? Int {
+            } else if let n = jsonInt(spec["index"]) {
                 index = n
             }
             // Resolve element — raw Layer or ctx-bound identifier.
@@ -755,7 +755,7 @@ public enum LayersPanel {
         // the op layer. Rust `run_doc_effect` and the reference's
         // `StateStore.make_instance` the same.
         let docMakeInstanceHandler: PlatformEffect = { value, _, _ in
-            guard let spec = value as? [String: Any], let offset = (spec["offset"] as? NSNumber)?.doubleValue,
+            guard let spec = value as? [String: Any], let offset = jsonNumber(spec["offset"]),
                   let ops = MenuActions.makeInstanceOps(model.document, offset: offset) else { return nil }
             for op in ops { opApply(model, controller, op) }
             return nil
@@ -768,13 +768,13 @@ public enum LayersPanel {
         // so a paste of nothing records nothing. Rust's `doc.paste`.
         let docPasteHandler: PlatformEffect = { value, callCtx, _ in
             guard let spec = value as? [String: Any],
-                  let offset = (spec["offset"] as? NSNumber)?.doubleValue else { return nil }
+                  let offset = jsonNumber(spec["offset"]) else { return nil }
             var text: Any = NSNull()
             if let expr = spec["text"] as? String, case .string(let t) = evaluate(expr, context: callCtx) {
                 text = t
             }
             opApply(model, controller, ["op": "paste", "text": text, "offset": offset,
-                                        "preserve_layers": (spec["preserve_layers"] as? Bool) ?? false])
+                                        "preserve_layers": jsonBool(spec["preserve_layers"]) ?? false])
             return nil
         }
 
@@ -954,12 +954,10 @@ public enum LayersPanel {
                 let val: Value
                 if let s = v as? String {
                     val = evaluate(s, context: callCtx)
-                } else if let s = v as? Int {
-                    val = .number(Double(s))
-                } else if let s = v as? Double {
-                    val = .number(s)
-                } else if let b = v as? Bool {
+                } else if let b = jsonBool(v) {
                     val = .bool(b)
+                } else if let n = jsonNumber(v) {
+                    val = .number(n)
                 } else {
                     continue
                 }
@@ -1022,12 +1020,10 @@ public enum LayersPanel {
             let val: Value
             if let s = spec["value"] as? String {
                 val = evaluate(s, context: callCtx)
-            } else if let b = spec["value"] as? Bool {
+            } else if let b = jsonBool(spec["value"]) {
                 val = .bool(b)
-            } else if let n = spec["value"] as? Double {
+            } else if let n = jsonNumber(spec["value"]) {
                 val = .number(n)
-            } else if let i = spec["value"] as? Int {
-                val = .number(Double(i))
             } else {
                 return nil
             }
@@ -1045,7 +1041,7 @@ public enum LayersPanel {
             let val: Value
             if let s = spec["value"] as? String {
                 val = evaluate(s, context: callCtx)
-            } else if let b = spec["value"] as? Bool {
+            } else if let b = jsonBool(spec["value"]) {
                 val = .bool(b)
             } else {
                 return nil
@@ -1075,18 +1071,18 @@ public enum LayersPanel {
                 let val: Value
                 if let s = spec["value"] as? String {
                     val = evaluate(s, context: callCtx)
-                } else if let b = spec["value"] as? Bool {
+                } else if let b = jsonBool(spec["value"]) {
                     val = .bool(b)
-                } else if let n = spec["value"] as? NSNumber {
-                    val = .number(n.doubleValue)
+                } else if let n = jsonNumber(spec["value"]) {
+                    val = .number(n)
                 } else {
                     return nil
                 }
                 guard let literal = opLiteral(val) else { return nil }
                 var op: [String: Any] = ["op": verb, "field": field, "value": literal]
                 if verb == "set_output_ink_field" {
-                    guard let indexNum = spec["index"] as? NSNumber else { return nil }
-                    op["index"] = indexNum.intValue
+                    guard let indexNum = jsonInt(spec["index"]) else { return nil }
+                    op["index"] = indexNum
                 }
                 opApply(model, controller, op)
                 return nil

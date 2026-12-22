@@ -784,5 +784,63 @@
     ],
     "expected_json": "tspan_fill_two_para_colored_invert_expected.json",
     "expected_fill_summary": "mixed"
+  },
+  {
+    "name": "set_selection_fill_and_edit_opacity_accept_zero_and_one",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#ff0000",
+        "opacity": 0.5
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#ff0000",
+        "opacity": 1
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "fill_opacity",
+        "fill_on_top": true,
+        "opacity": 0
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "fill_opacity",
+        "fill_on_top": true,
+        "opacity": 1
+      }
+    ],
+    "expected_json": "tspan_fill_edit_opacity_clamped_expected.json",
+    "expected_fill_summary": "uniform:#ff0000"
+  },
+  {
+    "name": "edit_selection_color_opacity_rejects_bool",
+    "setup_svg": "setup_text_hello.svg",
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#00aa00",
+        "opacity": 0.5
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "fill_opacity",
+        "fill_on_top": true,
+        "opacity": true,
+        "expected_error": "BadParamType"
+      }
+    ],
+    "expected_json": "tspan_fill_set_selection_opacity_expected.json",
+    "expected_fill_summary": "uniform:#00aa00@0.50"
   }
 ]
