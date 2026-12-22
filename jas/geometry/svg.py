@@ -1649,9 +1649,127 @@ _NAMED_COLORS: dict[str, tuple[int, int, int]] = {
 }
 
 
+_ASCII_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def _split_comma_wsp(raw: str) -> list[str] | None:
+    """Split an SVG comma-or-whitespace token list, refusing leading, trailing,
+    or consecutive commas. Mirrors Rust `split_comma_wsp`."""
+    s = _trim_svg_ws(raw)
+    if not s:
+        return []
+    if s.startswith(","):
+        return None
+    out: list[str] = []
+    n = len(s)
+    i = 0
+    while i < n:
+        start = i
+        while i < n and s[i] not in (",", " ", "\t", "\n", "\f", "\r"):
+            i += 1
+        if i == start:
+            return None
+        out.append(s[start:i])
+        while i < n and s[i] in (" ", "\t", "\n", "\f", "\r"):
+            i += 1
+        if i >= n:
+            break
+        if s[i] == ",":
+            i += 1
+            while i < n and s[i] in (" ", "\t", "\n", "\f", "\r"):
+                i += 1
+            if i >= n or s[i] == ",":
+                return None
+    return out
+
+
+def _parse_svg_number_list(raw: str) -> list[float] | None:
+    """Parse an SVG `<list-of-numbers>` (`rotate`, etc.). Mirrors Rust `parse_svg_number_list`."""
+    s = _trim_svg_ws(raw)
+    if not s:
+        return []
+    n = len(s)
+    i = 0
+    if s[i] == ",":
+        return None
+    out: list[float] = []
+    while i < n:
+        start = i
+        if s[i] in "+-":
+            i += 1
+        int_start = i
+        while i < n and "0" <= s[i] <= "9":
+            i += 1
+        has_digits = i > int_start
+        if i < n and s[i] == ".":
+            i += 1
+            frac_start = i
+            while i < n and "0" <= s[i] <= "9":
+                i += 1
+            has_digits = has_digits or (i > frac_start)
+        if not has_digits:
+            return None
+        if i < n and s[i] in "eE":
+            j = i + 1
+            if j < n and s[j] in "+-":
+                j += 1
+            exp_start = j
+            while j < n and "0" <= s[j] <= "9":
+                j += 1
+            if j > exp_start:
+                i = j
+        v = _parse_svg_number_strict(s[start:i])
+        if v is None:
+            return None
+        out.append(v)
+        while i < n and s[i] in (" ", "\t", "\n", "\f", "\r"):
+            i += 1
+        if i >= n:
+            break
+        if s[i] == ",":
+            i += 1
+            while i < n and s[i] in (" ", "\t", "\n", "\f", "\r"):
+                i += 1
+            # One comma after the last number is no harm to a browser.
+            if i < n and s[i] == ",":
+                return None
+    return out
+
+
+def _parse_css_color_args(inner: str) -> list[str] | None:
+    """Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`).
+    Mirrors Rust `parse_css_color_args`."""
+    raw_body = inner[:-1] if inner.endswith(")") else inner
+    if ")" in raw_body:
+        return None
+    body = _trim_svg_ws(raw_body)
+    if not body:
+        return None
+    if "," in body:
+        if "/" in body:
+            return None
+        parts = [_trim_svg_ws(p) for p in body.split(",")]
+        if len(parts) not in (3, 4) or any(not p or any(c.isspace() for c in p) for p in parts):
+            return None
+        return parts
+    if "/" in body:
+        halves = body.split("/")
+        if len(halves) != 2:
+            return None
+        lhs = [t for t in re.split(r"[ \t\n\f\r]+", halves[0]) if t]
+        rhs = [t for t in re.split(r"[ \t\n\f\r]+", halves[1]) if t]
+        if len(lhs) != 3 or len(rhs) != 1:
+            return None
+        return [lhs[0], lhs[1], lhs[2], rhs[0]]
+    parts = [t for t in re.split(r"[ \t\n\f\r]+", body) if t]
+    if len(parts) != 3:
+        return None
+    return parts
+
+
 def _parse_color_opt(s: str) -> Color | None:
     """Parse color string without logging: rgb()/rgba(), #hex, or CSS Color 4 named color."""
-    s = s.strip()
+    s = _trim_svg_ws(s)
     low = s.lower()
     if low == "none":
         return None
@@ -1660,6 +1778,8 @@ def _parse_color_opt(s: str) -> Color | None:
         return RgbColor(named[0] / 255.0, named[1] / 255.0, named[2] / 255.0)
     if s.startswith("#"):
         h = s[1:]
+        if not all(c in _ASCII_HEX_DIGITS for c in h):
+            return None
         try:
             if len(h) == 3:
                 return RgbColor(
@@ -1690,12 +1810,14 @@ def _parse_color_opt(s: str) -> Color | None:
         except ValueError:
             return None
         return None
-    # CSS closes a parenthesis nobody closed at the end of the value.
-    m = re.fullmatch(r"(rgba?|hsla?)[ \t\n\f\r]*\(([^)]+)\)*", s, re.IGNORECASE)
-    if m:
-        kind = m.group(1).lower()
-        parts = [p for p in re.split(r"[, \t\n\f\r/]+", m.group(2)) if p]
-        if len(parts) < 3:
+    # CSS closes a parenthesis nobody closed at the end of the value; no space before `(`.
+    open_idx = s.find("(")
+    if open_idx > 0:
+        kind = s[:open_idx].lower()
+        if kind not in ("rgb", "rgba", "hsl", "hsla"):
+            return None
+        parts = _parse_css_color_args(s[open_idx + 1:])
+        if parts is None:
             return None
         def _number(tok: str) -> float:
             v = _parse_svg_number_strict(tok)
@@ -1712,7 +1834,7 @@ def _parse_color_opt(s: str) -> Color | None:
             if kind in ("rgb", "rgba"):
                 return RgbColor(_part(0, 255.0), _part(1, 255.0), _part(2, 255.0), a)
             if kind in ("hsl", "hsla"):
-                hue_s = parts[0][:-3] if parts[0].endswith("deg") else parts[0]
+                hue_s = parts[0][:-3] if parts[0].lower().endswith("deg") else parts[0]
                 hue = _number(hue_s) % 360.0
                 sat = max(0.0, min(1.0, _part(1, 100.0)))
                 light = max(0.0, min(1.0, _part(2, 100.0)))
@@ -1857,18 +1979,17 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
     # that is not a number empties the pattern rather than half-reading it.
     # Mirrors the Rust `parse_stroke`.
     dashes: list[float] = []
-    raw = _trim_svg_ws(node.get("stroke-dasharray", ""))
-    if raw != "none":
-        for tok in re.split(r"[, \t\n\f\r]+", raw):
-            if not tok:
-                continue
-            if len(dashes) == 6:
-                break
-            v = _parse_svg_number_strict(tok)
-            if v is None:
-                dashes = []
-                break
-            dashes.append(_pt(v))
+    raw = node.get("stroke-dasharray", "")
+    if _trim_svg_ws(raw).lower() != "none":
+        toks = _split_comma_wsp(raw)
+        if toks is not None:
+            for tok in toks:
+                v = _parse_svg_number_strict(tok)
+                if v is None:
+                    dashes = []
+                    break
+                if len(dashes) < 6:
+                    dashes.append(_pt(v))
     dash_offset_raw = _safe_float(node.get("stroke-dashoffset"), 0.0)
     dash_offset = (
         _pt(dash_offset_raw)
@@ -2937,14 +3058,9 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
     else:
         decoration = None
     rotate_raw = node.get("rotate")
-    rotate_vals: list[float] = []
-    if rotate_raw is not None:
-        for p in re.split(r"[ \t\n\f\r]+", rotate_raw):
-            if not p:
-                continue
-            v = _parse_svg_number_strict(p)
-            if v is not None:
-                rotate_vals.append(v)
+    rotate_vals: list[float] = (
+        (_parse_svg_number_list(rotate_raw) or []) if rotate_raw is not None else []
+    )
     jas_role = _jas_get(node, "role")
     def _opt_float(s):
         return _parse_svg_number(s)
@@ -4978,11 +5094,12 @@ def _settle_is_plain_float(s: str) -> bool:
 
 def _settle_font_size(raw: str, parent: float) -> float | None:
     s = _trim_svg_ws(raw)
-    if s in _SETTLE_FONT_SIZE_KEYWORDS:
-        return _SETTLE_FONT_SIZE_KEYWORDS[s]
-    if s == "smaller":
+    low = s.lower()
+    if low in _SETTLE_FONT_SIZE_KEYWORDS:
+        return _SETTLE_FONT_SIZE_KEYWORDS[low]
+    if low == "smaller":
         return parent / 1.2
-    if s == "larger":
+    if low == "larger":
         return parent * 1.2
     return _flatten_svg_length_px(s, parent, parent)
 
@@ -5731,10 +5848,11 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     _settle_remake(node, "stroke-dashoffset", lambda s, d=diagonal, f=font: _flatten_svg_length_px(s, d, f))
     raw_da = node.attrib.get("stroke-dasharray")
     if raw_da is not None and any(c == "%" or ("a" <= c.lower() <= "z") for c in raw_da):
-        toks = [t for t in re.split(r"[, \t\n\f\r]+", _trim_svg_ws(raw_da)) if t]
-        parsed_da = [_flatten_svg_length_px(t, diagonal, font) for t in toks]
-        if all(v is not None for v in parsed_da):
-            node.attrib["stroke-dasharray"] = " ".join(repr(v) for v in parsed_da)
+        toks = _split_comma_wsp(raw_da)
+        if toks is not None:
+            parsed_da = [_flatten_svg_length_px(t, diagonal, font) for t in toks]
+            if all(v is not None for v in parsed_da):
+                node.attrib["stroke-dasharray"] = " ".join(repr(v) for v in parsed_da)
     for p in (*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, "color"):
         raw = node.attrib.get(p)
         if raw is None:

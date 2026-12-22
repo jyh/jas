@@ -48,6 +48,14 @@ canvas or on the page.
 `unprintable_scripts_and_emoji_emit_288dpi_picture_and_searchable_hidden_text` and
 `a_soft_hyphen_is_not_printed` (Rust).
 
+## 2026-12-22 — SVG dash lists, tspan rotations, font-size keywords, and CSS colours match browser grammar (every app)
+
+**Affects:** SVG files with stray commas in `stroke-dasharray`, comma- or sign-packed tspan `rotate` lists, mixed-case `font-size` keywords, malformed `rgb()`/`hsl()` separators, or non-hex characters inside `#` colours.
+
+**What changed.** `stroke-dasharray` now drops lists with leading, trailing, or consecutive commas to a solid line; tspan `rotate` reads comma-separated and packed-sign lists (`20,40`, `20-40`) takes one comma after the last number, and drops the whole list on any other invalid token; `font-size` keywords (`LARGE`, `Smaller`, `XX-Small`) are read case-insensitively; `rgb()`/`rgba()`/`hsl()`/`hsla()` reject whitespace before `(`, mixed commas/spaces, stray commas, more than four arguments, and misplaced `/`; and `#` hex colours accept ASCII hex digits only.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (read by Rust, Swift, and Python).
+
 ## 2026-12-22 — an SVG file's untidy numbers are read as a browser reads them (every app)
 
 **Affects:** SVG files from other programs, or edited by hand, in which a number has a space

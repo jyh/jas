@@ -3777,18 +3777,14 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
             .map(|v| v == "true"),
         ..Tspan::default_tspan()
     };
-    // Multi-value rotate: SVG allows `rotate="a1 a2 a3 …"` on a tspan,
-    // where each angle applies to the corresponding glyph. Our model
-    // represents this by splitting the tspan into one per glyph.
+    // Multi-value rotate: SVG allows `rotate="a1 a2 a3 …"` (whitespace,
+    // single commas, or packed signed numbers like `20-40`) on a tspan,
+    // where each angle applies to the corresponding glyph. Any invalid token
+    // or stray comma drops the whole list.
     let rotate_vals: Vec<f64> = node
         .attrs
         .get("rotate")
-        .map(|s| {
-            s.split([' ', '\t', '\n', '\x0C', '\r'])
-                .filter(|x| !x.is_empty())
-                .filter_map(parse_svg_number_strict)
-                .collect()
-        })
+        .and_then(|s| parse_svg_number_list(s))
         .unwrap_or_default();
     let chars: Vec<char> = base.content.chars().collect();
     match rotate_vals.len() {
@@ -3901,8 +3897,135 @@ fn get_s<'a>(node: &'a XmlNode, name: &str, default: &'a str) -> &'a str {
     node.attrs.get(name).map(|s| s.as_str()).unwrap_or(default)
 }
 
+/// Split an SVG comma-or-whitespace separated token list (`stroke-dasharray`),
+/// refusing leading, trailing, or consecutive commas (`10,,5`, `10,5,`, `,10,5`).
+pub(super) fn split_comma_wsp(raw: &str) -> Option<Vec<&str>> {
+    let mut s = trim_svg_ws(raw);
+    if s.is_empty() {
+        return Some(Vec::new());
+    }
+    if s.starts_with(',') {
+        return None;
+    }
+    let mut out = Vec::new();
+    while !s.is_empty() {
+        let end = s
+            .find(|c: char| c == ',' || matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r'))
+            .unwrap_or(s.len());
+        if end == 0 {
+            return None;
+        }
+        out.push(&s[..end]);
+        s = trim_svg_ws(&s[end..]);
+        if s.is_empty() {
+            break;
+        }
+        if let Some(after) = s.strip_prefix(',') {
+            s = trim_svg_ws(after);
+            if s.is_empty() || s.starts_with(',') {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Parse an SVG `<list-of-numbers>` (`rotate`, etc.): whitespace, single comma
+/// with optional surrounding whitespace, or packed numbers (`20-40`, `.5.5`).
+/// Refuses leading/trailing/consecutive commas and any non-numeric token.
+fn parse_svg_number_list(raw: &str) -> Option<Vec<f64>> {
+    let mut s = trim_svg_ws(raw);
+    if s.is_empty() {
+        return Some(Vec::new());
+    }
+    if s.starts_with(',') {
+        return None;
+    }
+    let mut out = Vec::new();
+    while !s.is_empty() {
+        let b = s.as_bytes();
+        let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+        let int_start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+        let mut any = i > int_start;
+        if b.get(i) == Some(&b'.') {
+            i += 1;
+            let frac_start = i;
+            while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
+            any |= i > frac_start;
+        }
+        if !any {
+            return None;
+        }
+        if matches!(b.get(i), Some(b'e' | b'E')) {
+            let mut j = i + 1;
+            if matches!(b.get(j), Some(b'+' | b'-')) { j += 1; }
+            let exp_start = j;
+            while b.get(j).is_some_and(u8::is_ascii_digit) { j += 1; }
+            if j > exp_start { i = j; }
+        }
+        let v = parse_svg_number_strict(&s[..i])?;
+        out.push(v);
+        s = trim_svg_ws(&s[i..]);
+        if s.is_empty() {
+            break;
+        }
+        if let Some(after) = s.strip_prefix(',') {
+            s = trim_svg_ws(after);
+            // One comma after the last number is no harm to a browser.
+            if s.starts_with(',') {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`): either all
+/// comma-separated (3 or 4 parts, no `/`) or all space-separated (3 parts, or
+/// 3 parts + `/` + 1 alpha part). Rejects extra `)` or mixed separators.
+fn parse_css_color_args(inner: &str) -> Option<Vec<&str>> {
+    let body = inner.strip_suffix(')').unwrap_or(inner);
+    if body.contains(')') {
+        return None;
+    }
+    let body = trim_svg_ws(body);
+    if body.is_empty() {
+        return None;
+    }
+    if body.contains(',') {
+        if body.contains('/') {
+            return None;
+        }
+        let parts: Vec<&str> = body.split(',').map(trim_svg_ws).collect();
+        if (parts.len() != 3 && parts.len() != 4)
+            || parts.iter().any(|p| p.is_empty() || p.chars().any(char::is_whitespace))
+        {
+            return None;
+        }
+        Some(parts)
+    } else if body.contains('/') {
+        let halves: Vec<&str> = body.split('/').collect();
+        if halves.len() != 2 {
+            return None;
+        }
+        let lhs: Vec<&str> = halves[0].split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
+        let rhs: Vec<&str> = halves[1].split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
+        if lhs.len() != 3 || rhs.len() != 1 {
+            return None;
+        }
+        Some(vec![lhs[0], lhs[1], lhs[2], rhs[0]])
+    } else {
+        let parts: Vec<&str> = body.split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
+        if parts.len() != 3 {
+            return None;
+        }
+        Some(parts)
+    }
+}
+
 fn parse_color(s: &str) -> Option<Color> {
-    let s = s.trim();
+    let s = trim_svg_ws(s);
     if s.eq_ignore_ascii_case("none") {
         return None;
     }
@@ -3910,9 +4033,9 @@ fn parse_color(s: &str) -> Option<Color> {
     if let Some((r, g, b)) = lookup_named_color(&s.to_ascii_lowercase()) {
         return Some(Color::Rgb { r: r as f64 / 255.0, g: g as f64 / 255.0, b: b as f64 / 255.0, a: 1.0 });
     }
-    // Hex
+    // Hex: ASCII hex digits only (reject `+`, whitespace, etc.)
     if let Some(h) = s.strip_prefix('#') {
-        if !h.is_ascii() {
+        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         if h.len() == 3 {
@@ -3943,12 +4066,14 @@ fn parse_color(s: &str) -> Option<Color> {
         }
         return None;
     }
-    // rgb(), rgba(), hsl(), hsla(): commas or spaces, and any part by percent.
+    // rgb(), rgba(), hsl(), hsla(): no space before `(`; strict comma or space syntax.
     let (kind, inner) = s.split_once('(')?;
-    let parts: Vec<&str> = inner.trim_end_matches(')')
-        .split([',', ' ', '\t', '\n', '\x0C', '\r', '/']).filter(|p| !p.is_empty()).collect();
-    if parts.len() < 3 { return None; }
-    // Strict ASCII finite number: rejects `nan`, `inf`, underscores, U+00A0, and whitespace before `%`.
+    let kind_low = kind.to_ascii_lowercase();
+    if !matches!(kind_low.as_str(), "rgb" | "rgba" | "hsl" | "hsla") {
+        return None;
+    }
+    let parts = parse_css_color_args(inner)?;
+    // Rust reads `nan` and `inf` as numbers; a colour has none of them.
     let number = |s: &str| parse_svg_number_strict(s);
     let part = |i: usize, whole: f64| -> Option<f64> {
         match parts[i].strip_suffix('%') {
@@ -3957,10 +4082,16 @@ fn parse_color(s: &str) -> Option<Color> {
         }
     };
     let a = if parts.len() > 3 { part(3, 1.0)? } else { 1.0 };
-    match kind.trim_end().to_ascii_lowercase().as_str() {
+    match kind_low.as_str() {
         "rgb" | "rgba" => Some(Color::Rgb { r: part(0, 255.0)?, g: part(1, 255.0)?, b: part(2, 255.0)?, a }),
         "hsl" | "hsla" => {
-            let hue = number(parts[0].strip_suffix("deg").unwrap_or(parts[0]))?.rem_euclid(360.0);
+            let hb = parts[0].as_bytes();
+            let hue_s = if hb.len() >= 3 && hb[hb.len() - 3..].eq_ignore_ascii_case(b"deg") {
+                &parts[0][..hb.len() - 3]
+            } else {
+                parts[0]
+            };
+            let hue = number(hue_s)?.rem_euclid(360.0);
             let (sat, light) = (part(1, 100.0)?.clamp(0.0, 1.0), part(2, 100.0)?.clamp(0.0, 1.0));
             // CSS Color 4, 7.1.
             let at = |n: f64| {
@@ -4053,12 +4184,18 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
     let (dash_pattern, dash_len) = {
         let mut arr = [0.0f64; 6];
         let mut n = 0usize;
-        let raw = trim_svg_ws(get_s(node, "stroke-dasharray", ""));
-        if raw != "none" {
-            for tok in raw.split([',', ' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()) {
-                if n == 6 { break; }
+        let raw = get_s(node, "stroke-dasharray", "");
+        if !trim_svg_ws(raw).eq_ignore_ascii_case("none")
+            && let Some(toks) = split_comma_wsp(raw)
+        {
+            for tok in toks {
                 match parse_svg_number_strict(tok) {
-                    Some(v) => { arr[n] = pt(v); n += 1; }
+                    Some(v) => {
+                        if n < 6 {
+                            arr[n] = pt(v);
+                            n += 1;
+                        }
+                    }
                     None => { n = 0; break; }
                 }
             }
