@@ -2596,7 +2596,30 @@ def _is_old_jas_svg(svg: str) -> bool:
 _XLINK_NS = "http://www.w3.org/1999/xlink"
 
 
-def _parse_tspan(node) -> list:
+def _parse_svg_font_size(raw: str | None, parent_px: float = 16.0) -> float | None:
+    """Parse an SVG `font-size` value (units, percentages, keywords, or bare
+    number) into CSS px / user units, returning None on unparseable text.
+    Mirrors Rust `foreign::font_size`."""
+    if not raw:
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+    keywords = {
+        "xx-small": 9.0, "x-small": 10.0, "small": 13.0,
+        "medium": 16.0, "initial": 16.0,
+        "large": 18.0, "x-large": 24.0, "xx-large": 32.0,
+    }
+    if s in keywords:
+        return keywords[s]
+    if s == "smaller":
+        return parent_px / 1.2
+    if s == "larger":
+        return parent_px * 1.2
+    return _flatten_svg_length_px(s, parent_px, parent_px)
+
+
+def _parse_tspan(node, parent_px: float = 16.0) -> list:
     """Parse an SVG ``<tspan>`` child node into one or more Tspans.
 
     Returns a list so SVG's multi-value ``rotate="a1 a2 a3 …"`` can
@@ -2615,8 +2638,8 @@ def _parse_tspan(node) -> list:
     else:
         tspan_fill = _parse_fill(node)
     font_family = node.get("font-family")
-    fs_str = node.get("font-size")
-    font_size = _pt(float(fs_str)) if fs_str else None
+    fs_px = _parse_svg_font_size(node.get("font-size"), parent_px)
+    font_size = _pt(fs_px) if fs_px is not None else None
     font_weight = node.get("font-weight")
     font_style = node.get("font-style")
     raw_decor = node.get("text-decoration")
@@ -2795,7 +2818,7 @@ def _take_places_away(node) -> None:
                 node.insert(at, plain)
 
 
-def _collect_tspan_children(node):
+def _collect_tspan_children(node, parent_px: float = 16.0):
     """Collect ``<tspan>`` children from an ElementTree node, in
     document order. Returns an empty tuple when none are present —
     the caller falls back to flat-content parsing.
@@ -2816,7 +2839,7 @@ def _collect_tspan_children(node):
         flat.append(Tspan(id=0, content=node.text))
     for child in node:
         if _strip_ns(child.tag) == "tspan":
-            flat.extend(_parse_tspan(child))
+            flat.extend(_parse_tspan(child, parent_px=parent_px))
         if not _is_indent(child.tail):
             flat.append(Tspan(id=0, content=child.tail))
     return tuple(replace(t, id=i) for i, t in enumerate(flat))
@@ -3383,7 +3406,10 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
 
     if tag == "text":
         ff = node.get("font-family", "sans-serif")
-        fs = _pt(_safe_float(node.get("font-size"), 16.0))
+        fs_px = _parse_svg_font_size(node.get("font-size"), 16.0)
+        if fs_px is None:
+            fs_px = 16.0
+        fs = _pt(fs_px)
         fw = node.get("font-weight", "normal")
         fst = node.get("font-style", "normal")
         td = node.get("text-decoration", "none")
@@ -3411,7 +3437,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 d = _parse_path_d(d_str)
                 # Prefer <tspan> children inside the <textPath>; fall
                 # back to flat string content when none are present.
-                tp_tspans = _collect_tspan_children(child)
+                tp_tspans = _collect_tspan_children(child, parent_px=fs_px)
                 tp_content = (
                     "".join(t.content for t in tp_tspans)
                     if tp_tspans else (child.text or "")
@@ -3437,7 +3463,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     # parsed children so per-range overrides survive.
                     tp = dataclasses.replace(tp, tspans=tp_tspans)
                 return tp
-        tspan_children = _collect_tspan_children(node)
+        tspan_children = _collect_tspan_children(node, parent_px=fs_px)
         if tspan_children:
             content = "".join(t.content for t in tspan_children)
         else:

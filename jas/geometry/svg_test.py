@@ -1809,6 +1809,29 @@ class Row638RootPageScaleTest(absltest.TestCase):
         # Mask subtree is cropped by a clip Mask whose rect x = -0.1 * vp_w = -0.1 * 144.0 = -14.4 pt.
         self.assertIsNotNone(r.mask.subtree.mask)
         self.assertAlmostEqual(r.mask.subtree.mask.subtree.x, -14.4, places=4)
+class TspanFontSizeUnitsTest(absltest.TestCase):
+    """`<tspan font-size="...">` accepts SVG length units and percentages without raising."""
+
+    def test_tspan_font_size_px_and_percent_and_keywords(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="10" y="40" font-size="20px">'
+            '<tspan font-size="12px">px</tspan>'
+            '<tspan font-size="50%">pct</tspan>'
+            '<tspan font-size="1.5em">em</tspan>'
+            '<tspan font-size="large">kw</tspan>'
+            '<tspan font-size="bogus">bad</tspan>'
+            '</text></svg>'
+        )
+        doc = svg_to_document(svg)
+        text = doc.layers[0].children[0]
+        self.assertAlmostEqual(text.font_size, 15.0, places=6)
+        sizes = [t.font_size for t in text.tspans]
+        self.assertAlmostEqual(sizes[0], 9.0, places=6)
+        self.assertAlmostEqual(sizes[1], 7.5, places=6)
+        self.assertAlmostEqual(sizes[2], 22.5, places=6)
+        self.assertAlmostEqual(sizes[3], 13.5, places=6)
+        self.assertIsNone(sizes[4])
 
 
 if __name__ == "__main__":
