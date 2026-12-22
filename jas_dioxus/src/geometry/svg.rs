@@ -6034,6 +6034,7 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "text-transform",
     // CSS alone has it, so only a `style` or a sheet can say it.
     "mix-blend-mode",
+    "transform", "transform-origin", "transform-box",
 ];
 
 /// SVG 2 geometry properties (§4.2): scoped to the elements that carry them and
@@ -6380,6 +6381,15 @@ fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement], o
         if (prop == "color" || prop == "stop-color") && !is_css_wide_keyword(value) && !is_valid_color_value(value) {
             return;
         }
+        if prop == "transform" && !foreign::is_valid_css_transform(value) {
+            return;
+        }
+        if prop == "transform-origin" && !foreign::is_valid_css_transform_origin(value) {
+            return;
+        }
+        if prop == "transform-box" && !foreign::is_valid_css_transform_box(value) {
+            return;
+        }
         let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
         if better {
             winners.insert(prop.to_string(), (key, value.to_string()));
@@ -6408,7 +6418,13 @@ fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement], o
         }
     }
     for (prop, (_, value)) in winners {
-        node.attrs.insert(prop, value);
+        let dest = match prop.as_str() {
+            "transform" => foreign::CSS_TRANSFORM_ATTR.to_string(),
+            "transform-origin" => foreign::CSS_TRANSFORM_ORIGIN_ATTR.to_string(),
+            "transform-box" => foreign::CSS_TRANSFORM_BOX_ATTR.to_string(),
+            _ => prop,
+        };
+        node.attrs.insert(dest, value);
     }
     // A word of CSS is the same word in capitals.
     for p in ["display", "visibility", "mix-blend-mode"] {
@@ -12136,6 +12152,15 @@ mod clip_path_and_mask_save_tests {
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
         assert!(cases.len() >= 55);
+        each_twin(cases);
+    }
+
+    #[test]
+    fn svg_css_transform_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 50);
         each_twin(cases);
     }
 

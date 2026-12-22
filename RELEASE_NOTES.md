@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — SVG CSS `transform`, `transform-origin`, and `transform-box` are read in every app
+
+**Affects:** SVG files that set `transform`, `transform-origin`, or `transform-box` in inline `style="..."` or `<style>` rules, or set a `transform-origin` presentation attribute on a shape, group, or text element.
+
+**What changed.** CSS `transform`, `transform-origin`, and `transform-box` declarations were previously ignored by all three SVG readers, and `transform-origin` attributes had no effect. All three readers (`jas_dioxus/src/geometry/svg{,/foreign}.rs`, `JasSwift/Sources/Geometry/Svg{,Foreign}.swift`, and `jas/geometry/svg.py`) now evaluate CSS `transform` (`matrix`, `translate`/`translateX`/`translateY`, `scale`/`scaleX`/`scaleY`, `rotate`, `skew`/`skewX`/`skewY`, `none`, and CSS-wide reset keywords with strict CSS unit/comma rules and cascade precedence over the SVG `transform` attribute), `transform-origin` (both presentation attribute and CSS property, keywords/lengths/percentages), and CSS `transform-box` (`view-box`, `fill-box`/`content-box`, `stroke-box`/`border-box`). Invalid CSS declarations are ignored so lower-priority CSS rules or presentation attributes stand.
+
+**Pinned by:** `test_fixtures/svg_css/css_transform.json` (63 Chrome-verified twin cases), executed by `svg_css_transform_corpus` (Rust), `svgCssTransformCorpus` (Swift), and `test_svg_css_transform_corpus` (Python), plus the updated `test_fixtures/svg/css_class_paint{,_inlined}.svg` and `test_fixtures/expected/css_class_paint{,_inlined}.json` goldens.
+
 ## 2026-12-22 — a shape's place, size, radii, and path data given in CSS are read as a browser reads them (every app)
 
 **Affects:** SVG files that set `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, or `d` (`path("...")` / `none`) via inline `style="..."` or `<style>` rules.

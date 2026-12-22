@@ -4656,9 +4656,485 @@ _CSS_PRESENTATION_PROPERTIES: frozenset[str] = frozenset({
     "line-height", "text-align", "text-align-last", "text-indent",
     "text-transform",
     "mix-blend-mode",
+    "transform", "transform-origin", "transform-box",
 })
 
 _CSS_WIDE_KEYWORDS: frozenset[str] = frozenset({"inherit", "initial", "unset", "revert"})
+_CSS_TRANSFORM_ATTR = "_css_transform"
+_CSS_TRANSFORM_ORIGIN_ATTR = "_css_transform_origin"
+_CSS_TRANSFORM_BOX_ATTR = "_css_transform_box"
+_CSS_TRANSFORM_PENDING_ATTRS = (
+    _CSS_TRANSFORM_ATTR,
+    _CSS_TRANSFORM_ORIGIN_ATTR,
+    _CSS_TRANSFORM_BOX_ATTR,
+    "transform-origin",
+)
+
+
+def _split_css_number_and_unit(raw: str) -> tuple[float, str] | None:
+    """Split a CSS `<number><unit>` token with NO whitespace between number and unit."""
+    s = _trim_svg_ws(raw)
+    if not s:
+        return None
+    n = len(s)
+    i = 1 if s[0] in "+-" else 0
+    int_start = i
+    while i < n and "0" <= s[i] <= "9":
+        i += 1
+    has_digits = i > int_start
+    if i < n and s[i] == ".":
+        i += 1
+        frac_start = i
+        while i < n and "0" <= s[i] <= "9":
+            i += 1
+        has_digits = has_digits or (i > frac_start)
+    if not has_digits:
+        return None
+    if i < n and s[i] in "eE":
+        j = i + 1
+        if j < n and s[j] in "+-":
+            j += 1
+        exp_start = j
+        while j < n and "0" <= s[j] <= "9":
+            j += 1
+        if j > exp_start:
+            i = j
+    v = _parse_svg_number_strict(s[:i])
+    if v is None:
+        return None
+    unit = s[i:]
+    if not unit.isascii():
+        return None
+    return (v, unit)
+
+
+def _parse_css_length_or_pct(raw: str, whole: float, font: float, allow_unitless: bool) -> float | None:
+    parsed = _split_css_number_and_unit(raw)
+    if parsed is None:
+        return None
+    v, unit = parsed
+    if unit == "":
+        if allow_unitless or v == 0.0:
+            return v
+        return None
+    if unit == "%":
+        out = v * whole / 100.0
+        return out if math.isfinite(out) else None
+    u = unit.lower()
+    if u == "px":
+        out = v
+    elif u == "in":
+        out = v * 96.0
+    elif u == "cm":
+        out = v * (96.0 / 2.54)
+    elif u == "mm":
+        out = v * (96.0 / 25.4)
+    elif u == "pt":
+        out = v * (96.0 / 72.0)
+    elif u == "pc":
+        out = v * 16.0
+    elif u in ("em", "rem"):
+        out = v * font
+    elif u in ("ex", "ch"):
+        out = v * (font / 2.0)
+    else:
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _parse_css_length_only(raw: str, font: float, allow_unitless: bool) -> float | None:
+    parsed = _split_css_number_and_unit(raw)
+    if parsed is None or parsed[1] == "%":
+        return None
+    return _parse_css_length_or_pct(raw, 0.0, font, allow_unitless)
+
+
+def _parse_css_angle_deg(raw: str) -> float | None:
+    parsed = _split_css_number_and_unit(raw)
+    if parsed is None:
+        return None
+    v, unit = parsed
+    if unit == "":
+        return 0.0 if v == 0.0 else None
+    u = unit.lower()
+    if u == "deg":
+        out = v
+    elif u == "grad":
+        out = v * 0.9
+    elif u == "rad":
+        out = v * (180.0 / math.pi)
+    elif u == "turn":
+        out = v * 360.0
+    else:
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _parse_css_scale_arg(raw: str) -> float | None:
+    parsed = _split_css_number_and_unit(raw)
+    if parsed is None:
+        return None
+    v, unit = parsed
+    if unit == "":
+        return v
+    if unit == "%":
+        out = v / 100.0
+        return out if math.isfinite(out) else None
+    return None
+
+
+def _parse_css_transform_list(val: str, ref_w: float, ref_h: float, font: float) -> tuple[bool, Transform | None]:
+    """Parse a CSS `transform` value in user units.
+    Returns `(True, Transform)` on valid function list, `(True, None)` on
+    `none`/`initial`/`unset`/`revert`, and `(False, None)` on invalid syntax."""
+    rest = _trim_svg_ws(val)
+    if not rest:
+        return (False, None)
+    low = rest.lower() if rest.isascii() else ""
+    if low in ("none", "initial", "unset", "revert"):
+        return (True, None)
+    acc: Transform | None = None
+    while rest:
+        open_i = rest.find("(")
+        if open_i <= 0:
+            return (False, None)
+        name_raw = rest[:open_i]
+        if not name_raw.isascii() or not name_raw.isalpha():
+            return (False, None)
+        close_i = rest.find(")", open_i + 1)
+        if close_i < 0:
+            return (False, None)
+        inner = rest[open_i + 1:close_i]
+        if "(" in inner:
+            return (False, None)
+        parts = [_trim_svg_ws(p) for p in inner.split(",")]
+        if not parts or any(not p for p in parts):
+            return (False, None)
+        name = name_raw.lower()
+        if name == "matrix" and len(parts) == 6:
+            nums = [_parse_svg_number_strict(p) for p in parts]
+            if any(x is None for x in nums):
+                return (False, None)
+            f = Transform(a=nums[0], b=nums[1], c=nums[2], d=nums[3], e=nums[4], f=nums[5])
+        elif name == "translate" and len(parts) in (1, 2):
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False)
+            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False) if len(parts) == 2 else 0.0
+            if tx is None or ty is None:
+                return (False, None)
+            f = Transform.translate(tx, ty)
+        elif name == "translatex" and len(parts) == 1:
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False)
+            if tx is None:
+                return (False, None)
+            f = Transform.translate(tx, 0.0)
+        elif name == "translatey" and len(parts) == 1:
+            ty = _parse_css_length_or_pct(parts[0], ref_h, font, False)
+            if ty is None:
+                return (False, None)
+            f = Transform.translate(0.0, ty)
+        elif name == "scale" and len(parts) in (1, 2):
+            sx = _parse_css_scale_arg(parts[0])
+            sy = _parse_css_scale_arg(parts[1]) if len(parts) == 2 else sx
+            if sx is None or sy is None:
+                return (False, None)
+            f = Transform.scale(sx, sy)
+        elif name == "scalex" and len(parts) == 1:
+            sx = _parse_css_scale_arg(parts[0])
+            if sx is None:
+                return (False, None)
+            f = Transform.scale(sx, 1.0)
+        elif name == "scaley" and len(parts) == 1:
+            sy = _parse_css_scale_arg(parts[0])
+            if sy is None:
+                return (False, None)
+            f = Transform.scale(1.0, sy)
+        elif name == "rotate" and len(parts) == 1:
+            deg = _parse_css_angle_deg(parts[0])
+            if deg is None:
+                return (False, None)
+            f = Transform.rotate(deg)
+        elif name == "skew" and len(parts) in (1, 2):
+            ax = _parse_css_angle_deg(parts[0])
+            ay = _parse_css_angle_deg(parts[1]) if len(parts) == 2 else 0.0
+            if ax is None or ay is None:
+                return (False, None)
+            kx = math.tan(math.radians(ax))
+            ky = math.tan(math.radians(ay))
+            if not (math.isfinite(kx) and math.isfinite(ky)):
+                return (False, None)
+            f = Transform.shear(kx, ky)
+        elif name == "skewx" and len(parts) == 1:
+            ax = _parse_css_angle_deg(parts[0])
+            if ax is None:
+                return (False, None)
+            kx = math.tan(math.radians(ax))
+            if not math.isfinite(kx):
+                return (False, None)
+            f = Transform.shear(kx, 0.0)
+        elif name == "skewy" and len(parts) == 1:
+            ay = _parse_css_angle_deg(parts[0])
+            if ay is None:
+                return (False, None)
+            ky = math.tan(math.radians(ay))
+            if not math.isfinite(ky):
+                return (False, None)
+            f = Transform.shear(0.0, ky)
+        else:
+            return (False, None)
+        if not all(math.isfinite(x) for x in (f.a, f.b, f.c, f.d, f.e, f.f)):
+            return (False, None)
+        acc = f if acc is None else acc.multiply(f)
+        rest = _trim_svg_ws(rest[close_i + 1:])
+    return (True, acc)
+
+
+def _parse_css_transform_origin(
+    val: str,
+    ref_x: float,
+    ref_y: float,
+    ref_w: float,
+    ref_h: float,
+    font: float,
+    allow_unitless: bool,
+) -> tuple[float, float] | None:
+    s = _trim_svg_ws(val)
+    if not s:
+        return None
+    tokens = [t for t in re.split(r"[ \t\n\r\f]+", s) if t]
+    if not tokens or len(tokens) > 3:
+        return None
+    if len(tokens) == 1 and tokens[0].isascii() and tokens[0].lower() in ("initial", "unset", "revert"):
+        return (ref_x, ref_y)
+
+    def kind_of(tok: str) -> str:
+        low = tok.lower() if tok.isascii() else ""
+        if low in ("left", "right"):
+            return "h"
+        if low in ("top", "bottom"):
+            return "v"
+        if low == "center":
+            return "c"
+        return "l"
+
+    def eval_x(tok: str) -> float | None:
+        low = tok.lower() if tok.isascii() else ""
+        if low == "left":
+            return 0.0
+        if low == "center":
+            return 0.5 * ref_w
+        if low == "right":
+            return ref_w
+        return _parse_css_length_or_pct(tok, ref_w, font, allow_unitless)
+
+    def eval_y(tok: str) -> float | None:
+        low = tok.lower() if tok.isascii() else ""
+        if low == "top":
+            return 0.0
+        if low == "center":
+            return 0.5 * ref_h
+        if low == "bottom":
+            return ref_h
+        return _parse_css_length_or_pct(tok, ref_h, font, allow_unitless)
+
+    if len(tokens) == 1:
+        k0 = kind_of(tokens[0])
+        if k0 == "v":
+            dy = eval_y(tokens[0])
+            return (ref_x + 0.5 * ref_w, ref_y + dy) if dy is not None else None
+        dx = eval_x(tokens[0])
+        return (ref_x + dx, ref_y + 0.5 * ref_h) if dx is not None else None
+
+    if len(tokens) == 3:
+        if _parse_css_length_only(tokens[2], font, allow_unitless) is None:
+            return None
+
+    k0, k1 = kind_of(tokens[0]), kind_of(tokens[1])
+    if k0 in ("h", "c", "l") and k1 in ("v", "c", "l"):
+        dx, dy = eval_x(tokens[0]), eval_y(tokens[1])
+    elif (k0 == "v" and k1 in ("h", "c")) or (k0 == "c" and k1 == "h"):
+        dx, dy = eval_x(tokens[1]), eval_y(tokens[0])
+    else:
+        return None
+    if dx is None or dy is None:
+        return None
+    return (ref_x + dx, ref_y + dy)
+
+
+def _parse_css_transform_box(val: str) -> str | None:
+    s = _trim_svg_ws(val)
+    if not s.isascii():
+        return None
+    low = s.lower()
+    if low in ("view-box", "initial", "unset", "revert"):
+        return "view-box"
+    if low in ("fill-box", "content-box"):
+        return "fill-box"
+    if low in ("stroke-box", "border-box"):
+        return "stroke-box"
+    return None
+
+
+def _is_valid_css_transform(val: str) -> bool:
+    return _parse_css_transform_list(val, 100.0, 100.0, 16.0)[0]
+
+
+def _is_valid_css_transform_origin(val: str) -> bool:
+    return _parse_css_transform_origin(val, 0.0, 0.0, 100.0, 100.0, 16.0, False) is not None
+
+
+def _is_valid_css_transform_box(val: str) -> bool:
+    return _parse_css_transform_box(val) is not None
+
+
+def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple[float, float, float, float] | None:
+    """Iterative user-unit bounding box of a settled XML node (for `transform-box: fill-box|stroke-box`)."""
+    from geometry.element import _path_bounds
+
+    def leaf_box(node: ET.Element) -> tuple[float, float, float, float] | None:
+        tag = _strip_ns(node.tag)
+        if tag == "rect":
+            x = _parse_svg_number(node.attrib.get("x")) or 0.0
+            y = _parse_svg_number(node.attrib.get("y")) or 0.0
+            w = _parse_svg_number(node.attrib.get("width")) or 0.0
+            h = _parse_svg_number(node.attrib.get("height")) or 0.0
+            b = (x, y, max(0.0, w), max(0.0, h))
+        elif tag == "circle":
+            cx = _parse_svg_number(node.attrib.get("cx")) or 0.0
+            cy = _parse_svg_number(node.attrib.get("cy")) or 0.0
+            r = max(0.0, _parse_svg_number(node.attrib.get("r")) or 0.0)
+            b = (cx - r, cy - r, 2.0 * r, 2.0 * r)
+        elif tag == "ellipse":
+            cx = _parse_svg_number(node.attrib.get("cx")) or 0.0
+            cy = _parse_svg_number(node.attrib.get("cy")) or 0.0
+            rx = max(0.0, _parse_svg_number(node.attrib.get("rx")) or 0.0)
+            ry = max(0.0, _parse_svg_number(node.attrib.get("ry")) or 0.0)
+            b = (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
+        elif tag == "line":
+            x1 = _parse_svg_number(node.attrib.get("x1")) or 0.0
+            y1 = _parse_svg_number(node.attrib.get("y1")) or 0.0
+            x2 = _parse_svg_number(node.attrib.get("x2")) or 0.0
+            y2 = _parse_svg_number(node.attrib.get("y2")) or 0.0
+            b = (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
+        elif tag in ("polyline", "polygon"):
+            nums = _parse_svg_numbers_all(node.attrib.get("points") or "")
+            if not nums or len(nums) < 2:
+                return None
+            xs = nums[0::2]
+            ys = nums[1::2]
+            n_pts = min(len(xs), len(ys))
+            min_x, max_x = min(xs[:n_pts]), max(xs[:n_pts])
+            min_y, max_y = min(ys[:n_pts]), max(ys[:n_pts])
+            b = (min_x, min_y, max_x - min_x, max_y - min_y)
+        elif tag == "path":
+            d_str = node.attrib.get("d") or ""
+            cmds = _parse_path_d(d_str)
+            if not cmds:
+                return None
+            px, py, pw, ph = _path_bounds(cmds)
+            inv = (1.0 / unit) if unit > 0.0 else 1.0
+            b = (px * inv, py * inv, pw * inv, ph * inv)
+        else:
+            return None
+        if include_stroke:
+            st = _trim_svg_ws(node.attrib.get("stroke") or "")
+            if st and st.lower() != "none":
+                sw = _parse_svg_number(node.attrib.get("stroke-width"))
+                sw = 1.0 if sw is None else sw
+                if sw > 0.0:
+                    half = sw * 0.5
+                    b = (b[0] - half, b[1] - half, b[2] + sw, b[3] + sw)
+        return b
+
+    root_tag = _strip_ns(root.tag)
+    if root_tag in _SETTLE_SHAPES:
+        return leaf_box(root)
+
+    # Iterative DFS for containers (`<g>`, etc.), composing child transforms.
+    min_x = float("inf")
+    min_y = float("inf")
+    max_x = float("-inf")
+    max_y = float("-inf")
+    any_box = False
+    stack: list[tuple[ET.Element, Transform | None]] = [(c, None) for c in reversed(list(root))]
+    while stack:
+        nd, acc_tf = stack.pop()
+        if (_trim_svg_ws(nd.attrib.get("display") or "")).lower() == "none":
+            continue
+        own_tf = _parse_transform_str(nd.attrib["transform"], scale_lengths=False) if "transform" in nd.attrib else None
+        if acc_tf is not None and own_tf is not None:
+            cur_tf = acc_tf.multiply(own_tf)
+        else:
+            cur_tf = acc_tf if acc_tf is not None else own_tf
+        tag = _strip_ns(nd.tag)
+        if tag in _SETTLE_SHAPES:
+            lb = leaf_box(nd)
+            if lb is not None:
+                bx, by, bw, bh = _transform_aabb(lb, cur_tf)
+                min_x = min(min_x, bx)
+                min_y = min(min_y, by)
+                max_x = max(max_x, bx + bw)
+                max_y = max(max_y, by + bh)
+                any_box = True
+        else:
+            for c in reversed(list(nd)):
+                stack.append((c, cur_tf))
+    if not any_box:
+        return None
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+def _node_needs_bbox_transform(node: ET.Element) -> bool:
+    raw_box = node.attrib.get(_CSS_TRANSFORM_BOX_ATTR)
+    if raw_box is None:
+        return False
+    tb = _parse_css_transform_box(raw_box)
+    return tb in ("fill-box", "stroke-box")
+
+
+def _settle_transform(node: ET.Element, ref_w: float, ref_h: float, font: float, unit: float) -> None:
+    """Resolve CSS `transform`, `transform-origin`, and `transform-box` into a plain SVG `transform` attribute."""
+    if not any(k in node.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS):
+        return
+    css_tf = node.attrib.pop(_CSS_TRANSFORM_ATTR, None)
+    css_origin = node.attrib.pop(_CSS_TRANSFORM_ORIGIN_ATTR, None)
+    css_box = node.attrib.pop(_CSS_TRANSFORM_BOX_ATTR, None)
+    attr_origin = node.attrib.pop("transform-origin", None)
+
+    tbox = _parse_css_transform_box(css_box) if css_box is not None else "view-box"
+    if tbox == "fill-box":
+        rx, ry, rw, rh = _node_ref_bbox(node, False, unit) or (0.0, 0.0, 0.0, 0.0)
+    elif tbox == "stroke-box":
+        rx, ry, rw, rh = _node_ref_bbox(node, True, unit) or (0.0, 0.0, 0.0, 0.0)
+    else:
+        rx, ry, rw, rh = (0.0, 0.0, ref_w, ref_h)
+
+    tf: Transform | None
+    if css_tf is not None:
+        ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font)
+        if ok:
+            tf = parsed
+        else:
+            raw_attr = node.attrib.get("transform")
+            tf = _parse_transform_str(raw_attr, scale_lengths=False) if raw_attr is not None else None
+    else:
+        raw_attr = node.attrib.get("transform")
+        tf = _parse_transform_str(raw_attr, scale_lengths=False) if raw_attr is not None else None
+
+    if tf is None:
+        node.attrib.pop("transform", None)
+        return
+
+    if css_origin is not None:
+        origin = _parse_css_transform_origin(css_origin, rx, ry, rw, rh, font, False) or (rx, ry)
+    elif attr_origin is not None:
+        origin = _parse_css_transform_origin(attr_origin, rx, ry, rw, rh, font, True) or (rx, ry)
+    else:
+        origin = (rx, ry)
+
+    ox, oy = origin
+    if ox != 0.0 or oy != 0.0:
+        tf = tf.around_point(ox, oy)
+    node.attrib["transform"] = f"matrix({tf.a!r},{tf.b!r},{tf.c!r},{tf.d!r},{tf.e!r},{tf.f!r})"
 
 # SVG 2 geometry properties (§4.2). Mirrors Rust `GEOMETRY_PROPERTIES` and Swift `geometryProperties`.
 _CSS_GEOMETRY_PROPERTIES: frozenset[str] = frozenset({
@@ -5016,6 +5492,12 @@ def _apply_css_only(root: ET.Element) -> None:
                 return
             if prop in ("color", "stop-color") and low not in _CSS_WIDE_KEYWORDS and not _is_valid_color_value(value):
                 return
+            if prop == "transform" and not _is_valid_css_transform(value):
+                return
+            if prop == "transform-origin" and not _is_valid_css_transform_origin(value):
+                return
+            if prop == "transform-box" and not _is_valid_css_transform_box(value):
+                return
             prev = winners.get(prop)
             if prev is None or key > prev[0]:
                 winners[prop] = (key, value)
@@ -5047,7 +5529,14 @@ def _apply_css_only(root: ET.Element) -> None:
                 node.attrib.pop("style", None)
 
         for prop, (_, val) in winners.items():
-            node.attrib[prop] = val
+            if prop == "transform":
+                node.attrib[_CSS_TRANSFORM_ATTR] = val
+            elif prop == "transform-origin":
+                node.attrib[_CSS_TRANSFORM_ORIGIN_ATTR] = val
+            elif prop == "transform-box":
+                node.attrib[_CSS_TRANSFORM_BOX_ATTR] = val
+            else:
+                node.attrib[prop] = val
 
         for prop in ("display", "visibility", "mix-blend-mode"):
             if prop in node.attrib:
@@ -5298,6 +5787,7 @@ def _fold_into_only_child(node: ET.Element, font: float = 16.0) -> bool:
     if (
         only_tag not in _SETTLE_READABLE
         or "data-jas-live" in only.attrib
+        or any(k in node.attrib or k in only.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS)
         or ("opacity" in node.attrib and "mix-blend-mode" in only.attrib)
         or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "display", "clip-path", "mask"))
         or (has_a_place and ("clip-path" in node.attrib or "mask" in node.attrib))
@@ -6307,12 +6797,15 @@ def _settle_node(
     tspan_tag = f"{ns_prefix}tspan"
     unit = _USER_UNIT_SCALE
 
-    # Stack items: (node, is_node_root, in_text, above)
-    stack: list[tuple[ET.Element, bool, bool, _SettleAbove]] = [
-        (root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit))
+    # Stack items: (is_exit, node, is_node_root, in_text, above)
+    stack: list[tuple[bool, ET.Element, bool, bool, _SettleAbove]] = [
+        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit))
     ]
     while stack:
-        node, is_node_root, in_text, above = stack.pop()
+        is_exit, node, is_node_root, in_text, above = stack.pop()
+        if is_exit:
+            _settle_transform(node, above.wide, above.tall, above.font, above.unit)
+            continue
         while True:
             here = above.clone()
             _settle_open_font(node)
@@ -6333,6 +6826,8 @@ def _settle_node(
                     )
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
+            if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit)
             if local == "use" or opened == "":
                 _move_to_place(node, here.wide, here.tall, here.font)
             if opened is not None:
@@ -6345,6 +6840,7 @@ def _settle_node(
         if here.hidden and (local in _SETTLE_SHAPES or local in ("text", "use")):
             node.attrib["display"] = "none"
 
+        outer_wide, outer_tall = here.wide, here.tall
         if not is_node_root:
             if local == "a" and not in_text:
                 node.tag = g_tag
@@ -6374,6 +6870,7 @@ def _settle_node(
                 here.wide, here.tall = 1.0, 1.0
             elif local == "text":
                 _settle_text(node, here, g_tag, text_tag, tspan_tag)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit)
                 continue
             elif local in _SETTLE_SHAPES:
                 diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
@@ -6398,14 +6895,18 @@ def _settle_node(
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit)
                 continue
 
         if "data-jas-live" in node.attrib:
             here.named.clear()
 
+        if not is_node_root and _node_needs_bbox_transform(node):
+            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit)))
+
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):
-            stack.append((child, False, child_in_text, here))
+            stack.append((False, child, False, child_in_text, here))
 
 
 def _settle_containers(root: ET.Element) -> None:

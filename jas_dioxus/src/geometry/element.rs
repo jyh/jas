@@ -2089,7 +2089,7 @@ fn arc_extrema_points(
     points
 }
 
-fn path_bounds(d: &[PathCommand]) -> Bounds {
+pub(crate) fn path_bounds(d: &[PathCommand]) -> Bounds {
     let mut xs = Vec::new();
     let mut ys = Vec::new();
     let (mut cx, mut cy) = (0.0, 0.0);
