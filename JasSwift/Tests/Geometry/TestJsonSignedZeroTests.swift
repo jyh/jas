@@ -39,5 +39,35 @@ import Foundation
         let out = documentToTestJson(doc)
         #expect(out.contains("\"x\":\(canonical),"), "vector \(name): expected \"x\":\(canonical) in \(out)")
         #expect(!out.contains(":-0.0,"), "vector \(name): unexpected :-0.0, in \(out)")
+@Test func parseColorMissingOrWrongTypeAlphaIsOpaque() {
+    // Gradient stop with missing `a` stays opaque on round-trip.
+    let gradJson = """
+    {"layers":[{"children":[{"fill":null,"fill_gradient":{"angle":0.0,"aspect_ratio":100.0,"dither":false,"method":"classic","nodes":[],"stops":[{"color":{"b":0.0,"g":0.0,"r":1.0,"space":"rgb"},"location":0.0,"midpoint_to_next":50.0,"opacity":100.0},{"color":{"a":0.0,"b":1.0,"g":0.0,"r":0.0,"space":"rgb"},"location":100.0,"midpoint_to_next":50.0,"opacity":100.0}],"stroke_sub_mode":"within","type":"linear"},"height":10.0,"locked":false,"name":null,"opacity":1.0,"rx":0.0,"ry":0.0,"stroke":null,"transform":null,"type":"rect","visibility":"preview","width":10.0,"x":0.0,"y":0.0}],"locked":false,"name":null,"opacity":1.0,"transform":null,"type":"layer","visibility":"preview"}],"selected_layer":0,"selection":[]}
+    """
+    let gdoc = testJsonToDocument(gradJson)
+    #expect(documentToTestJson(gdoc).contains("\"a\":1.0,\"b\":0.0,\"g\":0.0,\"r\":1.0"))
+
+    // All three colour spaces on a Fill: missing `a`, wrong-typed `a`, and explicit `"a": 0` control.
+    let cases: [(String, String)] = [
+        ("rgb", "\"b\":0.6,\"g\":0.4,\"r\":0.2,\"space\":\"rgb\""),
+        ("hsb", "\"b\":0.8,\"h\":120.0,\"s\":0.5,\"space\":\"hsb\""),
+        ("cmyk", "\"c\":0.1,\"k\":0.4,\"m\":0.2,\"space\":\"cmyk\",\"y\":0.3"),
+    ]
+    for (space, fields) in cases {
+        for (label, extra, want) in [
+            ("missing", "", 1.0),
+            ("string", ",\"a\":\"bad\"", 1.0),
+            ("bool", ",\"a\":false", 1.0),
+            ("control_zero", ",\"a\":0.0", 0.0),
+        ] {
+            let j = """
+            {"layers":[{"children":[{"fill":{"color":{\(fields)\(extra)},"opacity":1.0},"height":10.0,"locked":false,"name":null,"opacity":1.0,"rx":0.0,"ry":0.0,"stroke":null,"transform":null,"type":"rect","visibility":"preview","width":10.0,"x":0.0,"y":0.0}],"locked":false,"name":null,"opacity":1.0,"transform":null,"type":"layer","visibility":"preview"}],"selected_layer":0,"selection":[]}
+            """
+            let doc = testJsonToDocument(j)
+            guard case .rect(let r) = doc.layers[0].children[0], let fill = r.fill else {
+                Issue.record("\(space)/\(label): expected rect with fill"); continue
+            }
+            #expect(fill.color.alpha == want, "\(space)/\(label): got alpha \(fill.color.alpha)")
+        }
     }
 }
