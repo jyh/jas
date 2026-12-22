@@ -1,0 +1,14 @@
+[
+  {
+    "_doc": "Row 633: erasing the apex of a 2D V-path carrying a rotated, off-centre, off-focus reflecting radial stroke gradient severs it into two 80x80 legs (100x100 with stroke half-width 10) and remaps center_x, center_y, focus_x, focus_y and radius onto each fragment's local bounds so the oval stays in place (center (79, 61), focus (56, 35.5), first radius 73.6).",
+    "name": "path_eraser_cuts_radial_path",
+    "setup_test_json": "path_eraser_radial_setup.json",
+    "tool": "path_eraser",
+    "events": [
+      {"kind": "press", "x": 102, "y": 102},
+      {"kind": "release", "x": 102, "y": 102}
+    ],
+    "expected_json": "path_eraser_cuts_radial_path_expected.json",
+    "expected_can_undo": true
+  }
+]

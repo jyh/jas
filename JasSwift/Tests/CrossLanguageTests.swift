@@ -4917,6 +4917,7 @@ private let gestureFixtures = [
     "path_eraser_cuts_line.json",
     "path_eraser_cuts_transformed_line.json",
     "path_eraser_cuts_line_in_scaled_group.json",
+    "path_eraser_cuts_radial_path.json",
     "hand_drag_pans.json",
     "zoom_click_zooms_in.json",
 ]
@@ -5253,6 +5254,66 @@ private func assertGestureTest(_ tc: [String: Any]) {
         #expect(drainUndo(model) == corpusInt(want), "Gesture test '\(name)': undo steps")
         #expect(artwork(model) == start, "Gesture test '\(name)': every step undone")
     }
+}
+
+/// Row 633: cutting a path carrying a radial gradient keeps its colours in
+/// place — judged directly by the CoreGraphics picture before the cut, away
+/// from the eraser's bite. Rust twin: `path_eraser_radial_keeps_picture_before_cut`.
+@Test func pathEraserRadialKeepsPictureBeforeCut() throws {
+    let raw = readFixture("gestures/path_eraser_cuts_radial_path.json")
+    let cases = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[String: Any]])
+    let tc = try #require(cases.first)
+    let setupName = try #require(tc["setup_test_json"] as? String)
+    let beforeDoc = testJsonToDocument(readFixture("expected/\(setupName)"))
+    let afterModel = runGestureModel(tc)
+    let afterDoc = afterModel.document
+    #expect(afterDoc.layers[0].children.count == 2,
+            "the eraser must sever the radial V-path into two fragments")
+    // CoreGraphics samples a radial gradient's LUT per output pixel; at 1x on a
+    // reflected oval whose unrolled cycle count differs between the full V and
+    // a single leg, that LUT grain is up to 7/255. Render at 4x (matching
+    // BlendTests.swift's supersampling rule) and compare every point centre.
+    let w = 204, h = 140, dots = 4
+    func render(_ doc: Document) throws -> [UInt8] {
+        let bw = w * dots, bh = h * dots
+        let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let cg = try #require(CGContext(data: nil, width: bw, height: bh, bitsPerComponent: 8, bytesPerRow: bw * 4,
+                                        space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        cg.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        cg.fill(CGRect(x: 0, y: 0, width: bw, height: bh))
+        cg.translateBy(x: 0, y: CGFloat(bh))
+        cg.scaleBy(x: CGFloat(dots), y: -CGFloat(dots))
+        withCanvasRefResolver(DocResolver(doc)) {
+            for layer in doc.layers { drawElement(cg, .layer(layer)) }
+        }
+        let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: bw * bh * 4)
+        return Array(UnsafeBufferPointer(start: px, count: bw * bh * 4))
+    }
+    let before = try render(beforeDoc)
+    let after = try render(afterDoc)
+    // Compare every point strictly above y = 82 (at least 18 pt above the cut
+    // caps at y = 100): both legs have identical geometry there, so every
+    // radial colour must match the picture before the cut.
+    var inked = 0
+    var off = 0
+    var maxDiff = 0
+    for y in 0..<82 {
+        for x in 0..<w {
+            let i = ((y * dots + dots / 2) * (w * dots) + (x * dots + dots / 2)) * 4
+            let a = (Int(before[i]), Int(before[i + 1]), Int(before[i + 2]))
+            let b = (Int(after[i]), Int(after[i + 1]), Int(after[i + 2]))
+            if a.0 < 250 || a.1 < 250 || a.2 < 250 || b.0 < 250 || b.1 < 250 || b.2 < 250 {
+                inked += 1
+            }
+            let d = max(abs(a.0 - b.0), abs(a.1 - b.1), abs(a.2 - b.2))
+            if d > maxDiff { maxDiff = d }
+            if d > 4 {
+                off += 1
+            }
+        }
+    }
+    #expect(inked > 500, "expected >500 inked pixels on the upper legs, got \(inked)")
+    #expect(off == 0, "cut radial fragments differ from picture before cut: \(off) pixels differ of \(inked) inked (maxDiff=\(maxDiff))")
 }
 
 /// The document without its selection: what an undo step is about.
