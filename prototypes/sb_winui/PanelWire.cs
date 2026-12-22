@@ -886,7 +886,7 @@ internal static class PanelWire
     /// Row 656: how far below the top of its place a line of words begins, so
     /// that it stands in the middle. A line taller than its place begins at the top.
     /// </summary>
-    internal static double WordsTop(double place, double line) => Math.Max(0, (place - line) / 2);
+    internal static double WordsTop(double place, double line) => line < place ? (place - line) / 2 : 0;
 
     /// <summary>Row 656: the size of a leaf's words when its spec gives none.</summary>
     internal const double DefaultWordSize = 12;

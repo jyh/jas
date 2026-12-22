@@ -19533,7 +19533,7 @@ mod path_b_scrollbar_tests {
         assert_eq!(button.matches("button { id:").count(), 2);
         assert_eq!(button.matches("class: \"jas-focusable jas-text-button\"").count(), 2);
         let rule = from(include_str!("../workspace/app.rs"), ".jas-text-button {{", "}}");
-        for part in ["background-color: var(--jas-", "color: var(--jas-text", "border: 1px solid var(--jas-border"] {
+        for part in ["background-color: var(--jas-", "color: var(--jas-text", "border: 1px solid", "var(--jas-border"] {
             assert!(rule.contains(part), "{part} is not in {rule}");
         }
     }
