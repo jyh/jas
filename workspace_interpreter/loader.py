@@ -338,6 +338,23 @@ def resolve_templates(element: dict, templates: dict, _depth: int = 0) -> None:
         resolve_templates(content, templates, _depth)
 
 
+def resolved_theme_colors(theme_config: dict, name: str | None = None) -> dict[str, str]:
+    """Return the active appearance's colours overlaid over base theme colours.
+
+    Unknown or absent appearances fall back to the base colours. Mirrors Rust
+    ``resolved_theme_colors`` and Swift ``resolvedThemeColors``.
+    """
+    base_colors = dict(theme_config.get("base", {}).get("colors", {}))
+    active = name if (name is not None and name != "") else theme_config.get("active", "dark_gray")
+    appearances = theme_config.get("appearances", {})
+    app = appearances.get(active)
+    if isinstance(app, dict):
+        overrides = app.get("colors")
+        if isinstance(overrides, dict):
+            base_colors.update(overrides)
+    return base_colors
+
+
 def resolve_appearance(theme_config: dict, name: str | None = None) -> dict:
     """Resolve a named appearance by deep-merging base with overrides.
 

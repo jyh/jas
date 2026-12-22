@@ -178,9 +178,10 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
     let st = app.borrow();
     let live_state = crate::workspace::dock_panel::build_live_state_map(&st);
     let outer_scope = super::renderer::build_dialog_outer_scope(&st);
+    let appearance = st.workspace_layout.appearance.clone();
     drop(st);
 
-    let eval_ctx = super::dialog_state::body_scope(&ds, &live_state, &outer_scope);
+    let eval_ctx = super::dialog_state::body_scope_for(&ds, &live_state, &outer_scope, Some(&appearance));
 
     let content = dlg_def.get("content").cloned().unwrap_or(serde_json::json!({}));
 

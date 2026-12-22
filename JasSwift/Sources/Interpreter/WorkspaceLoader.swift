@@ -288,6 +288,31 @@ class WorkspaceData {
     func theme() -> [String: Any]? {
         data["theme"] as? [String: Any]
     }
+
+    /// Resolve the active appearance's colours overlaid over the base theme's
+    /// colours (`appearance`, else `theme.active`, else base).
+    public func themeColors(appearance: String? = nil) -> [String: Any] {
+        resolvedThemeColors(theme(), appearance: appearance)
+    }
+}
+
+/// Resolve a named appearance's colours overlaid over `theme.base.colors`.
+/// When `appearance` is `nil` or empty, reads `theme.active`. An unknown
+/// appearance falls back to the base colours. Mirrors Rust
+/// `resolved_theme_colors` and Python `resolved_theme_colors`.
+public func resolvedThemeColors(_ theme: [String: Any]?, appearance: String? = nil) -> [String: Any] {
+    var out = (theme?["base"] as? [String: Any])?["colors"] as? [String: Any] ?? [:]
+    let name: String? = {
+        if let a = appearance, !a.isEmpty { return a }
+        return theme?["active"] as? String
+    }()
+    if let appName = name,
+       let appearances = theme?["appearances"] as? [String: Any],
+       let app = appearances[appName] as? [String: Any],
+       let overrides = app["colors"] as? [String: Any] {
+        for (k, v) in overrides { out[k] = v }
+    }
+    return out
 }
 
 /// Map a tool yaml's `tool_options_panel` string id to the matching
