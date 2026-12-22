@@ -5,6 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::geometry::font_file::FontFile;
 use crate::geometry::pdf::PdfBuilder;
 use crate::painter::{Brush, Rect};
@@ -77,8 +79,8 @@ struct Held {
 /// laid over rasterized runs so arbitrary Unicode (RTL, Indic, emoji) is found by search.
 struct HiddenFont {
     object: usize,
-    cids: BTreeMap<char, u16>,
-    chars: Vec<char>,
+    cids: BTreeMap<String, u16>,
+    said: Vec<String>,
 }
 
 #[derive(Default)]
@@ -109,7 +111,7 @@ impl Letters {
 /// is more than a font's list of letters says: from right to left (Hebrew, Arabic and
 /// those beside them), or joined and put in another order (the scripts of India,
 /// Tibet, Burma, Cambodia and Mongolia).
-fn needs_its_neighbours(c: char) -> bool {
+pub(super) fn needs_its_neighbours(c: char) -> bool {
     matches!(c as u32, 0x590..=0xdff | 0xf00..=0x109f | 0x1780..=0x18af | 0xfb1d..=0xfdff | 0xfe70..=0xfefe | 0x10800..=0x11fff)
 }
 
@@ -135,16 +137,16 @@ impl PdfBuilder {
         (held.object, file.code(glyph))
     }
 
-    /// The font object and CID in the synthetic invisible (`3 Tr`) Unicode font.
-    pub(super) fn hidden_letter(&mut self, c: char) -> (usize, u16) {
+    /// The font object and CID of a cluster in the synthetic invisible (`3 Tr`) Unicode font.
+    pub(super) fn hidden_letter(&mut self, cluster: &str) -> (usize, u16) {
         if self.letters.hidden.is_none() {
             let object = self.next_id();
-            self.letters.hidden = Some(HiddenFont { object, cids: BTreeMap::new(), chars: Vec::new() });
+            self.letters.hidden = Some(HiddenFont { object, cids: BTreeMap::new(), said: Vec::new() });
         }
         let h = self.letters.hidden.as_mut().expect("just initialized");
-        let cid = *h.cids.entry(c).or_insert_with(|| {
-            h.chars.push(c);
-            h.chars.len() as u16
+        let cid = *h.cids.entry(cluster.to_string()).or_insert_with(|| {
+            h.said.push(cluster.to_string());
+            h.said.len() as u16
         });
         (h.object, cid)
     }
@@ -171,17 +173,17 @@ impl PdfBuilder {
             let reads = self.write_packed("", as_text(&codes).as_bytes());
             self.write_dict_as(object, &format!("<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{glyphs} 0 R] /ToUnicode {reads} 0 R >>"));
         }
-        if let Some(HiddenFont { object, chars, .. }) = self.letters.hidden.take() {
-            let num_glyphs = (chars.len() + 1).min(u16::MAX as usize) as u16;
+        if let Some(HiddenFont { object, said, .. }) = self.letters.hidden.take() {
+            let num_glyphs = (said.len() + 1).min(u16::MAX as usize) as u16;
             let bytes = empty_ttf(num_glyphs);
             let name = "JASHID+JasHidden";
             let held = self.write_packed(&format!("/Length1 {}", bytes.len()), &bytes);
             let says = self.write_dict(&format!(
                 "<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [0 -200 1000 800] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 {held} 0 R >>"
             ));
-            let codes: Vec<(u16, u16, String)> = chars.iter().enumerate().map(|(i, c)| {
+            let codes: Vec<(u16, u16, String)> = said.into_iter().enumerate().map(|(i, cluster)| {
                 let cid = (i + 1) as u16;
-                (cid, cid, c.to_string())
+                (cid, cid, cluster)
             }).collect();
             let glyphs = self.write_dict(&format!(
                 "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (jas) /Ordering (Identity) /Supplement 0 >> \
@@ -195,60 +197,114 @@ impl PdfBuilder {
     }
 }
 
-/// Whether `c` is a strong right-to-left letter (Hebrew, Arabic, Syriac, Thaana, NKo, etc.).
-fn is_rtl_letter(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0590..=0x05FF
-            | 0x0600..=0x08FF
-            | 0xFB1D..=0xFDFF
-            | 0xFE70..=0xFEFF
-            | 0x10800..=0x10FFF
-            | 0x1E800..=0x1EFFF
-    )
-}
-
-/// Whether `c` is neutral or transparent inside an RTL span (spaces, combining marks, common punctuation).
-fn is_rtl_neutral(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(c, '-' | ',' | '.' | '!' | '?' | ':' | ';' | '(' | ')' | '/' | '\u{00A0}')
-        || matches!(
-            c as u32,
-            0x0591..=0x05C7 | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED | 0x200C..=0x200F
-        )
-}
-
-/// Order `text` visually left-to-right for PDF `/ToUnicode` emission: maximal RTL
-/// spans (strong RTL letters plus any spaces/marks between them) are reversed so that
-/// PDF text extractors (`pdftotext`, Quartz `PDFKit`, PDFium) reconstruct the exact
-/// logical words when they apply BiDi reordering.
-pub(super) fn visual_ltr(text: &str) -> Vec<char> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = Vec::with_capacity(chars.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if is_rtl_letter(chars[i]) {
-            let mut j = i + 1;
-            let mut last_rtl = i;
-            while j < chars.len() && (is_rtl_letter(chars[j]) || is_rtl_neutral(chars[j])) {
-                if is_rtl_letter(chars[j]) {
-                    last_rtl = j;
-                }
-                j += 1;
-            }
-            // Keep any trailing non-spacing marks on the last RTL letter inside the span.
-            let mut end = last_rtl + 1;
-            while end < chars.len() && !chars[end].is_whitespace() && is_rtl_neutral(chars[end]) {
-                end += 1;
-            }
-            out.extend(chars[i..end].iter().rev().copied());
-            i = end;
+/// `text` a cluster at a time, from the left as its line stands: what is read from right
+/// to left is turned round, and a number in it is not. A page says its letters in the
+/// order they stand, and a reader that searches it turns them back. The line itself goes
+/// from left to right, as the canvas draws it.
+pub(super) fn from_the_left(text: &str) -> Vec<&str> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Way { Right, Left, Number, Either }
+    use Way::*;
+    let said: Vec<&str> = text.graphemes(true).collect();
+    let first = |s: &str| s.chars().next().unwrap_or(' ');
+    let mut ways: Vec<Way> = said.iter().map(|s| match first(s) {
+        '0'..='9' | '\u{660}'..='\u{669}' | '\u{6f0}'..='\u{6f9}' => Number,
+        c if matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefe | 0x10800..=0x10fff | 0x1e800..=0x1efff) => Left,
+        c if c.is_alphabetic() => Right,
+        _ => Either,
+    }).collect();
+    // One sign between two digits is the number's, and so is a unit beside it.
+    for i in 1..ways.len().max(1) - 1 {
+        if ways[i - 1] == Number && ways[i + 1] == Number && matches!(said[i], "." | "," | ":" | "/" | "-" | "+") { ways[i] = Number; }
+    }
+    let unit = |s: &str| matches!(s, "%" | "#" | "$" | "€" | "£" | "¥" | "₪" | "°");
+    for i in 1..ways.len() {
+        if ways[i - 1] == Number && unit(said[i]) { ways[i] = Number; }
+    }
+    for i in (1..ways.len()).rev() {
+        if ways[i] == Number && unit(said[i - 1]) { ways[i - 1] = Number; }
+    }
+    // A number after letters that go right goes with them; what goes either way goes
+    // with both its sides, or with the line.
+    let mut last = Right;
+    for w in &mut ways {
+        match *w {
+            Number if last == Right => *w = Right,
+            Right | Left => last = *w,
+            _ => {}
+        }
+    }
+    let mut at = 0;
+    while at < ways.len() {
+        let end = at + ways[at..].iter().take_while(|w| **w == Either).count();
+        if end > at {
+            let turned = at > 0 && ways[at - 1] != Right && ways.get(end).is_some_and(|w| *w != Right);
+            ways[at..end].fill(if turned { Left } else { Right });
+        }
+        at = end.max(at + 1);
+    }
+    let mut out = Vec::with_capacity(said.len());
+    let pairs: Vec<(&str, Way)> = said.into_iter().zip(ways).collect();
+    for line in pairs.chunk_by(|a, b| (a.1 == Right) == (b.1 == Right)) {
+        if line[0].1 == Right {
+            out.extend(line.iter().map(|l| l.0));
         } else {
-            out.push(chars[i]);
-            i += 1;
+            let parts: Vec<_> = line.chunk_by(|a, b| a.1 == Number && b.1 == Number).collect();
+            out.extend(parts.into_iter().rev().flatten().map(|l| l.0));
         }
     }
     out
+}
+
+/// The inked part of a drawing, with a clear pixel round it.
+#[cfg_attr(not(all(target_arch = "wasm32", feature = "web")), allow(dead_code))] // only a browser draws one; the tests ask it everywhere
+struct Inked {
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+    rgb: Vec<u8>,
+    alpha: Vec<u8>,
+}
+
+#[cfg_attr(not(all(target_arch = "wasm32", feature = "web")), allow(dead_code))] // as `Inked`
+impl Inked {
+    /// Of `width` by `height` pixels of red, green, blue and alpha; none if all is clear.
+    fn of(data: &[u8], width: usize, height: usize) -> Option<Inked> {
+        let alpha = |x: usize, y: usize| data[(y * width + x) * 4 + 3];
+        let rows = |y: &usize| (0..width).any(|x| alpha(x, *y) > 0);
+        let columns = |x: &usize| (0..height).any(|y| alpha(*x, y) > 0);
+        let (top, bottom) = ((0..height).find(rows)?.saturating_sub(1), ((0..height).rfind(rows)? + 2).min(height));
+        let (left, right) = ((0..width).find(columns)?.saturating_sub(1), ((0..width).rfind(columns)? + 2).min(width));
+        let mut out = Inked { left, top, width: right - left, height: bottom - top, rgb: vec![], alpha: vec![] };
+        for y in top..bottom {
+            for p in data[(y * width + left) * 4..(y * width + right) * 4].chunks_exact(4) {
+                out.rgb.extend_from_slice(&p[..3]);
+                out.alpha.push(p[3]);
+            }
+        }
+        out.colour_the_clear();
+        Some(out)
+    }
+
+    /// A pixel that is clear, or nearly, takes the colour of the ink beside it. A reader
+    /// that makes a picture smaller mixes the colours of pixels before it asks how clear
+    /// they are, and a browser says that a clear one is black: a dark edge on white letters.
+    fn colour_the_clear(&mut self) {
+        const INK: u8 = 32;
+        let (w, h) = (self.width, self.height);
+        let inked: Vec<bool> = self.alpha.iter().map(|a| *a >= INK).collect();
+        let mut from: Vec<Option<usize>> = (0..w * h).map(|i| inked[i].then_some(i)).collect();
+        for row in from.chunks_mut(w) {
+            for x in 1..w { row[x] = row[x].or(row[x - 1]); }
+            for x in (1..w).rev() { row[x - 1] = row[x - 1].or(row[x]); }
+        }
+        for i in w..w * h { from[i] = from[i].or(from[i - w]); }
+        for i in (w..w * h).rev() { from[i - w] = from[i - w].or(from[i]); }
+        for (i, f) in from.into_iter().enumerate() {
+            if let Some(f) = f { self.rgb.copy_within(f * 3..f * 3 + 3, i * 3); }
+        }
+    }
 }
 
 /// Minimal valid TrueType font with `num_glyphs` empty glyphs (for invisible `3 Tr`
@@ -388,16 +444,16 @@ pub(crate) fn canvas_pictures() -> Pictures {
         let ascent = metric_f64("actualBoundingBoxAscent").max(run.size * 1.1) + pad;
         let descent = metric_f64("actualBoundingBoxDescent").max(run.size * 0.4) + pad;
 
-        let max_dim = 4096.0;
+        // The largest canvas that every browser gives.
+        let (side, area) = (16384.0, 16_777_216.0);
         let raw_w = (left_ext + right_ext) * run.scale;
         let raw_h = (ascent + descent) * run.scale;
-        let shrink = (max_dim / raw_w.max(1.0)).min(max_dim / raw_h.max(1.0)).min(1.0);
-        let scale = run.scale * shrink;
+        let scale = run.scale * (side / raw_w).min(side / raw_h).min((area / (raw_w * raw_h)).sqrt()).min(1.0) * 0.999;
 
         let ox = (left_ext * scale).ceil();
         let oy = (ascent * scale).ceil();
-        let w_px = (ox + (right_ext * scale).ceil()).clamp(1.0, max_dim) as u32;
-        let h_px = (oy + (descent * scale).ceil()).clamp(1.0, max_dim) as u32;
+        let w_px = (ox + (right_ext * scale).ceil()).clamp(1.0, side) as u32;
+        let h_px = (oy + (descent * scale).ceil()).clamp(1.0, side) as u32;
 
         canvas.set_width(w_px);
         canvas.set_height(h_px);
@@ -450,55 +506,20 @@ pub(crate) fn canvas_pictures() -> Pictures {
         ctx.fill_text(run.text, draw_x, draw_y).ok()?;
         let data = ctx.get_image_data(0.0, 0.0, w_px as f64, h_px as f64).ok()?.data().0;
 
-        // Tight-crop to non-transparent pixels (with 1px safety border).
-        let (w_u, h_u) = (w_px as usize, h_px as usize);
-        let (mut min_x, mut min_y, mut max_x, mut max_y) = (w_u, h_u, 0usize, 0usize);
-        for py in 0..h_u {
-            let row = py * w_u * 4;
-            for px in 0..w_u {
-                if data[row + px * 4 + 3] > 0 {
-                    min_x = min_x.min(px);
-                    min_y = min_y.min(py);
-                    max_x = max_x.max(px + 1);
-                    max_y = max_y.max(py + 1);
-                }
-            }
-        }
-        if min_x >= max_x || min_y >= max_y {
-            return Some(RunPicture {
-                rect: Rect { x: run.x, y: run.y - run.size, w: 0.0, h: 0.0 },
-                advance,
-                width: 0,
-                height: 0,
-                rgb: Vec::new(),
-                alpha: Vec::new(),
-            });
-        }
-        let x0 = min_x.saturating_sub(1);
-        let y0 = min_y.saturating_sub(1);
-        let x1 = (max_x + 1).min(w_u);
-        let y1 = (max_y + 1).min(h_u);
-        let (cw, ch) = (x1 - x0, y1 - y0);
-        let mut rgb = Vec::with_capacity(cw * ch * 3);
-        let mut alpha = Vec::with_capacity(cw * ch);
-        for py in y0..y1 {
-            let row = py * w_u * 4;
-            for px in x0..x1 {
-                let off = row + px * 4;
-                rgb.extend_from_slice(&data[off..off + 3]);
-                alpha.push(data[off + 3]);
-            }
-        }
+        let Some(inked) = Inked::of(&data, w_px as usize, h_px as usize) else {
+            return Some(RunPicture { rect: Rect { x: run.x, y: run.y, w: 0.0, h: 0.0 }, advance, width: 0, height: 0, rgb: vec![], alpha: vec![] });
+        };
+        let Inked { left, top, width, height, rgb, alpha } = inked;
         Some(RunPicture {
             rect: Rect {
-                x: run.x + (x0 as f64 - ox) / scale,
-                y: run.y + (y0 as f64 - oy) / scale,
-                w: cw as f64 / scale,
-                h: ch as f64 / scale,
+                x: run.x + (left as f64 - ox) / scale,
+                y: run.y + (top as f64 - oy) / scale,
+                w: width as f64 / scale,
+                h: height as f64 / scale,
             },
             advance,
-            width: cw as u32,
-            height: ch as u32,
+            width: width as u32,
+            height: height as u32,
             rgb,
             alpha,
         })
@@ -571,17 +592,49 @@ mod tests {
         assert!(said.contains("<0096> <D83DDE00>\n<0097> <006600660069>\nendbfchar"), "{said}");
     }
 
+    /// Each line as Chrome's canvas stands it, from the left.
     #[test]
-    fn visual_ltr_reverses_rtl_spans_and_keeps_ltr() {
-        let s = |t| visual_ltr(t).into_iter().collect::<String>();
+    fn a_line_is_said_as_it_stands_from_the_left() {
+        let s = |t| from_the_left(t).concat();
         assert_eq!(s("Emoji 😀 end"), "Emoji 😀 end");
         assert_eq!(s("हिन्दी"), "हिन्दी");
-        // Single RTL word reversed for PDF visual LTR order.
         assert_eq!(s("עברית"), "תירבע");
-        // Multi-word RTL span reversed whole (spaces between RTL words included),
-        // leaving trailing LTR Devanagari untouched.
         assert_eq!(s("עברית  العربية  हिन्दी"), "ةيبرعلا  תירבע  हिन्दी");
         assert_eq!(s("Hello עברית world"), "Hello תירבע world");
+        // A number in it keeps its own way, its point and its unit with it, and the words go round it.
+        assert_eq!(s("שנת 2026 טובה 15.3% סוף"), "ףוס 15.3% הבוט 2026 תנש");
+        assert_eq!(s("سنة ٢٠٢٦ هنا"), "انه ٢٠٢٦ ةنس");
+        assert_eq!(s("שנת 2026"), "2026 תנש");
+        assert_eq!(s("2026 שנת"), "2026 תנש");
+        assert_eq!(s("in 2026, שנת"), "in 2026, תנש");
+        // What goes either way is turned between two that are, and is the line's at an end.
+        assert_eq!(s("סוף (באמצע) התחלה"), "הלחתה )עצמאב( ףוס");
+        assert_eq!(s("אב 👩‍👩‍👧 גד!"), "דג 👩‍👩‍👧 בא!");
+        // A letter and its marks stay one.
+        assert_eq!(s("שָׁלוֹם"), "םוֹלשָׁ");
+        assert_eq!(s(""), "");
+        assert_eq!(s("."), ".");
+    }
+
+    /// The ink's box and a pixel round it, and the ink's colour under all that is clear.
+    #[test]
+    fn a_clear_pixel_has_the_colour_of_the_ink_beside_it() {
+        let (w, h) = (6, 5);
+        let mut data = vec![0u8; w * h * 4];
+        let mut set = |x: usize, y: usize, p: [u8; 4]| data[(y * w + x) * 4..][..4].copy_from_slice(&p);
+        set(2, 2, [255, 255, 255, 255]);
+        set(3, 2, [0, 0, 0, 3]); // so faint that its colour is lost
+        set(4, 3, [200, 10, 20, 128]);
+        let i = Inked::of(&data, w, h).expect("there is ink");
+        assert_eq!((i.left, i.top, i.width, i.height), (1, 1, 5, 4));
+        assert_eq!(i.alpha, [0, 0, 0, 0, 0, 0, 255, 3, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0]);
+        let (white, red) = ([255u8; 3], [200u8, 10, 20]);
+        let rows: Vec<[u8; 3]> = i.rgb.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        assert!(rows[..10].iter().all(|c| *c == white), "{rows:?}");
+        assert!(rows[10..].iter().all(|c| *c == red), "{rows:?}");
+        assert!(Inked::of(&[0; 16], 2, 2).is_none(), "a clear drawing has no ink");
+        let faint = Inked::of(&[9, 8, 7, 5], 1, 1).expect("ink, if faint");
+        assert_eq!((faint.rgb, faint.alpha), (vec![9, 8, 7], vec![5]), "with no ink to ask, each keeps its own");
     }
 
     #[test]

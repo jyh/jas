@@ -1462,16 +1462,17 @@ mod tests {
         }
     }
 
-    /// Row 612 (web): runs with characters a page cannot hold as letters (Hebrew,
-    /// Arabic, Devanagari, colour emoji) are rasterized at 288 dpi (4 px/pt) with
-    /// invisible (`3 Tr`) searchable Unicode text; plain Latin stays letters, never
-    /// a picture. Verified end-to-end with `pdftotext` and `pdftoppm` when installed.
+    /// Row 612 (web): a line with letters that are drawn as their neighbours have them
+    /// (Hebrew, Arabic, Devanagari) is a picture at 288 dpi (4 px/pt) with invisible
+    /// (`3 Tr`) searchable text; an emoji is one by itself, and the letters round it stay
+    /// letters; plain Latin has none. Asked of `pdftotext` and `pdftoppm` where they are.
     #[test]
     fn unprintable_scripts_and_emoji_emit_288dpi_picture_and_searchable_hidden_text() {
         use std::cell::RefCell;
         let svg = r#"<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 200" width="640" height="200">
   <text x="10" y="32" font-family="Arial" font-size="20" fill="rgb(30,60,90)" stroke="none">עברית  العربية  हिन्दी</text>
+  <text x="10" y="170" font-family="Arial" font-size="20" fill="rgb(30,60,90)" stroke="none">שנת 2026 טובה (מאוד) 15.3 סוף</text>
   <text x="10" y="78" font-family="Apple Color Emoji" font-size="20" fill="rgb(30,60,90)" stroke="none">Emoji 😀 end</text>
   <text x="10" y="124" font-family="sans-serif" font-size="20" fill="rgb(30,60,90)" stroke="none">The plain face, AVATAR</text>
 </svg>"#;
@@ -1495,18 +1496,20 @@ mod tests {
         let pdf = document_to_pdf_with(&doc, &faces, Some(pictures));
 
         let recorded = calls.borrow();
-        assert_eq!(recorded.len(), 2, "only the 2 unprintable runs may be rasterized, got: {recorded:?}");
+        assert_eq!(recorded.len(), 3, "only the 3 unprintable runs may be rasterized, got: {recorded:?}");
         assert_eq!(recorded[0].0, "עברית  العربية  हिन्दी");
-        assert_eq!(recorded[1].0, "Emoji 😀 end");
+        assert_eq!(recorded[1].0, "שנת 2026 טובה (מאוד) 15.3 סוף");
+        assert_eq!(recorded[2].0, "😀");
         assert!((recorded[0].1 - 4.0).abs() < 1e-6, "288 dpi = 4.0 px/pt, got {}", recorded[0].1);
         assert!((recorded[1].1 - 4.0).abs() < 1e-6, "288 dpi = 4.0 px/pt, got {}", recorded[1].1);
 
         let text = String::from_utf8_lossy(&pdf);
-        assert_eq!(text.matches("/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask").count(), 2, "2 RGB+SMask pictures");
-        assert_eq!(text.matches("3 Tr\n").count(), 2, "2 invisible text overlays");
+        assert_eq!(text.matches("/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask").count(), 3, "3 RGB+SMask pictures");
+        assert_eq!(text.matches("3 Tr\n").count(), 3, "3 invisible text overlays");
         assert!(text.contains("/ToUnicode"), "hidden font must carry /ToUnicode");
         assert!(text.contains("(The plain face, AVATAR) Tj"), "plain Latin control must stay letters");
-        assert!(!text.contains("(?????) Tj"), "no question-mark fallback for scripts");
+        assert!(text.contains("(Emoji ) Tj") && text.contains("( end) Tj"), "the letters beside an emoji stay letters");
+        assert!(!text.contains("?) Tj"), "no question-mark fallback for scripts");
 
         // Verify real PDF searchability and rendering with poppler when available.
         if let Ok(out) = std::process::Command::new("pdftotext").args(["-", "-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().and_then(|mut child| {
@@ -1516,7 +1519,7 @@ mod tests {
         }) {
             assert!(out.status.success(), "pdftotext failed: {}", String::from_utf8_lossy(&out.stderr));
             let extracted = String::from_utf8_lossy(&out.stdout);
-            for word in ["עברית", "العربية", "हिन्दी", "Emoji", "😀", "end", "The plain face, AVATAR"] {
+            for word in ["עברית", "العربية", "हिन्दी", "שנת", "2026", "טובה", "15.3", "סוף", "Emoji", "😀", "end", "The plain face, AVATAR"] {
                 assert!(extracted.contains(word), "pdftotext missing {word:?} in {extracted:?}");
             }
         }

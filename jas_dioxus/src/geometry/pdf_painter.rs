@@ -8,10 +8,12 @@
 //! knocks out is its layers, each less what the ones above it cover: PDF has a
 //! group for that, and not every reader draws it.
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
 use crate::geometry::pdf::{push_num, push_path, PdfBuilder};
 use crate::geometry::pdf_faces;
-use crate::geometry::pdf_letters::{self, PrintedFace, RasterRun, RunPicture};
+use crate::geometry::pdf_letters::{self, Pictures, PrintedFace, RasterRun, RunPicture};
 use crate::painter::capability::Capability;
 use crate::painter::{Brush, ColorStop, EllipseArc, Mask, Painter, Rect, StrokeStyle, TextRun};
 
@@ -443,48 +445,55 @@ impl Painter for PdfPainter<'_> {
     fn draw_text_run(&mut self, run: &TextRun, brush: &Brush, paint_alpha: f64) {
         let TextRun::FastRun { font, size, text, letter_spacing, x, y } = run else { return };
         let faces = self.file.letters.of(font, text);
-        let drawn = |c: char| faces.iter().enumerate().find_map(|(i, f)| Some((i, f.glyph(c)?)));
-        let letters: Vec<(char, Option<(usize, u16)>)> = text.chars().map(|c| (c, drawn(c))).collect();
-        // Row 612 (web): a run containing any character that no embedded outline face can
-        // print AND that standard WinAnsi would turn into a `?` (Hebrew, Arabic, Indic/SE
-        // Asian scripts, colour emoji) is drawn on a canvas at 288 dpi and placed on the
-        // page as an image, with invisible (`3 Tr`) Unicode text over it so search finds it.
-        let unprintable = *size > 0.0
-            && letters.iter().any(|(c, g)| g.is_none() && !pdf_faces::can_encode(*c));
-        if unprintable {
-            if let Some(pictures) = self.file.letters.pictures.clone() {
-                let here = self.top().on_page();
-                let page_scale = f64::hypot(here.a, here.b).max(f64::hypot(here.c, here.d));
-                let scale = (4.0 * page_scale).clamp(1.0, 16.0);
-                let req = RasterRun { font, size: *size, text, letter_spacing: *letter_spacing, x: *x, y: *y, brush, scale };
-                if let Some(pic) = pictures(&req) {
-                    self.picture(&pic, brush, paint_alpha);
-                    self.hidden_text(text, *size, pic.advance, (*x, *y));
-                    return;
-                }
+        let face_of = |c: char| faces.iter().enumerate().find_map(|(i, f)| Some((i, f.glyph(c)?)));
+        let letters: Vec<(char, Option<(usize, u16)>)> = text.chars().map(|c| (c, face_of(c))).collect();
+        // What no face has a letter for is drawn as the screen draws it, where the platform
+        // can: the whole of a line whose letters are drawn as their neighbours have them,
+        // and of any other only what is missing (an emoji), so that the rest stays letters.
+        let mut drawn = vec![false; letters.len()];
+        let pictures = self.file.letters.pictures.clone().filter(|_| *size > 0.0);
+        if let Some(pictures) = &pictures {
+            let missing = |l: &(char, Option<(usize, u16)>)| l.1.is_none() && !pdf_faces::can_encode(l.0);
+            if letters.iter().any(|l| missing(l) && pdf_letters::needs_its_neighbours(l.0))
+                && self.drawn(pictures, (font, *size, text, *letter_spacing), (*x, *y), brush, paint_alpha)
+            {
+                return;
+            }
+            let mut at = 0;
+            for cluster in text.graphemes(true) {
+                let end = at + cluster.chars().count();
+                if letters[at..end].iter().any(missing) { drawn[at..end].fill(true); }
+                at = end;
             }
         }
         let measure = crate::text_measure::try_make_measurer(font, *size);
-        if *size <= 0.0 || letters.iter().all(|l| l.1.is_none()) {
+        if *size <= 0.0 || letters.iter().zip(&drawn).all(|(l, d)| l.1.is_none() && !d) {
             return self.standard(font, *size, text, *letter_spacing, measure.map(|m| m(text)), (*x, *y), brush, paint_alpha);
         }
         let measure = measure.unwrap_or_else(|| crate::text_measure::page_measurer(font, *size));
         // Each letter where the drawing has it, and not where its face would.
         let widths = crate::algorithms::text_layout::letter_widths(text, &*measure);
         let (mut at, mut x) = (0, *x);
-        for piece in letters.chunk_by(|a, b| a.1.map(|l| l.0) == b.1.map(|l| l.0)) {
+        let letters: Vec<_> = letters.into_iter().zip(drawn).collect();
+        for piece in letters.chunk_by(|a, b| (a.0.1.map(|l| l.0), a.1) == (b.0.1.map(|l| l.0), b.1)) {
             let widths = &widths[at..at + piece.len()];
-            let wide: f64 = widths.iter().sum();
-            match piece[0].1 {
-                None => {
-                    let text: String = piece.iter().map(|l| l.0).collect();
-                    self.standard(font, *size, &text, *letter_spacing, Some(wide), (x, *y), brush, paint_alpha);
+            let mut wide: f64 = widths.iter().sum();
+            let said: String = piece.iter().map(|l| l.0.0).collect();
+            if let (Some(pictures), true) = (&pictures, piece[0].1) {
+                // Several signs that are one picture are as wide as it is, and not as each.
+                wide = measure(&said);
+                if self.drawn(pictures, (font, *size, &said, *letter_spacing), (x, *y), brush, paint_alpha) {
+                    (at, x) = (at + piece.len(), x + wide + letter_spacing * said.graphemes(true).count() as f64);
+                    continue;
                 }
+            }
+            match piece[0].0.1 {
+                None => self.standard(font, *size, &said, *letter_spacing, Some(wide), (x, *y), brush, paint_alpha),
                 Some((face, _)) => {
                     let mut shaped: Vec<(String, u16, f64)> = piece
                         .iter()
                         .zip(widths)
-                        .map(|((c, l), w)| (c.to_string(), l.expect("of this face").1, w + letter_spacing))
+                        .map(|(((c, l), _), w)| (c.to_string(), l.expect("of this face").1, w + letter_spacing))
                         .collect();
                     if *letter_spacing == 0.0 {
                         shaped = faces[face].file.ligate(shaped);
@@ -569,6 +578,18 @@ impl PdfPainter<'_> {
         });
     }
 
+    /// Text as the screen draws it, 288 pixels to an inch of the page, with the text itself
+    /// over it and not seen, so that it is found; whether there is such a picture.
+    fn drawn(&mut self, pictures: &Pictures, (font, size, text, letter_spacing): (&str, f64, &str, f64), (x, y): (f64, f64), brush: &Brush, alpha: f64) -> bool {
+        let here = self.top().on_page();
+        let scale = 4.0 * f64::hypot(here.a, here.b).max(f64::hypot(here.c, here.d));
+        if !(scale > 0.0 && scale.is_finite()) { return false; }
+        let Some(pic) = pictures(&RasterRun { font, size, text, letter_spacing, x, y, brush, scale }) else { return false };
+        self.picture(&pic, brush, alpha);
+        self.hidden_text(text, size, pic.advance, (x, y));
+        true
+    }
+
     /// Place a rasterized text run as an RGB + SMask Image XObject at `pic.rect`
     /// (in local y-down user space), preserving group alpha, brush alpha, and blend mode.
     fn picture(&mut self, pic: &RunPicture, brush: &Brush, paint_alpha: f64) {
@@ -620,14 +641,14 @@ impl PdfPainter<'_> {
     /// empty-glyph Type0 Unicode font, ordered visually left-to-right so PDF search
     /// (`pdftotext`, Quartz `PDFKit`, PDFium) finds the exact logical words.
     fn hidden_text(&mut self, text: &str, size: f64, advance: f64, (x, y): (f64, f64)) {
-        let tokens = pdf_letters::visual_ltr(text);
+        let tokens = pdf_letters::from_the_left(text);
         if tokens.is_empty() || size <= 0.0 {
             return;
         }
         let mut hex = String::with_capacity(tokens.len() * 4);
         let mut font_obj = 0usize;
         for c in &tokens {
-            let (obj, cid) = self.file.hidden_letter(*c);
+            let (obj, cid) = self.file.hidden_letter(c);
             font_obj = obj;
             hex += &format!("{cid:04X}");
         }
