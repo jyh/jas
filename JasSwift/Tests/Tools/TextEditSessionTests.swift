@@ -644,3 +644,63 @@ private func row636ToolContext(model: Model, ctrl: Controller) -> ToolContext {
     #expect(ps.copySelection() == "c")
     #expect(ps.selectionRange == (5, 6))
 }
+
+@MainActor @Test func row636GraphemeMappingInsertDeleteArrowAndCaret() throws {
+    let textStr = "e\u{0301}ab" // 4 Unicode scalars: [0..2]="é", [2]="a", [3]="b" (3 graphemes)
+    #expect(scalarToGrapheme(textStr, 0) == 0)
+    #expect(scalarToGrapheme(textStr, 1) == 0)
+    #expect(scalarToGrapheme(textStr, 2) == 1)
+    #expect(scalarToGrapheme(textStr, 3) == 2)
+    #expect(scalarToGrapheme(textStr, 4) == 3)
+
+    // insert advances by scalar count; backspace & deleteForward delete whole grapheme clusters.
+    let s = TextEditSession(path: [0, 0], target: .text, content: "", insertion: 0)
+    s.insert("e\u{0301}")
+    #expect(s.insertion == 2)
+    s.insert("x")
+    #expect(s.content == "e\u{0301}x" && s.insertion == 3)
+    s.setInsertion(2, extend: false)
+    s.backspace()
+    #expect(s.content == "x" && s.insertion == 0)
+    s.insert("e\u{0301}")
+    #expect(s.content == "e\u{0301}x" && s.insertion == 2)
+    s.setInsertion(0, extend: false)
+    s.deleteForward()
+    #expect(s.content == "x" && s.insertion == 0)
+
+    // TypeTool: ArrowLeft crosses whole multi-scalar cluster; caret uses grapheme index.
+    let elem = Element.text(Text(
+        x: 20, y: 40, tspans: [Tspan(id: 1, content: textStr)],
+        fontFamily: "Arial", fontSize: 20, fontWeight: "normal", fontStyle: "normal",
+        fill: Fill(color: Color(r: 0, g: 0, b: 0))))
+    let model = Model()
+    model.setDocumentForTest(Document(
+        layers: [Layer(name: "L", children: [elem])],
+        selectedLayer: 0,
+        selection: [ElementSelection(path: [0, 0])]))
+    let ctrl = Controller(model: model)
+    let ctx = row636ToolContext(model: model, ctrl: ctrl)
+    let tool = TypeTool()
+    tool.onPress(ctx, x: 25, y: 45, shift: false, alt: false)
+    tool.onRelease(ctx, x: 25, y: 45, shift: false, alt: false)
+    let ts = try #require(model.currentEditSession)
+
+    // Place caret at scalar 2 (between "é" and "a", i.e. grapheme 1).
+    ts.setInsertion(2, extend: false)
+    let cAtScalar2 = try #require(tool.caret(ctx))
+    ts.setInsertion(3, extend: false)
+    let cAtScalar3 = try #require(tool.caret(ctx))
+    #expect(cAtScalar2.top.0 < cAtScalar3.top.0 - 1.0)
+    // Verify caret at scalar 2 matches caretLine at grapheme 1 (not grapheme 2).
+    ts.setInsertion(2, extend: false)
+    let rawT = Text(
+        x: 20, y: 40, tspans: [Tspan(id: 1, content: textStr)],
+        fontFamily: "Arial", fontSize: 20, fontWeight: "normal", fontStyle: "normal")
+    let lay = textAsDrawn(rawT).layout
+    let expectedX = 20.0 + lay.cursorXY(1).0
+    #expect(abs(cAtScalar2.top.0 - expectedX) < 0.01)
+
+    // ArrowLeft from scalar 2 jumps to scalar 0 (skipping both scalars of "é").
+    #expect(tool.onKeyEvent(ctx, "ArrowLeft", KeyMods()))
+    #expect(ts.insertion == 0)
+}
