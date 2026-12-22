@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value};
 
 use crate::document::document::Document;
 use crate::document::model::Model;
-use crate::interpreter::color_util::{color_from_panel_edit, panel_channels, parse_hex, web_safe_channel};
+use crate::interpreter::color_util::{color_from_panel_edit, panel_channels, parse_hex, typed_hex};
 use crate::interpreter::state_store::StateStore;
 
 /// The colour panel's id. Its `panel.*` state is [`PanelState`]'s, never the
@@ -290,17 +290,12 @@ impl PanelState {
                     None => return EditOutcome::NoSuchTarget,
                 }
             }
+            // A word that names no colour is refused, as a channel's word that is no
+            // number is, and the colour stays; until row 692 it painted black.
             "panel.hex" => {
-                let Some(s) = value.as_str() else { return EditOutcome::NoSuchTarget };
-                // `parse_hex` takes the `#` form or the bare one; the panel's
-                // own field is bare (`panel.hex` carries no `#`).
-                let (r, g, b) = parse_hex(s);
-                // Web Safe RGB snaps a typed colour to the nearest web-safe one
-                // (`cp_hex`'s description), as both apps do on commit.
-                let (r, g, b) = if self.mode == "web_safe_rgb" {
-                    (web_safe_channel(r), web_safe_channel(g), web_safe_channel(b))
-                } else {
-                    (r, g, b)
+                let web_safe = self.mode == "web_safe_rgb";
+                let Some((r, g, b)) = value.as_str().and_then(|s| typed_hex(s, web_safe)) else {
+                    return EditOutcome::NoSuchTarget;
                 };
                 self.set_active((r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0));
             }

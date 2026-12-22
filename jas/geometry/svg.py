@@ -1542,8 +1542,10 @@ def _pt(v: float) -> float:
 
 
 _SVG_WS = " \t\n\x0c\r"
+# A point wants a digit after it: `5.` is no number to a browser. The patterns that
+# find a number inside a list take the point too, and this one then refuses it.
 _SVG_NUMBER_RE = re.compile(
-    r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 )
 
 
@@ -2717,6 +2719,12 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
     first syntax error parsing stops immediately, keeping every complete
     segment parsed before the fault.
     """
+    return _read_path_d(d)[0]
+
+
+def _read_path_d(d: str) -> tuple[tuple[PathCommand, ...], bool]:
+    """The segments before the first fault, and whether there is no fault: the
+    text is one whole path, or no text at all."""
     n = len(d)
     i = 0
 
@@ -2793,12 +2801,13 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
 
     _skip_wsp()
     if i >= n or d[i] not in "Mm":
-        return ()
+        return (), i >= n
 
     commands: list[PathCommand] = []
     cur_x = cur_y = 0.0  # current point (in px, before pt conversion)
     start_x = start_y = 0.0  # subpath start (for Z)
     cmd = ""
+    read = 0  # where the last whole segment ends
 
     while i < n:
         c = d[i]
@@ -2960,8 +2969,9 @@ def _parse_path_d(d: str) -> tuple[PathCommand, ...]:
             commands.append(ArcTo(_pt(rx), _pt(ry), rotation, large_arc, sweep,
                                   _pt(x), _pt(y)))
             cur_x, cur_y = x, y
+        read = i
 
-    return plain_segments(commands)
+    return plain_segments(commands), read == n
 
 
 _SVG_NS = "http://www.w3.org/2000/svg"
@@ -4689,6 +4699,10 @@ def _css_geometry_applies(tag: str, prop: str, outermost: bool) -> bool:
     return False
 
 
+_CSS_HEX_ESCAPE_RE = re.compile(r"([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\f\r])?")
+_CSS_LINE_END_RE = re.compile(r"\r\n|[\n\f\r]")
+
+
 def _parse_css_path_d(raw: str) -> str | None:
     s = _trim_svg_ws(raw)
     if s.lower() == "none":
@@ -4709,13 +4723,26 @@ def _parse_css_path_d(raw: str) -> str | None:
         if c == "\\":
             if i >= n:
                 return None
-            out.append(body[i])
-            i += 1
+            # One to six hex digits, and one white space after them, name a letter by
+            # its number; a line end is dropped; any other letter is itself.
+            if m := _CSS_HEX_ESCAPE_RE.match(body, i):
+                code = int(m.group(1), 16)
+                if code > 0x10FFFF:
+                    return None
+                out.append(chr(code))
+                i = m.end()
+            elif m := _CSS_LINE_END_RE.match(body, i):
+                i = m.end()
+            else:
+                out.append(body[i])
+                i += 1
         elif c == quote:
             return None
         else:
             out.append(c)
-    return "".join(out)
+    # A path that is not whole: the attribute keeps what stands before a fault, CSS refuses it all.
+    path = "".join(out)
+    return path if _read_path_d(path)[1] else None
 
 
 def _is_valid_css_geometry_length(raw: str, non_negative: bool) -> bool:

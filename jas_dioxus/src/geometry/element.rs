@@ -169,7 +169,8 @@ impl Color {
     /// An optional leading `#` is stripped.
     pub fn from_hex(s: &str) -> Option<Self> {
         let s = s.strip_prefix('#').unwrap_or(s);
-        if s.len() != 6 || !s.is_ascii() {
+        // `from_str_radix` alone also takes a plus sign.
+        if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let r = u8::from_str_radix(&s[0..2], 16).ok()?;

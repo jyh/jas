@@ -378,6 +378,19 @@ func commitPanelField(
 func commitPanelWidgetValue(
     model: Model, panelId: String, key: String, value: Any?, mirror: String? = nil
 ) {
+    // The HEX field is not a channel: the typed string is the whole colour,
+    // and a hex edit does not ripple back into h/s/b/r/g/bl, so the channel
+    // reader would answer with the PREVIOUS colour. The word itself is read,
+    // snapped in Web Safe RGB mode, and one that names no colour writes nothing.
+    if panelId == "color_panel_content", key == "hex" {
+        let mode = model.stateStore.getPanel(panelId, "mode") as? String
+        guard let word = value as? String,
+              let (r, g, b) = typedHex(word, webSafe: mode == "web_safe_rgb") else { return }
+        commitPanelField(model: model, panelId: panelId, key: key, value: value, mirror: mirror)
+        ColorPanel.setActiveColor(Color.rgb(r: Double(r) / 255.0, g: Double(g) / 255.0,
+                                            b: Double(b) / 255.0, a: 1.0), model: model)
+        return
+    }
     // A Color panel channel box (H / S / B / R / G / Bl / C / M / Y / K)
     // commits on Enter / blur, which is a TERMINAL write: the store
     // holds the typed value, and commitPanelField's notify hook
@@ -393,27 +406,6 @@ func commitPanelWidgetValue(
         && colorChannelKeys.contains(key)
     commitPanelField(model: model, panelId: panelId, key: key, value: value,
                      terminal: isColorChannel, mirror: mirror)
-    // The HEX field is not a channel: the typed string is the whole
-    // colour, and a hex edit does not ripple back into h/s/b/r/g/bl, so
-    // the channel reader would answer with the PREVIOUS colour. Parse
-    // the string instead. In Web Safe RGB mode snap each channel to the
-    // nearest multiple of 51 (0/51/102/153/204/255) first.
-    if panelId == "color_panel_content", key == "hex",
-       let hexStr = value as? String,
-       var color = ColorPanel.colorFromHex(hexStr)
-    {
-        let mode = model.stateStore.getPanel(
-            "color_panel_content", "mode") as? String
-        if mode == "web_safe_rgb" {
-            let (r, g, b, _) = color.toRgba()
-            func snap(_ v: Double) -> Double {
-                let n = (v * 255.0 / 51.0).rounded() * 51.0
-                return min(max(n, 0), 255) / 255.0
-            }
-            color = Color.rgb(r: snap(r), g: snap(g), b: snap(b), a: 1.0)
-        }
-        ColorPanel.setActiveColor(color, model: model)
-    }
 }
 
 /// Whether `effects` name a `doc.*` effect that `table` has no handler for,

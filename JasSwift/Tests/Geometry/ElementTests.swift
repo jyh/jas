@@ -617,6 +617,15 @@ private let straightPath: [PathCommand] = [.moveTo(0, 0), .lineTo(100, 0)]
     }
 }
 
+/// `UInt32(_:radix:)` alone takes a plus sign, so six letters with a sign were a colour.
+@Test func aHexColourIsHexDigitsOnly() {
+    for word in ["+1+1+1", "+12ab3", "#+12ab3", "12zz34", "-12ab3", "0x12ab", "1 2 3a", "\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}"] {
+        #expect(Color.fromHex(word) == nil, "fromHex of \(word)")
+        #expect(parseHex(word) == (0, 0, 0), "parseHex of \(word)")
+    }
+    #expect(Color.fromHex("#12aB34")?.toHex() == "12ab34", "the control")
+}
+
 @Test func colorFromHexInvalidReturnsNil() {
     #expect(Color.fromHex("xyz") == nil)
     #expect(Color.fromHex("12345") == nil)

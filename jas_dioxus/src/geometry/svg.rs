@@ -3841,7 +3841,9 @@ pub(super) fn trim_svg_ws(s: &str) -> &str {
     s.trim_matches(SVG_WS)
 }
 
-/// Parse an untrimmed SVG/CSS finite ASCII number (`[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`).
+/// Parse an untrimmed SVG/CSS finite ASCII number (`[+-]?([0-9]+(\.[0-9]+)?|\.[0-9]+)([eE][+-]?[0-9]+)?`).
+/// A point wants a digit after it: `5.` is no number to a browser. The readers that find a
+/// number inside a list or before a unit take the point too, and end here.
 /// Rejects surrounding whitespace, underscores, non-ASCII digits, `NaN`, and `±inf`.
 pub(super) fn parse_svg_number_strict(s: &str) -> Option<f64> {
     let b = s.as_bytes();
@@ -3853,7 +3855,8 @@ pub(super) fn parse_svg_number_strict(s: &str) -> Option<f64> {
         i += 1;
         let frac_start = i;
         while b.get(i).is_some_and(u8::is_ascii_digit) { i += 1; }
-        any |= i > frac_start;
+        if i == frac_start { return None; }
+        any = true;
     }
     if !any { return None; }
     if matches!(b.get(i), Some(b'e' | b'E')) {
@@ -4460,10 +4463,16 @@ fn is_path_cmd(c: u8) -> bool {
 }
 
 fn parse_path_d(d: &str) -> Vec<PathCommand> {
+    read_path_d(d).0
+}
+
+/// The segments before the first fault, and whether there is no fault: the text is
+/// one whole path, or no text at all.
+fn read_path_d(d: &str) -> (Vec<PathCommand>, bool) {
     let mut cur = PathCursor::new(d);
     cur.skip_wsp();
     if !matches!(cur.peek(), Some(b'M' | b'm')) {
-        return Vec::new();
+        return (Vec::new(), cur.peek().is_none());
     }
 
     let mut commands = Vec::new();
@@ -4472,6 +4481,7 @@ fn parse_path_d(d: &str) -> Vec<PathCommand> {
     let mut start_x = 0.0_f64;
     let mut start_y = 0.0_f64;
     let mut cmd: u8 = 0;
+    let mut read = 0; // where the last whole segment ends
 
     while let Some(c) = cur.peek() {
         if is_path_cmd(c) {
@@ -4649,8 +4659,9 @@ fn parse_path_d(d: &str) -> Vec<PathCommand> {
             }
             _ => break,
         }
+        read = cur.i;
     }
-    crate::geometry::path_ops::plain_segments(&commands)
+    (crate::geometry::path_ops::plain_segments(&commands), read == d.len())
 }
 
 // ---------------------------------------------------------------------------
@@ -6060,7 +6071,8 @@ fn css_geometry_applies(tag: &str, prop: &str, outermost: bool) -> bool {
 
 /// Unwrap a CSS `d` geometry property (`path('...')`, `path("...")`, or `none`).
 /// Returns `None` for invalid CSS values (e.g. unquoted path strings) so lower
-/// cascade tiers and presentation attributes remain intact.
+/// cascade tiers and presentation attributes remain intact. A path that is not whole
+/// is one of them: the attribute keeps what stands before a fault, CSS refuses it all.
 fn parse_css_path_d(raw: &str) -> Option<String> {
     let s = trim_svg_ws(raw);
     if s.eq_ignore_ascii_case("none") {
@@ -6080,18 +6092,37 @@ fn parse_css_path_d(raw: &str) -> Option<String> {
     let qchar = quote as char;
     let body = &inner[1..inner.len() - 1];
     let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars();
+    let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\\' {
             let esc = chars.next()?;
-            out.push(esc);
+            if let Some(first) = esc.to_digit(16) {
+                // One to six hex digits, and one white space after them, name a letter by its number.
+                let mut code = first;
+                for _ in 0..5 {
+                    let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) else { break };
+                    code = code * 16 + d;
+                    chars.next();
+                }
+                if chars.next_if_eq(&'\r').is_some() {
+                    chars.next_if_eq(&'\n');
+                } else {
+                    chars.next_if(|c| matches!(c, ' ' | '\t' | '\n' | '\x0C'));
+                }
+                out.push(char::from_u32(code)?);
+            } else if matches!(esc, '\n' | '\x0C' | '\r') {
+                // A line end after the backslash is dropped.
+                if esc == '\r' { chars.next_if_eq(&'\n'); }
+            } else {
+                out.push(esc);
+            }
         } else if c == qchar {
             return None;
         } else {
             out.push(c);
         }
     }
-    Some(out)
+    read_path_d(&out).1.then_some(out)
 }
 
 /// Validate a CSS geometry length (number with optional unit directly attached;
@@ -12135,7 +12166,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 55);
+        assert!(cases.len() >= 99);
         each_twin(cases);
     }
 
@@ -12144,7 +12175,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 15);
+        assert!(cases.len() >= 19);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
@@ -12158,7 +12189,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_geometry.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_geometry.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 25);
+        assert!(cases.len() >= 69);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

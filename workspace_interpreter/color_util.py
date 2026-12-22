@@ -8,12 +8,30 @@ def parse_hex(c: str | None) -> tuple[int, int, int]:
     h = c.lstrip("#")
     if len(h) == 3:
         h = h[0]*2 + h[1]*2 + h[2]*2
-    if len(h) != 6:
+    # `int` alone also takes a sign, a space and a digit of another script.
+    if len(h) != 6 or not all(d in "0123456789abcdefABCDEF" for d in h):
         return (0, 0, 0)
-    try:
-        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
-    except ValueError:
-        return (0, 0, 0)
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def web_safe_channel(c: int) -> int:
+    """The nearest multiple of 51, the channels of a web-safe colour."""
+    return (c + 25) // 51 * 51
+
+
+def typed_hex(text: str, web_safe: bool) -> tuple[int, int, int] | None:
+    """The colour a person's word in a hex box names (``cp_hex``), or None for a
+    word that names none, and then nothing changes: six hex digits, spaces round
+    them and one ``#`` before them allowed. Held to
+    test_fixtures/algorithms/typed_hex.json.
+    """
+    h = text.strip().removeprefix("#")
+    if len(h) != 6 or not all(d in "0123456789abcdefABCDEF" for d in h):
+        return None
+    r, g, b = parse_hex(h)
+    if web_safe:
+        return (web_safe_channel(r), web_safe_channel(g), web_safe_channel(b))
+    return (r, g, b)
 
 
 def rgb_to_hex(r: int, g: int, b: int) -> str:

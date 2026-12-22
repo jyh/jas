@@ -4080,6 +4080,22 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     }
 }
 
+/// A word and the colour it names: typed in a hex box (`typedHex`), and read by the
+/// expression language (`parseHex`). Mirror of Rust's `algorithm_typed_hex_vectors` and
+/// the reference's `test_typed_hex.py`.
+@Test func algorithmTypedHexVectors() throws {
+    let doc = try JSONSerialization.jsonObject(with: Data(readFixture("algorithms/typed_hex.json").utf8)) as! [String: Any]
+    let vectors = doc["vectors"] as! [[String: Any]]
+    #expect(vectors.count >= 22, "typed_hex.json has \(vectors.count) vectors")
+    func spell(_ c: (UInt8, UInt8, UInt8)?) -> String? { c.map { rgbToHex($0.0, $0.1, $0.2) } }
+    for v in vectors {
+        let text = v["text"] as! String
+        let got = [spell(typedHex(text, webSafe: false)), spell(typedHex(text, webSafe: true)), spell(parseHex(text))]
+        let want = [v["typed"] as? String, v["web_safe"] as? String, v["parsed"] as? String]
+        #expect(got == want, "typed_hex '\(v["name"] as! String)'")
+    }
+}
+
 /// The Color Picker's two picks (`stripValue`, `gradientSB`): a normalized
 /// point -> the value written. Goldens derived from the spec's formula
 /// (`scripts/derive_picker_picks_goldens.py`). `expected` within 1e-9;

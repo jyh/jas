@@ -1059,6 +1059,26 @@ pub(crate) mod tests {
         }
     }
 
+    /// A word and the colour it names: typed in a hex box (`typed_hex`), and read by the
+    /// expression language (`parse_hex`). Mirrored by Swift's `algorithmTypedHexVectors`
+    /// and the reference's `test_typed_hex.py`.
+    #[test]
+    fn algorithm_typed_hex_vectors() {
+        use crate::interpreter::color_util::{parse_hex, rgb_to_hex, typed_hex};
+        let doc: serde_json::Value = serde_json::from_str(&read_fixture("algorithms/typed_hex.json"))
+            .expect("Failed to parse typed_hex.json");
+        let vectors = doc["vectors"].as_array().expect("typed_hex.json has no vectors");
+        assert!(vectors.len() >= 22, "typed_hex.json has {} vectors", vectors.len());
+        let spell = |c: Option<(u8, u8, u8)>| serde_json::json!(c.map(|(r, g, b)| rgb_to_hex(r, g, b)));
+        let wrong: Vec<String> = vectors.iter().filter_map(|v| {
+            let text = v["text"].as_str().unwrap();
+            let got = [spell(typed_hex(text, false)), spell(typed_hex(text, true)), spell(Some(parse_hex(text)))];
+            let want = [v["typed"].clone(), v["web_safe"].clone(), v["parsed"].clone()];
+            (got != want).then(|| format!("{}: got {got:?}, want {want:?}", v["name"]))
+        }).collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// The Color Picker's two picks (`strip_value`, `gradient_sb`): a
     /// normalized point -> the value written. Goldens derived from the spec's
     /// formula (`scripts/derive_picker_picks_goldens.py`). `expected` within

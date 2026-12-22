@@ -810,6 +810,9 @@ class ColorHexTest(absltest.TestCase):
         self.assertIsNone(Color.from_hex("xyz"))
         self.assertIsNone(Color.from_hex(""))
         self.assertIsNone(Color.from_hex("gg0000"))
+        # `int` alone takes a sign, a space and a digit of another script.
+        for word in ("+1+1+1", " 1 2 3", "\u0661\u0662\u0663\u0664\u0665\u0666"):
+            self.assertIsNone(Color.from_hex(word), word)
 
     def test_color_hex_roundtrip(self):
         c = RgbColor(0.5, 0.25, 0.75)
