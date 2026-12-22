@@ -249,7 +249,7 @@ private func resolveKey(_ key: String, activePanel: String?, store: StateStore) 
         // Panel fields are validated via the bundle's panel state schema first,
         // falling back to global schema for shared field names.
         _ = store.getPanel(pid, rest)  // panel exists?
-        if let panelState = WorkspaceData.load()?.panel("\(pid)_panel_content")?["state"] as? [String: Any],
+        if let panelState = WorkspaceData.load()?.panel(StateStore.panelContentId(pid))?["state"] as? [String: Any],
            let def = panelState[rest] as? [String: Any] {
             return .found(scope: "panel:\(pid)", fieldName: rest, entry: declaredSchemaEntry(def))
         }

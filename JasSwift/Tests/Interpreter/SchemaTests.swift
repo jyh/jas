@@ -199,6 +199,22 @@ private func makeStore(_ initial: [String: Any] = [:]) -> StateStore {
     #expect(diags[0].key == "stroke_width")
 }
 
+/// A panel's own field is checked by the panel's own declaration, whichever of
+/// its two names the panel goes by: the store holds the active one's content id.
+@Test func aPanelsFieldIsCheckedByItsPanelsDeclaration() {
+    for active in ["brushes", "brushes_panel_content"] {
+        let store = makeStore()
+        store.initPanel("brushes", defaults: ["view_mode": "thumbnail"])
+        store.setActivePanel(active)
+        var diags: [Diagnostic] = []
+        applySetSchemadriven(["panel.view_mode": "list"], store: store, diagnostics: &diags, activePanel: active)
+        #expect(diags.isEmpty && store.getPanel("brushes", "view_mode") as? String == "list", "\(active): \(diags)")
+        applySetSchemadriven(["panel.view_mode": "sideways"], store: store, diagnostics: &diags, activePanel: active)
+        #expect(diags.map(\.reason) == ["enum_value_not_in_values"], "\(active)")
+        #expect(store.getPanel("brushes", "view_mode") as? String == "list", "\(active): refused, so unchanged")
+    }
+}
+
 // MARK: - Bundle-driven state schema (every state.yaml key & enum)
 
 @Test func everyDeclaredStateKeyAndEnumResolvesFromBundle() throws {
