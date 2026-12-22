@@ -222,7 +222,7 @@ struct SvgNumbers {
             let after = digits(sign)
             if after > sign { end = after }
         }
-        guard let v = Double(String(decoding: b[i..<end], as: UTF8.self)) else { return nil }
+        guard let v = parseSvgNumberStrict(String(decoding: b[i..<end], as: UTF8.self)) else { return nil }
         i = end
         return v
     }
@@ -292,7 +292,7 @@ func length(_ s: String, _ whole: Double, _ font: Double) -> Double? {
 
 /// A font size, in user units, inside a parent's.
 private func fontSize(_ s: String, _ parent: Double) -> Double? {
-    switch trimmed(s) {
+    switch trimSvgWs(s) {
     case "xx-small": return 9
     case "x-small": return 10
     case "small": return 13
@@ -324,7 +324,7 @@ private func openFont(_ node: XMLElement) {
         case "italic", "oblique": parts["font-style"] = word
         case "small-caps": parts["font-variant"] = word
         case "bold", "bolder", "lighter": parts["font-weight"] = word
-        case _ where Double(word) != nil: parts["font-weight"] = word
+        case _ where parseSvgNumberStrict(word) != nil: parts["font-weight"] = word
         case _ where word.hasSuffix("condensed") || word.hasSuffix("expanded"): break
         default: size = word
         }
@@ -774,8 +774,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
 }
 
 func viewBox(_ node: XMLElement) -> [Double]? {
-    guard let v = node.said("viewBox").map({ SvgNumbers($0).list() }), v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
-    return v
+    node.said("viewBox").flatMap(parseViewBox)
 }
 
 private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
@@ -881,8 +880,8 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     remake(node, "stroke-width") { length($0, diagonal, font) }
     remake(node, "stroke-dashoffset") { length($0, diagonal, font) }
     if let list = node.said("stroke-dasharray"), list.contains(where: { $0 == "%" || $0.isASCII && $0.isLetter }) {
-        let words = list.split(whereSeparator: { $0 == "," || $0.isWhitespace })
-        let each = words.compactMap { length(String($0), diagonal, font) }
+        let words = splitSvgTokens(list, comma: true)
+        let each = words.compactMap { length($0, diagonal, font) }
         if each.count == words.count { node.say("stroke-dasharray", each.map(fmtFull).joined(separator: " ")) }
     }
     for p in paintNames + fontNames + ["color"] {
@@ -909,16 +908,16 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
 
 /// Make the size of a node's letters a number, inside `parent`'s.
 private func plainSize(_ node: XMLElement, _ parent: Double) -> Double? {
-    guard let s = node.said("font-size").map(trimmed) else { return nil }
+    guard let s = node.said("font-size").map(trimSvgWs) else { return nil }
     let v = fontSize(s, parent)
-    node.say("font-size", v.map { Double(s) == nil ? fmtFull($0) : s })
+    node.say("font-size", v.map { parseSvgNumberStrict(s) == nil ? fmtFull($0) : s })
     return v
 }
 
 /// Make one attribute a number; a word in its place leaves the default.
 private func remake(_ node: XMLElement, _ p: String, _ read: (String) -> Double?) {
     guard let s = node.said(p).map(trimSvgWs), parseSvgNumberStrict(s) == nil,
-          !["inherit", "unset", "revert", "initial"].contains(s) else { return }
+          !["inherit", "unset", "revert", "initial"].contains(s.lowercased()) else { return }
     node.say(p, read(s).map(fmtFull))
 }
 
@@ -933,7 +932,7 @@ private func plainLengths(_ node: XMLElement, _ here: Above) {
 /// value for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 private func bothCorners(_ node: XMLElement) {
     for p in ["rx", "ry"] {
-        if let s = node.said(p), let v = Double(trimmed(s)), v < 0 {
+        if let s = node.said(p), let v = parseSvgNumber(s), v < 0 {
             node.removeAttribute(forName: p)
         }
     }
@@ -1078,7 +1077,7 @@ private func ourTspans(_ root: XMLElement) -> Bool {
 
 /// Whether a node says nothing for `p`, or a number and then `unit`.
 private func isNumber(_ node: XMLElement, _ p: String, _ unit: String) -> Bool {
-    node.said(p).map { $0.hasSuffix(unit) && Double($0.dropLast(unit.count)) != nil } ?? true
+    node.said(p).map { $0.hasSuffix(unit) && parseSvgNumberStrict(String($0.dropLast(unit.count))) != nil } ?? true
 }
 
 private func settleText(_ node: XMLElement, _ above: Above) {
@@ -1099,7 +1098,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             here.named["letter-spacing"] = em ?? ""
         }
         if let v = here.named["line-height"] {
-            let px = Double(v).map { $0 * here.font } ?? length(v, here.font, here.font)
+            let px = parseSvgNumber(v).map { $0 * here.font } ?? length(v, here.font, here.font)
             here.named["line-height"] = px.map { points($0, here) } ?? ""
         }
         start.dy += (here.named.removeValue(forKey: "dominant-baseline").map(belowBaseline) ?? 0) * here.font

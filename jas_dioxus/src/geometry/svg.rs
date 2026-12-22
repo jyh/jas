@@ -138,14 +138,24 @@ fn absolute_length_px(s: &str) -> Option<f64> {
 /// not a shift of it: coordinates keep their values, which is also what
 /// jas's own writer relies on (it emits a viewBox whose origin is the
 /// drawing's bounds and whose size equals the unitless root size, k = 1 px).
-fn root_user_unit_pt(root: &XmlNode) -> f64 {
-    let vb: Vec<f64> = match root.attrs.get("viewBox") {
-        Some(v) => v.split([',', ' ', '\t', '\n']).filter(|t| !t.is_empty()).filter_map(|t| t.parse().ok()).collect(),
-        None => return PX_TO_PT,
-    };
-    if vb.len() != 4 || !(vb[2] > 0.0) || !(vb[3] > 0.0) {
-        return PX_TO_PT;
+/// Parse an SVG `viewBox` (`min-x min-y width height`) using SVG ASCII
+/// whitespace and commas, rejecting non-strict numbers, underscores, U+00A0,
+/// and non-positive width/height.
+pub(super) fn parse_view_box(v: &str) -> Option<[f64; 4]> {
+    let mut nums = [0.0f64; 4];
+    let mut n = 0usize;
+    for tok in v.split([',', ' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()) {
+        if n == 4 { return None; }
+        nums[n] = parse_svg_number_strict(tok)?;
+        n += 1;
     }
+    (n == 4 && nums[2] > 0.0 && nums[3] > 0.0).then_some(nums)
+}
+
+fn root_user_unit_pt(root: &XmlNode) -> f64 {
+    let Some(vb) = root.attrs.get("viewBox").and_then(|v| parse_view_box(v)) else {
+        return PX_TO_PT;
+    };
     let sx = root.attrs.get("width").and_then(|w| absolute_length_px(w)).map(|w| w / vb[2]);
     let sy = root.attrs.get("height").and_then(|h| absolute_length_px(h)).map(|h| h / vb[3]);
     let px_per_unit = match (sx, sy) {
@@ -162,10 +172,7 @@ fn root_user_unit_pt(root: &XmlNode) -> f64 {
 /// SVG default viewport `300x150` px). Uses [`pt`] so it inherits the root's
 /// user-unit scale.
 fn root_viewport_pt(root: &XmlNode) -> (f64, f64) {
-    let vb: Vec<f64> = root.attrs.get("viewBox")
-        .map(|v| v.split([',', ' ', '\t', '\n']).filter(|t| !t.is_empty()).filter_map(|t| t.parse().ok()).collect())
-        .unwrap_or_default();
-    if vb.len() == 4 && vb[2] > 0.0 && vb[3] > 0.0 {
+    if let Some(vb) = root.attrs.get("viewBox").and_then(|v| parse_view_box(v)) {
         return (pt(vb[2]), pt(vb[3]));
     }
     let w = root.attrs.get("width")
@@ -202,12 +209,13 @@ fn width_points_value(pts: &[crate::geometry::element::StrokeWidthPoint]) -> Str
 
 fn parse_width_points(s: &str) -> Vec<crate::geometry::element::StrokeWidthPoint> {
     use crate::geometry::element::StrokeWidthPoint;
-    s.split_whitespace()
+    s.split([' ', '\t', '\n', '\x0C', '\r'])
+        .filter(|t| !t.is_empty())
         .filter_map(|triple| {
             let mut it = triple.split(',');
-            let t = it.next()?.parse().ok()?;
-            let width_left = it.next()?.parse().ok()?;
-            let width_right = it.next()?.parse().ok()?;
+            let t = parse_svg_number_strict(it.next()?)?;
+            let width_left = parse_svg_number_strict(it.next()?)?;
+            let width_right = parse_svg_number_strict(it.next()?)?;
             // A trailing field means a newer writer; refuse the row rather
             // than silently reading three of four.
             if it.next().is_some() {
@@ -3124,7 +3132,8 @@ fn unescape_xml(s: &str) -> String {
                     let n = n.strip_prefix('#')?;
                     let code = match n.strip_prefix(['x', 'X']) {
                         Some(hex) => u32::from_str_radix(hex, 16),
-                        None => n.parse(),
+                        // XML decimal character reference (`&#10;`), integer Unicode scalar value.
+                        None => n.parse::<u32>(),
                     };
                     char::from_u32(code.ok()?)?
                 }
@@ -3387,16 +3396,19 @@ fn jas_attr<'a>(attrs: &'a HashMap<String, String>, name: &str) -> Option<&'a St
 /// writes it, or a bare number in user units (px), as another application
 /// writes it. A keyword or a percentage is not a tspan's numeric shift.
 fn tspan_baseline_shift(s: &str) -> Option<f64> {
-    let s = s.trim();
+    let s = trim_svg_ws(s);
     match s.strip_suffix("pt") {
-        Some(v) => v.trim().parse::<f64>().ok(),
-        None => s.strip_suffix("px").unwrap_or(s).trim().parse::<f64>().ok().map(pt),
+        Some(v) => parse_svg_number(v),
+        None => match s.strip_suffix("px") {
+            Some(v) => parse_svg_number(v).map(pt),
+            None => parse_svg_number_strict(s).map(pt),
+        },
     }
 }
 
 /// A length in em (`0.1em`), the unit tracking and a dx are stored in.
 fn em_value(s: &str) -> Option<f64> {
-    s.trim().strip_suffix("em")?.trim().parse::<f64>().ok()
+    parse_svg_number(trim_svg_ws(s).strip_suffix("em")?)
 }
 
 fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill> {
@@ -3434,7 +3446,7 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
         baseline_shift: node.attrs.get("baseline-shift").and_then(|s| tspan_baseline_shift(s)),
         dx: node.attrs.get("dx").and_then(|s| em_value(s)),
         letter_spacing: node.attrs.get("letter-spacing").and_then(|s| em_value(s)),
-        line_height: node.attrs.get("line-height").and_then(|s| s.trim().parse::<f64>().ok()),
+        line_height: node.attrs.get("line-height").and_then(|s| parse_svg_number(s)),
         font_variant: node.attrs.get("font-variant").cloned(),
         text_transform: node.attrs.get("text-transform").cloned(),
         text_rendering: node.attrs.get("text-rendering").cloned(),
@@ -3447,9 +3459,9 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
         transform: parse_transform(node),
         jas_role: jas_attr(&node.attrs, "role").cloned(),
         jas_left_indent: jas_attr(&node.attrs, "left-indent")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_right_indent: jas_attr(&node.attrs, "right-indent")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_hyphenate: jas_attr(&node.attrs, "hyphenate")
             .map(|v| v == "true"),
         jas_hanging_punctuation: jas_attr(&node.attrs, "hanging-punctuation")
@@ -3458,44 +3470,44 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
         text_align: node.attrs.get("text-align").cloned(),
         text_align_last: node.attrs.get("text-align-last").cloned(),
         text_indent: node.attrs.get("text-indent")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_space_before: jas_attr(&node.attrs, "space-before")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_space_after: jas_attr(&node.attrs, "space-after")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_word_spacing_min: jas_attr(&node.attrs, "word-spacing-min")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_word_spacing_desired: jas_attr(&node.attrs, "word-spacing-desired")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_word_spacing_max: jas_attr(&node.attrs, "word-spacing-max")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_letter_spacing_min: jas_attr(&node.attrs, "letter-spacing-min")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_letter_spacing_desired: jas_attr(&node.attrs, "letter-spacing-desired")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_letter_spacing_max: jas_attr(&node.attrs, "letter-spacing-max")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_glyph_scaling_min: jas_attr(&node.attrs, "glyph-scaling-min")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_glyph_scaling_desired: jas_attr(&node.attrs, "glyph-scaling-desired")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_glyph_scaling_max: jas_attr(&node.attrs, "glyph-scaling-max")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_auto_leading: jas_attr(&node.attrs, "auto-leading")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_single_word_justify: jas_attr(&node.attrs, "single-word-justify").cloned(),
         jas_hyphenate_min_word: jas_attr(&node.attrs, "hyphenate-min-word")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_hyphenate_min_before: jas_attr(&node.attrs, "hyphenate-min-before")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_hyphenate_min_after: jas_attr(&node.attrs, "hyphenate-min-after")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_hyphenate_limit: jas_attr(&node.attrs, "hyphenate-limit")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_hyphenate_zone: jas_attr(&node.attrs, "hyphenate-zone")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_hyphenate_bias: jas_attr(&node.attrs, "hyphenate-bias")
-            .and_then(|s| s.parse::<f64>().ok()),
+            .and_then(|s| parse_svg_number(s)),
         jas_hyphenate_capitalized: jas_attr(&node.attrs, "hyphenate-capitalized")
             .map(|v| v == "true"),
         ..Tspan::default_tspan()
@@ -3507,8 +3519,9 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
         .attrs
         .get("rotate")
         .map(|s| {
-            s.split_whitespace()
-                .filter_map(|x| x.parse::<f64>().ok())
+            s.split([' ', '\t', '\n', '\x0C', '\r'])
+                .filter(|x| !x.is_empty())
+                .filter_map(parse_svg_number_strict)
                 .collect()
         })
         .unwrap_or_default();
@@ -3590,6 +3603,7 @@ pub(super) fn parse_svg_number_strict(s: &str) -> Option<f64> {
         if i == exp_start { return None; }
     }
     if i != b.len() { return None; }
+    // The single `f64::parse` backing the unified SVG number parser (above loop validates ASCII syntax).
     s.parse::<f64>().ok().filter(|n| n.is_finite())
 }
 
@@ -3667,10 +3681,10 @@ fn parse_color(s: &str) -> Option<Color> {
     // rgb(), rgba(), hsl(), hsla(): commas or spaces, and any part by percent.
     let (kind, inner) = s.split_once('(')?;
     let parts: Vec<&str> = inner.trim_end_matches(')')
-        .split([',', ' ', '\t', '/']).filter(|p| !p.is_empty()).collect();
+        .split([',', ' ', '\t', '\n', '\x0C', '\r', '/']).filter(|p| !p.is_empty()).collect();
     if parts.len() < 3 { return None; }
-    // Rust reads `nan` and `inf` as numbers; a colour has none of them.
-    let number = |s: &str| parse_svg_number(s);
+    // Strict ASCII finite number: rejects `nan`, `inf`, underscores, U+00A0, and whitespace before `%`.
+    let number = |s: &str| parse_svg_number_strict(s);
     let part = |i: usize, whole: f64| -> Option<f64> {
         match parts[i].strip_suffix('%') {
             Some(p) => Some(number(p)? / 100.0),
@@ -3774,13 +3788,13 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
     let (dash_pattern, dash_len) = {
         let mut arr = [0.0f64; 6];
         let mut n = 0usize;
-        let raw = get_s(node, "stroke-dasharray", "");
-        if raw.trim() != "none" {
-            for tok in raw.split([',', ' ', '\t', '\n']).filter(|t| !t.is_empty()) {
+        let raw = trim_svg_ws(get_s(node, "stroke-dasharray", ""));
+        if raw != "none" {
+            for tok in raw.split([',', ' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()) {
                 if n == 6 { break; }
-                match tok.parse::<f64>() {
-                    Ok(v) => { arr[n] = pt(v); n += 1; }
-                    Err(_) => { n = 0; break; }
+                match parse_svg_number_strict(tok) {
+                    Some(v) => { arr[n] = pt(v); n += 1; }
+                    None => { n = 0; break; }
                 }
             }
         }
@@ -3864,6 +3878,7 @@ fn parse_transform_str(val: &str, scale_lengths: bool) -> Option<Transform> {
 /// its operands are drawn through their own transforms. An absent or unreadable
 /// `data-jas-schema` is an old file.
 fn says_current_compound_schema(node: &XmlNode) -> bool {
+    // Integer schema version counter, not an SVG floating-point attribute.
     node.attrs.get("data-jas-schema").and_then(|v| v.parse::<u32>().ok())
         .is_some_and(|v| v >= crate::geometry::live::COMPOUND_SCHEMA)
 }
@@ -3876,11 +3891,14 @@ fn parse_matrix_attr(node: &XmlNode, attr: &str) -> Option<Transform> {
     let val = node.attrs.get(attr)?;
     if val.starts_with("matrix(") {
         let inner = val.trim_start_matches("matrix(").trim_end_matches(')');
-        let parts: Vec<f64> = inner.split([',', ' '])
-            .filter(|s| !s.is_empty())
-            .filter_map(|s| s.parse().ok())
-            .collect();
-        if parts.len() == 6 {
+        let mut parts = [0.0f64; 6];
+        let mut n = 0usize;
+        for tok in inner.split([',', ' ', '\t', '\n', '\x0C', '\r']).filter(|s| !s.is_empty()) {
+            if n == 6 { return None; }
+            parts[n] = parse_svg_number_strict(tok)?;
+            n += 1;
+        }
+        if n == 6 {
             return Some(Transform {
                 a: parts[0], b: parts[1], c: parts[2], d: parts[3],
                 e: pt(parts[4]), f: pt(parts[5]),
@@ -4008,6 +4026,7 @@ impl<'a> PathCursor<'a> {
             }
         }
         let s = std::str::from_utf8(&self.b[start..self.i]).ok()?;
+        // Path `d` cursor: ASCII digits/dot/exponent already validated above, plus finite & f32 range check below.
         let v: f64 = s.parse().ok()?;
         if !v.is_finite() || !(v as f32).is_finite() {
             return None;
@@ -4938,14 +4957,14 @@ fn resolve_vp_clip(node: &XmlNode) -> Option<Mask> {
             unlink_transform: None,
         });
     }
-    let mut parts = raw.split_whitespace();
+    let mut parts = raw.split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty());
     let (cx, cy, cw, ch) = (
-        parts.next()?.parse::<f64>().ok()?,
-        parts.next()?.parse::<f64>().ok()?,
-        parts.next()?.parse::<f64>().ok()?,
-        parts.next()?.parse::<f64>().ok()?,
+        parse_svg_number_strict(parts.next()?)?,
+        parse_svg_number_strict(parts.next()?)?,
+        parse_svg_number_strict(parts.next()?)?,
+        parse_svg_number_strict(parts.next()?)?,
     );
-    if !(cx.is_finite() && cy.is_finite() && cw.is_finite() && ch.is_finite() && cw > 0.0 && ch > 0.0) {
+    if parts.next().is_some() || !(cw > 0.0 && ch > 0.0) {
         return None;
     }
     Some(Mask {
@@ -5477,10 +5496,10 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             if let Some(style) = node.attrs.get("style")
                 && let Some(pos) = style.find("inline-size:") {
                     let rest = &style[pos + 12..];
-                    let num_str: String = rest.trim_start().chars()
+                    let num_str: String = trim_svg_ws(rest).chars()
                         .take_while(|c| c.is_ascii_digit() || *c == '.')
                         .collect();
-                    if let Ok(v) = num_str.parse::<f64>() {
+                    if let Some(v) = parse_svg_number_strict(&num_str) {
                         tw = pt(v);
                     }
                 }
@@ -6287,10 +6306,7 @@ pub fn svg_unread_notice_params(
 /// document's own default.
 fn root_sheet(root: &XmlNode) -> Option<crate::document::artboard::Artboard> {
     use crate::document::artboard::{generate_artboard_id, Artboard};
-    let vb: Vec<f64> = root.attrs.get("viewBox")
-        .map(|v| v.split([',', ' ', '\t', '\n']).filter(|t| !t.is_empty()).filter_map(|t| t.parse().ok()).collect())
-        .unwrap_or_default();
-    let (x, y, w, h) = if vb.len() == 4 && vb[2] > 0.0 && vb[3] > 0.0 {
+    let (x, y, w, h) = if let Some(vb) = root.attrs.get("viewBox").and_then(|v| parse_view_box(v)) {
         (pt(vb[0]), pt(vb[1]), pt(vb[2]), pt(vb[3]))
     } else {
         // No viewBox: user units are px, so the size converts px -> pt.
@@ -6439,13 +6455,13 @@ fn parse_document_setup(
     let d = DocumentSetup::default();
     DocumentSetup {
         bleed_top: get_attr(node, "bleed-top")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.bleed_top),
+            .and_then(parse_svg_number).unwrap_or(d.bleed_top),
         bleed_right: get_attr(node, "bleed-right")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.bleed_right),
+            .and_then(parse_svg_number).unwrap_or(d.bleed_right),
         bleed_bottom: get_attr(node, "bleed-bottom")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.bleed_bottom),
+            .and_then(parse_svg_number).unwrap_or(d.bleed_bottom),
         bleed_left: get_attr(node, "bleed-left")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.bleed_left),
+            .and_then(parse_svg_number).unwrap_or(d.bleed_left),
         bleed_uniform: get_attr(node, "bleed-uniform")
             .map(|s| parse_bool(s, d.bleed_uniform)).unwrap_or(d.bleed_uniform),
         show_images_outline: get_attr(node, "show-images-outline")
@@ -6453,7 +6469,7 @@ fn parse_document_setup(
         highlight_substituted_glyphs: get_attr(node, "highlight-substituted-glyphs")
             .map(|s| parse_bool(s, d.highlight_substituted_glyphs)).unwrap_or(d.highlight_substituted_glyphs),
         grid_size: get_attr(node, "grid-size")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.grid_size),
+            .and_then(parse_svg_number).unwrap_or(d.grid_size),
         grid_color: get_attr(node, "grid-color")
             .map(str::to_string).unwrap_or(d.grid_color),
         paper_color: get_attr(node, "paper-color")
@@ -6517,19 +6533,19 @@ fn parse_marks_and_bleed(
         printer_mark_type: get_attr(node, "printer-mark-type")
             .and_then(printer_mark_type_from).unwrap_or(d.printer_mark_type),
         trim_mark_weight: get_attr(node, "trim-mark-weight")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.trim_mark_weight),
+            .and_then(parse_svg_number).unwrap_or(d.trim_mark_weight),
         mark_offset: get_attr(node, "mark-offset")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.mark_offset),
+            .and_then(parse_svg_number).unwrap_or(d.mark_offset),
         use_document_bleed: get_attr(node, "use-document-bleed")
             .map(|s| parse_bool(s, d.use_document_bleed)).unwrap_or(d.use_document_bleed),
         bleed_top: get_attr(node, "bleed-top")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.bleed_top),
+            .and_then(parse_svg_number).unwrap_or(d.bleed_top),
         bleed_right: get_attr(node, "bleed-right")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.bleed_right),
+            .and_then(parse_svg_number).unwrap_or(d.bleed_right),
         bleed_bottom: get_attr(node, "bleed-bottom")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.bleed_bottom),
+            .and_then(parse_svg_number).unwrap_or(d.bleed_bottom),
         bleed_left: get_attr(node, "bleed-left")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.bleed_left),
+            .and_then(parse_svg_number).unwrap_or(d.bleed_left),
     }
 }
 
@@ -6635,7 +6651,7 @@ fn parse_graphics(
     let d = Graphics::default();
     Graphics {
         flatness: get_attr(node, "flatness")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.flatness),
+            .and_then(parse_svg_number).unwrap_or(d.flatness),
         font_download: get_attr(node, "font-download")
             .and_then(font_download_from).unwrap_or(d.font_download),
         postscript_level: get_attr(node, "postscript-level")
@@ -6646,7 +6662,7 @@ fn parse_graphics(
             .map(|s| parse_bool(s, d.compatible_gradient_printing))
             .unwrap_or(d.compatible_gradient_printing),
         raster_effects_resolution: get_attr(node, "raster-effects-resolution")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.raster_effects_resolution),
+            .and_then(parse_svg_number).unwrap_or(d.raster_effects_resolution),
     }
 }
 
@@ -6686,9 +6702,9 @@ fn parse_ink_override(
         print: get_attr(node, "print")
             .map(|s| parse_bool(s, d.print)).unwrap_or(d.print),
         frequency: get_attr(node, "frequency")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.frequency),
+            .and_then(parse_svg_number).unwrap_or(d.frequency),
         angle: get_attr(node, "angle")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.angle),
+            .and_then(parse_svg_number).unwrap_or(d.angle),
         dot_shape: get_attr(node, "dot-shape")
             .and_then(dot_shape_from).unwrap_or(d.dot_shape),
     }
@@ -6792,7 +6808,8 @@ fn parse_print_preferences(
             .map(str::to_string).unwrap_or(d.preset_name),
         printer_name: get_attr(node, "printer-name").map(str::to_string),
         copies: get_attr(node, "copies")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.copies),
+            // Integer print copy count (`u32`), not an SVG floating-point attribute.
+            .and_then(|s| s.parse::<u32>().ok()).unwrap_or(d.copies),
         collate: get_attr(node, "collate")
             .map(|s| parse_bool(s, d.collate)).unwrap_or(d.collate),
         reverse_order: get_attr(node, "reverse-order")
@@ -6808,9 +6825,9 @@ fn parse_print_preferences(
         media_size: get_attr(node, "media-size")
             .and_then(media_size_from).unwrap_or(d.media_size),
         media_width: get_attr(node, "media-width")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.media_width),
+            .and_then(parse_svg_number).unwrap_or(d.media_width),
         media_height: get_attr(node, "media-height")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.media_height),
+            .and_then(parse_svg_number).unwrap_or(d.media_height),
         orientation: get_attr(node, "orientation")
             .and_then(orientation_from).unwrap_or(d.orientation),
         auto_rotate: get_attr(node, "auto-rotate")
@@ -6820,17 +6837,17 @@ fn parse_print_preferences(
         print_layers: get_attr(node, "print-layers")
             .and_then(print_layers_from).unwrap_or(d.print_layers),
         placement_x: get_attr(node, "placement-x")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.placement_x),
+            .and_then(parse_svg_number).unwrap_or(d.placement_x),
         placement_y: get_attr(node, "placement-y")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.placement_y),
+            .and_then(parse_svg_number).unwrap_or(d.placement_y),
         scaling_mode: get_attr(node, "scaling-mode")
             .and_then(scaling_mode_from).unwrap_or(d.scaling_mode),
         custom_scale: get_attr(node, "custom-scale")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.custom_scale),
+            .and_then(parse_svg_number).unwrap_or(d.custom_scale),
         tile_overlap_h: get_attr(node, "tile-overlap-h")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.tile_overlap_h),
+            .and_then(parse_svg_number).unwrap_or(d.tile_overlap_h),
         tile_overlap_v: get_attr(node, "tile-overlap-v")
-            .and_then(|s| s.parse().ok()).unwrap_or(d.tile_overlap_v),
+            .and_then(parse_svg_number).unwrap_or(d.tile_overlap_v),
         tile_range: get_attr(node, "tile-range")
             .map(str::to_string).unwrap_or(d.tile_range),
         marks_and_bleed: MarksAndBleed::default(),
@@ -11526,7 +11543,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 35);
+        assert!(cases.len() >= 47);
         each_twin(cases);
     }
 
@@ -11549,7 +11566,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_radii/one_radius.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid one_radius.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 18);
+        assert!(cases.len() >= 21);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

@@ -81,7 +81,7 @@ impl<'a> Numbers<'a> {
             let after = digits(sign);
             if after > sign { end = after; }
         }
-        let v = self.s[..end].parse().ok()?;
+        let v = super::parse_svg_number_strict(&self.s[..end])?;
         self.s = &self.s[end..];
         Some(v)
     }
@@ -146,7 +146,7 @@ pub(super) fn length(s: &str, whole: f64, font: f64) -> Option<f64> {
 
 /// A font size, in user units, inside a parent's.
 fn font_size(s: &str, parent: f64) -> Option<f64> {
-    match s.trim() {
+    match super::trim_svg_ws(s) {
         "xx-small" => Some(9.0),
         "x-small" => Some(10.0),
         "small" => Some(13.0),
@@ -179,7 +179,7 @@ fn open_font(node: &mut XmlNode) {
             "italic" | "oblique" => { parts.insert("font-style", word.into()); }
             "small-caps" => { parts.insert("font-variant", word.into()); }
             "bold" | "bolder" | "lighter" => { parts.insert("font-weight", word.into()); }
-            w if w.parse::<f64>().is_ok() => { parts.insert("font-weight", word.into()); }
+            w if super::parse_svg_number_strict(w).is_some() => { parts.insert("font-weight", word.into()); }
             w if w.ends_with("condensed") || w.ends_with("expanded") => {}
             _ => break word,
         }
@@ -704,8 +704,7 @@ pub(super) fn view_box(node: &XmlNode) -> Option<[f64; 4]> {
 }
 
 pub(super) fn view_box_attrs(attrs: &HashMap<String, String>) -> Option<[f64; 4]> {
-    let v: [f64; 4] = Numbers::new(attrs.get("viewBox")?).list().try_into().ok()?;
-    (v[2] > 0.0 && v[3] > 0.0).then_some(v)
+    super::parse_view_box(attrs.get("viewBox")?)
 }
 
 fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth: usize) {
@@ -853,7 +852,7 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
     remake(node, "stroke-width", |s| length(s, diagonal, font));
     remake(node, "stroke-dashoffset", |s| length(s, diagonal, font));
     if let Some(list) = node.attrs.get("stroke-dasharray").filter(|s| s.contains(|c: char| c == '%' || c.is_ascii_alphabetic())) {
-        let each: Option<Vec<String>> = list.split(|c: char| c == ',' || c.is_ascii_whitespace())
+        let each: Option<Vec<String>> = list.split([',', ' ', '\t', '\n', '\x0C', '\r'])
             .filter(|t| !t.is_empty()).map(|t| length(t, diagonal, font).map(|v| v.to_string())).collect();
         if let Some(each) = each { node.attrs.insert("stroke-dasharray".into(), each.join(" ")); }
     }
@@ -884,20 +883,25 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
 /// Make the size of a node's letters a number, inside `parent`'s.
 fn plain_size(node: &mut XmlNode, parent: f64) -> Option<f64> {
     let s = node.attrs.remove("font-size")?;
-    let v = font_size(s.trim(), parent)?;
-    node.attrs.insert("font-size".into(), plain(s.trim(), v));
+    let t = super::trim_svg_ws(&s);
+    let v = font_size(t, parent)?;
+    node.attrs.insert("font-size".into(), plain(t, v));
     Some(v)
 }
 
 /// The spelling of a value: the file's own when it was a number already.
 fn plain(said: &str, v: f64) -> String {
-    if said.parse::<f64>().is_ok() { said.to_string() } else { v.to_string() }
+    if super::parse_svg_number_strict(said).is_some() { said.to_string() } else { v.to_string() }
 }
 
 /// Make one attribute a number; a word in its place leaves the default.
 fn remake(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64>) {
     let Some(s) = node.attrs.get(p).map(|s| super::trim_svg_ws(s).to_string()) else { return };
-    if super::parse_svg_number_strict(&s).is_some() || matches!(s.as_str(), "inherit" | "unset" | "revert" | "initial") { return; }
+    if super::parse_svg_number_strict(&s).is_some()
+        || matches!(s.to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert" | "initial")
+    {
+        return;
+    }
     match read(&s) {
         Some(v) => { node.attrs.insert(p.to_string(), v.to_string()); }
         None => { node.attrs.remove(p); }
@@ -916,7 +920,7 @@ fn plain_lengths(node: &mut XmlNode, here: &Above) {
 /// value for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 fn both_corners(node: &mut XmlNode) {
     for p in ["rx", "ry"] {
-        if node.attrs.get(p).and_then(|s| s.trim().parse::<f64>().ok()).is_some_and(|v| v < 0.0) {
+        if node.attrs.get(p).and_then(|s| super::parse_svg_number(s)).is_some_and(|v| v < 0.0) {
             node.attrs.remove(p);
         }
     }
@@ -1073,7 +1077,7 @@ fn our_tspans(root: &XmlNode) -> bool {
 
 /// Whether a node says nothing for `p`, or a number and then `unit`.
 fn is_number(node: &XmlNode, p: &str, unit: &str) -> bool {
-    node.attrs.get(p).is_none_or(|v| v.strip_suffix(unit).is_some_and(|v| v.parse::<f64>().is_ok()))
+    node.attrs.get(p).is_none_or(|v| v.strip_suffix(unit).is_some_and(|v| super::parse_svg_number_strict(v).is_some()))
 }
 
 fn settle_text(node: &mut XmlNode, mut here: Above) {
@@ -1092,7 +1096,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             here.named.insert("letter-spacing", em.unwrap_or_default());
         }
         if let Some(v) = here.named.get("line-height") {
-            let px = v.parse::<f64>().ok().map(|n| n * here.font).or_else(|| length(v, here.font, here.font));
+            let px = super::parse_svg_number(v).map(|n| n * here.font).or_else(|| length(v, here.font, here.font));
             here.named.insert("line-height", px.map(|v| points(v, &here)).unwrap_or_default());
         }
         start.dy += here.named.remove("dominant-baseline").map_or(0.0, |b| below_baseline(&b)) * here.font;
