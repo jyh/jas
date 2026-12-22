@@ -1708,6 +1708,34 @@ class Row638RootPageScaleTest(absltest.TestCase):
         again = svg_to_document(document_to_svg(doc))
         self._assert_scaled(again, 2.0 * 72.0 / 20.0)
 
+    def test_single_axis_mask_crop_fallback_and_scale_restoration(self):
+        from geometry import svg as svg_mod
+        # Single-axis sizing: width-only and height-only each set the user-unit scale.
+        self._assert_scaled(
+            svg_to_document(self._drawing('width="2in" viewBox="0 0 20 10"')),
+            2.0 * 72.0 / 20.0,
+        )
+        self._assert_scaled(
+            svg_to_document(self._drawing('height="2in" viewBox="0 0 20 10"')),
+            2.0 * 72.0 / 10.0,
+        )
+        # Global _USER_UNIT_SCALE is restored to _PX_TO_PT after svg_to_document returns.
+        self.assertAlmostEqual(svg_mod._USER_UNIT_SCALE, svg_mod._PX_TO_PT, places=9)
+        # userSpaceOnUse mask crop fallback uses viewport pt directly (not re-scaled by root).
+        masked = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="2in" height="1in" viewBox="0 0 20 10">'
+            '<defs><mask id="m" maskUnits="userSpaceOnUse" x="auto" y="0" width="20" height="10">'
+            '<rect x="0" y="0" width="20" height="10" fill="white"/></mask></defs>'
+            '<rect x="0" y="0" width="20" height="10" fill="red" mask="url(#m)"/>'
+            '</svg>'
+        )
+        mdoc = svg_to_document(masked)
+        r = mdoc.layers[0].children[0]
+        self.assertIsNotNone(r.mask)
+        # Mask subtree is cropped by a clip Mask whose rect x = -0.1 * vp_w = -0.1 * 144.0 = -14.4 pt.
+        self.assertIsNotNone(r.mask.subtree.mask)
+        self.assertAlmostEqual(r.mask.subtree.mask.subtree.x, -14.4, places=4)
+
 
 if __name__ == "__main__":
     absltest.main()
