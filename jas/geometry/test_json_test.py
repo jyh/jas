@@ -166,5 +166,36 @@ class SelectionJsonOrderTest(absltest.TestCase):
         self.assertLess(out.index("[0,1]"), out.index("[0,0]"), out)
 
 
+class CanonicalJsonFloatCorpusTest(absltest.TestCase):
+    """Shared canonical-JSON float formatting corpus
+    (`test_fixtures/algorithms/canonical_json_float.json`): 6 decimal places,
+    round half away from zero, and no `-0.0`."""
+
+    def test_canonical_json_float_corpus(self):
+        from document.document import Document
+        from geometry.element import Layer
+        from geometry.test_json import document_to_test_json
+
+        path = os.path.join(
+            _REPO_ROOT, "test_fixtures", "algorithms", "canonical_json_float.json"
+        )
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        vectors = data["vectors"]
+        self.assertTrue(vectors)
+        for v in vectors:
+            name = v["name"]
+            val = float(v["input"])
+            canonical = v["canonical"]
+            with self.subTest(vector=name):
+                self.assertEqual(_fmt(val), canonical)
+                doc = Document(layers=(Layer(children=(
+                    Rect(x=val, y=0.0, width=1.0, height=1.0),
+                )),))
+                out = document_to_test_json(doc)
+                self.assertIn(f'"x":{canonical},', out)
+                self.assertNotIn(':-0.0,', out)
+
+
 if __name__ == "__main__":
     absltest.main()

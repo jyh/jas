@@ -42,10 +42,12 @@ document_to_test_json(doc: Document) -> String
 ### Normalization rules
 
 1. **Keys**: sorted alphabetically at every nesting level.
-2. **Floats**: rounded to 4 decimal places, always written with the
-   decimal point (e.g., `1.0`, `0.0`, `3.1416`). No trailing zeros
-   beyond the decimal point except to fill 4 places when needed for
-   precision. Use standard JSON number formatting: `1.0` not `1.0000`.
+2. **Floats**: rounded to 6 decimal places using round-half-away-from-zero
+   (matching Rust `f64::round()` and Swift `Double.rounded()`), always
+   written with the decimal point (e.g., `1.0`, `0.0`, `3.141593`). A value
+   that rounds to zero is written `0.0`, never `-0.0`. No trailing zeros
+   beyond the decimal point except to fill 6 places when needed for
+   precision. Use standard JSON number formatting: `1.0` not `1.000000`.
    Values that round to integers still include the decimal: `1.0`.
 3. **Null**: used for absent optional values (`transform`, `fill`,
    `stroke`). Never omit a key -- always include it with `null`.
@@ -682,11 +684,13 @@ Each implementation adds:
 
 ## Float precision
 
-Canonical JSON rounds floats to 4 decimal places. This provides
-0.0001-point precision (~0.00014 px), well below visual threshold.
+Canonical JSON rounds floats to 6 decimal places using round-half-away-from-zero
+(with values rounding to zero normalized to `0.0`, never `-0.0`). This provides
+0.000001-point precision (~0.0000013 px), strictly finer than the SVG writer's
+4-decimal quantizer and well below visual threshold.
 
 If two implementations compute slightly different floats due to
-evaluation order (e.g., `10.00005` vs `10.00004`), rounding may
+evaluation order (e.g., `10.0000005` vs `10.0000004`), rounding may
 diverge at the boundary. When this happens, investigate whether the
 implementations are computing the same thing. Persistent boundary
 cases indicate a real algorithmic difference worth fixing.

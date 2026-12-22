@@ -2633,6 +2633,55 @@ mod tests {
     }
 
     #[test]
+    fn canonical_json_float_corpus() {
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/canonical_json_float.json"
+        ));
+        let file: serde_json::Value = serde_json::from_str(raw).expect("parse fixture");
+        let vectors = file["vectors"].as_array().expect("vectors array");
+        assert!(!vectors.is_empty());
+        for v in vectors {
+            let name = v["name"].as_str().unwrap_or("?");
+            let input = v["input"].as_f64().expect("input is a number");
+            let canonical = v["canonical"].as_str().expect("canonical is a string");
+
+            assert_eq!(fmt(input), canonical, "vector {name}: fmt");
+
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(Element::Rect(RectElem {
+                        x: input,
+                        y: 0.0,
+                        width: 1.0,
+                        height: 1.0,
+                        rx: 0.0,
+                        ry: 0.0,
+                        fill: None,
+                        stroke: None,
+                        common: CommonProps::default(),
+                        fill_gradient: None,
+                        stroke_gradient: None,
+                    }))],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: Vec::new(),
+                ..Document::default()
+            };
+            let out = document_to_test_json(&doc);
+            assert!(
+                out.contains(&format!("\"x\":{canonical},")),
+                "vector {name}: document_to_test_json missed \"x\":{canonical} in {out}"
+            );
+            assert!(!out.contains(":-0.0,"), "vector {name}: :-0.0, in {out}");
+        }
+    }
+
+    #[test]
     fn keys_sorted() {
         let rect = Element::Rect(RectElem {
             x: 10.0,

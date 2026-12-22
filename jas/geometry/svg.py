@@ -2151,7 +2151,9 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
             centre = (bx + bw / 2.0) * ux + (by + bh / 2.0) * uy
             lo, hi = (50.0 * ((at - centre) / half_line + 1.0) for at in (s0, s1))
             placed, spread = _spread_linear(stops, spread, lo, hi)
-        placed = [dataclasses.replace(s, location=round(s.location * 1e9) / 1e9) for s in placed]
+        placed = [dataclasses.replace(
+            s, location=math.copysign(math.floor(abs(s.location * 1e9) + 0.5), s.location) / 1e9 + 0.0
+        ) for s in placed]
         return Gradient(type=GradientType.LINEAR, angle=angle, stops=tuple(placed), spread_method=spread)
 
     # The file's circle, and the matrix that lays it on the page: a gradient's
@@ -2185,7 +2187,10 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
             place["aspect_ratio"], place["angle"] = aspect, turn
 
     def part(v: float, at: float, length: float) -> float:
-        return math.floor((v - at) / length * 1e9 + 0.5) / 1e9 if length > 0.0 else 0.5
+        if length <= 0.0:
+            return 0.5
+        scaled = (v - at) / length * 1e9
+        return math.copysign(math.floor(abs(scaled) + 0.5), scaled) / 1e9 + 0.0
 
     x, y = m.apply_point(*c)
     place["center_x"], place["center_y"] = part(x, bx, bw), part(y, by, bh)
