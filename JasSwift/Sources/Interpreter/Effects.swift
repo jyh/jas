@@ -2035,20 +2035,21 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
         let elemAa = aa == "Sharp" ? "" : aa
         if v == elemAa { jasAaMode = nil }
     }
-    return Tspan(
-        id: t.id, content: t.content,
-        baselineShift: baselineShift, dx: t.dx,
-        fill: t.fill,
-        fontFamily: fontFamily, fontSize: fontSize,
-        fontStyle: fontStyle, fontVariant: fontVariant,
-        fontWeight: fontWeight,
-        jasAaMode: jasAaMode, jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode, jasNoBreak: t.jasNoBreak,
-        letterSpacing: letterSpacing, lineHeight: lineHeight,
-        rotate: rotate, styleName: t.styleName,
-        textDecoration: textDecoration, textRendering: t.textRendering,
-        textTransform: textTransform, transform: t.transform,
-        xmlLang: xmlLang)
+    var out = t
+    out.baselineShift = baselineShift
+    out.fontFamily = fontFamily
+    out.fontSize = fontSize
+    out.fontStyle = fontStyle
+    out.fontVariant = fontVariant
+    out.fontWeight = fontWeight
+    out.jasAaMode = jasAaMode
+    out.letterSpacing = letterSpacing
+    out.lineHeight = lineHeight
+    out.rotate = rotate
+    out.textDecoration = textDecoration
+    out.textTransform = textTransform
+    out.xmlLang = xmlLang
+    return out
 }
 
 /// Apply `overrides` to every tspan covered by `[charStart, charEnd)`

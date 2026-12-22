@@ -680,6 +680,17 @@ private func storedLeading(_ model: Model) -> Double? {
     #expect(out.map(\.fontWeight) == [nil, nil, "bold", nil, "bold", nil])
 }
 
+/// Some files write a paragraph's letters into its marker. Made bold, all of
+/// them, it is the same paragraph still.
+@Test func aMarkerWithLettersOfItsOwnStaysOneWhenTheyAreMadeBold() {
+    let marker = Tspan(id: 0, content: "ab", jasRole: "paragraph", jasLeftIndent: 20, textAlign: "center")
+    let text = Text(x: 0, y: 0, tspans: [marker], fontWeight: "normal")
+    let out = applyOverridesToTspanRange([marker], charStart: 0, charEnd: 2, overrides: Tspan(id: 0, fontWeight: "bold"), elem: .text(text))
+    var want = marker
+    want.fontWeight = "bold"
+    #expect(out == [want])
+}
+
 @Test func applyOverridesToEmptyRangeIsPassthrough() {
     let base = [Tspan(id: 0, content: "hello")]
     let overrides = Tspan(id: 0, content: "", fontWeight: "bold")
