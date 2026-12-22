@@ -2103,7 +2103,7 @@ private func toPt(_ v: Double) -> Double { v * SvgImportUnit.ptPerUnit }
 /// nil for relative units (`%`, `em`, `ex`) and anything unparseable: those
 /// say nothing about paper size. Mirrors Rust `absolute_length_px`.
 private func absoluteLengthPx(_ raw: String) -> Double? {
-    length(raw, .nan, .nan).flatMap { $0.isFinite ? $0 : nil }
+    length(raw, .nan, .nan, .nan).flatMap { $0.isFinite ? $0 : nil }
 }
 
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
@@ -4523,8 +4523,8 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     // 1. Extract pre-order flat arena and detach children so re-parenting is O(N).
     let rootVp: (Double, Double) = {
         if let vb = viewBox(root) { return (vb[2], vb[3]) }
-        let w = root.said("width").flatMap { length($0, 300, 16) } ?? 300
-        let h = root.said("height").flatMap { length($0, 150, 16) } ?? 150
+        let w = root.said("width").flatMap { length($0, 300, 16, 16) } ?? 300
+        let h = root.said("height").flatMap { length($0, 150, 16, 16) } ?? 150
         return (w, h)
     }()
     var nodes: [FlatNode] = []

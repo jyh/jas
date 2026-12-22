@@ -125,7 +125,7 @@ impl Drop for UserUnitScope {
 /// `None` for relative units (`%`, `em`, `ex`) and anything unparseable:
 /// those say nothing about paper size.
 fn absolute_length_px(s: &str) -> Option<f64> {
-    foreign::length(s, f64::NAN, f64::NAN).filter(|v| v.is_finite())
+    foreign::length(s, f64::NAN, f64::NAN, f64::NAN).filter(|v| v.is_finite())
 }
 
 /// The four numbers of a `viewBox`, or `None` when it cannot be read. Between
@@ -3055,8 +3055,8 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     let root_vp = match foreign::view_box(root) {
         Some([_, _, w, h]) => (w, h),
         None => (
-            root.attrs.get("width").and_then(|v| foreign::length(v, 300.0, 16.0)).unwrap_or(300.0),
-            root.attrs.get("height").and_then(|v| foreign::length(v, 150.0, 16.0)).unwrap_or(150.0),
+            root.attrs.get("width").and_then(|v| foreign::length(v, 300.0, 16.0, 16.0)).unwrap_or(300.0),
+            root.attrs.get("height").and_then(|v| foreign::length(v, 150.0, 16.0, 16.0)).unwrap_or(150.0),
         ),
     };
     let owned_root = std::mem::replace(
@@ -3077,7 +3077,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         let style_map = node.attrs.get("style").map(|s| parse_inline_style_map(s));
 
         let (svg_vp_tf, child_vp_w, child_vp_h, svg_clips) = if local == "svg" && depth > 0 {
-            let (tf, cw, ch, _) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, 16.0);
+            let (tf, cw, ch, _) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, 16.0, 16.0);
             (tf, cw, ch, nested_svg_clips(&node.attrs, &style_map))
         } else {
             (None, vp_w, vp_h, false)
@@ -12677,7 +12677,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 153);
+        assert!(cases.len() >= 160);
         each_twin(cases);
     }
 
