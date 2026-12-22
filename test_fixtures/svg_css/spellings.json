@@ -95,6 +95,21 @@
       "name": "textpath_start_offset_zero_length_path",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><text><textPath path=\"M10 50 L10 50\" startOffset=\"50\">hi</textPath></text></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><text><textPath path=\"M10 50 L10 50\" startOffset=\"0%\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_start_offset_curved_path",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 120\"><text><textPath path=\"M0 0 C0 100 100 100 100 0\" startOffset=\"99.90180942\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 120\"><text><textPath path=\"M0 0 C0 100 100 100 100 0\" startOffset=\"50%\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_start_offset_unreadable",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><text><textPath path=\"M10 50 L110 50\" startOffset=\"x\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><text><textPath path=\"M10 50 L110 50\" startOffset=\"0%\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_start_offset_spaces_around_number",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><text><textPath path=\"M10 50 L110 50\" startOffset=\" 30 \">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><text><textPath path=\"M10 50 L110 50\" startOffset=\" 30% \">hi</textPath></text></svg>"
     }
   ]
 }
