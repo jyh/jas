@@ -2388,6 +2388,40 @@ class Cause12TspanCharacterAttrsTest(absltest.TestCase):
         r0, r1 = reopened.layers[0].children[0].tspans
         self.assertEqual(r0.xml_lang, "")
         self.assertIsNone(r1.xml_lang)
+class TspanTextDecorationNoneRoundtripTest(absltest.TestCase):
+    """`<tspan text-decoration="none">` clears an inherited `<text>`
+    decoration and must serialize back as `text-decoration="none"` rather than
+    being omitted (which would re-inherit the parent's underline on reopen)."""
+
+    def test_tspan_text_decoration_none_preserved_on_save(self):
+        from geometry.test_json import document_to_test_json
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<g><text x="1" y="9" font-family="sans-serif" font-size="16"'
+            ' text-decoration="underline" fill="rgb(0,0,0)" stroke="none"'
+            ' xml:space="preserve">'
+            '<tspan text-decoration="none">plain</tspan>'
+            '<tspan>under</tspan>'
+            '<tspan text-decoration="line-through">strike</tspan>'
+            '</text></g></svg>'
+        )
+        doc = svg_to_document(svg)
+        t0, t1, t2 = doc.layers[0].children[0].tspans
+        self.assertEqual(t0.text_decoration, ())
+        self.assertIsNone(t1.text_decoration)
+        self.assertEqual(t2.text_decoration, ("line-through",))
+
+        saved = document_to_svg(doc)
+        self.assertIn('<tspan text-decoration="none">plain</tspan>', saved)
+        self.assertIn('<tspan>under</tspan>', saved)
+        self.assertIn('<tspan text-decoration="line-through">strike</tspan>', saved)
+
+        reopened = svg_to_document(saved)
+        r0, r1, r2 = reopened.layers[0].children[0].tspans
+        self.assertEqual(r0.text_decoration, ())
+        self.assertIsNone(r1.text_decoration)
+        self.assertEqual(r2.text_decoration, ("line-through",))
         self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
 
 

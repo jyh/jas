@@ -3197,10 +3197,12 @@ fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
     if let Some(v) = &t.font_style {
         attrs.push_str(&format!(" font-style=\"{}\"", escape_xml(v)));
     }
-    if let Some(v) = &t.text_decoration
-        && !v.is_empty()
-    {
-        let joined = v.join(" ");
+    if let Some(v) = &t.text_decoration {
+        let joined = if v.is_empty() {
+            "none".to_string()
+        } else {
+            v.join(" ")
+        };
         attrs.push_str(&format!(
             " text-decoration=\"{}\"",
             escape_xml(&joined)
@@ -11761,5 +11763,49 @@ mod clip_path_and_mask_save_tests {
                 assert!(mask.subtree.common().transform.is_none(), "{name}: subtree must not absorb undo transform");
             }
         }
+    }
+
+    #[test]
+    fn tspan_text_decoration_none_preserved_on_save() {
+        let svg = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">"#,
+            r#"<g><text x="1" y="9" font-family="sans-serif" font-size="16""#,
+            r#" text-decoration="underline" fill="rgb(0,0,0)" stroke="none""#,
+            r#" xml:space="preserve">"#,
+            r#"<tspan text-decoration="none">plain</tspan>"#,
+            r#"<tspan>under</tspan>"#,
+            r#"<tspan text-decoration="line-through">strike</tspan>"#,
+            r#"</text></g></svg>"#,
+        );
+        let doc = svg_to_document(svg);
+        let Element::Text(t) = &*doc.layers[0].children().unwrap()[0] else {
+            panic!("expected Text");
+        };
+        assert_eq!(t.tspans[0].text_decoration, Some(vec![]));
+        assert_eq!(t.tspans[1].text_decoration, None);
+        assert_eq!(t.tspans[2].text_decoration, Some(vec!["line-through".to_string()]));
+
+        let saved = document_to_svg(&doc);
+        assert!(
+            saved.contains(r#"<tspan text-decoration="none">plain</tspan>"#),
+            "saved SVG dropped text-decoration=\"none\":\n{saved}"
+        );
+        assert!(saved.contains("<tspan>under</tspan>"), "saved:\n{saved}");
+        assert!(
+            saved.contains(r#"<tspan text-decoration="line-through">strike</tspan>"#),
+            "saved:\n{saved}"
+        );
+
+        let reopened = svg_to_document(&saved);
+        let Element::Text(rt) = &*reopened.layers[0].children().unwrap()[0] else {
+            panic!("expected Text after reopen");
+        };
+        assert_eq!(rt.tspans[0].text_decoration, Some(vec![]));
+        assert_eq!(rt.tspans[1].text_decoration, None);
+        assert_eq!(rt.tspans[2].text_decoration, Some(vec!["line-through".to_string()]));
+        assert_eq!(
+            crate::geometry::test_json::document_to_test_json(&reopened),
+            crate::geometry::test_json::document_to_test_json(&doc)
+        );
     }
 }
