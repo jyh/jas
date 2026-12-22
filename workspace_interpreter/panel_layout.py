@@ -70,6 +70,11 @@ _KIND_FALLBACK_W = {
 }
 
 
+# B.9: a tile's named size, in points (SWATCHES.md, LIBRARY_SWATCH_TILE). The two
+# list views are drawn as thumbnails until their rows are (GRADIENT.md).
+_NAMED_SIZE = {"small": 16, "medium": 32, "large": 64, "small_list": 16, "large_list": 64}
+
+
 def layout_panel(panel_node: dict, avail_w: int, avail_h: int = 0,
                  ctx: dict | None = None) -> list[dict]:
     """Lay out a compiled panel node into widget rects.
@@ -361,7 +366,7 @@ def _leaf_size(node: dict, avail_w: int, ctx: dict) -> int:
     else:
         w = 0
     # B.9: a declared size is the leaf's width and height.
-    size = _size(node)
+    size = _size(node, ctx)
     if size is not None:
         w = size
     rw = _resolve_dim(_dim(st.get("width"), ctx), avail_w)
@@ -373,7 +378,7 @@ def _leaf_size(node: dict, avail_w: int, ctx: dict) -> int:
     return w
 
 
-def _leaf_h(node: dict, w: int) -> int:
+def _leaf_h(node: dict, w: int, ctx: dict) -> int:
     """A leaf's height at its FINAL width ``w``. A declared ``height`` (or
     B.9's ``size``) is the height; else an ``aspect_ratio`` (width / height)
     gives ``w / r``, rounded half away from zero; else the kind's height.
@@ -382,7 +387,7 @@ def _leaf_h(node: dict, w: int) -> int:
     st = _style(node)
     h = _resolve_dim(st.get("height"), 0)
     if h is None:
-        h = _size(node)
+        h = _size(node, ctx)
     if h is None:
         ar = _aspect(node)
         h = math.floor(w / ar + 0.5) if ar is not None else _KIND_HEIGHT.get(node.get("type"), 20)
@@ -399,8 +404,15 @@ def _aspect(node: dict) -> float | None:
     return None
 
 
-def _size(node: dict) -> int | None:
-    """B.9: a leaf's ``style.size`` (a number), truncated; else None."""
+def _size(node: dict, ctx: dict) -> int | None:
+    """B.9: a tile's named ``size`` (``small``, ``medium``, ``large``), read in the
+    node's scope as a bound text is; else a leaf's ``style.size`` (a number),
+    truncated; else None."""
+    named = node.get("size")
+    if isinstance(named, str):
+        px = _NAMED_SIZE.get(evaluate_text(named, ctx) if "{{" in named else named)
+        if px is not None:
+            return px
     v = _style(node).get("size")
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return int(v)
@@ -555,7 +567,7 @@ def _measure(node: dict, path: list[int], avail_w: int, avail_h: int,
     # width available so it cannot overrun a neighbour (text/labels may clip).
     if avail_w > 0 and w > avail_w:
         w = avail_w
-    h = _leaf_h(node, w)
+    h = _leaf_h(node, w, ctx)
     return (w, h, [{"path": list(path), "x": 0, "y": 0, "w": w, "h": h, "node": node, "ctx": ctx}])
 
 
@@ -649,12 +661,12 @@ def _stretch_h(node: dict, pt: int, pb: int) -> int | None:
     return max(h - pt - pb, 0) if h is not None else 0
 
 
-def _stretches(node: dict) -> bool:
+def _stretches(node: dict, ctx: dict) -> bool:
     """A leaf that declares no ``height``, ``size`` or ``aspect_ratio``."""
     if _is_container(node) or node.get("type") == "disclosure":
         return False
     return (_resolve_dim(_style(node).get("height"), 0) is None
-            and _size(node) is None and _aspect(node) is None)
+            and _size(node, ctx) is None and _aspect(node) is None)
 
 
 def _shrink(nat: list[int], floors: list[int], avail: int) -> list[int]:
@@ -734,7 +746,7 @@ def _flow(children, path, inner_w, gap, ctx, stretch_h=None) -> tuple[list[dict]
     # STATUS-flask 705 (2), CSS's align-items: stretch. A heightless leaf
     # takes the row's inner height (its declared one, else its tallest
     # child), floored by the leaf's own min_height, and sits at the top.
-    stretched = [stretch_h is not None and bool(placed[k][0]) and _stretches(c)
+    stretched = [stretch_h is not None and bool(placed[k][0]) and _stretches(c, ctx)
                  for k, (_i, c) in enumerate(children)]
     if any(stretched):
         line_h = stretch_h if stretch_h else row_h

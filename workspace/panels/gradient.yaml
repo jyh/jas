@@ -191,14 +191,16 @@ content:
   style: { padding: 4, gap: 6 }
   children:
 
-    # ── Row 1: Presets header ──
+    # ── Row 1: Presets header: the library, and below it the size of its
+    # tiles. The labels of this panel take 3 of 12 columns, at the size of the
+    # other panels' labels, so that each stands on one line in the dock.
     - type: row
       id: grad_presets_row
       children:
-        - { type: text, content: "Presets:", col: 2 }
+        - { type: text, content: "Presets:", col: 3, style: { font_size: 10, color: "{{theme.colors.text}}" } }
         - id: grad_library_dropdown
           type: select
-          col: 8
+          col: 9
           summary: "Active gradient library"
           description: >
             Single-select. Phase 3 ships three seed libraries; Phase 9
@@ -210,9 +212,13 @@ content:
             - { value: neutrals,      label: "Neutrals" }
             - { value: spectrums,     label: "Spectrums" }
             - { value: simple_radial, label: "Simple Radial" }
+    - type: row
+      id: grad_size_row
+      children:
+        - { type: text, content: "Size:", col: 3, style: { font_size: 10, color: "{{theme.colors.text}}" } }
         - id: grad_size_dropdown
           type: select
-          col: 2
+          col: 9
           summary: "Thumbnail size"
           bind: { value: "panel.thumbnail_size" }
           options:
@@ -225,7 +231,9 @@ content:
 
     # ── Row 2: Tile strip ──
     # foreach over the active library's gradients. Tile size is
-    # bound to panel.thumbnail_size; Phase 3 ships small/medium/large.
+    # bound to panel.thumbnail_size: small 16, medium 32, large 64 points a
+    # side, and the two list views are drawn as thumbnails (16 and 64) until
+    # their rows are. Tiles go left to right and wrap.
     # Click gives the active attribute of the selection the tile's gradient,
     # the whole of it: its colours, and where a radial stands. It is one write,
     # so it is one step back. With nothing selected the panel shows it.
@@ -271,7 +279,7 @@ content:
             # Type
             - type: row
               children:
-                - { type: text, content: "Type:", col: 3 }
+                - { type: text, content: "Type:", col: 3, style: { font_size: 10, color: "{{theme.colors.text}}" } }
                 - type: container
                   col: 9
                   layout: row
@@ -304,7 +312,7 @@ content:
             # Stroke sub-mode
             - type: row
               children:
-                - { type: text, content: "Stroke:", col: 3 }
+                - { type: text, content: "Stroke:", col: 3, style: { font_size: 10, color: "{{theme.colors.text}}" } }
                 - type: container
                   col: 9
                   layout: row
@@ -372,7 +380,7 @@ content:
             # Method
             - type: row
               children:
-                - { type: text, content: "Method:", col: 3 }
+                - { type: text, content: "Method:", col: 3, style: { font_size: 10, color: "{{theme.colors.text}}" } }
                 - id: grad_method_dropdown
                   type: select
                   summary: "Method"
@@ -503,7 +511,7 @@ content:
           children:
             - type: row
               children:
-                - { type: text, content: "Opacity:", col: 3 }
+                - { type: text, content: "Opacity:", col: 3, style: { font_size: 10, color: "{{theme.colors.text}}" } }
                 - id: grad_stop_opacity_combo
                   type: combo_box
                   col: 9
@@ -525,7 +533,7 @@ content:
                         - set: { gradient_stop_opacity: "event.value" }
             - type: row
               children:
-                - { type: text, content: "Location:", col: 3 }
+                - { type: text, content: "Location:", col: 3, style: { font_size: 10, color: "{{theme.colors.text}}" } }
                 - id: grad_stop_location_combo
                   type: combo_box
                   col: 9

@@ -18,9 +18,9 @@ displayed tab title resolves through the i18n key `panel_title.opacity`
 ```yaml
 panel:
 - .row:
-  - .col-4: MODE_DROPDOWN
+  - .col-5: MODE_DROPDOWN
   - .col-3: "Opacity:"
-  - .col-4: OPACITY_INPUT
+  - .col-3: OPACITY_INPUT
   - .col-1: OPACITY_DISCLOSURE
 - .row:
   - .col-3: OPACITY_PREVIEW

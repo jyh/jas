@@ -595,7 +595,7 @@ fn leaf_size(n: &Value, avail_w: i64, ctx: &Value) -> i64 {
     let t = node_type(n);
     let st = style(n);
     // B.9: a declared size is the leaf's width and height.
-    let size = size_i(n);
+    let size = size_i(n, ctx);
     let mut w = if let Some(sz) = size {
         sz
     } else if is_fill(t) {
@@ -635,10 +635,10 @@ fn leaf_size(n: &Value, avail_w: i64, ctx: &Value) -> i64 {
 /// height; else an `aspect_ratio` (width / height) gives `w / r`, rounded half
 /// away from zero; else the kind's height. Then `min_height` floors it (B.6
 /// for a leaf, `min_width`'s twin).
-fn leaf_h(n: &Value, w: i64) -> i64 {
+fn leaf_h(n: &Value, w: i64, ctx: &Value) -> i64 {
     let st = style(n);
     let h = resolve_dim(st.get("height").unwrap_or(&Value::Null), 0)
-        .or_else(|| size_i(n))
+        .or_else(|| size_i(n, ctx))
         .unwrap_or_else(|| match aspect_ratio(n) {
             Some(r) => (w as f64 / r).round() as i64,
             None => kind_height(node_type(n)),
@@ -655,9 +655,25 @@ fn aspect_ratio(n: &Value) -> Option<f64> {
     style(n).get("aspect_ratio").and_then(Value::as_f64).filter(|r| *r > 0.0)
 }
 
-/// B.9: a leaf's `style.size` (a number), truncated; else `None`.
-fn size_i(n: &Value) -> Option<i64> {
-    style(n).get("size").and_then(Value::as_f64).map(|f| f as i64)
+/// B.9: a tile's `size` by its name, in points, read in the node's scope as a
+/// bound text is; `None` when it declares none that is known. The one reader:
+/// the plan's, and the web's tile and swatch. The two list views are drawn as
+/// thumbnails until their rows are (GRADIENT.md).
+pub fn named_size(n: &Value, ctx: &Value) -> Option<i64> {
+    let raw = n.get("size").and_then(Value::as_str)?;
+    let name = if raw.contains("{{") { eval_text(raw, ctx) } else { raw.to_string() };
+    match name.as_str() {
+        "small" | "small_list" => Some(16),
+        "medium" => Some(32),
+        "large" | "large_list" => Some(64),
+        _ => None,
+    }
+}
+
+/// B.9: a tile's [`named_size`]; else a leaf's `style.size` (a number),
+/// truncated; else `None`.
+fn size_i(n: &Value, ctx: &Value) -> Option<i64> {
+    named_size(n, ctx).or_else(|| style(n).get("size").and_then(Value::as_f64).map(|f| f as i64))
 }
 
 /// B.8: a child's `style.position` as integer `(x, y)` when it is two numbers;
@@ -858,7 +874,7 @@ fn measure(
         if avail_w > 0 && w > avail_w {
             w = avail_w;
         }
-        let h = leaf_h(n, w);
+        let h = leaf_h(n, w, ctx);
         (
             w,
             h,
@@ -994,12 +1010,12 @@ fn stretch_h(n: &Value, pt: i64, pb: i64) -> Option<i64> {
 
 /// STATUS-flask 705 (2), the reference's `_stretches`: a leaf that declares
 /// no `height`, `size` or `aspect_ratio`.
-fn stretches(n: &Value) -> bool {
+fn stretches(n: &Value, ctx: &Value) -> bool {
     if is_container(n) || node_type(n) == "disclosure" {
         return false;
     }
     resolve_dim(style(n).get("height").unwrap_or(&Value::Null), 0).is_none()
-        && size_i(n).is_none()
+        && size_i(n, ctx).is_none()
         && aspect_ratio(n).is_none()
 }
 
@@ -1109,7 +1125,7 @@ fn flow(
     let stretched: Vec<bool> = children
         .iter()
         .enumerate()
-        .map(|(k, &(_, c))| stretch.is_some() && !placed[k].0.is_empty() && stretches(c))
+        .map(|(k, &(_, c))| stretch.is_some() && !placed[k].0.is_empty() && stretches(c, ctx))
         .collect();
     if stretched.iter().any(|s| *s) {
         let line_h = match stretch {
@@ -1626,6 +1642,63 @@ mod position_and_size_tests {
     fn a_declared_width_and_height_still_apply_after_size() {
         let r = rects(col(json!([btn(json!({"size": 14, "width": 30, "height": 9}))])), 200);
         assert_eq!((r[&vec![0]].2, r[&vec![0]].3), (30, 9));
+    }
+
+    /// The one tile's `(w, h)` in a container, in `ctx`.
+    fn tile_rect(node: Value, ctx: Value) -> (i64, i64) {
+        let out = layout_panel(&json!({"content": col(json!([node]))}), 200, 0, &ctx);
+        let r = out.as_array().unwrap().iter().find(|r| r["path"] == json!([0])).unwrap()["rect"].clone();
+        (r["w"].as_i64().unwrap(), r["h"].as_i64().unwrap())
+    }
+
+    fn tile(kind: &str, size: Value, style: Value) -> Value {
+        json!({"type": kind, "size": size, "style": style})
+    }
+
+    #[test]
+    fn a_named_size_is_a_tiles_width_and_height() {
+        for kind in ["gradient_tile", "color_swatch"] {
+            for (name, px) in [("small", 16), ("medium", 32), ("large", 64), ("small_list", 16), ("large_list", 64)] {
+                assert_eq!(tile_rect(tile(kind, json!(name), json!({})), json!({})), (px, px), "{kind} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_named_size_is_read_in_the_tiles_own_scope() {
+        for (name, px) in [("small", 16), ("medium", 32), ("large", 64)] {
+            let node = tile("gradient_tile", json!("{{panel.thumbnail_size}}"), json!({}));
+            assert_eq!(tile_rect(node, json!({"panel": {"thumbnail_size": name}})), (px, px), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_size_nobody_names_is_no_size() {
+        for size in [json!("huge"), json!(""), json!("{{panel.thumbnail_size}}"), json!(40), Value::Null] {
+            assert_eq!(tile_rect(tile("color_swatch", size.clone(), json!({})), json!({})), (16, 16), "{size}");
+            assert_eq!(tile_rect(tile("gradient_tile", size.clone(), json!({})), json!({})), (200, 24), "{size}");
+        }
+    }
+
+    #[test]
+    fn a_named_size_goes_before_the_styles_and_a_width_after_it() {
+        let t = |size: &str, style: Value| tile_rect(tile("color_swatch", json!(size), style), json!({}));
+        assert_eq!(t("medium", json!({"size": 20})), (32, 32));
+        assert_eq!(t("huge", json!({"size": 20})), (20, 20));
+        assert_eq!(t("medium", json!({"width": 50, "height": 9})), (50, 9));
+    }
+
+    #[test]
+    fn tiles_wrap_by_their_named_size() {
+        let out = layout_panel(&json!({"content": {"type": "container", "layout": "wrap", "style": {"gap": 2},
+                                                   "foreach": {"source": "data.tiles", "as": "g"},
+                                                   "do": tile("gradient_tile", json!("{{panel.thumbnail_size}}"), json!({}))}}),
+                               200, 0, &json!({"panel": {"thumbnail_size": "large"}, "data": {"tiles": [{}, {}, {}, {}]}}));
+        let at = |i: i64| {
+            let r = out.as_array().unwrap().iter().find(|r| r["path"] == json!([i])).unwrap()["rect"].clone();
+            (r["x"].as_i64().unwrap(), r["y"].as_i64().unwrap())
+        };
+        assert_eq!([at(0), at(1), at(2), at(3)], [(0, 0), (66, 0), (132, 0), (0, 66)]);
     }
 
     /// ROW 62 (STATUS-flask §703), the reference's

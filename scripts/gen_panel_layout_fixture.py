@@ -126,14 +126,14 @@ _LAYERS_CTX = {
 }
 
 _GRADIENT_CTX = {
-    "panel": {"active_library_id": "lib1", "thumbnail_size": 32},
+    "panel": {"active_library_id": "lib1", "thumbnail_size": "large"},
     "data": {"gradient_libraries": {"lib1": {"gradients": [{}, {}, {}, {}, {}, {}, {}, {}]}}},
 }
 
 # brushes + swatches: outer column foreach over open libraries -> a disclosure
 # section per library -> inner WRAP foreach of brush/swatch tiles.
 _BRUSHES_CTX = {
-    "panel": {"open_libraries": [{"id": "lib1"}], "thumbnail_size": 24},
+    "panel": {"open_libraries": [{"id": "lib1"}], "thumbnail_size": "small"},
     "data": {"brush_libraries": {"lib1": {"name": "Calligraphic", "brushes": [
         {"name": "5 pt Round", "slug": "r5"},
         {"name": "3 pt Flat", "slug": "f3"},
@@ -142,7 +142,7 @@ _BRUSHES_CTX = {
 }
 
 _SWATCHES_CTX = {
-    "panel": {"open_libraries": [{"id": "lib1"}], "thumbnail_size": 16},
+    "panel": {"open_libraries": [{"id": "lib1"}], "thumbnail_size": "small"},
     "data": {"swatch_libraries": {"lib1": {"name": "Default", "swatches": [
         {} for _ in range(10)
     ]}}},
@@ -173,6 +173,13 @@ SEED = [
 ] + [
     ("character@snap_hidden", "character_panel_content", 228, _AVAIL_H,
      {"panel": {"snap_to_glyph_visible": False}}),
+] + [
+    # A library's tiles at the sizes that are not the panel's default (B.9):
+    # the scope holds the NAME, as the app's state does.
+    (f"{panel}@{size}", f"{panel}_panel_content", 228, _AVAIL_H,
+     {**_CTX[panel], "panel": {**_CTX[panel]["panel"], "thumbnail_size": size}})
+    for panel, size in (("gradient", "small"), ("gradient", "medium"),
+                        ("swatches", "medium"), ("swatches", "large"))
 ]
 
 # Layout panes, at the size the layout declares (`default_position`). The
@@ -260,7 +267,7 @@ _BV_SWATCHES = {
             {"id": "lib2", "collapsed": True},
         ],
         "selected_swatches": ["lib1:0"],
-        "thumbnail_size": 16,
+        "thumbnail_size": "small",
     },
     "active_document": {"recent_colors": ["#ff0000"]},
     "data": {
@@ -329,7 +336,7 @@ _BV_SWATCHES_MULTI = {
             {"id": "lib2", "collapsed": True},
         ],
         "selected_swatches": ["lib1:0", "lib1:1", "lib2:0"],
-        "thumbnail_size": 16,
+        "thumbnail_size": "small",
     },
     "active_document": {"recent_colors": []},
     "data": {
@@ -359,7 +366,7 @@ _BV_SWATCHES_NESTED = {
     "panel": {
         "open_libraries": [{"id": "lib1", "collapsed": False}],
         "selected_swatches": [["lib1:0", "lib1:1"], [], ["lib2:0", ["deep"]]],
-        "thumbnail_size": 16,
+        "thumbnail_size": "small",
     },
     "active_document": {"recent_colors": []},
     "data": {
