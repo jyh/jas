@@ -2177,6 +2177,68 @@ class Cause12TspanCharacterAttrsTest(absltest.TestCase):
         reopened = svg_to_document(saved)
         self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
 
+    def test_tspan_string_attrs_escape_quotes_in_json_and_svg(self):
+        import json
+        from geometry.test_json import document_to_test_json
+
+        val = 'a "b" & <c>'
+        escaped = 'a &quot;b&quot; &amp; &lt;c&gt;'
+        cases = (
+            ("jas:style-name", "style_name"),
+            ("jas:aa-mode", "jas_aa_mode"),
+            ("jas:kerning-mode", "jas_kerning_mode"),
+            ("font-variant", "font_variant"),
+            ("text-transform", "text_transform"),
+            ("text-rendering", "text_rendering"),
+            ("xml:lang", "xml_lang"),
+            ("font-family", "font_family"),
+            ("font-weight", "font_weight"),
+            ("font-style", "font_style"),
+            ("jas:list-style", "jas_list_style"),
+            ("jas:role", "jas_role"),
+            ("text-align", "text_align"),
+            ("text-align-last", "text_align_last"),
+            ("jas:single-word-justify", "jas_single_word_justify"),
+        )
+        for svg_attr, json_key in cases:
+            with self.subTest(attr=svg_attr):
+                svg = (
+                    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100">'
+                    '<g><text x="1" y="9" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)"'
+                    ' stroke="none" xml:space="preserve">'
+                    f'<tspan {svg_attr}="{escaped}">one</tspan>'
+                    '</text></g></svg>'
+                )
+                doc = svg_to_document(svg)
+                canon = document_to_test_json(doc)
+                parsed = json.loads(canon)
+                span_json = parsed["layers"][0]["children"][0]["tspans"][0]
+                self.assertEqual(span_json[json_key], val)
+                saved = document_to_svg(doc)
+                reopened = svg_to_document(saved)
+                self.assertEqual(len(reopened.layers[0].children), 1)
+                self.assertEqual(document_to_test_json(reopened), canon)
+
+    def test_tspan_empty_xml_lang_is_empty_string_not_none(self):
+        from geometry.test_json import document_to_test_json
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<g><text x="1" y="9" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)"'
+            ' stroke="none" xml:space="preserve">'
+            '<tspan xml:lang="">A</tspan><tspan>B</tspan>'
+            '</text></g></svg>'
+        )
+        doc = svg_to_document(svg)
+        t0, t1 = doc.layers[0].children[0].tspans
+        self.assertEqual(t0.xml_lang, "")
+        self.assertIsNone(t1.xml_lang)
+        reopened = svg_to_document(document_to_svg(doc))
+        r0, r1 = reopened.layers[0].children[0].tspans
+        self.assertEqual(r0.xml_lang, "")
+        self.assertIsNone(r1.xml_lang)
+        self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
+
 
 if __name__ == "__main__":
     absltest.main()

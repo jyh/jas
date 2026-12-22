@@ -9,7 +9,7 @@ import json
 import math
 import re
 import xml.etree.ElementTree as ET
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape as _sax_escape
 
 from document.document import Document
 from geometry.normalize import dedupe_element_ids, normalize_document
@@ -132,7 +132,7 @@ def _name_attr(name: str | None) -> str:
     """
     if not name:
         return ""
-    return f' inkscape:label="{escape(name)}"'
+    return f' inkscape:label="{_escape_xml(name)}"'
 
 
 def _id_lock_attrs(eid: str | None, locked: bool) -> str:
@@ -145,7 +145,7 @@ def _id_lock_attrs(eid: str | None, locked: bool) -> str:
     forgets it fails at the call instead of silently dropping the lock.
     Mirrors the Rust ``id_lock_attrs``.
     """
-    out = f' id="{escape(eid)}"' if eid else ""
+    out = f' id="{_escape_xml(eid)}"' if eid else ""
     if locked:
         out += ' jas:locked="true"'
     return out
@@ -170,11 +170,17 @@ def _layer_color_attr(color: str | None) -> str:
     only when it has one. Other SVG editors ignore the attribute, so the
     colour survives a jas round trip and not a foreign save. Mirrors the
     Rust ``layer_color_attr``."""
-    return f' jas:layer-color="{color}"' if color is not None else ""
+    return f' jas:layer-color="{_escape_xml(color)}"' if color is not None else ""
 
 
-# An attribute value is double-quoted, so a JSON value's quotes must be escaped.
+# An attribute value is double-quoted, so double quotes must be escaped too.
 _QUOTE = {'"': "&quot;"}
+
+
+def _escape_xml(s: str) -> str:
+    """Escape XML special characters including double quotes, matching Rust
+    ``escape_xml``. Used for every string emitted into XML by this serializer."""
+    return _sax_escape(s, _QUOTE)
 
 
 def _stroke_profile_attrs(width_points, stroke_brush: str | None,
@@ -190,9 +196,9 @@ def _stroke_profile_attrs(width_points, stroke_brush: str | None,
                            for w in width_points)
         out += f' jas:width-points="{triples}"'
     if stroke_brush:
-        out += f' jas:stroke-brush="{escape(stroke_brush, _QUOTE)}"'
+        out += f' jas:stroke-brush="{_escape_xml(stroke_brush)}"'
     if stroke_brush_overrides:
-        out += f' jas:stroke-brush-overrides="{escape(stroke_brush_overrides, _QUOTE)}"'
+        out += f' jas:stroke-brush-overrides="{_escape_xml(stroke_brush_overrides)}"'
     return out
 
 
@@ -210,16 +216,16 @@ def _tspan_svg(t) -> str:
         else:
             attrs += _fill_attrs(t.fill)
     if t.font_family is not None:
-        attrs += f' font-family="{escape(t.font_family)}"'
+        attrs += f' font-family="{_escape_xml(t.font_family)}"'
     if t.font_size is not None:
         attrs += f' font-size="{_fmt(_px(t.font_size))}"'
     if t.font_weight is not None:
-        attrs += f' font-weight="{escape(t.font_weight)}"'
+        attrs += f' font-weight="{_escape_xml(t.font_weight)}"'
     if t.font_style is not None:
-        attrs += f' font-style="{escape(t.font_style)}"'
+        attrs += f' font-style="{_escape_xml(t.font_style)}"'
     if t.text_decoration is not None and t.text_decoration:
         joined = " ".join(t.text_decoration)
-        attrs += f' text-decoration="{escape(joined)}"'
+        attrs += f' text-decoration="{_escape_xml(joined)}"'
     # Per-tspan rotation. Our model stores a single float per tspan,
     # so per-glyph varying rotations require each glyph to live in
     # its own tspan (enforced by the Touch Type tool). SVG's
@@ -245,14 +251,14 @@ def _tspan_svg(t) -> str:
         ("jas:kerning-mode", t.jas_kerning_mode),
     ):
         if val is not None:
-            attrs += f' {attr_name}="{escape(val)}"'
+            attrs += f' {attr_name}="{_escape_xml(val)}"'
     if t.jas_fractional_widths is not None:
         attrs += f' jas:fractional-widths="{"true" if t.jas_fractional_widths else "false"}"'
     if t.jas_no_break is not None:
         attrs += f' jas:no-break="{"true" if t.jas_no_break else "false"}"'
     attrs += _transform_attr(t.transform)
     if t.jas_role is not None:
-        attrs += f' jas:role="{escape(t.jas_role)}"'
+        attrs += f' jas:role="{_escape_xml(t.jas_role)}"'
     if t.jas_left_indent is not None:
         attrs += f' jas:left-indent="{_fmt(t.jas_left_indent)}"'
     if t.jas_right_indent is not None:
@@ -262,14 +268,14 @@ def _tspan_svg(t) -> str:
     if t.jas_hanging_punctuation is not None:
         attrs += f' jas:hanging-punctuation="{"true" if t.jas_hanging_punctuation else "false"}"'
     if t.jas_list_style is not None:
-        attrs += f' jas:list-style="{escape(t.jas_list_style)}"'
+        attrs += f' jas:list-style="{_escape_xml(t.jas_list_style)}"'
     # Phase 1b1 panel-surface remainder. text-align / text-align-last /
     # text-indent serialise as bare CSS-style attribute names; the
     # spacing pair is jas-namespaced.
     if t.text_align is not None:
-        attrs += f' text-align="{escape(t.text_align)}"'
+        attrs += f' text-align="{_escape_xml(t.text_align)}"'
     if t.text_align_last is not None:
-        attrs += f' text-align-last="{escape(t.text_align_last)}"'
+        attrs += f' text-align-last="{_escape_xml(t.text_align_last)}"'
     if t.text_indent is not None:
         attrs += f' text-indent="{_fmt(t.text_indent)}"'
     if t.jas_space_before is not None:
@@ -298,7 +304,7 @@ def _tspan_svg(t) -> str:
     if t.jas_auto_leading is not None:
         attrs += f' jas:auto-leading="{_fmt(t.jas_auto_leading)}"'
     if t.jas_single_word_justify is not None:
-        attrs += f' jas:single-word-justify="{escape(t.jas_single_word_justify)}"'
+        attrs += f' jas:single-word-justify="{_escape_xml(t.jas_single_word_justify)}"'
     if t.jas_hyphenate_min_word is not None:
         attrs += f' jas:hyphenate-min-word="{_fmt(t.jas_hyphenate_min_word)}"'
     if t.jas_hyphenate_min_before is not None:
@@ -313,7 +319,7 @@ def _tspan_svg(t) -> str:
         attrs += f' jas:hyphenate-bias="{_fmt(t.jas_hyphenate_bias)}"'
     if t.jas_hyphenate_capitalized is not None:
         attrs += f' jas:hyphenate-capitalized="{"true" if t.jas_hyphenate_capitalized else "false"}"'
-    return f"<tspan{attrs}>{escape(t.content)}</tspan>"
+    return f"<tspan{attrs}>{_escape_xml(t.content)}</tspan>"
 
 
 def _text_extra_attrs(elem) -> str:
@@ -322,7 +328,7 @@ def _text_extra_attrs(elem) -> str:
     when non-empty (per CHARACTER.md's identity-omission rule).
     """
     def attr(name: str, v: str) -> str:
-        return f' {name}="{escape(v)}"' if v else ""
+        return f' {name}="{_escape_xml(v)}"' if v else ""
     return "".join([
         attr("text-transform", elem.text_transform),
         attr("font-variant", elem.font_variant),
@@ -831,7 +837,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                   tool_origin=tool_origin,
                   name=name, id=eid):
             tool_origin_attr = (
-                f' jas:tool-origin="{escape(tool_origin)}"'
+                f' jas:tool-origin="{_escape_xml(tool_origin)}"'
                 if tool_origin else ""
             )
             # `fill-rule` only when it is not the SVG default (nonzero).
@@ -851,9 +857,9 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             elem_tp = elem
             offset_attr = (f' startOffset="{_fmt(elem_tp.start_offset * 100)}%"'
                            if elem_tp.start_offset > 0 else "")
-            fw_attr = f' font-weight="{elem_tp.font_weight}"' if elem_tp.font_weight != "normal" else ""
-            fst_attr = f' font-style="{elem_tp.font_style}"' if elem_tp.font_style != "normal" else ""
-            td_attr = (f' text-decoration="{elem_tp.text_decoration}"'
+            fw_attr = f' font-weight="{_escape_xml(elem_tp.font_weight)}"' if elem_tp.font_weight != "normal" else ""
+            fst_attr = f' font-style="{_escape_xml(elem_tp.font_style)}"' if elem_tp.font_style != "normal" else ""
+            td_attr = (f' text-decoration="{_escape_xml(elem_tp.text_decoration)}"'
                        if elem_tp.text_decoration not in ("none", "") else "")
             extra = _text_extra_attrs(elem_tp)
             # Pre-Tspan-compatible emission: a single no-override tspan
@@ -863,14 +869,14 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             # stable across round-trips (TSPAN.md SVG serialization).
             tp_is_flat = len(elem_tp.tspans) == 1 and elem_tp.tspans[0].has_no_overrides()
             if tp_is_flat:
-                tp_body = escape(elem_tp.content)
+                tp_body = _escape_xml(elem_tp.content)
                 tp_space = ""
             else:
                 tp_body = "".join(_tspan_svg(t) for t in elem_tp.tspans)
                 tp_space = ' xml:space="preserve"'
             return (f'{indent}<text'
                     f'{_fill_attrs(elem_tp.fill)}{_stroke_attrs(elem_tp.stroke)}'
-                    f' font-family="{escape(elem_tp.font_family)}"'
+                    f' font-family="{_escape_xml(elem_tp.font_family)}"'
                     f' font-size="{_fmt(_px(elem_tp.font_size))}"'
                     f'{fw_attr}{fst_attr}{td_attr}{extra}'
                     f'{_opacity_attr(elem_tp.opacity)}{_transform_attr(elem_tp.transform)}'
@@ -886,13 +892,13 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 area_attrs = (f' style="inline-size: {_fmt(_px(elem_t.width))}px;'
                               f' white-space: pre-wrap;"'
                               f' jas:box-height="{_fmt(_px(elem_t.height))}"')
-            fw_attr = f' font-weight="{elem_t.font_weight}"' if elem_t.font_weight != "normal" else ""
-            fst_attr = f' font-style="{elem_t.font_style}"' if elem_t.font_style != "normal" else ""
-            td_attr = (f' text-decoration="{elem_t.text_decoration}"'
+            fw_attr = f' font-weight="{_escape_xml(elem_t.font_weight)}"' if elem_t.font_weight != "normal" else ""
+            fst_attr = f' font-style="{_escape_xml(elem_t.font_style)}"' if elem_t.font_style != "normal" else ""
+            td_attr = (f' text-decoration="{_escape_xml(elem_t.text_decoration)}"'
                        if elem_t.text_decoration not in ("none", "") else "")
             extra = _text_extra_attrs(elem_t)
             anchor_attr = (
-                f' text-anchor="{escape(elem_t.text_anchor)}"'
+                f' text-anchor="{_escape_xml(elem_t.text_anchor)}"'
                 if elem_t.text_anchor else ""
             )
             # SVG `y` is the baseline of the first line; internally `y`
@@ -901,13 +907,13 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             svg_y = elem_t.y + elem_t.font_size * 0.8
             is_flat = len(elem_t.tspans) == 1 and elem_t.tspans[0].has_no_overrides()
             if is_flat:
-                body = escape(elem_t.content)
+                body = _escape_xml(elem_t.content)
                 space_attr = ""
             else:
                 body = "".join(_tspan_svg(t) for t in elem_t.tspans)
                 space_attr = ' xml:space="preserve"'
             return (f'{indent}<text x="{_fmt(_px(elem_t.x))}" y="{_fmt(_px(svg_y))}"'
-                    f' font-family="{escape(elem_t.font_family)}"'
+                    f' font-family="{_escape_xml(elem_t.font_family)}"'
                     f' font-size="{_fmt(_px(elem_t.font_size))}"'
                     f'{fw_attr}{fst_attr}{td_attr}{extra}{anchor_attr}'
                     f'{area_attrs}'
@@ -918,7 +924,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
 
         case Layer(children=children, name=name, opacity=opacity,
                    transform=transform, id=eid):
-            label = f' inkscape:label="{escape(name)}"' if name else ""
+            label = f' inkscape:label="{_escape_xml(name)}"' if name else ""
             lines = [f'{indent}<g inkscape:groupmode="layer"{label}{_opacity_attr(opacity)}{_transform_attr(transform)}{_id_lock_attrs(eid, elem.locked)}{_container_blend_attrs(elem.isolated_blending, elem.knockout_group)}{_layer_color_attr(elem.color)}>']
             for child in children:
                 lines.append(_element_svg(child, indent + "  "))
@@ -971,10 +977,10 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             if elem.fill is not None or elem.stroke is not None or instance_transform is not None or hidden_orig:
                 from geometry import test_json
                 own = "".join(
-                    f' data-jas-own-{key}="{escape(value, _QUOTE)}"' for key, value in (
+                    f' data-jas-own-{key}="{_escape_xml(value)}"' for key, value in (
                         ("fill", elem.fill and test_json._fill_json(elem.fill)),
                         ("stroke", elem.stroke and test_json._stroke_json(elem.stroke))) if value)
-                head = (f'{indent}<g data-jas-live="reference" data-jas-target="{escape(target)}"'
+                head = (f'{indent}<g data-jas-live="reference" data-jas-target="{_escape_xml(target)}"'
                         f'{own}{_instance_transform_attr(instance_transform)}{attrs}>')
                 drawn = elem.drawn(_EXPORT_ORIGINALS) if _EXPORT_ORIGINALS is not None else None
                 if drawn is not None:
@@ -985,7 +991,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                         _EXPORT_ORIGINALS.inside.pop()
                     return f'{head}\n{child_svg}\n{indent}</g>'
                 return f'{head}</g>'
-            return f'{indent}<use href="#{escape(target)}"{attrs}/>'
+            return f'{indent}<use href="#{_escape_xml(target)}"{attrs}/>'
 
         case RecordedElem(inputs=inputs, opacity=opacity,
                           transform=transform, id=eid):
@@ -993,8 +999,8 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                      f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(elem.name)}')
             return (f'{indent}<g data-jas-live="recorded"'
-                    f' data-jas-inputs="{escape(",".join(inputs))}"'
-                    f' data-jas-ops="{escape(test_json.ops_json(elem.ops), _QUOTE)}"'
+                    f' data-jas-inputs="{_escape_xml(",".join(inputs))}"'
+                    f' data-jas-ops="{_escape_xml(test_json.ops_json(elem.ops))}"'
                     f'{_own_paint(elem)}{attrs}></g>')
 
         case GeneratedElem(concept_id=concept_id, params=params,
@@ -1003,8 +1009,8 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             attrs = (f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                      f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(elem.name)}')
             return (f'{indent}<g data-jas-live="generated"'
-                    f' data-jas-concept="{escape(concept_id)}"'
-                    f' data-jas-params="{escape(test_json._canonical_value(params), _QUOTE)}"'
+                    f' data-jas-concept="{_escape_xml(concept_id)}"'
+                    f' data-jas-params="{_escape_xml(test_json._canonical_value(params))}"'
                     f'{_own_paint(elem)}{attrs}></g>')
 
         case TransformedElem(child=child, matrix=matrix,
@@ -1099,9 +1105,9 @@ def _bool_str(b: bool) -> str:
 def _color_management_to_xml(c, indent: str) -> str:
     return (
         f'{indent}<jas:color-management'
-        f' document-profile="{escape(c.document_profile)}"'
+        f' document-profile="{_escape_xml(c.document_profile)}"'
         f' color-handling="{c.color_handling.value}"'
-        f' printer-profile="{escape(c.printer_profile)}"'
+        f' printer-profile="{_escape_xml(c.printer_profile)}"'
         f' rendering-intent="{c.rendering_intent.value}"'
         f' preserve-rgb-numbers="{_bool_str(c.preserve_rgb_numbers)}"'
         f'/>'
@@ -1124,7 +1130,7 @@ def _graphics_to_xml(g, indent: str) -> str:
 def _ink_override_to_xml(ink, indent: str) -> str:
     return (
         f'{indent}<jas:ink'
-        f' name="{escape(ink.name)}"'
+        f' name="{_escape_xml(ink.name)}"'
         f' print="{_bool_str(ink.print)}"'
         f' frequency="{_fmt(ink.frequency)}"'
         f' angle="{_fmt(ink.angle)}"'
@@ -1140,7 +1146,7 @@ def _output_to_xml(o, indent: str) -> str:
         f' mode="{o.mode.value}"'
         f' emulsion="{o.emulsion.value}"'
         f' image-polarity="{o.image_polarity.value}"'
-        f' printer-resolution="{escape(o.printer_resolution)}"'
+        f' printer-resolution="{_escape_xml(o.printer_resolution)}"'
         f' convert-spot-to-process="{_bool_str(o.convert_spot_to_process)}"'
         f' overprint-black="{_bool_str(o.overprint_black)}"'
         f'>'
@@ -1175,8 +1181,8 @@ def _document_setup_to_xml(s, indent: str) -> str:
         f' show-images-outline="{_bool_str(s.show_images_outline)}"'
         f' highlight-substituted-glyphs="{_bool_str(s.highlight_substituted_glyphs)}"'
         f' grid-size="{_fmt(s.grid_size)}"'
-        f' grid-color="{escape(s.grid_color)}"'
-        f' paper-color="{escape(s.paper_color)}"'
+        f' grid-color="{_escape_xml(s.grid_color)}"'
+        f' paper-color="{_escape_xml(s.paper_color)}"'
         f' simulate-colored-paper="{_bool_str(s.simulate_colored_paper)}"'
         f' transparency-flattener-preset="{s.transparency_flattener_preset.value}"'
         f' discard-white-overprint="{_bool_str(s.discard_white_overprint)}"'
@@ -1209,12 +1215,12 @@ def _print_preferences_to_xml(p, indent: str) -> str:
     inner = indent + "  "
     parts = [
         f'{indent}<jas:print-preferences',
-        f' preset-name="{escape(p.preset_name)}"',
+        f' preset-name="{_escape_xml(p.preset_name)}"',
         f' copies="{p.copies}"',
         f' collate="{_bool_str(p.collate)}"',
         f' reverse-order="{_bool_str(p.reverse_order)}"',
         f' artboard-range-mode="{p.artboard_range_mode.value}"',
-        f' artboard-range="{escape(p.artboard_range)}"',
+        f' artboard-range="{_escape_xml(p.artboard_range)}"',
         f' ignore-artboards="{_bool_str(p.ignore_artboards)}"',
         f' skip-blank-artboards="{_bool_str(p.skip_blank_artboards)}"',
         f' media-size="{p.media_size.value}"',
@@ -1230,11 +1236,11 @@ def _print_preferences_to_xml(p, indent: str) -> str:
         f' custom-scale="{_fmt(p.custom_scale)}"',
         f' tile-overlap-h="{_fmt(p.tile_overlap_h)}"',
         f' tile-overlap-v="{_fmt(p.tile_overlap_v)}"',
-        f' tile-range="{escape(p.tile_range)}"',
+        f' tile-range="{_escape_xml(p.tile_range)}"',
     ]
     header = "".join(parts)
     if p.printer_name is not None:
-        header += f' printer-name="{escape(p.printer_name)}"'
+        header += f' printer-name="{_escape_xml(p.printer_name)}"'
     return (
         f'{header}>\n'
         f'{_marks_and_bleed_to_xml(p.marks_and_bleed, inner)}\n'
@@ -2699,10 +2705,9 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
     font_variant = node.get("font-variant")
     text_transform = node.get("text-transform")
     text_rendering = node.get("text-rendering")
-    xml_lang = (
-        node.get("{http://www.w3.org/XML/1998/namespace}lang")
-        or node.get("xml:lang")
-    )
+    xml_lang = node.get("{http://www.w3.org/XML/1998/namespace}lang")
+    if xml_lang is None:
+        xml_lang = node.get("xml:lang")
     style_name = _jas_get(node, "style-name")
     jas_aa_mode = _jas_get(node, "aa-mode")
     jas_kerning_mode = _jas_get(node, "kerning-mode")

@@ -330,7 +330,7 @@ def _text_decoration_array_json(td: str) -> str:
     Empty string or ``"none"`` produces ``[]``. Matches Rust's
     canonical form."""
     tokens = sorted({t for t in td.split() if t and t != "none"})
-    return "[" + ",".join(f'"{t}"' for t in tokens) + "]"
+    return _json_array([_json_string(t) for t in tokens])
 
 
 _PARAGRAPH_KEYS = (
@@ -440,7 +440,7 @@ def _tspan_json(t) -> str:
     else:
         members = sorted(t.text_decoration)
         o._entries.append(("text_decoration",
-            "[" + ",".join(f'"{m}"' for m in members) + "]"))
+            _json_array([_json_string(m) for m in members])))
     o._entries.append(("text_rendering", _null_or_str(t.text_rendering)))
     o._entries.append(("text_transform", _null_or_str(t.text_transform)))
     o.null("transform")  # transform on tspan omitted for now
@@ -484,7 +484,7 @@ def _null_or_num(v):
 
 
 def _null_or_str(v):
-    return "null" if v is None else f'"{v}"'
+    return "null" if v is None else _json_string(v)
 
 
 def _null_or_bool(v):
