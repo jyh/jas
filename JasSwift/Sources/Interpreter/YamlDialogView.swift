@@ -461,7 +461,9 @@ struct YamlDialogOverlay: View {
                 onStoreDialogClosed: { dialogState = nil }
             )
                 .foregroundColor(SwiftUI.Color(nsColor: theme.text))
-                .padding(4)
+                // The content's own `padding` insets it (row 670). A dialog's
+                // rows start at its left edge, not at the middle of what is left.
+                .frame(maxWidth: isModal(ds) ? .infinity : nil, alignment: .topLeading)
                 // Row 275 (c): the dialog's body is one AX element CONTAINING
                 // its widgets, named `<dialog id>_dialog`, so a level-2 driver
                 // addresses a dialog step's widget inside the open dialog.

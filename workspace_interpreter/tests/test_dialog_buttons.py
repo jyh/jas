@@ -56,3 +56,13 @@ def test_every_dialog_with_buttons_ends_in_a_row_of_them():
                 assert n.get("layout") == "row", name
                 rows += 1
     assert rows >= 20, rows
+
+
+def test_an_indent_is_said_in_the_word_the_apps_read():
+    """`padding_left` was written on seven boxes and read by no app, so the
+    Eyedropper's parts stood level with the switch they belong to."""
+    with open(WORKSPACE, encoding="utf-8") as f:
+        workspace = json.load(f)
+    words = {k for part in ("dialogs", "panels", "layout") for n in _nodes(workspace.get(part, {}))
+             for k in _style(n) if k.startswith("padding")}
+    assert words == {"padding"}, sorted(words)

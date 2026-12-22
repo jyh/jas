@@ -6,7 +6,7 @@
   "plan": {
     "chrome": [],
     "containers": [],
-    "height": 519,
+    "height": 549,
     "hidden": [],
     "icons": {
       "chain_broken": {
@@ -275,12 +275,13 @@
         "path": [
           2,
           2,
+          0,
           0
         ],
         "rect": {
           "h": 16,
           "w": 16,
-          "x": 1,
+          "x": 2,
           "y": 82
         },
         "static": {
@@ -358,13 +359,14 @@
         ],
         "path": [
           2,
-          3,
-          0
+          2,
+          0,
+          1
         ],
         "rect": {
           "h": 28,
           "w": 28,
-          "x": 0,
+          "x": 22,
           "y": 76
         },
         "static": {
@@ -387,7 +389,7 @@
         "options": null,
         "path": [
           2,
-          4,
+          3,
           0
         ],
         "rect": {
@@ -414,7 +416,7 @@
         "options": null,
         "path": [
           2,
-          5,
+          4,
           0
         ],
         "rect": {
@@ -566,7 +568,7 @@
           "h": 20,
           "w": 120,
           "x": 16,
-          "y": 145
+          "y": 144
         },
         "static": {
           "content": "Orientation:"
@@ -607,8 +609,8 @@
         "rect": {
           "h": 20,
           "w": 52,
-          "x": 5,
-          "y": 145
+          "x": -6,
+          "y": 144
         },
         "static": {
           "summary": "Orientation"
@@ -629,15 +631,15 @@
         },
         "options": null,
         "path": [
-          4,
-          3,
+          5,
+          0,
           0
         ],
         "rect": {
           "h": 20,
           "w": 50,
-          "x": 0,
-          "y": 145
+          "x": 16,
+          "y": 175
         },
         "static": {
           "content": "Fill:"
@@ -681,15 +683,15 @@
           }
         ],
         "path": [
-          4,
-          4,
+          5,
+          1,
           0
         ],
         "rect": {
           "h": 20,
           "w": 80,
-          "x": -4,
-          "y": 145
+          "x": 6,
+          "y": 175
         },
         "static": {
           "summary": "Fill"
@@ -710,15 +712,15 @@
         "numbers": {},
         "options": null,
         "path": [
-          4,
           5,
+          2,
           0
         ],
         "rect": {
           "h": 22,
           "w": 22,
-          "x": -11,
-          "y": 144
+          "x": -10,
+          "y": 174
         },
         "static": {
           "summary": "Artboard fill"
@@ -737,13 +739,13 @@
         "numbers": {},
         "options": null,
         "path": [
-          5
+          6
         ],
         "rect": {
           "h": 1,
           "w": 0,
           "x": 16,
-          "y": 176
+          "y": 206
         },
         "static": {
           "orientation": "horizontal"
@@ -762,13 +764,13 @@
         },
         "options": null,
         "path": [
-          6
+          7
         ],
         "rect": {
           "h": 20,
           "w": 70,
           "x": 16,
-          "y": 187
+          "y": 217
         },
         "static": {
           "content": "Display"
@@ -785,13 +787,13 @@
         "numbers": {},
         "options": null,
         "path": [
-          7
+          8
         ],
         "rect": {
           "h": 20,
           "w": 180,
           "x": 16,
-          "y": 217
+          "y": 247
         },
         "static": {
           "label": "Show Center Mark"
@@ -810,13 +812,13 @@
         "numbers": {},
         "options": null,
         "path": [
-          8
+          9
         ],
         "rect": {
           "h": 20,
           "w": 180,
           "x": 16,
-          "y": 247
+          "y": 277
         },
         "static": {
           "label": "Show Cross Hairs"
@@ -835,13 +837,13 @@
         "numbers": {},
         "options": null,
         "path": [
-          9
+          10
         ],
         "rect": {
           "h": 20,
           "w": 230,
           "x": 16,
-          "y": 277
+          "y": 307
         },
         "static": {
           "label": "Show Video Safe Areas"
@@ -862,7 +864,7 @@
         },
         "options": null,
         "path": [
-          10,
+          11,
           0,
           0
         ],
@@ -870,7 +872,7 @@
           "h": 20,
           "w": 310,
           "x": 16,
-          "y": 307
+          "y": 337
         },
         "static": {
           "content": "Video Ruler Pixel Aspect Ratio:"
@@ -889,7 +891,7 @@
         "numbers": {},
         "options": null,
         "path": [
-          10,
+          11,
           1,
           0
         ],
@@ -897,7 +899,7 @@
           "h": 20,
           "w": 80,
           "x": -9,
-          "y": 307
+          "y": 337
         },
         "static": {
           "summary": "Video Ruler Pixel Aspect Ratio"
@@ -916,13 +918,13 @@
         "numbers": {},
         "options": null,
         "path": [
-          11
+          12
         ],
         "rect": {
           "h": 1,
           "w": 0,
           "x": 16,
-          "y": 337
+          "y": 367
         },
         "static": {
           "orientation": "horizontal"
@@ -941,13 +943,13 @@
         },
         "options": null,
         "path": [
-          12
+          13
         ],
         "rect": {
           "h": 20,
           "w": 60,
           "x": 16,
-          "y": 348
+          "y": 378
         },
         "static": {
           "content": "Global"
@@ -964,13 +966,13 @@
         "numbers": {},
         "options": null,
         "path": [
-          13
+          14
         ],
         "rect": {
           "h": 20,
           "w": 300,
           "x": 16,
-          "y": 378
+          "y": 408
         },
         "static": {
           "label": "Fade region outside Artboard"
@@ -989,13 +991,13 @@
         "numbers": {},
         "options": null,
         "path": [
-          14
+          15
         ],
         "rect": {
           "h": 20,
           "w": 230,
           "x": 16,
-          "y": 408
+          "y": 438
         },
         "static": {
           "label": "Update while dragging"
@@ -1015,13 +1017,13 @@
         "numbers": {},
         "options": null,
         "path": [
-          15
+          16
         ],
         "rect": {
           "h": 1,
           "w": 0,
           "x": 16,
-          "y": 438
+          "y": 468
         },
         "static": {
           "orientation": "horizontal"
@@ -1040,13 +1042,13 @@
         },
         "options": null,
         "path": [
-          16
+          17
         ],
         "rect": {
           "h": 20,
           "w": 120,
           "x": 16,
-          "y": 449
+          "y": 479
         },
         "static": {},
         "type": "text",
@@ -1065,14 +1067,14 @@
         "numbers": {},
         "options": null,
         "path": [
-          17,
+          18,
           0
         ],
         "rect": {
           "h": 24,
           "w": 76,
           "x": 16,
-          "y": 479
+          "y": 509
         },
         "static": {
           "label": "Delete"
@@ -1091,14 +1093,14 @@
         "numbers": {},
         "options": null,
         "path": [
-          17,
+          18,
           1
         ],
         "rect": {
           "h": 0,
           "w": 0,
           "x": 100,
-          "y": 491
+          "y": 521
         },
         "static": {},
         "type": "spacer",
@@ -1115,14 +1117,14 @@
         "numbers": {},
         "options": null,
         "path": [
-          17,
+          18,
           2
         ],
         "rect": {
           "h": 24,
           "w": 76,
           "x": 108,
-          "y": 479
+          "y": 509
         },
         "static": {
           "label": "Cancel"
@@ -1141,14 +1143,14 @@
         "numbers": {},
         "options": null,
         "path": [
-          17,
+          18,
           3
         ],
         "rect": {
           "h": 24,
           "w": 36,
           "x": 192,
-          "y": 479
+          "y": 509
         },
         "static": {
           "label": "OK"
@@ -1161,5 +1163,5 @@
     "withheld": []
   },
   "summary": "Artboard Options",
-  "width": 380
+  "width": 400
 }

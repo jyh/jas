@@ -5273,7 +5273,6 @@
         "bind": [],
         "style": [
           "font_size",
-          "padding_left",
           "width"
         ]
       },
@@ -5370,7 +5369,6 @@
         "bind": [],
         "style": [
           "font_size",
-          "padding_left",
           "width"
         ]
       },
@@ -5567,7 +5565,6 @@
         "bind": [],
         "style": [
           "font_size",
-          "padding_left",
           "width"
         ]
       },
@@ -5953,7 +5950,7 @@
         "bind": [],
         "style": [
           "gap",
-          "padding_left"
+          "padding"
         ]
       },
       {
@@ -6145,7 +6142,7 @@
         "bind": [],
         "style": [
           "gap",
-          "padding_left"
+          "padding"
         ]
       },
       {
@@ -6229,7 +6226,7 @@
         "bind": [],
         "style": [
           "gap",
-          "padding_left"
+          "padding"
         ]
       },
       {
@@ -6385,7 +6382,7 @@
         "bind": [],
         "style": [
           "gap",
-          "padding_left"
+          "padding"
         ]
       },
       {

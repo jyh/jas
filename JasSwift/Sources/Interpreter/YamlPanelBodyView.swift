@@ -938,7 +938,19 @@ struct YamlElementView: View {
         } else {
             containerBody()
                 .frame(width: w, height: h)
+                .padding(declaredInsets(style))
         }
+    }
+
+    /// Whether this element is drawn in a dialog's body, by SwiftUI's own
+    /// stacks. A panel's widgets stand where the shared plan puts them, and the
+    /// plan has read their `padding` and `width` already.
+    private var inDialog: Bool { panelId == nil && onDialogWrite != nil }
+
+    /// The insets a borderless box declares, in a dialog (row 670): 16 around
+    /// its content, an indent of 24. The same words the plan reads.
+    private func declaredInsets(_ style: [String: Any]) -> EdgeInsets {
+        inDialog ? containerPadding(style) : EdgeInsets()
     }
 
     /// A container style dimension as points, or nil when absent or
@@ -947,11 +959,9 @@ struct YamlElementView: View {
 
     /// Padding (points) declared on a container's style, used to inset content
     /// from a group-box border. 0 when absent.
-    private func containerPadding(_ style: [String: Any]) -> CGFloat {
-        if let p = style["padding"] as? Int { return CGFloat(p) }
-        if let p = style["padding"] as? Double { return CGFloat(p) }
-        if let p = style["padding"] as? CGFloat { return p }
-        return 0
+    private func containerPadding(_ style: [String: Any]) -> EdgeInsets {
+        let (t, r, b, l) = PanelLayout.parsePadding(style["padding"])
+        return EdgeInsets(top: CGFloat(t), leading: CGFloat(l), bottom: CGFloat(b), trailing: CGFloat(r))
     }
 
     /// Resolve a container's `style.border` ("1px solid {{theme.colors.border}}")
@@ -1102,7 +1112,10 @@ struct YamlElementView: View {
                     onPress: { _ in }, onRelease: {}
                 ))
         } else {
+            // A label's declared width lines up the fields after it (a brush's
+            // Angle, Roundness and Size); in a panel the plan has read it.
             styledText(text, fontSize: fontSize, color: resolvedColor)
+                .frame(width: inDialog ? styleDimension(style?["width"], context) : nil, alignment: .leading)
         }
     }
 
@@ -1695,7 +1708,8 @@ struct YamlElementView: View {
             }
         )
             .modifier(PanelFieldLook())
-            .frame(maxWidth: fillsParent || plannedWidth != nil ? .infinity : 45)
+            .frame(maxWidth: fillsParent || plannedWidth != nil ? .infinity
+                   : inDialog ? styleDimension((element["style"] as? [String: Any])?["width"], context) ?? 60 : 45)
             .disabled(evalBindDisabled())
             // Let the typed text follow the window color scheme, which now
             // tracks the active appearance (JasApp .preferredColorScheme): the
