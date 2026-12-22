@@ -658,7 +658,7 @@ private func drawGradient(_ ctx: CGContext, _ g: Gradient, _ cgGradient: CGGradi
         )
     case .radial:
         let cx = bbox.midX, cy = bbox.midY
-        let r = max(bbox.width, bbox.height) / 2 * (g.aspectRatio / 100.0)
+        let r = g.circleRadius(bbox.width, bbox.height)
         ctx.drawRadialGradient(
             cgGradient,
             startCenter: CGPoint(x: cx, y: cy), startRadius: 0,

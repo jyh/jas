@@ -509,7 +509,7 @@
       "name": "usu_radial_default_r",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#ff0\"/><stop offset=\"1\" stop-color=\"#00c\"/></radialGradient></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"100\" height=\"100\" fill=\"url(#g)\"/></svg>",
       "expected_type": "radial",
-      "expected_aspect_ratio": 120.0
+      "expected_radius": 120.0
     }
   ]
 }
