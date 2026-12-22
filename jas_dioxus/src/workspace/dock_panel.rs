@@ -907,6 +907,7 @@ pub(crate) fn panel_body_eval_ctx(
     live_state_map: &serde_json::Map<String, serde_json::Value>,
     selection_preds: &serde_json::Map<String, serde_json::Value>,
     active_doc_view: &serde_json::Value,
+    appearance: Option<&str>,
 ) -> serde_json::Value {
     let mut panel_map: serde_json::Map<String, serde_json::Value> = ws.panel_state_defaults(content_id).into_iter().collect();
     // Apply live overrides only for relevant panels
@@ -955,12 +956,10 @@ pub(crate) fn panel_body_eval_ctx(
     eval_map.insert("state".into(), serde_json::Value::Object(panel_state));
     eval_map.insert("panel".into(), serde_json::Value::Object(panel_map));
     eval_map.insert("active_document".into(), document_view_for(content_id, ws, active_doc_view));
-    // Expose the active theme's colors as theme.colors
-    // so YAML expressions like {{theme.colors.selection}}
+    // Expose the active appearance's colours overlaid over base as theme.colors
+    // so YAML expressions like {{theme.colors.text}} and {{theme.colors.selection}}
     // resolve in panel bindings.
-    let theme_colors = ws.theme()
-        .get("base").and_then(|b| b.get("colors"))
-        .cloned().unwrap_or(serde_json::Value::Null);
+    let theme_colors = ws.theme_colors(appearance);
     eval_map.insert("theme".into(), serde_json::json!({"colors": theme_colors}));
     eval_map.insert("icons".into(), serde_json::json!({}));
     eval_map.insert("data".into(), serde_json::json!({
@@ -1043,6 +1042,7 @@ pub(crate) fn panel_body_eval_ctx_for(st: &AppState, content_id: &str) -> Option
         &build_live_state_map(st),
         &build_selection_predicates(st),
         &crate::interpreter::renderer::build_active_document_view(st),
+        Some(st.workspace_layout.appearance.as_str()),
     ))
 }
 
@@ -1072,6 +1072,7 @@ pub(crate) fn build_dock_groups(
     live_state_map: &serde_json::Map<String, serde_json::Value>,
     selection_preds: &serde_json::Map<String, serde_json::Value>,
     active_doc_view: &serde_json::Value,
+    appearance: &str,
 ) -> Vec<Result<VNode, RenderError>> {
     let did = dock_id;
     // peek() reads drag_source / drop_target_sig without subscribing
@@ -1405,7 +1406,7 @@ pub(crate) fn build_dock_groups(
                             let content = ws.panel(content_id)?.clone();
                             let eval_ctx = panel_body_eval_ctx(
                                 content_id, &ws, live_panel_overrides, panel_state_table,
-                                live_state_map, selection_preds, active_doc_view);
+                                live_state_map, selection_preds, active_doc_view, Some(appearance));
                             Some((content_id, content, eval_ctx))
                         });
                         if let Some((content_id, content, eval_ctx)) = panel_body {
@@ -1469,7 +1470,7 @@ pub(crate) fn DockGroupsView(edge: DockEdge) -> Element {
     // Extract everything we need from AppState, then drop the borrow
     // so child components (e.g. FillStrokeWidgetView) can borrow it.
     let (right_dock_snapshot, live_panel_overrides, panel_state_table,
-         live_state_map, selection_preds, active_doc_view) = {
+         live_state_map, selection_preds, active_doc_view, active_appearance) = {
         let st = app.borrow();
         let dock = st.workspace_layout.anchored_dock(edge).cloned();
         let panel_ov = build_live_panel_overrides(&st);
@@ -1477,7 +1478,8 @@ pub(crate) fn DockGroupsView(edge: DockEdge) -> Element {
         let state_map = build_live_state_map(&st);
         let preds = build_selection_predicates(&st);
         let active_doc = crate::interpreter::renderer::build_active_document_view(&st);
-        (dock, panel_ov, panel_table, state_map, preds, active_doc)
+        let app_name = st.workspace_layout.appearance.clone();
+        (dock, panel_ov, panel_table, state_map, preds, active_doc, app_name)
     };
 
     let nodes: Vec<Result<VNode, RenderError>> = match right_dock_snapshot.as_ref() {
@@ -1530,6 +1532,7 @@ pub(crate) fn DockGroupsView(edge: DockEdge) -> Element {
                 &live_state_map,
                 &selection_preds,
                 &active_doc_view,
+                &active_appearance,
             )
         }
     };
@@ -1868,7 +1871,7 @@ pub(crate) fn FloatingDocksView() -> Element {
     let mut title_drag = ds.title_drag;
 
     let (floating_snapshot, live_panel_overrides, panel_state_table,
-         live_state_map, selection_preds, z_order, active_doc_view) = {
+         live_state_map, selection_preds, z_order, active_doc_view, active_appearance) = {
         let st = app.borrow();
         let floating = st.workspace_layout.floating.clone();
         let panel_ov = build_live_panel_overrides(&st);
@@ -1877,7 +1880,8 @@ pub(crate) fn FloatingDocksView() -> Element {
         let preds = build_selection_predicates(&st);
         let z = st.workspace_layout.z_order.clone();
         let active_doc = crate::interpreter::renderer::build_active_document_view(&st);
-        (floating, panel_ov, panel_table, state_map, preds, z, active_doc)
+        let app_name = st.workspace_layout.appearance.clone();
+        (floating, panel_ov, panel_table, state_map, preds, z, active_doc, app_name)
     };
 
     let floating_nodes: Vec<Result<VNode, RenderError>> = floating_snapshot.iter().map(|fd| {
@@ -1902,6 +1906,7 @@ pub(crate) fn FloatingDocksView() -> Element {
             &live_state_map,
             &selection_preds,
             &active_doc_view,
+            &active_appearance,
         );
         let z = 900 + z_order.iter().position(|&id| id == fid).unwrap_or(0);
 
@@ -2028,6 +2033,25 @@ mod stroke_panel_override_tests {
     // End-to-end render-context check for the Brushes panel body: build the
     // context the dock renders with (`panel_body_eval_ctx_for`) and evaluate
     // the real disclosure-label / tile-foreach expressions from brushes.yaml.
+    #[test]
+    fn panel_body_eval_ctx_uses_active_appearance_colors() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "appearance_theme/appearance_colors.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid appearance_colors.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 4);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let app = c["appearance"].as_str().unwrap();
+            let mut st = AppState::new();
+            st.workspace_layout.appearance = app.to_string();
+            let ctx = panel_body_eval_ctx_for(&st, "stroke_panel_content").expect("stroke panel ctx");
+            let colors = &ctx["theme"]["colors"];
+            for (k, want) in c["expected_colors"].as_object().unwrap() {
+                assert_eq!(colors.get(k), Some(want), "{name}: theme.colors.{k} mismatch");
+            }
+        }
+    }
+
     #[test]
     fn brushes_panel_body_expressions_resolve() {
         use crate::interpreter::expr;

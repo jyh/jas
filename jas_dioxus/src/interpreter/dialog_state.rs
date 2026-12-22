@@ -190,10 +190,16 @@ impl DialogState {
 }
 
 /// `scope` with what a dialog's body reads by name and no opener holds: the
-/// `theme`'s colours, and the `brush_libraries` that `brush_type_of` looks its
-/// brush up in, from the scope's own `data`.
-pub fn with_body_globals(mut scope: serde_json::Value) -> serde_json::Value {
-    let colors = Workspace::load().and_then(|ws| ws.theme().pointer("/base/colors").cloned());
+/// active appearance's `theme` colours overlaid over the base's, and the
+/// `brush_libraries` that `brush_type_of` looks its brush up in, from the
+/// scope's own `data`.
+pub fn with_body_globals_for(
+    mut scope: serde_json::Value,
+    appearance: Option<&str>,
+) -> serde_json::Value {
+    let colors = Workspace::load()
+        .map(|ws| ws.theme_colors(appearance))
+        .unwrap_or(serde_json::Value::Null);
     let libraries = scope.pointer("/data/brush_libraries").cloned();
     if let Some(m) = scope.as_object_mut() {
         m.insert("theme".into(), serde_json::json!({ "colors": colors }));
@@ -202,21 +208,34 @@ pub fn with_body_globals(mut scope: serde_json::Value) -> serde_json::Value {
     scope
 }
 
+pub fn with_body_globals(scope: serde_json::Value) -> serde_json::Value {
+    with_body_globals_for(scope, None)
+}
+
 /// The scope a dialog's BODY is drawn with: the opener's scopes
-/// (`active_document`, `panel`, `data`), the live `state`, the `theme`'s
-/// colours, and the dialog's own `dialog` (its computed fields evaluated with
-/// the opener's scopes in view) and `param`.
-pub fn body_scope(
+/// (`active_document`, `panel`, `data`), the live `state`, the active
+/// appearance's `theme` colours, and the dialog's own `dialog` (its computed
+/// fields evaluated with the opener's scopes in view) and `param`.
+pub fn body_scope_for(
     ds: &DialogState,
     live_state: &serde_json::Map<String, serde_json::Value>,
     outer_scope: &serde_json::Value,
+    appearance: Option<&str>,
 ) -> serde_json::Value {
-    let mut scope = with_body_globals(outer_scope.clone());
+    let mut scope = with_body_globals_for(outer_scope.clone(), appearance);
     scope["icons"] = Workspace::load().map(|ws| ws.icons().clone()).unwrap_or_default();
     scope["state"] = serde_json::Value::Object(live_state.clone());
     scope["dialog"] = serde_json::Value::Object(ds.eval_context_with_outer(Some(outer_scope)));
     scope["param"] = ds.params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     scope
+}
+
+pub fn body_scope(
+    ds: &DialogState,
+    live_state: &serde_json::Map<String, serde_json::Value>,
+    outer_scope: &serde_json::Value,
+) -> serde_json::Value {
+    body_scope_for(ds, live_state, outer_scope, None)
 }
 
 /// What the expressions of a dialog's `content` read from the scopes around
@@ -438,5 +457,19 @@ mod tests {
     fn an_unknown_dialog_opens_nothing() {
         let none = serde_json::Map::new();
         assert!(build_dialog_state("zz_no_such_dialog", &none, &none, &serde_json::Value::Null).is_none());
+    }
+
+    #[test]
+    fn dialog_body_scope_uses_active_appearance_colors() {
+        let empty = serde_json::Map::new();
+        let ds = build_dialog_state("layer_options", &empty, &empty, &serde_json::Value::Null)
+            .expect("layer_options is a dialog");
+        let dark = body_scope_for(&ds, &empty, &serde_json::json!({}), Some("dark_gray"));
+        let med = body_scope_for(&ds, &empty, &serde_json::json!({}), Some("medium_gray"));
+        let light = body_scope_for(&ds, &empty, &serde_json::json!({}), Some("light_gray"));
+        assert_eq!(dark["theme"]["colors"]["text"], "#cccccc");
+        assert_eq!(med["theme"]["colors"]["text"], "#dddddd");
+        assert_eq!(light["theme"]["colors"]["text"], "#1d1d1f");
+        assert_eq!(light["theme"]["colors"]["selection"], "#3a6ea5");
     }
 }

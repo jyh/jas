@@ -592,8 +592,10 @@ pub(crate) fn MenuBarView(
                 } else if cmd.as_str() == "appearance_submenu" {
                     // Dynamic appearance submenu
                     let mut open_menu_ap = open_menu_sig;
+                    let act_ap = act.0.clone();
 
-                    // Read available appearances and active name from JS
+                    // Read available appearances from JS and active name from AppState
+                    // (falling back to JS getActiveAppearance if set externally).
                     let appearances: Vec<(String, String)> = {
                         let json = js_sys::eval("getAppearanceList()")
                             .ok()
@@ -607,9 +609,9 @@ pub(crate) fn MenuBarView(
                             .map(|e| (e.name, e.label))
                             .collect()
                     };
-                    let active_appearance = js_sys::eval("getActiveAppearance()")
-                        .ok()
-                        .and_then(|v| v.as_string());
+                    let active_appearance = Some(app.borrow().workspace_layout.appearance.clone())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| js_sys::eval("getActiveAppearance()").ok().and_then(|v| v.as_string()));
                     // The rows and their checks: one rule, pinned by
                     // submenu_entries.json (`menu_state::appearance_entries`).
                     let appearance_rows: Vec<(String, String, bool)> =
@@ -645,12 +647,17 @@ pub(crate) fn MenuBarView(
                                                 let check = if is_active { "\u{2713} " } else { "    " };
                                                 let display = format!("{check}{app_label}");
                                                 let name_clone = name.clone();
+                                                let act_click = act_ap.clone();
                                                 rsx! {
                                                     div {
                                                         class: "jas-menu-item",
                                                         style: "padding:4px 16px; cursor:pointer; font-size:13px; color:{THEME_TEXT}; white-space:nowrap; border-radius:3px; margin:0 4px;",
                                                         onmousedown: move |evt: Event<MouseData>| {
                                                             evt.stop_propagation();
+                                                            let name_for_state = name_clone.clone();
+                                                            (act_click.borrow_mut())(Box::new(move |st: &mut AppState| {
+                                                                st.workspace_layout.appearance = name_for_state;
+                                                            }));
                                                             let _ = js_sys::eval(&format!("applyAppearance('{}')", name_clone));
                                                             open_menu_ap.set(None);
                                                             appearance_submenu_open.set(false);

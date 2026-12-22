@@ -473,7 +473,8 @@ public struct PanelGroupView: View {
     /// back to fresh yaml defaults.
     private func buildPanelCtx(ws: WorkspaceData, contentId: String) -> [String: Any] {
         buildPanelBodyContext(ws: ws, model: model, contentId: contentId,
-                              opacityPanel: workspaceLayout.opacityPanel)
+                              opacityPanel: workspaceLayout.opacityPanel,
+                              appearance: theme.name)
     }
 
     private func handleDrop(_ decoded: DecodedDrag, target: DockGroupDropTarget) {
@@ -1047,7 +1048,8 @@ func detachDroppedOnCanvas(_ layout: inout WorkspaceLayout, _ decoded: DecodedDr
 /// defaults on first render) and marks it active so `panel.X` resolves here.
 /// When no model is present (unit tests) falls back to fresh yaml defaults.
 func buildPanelBodyContext(ws: WorkspaceData, model: Model?, contentId: String,
-                       opacityPanel: OpacityPanelState) -> [String: Any] {
+                           opacityPanel: OpacityPanelState,
+                           appearance: String? = nil) -> [String: Any] {
     // The `state` scope is the workspace defaults with the LIVE app-level
     // facts overlaid — the active fill / stroke colour (with an explicit
     // null for "none") and which of the two is on top. Every panel gets
@@ -1157,19 +1159,9 @@ func buildPanelBodyContext(ws: WorkspaceData, model: Model?, contentId: String,
     // `active_document.layers_panel_selection_count` was 0 in every body
     // context regardless of what the artist had selected.
     let layersPanelSelection: [[Int]] = JasLib.layersPanelSelection(model: model)
-    // theme.colors namespace — the active theme's colors map.
-    // YAML expressions like `style: { color: "{{theme.colors.text}}" }`
-    // resolve through this. Without it, panel labels have no
-    // explicit foreground color and SwiftUI's default Text color
-    // washes out against the dark pane background.
-    let themeColors: [String: Any] = {
-        guard let theme = ws.theme(),
-              let base = theme["base"] as? [String: Any],
-              let colors = base["colors"] as? [String: Any] else {
-            return [:]
-        }
-        return colors
-    }()
+    // theme.colors namespace — the active appearance's colours overlaid over
+    // the base theme's colours (Item 41).
+    let themeColors = ws.themeColors(appearance: appearance)
     var ctx: [String: Any] = [
         "state": stateMap,
         "panel": panelMap,

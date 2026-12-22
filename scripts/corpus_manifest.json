@@ -1132,6 +1132,24 @@
         "swift": "path reference (svg_gradients/linear_gradients.json, stop_offsets_and_cut_color.json)"
       },
       "notes": "Row 606: standard SVG linear/radial gradient import — linear gradientTransform (rotate, translate, scale, skewX, reflection, OBB unit-space translate, href inheritance), userSpaceOnUse percentage coordinates and omitted defaults, and OBB diagonal linear gradients on non-square shapes. stop_offsets_and_cut_color.json pins SVG 2 <stop offset> lacuna 0 + non-decreasing offset lifting and 8-bit half-away-from-zero RGB quantization of cut linear gradient end-stops across Rust, Swift, and Python."
+    },
+    "test_fixtures/appearance_theme": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "None needed: each runner resolves dark_gray, medium_gray, light_gray, and unknown fallback over workspace/theme.yaml base colours and checks every declared colour directly against the corpus.",
+      "claim_style": {
+        "reference": "path reference (appearance_theme/appearance_colors.json)",
+        "rust": "path reference (appearance_theme/appearance_colors.json, include_str!)",
+        "swift": "path reference (appearance_theme/appearance_colors.json)"
+      },
+      "notes": "Item 41: active appearance colours overlaid over base theme colours across dark_gray, medium_gray, light_gray, and unknown fallback, consumed by panels, dialogs, Windows ffi.rs, and web app.rs bootstrap."
     }
   },
   "known_gaps": [],

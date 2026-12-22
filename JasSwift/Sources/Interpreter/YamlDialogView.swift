@@ -216,13 +216,12 @@ private func valueToAnyDlg(_ v: Value) -> Any? {
 /// is now, not the workspace's defaults (Blob Brush Options asks for the
 /// stroke's brush), the `theme`'s colours, and the `brush_libraries` that
 /// `brush_type_of` looks its brush up in. The web's is `body_scope`.
-func dialogBodyContext(_ ds: YamlDialogState, model: Model?, outer: [String: Any]) -> [String: Any] {
+func dialogBodyContext(_ ds: YamlDialogState, model: Model?, outer: [String: Any], appearance: String? = nil) -> [String: Any] {
     var ctx = buildDialogEvalContextWithGetters(
         store: model?.stateStore, state: ds.state, params: ds.params, outer: outer)
     guard let ws = WorkspaceData.load() else { return ctx }
     ctx["state"] = dialogStateScope(model: model)
-    let base = ws.theme()?["base"] as? [String: Any]
-    ctx["theme"] = ["colors": base?["colors"] ?? [String: Any]()]
+    ctx["theme"] = ["colors": ws.themeColors(appearance: appearance)]
     ctx["brush_libraries"] = model?.stateStore.getDataPath("brush_libraries") ?? ws.brushLibraries()
     return ctx
 }
@@ -442,7 +441,7 @@ struct YamlDialogOverlay: View {
         let content = dlgDef?["content"] as? [String: Any]
 
         if let content = content {
-            let ctx = dialogBodyContext(ds, model: model, outer: outerScope())
+            let ctx = dialogBodyContext(ds, model: model, outer: outerScope(), appearance: theme.name)
             YamlElementView(
                 element: content,
                 context: ctx,

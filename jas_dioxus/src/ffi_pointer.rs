@@ -614,10 +614,10 @@ pub(crate) fn pasteboard_color() -> Option<crate::geometry::element::Color> {
 
 /// [`pasteboard_color`] of a theme value (`workspace.json`'s `theme`).
 pub(crate) fn pasteboard_color_of(theme: &serde_json::Value) -> Option<crate::geometry::element::Color> {
-    let active = theme.get("active").and_then(serde_json::Value::as_str);
-    let own = active.and_then(|a| theme.get("appearances")?.get(a)?.get("colors")?.get("pane_bg"));
-    let base = || theme.get("base")?.get("colors")?.get("pane_bg");
-    own.or_else(base)?.as_str().and_then(crate::geometry::element::Color::from_hex)
+    crate::interpreter::workspace::resolved_theme_colors(theme, None)
+        .get("pane_bg")
+        .and_then(serde_json::Value::as_str)
+        .and_then(crate::geometry::element::Color::from_hex)
 }
 
 /// The precision live geometry paints at (row 203): the store's

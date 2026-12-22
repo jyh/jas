@@ -813,7 +813,12 @@ fn engine_scope_of(engine: &JasEngine, panel_id: &str) -> serde_json::Value {
         engine.document_open.get())
 }
 
-fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
+fn panel_ctx_for(
+    engine: &JasEngine,
+    ws: &Workspace,
+    panel_id: &str,
+    appearance: Option<&str>,
+) -> serde_json::Value {
     seed_panel(engine, ws, panel_id);
     // The store's copy of the colour state is what an action's guard reads
     // (`state.fill_color == null`), so it carries the colour as SHOWN: the
@@ -821,12 +826,14 @@ fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::
     crate::panel_scope::sync_colour_state(
         &mut engine.store.borrow_mut(), &engine.panel.borrow().effective(&engine.model.borrow()));
     let mut scope = engine_scope_of(engine, panel_id);
-    // A row's `background` reads `theme.colors.selection` (flask §630). The
-    // web's panel scope carries the theme's BASE colours (`dock_panel.rs`).
-    let colors = ws.theme().get("base").and_then(|b| b.get("colors")).cloned()
-        .unwrap_or(serde_json::Value::Null);
+    // Active appearance colours overlaid over the base theme (Item 41).
+    let colors = ws.theme_colors(appearance);
     scope["theme"] = serde_json::json!({"colors": colors});
     scope
+}
+
+fn panel_ctx(engine: &JasEngine, ws: &Workspace, panel_id: &str) -> serde_json::Value {
+    panel_ctx_for(engine, ws, panel_id, None)
 }
 
 /// Give `panel_id` a store scope, seeded from its declared `state:` defaults,
@@ -5310,6 +5317,22 @@ mod tests {
                                   &format!(r#"{{"path":{},"event":"click"}}"#, row()["path"]));
         assert!(!reply.is_empty(), "the row click refused: {err}");
         assert_eq!(row()["values"]["bind.background"], want, "the selected row");
+        unsafe { jas_engine_free(e) };
+    }
+
+    #[test]
+    fn ffi_panel_ctx_resolves_all_three_appearances() {
+        let ws = Workspace::load().unwrap();
+        let e = engine_with(Model::new(crate::document::document::Document::default(), None));
+        let eng = unsafe { &*e };
+        let dark = panel_ctx_for(eng, &ws, "stroke_panel_content", Some("dark_gray"));
+        let med = panel_ctx_for(eng, &ws, "stroke_panel_content", Some("medium_gray"));
+        let light = panel_ctx_for(eng, &ws, "stroke_panel_content", Some("light_gray"));
+        assert_eq!(dark["theme"]["colors"]["text"], "#cccccc");
+        assert_eq!(med["theme"]["colors"]["text"], "#dddddd");
+        assert_eq!(light["theme"]["colors"]["text"], "#1d1d1f");
+        assert_eq!(light["theme"]["colors"]["pane_bg"], "#f0f0f0");
+        assert_eq!(light["theme"]["colors"]["selection"], "#3a6ea5");
         unsafe { jas_engine_free(e) };
     }
 
