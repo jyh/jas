@@ -11294,6 +11294,156 @@ pub(crate) mod tests {
         }
     }
 
+    // Runs test_fixtures/text_bounds/letter_spacing_graphemes.json — letter-spacing
+    // follows extended grapheme clusters (UAX #29), not Unicode scalars, across
+    // point bounds, text_runs::plan, path_letter_widths, along_path, and area painted_box.
+    #[test]
+    fn letter_spacing_follows_grapheme_clusters() {
+        use crate::algorithms::text_runs::{along_path, path_letter_widths, plan, RunFace};
+        use crate::geometry::element::{Element, TextElem, TextPathElem};
+        use crate::geometry::svg::svg_to_document;
+        let raw = read_fixture("text_bounds/letter_spacing_graphemes.json");
+        let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let spacing_em = fx["spacing_em"].as_f64().unwrap();
+        let font_size_svg = fx["font_size_svg"].as_str().unwrap();
+        let cases = fx["cases"].as_array().unwrap();
+        assert!(cases.len() >= 6);
+
+        let load_text = |text: &str, ls: &str, anchor: &str| -> TextElem {
+            let mut attrs = format!("x=\"16\" y=\"64\" font-family=\"Arial\" font-size=\"{font_size_svg}\"");
+            if !ls.is_empty() { attrs.push_str(&format!(" letter-spacing=\"{ls}\"")); }
+            if !anchor.is_empty() { attrs.push_str(&format!(" text-anchor=\"{anchor}\"")); }
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\"><g><text {attrs}>{text}</text></g></svg>"
+            );
+            let doc = svg_to_document(&svg);
+            let Element::Text(te) = doc.layers[0].children().unwrap()[0].as_ref() else {
+                panic!("expected Text element");
+            };
+            te.clone()
+        };
+
+        let unit_measurer = |f: &RunFace| -> Option<Box<dyn Fn(&str) -> f64>> {
+            let s = f.size;
+            Some(Box::new(move |t: &str| t.chars().count() as f64 * s * 0.55))
+        };
+        let total_measurer = |f: &RunFace| -> Box<dyn Fn(&str) -> f64> {
+            unit_measurer(f).unwrap()
+        };
+
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let text = c["text"].as_str().unwrap();
+            let want_spacings = c["expected_spacings"].as_f64().unwrap();
+            let ls_attr = format!("{spacing_em}em");
+
+            let plain = load_text(text, "", "");
+            let zero = load_text(text, "0em", "");
+            let spaced = load_text(text, &ls_attr, "");
+
+            // 0-spacing control: bit-for-bit identical to unspaced.
+            assert_eq!(
+                Element::Text(zero.clone()).bounds(),
+                Element::Text(plain.clone()).bounds(),
+                "{name}: 0em must equal unspaced bit-for-bit"
+            );
+
+            let spacing_px = spacing_em * spaced.font_size;
+            let plain_w = Element::Text(plain.clone()).bounds().2;
+            let spaced_w = Element::Text(spaced.clone()).bounds().2;
+            let got_spacings = (spaced_w - plain_w) / spacing_px;
+            assert!(
+                (got_spacings - want_spacings).abs() < 1e-6,
+                "{name}: bounds spacings={got_spacings}, want {want_spacings} (plain_w={plain_w}, spaced_w={spaced_w})"
+            );
+
+            // Centred line's left shifts by half the added grapheme spacing.
+            let mid_plain = load_text(text, "", "middle");
+            let mid_spaced = load_text(text, &ls_attr, "middle");
+            let want_shift = -0.5 * want_spacings * spacing_px;
+            let got_shift = Element::Text(mid_spaced.clone()).bounds().0 - Element::Text(mid_plain.clone()).bounds().0;
+            assert!(
+                (got_shift - want_shift).abs() < 1e-6,
+                "{name}: middle bounds shift={got_shift}, want {want_shift}"
+            );
+
+            // text_runs::plan (shared canvas & painter walk): middle-anchored run x shift.
+            let plan_plain = plan(&mid_plain, &unit_measurer).unwrap();
+            let plan_spaced = plan(&mid_spaced, &unit_measurer).unwrap();
+            let plan_shift = plan_spaced.lines[0].runs[0].x - plan_plain.lines[0].runs[0].x;
+            assert!(
+                (plan_shift - want_shift).abs() < 1e-6,
+                "{name}: text_runs::plan middle shift={plan_shift}, want {want_shift}"
+            );
+
+            // Type on a path: path_letter_widths and along_path advance match grapheme count.
+            let make_tp = |ls: &str| TextPathElem {
+                d: vec![
+                    crate::geometry::element::PathCommand::MoveTo { x: 0.0, y: 0.0 },
+                    crate::geometry::element::PathCommand::LineTo { x: 2000.0, y: 0.0 },
+                ],
+                start_offset: 0.0,
+                tspans: plain.tspans.clone(),
+                font_family: plain.font_family.clone(),
+                font_size: plain.font_size,
+                font_weight: plain.font_weight.clone(),
+                font_style: plain.font_style.clone(),
+                text_decoration: String::new(),
+                letter_spacing: ls.into(),
+                line_height: String::new(),
+                kerning: String::new(),
+                horizontal_scale: String::new(),
+                vertical_scale: String::new(),
+                baseline_shift: String::new(),
+                text_transform: String::new(),
+                font_variant: String::new(),
+                xml_lang: String::new(),
+                aa_mode: String::new(),
+                rotate: String::new(),
+                fill: None,
+                stroke: None,
+                common: plain.common.clone(),
+            };
+            let tp_plain = make_tp("");
+            let tp_spaced = make_tp(&ls_attr);
+            let pw_plain: f64 = path_letter_widths(&tp_plain, &total_measurer).iter().sum();
+            let pw_spaced: f64 = path_letter_widths(&tp_spaced, &total_measurer).iter().sum();
+            let tp_spacings = (pw_spaced - pw_plain) / spacing_px;
+            assert!(
+                (tp_spacings - want_spacings).abs() < 1e-6,
+                "{name}: path_letter_widths spacings={tp_spacings}, want {want_spacings}"
+            );
+            let ap_plain = along_path(&tp_plain, &unit_measurer).unwrap();
+            let ap_spaced = along_path(&tp_spaced, &unit_measurer).unwrap();
+            let last_end = |ls: &[crate::algorithms::text_runs::PathLetter<'_>]| {
+                ls.last().map_or(0.0, |l| l.x + l.width / 2.0 + l.spacing)
+            };
+            let ap_spacings = (last_end(&ap_spaced) - last_end(&ap_plain)) / spacing_px;
+            assert!(
+                (ap_spacings - want_spacings).abs() < 1e-6,
+                "{name}: along_path spacings={ap_spacings}, want {want_spacings}"
+            );
+
+            // Area text painted_box (geometry/element.rs): box wide enough for grapheme-spaced
+            // line (plain_w + (want_spacings + 0.5) * spacing_px) must NOT wrap onto a second line
+            // (whereas per-scalar spacing overflows when scalar_count > want_spacings).
+            let wrap_w = plain_w + (want_spacings + 0.5) * spacing_px;
+            let mut area_plain = plain.clone();
+            area_plain.width = wrap_w;
+            area_plain.height = 1.0;
+            let mut area_spaced = spaced.clone();
+            area_spaced.width = wrap_w;
+            area_spaced.height = 1.0;
+            let pb_plain = crate::geometry::element::painted_box(&Element::Text(area_plain)).unwrap();
+            let pb_spaced = crate::geometry::element::painted_box(&Element::Text(area_spaced)).unwrap();
+            assert!(
+                (pb_spaced.3 - pb_plain.3).abs() < 1e-6,
+                "{name}: area painted_box wrapped unexpectedly (plain_h={}, spaced_h={}, wrap_w={wrap_w})",
+                pb_plain.3, pb_spaced.3
+            );
+        }
+    }
+
     // Runs test_fixtures/brush_overrides/effective_brush.json — the effective
     // brush a canvas draws a brushed path with (row 410): master brush with
     // the element's `stroke_brush_overrides` object layered over it, shallow.

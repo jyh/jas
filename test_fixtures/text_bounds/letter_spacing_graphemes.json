@@ -1,0 +1,55 @@
+{
+  "_doc": [
+    "Letter-spacing follows extended grapheme clusters (UAX #29), not Unicode scalars.",
+    "Measured in Chrome 159 (20px Arial, letterSpacing=10px): decomposed 'cafés' takes 5 spacings (same as precomposed 'cafés' and plain 'cafes'), Hebrew 'שָל' takes 2, family emoji + letter '👨‍👩‍👧a' takes 2, Devanagari 'क्षि' takes 1.",
+    "Each port tests every case unspaced, spaced (0.5em), 0em control (bit-for-bit equal to unspaced), and text-anchor=middle."
+  ],
+  "spacing_em": 0.5,
+  "font_size_svg": "40",
+  "cases": [
+    {
+      "name": "decomposed_cafes",
+      "text": "cafe\u0301s",
+      "expected_spacings": 5,
+      "scalar_count": 6,
+      "chrome_20px_arial": {
+        "letter_spacing_px": 10.0,
+        "unspaced_width": 47.803,
+        "spaced_width": 97.803,
+        "caret_after_accent_cursor": 5,
+        "caret_after_accent_unspaced": 37.803,
+        "caret_after_accent_spaced": 77.803
+      }
+    },
+    {
+      "name": "precomposed_cafes",
+      "text": "caf\u00e9s",
+      "expected_spacings": 5,
+      "scalar_count": 5
+    },
+    {
+      "name": "plain_cafes",
+      "text": "cafes",
+      "expected_spacings": 5,
+      "scalar_count": 5
+    },
+    {
+      "name": "hebrew_with_point",
+      "text": "\u05e9\u05b8\u05dc",
+      "expected_spacings": 2,
+      "scalar_count": 3
+    },
+    {
+      "name": "family_emoji_and_letter",
+      "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67a",
+      "expected_spacings": 2,
+      "scalar_count": 6
+    },
+    {
+      "name": "devanagari_conjunct",
+      "text": "\u0915\u094d\u0937\u093f",
+      "expected_spacings": 1,
+      "scalar_count": 4
+    }
+  ]
+}

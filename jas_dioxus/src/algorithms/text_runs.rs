@@ -172,17 +172,20 @@ pub fn along_path<'a>(
         let measure = measurer(&face)?;
         let lines = lines_worn(&e.text_decoration, t, face.size);
         let shown = in_case(&e.text_transform, &e.font_variant, t);
-        for (c, width) in shown.chars().zip(letter_widths(&shown, &*measure)) {
+        let base_widths = letter_widths(&shown, &*measure);
+        let spaced_widths = crate::algorithms::text_layout::add_grapheme_spacing(&shown, base_widths.clone(), spacing);
+        for (c, (width, adv)) in shown.chars().zip(base_widths.into_iter().zip(spaced_widths)) {
             let text = c.to_string();
+            let step_spacing = adv - width;
             let middle = (at + width / 2.0) / total;
             // None is past a path of no length, as no number is.
             if !(middle <= 1.0) { return Some(out); }
             if middle >= 0.0 {
                 let point = |t: f64| crate::geometry::measure::path_point_at_offset(&e.d, t);
                 let ((x, y), (x2, y2)) = (point(middle), point(((at + width) / total).min(1.0)));
-                out.push(PathLetter { text, face: face.clone(), x, y, angle: (y2 - y).atan2(x2 - x), width, lines: lines.clone(), spacing });
+                out.push(PathLetter { text, face: face.clone(), x, y, angle: (y2 - y).atan2(x2 - x), width, lines: lines.clone(), spacing: step_spacing });
             }
-            at += width + spacing;
+            at += adv;
         }
     }
     Some(out)
@@ -201,9 +204,13 @@ pub fn path_letter_widths(
     measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
 ) -> Vec<f64> {
     let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
-    e.tspans.iter().flat_map(|t| {
-        letter_widths(&in_case(&e.text_transform, &e.font_variant, t), &*measurer(&over(base.clone(), t)))
-    }).map(|w| w + path_spacing(e)).collect()
+    let spacing = path_spacing(e);
+    let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
+    let content = shown.concat();
+    let widths: Vec<f64> = e.tspans.iter().zip(&shown).flat_map(|(t, text)| {
+        letter_widths(text, &*measurer(&over(base.clone(), t)))
+    }).collect();
+    crate::algorithms::text_layout::add_grapheme_spacing(&content, widths, spacing)
 }
 
 /// An element baseline shift as `(size_scale, y_shift)`, the flat path's
@@ -687,10 +694,11 @@ fn layout_as_drawn_with_case(
     let shown: Vec<String> = e.tspans.iter().map(|t| if apply_case { cased(e, t) } else { t.content.clone() }).collect();
     let content = shown.concat();
     let widths: Option<Vec<f64>> = (!e.render_is_flat() || spacing != 0.0).then(|| {
-        e.tspans.iter().zip(&shown).filter(|(_, text)| !text.is_empty()).flat_map(|(t, text)| {
+        let raw: Vec<f64> = e.tspans.iter().zip(&shown).filter(|(_, text)| !text.is_empty()).flat_map(|(t, text)| {
             let m = measurer(&run_face(e, t, scale));
-            letter_widths(text, &*m).into_iter().map(|w| w + spacing).collect::<Vec<_>>()
-        }).collect()
+            letter_widths(text, &*m)
+        }).collect();
+        crate::algorithms::text_layout::add_grapheme_spacing(&content, raw, spacing)
     });
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(&e.tspans, &shown, &content, e.is_area_text());
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
@@ -958,8 +966,9 @@ pub fn plan(
     for (t, text) in e.tspans.iter().zip(&shown) {
         if text.is_empty() { continue; }
         let m = measurer(&run_face(e, t, scale))?;
-        widths.extend(letter_widths(text, &*m).into_iter().map(|w| w + spacing));
+        widths.extend(letter_widths(text, &*m));
     }
+    let widths = crate::algorithms::text_layout::add_grapheme_spacing(&content, widths, spacing);
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(
         &e.tspans, &shown, &content, e.is_area_text());

@@ -1213,7 +1213,9 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                         let (sin, cos) = rotate.to_radians().sin_cos();
                         let mut cx = e.x + dx;
                         let content = e.content();
-                        for (ch, width) in content.chars().zip(crate::algorithms::text_layout::letter_widths(&content, &*measure)) {
+                        let base_widths = crate::algorithms::text_layout::letter_widths(&content, &*measure);
+                        let spaced_widths = crate::algorithms::text_layout::add_grapheme_spacing(&content, base_widths, spacing);
+                        for (ch, adv) in content.chars().zip(spaced_widths) {
                             p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: cx, f: baseline });
                             emit_text_piece(
                                 p,
@@ -1226,7 +1228,7 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                                 eff,
                             );
                             p.pop_state();
-                            cx += width + spacing;
+                            cx += adv;
                         }
                     }
                 } else {

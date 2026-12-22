@@ -233,6 +233,36 @@ pub fn letter_widths(text: &str, measure: &Measurer<'_>) -> Vec<f64> {
     }).collect()
 }
 
+/// Add `spacing` once per extended grapheme cluster (UAX #29), on the last
+/// Unicode scalar of each cluster, matching Chrome's CSS `letter-spacing`
+/// and CoreText's `.kern`. When `spacing == 0.0`, returns `widths` unchanged
+/// (bit-for-bit identical).
+pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> Vec<f64> {
+    if spacing == 0.0 {
+        return widths;
+    }
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut at = 0usize;
+    for g in text.graphemes(true) {
+        let n = g.chars().count();
+        if n > 0 && at + n <= widths.len() {
+            widths[at + n - 1] += spacing;
+        }
+        at += n;
+    }
+    widths
+}
+
+/// Total letter-spacing advance for `text`: `spacing` once per extended
+/// grapheme cluster (UAX #29). Returns `0.0` when `spacing == 0.0`.
+pub fn grapheme_spacing_total(text: &str, spacing: f64) -> f64 {
+    if spacing == 0.0 {
+        return 0.0;
+    }
+    use unicode_segmentation::UnicodeSegmentation;
+    spacing * text.graphemes(true).count() as f64
+}
+
 /// Compute a wrapped layout for `content`.
 ///
 /// `max_width <= 0.0` disables wrapping (point text). `font_size` is used

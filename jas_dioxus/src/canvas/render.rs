@@ -1235,8 +1235,11 @@ fn draw_element_body(
             // carries the advance `letterSpacing` draws with, so a tracked line
             // wraps and aligns at the width it is drawn at (the shared plan's
             // law, `text_runs::plan`).
-            let widths: Vec<f64> = crate::algorithms::text_layout::letter_widths(&content_str, &*measure)
-                .into_iter().map(|w| w + ls_px).collect();
+            let widths = crate::algorithms::text_layout::add_grapheme_spacing(
+                &content_str,
+                crate::algorithms::text_layout::letter_widths(&content_str, &*measure),
+                ls_px,
+            );
             let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
                 &content_str,
                 max_w,
@@ -1248,7 +1251,7 @@ fn draw_element_body(
             crate::algorithms::text_runs::settle(e, &mut layout, y_shift);
             // A line's drawn width: measured, plus the advance after each
             // character when tracked.
-            let natural = |s: &str| measure(s) + ls_px * s.chars().count() as f64;
+            let natural = |s: &str| measure(s) + crate::algorithms::text_layout::grapheme_spacing_total(s, ls_px);
             let chars: Vec<char> = content_str.chars().collect();
             let has_underline = e.text_decoration.split_whitespace().any(|t| t == "underline");
             let has_strike = e.text_decoration.split_whitespace().any(|t| t == "line-through");
