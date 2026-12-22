@@ -550,6 +550,21 @@ internal static class PanelWire
         string.IsNullOrWhiteSpace(viewbox) || string.IsNullOrWhiteSpace(svg) ? null : (viewbox, svg);
 
     /// <summary>
+    /// The size a picture is drawn at in a leaf of `w` x `h`. A `brush_preview`
+    /// takes the WHOLE leaf, its own shape kept inside (the core's box is the
+    /// smallest tile's: row 648 put a stroke 46 wide in a square of 10). A glyph
+    /// is a square inset by 2 a side, this shell's own choice, or the whole side
+    /// where that would leave nothing.
+    /// </summary>
+    internal static (double W, double H) PictureSize(double w, double h, bool whole)
+    {
+        if (whole) { return (w, h); }
+        var side = Math.Min(w, h) - 4;
+        if (side < 1) { side = Math.Min(w, h); }
+        return (side, side);
+    }
+
+    /// <summary>
     /// W2b-9: which name a leaf's glyph is looked up under.
     ///
     /// ⛔ AN `icon` NODE NAMES ITS GLYPH UNDER `name`, NOT `icon`, AND NOTHING

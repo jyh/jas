@@ -943,12 +943,7 @@ struct YamlElementView: View {
 
     /// A container style dimension as points, or nil when absent or
     /// non-numeric (e.g. "100%"). Used to fixed-size styled boxes.
-    private func containerNumericDim(_ v: Any?) -> CGFloat? {
-        if let n = v as? CGFloat { return n }
-        if let n = v as? Double { return CGFloat(n) }
-        if let n = v as? Int { return CGFloat(n) }
-        return nil
-    }
+    private func containerNumericDim(_ v: Any?) -> CGFloat? { styleDimension(v, context) }
 
     /// Padding (points) declared on a container's style, used to inset content
     /// from a group-box border. 0 when absent.
@@ -1183,7 +1178,13 @@ struct YamlElementView: View {
     /// the hiding is `bodyContent`'s one rule for every decoration kind, so
     /// this view carries no accessibility modifier of its own.
     private func renderIcon() -> some View {
-        let name = element["name"] as? String ?? ""
+        // A plain icon's `bind.icon` when it has one (the Brushes panel's rows,
+        // whose icon is their brush's type), else its `name`.
+        let name: String = {
+            if let e = (element["bind"] as? [String: Any])?["icon"] as? String,
+               case .string(let s) = evaluate(e, context: context) { return s }
+            return element["name"] as? String ?? ""
+        }()
         let style = element["style"] as? [String: Any] ?? [:]
         let w: CGFloat = {
             if let n = style["width"] as? CGFloat { return n }
@@ -2842,125 +2843,14 @@ struct YamlElementView: View {
             .frame(width: CGFloat(sz), height: CGFloat(sz))
     }
 
-    /// A brush tip / stroke preview drawn from the enclosing tile's `brush`
-    /// loop variable. Calligraphic draws a nib ellipse — `size` scales the
-    /// display diameter, `roundness` flattens the minor axis, `angle` rotates
-    /// it; other types fall back to an empty box until their preview lands.
-    /// Manual-floor GUI (widget_tree pins only the `brush_preview` kind).
+    /// The enclosing tile's `brush` on a short demo stroke, at the leaf's own
+    /// size (``BrushPreview``; a brush with no drawing leaves the tile empty).
     @ViewBuilder
     private func renderBrushPreview() -> some View {
-        let brush = context["brush"] as? [String: Any] ?? [:]
-        if (brush["type"] as? String) == "calligraphic" {
-            let size = Double(containerNumericDim(brush["size"]) ?? 5)
-            let roundness = Double(containerNumericDim(brush["roundness"]) ?? 100)
-            let angle = Double(containerNumericDim(brush["angle"]) ?? 0)
-            let major = min(max(size * 2.8, 4.0), 30.0)
-            let minor = min(max(major * (roundness / 100.0), 1.5), major)
-            let color: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-            SwiftUI.Ellipse()
-                .fill(color)
-                .frame(width: CGFloat(major), height: CGFloat(minor))
-                .rotationEffect(.degrees(angle))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if (brush["type"] as? String) == "art", let art = artBrushForPreview(brush) {
-            // Art: warp the artwork along a short horizontal path across the
-            // tile — a stroke sample (reuses artAlongPath, so the thumbnail
-            // exercises the canvas algorithm).
-            let color: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-            let polys = artAlongPath([.moveTo(5, 20), .lineTo(35, 20)], art)
-            SwiftUI.Path { p in
-                for poly in polys where poly.count >= 3 {
-                    p.move(to: CGPoint(x: poly[0][0], y: poly[0][1]))
-                    for pt in poly.dropFirst() { p.addLine(to: CGPoint(x: pt[0], y: pt[1])) }
-                    p.closeSubpath()
-                }
-            }
-            .fill(color)
-            .frame(width: 40, height: 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if (brush["type"] as? String) == "pattern", let pat = patternBrushForPreview(brush) {
-            // Pattern: tile the side artwork along a short horizontal path.
-            let color: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-            let polys = patternAlongPath([.moveTo(4, 20), .lineTo(36, 20)], pat)
-            SwiftUI.Path { p in
-                for poly in polys where poly.count >= 3 {
-                    p.move(to: CGPoint(x: poly[0][0], y: poly[0][1]))
-                    for pt in poly.dropFirst() { p.addLine(to: CGPoint(x: pt[0], y: pt[1])) }
-                    p.closeSubpath()
-                }
-            }
-            .fill(color)
-            .frame(width: 40, height: 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if (brush["type"] as? String) == "bristle" {
-            // Bristle: stroke the offset bristle lines with per-bristle opacity.
-            let color: SwiftUI.Color = theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary
-            let br = BristleBrush(size: containerNumericDim(brush["size"]).map(Double.init) ?? 3.0,
-                                  density: containerNumericDim(brush["density"]).map(Double.init) ?? 50.0,
-                                  thickness: containerNumericDim(brush["thickness"]).map(Double.init) ?? 30.0,
-                                  opacity: containerNumericDim(brush["opacity"]).map(Double.init) ?? 30.0,
-                                  strokeWeight: 6.0)
-            let lines = bristleStroke([.moveTo(4, 20), .lineTo(36, 20)], br)
-            SwiftUI.Path { p in
-                for line in lines where line.count >= 2 {
-                    p.move(to: CGPoint(x: line[0][0], y: line[0][1]))
-                    for pt in line.dropFirst() { p.addLine(to: CGPoint(x: pt[0], y: pt[1])) }
-                }
-            }
-            .stroke(color.opacity(br.alpha()),
-                    style: StrokeStyle(lineWidth: br.lineWidth(), lineCap: .round))
-            .frame(width: 40, height: 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            SwiftUI.Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    /// Build a PatternBrush for the tile preview (fixed ribbon height).
-    private func patternBrushForPreview(_ brush: [String: Any]) -> PatternBrush? {
-        guard let tiles = brush["tiles"] as? [String: Any],
-              let side = tiles["side"] as? [String: Any],
-              let width = containerNumericDim(side["width"]).map(Double.init),
-              let height = containerNumericDim(side["height"]).map(Double.init),
-              let polysAny = side["polygons"] as? [Any] else { return nil }
-        let polys: [[[Double]]] = polysAny.compactMap { polyAny in
-            guard let poly = polyAny as? [Any] else { return nil }
-            return poly.compactMap { ptAny -> [Double]? in
-                guard let pt = ptAny as? [Any], pt.count >= 2,
-                      let x = containerNumericDim(pt[0]).map(Double.init),
-                      let y = containerNumericDim(pt[1]).map(Double.init) else { return nil }
-                return [x, y]
-            }
-        }
-        return PatternBrush(tileWidth: width, tileHeight: height, side: polys,
-                            scale: 100.0,
-                            spacing: containerNumericDim(brush["spacing"]).map(Double.init) ?? 0.0,
-                            flipAcross: (brush["flip_across"] as? Bool) ?? false,
-                            flipAlong: (brush["flip_along"] as? Bool) ?? false,
-                            strokeWeight: 10.0)
-    }
-
-    /// Build an ArtBrush for the tile preview (fixed ribbon height, the
-    /// brush's own artwork + flips). Mirrors the canvas artFromJson parse.
-    private func artBrushForPreview(_ brush: [String: Any]) -> ArtBrush? {
-        guard let aw = brush["artwork"] as? [String: Any],
-              let width = containerNumericDim(aw["width"]).map(Double.init),
-              let height = containerNumericDim(aw["height"]).map(Double.init),
-              let polysAny = aw["polygons"] as? [Any] else { return nil }
-        let artwork: [[[Double]]] = polysAny.compactMap { polyAny in
-            guard let poly = polyAny as? [Any] else { return nil }
-            return poly.compactMap { ptAny -> [Double]? in
-                guard let pt = ptAny as? [Any], pt.count >= 2,
-                      let x = containerNumericDim(pt[0]).map(Double.init),
-                      let y = containerNumericDim(pt[1]).map(Double.init) else { return nil }
-                return [x, y]
-            }
-        }
-        return ArtBrush(artworkWidth: width, artworkHeight: height, artwork: artwork,
-                        scale: 100.0,
-                        flipAcross: (brush["flip_across"] as? Bool) ?? false,
-                        flipAlong: (brush["flip_along"] as? Bool) ?? false,
-                        strokeWeight: 14.0)
+        let style = element["style"] as? [String: Any] ?? [:]
+        BrushPreviewView(brush: context["brush"] as? [String: Any] ?? [:],
+                         color: theme.map { SwiftUI.Color(nsColor: $0.text) } ?? .primary)
+            .frame(width: containerNumericDim(style["width"]), height: containerNumericDim(style["height"]))
     }
 
     // MARK: - icon_button_group / reference_point_widget (added 2026-07-29)
@@ -5274,12 +5164,27 @@ private func styleNumber(_ element: [String: Any], _ key: String) -> CGFloat? {
     ((element["style"] as? [String: Any])?[key] as? NSNumber).map { CGFloat($0.doubleValue) }
 }
 
+/// A style dimension in points: a number, or a template that yields one in this
+/// scope (row 648: a brush tile's width and height follow its menu), as the
+/// shared plan reads it. nil for anything else, `"100%"` included.
+func styleDimension(_ v: Any?, _ context: [String: Any]) -> CGFloat? {
+    if let n = v as? CGFloat { return n }
+    if let n = v as? Double { return CGFloat(n) }
+    if let n = v as? Int { return CGFloat(n) }
+    if let s = PanelLayout.dim(v, context) as? String, (v as? String)?.contains("{{") == true {
+        return Double(s.trimmingCharacters(in: .whitespaces)).flatMap { $0.isFinite ? CGFloat($0) : nil }
+    }
+    return nil
+}
+
 /// The width of one tile of a wrapping `foreach`, from its template.
 func wrapTileWidth(_ template: [String: Any], _ context: [String: Any]) -> CGFloat {
     switch template["type"] as? String {
     case "gradient_tile": return gradientTileSide(template, context)
     case "color_swatch": return swatchSide(template, context)
-    default: return styleNumber(template, "size") ?? styleNumber(template, "width") ?? 16
+    default:
+        let style = template["style"] as? [String: Any]
+        return styleDimension(style?["size"], context) ?? styleDimension(style?["width"], context) ?? 16
     }
 }
 

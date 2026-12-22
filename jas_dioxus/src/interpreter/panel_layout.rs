@@ -461,7 +461,8 @@ fn kind_fallback_w(kind: &str) -> i64 {
 /// toward zero; `"N%"` is `(avail*N)/100` (ignored when avail <= 0); a bare numeric
 /// string is that int; anything else (`"auto"`, junk) is ignored.
 /// A style dimension as written, with a template (`"{{node.depth * 16}}"`, the
-/// Layers row's indent, STATUS-jas item 38) evaluated in the node's scope first,
+/// Layers row's indent, STATUS-jas item 38; a brush tile's width and height, which
+/// follow its menu, row 648) evaluated in the node's scope first,
 /// as a bound text is; `resolve_dim` then reads the number. A template that does
 /// not yield a number resolves to None, as any unparsable dimension does.
 fn dim(v: Option<&Value>, ctx: &Value) -> Value {
@@ -637,13 +638,13 @@ fn leaf_size(n: &Value, avail_w: i64, ctx: &Value) -> i64 {
 /// for a leaf, `min_width`'s twin).
 fn leaf_h(n: &Value, w: i64, ctx: &Value) -> i64 {
     let st = style(n);
-    let h = resolve_dim(st.get("height").unwrap_or(&Value::Null), 0)
+    let h = resolve_dim(&dim(st.get("height"), ctx), 0)
         .or_else(|| size_i(n, ctx))
         .unwrap_or_else(|| match aspect_ratio(n) {
             Some(r) => (w as f64 / r).round() as i64,
             None => kind_height(node_type(n)),
         });
-    match resolve_dim(st.get("min_height").unwrap_or(&Value::Null), 0) {
+    match resolve_dim(&dim(st.get("min_height"), ctx), 0) {
         Some(floor) => h.max(floor),
         None => h,
     }
@@ -828,7 +829,7 @@ fn measure(
             let (mut items, mut content_h) = if lay == "row" && children.iter().any(|&(_, c)| has_col(c)) {
                 grid(&children, path, inner_w, gap, ctx)
             } else if lay == "row" {
-                flow(&children, path, inner_w, gap, ctx, stretch_h(n, pt, pb))
+                flow(&children, path, inner_w, gap, ctx, stretch_h(n, pt, pb, ctx))
             } else {
                 column(&children, path, inner_w, gap, inner_h, ctx)
             };
@@ -843,13 +844,13 @@ fn measure(
             }
             (items, content_h)
         };
-        let exp_h = resolve_dim(st.get("height").unwrap_or(&Value::Null), 0);
+        let exp_h = resolve_dim(&dim(st.get("height"), ctx), 0);
         // Fill the width given; with no constraint (avail_w <= 0) report the
         // container's natural content width so a parent row can size it.
         let w = if avail_w > 0 { avail_w } else { natural_w(n, ctx) };
         let mut h = exp_h.unwrap_or(content_h + pt + pb);
         // B.6: a declared min_height floors the height, declared or content.
-        if let Some(m) = resolve_dim(st.get("min_height").unwrap_or(&Value::Null), 0) {
+        if let Some(m) = resolve_dim(&dim(st.get("min_height"), ctx), 0) {
             h = h.max(m);
         }
         let mut items = vec![MItem {
@@ -998,13 +999,13 @@ fn floor_w(n: &Value, ctx: &Value) -> i64 {
 /// alignment other than `stretch`: its leaves are centred, as before.
 /// Otherwise the height its heightless leaves take: its declared height less
 /// its padding, or 0 for "its tallest child".
-fn stretch_h(n: &Value, pt: i64, pb: i64) -> Option<i64> {
+fn stretch_h(n: &Value, pt: i64, pb: i64, ctx: &Value) -> Option<i64> {
     match style(n).get("alignment") {
         None | Some(Value::Null) => {}
         Some(Value::String(a)) if a == "stretch" => {}
         Some(_) => return None,
     }
-    let h = resolve_dim(style(n).get("height").unwrap_or(&Value::Null), 0);
+    let h = resolve_dim(&dim(style(n).get("height"), ctx), 0);
     Some(h.map_or(0, |h| (h - pt - pb).max(0)))
 }
 
@@ -1014,7 +1015,7 @@ fn stretches(n: &Value, ctx: &Value) -> bool {
     if is_container(n) || node_type(n) == "disclosure" {
         return false;
     }
-    resolve_dim(style(n).get("height").unwrap_or(&Value::Null), 0).is_none()
+    resolve_dim(&dim(style(n).get("height"), ctx), 0).is_none()
         && size_i(n, ctx).is_none()
         && aspect_ratio(n).is_none()
 }
@@ -1134,7 +1135,7 @@ fn flow(
         };
         for (k, &(_, c)) in children.iter().enumerate() {
             if stretched[k] {
-                let floor = resolve_dim(style(c).get("min_height").unwrap_or(&Value::Null), 0);
+                let floor = resolve_dim(&dim(style(c).get("min_height"), ctx), 0);
                 let sh = floor.map_or(line_h, |f| line_h.max(f));
                 placed[k].0[0].h = sh;
                 placed[k].1 = sh;
@@ -1449,6 +1450,50 @@ mod container_width_tests {
         assert_eq!(rect(row, json!([1])).0, 30, "the next cell starts after the declared width");
         let r = rect(col(boxed(json!({"width": 40, "height": 24}))), json!([0]));
         assert_eq!((r.1, r.2), (40, 24), "the height rule is unchanged");
+    }
+}
+
+/// Row 648, the reference's `test_panel_layout_height_template.py` row for row: a
+/// `height` and a `min_height` may be a template wherever they are read, as a
+/// `width` may, so a tile's size can follow its menu.
+#[cfg(test)]
+mod height_template_tests {
+    use super::*;
+    use serde_json::json;
+
+    const T: &str = "{{if panel.big then 32 else 16}}";
+
+    fn h(child: Value, path: Value) -> i64 {
+        let panel = json!({"content": {"type": "container", "layout": "column", "style": {"alignment": "stretch"}, "children": [child]}});
+        let rects = serde_json::to_value(layout_panel(&panel, 100, 0, &json!({"panel": {"big": true, "h": 32}}))).unwrap();
+        rects.as_array().unwrap().iter().find(|r| r["path"] == path).expect("the node")["rect"]["h"].as_i64().unwrap()
+    }
+    fn leaf(style: Value) -> Value { json!({"type": "brush_preview", "style": style}) }
+    fn boxed(style: Value) -> Value {
+        json!({"type": "container", "style": style, "children": [leaf(json!({"width": 10, "height": 4}))]})
+    }
+    fn row(style: Value, kids: Value) -> Value {
+        json!({"type": "container", "layout": "row", "style": style, "children": kids})
+    }
+
+    #[test]
+    fn a_height_may_be_a_template() {
+        assert_eq!(h(leaf(json!({"height": T})), json!([0])), 32);
+        assert_eq!(h(leaf(json!({"height": "{{panel.h / 2}}"})), json!([0])), 16);
+        assert_eq!(h(leaf(json!({"height": 4, "min_height": T})), json!([0])), 32);
+        assert_eq!(h(boxed(json!({"height": T})), json!([0])), 32);
+        assert_eq!(h(boxed(json!({"min_height": T})), json!([0])), 32);
+        assert_eq!(h(boxed(json!({"height": "{{panel.none}}"})), json!([0])), 4, "no number is no declaration");
+    }
+
+    #[test]
+    fn a_row_and_its_stretched_leaves_read_one_too() {
+        assert_eq!(h(row(json!({"height": T}), json!([leaf(json!({"width": 10}))])), json!([0, 0])), 32);
+        assert_eq!(h(row(json!({"height": 60}), json!([leaf(json!({"width": 10, "height": T}))])), json!([0, 0])), 32);
+        assert_eq!(h(row(json!({}), json!([leaf(json!({"width": 10, "min_height": T})), leaf(json!({"width": 10, "height": 20}))])),
+                     json!([0, 0])), 32);
+        // In a row that says its own height the floor is all that holds the leaf up.
+        assert_eq!(h(row(json!({"height": 20}), json!([leaf(json!({"width": 10, "min_height": T}))])), json!([0, 0])), 32);
     }
 }
 

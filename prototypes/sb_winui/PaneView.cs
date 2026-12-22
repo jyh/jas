@@ -1196,7 +1196,7 @@ public sealed partial class MainWindow
             if (PanelWire.Preview(leaf.Shown("preview.viewbox"), leaf.Shown("preview.svg")) is { } p)
             {
                 _paneIconsPending++;
-                LoadIcon(host, p.Viewbox, p.Svg, leaf.W < leaf.H ? leaf.W : leaf.H, _paneBuild, preview: true);
+                LoadIcon(host, p.Viewbox, p.Svg, leaf.W, _paneBuild, preview: true, height: leaf.H);
             }
             else
             {
@@ -1842,7 +1842,9 @@ public sealed partial class MainWindow
         // wrapping, the currentColor substitution and the staleness guard.
         // `document`, when given, is a WHOLE SVG drawn as sent (row 52's element
         // thumbnail): no wrapping, no ink, and `viewbox`/`svg` are unused.
-        private async void LoadIcon(ContentControl host, string viewbox, string svg, double box, int build, bool preview = false, string? document = null)
+        // `height`, when given, is that of a picture that fills its leaf, whose
+        // width is then `box` (a brush's stroke); without one `box` is a square.
+        private async void LoadIcon(ContentControl host, string viewbox, string svg, double box, int build, bool preview = false, string? document = null, double? height = null)
         {
             var ok = false;
             try
@@ -1860,21 +1862,25 @@ public sealed partial class MainWindow
                     writer.DetachStream();
                 }
                 stream.Seek(0);
-                var source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource();
+                var (wide, high) = PanelWire.PictureSize(box, height ?? box, whole: height is not null);
+                // Drawn for the screen's own pixels: without a size this reader
+                // draws the picture at its box's units and stretches the result,
+                // so a stroke 46 wide was 94 wide in steps.
+                var scale = _w.Content?.XamlRoot?.RasterizationScale ?? 1.0;
+                var source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource
+                {
+                    RasterizePixelWidth = wide * scale,
+                    RasterizePixelHeight = high * scale,
+                };
                 var status = await source.SetSourceAsync(stream);
                 ok = status == Microsoft.UI.Xaml.Media.Imaging.SvgImageSourceLoadStatus.Success;
                 if (ok && build == _paneBuild)
                 {
-                    // The button's own padding is zero, so the icon is inset by
-                    // 2 DIPs a side from the core's rect: a presentation choice of
-                    // this shell, like the Swift port's icon size is of that one.
-                    var side = box - 4;
-                    if (side < 1) { side = box; }
                     host.Content = new Image
                     {
                         Source = source,
-                        Width = side,
-                        Height = side,
+                        Width = wide,
+                        Height = high,
                         Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
                     };
                 }

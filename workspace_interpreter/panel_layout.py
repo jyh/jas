@@ -251,8 +251,9 @@ def _resolve_dim(v: Any, avail: int) -> int | None:
 
 def _dim(v: Any, ctx: dict) -> Any:
     """A style dimension as written, with a template (``"{{node.depth * 16}}"``,
-    the Layers row's indent, STATUS-jas item 38) evaluated in the node's scope
-    first, as a bound text is; ``_resolve_dim`` then reads the number. A
+    the Layers row's indent, STATUS-jas item 38; a brush tile's width and height,
+    which follow its menu, row 648) evaluated in the node's scope first, as a
+    bound text is; ``_resolve_dim`` then reads the number. A
     template that does not yield a number resolves to None, as any unparsable
     dimension does."""
     if isinstance(v, str) and "{{" in v:
@@ -385,13 +386,13 @@ def _leaf_h(node: dict, w: int, ctx: dict) -> int:
     Then ``min_height`` floors it (row 62, STATUS-flask §703: B.6 for a leaf,
     ``min_width``'s twin)."""
     st = _style(node)
-    h = _resolve_dim(st.get("height"), 0)
+    h = _resolve_dim(_dim(st.get("height"), ctx), 0)
     if h is None:
         h = _size(node, ctx)
     if h is None:
         ar = _aspect(node)
         h = math.floor(w / ar + 0.5) if ar is not None else _KIND_HEIGHT.get(node.get("type"), 20)
-    floor = _resolve_dim(st.get("min_height"), 0)
+    floor = _resolve_dim(_dim(st.get("min_height"), ctx), 0)
     return max(h, floor) if floor is not None else h
 
 
@@ -536,7 +537,7 @@ def _measure(node: dict, path: list[int], avail_w: int, avail_h: int,
                 ch_items, content_h = _grid(children, path, inner_w, gap, ctx)
             elif lay == "row":
                 ch_items, content_h = _flow(children, path, inner_w, gap, ctx,
-                                            _stretch_h(node, pt, pb))
+                                            _stretch_h(node, pt, pb, ctx))
             else:
                 ch_items, content_h = _column(children, path, inner_w, gap, inner_h, ctx)
             if placed:
@@ -546,13 +547,13 @@ def _measure(node: dict, path: list[int], avail_w: int, avail_h: int,
                 # contiguous and lead with the child's own path.
                 depth = len(path)
                 ch_items = sorted(ch_items + p_items, key=lambda it: it["path"][depth])
-        exp_h = _resolve_dim(st.get("height"), 0)
+        exp_h = _resolve_dim(_dim(st.get("height"), ctx), 0)
         # Fill the width given; with no constraint (avail_w <= 0) report the
         # container's natural content width so a parent row can size it.
         w = avail_w if avail_w > 0 else _natural_w(node, ctx)
         h = exp_h if exp_h is not None else content_h + pt + pb
         # B.6: a declared min_height floors the height, declared or content.
-        min_h = _resolve_dim(st.get("min_height"), 0)
+        min_h = _resolve_dim(_dim(st.get("min_height"), ctx), 0)
         if min_h is not None:
             h = max(h, min_h)
         items = [{"path": list(path), "x": 0, "y": 0, "w": w, "h": h, "node": node, "ctx": ctx}]
@@ -649,7 +650,7 @@ def _floor_w(node: dict, ctx: dict) -> int:
     return inner + pl + pr
 
 
-def _stretch_h(node: dict, pt: int, pb: int) -> int | None:
+def _stretch_h(node: dict, pt: int, pb: int, ctx: dict) -> int | None:
     """A row's cross-axis rule (STATUS-flask 705 (2), CSS ``align-items:
     stretch``). ``None`` when the row declares an alignment other than
     ``stretch``: its leaves are centred, as before. Otherwise the height its
@@ -657,7 +658,7 @@ def _stretch_h(node: dict, pt: int, pb: int) -> int | None:
     "its tallest child"."""
     if _style(node).get("alignment") not in (None, "stretch"):
         return None
-    h = _resolve_dim(_style(node).get("height"), 0)
+    h = _resolve_dim(_dim(_style(node).get("height"), ctx), 0)
     return max(h - pt - pb, 0) if h is not None else 0
 
 
@@ -665,7 +666,7 @@ def _stretches(node: dict, ctx: dict) -> bool:
     """A leaf that declares no ``height``, ``size`` or ``aspect_ratio``."""
     if _is_container(node) or node.get("type") == "disclosure":
         return False
-    return (_resolve_dim(_style(node).get("height"), 0) is None
+    return (_resolve_dim(_dim(_style(node).get("height"), ctx), 0) is None
             and _size(node, ctx) is None and _aspect(node) is None)
 
 
@@ -753,7 +754,7 @@ def _flow(children, path, inner_w, gap, ctx, stretch_h=None) -> tuple[list[dict]
         for k, (_i, c) in enumerate(children):
             if stretched[k]:
                 cit, _ch = placed[k]
-                floor = _resolve_dim(_style(c).get("min_height"), 0)
+                floor = _resolve_dim(_dim(_style(c).get("min_height"), ctx), 0)
                 sh = max(line_h, floor) if floor is not None else line_h
                 cit[0]["h"] = sh
                 placed[k] = (cit, sh)

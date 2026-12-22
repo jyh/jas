@@ -82,8 +82,9 @@ The active brush is consumed by two canvas tools — see Canvas tools.
 - `BRUSH_TILE` — template. One per visible brush. Two render modes
   controlled by `panel.view_mode`:
 
-  - **Thumbnail view** — a raster preview of the brush applied to a
-    short demo stroke. Tile size depends on `panel.thumbnail_size`:
+  - **Thumbnail view** — the brush applied to a short demo stroke, an
+    S-curve, in the text's colour. Tile size depends on
+    `panel.thumbnail_size`:
 
     | Size   | Pixels (W × H) |
     |--------|----------------|
@@ -94,15 +95,22 @@ The active brush is consumed by two canvas tools — see Canvas tools.
     1:3 aspect (wider than tall) reads stroke-shaped previews better
     than square tiles.
 
-  - **List view** — `[16 × 16 type-indicator icon] [name text, flex]
-    [optional badge]` row. Icon size is fixed regardless of
-    `panel.thumbnail_size` (the size radio is disabled in list view).
+    A small tile shows a nib at its true size, from 1 to 10 points, and
+    the larger tiles scale the same drawing. An art brush's ribbon is 9
+    points high there and a pattern brush's 7, whatever the brush's
+    `scale`; a bristle brush spreads over 1 to 10. The exact drawing of
+    each type is `test_fixtures/brush_preview/previews.json`. A scatter
+    brush has no renderer yet, so its tile is empty. A thumbnail carries
+    no type mark: at 48 × 16 one would cover a sixth of the stroke, and
+    the stroke says what the brush is.
 
-  Tile decorators in either mode: a small type-indicator glyph in the
-  corner — `brush_type_calligraphic`, `brush_type_scatter`,
-  `brush_type_art`, `brush_type_pattern`, `brush_type_bristle`.
-  Bristle tiles additionally render with reduced thumbnail opacity to
-  flag the heavier render cost.
+  - **List view** — a `[16 × 16 type icon] [name text, flex]` row. The
+    icon is the brush's type: `brush_type_calligraphic`,
+    `brush_type_scatter`, `brush_type_art`, `brush_type_pattern`,
+    `brush_type_bristle`. Its size is fixed regardless of
+    `panel.thumbnail_size` (the size radio is disabled in list view). A
+    selected row is highlighted, as a row of any other list is; a click
+    or a double-click does what it does on a tile.
 
   Click model — see Selection model.
 

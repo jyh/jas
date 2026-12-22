@@ -138,6 +138,24 @@
       },
       "notes": "The effective brush a canvas draws a brushed path with (row 410): the master library brush with the element's stroke_brush_overrides object laid over it, key by key and shallow; absent, empty, unparseable or non-object overrides give the master. Both ACTIVE canvases (the web's draw_brushed_path, the Mac's drawBrushedPath) call the one function the corpus pins. The reference has no canvas, so it is not a consumer."
     },
+    "test_fixtures/brush_preview": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "The reference's own brush algorithms write the expected drawings (scripts/gen_brush_preview_fixture.py), and the reference's test asserts that the file is what the generator writes; Rust and Swift draw every case and compare its points.",
+      "claim_style": {
+        "reference": "path reference (brush_preview/previews.json, workspace_interpreter/tests/test_brushes_panel_views.py)",
+        "rust": "path literal (include_str! in src/brush_preview.rs)",
+        "swift": "path literal (Tests/Interpreter/BrushPreviewTests.swift)"
+      },
+      "notes": "Row 648: what a Brushes-panel tile draws, the brush on one short demo stroke, for the nine shipped brushes and for each kind at its limits. A type with no drawing is an expected null."
+    },
     "test_fixtures/brush_ref": {
       "kind": "fixtures",
       "required_consumers": [

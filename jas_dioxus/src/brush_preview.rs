@@ -1,78 +1,100 @@
-//! The Brushes panel's `brush_preview` thumbnail, as SVG markup (BRUSHES.md).
+//! The Brushes panel's `brush_preview` thumbnail (BRUSHES.md §Panel body): the
+//! brush applied to one short demo stroke, for every kind of brush.
 //!
-//! Every tile draws its brush in a `0 0 40 40` box: a calligraphic brush as
-//! its nib ellipse, an art / pattern / bristle brush as a stroke sample along
-//! a short horizontal path. Until this module the drawing lived only in the
-//! web VIEW (`renderer.rs`, web-gated), so the panel plan a native shell
-//! materializes had nothing to send: every preview reached the shell as
-//! `values: {}`, an empty box.
+//! The law is `test_fixtures/brush_preview/previews.json`, generated from the
+//! reference's own brush algorithms; Swift's `brushPreview` draws the same
+//! cases. The box is the small tile less its border, so a small tile shows a nib
+//! at its true size, and the larger tiles scale the drawing.
 //!
-//! One copy, two readers: the web renderer wraps [`preview_svg`] in its
+//! One copy, two readers here: the web renderer wraps [`preview_svg`] in its
 //! `<svg>` element, and `panel_plan` sends the same markup in the entry's
 //! `display` map. Paint is `currentColor`, never a CSS variable, because the
 //! shell has no stylesheet: each reader sets the colour it draws in.
 
 use serde_json::Value;
 
-use crate::algorithms::brush_json::{art_from_json, bristle_from_json, pattern_from_json};
+use crate::algorithms::brush_json::{art_from_json, bristle_from_json, calligraphic_from_json, pattern_from_json};
 use crate::geometry::element::PathCommand;
 
-/// The coordinate box every preview is drawn in.
-pub const VIEWBOX: &str = "0 0 40 40";
+/// The coordinate box every preview is drawn in: the small tile, 48 x 16, less
+/// its 1 point border.
+pub const VIEWBOX: &str = "0 0 46 14";
 
-/// The SVG elements (no enclosing `<svg>`) that draw `brush` in [`VIEWBOX`],
-/// or `None` for a brush type with no preview (the tile stays an empty box).
-pub fn preview_svg(brush: &Value) -> Option<String> {
-    let num = |k: &str, d: f64| brush.get(k).and_then(Value::as_f64).unwrap_or(d);
-    // A stroke sample runs along a short horizontal path across the tile.
-    let sample = |x0: f64, x1: f64| vec![
-        PathCommand::MoveTo { x: x0, y: 20.0 },
-        PathCommand::LineTo { x: x1, y: 20.0 },
-    ];
-    let points = |pts: &[(f64, f64)]| pts.iter()
-        .map(|(x, y)| format!("{:.2},{:.2}", x, y))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let polygons = |polys: Vec<Vec<(f64, f64)>>| polys.iter()
-        .filter(|p| p.len() >= 3)
-        .map(|p| format!(r#"<polygon points="{}" fill="currentColor"/>"#, points(p)))
-        .collect::<String>();
+/// The stroke every tile shows its brush on.
+const DEMO: [PathCommand; 2] = [
+    PathCommand::MoveTo { x: 6.0, y: 9.0 },
+    PathCommand::CurveTo { x1: 18.0, y1: 0.0, x2: 28.0, y2: 14.0, x: 40.0, y: 5.0 },
+];
+
+/// An art brush's ribbon, a pattern brush's, and a bristle brush's stroke
+/// weight; and the widest a nib or a bristle brush is drawn.
+const ART_HEIGHT: f64 = 9.0;
+const PATTERN_HEIGHT: f64 = 7.0;
+const BRISTLE_WEIGHT: f64 = 3.0;
+const WIDEST: f64 = 10.0;
+
+type Points = Vec<(f64, f64)>;
+
+/// A tile's drawing: filled `polygons`, or `lines` stroked at one width and
+/// one opacity.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Preview {
+    pub polygons: Vec<Points>,
+    pub lines: Vec<Points>,
+    pub line_width: f64,
+    pub opacity: f64,
+}
+
+/// What a tile draws for `brush` in [`VIEWBOX`], or `None` for a brush with no
+/// drawing (the tile stays empty).
+pub fn preview(brush: &Value) -> Option<Preview> {
+    let filled = |polygons: Vec<Points>| Preview {
+        polygons: polygons.into_iter().filter(|p| p.len() >= 3).collect(), ..Preview::default()
+    };
     match brush.get("type").and_then(Value::as_str)? {
         "calligraphic" => {
-            // Map pt size to a display diameter that fills the tile; roundness
-            // flattens the minor axis (100 = circle), angle rotates it.
-            let angle = num("angle", 0.0);
-            let major = (num("size", 5.0) * 2.8).clamp(4.0, 30.0);
-            let minor = (major * (num("roundness", 100.0) / 100.0)).clamp(1.5, major);
-            let (rx, ry) = (major / 2.0, minor / 2.0);
-            Some(format!(
-                r#"<ellipse cx="20" cy="20" rx="{rx}" ry="{ry}" fill="currentColor" transform="rotate({angle} 20 20)"/>"#
-            ))
+            let mut nib = calligraphic_from_json(brush)?;
+            nib.size = nib.size.clamp(1.0, WIDEST);
+            Some(filled(vec![crate::algorithms::calligraphic_outline::calligraphic_outline(&DEMO, &nib)]))
         }
         "art" => {
-            // A fixed ribbon height regardless of the brush's own scale.
-            let mut art = art_from_json(brush, 14.0)?;
+            // A fixed ribbon height, whatever the brush's own scale.
+            let mut art = art_from_json(brush, ART_HEIGHT)?;
             art.scale = 100.0;
-            Some(polygons(crate::algorithms::art_along_path::art_along_path(&sample(5.0, 35.0), &art)))
+            Some(filled(crate::algorithms::art_along_path::art_along_path(&DEMO, &art)))
         }
         "pattern" => {
-            let mut pat = pattern_from_json(brush, 10.0)?;
+            let mut pat = pattern_from_json(brush, PATTERN_HEIGHT)?;
             pat.scale = 100.0;
-            Some(polygons(crate::algorithms::pattern_along_path::pattern_along_path(&sample(4.0, 36.0), &pat)))
+            Some(filled(crate::algorithms::pattern_along_path::pattern_along_path(&DEMO, &pat)))
         }
         "bristle" => {
-            // Offset bristle lines, each at its own opacity: they overlap and
-            // build up.
-            let br = bristle_from_json(brush, 6.0)?;
-            Some(crate::algorithms::bristle_stroke::bristle_stroke(&sample(4.0, 36.0), &br).iter()
-                .filter(|l| l.len() >= 2)
-                .map(|l| format!(
-                    r#"<polyline points="{}" fill="none" stroke="currentColor" stroke-width="{}" stroke-opacity="{}" stroke-linecap="round"/>"#,
-                    points(l), br.line_width(), br.alpha()))
-                .collect())
+            let mut br = bristle_from_json(brush, BRISTLE_WEIGHT)?;
+            br.size = (br.size * BRISTLE_WEIGHT).clamp(1.0, WIDEST) / BRISTLE_WEIGHT;
+            Some(Preview {
+                lines: crate::algorithms::bristle_stroke::bristle_stroke(&DEMO, &br),
+                line_width: br.line_width(), opacity: br.alpha(), ..Preview::default()
+            })
         }
         _ => None,
     }
+}
+
+/// The SVG elements (no enclosing `<svg>`) that draw `brush` in [`VIEWBOX`],
+/// or `None` for a brush with no drawing.
+pub fn preview_svg(brush: &Value) -> Option<String> {
+    let points = |pts: &Points| pts.iter()
+        .map(|(x, y)| format!("{:.2},{:.2}", x, y))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let p = preview(brush)?;
+    let filled = p.polygons.iter()
+        .map(|q| format!(r#"<polygon points="{}" fill="currentColor"/>"#, points(q)));
+    // Bristle lines overlap and build up, each at the brush's own opacity.
+    let stroked = p.lines.iter().map(|l| format!(
+        r#"<polyline points="{}" fill="none" stroke="currentColor" stroke-width="{}" stroke-opacity="{}" stroke-linecap="round"/>"#,
+        points(l), p.line_width, p.opacity));
+    Some(filled.chain(stroked).collect())
 }
 
 #[cfg(test)]
@@ -80,75 +102,63 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The nib law, row by row. The numbers are the web view's own formula
-    /// (`major = clamp(size * 2.8, 4, 30)`, `minor = clamp(major * roundness /
-    /// 100, 1.5, major)`), worked by hand:
-    ///   size 5, roundness 50  -> major 14, minor 7   -> rx 7,  ry 3.5
-    ///   size 1, roundness 100 -> major 2.8 -> 4 (floor), minor 4 -> rx 2, ry 2
-    ///   size 20, roundness 0  -> major 56 -> 30 (cap), minor 0 -> 1.5 -> rx 15, ry 0.75
+    fn corpus() -> Value {
+        serde_json::from_str(include_str!(concat!("../../test_fixtures/", "brush_preview/previews.json"))).expect("previews.json")
+    }
+
+    fn near(got: &[Points], want: &Value) -> bool {
+        let want = want.as_array().expect("a list");
+        got.len() == want.len() && got.iter().zip(want).all(|(g, w)| {
+            let w = w.as_array().expect("points");
+            g.len() == w.len() && g.iter().zip(w).all(|(p, q)| {
+                (p.0 - q[0].as_f64().unwrap()).abs() < 0.011 && (p.1 - q[1].as_f64().unwrap()).abs() < 0.011
+            })
+        })
+    }
+
+    /// Every case of the shared corpus, whose expected drawings the reference's
+    /// own algorithms made.
     #[test]
-    fn a_calligraphic_brush_is_its_nib_ellipse() {
-        let rows = [
-            (json!({"type": "calligraphic", "size": 5.0, "roundness": 50.0, "angle": 30.0}),
-             r#"<ellipse cx="20" cy="20" rx="7" ry="3.5" fill="currentColor" transform="rotate(30 20 20)"/>"#),
-            (json!({"type": "calligraphic", "size": 1.0, "roundness": 100.0, "angle": 0.0}),
-             r#"<ellipse cx="20" cy="20" rx="2" ry="2" fill="currentColor" transform="rotate(0 20 20)"/>"#),
-            (json!({"type": "calligraphic", "size": 20.0, "roundness": 0.0, "angle": -45.0}),
-             r#"<ellipse cx="20" cy="20" rx="15" ry="0.75" fill="currentColor" transform="rotate(-45 20 20)"/>"#),
-        ];
-        for (brush, want) in rows {
-            assert_eq!(preview_svg(&brush).as_deref(), Some(want), "{brush}");
+    fn the_shared_previews() {
+        let c = corpus();
+        let b = &c["box"];
+        assert_eq!(VIEWBOX, format!("0 0 {} {}", b[0], b[1]));
+        let cases = c["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 23, "{} cases", cases.len());
+        for case in cases {
+            let (name, want) = (&case["name"], &case["expected"]);
+            let got = preview(&case["brush"]);
+            if want.is_null() {
+                assert_eq!(got, None, "{name}");
+                assert_eq!(preview_svg(&case["brush"]), None, "{name}");
+                continue;
+            }
+            let got = got.unwrap_or_else(|| panic!("{name}: no drawing"));
+            assert!(near(&got.polygons, &want["polygons"]), "{name}: polygons {:?}", got.polygons);
+            assert!(near(&got.lines, &want["lines"]), "{name}: lines {:?}", got.lines);
+            if !got.lines.is_empty() {
+                assert!((got.line_width - want["line_width"].as_f64().unwrap()).abs() < 1e-3, "{name}: {}", got.line_width);
+                assert!((got.opacity - want["opacity"].as_f64().unwrap()).abs() < 1e-3, "{name}: {}", got.opacity);
+            }
         }
     }
 
-    /// The web view's defaults: size 5, roundness 100, angle 0.
+    /// The markup: one element a shape, each point of it, in `currentColor` (a
+    /// CSS variable reaches no native shell).
     #[test]
-    fn a_calligraphic_brush_with_no_parameters_takes_the_defaults() {
-        assert_eq!(
-            preview_svg(&json!({"type": "calligraphic"})).as_deref(),
-            Some(r#"<ellipse cx="20" cy="20" rx="7" ry="7" fill="currentColor" transform="rotate(0 20 20)"/>"#)
-        );
-    }
-
-    fn square() -> Value {
-        json!({"width": 10.0, "height": 10.0, "polygons": [[[0, 0], [10, 0], [10, 10], [0, 10]]]})
-    }
-
-    /// Every number in the markup, so a test can ask where the drawing lands.
-    fn numbers(svg: &str) -> Vec<f64> {
-        svg.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
-            .filter_map(|t| t.parse::<f64>().ok())
-            .collect()
-    }
-
-    /// A stroke sample must be drawn, in `currentColor`, and INSIDE the box:
-    /// a preview that runs off the tile draws nothing visible and reads as
-    /// "no preview".
-    #[test]
-    fn a_stroke_sample_brush_draws_inside_the_box_in_the_current_colour() {
-        let rows = [
-            ("art", json!({"type": "art", "artwork": square()}), "<polygon "),
-            ("pattern", json!({"type": "pattern", "tiles": {"side": square()}}), "<polygon "),
-            ("bristle", json!({"type": "bristle", "size": 3.0}), "<polyline "),
-        ];
-        for (name, brush, element) in rows {
-            let svg = preview_svg(&brush).unwrap_or_else(|| panic!("{name}: no preview"));
-            assert!(svg.contains(element), "{name}: {svg}");
-            assert!(svg.contains("currentColor"), "{name}: {svg}");
-            assert!(!svg.contains("var("), "{name}: a CSS variable reaches no native shell: {svg}");
-            let ns = numbers(svg.split("points=").nth(1).unwrap_or(""));
-            assert!(!ns.is_empty(), "{name}: no coordinates read -- the check is vacuous: {svg}");
-            // bristle carries opacity/width attrs after `points`; they are in
-            // range too, so the whole tail is bounded by the box.
-            assert!(ns.iter().all(|&v| (-0.001..=40.001).contains(&v)), "{name}: {ns:?}");
+    fn the_markup_draws_every_shape_in_the_current_colour() {
+        for case in corpus()["cases"].as_array().expect("cases") {
+            let Some(p) = preview(&case["brush"]) else { continue };
+            let svg = preview_svg(&case["brush"]).expect("markup");
+            let name = &case["name"];
+            assert_eq!(svg.matches("<polygon ").count(), p.polygons.len(), "{name}");
+            assert_eq!(svg.matches("<polyline ").count(), p.lines.len(), "{name}");
+            assert_eq!(svg.matches("currentColor").count(), p.polygons.len() + p.lines.len(), "{name}");
+            assert!(!svg.contains("var("), "{name}: {svg}");
+            let points: usize = p.polygons.iter().chain(&p.lines).map(Vec::len).sum();
+            assert_eq!(svg.matches(',').count(), points, "{name}: a point lost");
         }
-    }
-
-    #[test]
-    fn a_brush_with_no_preview_is_none() {
-        for brush in [json!({"type": "scatter"}), json!({}), Value::Null,
-                      json!({"type": "art"}), json!({"type": "pattern", "tiles": {}})] {
-            assert_eq!(preview_svg(&brush), None, "{brush}");
-        }
+        let bristle = preview_svg(&json!({"type": "bristle", "size": 3.0, "density": 50.0, "thickness": 40.0, "opacity": 35.0})).unwrap();
+        assert!(bristle.contains(r#"stroke-width="0.9" stroke-opacity="0.35""#), "{bristle}");
     }
 }

@@ -16,8 +16,11 @@ description: >
   Row 1 — Brush tiles area. Scrollable container rendering one
   collapsible disclosure section per entry in panel.open_libraries.
   Each section header shows the library name; expanded sections
-  render the library's brushes as tiles (1:3 aspect at small size,
-  matching BRUSHES.md §Controls).
+  render the library's brushes as tiles, each the brush on a short
+  demo stroke, 48x16, 72x24 or 96x32 by panel.thumbnail_size; or, in
+  List View, as rows of a type icon and a name. A brush whose type the
+  menu's "Show ... Brushes" switches off is in neither (BRUSHES.md
+  §Controls).
 
   Row 2 — Bottom toolbar (left to right): Brush Libraries menu,
   Remove Brush Stroke, Brush Options for Selection, New Brush,
@@ -31,7 +34,7 @@ description: >
   indices) within selected_library. A selected tile draws a 2px
   accent outline (its selected_in binding), in the selected library
   only: a brush with the same slug in another open library is not
-  outlined.
+  outlined. A selected row of the List View is highlighted instead.
 
   Double-click a tile to open the Brush Options dialog in
   library_edit mode for the master brush.
@@ -261,37 +264,94 @@ content:
         bind:
           collapsed: "lib.collapsed"
         children:
+          # Thumbnail View: one tile per brush, in the size the menu names.
+          # Both views draw only the types that "Show ... Brushes" leaves on.
+          # No padding at the sides: three medium tiles just fit the dock.
           - type: container
             layout: wrap
-            style: { gap: 2, padding: 2 }
+            style: { gap: 2, padding: "2 0" }
+            bind:
+              visible: 'panel.view_mode != "list"'
             foreach:
-              source: "data.brush_libraries[lib.id].brushes"
+              source: "filter(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type))"
               as: brush
             do:
               type: container
               id: "bp_tile_{{lib.id}}_{{brush.slug}}"
               summary: "{{brush.name}}"
-              style: { width: 40, height: 40, border: "1px solid var(--app-border,#555)" }
+              style:
+                width: "{{if panel.thumbnail_size == 'large' then 96 else if panel.thumbnail_size == 'medium' then 72 else 48}}"
+                height: "{{if panel.thumbnail_size == 'large' then 32 else if panel.thumbnail_size == 'medium' then 24 else 16}}"
+                border: "1px solid var(--app-border,#555)"
               bind:
                 selected_in: "panel.selected_brushes"
               children:
-                # Nib / stroke preview drawn from the loop-var `brush`. Each
-                # app renders this natively (parametric drawing isn't
-                # expressible in declarative YAML): calligraphic -> an ellipse
-                # sized by `size`, flattened by `roundness`, rotated by
-                # `angle`; other types grow a stroke-sample preview as their
-                # renderers land. Falls back to an empty box where unimplemented.
-                # Sized on the LEAF as well: until PATH_B_DESIGN B.5
-                # (2026-09-26) no layout pass honoured a container's width,
-                # so the tile's 40x40 alone left this leaf 0 wide in every
-                # port's rects. The tile is 40 wide now; the leaf keeps its
-                # own 38, the tile less its 1px border on each side.
+                # The brush on a short demo stroke, drawn from the loop-var
+                # `brush`. Each app renders this natively (parametric drawing
+                # isn't expressible in declarative YAML), all by one law:
+                # test_fixtures/brush_preview/previews.json. A type with no
+                # renderer yet (scatter) is an empty tile. The leaf is the
+                # tile less its 1px border on each side.
                 - type: brush_preview
                   summary: "Preview of {{brush.name}}"
-                  style: { width: 38, height: 38 }
+                  style:
+                    width: "{{if panel.thumbnail_size == 'large' then 94 else if panel.thumbnail_size == 'medium' then 70 else 46}}"
+                    height: "{{if panel.thumbnail_size == 'large' then 30 else if panel.thumbnail_size == 'medium' then 22 else 14}}"
                   description: >
-                    Visual preview of the brush tip / stroke, read from the
+                    The brush applied to a short demo stroke, read from the
                     enclosing tile's `brush` loop variable.
+              behavior:
+                - event: click
+                  effects:
+                    - select:
+                        target: "brush.slug"
+                        list: selected_brushes
+                        scope: selected_library
+                        scope_value: "lib.id"
+                        mode: auto
+                    # Value-form law (see actions.yaml apply_brush_to_selection):
+                    # a set: value is a PURE EXPRESSION, not a {{}} template, so
+                    # the primed brush id is composed by concatenation.
+                    - set: { stroke_brush: 'lib.id + "/" + brush.slug' }
+                    - set: { stroke_brush_overrides: null }
+                  action: apply_brush_to_selection
+                  params:
+                    library: "lib.id"
+                    brush_slug: "brush.slug"
+                - event: double_click
+                  action: open_brush_options
+                  params:
+                    mode: library_edit
+                    library: "lib.id"
+                    brush_slug: "brush.slug"
+
+          # List View: one row per brush, its type's icon and its name. A row
+          # does what a tile does (test_brushes_panel_views.py holds the two
+          # `behavior` lists equal).
+          - type: container
+            layout: column
+            style: { gap: 0, padding: 2 }
+            bind:
+              visible: 'panel.view_mode == "list"'
+            foreach:
+              source: "filter(data.brush_libraries[lib.id].brushes, fun b -> any(panel.category_filter, fun c -> c == b.type))"
+              as: brush
+            do:
+              type: container
+              id: "bp_row_{{lib.id}}_{{brush.slug}}"
+              summary: "{{brush.name}}"
+              layout: row
+              style: { gap: 6, padding: "2 4", alignment: center }
+              bind:
+                background: "if panel.selected_library == lib.id and any(panel.selected_brushes, fun s -> s == brush.slug) then theme.colors.selection else 'transparent'"
+              children:
+                - type: icon
+                  style: { width: 16, height: 16 }
+                  bind:
+                    icon: '"brush_type_" + brush.type'
+                - type: text
+                  content: "{{brush.name}}"
+                  style: { flex: 1, font_size: 11, color: "{{theme.colors.text}}" }
               behavior:
                 - event: click
                   effects:

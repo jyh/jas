@@ -151,12 +151,10 @@ private func lookupBrush(_ slug: String) -> [String: Any]? {
     return brushes.first { ($0["slug"] as? String) == brushSlug }
 }
 
-private func calligraphicFromJson(_ brush: [String: Any]) -> CalligraphicBrush? {
+func calligraphicFromJson(_ brush: [String: Any]) -> CalligraphicBrush? {
     guard (brush["type"] as? String) == "calligraphic" else { return nil }
-    let angle = (brush["angle"] as? Double) ?? 0.0
-    let roundness = (brush["roundness"] as? Double) ?? 100.0
-    let size = (brush["size"] as? Double) ?? 5.0
-    return CalligraphicBrush(angle: angle, roundness: roundness, size: size)
+    return CalligraphicBrush(angle: artNum(brush["angle"]) ?? 0.0, roundness: artNum(brush["roundness"]) ?? 100.0,
+                             size: artNum(brush["size"]) ?? 5.0)
 }
 
 /// Render a brushed Path: compute the Calligraphic outline polygon
@@ -172,7 +170,7 @@ private func artNum(_ v: Any?) -> Double? {
 
 /// Build an `ArtBrush` from the library JSON (inline polygon artwork
 /// `artwork: { width, height, polygons: [[[x, y], ...], ...] }`).
-private func artFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> ArtBrush? {
+func artFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> ArtBrush? {
     guard (brush["type"] as? String) == "art",
           let aw = brush["artwork"] as? [String: Any],
           let width = artNum(aw["width"]), let height = artNum(aw["height"]),
@@ -208,7 +206,7 @@ private func artPolygons(_ obj: [String: Any]) -> (Double, Double, [[[Double]]])
 }
 
 /// Build a `PatternBrush` from the library JSON (inline `tiles.side`).
-private func patternFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> PatternBrush? {
+func patternFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> PatternBrush? {
     guard (brush["type"] as? String) == "pattern",
           let tiles = brush["tiles"] as? [String: Any],
           let side = tiles["side"] as? [String: Any],
@@ -222,7 +220,7 @@ private func patternFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> 
 }
 
 /// Build a `BristleBrush` from the library JSON.
-private func bristleFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> BristleBrush? {
+func bristleFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> BristleBrush? {
     guard (brush["type"] as? String) == "bristle" else { return nil }
     return BristleBrush(size: artNum(brush["size"]) ?? 3.0,
                         density: artNum(brush["density"]) ?? 50.0,

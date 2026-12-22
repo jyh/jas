@@ -2112,7 +2112,16 @@
               "id": "lib1"
             }
           ],
-          "thumbnail_size": "small"
+          "thumbnail_size": "small",
+          "view_mode": "thumbnail",
+          "category_filter": [
+            "calligraphic",
+            "art"
+          ],
+          "selected_library": "lib1",
+          "selected_brushes": [
+            "f3"
+          ]
         },
         "data": {
           "brush_libraries": {
@@ -2121,15 +2130,23 @@
               "brushes": [
                 {
                   "name": "5 pt Round",
-                  "slug": "r5"
+                  "slug": "r5",
+                  "type": "calligraphic"
+                },
+                {
+                  "name": "Loose",
+                  "slug": "sc",
+                  "type": "scatter"
                 },
                 {
                   "name": "3 pt Flat",
-                  "slug": "f3"
+                  "slug": "f3",
+                  "type": "calligraphic"
                 },
                 {
                   "name": "Tapered",
-                  "slug": "tp"
+                  "slug": "tp",
+                  "type": "art"
                 }
               ]
             }
@@ -2195,8 +2212,10 @@
         "kind": "container",
         "col": 0,
         "visible": true,
-        "dyn_visible": false,
-        "bind": [],
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
         "style": [
           "gap",
           "padding"
@@ -2326,6 +2345,221 @@
         "style": [
           "height",
           "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
         ]
       },
       {
@@ -17601,6 +17835,1713 @@
           "selected_in"
         ],
         "style": []
+      }
+    ]
+  },
+  {
+    "name": "brushes_panel_content",
+    "function": "widget_tree",
+    "args": {
+      "panel": "brushes_panel_content",
+      "ctx": {
+        "panel": {
+          "open_libraries": [
+            {
+              "id": "lib1"
+            }
+          ],
+          "thumbnail_size": "medium",
+          "view_mode": "thumbnail",
+          "category_filter": [
+            "calligraphic",
+            "art"
+          ],
+          "selected_library": "lib1",
+          "selected_brushes": [
+            "f3"
+          ]
+        },
+        "data": {
+          "brush_libraries": {
+            "lib1": {
+              "name": "Calligraphic",
+              "brushes": [
+                {
+                  "name": "5 pt Round",
+                  "slug": "r5",
+                  "type": "calligraphic"
+                },
+                {
+                  "name": "Loose",
+                  "slug": "sc",
+                  "type": "scatter"
+                },
+                {
+                  "name": "3 pt Flat",
+                  "slug": "f3",
+                  "type": "calligraphic"
+                },
+                {
+                  "name": "Tapered",
+                  "slug": "tp",
+                  "type": "art"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "bp_content",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "container",
+        "id": "bp_brush_tiles",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex",
+          "overflow_y"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "disclosure",
+        "id": "",
+        "kind": "disclosure",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "collapsed"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          2
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          2,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "container",
+        "id": "bp_toolbar",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "icon_button",
+        "id": "bp_libraries_menu_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "type": "icon_button",
+        "id": "bp_remove_brush_stroke_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          2
+        ],
+        "type": "icon_button",
+        "id": "bp_options_for_selection_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          3
+        ],
+        "type": "icon_button",
+        "id": "bp_new_brush_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          4
+        ],
+        "type": "icon_button",
+        "id": "bp_delete_brush_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "brushes_panel_content",
+    "function": "widget_tree",
+    "args": {
+      "panel": "brushes_panel_content",
+      "ctx": {
+        "panel": {
+          "open_libraries": [
+            {
+              "id": "lib1"
+            }
+          ],
+          "thumbnail_size": "large",
+          "view_mode": "thumbnail",
+          "category_filter": [
+            "calligraphic",
+            "art"
+          ],
+          "selected_library": "lib1",
+          "selected_brushes": [
+            "f3"
+          ]
+        },
+        "data": {
+          "brush_libraries": {
+            "lib1": {
+              "name": "Calligraphic",
+              "brushes": [
+                {
+                  "name": "5 pt Round",
+                  "slug": "r5",
+                  "type": "calligraphic"
+                },
+                {
+                  "name": "Loose",
+                  "slug": "sc",
+                  "type": "scatter"
+                },
+                {
+                  "name": "3 pt Flat",
+                  "slug": "f3",
+                  "type": "calligraphic"
+                },
+                {
+                  "name": "Tapered",
+                  "slug": "tp",
+                  "type": "art"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "bp_content",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "container",
+        "id": "bp_brush_tiles",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex",
+          "overflow_y"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "disclosure",
+        "id": "",
+        "kind": "disclosure",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "collapsed"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          2
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          2,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "container",
+        "id": "bp_toolbar",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "icon_button",
+        "id": "bp_libraries_menu_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "type": "icon_button",
+        "id": "bp_remove_brush_stroke_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          2
+        ],
+        "type": "icon_button",
+        "id": "bp_options_for_selection_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          3
+        ],
+        "type": "icon_button",
+        "id": "bp_new_brush_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          4
+        ],
+        "type": "icon_button",
+        "id": "bp_delete_brush_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "brushes_panel_content",
+    "function": "widget_tree",
+    "args": {
+      "panel": "brushes_panel_content",
+      "ctx": {
+        "panel": {
+          "open_libraries": [
+            {
+              "id": "lib1"
+            }
+          ],
+          "thumbnail_size": "small",
+          "view_mode": "list",
+          "category_filter": [
+            "calligraphic",
+            "art"
+          ],
+          "selected_library": "lib1",
+          "selected_brushes": [
+            "f3"
+          ]
+        },
+        "data": {
+          "brush_libraries": {
+            "lib1": {
+              "name": "Calligraphic",
+              "brushes": [
+                {
+                  "name": "5 pt Round",
+                  "slug": "r5",
+                  "type": "calligraphic"
+                },
+                {
+                  "name": "Loose",
+                  "slug": "sc",
+                  "type": "scatter"
+                },
+                {
+                  "name": "3 pt Flat",
+                  "slug": "f3",
+                  "type": "calligraphic"
+                },
+                {
+                  "name": "Tapered",
+                  "slug": "tp",
+                  "type": "art"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "bp_content",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "container",
+        "id": "bp_brush_tiles",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex",
+          "overflow_y"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0
+        ],
+        "type": "disclosure",
+        "id": "",
+        "kind": "disclosure",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "collapsed"
+        ],
+        "style": []
+      },
+      {
+        "path": [
+          0,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          2
+        ],
+        "type": "container",
+        "id": "bp_tile_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "selected_in"
+        ],
+        "style": [
+          "border",
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          0,
+          2,
+          0
+        ],
+        "type": "brush_preview",
+        "id": "",
+        "kind": "brush_preview",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2
+        ],
+        "type": "container",
+        "id": "bp_row_{{lib.id}}_{{brush.slug}}",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "background"
+        ],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2,
+          0
+        ],
+        "type": "icon",
+        "id": "",
+        "kind": "icon",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "icon"
+        ],
+        "style": [
+          "height",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          0,
+          1,
+          2,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "flex",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "container",
+        "id": "bp_toolbar",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          1,
+          0
+        ],
+        "type": "icon_button",
+        "id": "bp_libraries_menu_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
+        ],
+        "type": "icon_button",
+        "id": "bp_remove_brush_stroke_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          2
+        ],
+        "type": "icon_button",
+        "id": "bp_options_for_selection_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          3
+        ],
+        "type": "icon_button",
+        "id": "bp_new_brush_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
+      },
+      {
+        "path": [
+          1,
+          4
+        ],
+        "type": "icon_button",
+        "id": "bp_delete_brush_btn",
+        "kind": "icon_button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "disabled"
+        ],
+        "style": [
+          "size"
+        ]
       }
     ]
   }

@@ -13278,8 +13278,8 @@ mod tests {
         assert_eq!(leaves.len(), want.len(), "one preview per brush in the open libraries");
         assert!(want.iter().any(Option::is_some), "no brush has a preview -- the display half is vacuous");
         for (i, (l, w)) in leaves.iter().zip(&want).enumerate() {
-            assert_eq!(l["rect"]["w"], 38, "leaf {i}: {}", l["rect"]);
-            assert_eq!(l["rect"]["h"], 38, "leaf {i}: {}", l["rect"]);
+            assert_eq!(l["rect"]["w"], 46, "leaf {i}: {}", l["rect"]);
+            assert_eq!(l["rect"]["h"], 14, "leaf {i}: {}", l["rect"]);
             let got = l["display"]["preview.svg"].as_str().map(String::from);
             assert_eq!(&got, w, "leaf {i}");
             let vb = l["display"]["preview.viewbox"].as_str();

@@ -26,10 +26,18 @@ private func drawnFrames(_ panel: String, state: [String: Any] = [:]) throws -> 
 }
 
 @MainActor
-private func drawn(_ panel: String, state: [String: Any] = [:]) throws -> (frames: [String: CGRect], fields: [DrawnField], picture: NSBitmapImageRep?) {
+private func drawn(_ panel: String, state: [String: Any] = [:], also: [String] = []) throws -> (frames: [String: CGRect], fields: [DrawnField], picture: NSBitmapImageRep?) {
     let ws = try #require(WorkspaceData.load())
     let spec = try #require(ws.panel(panel))
-    let content = try #require(spec["content"] as? [String: Any])
+    var content = try #require(spec["content"] as? [String: Any])
+    if !also.isEmpty {
+        // A tile's id names its library too, and an id that reads an OUTER loop's
+        // variable is withheld (`rowId`), so a tile records no place. Shortened to
+        // its own variable, it does; nothing else of the panel is changed.
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: content), as: UTF8.self)
+        content = try #require(try JSONSerialization.jsonObject(
+            with: Data(text.replacingOccurrences(of: "_{{lib.id}}_", with: "_").utf8)) as? [String: Any])
+    }
     let model = Model()
     var ctx = buildPanelFitContext(ws, panel)
     if var p = ctx["panel"] as? [String: Any] {
@@ -52,7 +60,7 @@ private func drawn(_ panel: String, state: [String: Any] = [:]) throws -> (frame
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     host.layoutSubtreeIfNeeded()
     var out: [String: CGRect] = [:]
-    for id in ids(in: content) {
+    for id in ids(in: content) + also {
         if let f = FifoTargets.frame(id) { out[id] = f }
     }
     var fields: [DrawnField] = []
@@ -72,6 +80,17 @@ private func drawn(_ panel: String, state: [String: Any] = [:]) throws -> (frame
     window.contentView = nil
     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     return (out, fields, picture)
+}
+
+/// How many pixels of `frame` are light: a dark panel's words and drawings.
+private func lightPixels(_ picture: NSBitmapImageRep?, _ frame: CGRect) -> Int {
+    guard let picture else { return 0 }
+    let k = CGFloat(picture.pixelsWide) / dockWidth
+    var n = 0
+    for y in Int(frame.minY * k)..<Int(frame.maxY * k) {
+        for x in Int(frame.minX * k)..<Int(frame.maxX * k) where (picture.colorAt(x: x, y: y)?.brightnessComponent ?? 0) > 0.6 { n += 1 }
+    }
+    return n
 }
 
 /// The literal ids a panel's spec declares.
@@ -138,6 +157,39 @@ private func buildPanelFitContext(_ ws: WorkspaceData, _ panel: String) -> [Stri
             let row = try #require(try drawnFrames("gradient_panel_content", state: ["thumbnail_size": size])["grad_tiles_row"])
             #expect(row.minX >= -0.5 && row.maxX <= dockWidth + 0.5, "\(size): \(row)")
             #expect(abs(row.height - height) <= 0.5, "\(size): the row is \(row.height) high, not \(height)")
+        }
+    }
+
+    /// Row 648: a brush's tile stands in the size that the menu names, List View
+    /// draws a row for each brush and no tile, and a type that "Show ... Brushes"
+    /// leaves out is in neither. The menu said all of it and nothing moved.
+    @Test func theBrushesPanelShowsWhatItsMenuSays() throws {
+        let slugs = ["basic", "round_3pt", "round_7pt", "flat_5pt", "oval_5pt", "round_10pt", "art_tapered", "pattern_diamonds", "bristle_round"]
+        func frames(_ state: [String: Any]) throws -> (tiles: [String: CGRect], rows: [String: CGRect], ink: [String: Int]) {
+            let d = try drawn("brushes_panel_content", state: state, also: slugs.flatMap { ["bp_tile_\($0)", "bp_row_\($0)"] })
+            func pick(_ prefix: String) -> [String: CGRect] {
+                Dictionary(uniqueKeysWithValues: slugs.compactMap { s in d.frames[prefix + s].map { (s, $0) } })
+            }
+            let tiles = pick("bp_tile_"), rows = pick("bp_row_")
+            return (tiles, rows, tiles.merging(rows) { a, _ in a }.mapValues { lightPixels(d.picture, $0.insetBy(dx: 2, dy: 2)) })
+        }
+        for (size, w, h) in [("small", 48.0, 16.0), ("medium", 72.0, 24.0), ("large", 96.0, 32.0)] {
+            let f = try frames(["thumbnail_size": size])
+            #expect(f.tiles.count == slugs.count && f.rows.isEmpty, "\(size): \(f.tiles.count) tiles, \(f.rows.count) rows")
+            for (slug, r) in f.tiles {
+                #expect(abs(r.width - w) <= 0.5 && abs(r.height - h) <= 0.5, "\(size): \(slug) is \(r.width) x \(r.height)")
+                #expect(r.minX >= 0 && r.maxX <= dockWidth, "\(size): \(slug) leaves the dock at \(r)")
+                #expect(f.ink[slug]! > 10, "\(size): \(slug) draws nothing")
+            }
+            let all = Array(f.tiles.values)
+            for i in all.indices { for j in all.indices where j > i { #expect(all[i].intersection(all[j]).isEmpty || all[i].intersection(all[j]).width < 0.5, "\(size): two tiles overlap") } }
+        }
+        let list = try frames(["view_mode": "list"])
+        #expect(list.tiles.isEmpty && list.rows.count == slugs.count, "\(list.tiles.count) tiles, \(list.rows.count) rows")
+        for (slug, n) in list.ink { #expect(n > 10, "the row of \(slug) is empty") }
+        for state in [["category_filter": ["art", "bristle"]], ["category_filter": ["art", "bristle"], "view_mode": "list"]] as [[String: Any]] {
+            let f = try frames(state)
+            #expect(Set(f.tiles.keys).union(f.rows.keys) == ["art_tapered", "bristle_round"], "\(state)")
         }
     }
 

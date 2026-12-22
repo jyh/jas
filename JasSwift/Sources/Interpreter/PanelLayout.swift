@@ -275,8 +275,8 @@ public enum PanelLayout {
     /// Internal rather than private so `R9GuardedCastTests` can hold its two
     /// float branches to Rust's `f as i64` (interpreter/panel_layout.rs).
     /// A style dimension as written, with a template (`"{{node.depth * 16}}"`,
-    /// the Layers row's indent, STATUS-jas item 38) evaluated in the node's
-    /// scope first, as a bound text is; `resolveDim` then reads the number. A
+    /// the Layers row's indent, STATUS-jas item 38; a brush tile's width and
+    /// height, which follow its menu, row 648) evaluated in the node's scope first, as a bound text is; `resolveDim` then reads the number. A
     /// template that does not yield a number resolves to nil, as any
     /// unparsable dimension does.
     static func dim(_ v: Any?, _ ctx: [String: Any]) -> Any? {
@@ -490,7 +490,7 @@ public enum PanelLayout {
         let st = style(n)
         // B.9: a declared size is the leaf's width and height.
         let size = sizeI(n, ctx)
-        let h = resolveDim(st["height"], 0) ?? size ?? kindHeight(t)
+        let h = resolveDim(dim(st["height"], ctx), 0) ?? size ?? kindHeight(t)
         let fill = isFill(t)
         var w: Int
         if let sz = size {
@@ -554,7 +554,7 @@ public enum PanelLayout {
     private static func leafH(_ n: [String: Any], _ w: Int, _ ctx: [String: Any]) -> Int {
         let st = style(n)
         var h: Int
-        if let d = resolveDim(st["height"], 0) {
+        if let d = resolveDim(dim(st["height"], ctx), 0) {
             h = d
         } else if let sz = sizeI(n, ctx) {
             h = sz
@@ -563,7 +563,7 @@ public enum PanelLayout {
         } else {
             h = kindHeight(nodeType(n))
         }
-        if let floor = resolveDim(st["min_height"], 0) { h = max(h, floor) }
+        if let floor = resolveDim(dim(st["min_height"], ctx), 0) { h = max(h, floor) }
         return h
     }
 
@@ -606,10 +606,10 @@ public enum PanelLayout {
     /// other than `stretch`: its leaves are centred, as before. Otherwise the
     /// height its heightless leaves take: its declared height less its
     /// padding, or 0 for "its tallest child".
-    private static func stretchH(_ n: [String: Any], _ pt: Int, _ pb: Int) -> Int? {
+    private static func stretchH(_ n: [String: Any], _ pt: Int, _ pb: Int, _ ctx: [String: Any]) -> Int? {
         let a = style(n)["alignment"]
         if let a = a, !(a is NSNull), (a as? String) != "stretch" { return nil }
-        if let h = resolveDim(style(n)["height"], 0) { return max(h - pt - pb, 0) }
+        if let h = resolveDim(dim(style(n)["height"], ctx), 0) { return max(h - pt - pb, 0) }
         return 0
     }
 
@@ -617,7 +617,7 @@ public enum PanelLayout {
     /// no `height`, `size` or `aspect_ratio`.
     private static func stretches(_ n: [String: Any], _ ctx: [String: Any]) -> Bool {
         if isContainer(n) || nodeType(n) == "disclosure" { return false }
-        return resolveDim(style(n)["height"], 0) == nil && sizeI(n, ctx) == nil && aspectRatio(n) == nil
+        return resolveDim(dim(style(n)["height"], ctx), 0) == nil && sizeI(n, ctx) == nil && aspectRatio(n) == nil
     }
 
     /// STATUS-flask 705 (1b), the reference's `_shrink`: shrink `nat` to sum to
@@ -804,7 +804,7 @@ public enum PanelLayout {
                     (flowItems, flowH) = grid(children, path: path, innerW: innerW, gap: gap, ctx: ctx)
                 } else if lay == "row" {
                     (flowItems, flowH) = flow(children, path: path, innerW: innerW, gap: gap, ctx: ctx,
-                                              stretch: stretchH(n, pt, pb))
+                                              stretch: stretchH(n, pt, pb, ctx))
                 } else {
                     (flowItems, flowH) = column(children, path: path, innerW: innerW,
                                                 gap: gap, availH: innerH, ctx: ctx)
@@ -822,13 +822,13 @@ public enum PanelLayout {
                 }
                 (chItems, contentH) = (flowItems, flowH)
             }
-            let expH = resolveDim(st["height"], 0)
+            let expH = resolveDim(dim(st["height"], ctx), 0)
             // Fill the width given; with no constraint (availW <= 0) report the
             // container's natural content width so a parent row can size it.
             let w = availW > 0 ? availW : naturalW(n, ctx)
             var h = expH ?? (contentH + pt + pb)
             // B.6: a declared min_height floors the height, declared or content.
-            if let m = resolveDim(st["min_height"], 0) { h = max(h, m) }
+            if let m = resolveDim(dim(st["min_height"], ctx), 0) { h = max(h, m) }
             var items = [MItem(path: path, x: 0, y: 0, w: w, h: h, node: n, ctx: ctx)]
             for var it in chItems {
                 it.x += pl
@@ -949,7 +949,7 @@ public enum PanelLayout {
             let lineH: Int
             if let st = stretch, st > 0 { lineH = st } else { lineH = rowH }
             for k in children.indices where stretched[k] {
-                let floor = resolveDim(style(children[k].1)["min_height"], 0)
+                let floor = resolveDim(dim(style(children[k].1)["min_height"], ctx), 0)
                 let sh = floor.map { max(lineH, $0) } ?? lineH
                 placed[k].items[0].h = sh
                 placed[k].h = sh

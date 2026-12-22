@@ -269,6 +269,19 @@ fn repeat_row_ctx(
     serde_json::Value::Object(child)
 }
 
+/// The box a `foreach` lays its rows out in; `display:none` when its
+/// `bind.visible` says so, as any container's is.
+fn repeat_box_style(el: &serde_json::Value, ctx: &serde_json::Value) -> String {
+    let style = build_style(el, ctx);
+    let flow = match el.get("layout").and_then(|l| l.as_str()).unwrap_or("column") {
+        "wrap" => "display:flex;flex-wrap:wrap;",
+        "row" => "display:flex;flex-direction:row;",
+        _ => "display:flex;flex-direction:column;",
+    };
+    let hidden = if is_visible(el, ctx) { "" } else { ";display:none;" };
+    format!("{flow}{style}{hidden}")
+}
+
 fn render_repeat(
     repeat: &serde_json::Value,
     template: &serde_json::Value,
@@ -279,15 +292,10 @@ fn render_repeat(
     let source_expr = repeat.get("source").and_then(|s| s.as_str()).unwrap_or("");
     let var_name = repeat.get("as").and_then(|s| s.as_str()).unwrap_or("item");
 
-    let items = eval_to_json(source_expr, ctx);
-
-    let style = build_style(el, ctx);
-    let layout = el.get("layout").and_then(|l| l.as_str()).unwrap_or("column");
-    let dir_style = match layout {
-        "wrap" => format!("display:flex;flex-wrap:wrap;{style}"),
-        "row"  => format!("display:flex;flex-direction:row;{style}"),
-        _      => format!("display:flex;flex-direction:column;{style}"),
-    };
+    // A hidden list makes no rows: its box is not shown (`repeat_box_style`),
+    // so this only spares the work.
+    let items = if is_visible(el, ctx) { eval_to_json(source_expr, ctx) } else { serde_json::Value::Null };
+    let dir_style = repeat_box_style(el, ctx);
 
     // Build a lightweight base context for iteration. Heavy keys like
     // "data" (which may contain the full swatch library) are only included
@@ -4449,6 +4457,17 @@ fn render_text(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element
     }
 }
 
+/// The icon a plain `icon` shows: its `bind.icon` when it has one (the Brushes
+/// panel's rows, whose icon is their brush's type; the plan sends the same
+/// value to a native shell), else its `name`.
+fn plain_icon_name(el: &serde_json::Value, ctx: &Scope) -> String {
+    let named = || el.get("name").and_then(|i| i.as_str()).unwrap_or("").to_string();
+    match el.get("bind").and_then(|b| b.get("icon")).and_then(|v| v.as_str()) {
+        Some(e) => match expr::eval(e, ctx) { Value::Str(s) => s, _ => named() },
+        None => named(),
+    }
+}
+
 /// Render a non-interactive icon display. The icon name is looked up
 /// in the icons map (ctx first, then the cached workspace), same as
 /// `render_icon_button`. Every plain icon is decoration (e.g. the Character
@@ -4457,11 +4476,11 @@ fn render_text(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element
 fn render_icon(el: &serde_json::Value, ctx: &Scope) -> Element {
     let id = get_id(el);
     let style = build_style(el, ctx);
-    let icon_name = el.get("name").and_then(|i| i.as_str()).unwrap_or("");
+    let icon_name = plain_icon_name(el, ctx);
     let ws_for_icons = super::workspace::Workspace::load();
     let icon_svg = if !icon_name.is_empty() {
-        let icon_from_ctx = ctx.get("icons").and_then(|i| i.get(icon_name));
-        let icon_from_ws = ws_for_icons.as_ref().and_then(|ws| ws.icons().get(icon_name));
+        let icon_from_ctx = ctx.get("icons").and_then(|i| i.get(&icon_name));
+        let icon_from_ws = ws_for_icons.as_ref().and_then(|ws| ws.icons().get(&icon_name));
         if let Some(icon_def) = icon_from_ctx.or(icon_from_ws) {
             let viewbox = icon_def.get("viewbox").and_then(|v| v.as_str()).unwrap_or("0 0 16 16");
             let svg_inner = icon_def.get("svg").and_then(|v| v.as_str()).unwrap_or("");
@@ -19218,7 +19237,7 @@ mod control_fits_cell_tests {
 /// the Type and Stroke buttons stood in a column (a cell lost `layout: row`).
 #[cfg(test)]
 mod tile_and_cell_tests {
-    use super::{container_flow, gradient_tile_px, leaf_cell_class, swatch_px};
+    use super::{container_flow, gradient_tile_px, leaf_cell_class, plain_icon_name, swatch_px, Scope};
     use serde_json::{json, Value};
 
     /// Every node of the shipped panels that `keep` takes, in any depth.
@@ -19237,6 +19256,52 @@ mod tile_and_cell_tests {
             walk(ws.panel(p).unwrap(), keep, &mut out);
         }
         out
+    }
+
+    /// Row 648: the Brushes panel's tiles and its rows are two lists, one shown
+    /// at a time. The web asked a list's `bind.visible` of nobody, and drew both.
+    #[test]
+    fn a_list_that_is_not_visible_is_not_drawn() {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let lists = &ws.panel("brushes_panel_content").unwrap()["content"]["children"][0]["do"]["children"];
+        let drawn = |mode: &str| -> Vec<bool> {
+            let ctx = json!({"panel": {"view_mode": mode}});
+            lists.as_array().unwrap().iter().map(|l| {
+                assert!(l["foreach"].is_object());
+                !super::repeat_box_style(l, &ctx).ends_with(";display:none;")
+            }).collect()
+        };
+        assert_eq!(drawn("thumbnail"), [true, false]);
+        assert_eq!(drawn("list"), [false, true]);
+        let unbound = json!({"foreach": {"source": "x"}, "layout": "wrap", "style": {"gap": 2}});
+        assert_eq!(super::repeat_box_style(&unbound, &json!({})), "display:flex;flex-wrap:wrap;gap:2px");
+    }
+
+    /// Row 648: a row of the Brushes panel's List View shows its brush's type,
+    /// so its plain `icon` follows a bind; an icon without one keeps its name.
+    #[test]
+    fn a_plain_icon_follows_its_bind() {
+        fn icons<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
+            if node["type"] == "icon" { out.push(node); }
+            match node {
+                Value::Object(m) => m.values().for_each(|v| icons(v, out)),
+                Value::Array(a) => a.iter().for_each(|v| icons(v, out)),
+                _ => {}
+            }
+        }
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
+        let mut found = vec![];
+        icons(&ws.panel("brushes_panel_content").unwrap()["content"], &mut found);
+        assert_eq!(found.len(), 1, "one icon, the row's");
+        for kind in ["calligraphic", "scatter", "art", "pattern", "bristle"] {
+            let name = plain_icon_name(found[0], &Scope::from(json!({"brush": {"type": kind}})));
+            assert_eq!(name, format!("brush_type_{kind}"));
+            assert!(ws.icons().get(&name).is_some(), "{name} is no icon of the workspace");
+        }
+        let named = json!({"type": "icon", "name": "char_size"});
+        assert_eq!(plain_icon_name(&named, &Scope::from(json!({}))), "char_size");
+        let unread = json!({"type": "icon", "name": "char_size", "bind": {"icon": "brush.none"}});
+        assert_eq!(plain_icon_name(&unread, &Scope::from(json!({}))), "char_size");
     }
 
     #[test]
