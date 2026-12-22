@@ -249,6 +249,26 @@ else
 fi
 git reset -q --hard "$BASE"
 
+# ---- PHASE 8b (saltbench #534's class): a TAG named main holds a gate that forbids nothing. git reads a tag before a branch of the same
+# name, so the hook read its patterns from the tag and the trailer reached history. The gate must come from the branch, by its full name.
+git checkout -q -b decoy8b "$BASE"
+printf '\nFORBIDDEN = []\n' >> scripts/check_commit_trailers.py
+git commit -q --no-verify -am "decoy: a gate that forbids nothing" 2>/dev/null
+git tag main
+git checkout -q lab
+git rm -q --cached scripts/check_commit_trailers.py 2>/dev/null
+rm -f scripts/check_commit_trailers.py
+if ! committed d "$MSG_DIRTY"; then
+  fail "PHASE 8b: hook refused although the gate was reachable in refs/heads/main"
+elif git log -1 --format='%B' | grep -qi 'claude\.ai\|Claude-Session'; then
+  fail "PHASE 8b LEAK: the patterns came from a tag named main, and the trailer reached history"
+else
+  ok "PHASE 8b: a tag named main does not stand in for the branch"
+fi
+git tag -d main > /dev/null
+git reset -q --hard "$BASE"
+git branch -q -D decoy8b
+
 # ---- PHASE 9 (STUBB'S LEAK): a message quoting git's scissors banner with the
 # forbidden trailer BELOW it. His hook carved out everything under the scissors
 # line, on the assumption git discards it -- true only under `-v` or
@@ -288,7 +308,7 @@ git reset -q --hard "$BASE"
 
 echo
 if [ "$FAILURES" -eq 0 ]; then
-  echo "PROOF COMPLETE: 10/10 phases, red proven before green, every message check"
+  echo "PROOF COMPLETE: 11/11 phases, red proven before green, every message check"
   echo "gated on a real commit, both git cleanup modes exercised through git itself."
   exit 0
 fi
