@@ -7509,7 +7509,7 @@ fn gradient_css_background(gradient: &serde_json::Value) -> Option<String> {
         let color = s.get("color").and_then(|v| v.as_str()).unwrap_or("#000000");
         let loc = s.get("location").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let opacity = s.get("opacity").and_then(|v| v.as_f64()).unwrap_or(100.0);
-        let color_css = if opacity < 100.0 && color.starts_with('#') && color.len() == 7 {
+        let color_css = if opacity < 100.0 && color.starts_with('#') && color.len() == 7 && color.is_ascii() {
             let r = u8::from_str_radix(&color[1..3], 16).unwrap_or(0);
             let g = u8::from_str_radix(&color[3..5], 16).unwrap_or(0);
             let b = u8::from_str_radix(&color[5..7], 16).unwrap_or(0);
@@ -10804,6 +10804,18 @@ fn render_placeholder(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> 
 #[component]
 pub fn YamlPanelBody(content: serde_json::Value, eval_ctx: Scope) -> Element {
     render_element(&content, &eval_ctx)
+}
+
+#[cfg(test)]
+mod gradient_preview_tests {
+    /// A stop's colour that is a word of another script, seven bytes long as `#rrggbb` is.
+    #[test]
+    fn a_stop_with_no_colour_is_no_crash() {
+        let of = |color: &str| super::gradient_css_background(&serde_json::json!({"type": "linear", "stops": [
+            {"color": color, "location": 0.0, "opacity": 50.0}, {"color": "#ffffff", "location": 100.0}]}));
+        assert!(of("#日本").is_some());
+        assert!(of("#ff0000").unwrap().contains("rgba(255,0,0"), "the control: {:?}", of("#ff0000"));
+    }
 }
 
 #[cfg(test)]
