@@ -258,9 +258,11 @@ private func loadTool(_ id: String) -> YamlTool? {
         tool.onMove(ctx, x: 160, y: 140, shift: false, alt: false, dragging: true)
         let size = 300, bmp = makeBitmapContext(size)
         tool.drawOverlay(ctx, bmp)
-        // The column at 110 is off every handle: only an outline's edges cross it.
+        // The column at 170 is off every handle, and an outline crosses it whether it
+        // stands at the pointer's place (60) or, drawn beside an artboard that has
+        // already moved, at twice it (120).
         let data = try #require(bmp.data).assumingMemoryBound(to: UInt8.self)
-        let inked = (0..<size).filter { data[($0 * size + 110) * 4 + 3] > 0 }
+        let inked = (0..<size).filter { data[($0 * size + 170) * 4 + 3] > 0 }
         #expect(inked.isEmpty == live, "moving live: \(live), rows \(inked)")
         #expect(model.document.artboards[0].x == (live ? 60 : 0), "control: the artboard itself")
     }
