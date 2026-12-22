@@ -1,3 +1,4 @@
+import class AppKit.NSBitmapImageRep
 import Testing
 import Foundation
 @testable import JasLib
@@ -346,21 +347,29 @@ private func makeCtx(model: Model) -> ToolContext {
     let store = model.stateStore
     store.initPanel("artboards", defaults: WorkspaceData.load()?.panelStateDefaults("artboards_panel_content") ?? [:])
     /// Whether the south-east corner of each has a handle: its blue rim is 3 to 5 points off the corner.
-    func handled() throws -> [Bool] {
-        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    /// Drawn at `scale` pixels a point, not at the screen's: at 1, a CI runner's, the rim is a pixel
+    /// that is part white, and the first form of this test found no handle there.
+    func handled(_ scale: Int) throws -> [Bool] {
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 400 * scale, pixelsHigh: 300 * scale, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = view.bounds.size
         view.cacheDisplay(in: view.bounds, to: rep)
-        let k = Double(rep.pixelsWide) / 400
+        let k = Double(scale)
         return model.document.artboards.map { ab in
             (-6...6).contains { dx in
                 guard let c = rep.colorAt(x: Int((ab.x + ab.width + Double(dx)) * k), y: Int((ab.y + ab.height + 2) * k))?.usingColorSpace(.sRGB)
                 else { return false }
-                return c.blueComponent > 0.9 && c.redComponent < 0.3
+                return c.blueComponent - c.redComponent > 0.4
             }
         }
     }
-    #expect(try handled() == [false, false], "the control: nothing is selected")
-    store.setPanel("artboards", "artboards_panel_selection", ["bbbb0000"])
-    #expect(try handled() == [false, true], "a choice in the panel, and no event on the canvas")
-    store.setPanel("artboards", "artboards_panel_selection", ["aaaa0000"])
-    #expect(try handled() == [true, false])
+    for scale in [1, 2] {
+        store.setPanel("artboards", "artboards_panel_selection", [String]())
+        #expect(try handled(scale) == [false, false], "at \(scale)x, the control: nothing is selected")
+        store.setPanel("artboards", "artboards_panel_selection", ["bbbb0000"])
+        #expect(try handled(scale) == [false, true], "at \(scale)x, a choice in the panel, and no event on the canvas")
+        store.setPanel("artboards", "artboards_panel_selection", ["aaaa0000"])
+        #expect(try handled(scale) == [true, false], "at \(scale)x")
+    }
 }
