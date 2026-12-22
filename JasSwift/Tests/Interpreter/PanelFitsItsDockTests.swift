@@ -29,8 +29,12 @@ private func menuNeeds(_ words: String) -> CGFloat {
     menu.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
     menu.addItem(withTitle: words)
     let wide = (words as NSString).size(withAttributes: [.font: menu.font!]).width
-    let narrow = NSRect(x: 0, y: 0, width: 50, height: menu.intrinsicContentSize.height)
-    return wide + 50 - (menu.cell as! NSPopUpButtonCell).titleRect(forBounds: narrow).width
+    // The cell answers for the menu's own frame, so the menu is given one, too
+    // narrow for its words: what is not the words' is the edges and the arrow.
+    menu.frame = NSRect(x: 0, y: 0, width: 50, height: menu.intrinsicContentSize.height)
+    let room = (menu.cell as! NSPopUpButtonCell).titleRect(forBounds: menu.bounds).width
+    precondition(room > 0 && room < wide + 1, "the menu's cell gave its words \(room)")
+    return wide + 50 - room
 }
 
 /// Where every widget of `panel` that has an id was drawn, in the dock.

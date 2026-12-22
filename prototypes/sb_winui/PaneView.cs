@@ -118,7 +118,7 @@ public sealed partial class MainWindow
             Dictionary<string, string> Values, Dictionary<string, string> Static,
             Dictionary<string, string> Display, PaneOptions? Options, PaneItems? Items,
             SliderTrack? Track = null, IReadOnlyList<string>? Events = null,
-            PanelWire.LeafParts? Parts = null, bool? Selected = null)
+            PanelWire.LeafParts? Parts = null, bool? Selected = null, double WordSize = PanelWire.DefaultWordSize)
         {
             internal string? Value(string key) => Values.TryGetValue(key, out var v) ? v : null;
             internal string? Literal(string key) => Static.TryGetValue(key, out var v) ? v : null;
@@ -194,7 +194,9 @@ public sealed partial class MainWindow
                                         rect.GetProperty("x").GetInt64(), rect.GetProperty("y").GetInt64()),
                     // jas §927 item 1: a tile's `bind.selected_in` membership, as
                     // the engine resolved it; null on any other leaf.
-                    PanelWire.ReadSelected(e)));
+                    PanelWire.ReadSelected(e),
+                    // Row 656: the size that the spec gives the leaf's words.
+                    PanelWire.ReadWordSize(e.TryGetProperty("numbers", out var sized) ? sized.GetRawText() : null)));
             }
             var icons = new Dictionary<string, (string Viewbox, string Svg)>();
             foreach (var ic in root.GetProperty("icons").EnumerateObject())
@@ -522,7 +524,7 @@ public sealed partial class MainWindow
                         texts++;
                         var label = new TextBlock
                         {
-                            FontSize = 12,
+                            FontSize = leaf.WordSize,
                             Foreground = _paneInkBrush,
                             TextTrimming = TextTrimming.CharacterEllipsis,
                             TextWrapping = TextWrapping.NoWrap,
@@ -2537,7 +2539,7 @@ public sealed partial class MainWindow
         {
             var box = new TextBox
             {
-                FontSize = 12,
+                FontSize = leaf.WordSize,
                 MinWidth = 0,
                 MinHeight = 0,
                 Padding = new Thickness(4, 0, 4, 0),

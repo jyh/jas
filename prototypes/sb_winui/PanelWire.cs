@@ -882,6 +882,29 @@ internal static class PanelWire
         catch (System.Text.Json.JsonException) { return null; }
     }
 
+    /// <summary>Row 656: the size of a leaf's words when its spec gives none.</summary>
+    internal const double DefaultWordSize = 12;
+
+    /// <summary>
+    /// Row 656: the size of a leaf's words, from the plan's `numbers.font_size`,
+    /// which is the spec's `style.font_size`. The panels' labels declare 9 to 12,
+    /// and drawn all at 12 the longer ones were cut (`Arrowhea...`). The default
+    /// when the plan sends none, or a number that is no size.
+    /// </summary>
+    internal static double ReadWordSize(string? numbersJson)
+    {
+        if (string.IsNullOrEmpty(numbersJson)) { return DefaultWordSize; }
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(numbersJson);
+            var root = doc.RootElement;
+            return root.ValueKind == System.Text.Json.JsonValueKind.Object
+                && root.TryGetProperty("font_size", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number
+                && v.GetDouble() is > 0 and var size ? size : DefaultWordSize;
+        }
+        catch (System.Text.Json.JsonException) { return DefaultWordSize; }
+    }
+
     /// <summary>
     /// FORK A: where the core's value puts the thumb, read invariantly. Null when
     /// the core sent no number; the thumb is then left where it is.

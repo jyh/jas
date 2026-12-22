@@ -2256,6 +2256,14 @@ static class Program
             "20|4|72", PanelWire.ChoiceArrow.Column + "|" + PanelWire.ChoiceArrow.Right + "|"
             + (100 - 4 - 4 - PanelWire.ChoiceArrow.Column));
 
+        // Row 656: a label is drawn at the size its spec declares, which the plan
+        // sends among the leaf's numbers; at 12 when it sends none, or no size.
+        Eq("word size: the plan's font_size, else 12",
+            "10|9.5|12|12|12|12|12", string.Join("|", new[]
+            {
+                """{"font_size":10}""", """{"max":5,"font_size":9.5}""", "{}", null, """{"font_size":"10"}""", """{"font_size":0}""", "[",
+            }.Select(j => PanelWire.ReadWordSize(j).ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
         // jas STATUS-flask 1045 (RULED: below): an open_menu popup opens BELOW the
         // button that asked, for parity with the Mac (#1141) and the web. Measured
         // on Windows in 1044 at WinUI's default, above it. WinUI still flips it
