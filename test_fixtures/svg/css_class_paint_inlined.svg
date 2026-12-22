@@ -16,7 +16,7 @@
     <rect x="160" y="0" width="10" height="10" fill="#333333"/>
     <rect id="r9" x="180" y="0" width="10" height="10" fill="#654321"/>
     <rect x="200" y="0" width="10" height="10" fill="#555555" stroke="#00ff00" stroke-width="2"/>
-    <rect x="200" y="0" width="10" height="10" fill="#666666"/>
+    <rect x="200" y="0" width="10" height="10" fill="#666666" transform="translate(50 0)"/>
     <rect x="0" y="40" width="10" height="10" fill="#ff0000" stroke="#0000ff" stroke-width="3"/>
     <rect x="20" y="40" width="10" height="10" fill="#777777"/>
     <rect x="40" y="40" width="10" height="10" fill="#888888"/>

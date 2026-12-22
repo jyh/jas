@@ -1121,7 +1121,7 @@ private func invertSvgTransform(_ t: Transform) -> Transform? {
     )
 }
 
-private func transformAABB(_ b: (Double, Double, Double, Double), _ tf: Transform?) -> (Double, Double, Double, Double) {
+func transformAABB(_ b: (Double, Double, Double, Double), _ tf: Transform?) -> (Double, Double, Double, Double) {
     let (bx, by, bw, bh) = b
     guard let t = tf else { return (bx, by, max(bw, 0), max(bh, 0)) }
     let corners = [(bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh)]
@@ -2812,7 +2812,7 @@ private func parseTransform(_ node: XMLElement) -> Transform? {
     return parseTransformString(val, scaleLengths: true)
 }
 
-private func parseTransformString(_ val: String, scaleLengths: Bool) -> Transform? {
+func parseTransformString(_ val: String, scaleLengths: Bool) -> Transform? {
     // nil until the first function, which is then taken AS IS: composing it
     // onto the identity would compute `1*(-0) + 0*1 = +0` and lose the sign
     // of a zero entry, and a saved matrix must reopen bit-exactly.
@@ -2963,7 +2963,7 @@ private func isPathCmd(_ c: UInt8) -> Bool {
     }
 }
 
-private func parsePathD(_ d: String) -> [PathCommand] { readPathD(d).segments }
+func parsePathD(_ d: String) -> [PathCommand] { readPathD(d).segments }
 
 /// The segments before the first fault, and whether there is no fault: the text is
 /// one whole path, or no text at all.
@@ -4865,6 +4865,7 @@ private let presentationProperties: Set<String> = [
     "text-transform",
     // CSS alone has it, so only a `style` or a sheet can say it.
     "mix-blend-mode",
+    "transform", "transform-origin", "transform-box",
 ]
 
 /// SVG 2 geometry properties (§4.2). Mirrors Rust `GEOMETRY_PROPERTIES`.
@@ -5220,6 +5221,9 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                 }
                 if (prop == "fill" || prop == "stroke") && !isCssWideKeyword(value) && !isValidSvgPaintValue(value) { return }
                 if (prop == "color" || prop == "stop-color") && !isCssWideKeyword(value) && !isValidSvgColorValue(value) { return }
+                if prop == "transform" && !isValidCssTransform(value) { return }
+                if prop == "transform-origin" && !isValidCssTransformOrigin(value) { return }
+                if prop == "transform-box" && !isValidCssTransformBox(value) { return }
                 if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
                 winners[prop] = (key, value)
             }
@@ -5242,8 +5246,15 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                 }
             }
             for (prop, (_, value)) in winners {
-                node.removeAttribute(forName: prop)
-                node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
+                let dest: String
+                switch prop {
+                case "transform": dest = cssTransformAttr
+                case "transform-origin": dest = cssTransformOriginAttr
+                case "transform-box": dest = cssTransformBoxAttr
+                default: dest = prop
+                }
+                node.removeAttribute(forName: dest)
+                node.addAttribute(XMLNode.attribute(withName: dest, stringValue: value) as! XMLNode)
             }
             // A word of CSS is the same word in capitals.
             for p in ["display", "visibility", "mix-blend-mode"] {
