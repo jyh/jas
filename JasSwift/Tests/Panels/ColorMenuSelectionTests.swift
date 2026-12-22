@@ -138,3 +138,150 @@ private func bare(_ hex: String?) -> String? {
             "complementing a gray changed the recent strip to \(model.recentColors)")
     #expect(model.canUndo == undoBefore, "complementing a gray left an undo step")
 }
+
+// MARK: - Row 623: per-range fill, Mixed summary, and Color panel over typed selection
+
+private func makeColoredTextModel() -> Model {
+    let red = Fill(color: Color.rgb(r: 1, g: 0, b: 0, a: 1))
+    let t0 = Tspan(id: 0, content: "Hello ")
+    let t1 = Tspan(id: 1, content: "world", fill: .paint(red))
+    let text = Text(
+        x: 100, y: 100, tspans: [t0, t1],
+        fontFamily: "sans-serif", fontSize: 16,
+        fill: Fill(color: .black), stroke: nil
+    )
+    let layer = Layer(name: "Layer 1", children: [.text(text)])
+    let doc = Document(layers: [layer], selection: [ElementSelection.all([0, 0])])
+    let model = Model(document: doc)
+    if let ws = WorkspaceData.load(), let panels = ws.panels() {
+        for pid in panels.keys.sorted() {
+            model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
+        }
+    }
+    model.fillOnTop = true
+    return model
+}
+
+@Test func row623ColoredTextReportsMixedAndWholeFillClearsRanges() throws {
+    let model = makeColoredTextModel()
+    #expect(activeFillSummary(model) == .mixed)
+    #expect(liveFillStrokeValues(model: model).fill == nil,
+            "Mixed must publish nil so the panel knows the selection is Mixed")
+
+    let blue = Color.rgb(r: 0, g: 0, b: 1, a: 1)
+    ColorPanel.setActiveColor(blue, model: model)
+    #expect(activeFillSummary(model) == .uniform(Fill(color: blue)))
+    guard case .text(let te) = model.document.getElement([0, 0]) else {
+        Issue.record("expected Text"); return
+    }
+    #expect(te.fill == Fill(color: blue))
+    #expect(te.tspans.count == 1)
+    #expect(te.tspans[0].content == "Hello world")
+    #expect(te.tspans[0].fill == nil)
+}
+
+@Test func row623ColorMenuInvertAndComplementActPerRange() throws {
+    let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
+    var layout = WorkspaceLayout.defaultLayout()
+
+    let model = makeColoredTextModel()
+    panelDispatch(.color, cmd: "invert_active_color", addr: addr, layout: &layout, model: model)
+    guard case .text(let te) = model.document.getElement([0, 0]) else {
+        Issue.record("expected Text"); return
+    }
+    #expect(te.fill == Fill(color: .white), "black parent inverts to white")
+    #expect(te.tspans.count == 2)
+    #expect(te.tspans[0].fill == nil)
+    #expect(te.tspans[1].fill == .paint(Fill(color: Color.rgb(r: 0, g: 1, b: 1, a: 1))),
+            "red word inverts to cyan")
+
+    let model2 = makeColoredTextModel()
+    panelDispatch(.color, cmd: "complement_active_color", addr: addr, layout: &layout, model: model2)
+    guard case .text(let te2) = model2.document.getElement([0, 0]) else {
+        Issue.record("expected Text"); return
+    }
+    #expect(te2.fill == Fill(color: .black), "black parent stays black")
+    #expect(te2.tspans[1].fill == .paint(Fill(color: Color.rgb(r: 0, g: 1, b: 1, a: 1))),
+            "red word complements to cyan even when parent is gray")
+}
+
+@Test func row623bColorPanelOverSelectedLettersAndCaretWhileTyping() throws {
+    let model = makeColoredTextModel()
+    let session = TextEditSession(path: [0, 0], target: .text, content: "Hello world", insertion: 0)
+    model.beginTyping(session)
+
+    // Selection across the boundary ("lo wo" = 3..<8) -> Mixed!
+    session.setInsertion(3, extend: false)
+    session.setInsertion(8, extend: true)
+    #expect(activeFillSummary(model) == .mixed)
+
+    // Selection over "world" (6..<11) -> Uniform(red)!
+    let red = Color.rgb(r: 1, g: 0, b: 0, a: 1)
+    session.setInsertion(6, extend: false)
+    session.setInsertion(11, extend: true)
+    #expect(activeFillSummary(model) == .uniform(Fill(color: red)))
+
+    // Select "llo" (2..<5) inside the black word and colour it blue.
+    let blue = Color.rgb(r: 0, g: 0, b: 1, a: 1)
+    session.setInsertion(2, extend: false)
+    session.setInsertion(5, extend: true)
+    ColorPanel.setActiveColor(blue, model: model)
+    #expect(activeFillSummary(model) == .uniform(Fill(color: blue)))
+    if case .text(let te) = model.document.getElement([0, 0]) {
+        #expect(te.fill == Fill(color: .black), "parent fill unchanged")
+        #expect(te.tspans.map(\.content) == ["He", "llo", " ", "world"])
+        #expect(te.tspans[0].fill == nil)
+        #expect(te.tspans[1].fill == .paint(Fill(color: blue)))
+        #expect(te.tspans[2].fill == nil)
+        #expect(te.tspans[3].fill == .paint(Fill(color: red)))
+    } else {
+        Issue.record("expected Text")
+    }
+
+    // Setting selected range to None via YAML (`set_active_color_none`) suppresses ONLY that range.
+    LayersPanel.dispatchYamlAction("set_active_color_none", model: model)
+    #expect(activeFillSummary(model) == .uniform(nil))
+    if case .text(let te) = model.document.getElement([0, 0]) {
+        #expect(te.tspans[1].fill == .noFill)
+        #expect(te.tspans[3].fill == .paint(Fill(color: red)))
+    }
+
+    // Bare caret: colour pick primes pendingOverride.fill without editing existing text,
+    // and typing consumes it into the new letters.
+    session.setInsertion(0, extend: false)
+    let green = Color.rgb(r: 0, g: 1, b: 0, a: 1)
+    let beforeLayers = model.document.layers
+    ColorPanel.setActiveColor(green, model: model)
+    #expect(model.document.layers == beforeLayers, "bare caret must not rewrite existing text")
+    #expect(activeFillSummary(model) == .uniform(Fill(color: green)))
+    session.insert("X")
+    if let newDoc = session.applyToDocument(model.document) {
+        model.writeTyping(newDoc)
+    }
+    if case .text(let te) = model.document.getElement([0, 0]) {
+        #expect(te.tspans[0].content == "X")
+        #expect(te.tspans[0].fill == .paint(Fill(color: green)))
+    }
+
+    // Live drag (`setActiveColorLive`) updates the selected range live.
+    session.setInsertion(0, extend: false)
+    session.setInsertion(1, extend: true)
+    let cyan = Color.rgb(r: 0, g: 1, b: 1, a: 1)
+    ColorPanel.setActiveColorLive(cyan, model: model)
+    #expect(activeFillSummary(model) == .uniform(Fill(color: cyan)))
+
+    // Color panel menu Invert over selected range acts ONLY on that range.
+    let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
+    var layout = WorkspaceLayout.defaultLayout()
+    panelDispatch(.color, cmd: "invert_active_color", addr: addr, layout: &layout, model: model)
+    #expect(activeFillSummary(model) == .uniform(Fill(color: red)))
+
+    // With fillOnTop == false, stroke writes still act on the element's stroke (not tspan fill).
+    model.fillOnTop = false
+    ColorPanel.setActiveColor(blue, model: model)
+    if case .text(let te) = model.document.getElement([0, 0]) {
+        #expect(te.stroke?.color == blue)
+        #expect(te.tspans[0].fill == .paint(Fill(color: red)),
+                "stroke write must leave tspan fill untouched")
+    }
+}

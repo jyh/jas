@@ -1145,6 +1145,11 @@ class CrossLanguageTest(absltest.TestCase):
         # omission, merge. Needs the `set_character_attribute` verb.
         self._run_operation_fixture("tspan_ops.json")
 
+    def test_operation_tspan_fill_ops(self):
+        # Row 623: per-range fill writes, whole-text fill choice clearing tspan
+        # overrides, and per-range colour / fill-opacity edits.
+        self._run_operation_fixture("tspan_fill_ops.json")
+
     def test_operation_boolean_collapse_default(self):
         # The collinear-collapse pass is OFF by default
         # (`state.boolean_remove_redundant_points` is false), so a default

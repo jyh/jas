@@ -1969,17 +1969,20 @@ func buildPanelFullOverrides(_ panel: [String: Any]) -> Tspan {
 /// render on its own; mergeTspans can then collapse same-override
 /// neighbours more aggressively.
 func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
+    let elemFill: Fill?
     let (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa):
         (String, Double, String, String, String, String, String, String,
          String, String, String, String, String)
     switch elem {
     case .text(let te):
+        elemFill = te.fill
         (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) =
             (te.fontFamily, te.fontSize, te.fontWeight, te.fontStyle,
              te.textDecoration, te.textTransform, te.fontVariant,
              te.xmlLang, te.rotate, te.lineHeight, te.letterSpacing,
              te.baselineShift, te.aaMode)
     case .textPath(let tp):
+        elemFill = tp.fill
         (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) =
             (tp.fontFamily, tp.fontSize, tp.fontWeight, tp.fontStyle,
              tp.textDecoration, tp.textTransform, tp.fontVariant,
@@ -1987,6 +1990,10 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
              tp.baselineShift, tp.aaMode)
     default:
         return t
+    }
+    var fill = t.fill
+    if fill != nil && t.effectiveFill(elemFill) == elemFill {
+        fill = nil
     }
     var fontFamily = t.fontFamily
     if fontFamily == ff { fontFamily = nil }
@@ -2045,7 +2052,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     return Tspan(
         id: t.id, content: t.content,
         baselineShift: baselineShift, dx: t.dx,
-        fill: t.fill,
+        fill: fill,
         fontFamily: fontFamily, fontSize: fontSize,
         fontStyle: fontStyle, fontVariant: fontVariant,
         fontWeight: fontWeight,
@@ -3123,6 +3130,9 @@ public func applyActiveColorWrite(model: Model, write: ColorWrite) {
         return
     }
     if isFill {
+        if applyFillToEditSession(model: model, color: color, live: false) {
+            return
+        }
         if let color = color {
             // Colour-ONLY, exactly like ColorPanel.setActiveColor: the
             // element's fill opacity is preserved (STROKEWIDTH).

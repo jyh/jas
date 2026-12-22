@@ -157,7 +157,7 @@ def selection_with_path_added(sel: Selection,
     return Selection(kept + [ElementSelection.all(path)])
 
 
-_CHARACTER_ATTRIBUTES = ("font_family", "font_size", "font_weight", "font_style")
+_CHARACTER_ATTRIBUTES = ("font_family", "font_size", "font_weight", "font_style", "fill")
 
 
 def _tspan_with_attribute(ts, attribute: str, value: str):
@@ -171,6 +171,15 @@ def _tspan_with_attribute(ts, attribute: str, value: str):
             return replace(ts, font_size=float(value))
         except ValueError:
             return ts
+    if attribute == "fill":
+        from geometry.element import Color, Fill
+        from geometry.tspan import TSPAN_FILL_NONE
+        if value.strip().lower() == "none":
+            return replace(ts, fill=TSPAN_FILL_NONE)
+        c = Color.from_hex(value.strip())
+        if c is None:
+            return ts
+        return replace(ts, fill=Fill(color=c, opacity=1.0))
     return replace(ts, **{attribute: value})
 
 
@@ -180,6 +189,10 @@ def _tspan_omit_identity(ts, parent, attribute: str):
     no override behind. Mirrors Rust ``omit_text_identity`` /
     ``omit_textpath_identity``."""
     if attribute not in _CHARACTER_ATTRIBUTES:
+        return ts
+    if attribute == "fill":
+        if ts.effective_fill(parent.fill) == parent.fill:
+            return replace(ts, fill=None)
         return ts
     if getattr(ts, attribute) == getattr(parent, attribute):
         return replace(ts, **{attribute: None})
@@ -1913,6 +1926,90 @@ class Controller:
         """Set the fill of all selected elements (undoable, self-bracketing)."""
         self._model.edit_document(self._fill_applied(fill))
 
+    def map_selection_fill(self, fn) -> None:
+        """Rewrite each selected element's fill through ``fn(Fill | None) -> Fill | None``
+        (whole-element fill choice, clearing tspan overrides via ``with_fill``).
+        Mirrors Rust ``Controller::map_selection_fill``."""
+        doc = self._model.document
+        new_doc = doc
+        for es in doc.selection:
+            elem = new_doc.get_element(es.path)
+            new_elem = map_paintable(
+                elem, lambda e: _with_fill(e, fn(_element_fill(e))))
+            if new_elem is not elem:
+                new_doc = new_doc.replace_element(es.path, new_elem)
+        self._model.edit_document(new_doc)
+
+    def edit_selection_color(self, edit: str, fill_on_top: bool,
+                             opacity: float | None = None) -> bool:
+        """Apply a per-range colour or fill-opacity edit (``invert``,
+        ``complement``, ``grayscale``, or ``fill_opacity``) to every selected
+        paintable leaf (TSPAN.md, Row 623). For Text / TextPath on the fill
+        side, acts on each range's own effective fill rather than clearing
+        per-tspan overrides. No-op (no undo step) when nothing changes."""
+        import math
+        from geometry.element import RgbColor, map_element_fills
+
+        def _u8(v: float) -> int:
+            return max(0, min(255, int(math.floor(v * 255.0 + 0.5))))
+
+        def _transform_color(color):
+            r_f, g_f, b_f, a = color.to_rgba()
+            r, g, b = _u8(r_f), _u8(g_f), _u8(b_f)
+            if edit == "invert":
+                nr, ng, nb = 255 - r, 255 - g, 255 - b
+            elif edit == "complement":
+                s = max(r, g, b) + min(r, g, b)
+                nr, ng, nb = s - r, s - g, s - b
+            elif edit == "grayscale":
+                lum = max(0, min(255, int(math.floor(
+                    0.299 * r + 0.587 * g + 0.114 * b + 0.5))))
+                nr, ng, nb = lum, lum, lum
+            else:
+                return color
+            if (nr, ng, nb) == (r, g, b):
+                return color
+            return RgbColor(nr / 255.0, ng / 255.0, nb / 255.0, a)
+
+        if edit == "fill_opacity":
+            if opacity is None or isinstance(opacity, bool):
+                return False
+            clamped = max(0.0, min(1.0, float(opacity)))
+            def _edit_fill(f: Fill) -> Fill:
+                return replace(f, opacity=clamped)
+            def _edit_stroke(s: Stroke) -> Stroke:
+                return replace(s, opacity=clamped)
+        elif edit in ("invert", "complement", "grayscale"):
+            def _edit_fill(f: Fill) -> Fill:
+                nc = _transform_color(f.color)
+                return f if nc == f.color else replace(f, color=nc)
+            def _edit_stroke(s: Stroke) -> Stroke:
+                nc = _transform_color(s.color)
+                return s if nc == s.color else replace(s, color=nc)
+        else:
+            return False
+
+        doc = self._model.document
+        if not doc.selection:
+            return False
+        new_doc = doc
+        for es in doc.selection:
+            elem = new_doc.get_element(es.path)
+            if fill_on_top:
+                new_elem = map_paintable(
+                    elem, lambda e: map_element_fills(e, _edit_fill))
+            else:
+                def _stroke_leaf(e):
+                    st = _element_stroke(e)
+                    return _with_stroke(e, _edit_stroke(st)) if st is not None else e
+                new_elem = map_paintable(elem, _stroke_leaf)
+            if new_elem != elem:
+                new_doc = new_doc.replace_element(es.path, new_elem)
+        if new_doc == doc:
+            return False
+        self._model.edit_document(new_doc)
+        return True
+
     def set_selection_fill_live(self, fill: Fill | None) -> None:
         """Live, NON-undoable fill set for per-tick color-slider drag
         (``set_active_color_live``). Undo is captured once on pointer-up by
@@ -2201,19 +2298,28 @@ def selection_fill_summary(doc: Document) -> FillSummary:
     """Compute the fill summary for the current selection."""
     if not doc.selection:
         return FillSummaryNoSelection()
+    from geometry.element import Text, TextPath
     # A selected CONTAINER summarises the paint of its members, at any depth
     # (the read twin of map_paintable), as in the ports: reading the Group's
     # own paint reported "none" for a group whose members all carry one.
+    # For Text / TextPath (TSPAN.md, Row 623), inspect every non-empty tspan's
+    # effective fill so a text whose words carry differing fills reports Mixed.
     first = None
     first_set = False
     for es in doc.selection:
         for leaf in paintable_leaves(doc.get_element(es.path)):
-            fill = _element_fill(leaf)
-            if not first_set:
-                first = fill
-                first_set = True
-            elif first != fill:
-                return FillSummaryMixed()
+            if isinstance(leaf, (Text, TextPath)):
+                non_empty = [t for t in leaf.tspans if t.content]
+                fills = ([t.effective_fill(leaf.fill) for t in non_empty]
+                         if non_empty else [leaf.fill])
+            else:
+                fills = [_element_fill(leaf)]
+            for fill in fills:
+                if not first_set:
+                    first = fill
+                    first_set = True
+                elif first != fill:
+                    return FillSummaryMixed()
     return FillSummaryUniform(fill=first)
 
 

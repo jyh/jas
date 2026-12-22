@@ -1148,8 +1148,186 @@ impl AppState {
         }
     }
 
+    /// Fill summary for the Color panel and fill/stroke widget (TSPAN.md,
+    /// Row 623(b)). When a text-edit session is active on the active tool,
+    /// summarises the selected character range (or the pending / caret fill at
+    /// a bare caret); otherwise falls back to `selection_fill_summary`.
+    pub(crate) fn active_fill_summary(&self) -> crate::document::controller::FillSummary {
+        use crate::document::controller::{
+            FillSummary, element_caret_fill, element_range_fill_summary, selection_fill_summary,
+        };
+        use crate::geometry::tspan::TspanFill;
+        let Some(tab) = self.tab() else { return FillSummary::NoSelection };
+        let doc = tab.model.document();
+        if let Some(session) = tab.tools.get(&self.active_tool).and_then(|t| t.edit_session()) {
+            if let Some(elem) = doc.get_element(&session.path) {
+                if session.has_selection() {
+                    let (lo, hi) = session.selection_range();
+                    return element_range_fill_summary(elem, lo, hi);
+                }
+                if let Some(pending) = session.pending_override.as_ref().and_then(|p| p.fill) {
+                    return FillSummary::Uniform(match pending {
+                        TspanFill::None => None,
+                        TspanFill::Paint(f) => Some(f),
+                    });
+                }
+                return FillSummary::Uniform(element_caret_fill(elem, session.insertion));
+            }
+        }
+        selection_fill_summary(doc)
+    }
+
+    /// Route a fill colour write (`Some(color)` or `None` for no fill) into
+    /// the active text-edit session when one is open (TSPAN.md, Row 623(b)).
+    /// Returns `true` if handled by the edit session, `false` when no edit
+    /// session is active so the caller falls through to the whole-element path.
+    pub(crate) fn apply_fill_to_edit_session(&mut self, color: Option<Color>, live: bool) -> bool {
+        use crate::document::controller::{apply_fill_to_tspan_range, element_caret_fill};
+        use crate::document::model::NonUndoableIntent;
+        use crate::geometry::element::Element;
+        use crate::geometry::tspan::{Tspan, TspanFill};
+
+        let active_tool = self.active_tool;
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return false };
+        let session_info = tab.tools.get(&active_tool).and_then(|t| t.edit_session()).map(|s| {
+            (s.path.clone(), s.has_selection(), s.selection_range(), s.insertion)
+        });
+        let Some((path, has_sel, (lo, hi), caret)) = session_info else { return false };
+        let doc = tab.model.document().clone();
+        let Some(elem) = doc.get_element(&path) else { return false };
+        if !matches!(elem, Element::Text(_) | Element::TextPath(_)) {
+            return false;
+        }
+        if !has_sel {
+            let tf = match color {
+                Some(c) => {
+                    let op = element_caret_fill(elem, caret).map_or(1.0, |f| f.opacity);
+                    TspanFill::Paint(Fill { color: c, opacity: op })
+                }
+                None => TspanFill::None,
+            };
+            let mut tpl = Tspan::default_tspan();
+            tpl.fill = Some(tf);
+            if let Some(session) = tab.tools.get_mut(&active_tool).and_then(|t| t.edit_session_mut()) {
+                session.set_pending_override(&tpl);
+            }
+            return true;
+        }
+        let new_elem = match elem {
+            Element::Text(t) => {
+                let mut nt = t.clone();
+                nt.tspans = apply_fill_to_tspan_range(&t.tspans, t.fill, lo, hi, color);
+                Element::Text(nt)
+            }
+            Element::TextPath(tp) => {
+                let mut ntp = tp.clone();
+                ntp.tspans = apply_fill_to_tspan_range(&tp.tspans, tp.fill, lo, hi, color);
+                Element::TextPath(ntp)
+            }
+            _ => return false,
+        };
+        let new_doc = doc.replace_element(&path, new_elem);
+        if live {
+            tab.model.begin_live_gesture();
+            tab.model.set_document_unbracketed(new_doc, NonUndoableIntent::LiveDrag);
+        } else {
+            tab.model.edit_document(new_doc);
+        }
+        true
+    }
+
+    /// Route a Color-panel colour edit (`"invert"` or `"complement"`) into the
+    /// active text-edit session when fill is on top (TSPAN.md, Row 623(b)).
+    /// Returns `true` if handled by the edit session.
+    pub(crate) fn edit_fill_in_edit_session(&mut self, edit: &str) -> bool {
+        use crate::document::controller::{element_caret_fill, transform_fill_in_tspan_range};
+        use crate::geometry::element::Element;
+        use crate::geometry::tspan::{Tspan, TspanFill};
+
+        if !self.fill_on_top {
+            return false;
+        }
+        let active_tool = self.active_tool;
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return false };
+        let session_info = tab.tools.get(&active_tool).and_then(|t| t.edit_session()).map(|s| {
+            (
+                s.path.clone(),
+                s.has_selection(),
+                s.selection_range(),
+                s.insertion,
+                s.pending_override.as_ref().and_then(|p| p.fill),
+            )
+        });
+        let Some((path, has_sel, (lo, hi), caret, pending_fill)) = session_info else { return false };
+        let doc = tab.model.document().clone();
+        let Some(elem) = doc.get_element(&path) else { return false };
+        if !matches!(elem, Element::Text(_) | Element::TextPath(_)) {
+            return false;
+        }
+        let u8_ch = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        let xform = |fill: Fill| -> Fill {
+            let (rf, gf, bf, a) = fill.color.to_rgba();
+            let (r, g, b) = (u8_ch(rf), u8_ch(gf), u8_ch(bf));
+            let (nr, ng, nb) = match edit {
+                "invert" => (255 - r, 255 - g, 255 - b),
+                "complement" => {
+                    let sum = r.max(g).max(b) as u16 + r.min(g).min(b) as u16;
+                    ((sum - r as u16) as u8, (sum - g as u16) as u8, (sum - b as u16) as u8)
+                }
+                _ => return fill,
+            };
+            if (nr, ng, nb) == (r, g, b) {
+                return fill;
+            }
+            Fill {
+                color: Color::new(nr as f64 / 255.0, ng as f64 / 255.0, nb as f64 / 255.0, a),
+                opacity: fill.opacity,
+            }
+        };
+        if !has_sel {
+            let cur = match pending_fill {
+                Some(TspanFill::None) => None,
+                Some(TspanFill::Paint(f)) => Some(f),
+                None => element_caret_fill(elem, caret),
+            };
+            if let Some(f) = cur {
+                let nf = xform(f);
+                if nf != f {
+                    let mut tpl = Tspan::default_tspan();
+                    tpl.fill = Some(TspanFill::Paint(nf));
+                    if let Some(session) = tab.tools.get_mut(&active_tool).and_then(|t| t.edit_session_mut()) {
+                        session.set_pending_override(&tpl);
+                    }
+                    tab.model.push_recent_color(nf.color.to_hex(), true, Some(10));
+                }
+            }
+            return true;
+        }
+        let new_elem = match elem {
+            Element::Text(t) => {
+                let mut nt = t.clone();
+                nt.tspans = transform_fill_in_tspan_range(&t.tspans, t.fill, lo, hi, &xform);
+                Element::Text(nt)
+            }
+            Element::TextPath(tp) => {
+                let mut ntp = tp.clone();
+                ntp.tspans = transform_fill_in_tspan_range(&tp.tspans, tp.fill, lo, hi, &xform);
+                Element::TextPath(ntp)
+            }
+            _ => return false,
+        };
+        let new_doc = doc.replace_element(&path, new_elem);
+        if new_doc.layers != doc.layers {
+            tab.model.edit_document(new_doc);
+        }
+        true
+    }
+
     /// Set the active attribute (fill or stroke, per fill_on_top) to None.
     pub(crate) fn set_active_to_none(&mut self) {
+        if self.fill_on_top && self.apply_fill_to_edit_session(None, false) {
+            return;
+        }
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             if self.fill_on_top {
                 tab.model.default_fill = None;
@@ -1175,6 +1353,12 @@ impl AppState {
     /// stroke — the Color-panel twin of the Stroke-panel width clobber
     /// (STROKEWIDTH, 2026-07-24).
     pub(crate) fn set_active_color(&mut self, color: Color) {
+        if self.fill_on_top && self.apply_fill_to_edit_session(Some(color), false) {
+            if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                tab.model.push_recent_color(color.to_hex(), true, Some(10));
+            }
+            return;
+        }
         // Always update app-level defaults
         if self.fill_on_top {
             self.app_default_fill = Some(recolor_fill(self.app_default_fill, color));
@@ -1214,6 +1398,9 @@ impl AppState {
     /// on pointer-up) snapshots once for the whole drag. Colour-only,
     /// exactly like `set_active_color`.
     pub(crate) fn set_active_color_live(&mut self, color: Color) {
+        if self.fill_on_top && self.apply_fill_to_edit_session(Some(color), true) {
+            return;
+        }
         // The live law is `colour_host`'s, shared with the engine's colour bar.
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             crate::interpreter::colour_host::apply_active_colour_live(
@@ -5652,5 +5839,253 @@ mod stroke_panel_field_scope_tests {
         assert!(st.tabs[st.active_tab].model.can_undo());
         st.tabs[st.active_tab].model.undo();
         assert_eq!(stroke_at(&st, 0), rich_stroke(), "one undo restores it all");
+    }
+
+    // ── Row 623: per-range fill, Mixed summary, and Color panel over typed selection ──
+
+    fn state_with_colored_text() -> AppState {
+        use crate::geometry::element::{Fill, TextElem};
+        use crate::geometry::tspan::{Tspan, TspanFill};
+        let mut st = AppState::new();
+        if st.tabs.is_empty() {
+            st.tabs.push(TabState::new());
+            st.active_tab = 0;
+        }
+        let mut te = TextElem::from_string(
+            100.0, 100.0, "Hello world", "sans-serif", 16.0, "normal", "normal", "none",
+            0.0, 0.0, Some(Fill::new(Color::BLACK)), None, CommonProps::default(),
+        );
+        let mut t0 = Tspan::default_tspan();
+        t0.id = 0;
+        t0.content = "Hello ".into();
+        let mut t1 = Tspan::default_tspan();
+        t1.id = 1;
+        t1.content = "world".into();
+        t1.fill = Some(TspanFill::Paint(Fill::new(Color::rgb(1.0, 0.0, 0.0))));
+        te.tspans = vec![t0, t1];
+        let layer = Element::Layer(LayerElem {
+            children: vec![std::rc::Rc::new(Element::Text(te))],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps::default(),
+            color: None,
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selected_layer: 0,
+            selection: vec![ElementSelection::all(vec![0, 0])],
+            ..Document::default()
+        };
+        st.tabs[st.active_tab].model.set_document_for_test(doc);
+        st.fill_on_top = true;
+        st
+    }
+
+    #[test]
+    fn row623_colored_text_reports_mixed_and_whole_fill_clears_ranges() {
+        use crate::document::controller::FillSummary;
+        let mut st = state_with_colored_text();
+        assert_eq!(st.active_fill_summary(), FillSummary::Mixed);
+        let (fill_val, _) = crate::workspace::dock_panel::live_fill_stroke_values(&st);
+        assert!(fill_val.is_none(), "Mixed must publish None so panel sees Mixed");
+
+        // Choosing a fill for the whole text clears all per-tspan overrides and merges.
+        st.set_active_color(BLUE);
+        assert_eq!(
+            st.active_fill_summary(),
+            FillSummary::Uniform(Some(Fill::new(BLUE)))
+        );
+        let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+            panic!("expected Text");
+        };
+        assert_eq!(te.fill, Some(Fill::new(BLUE)));
+        assert_eq!(te.tspans.len(), 1);
+        assert_eq!(te.tspans[0].content, "Hello world");
+        assert_eq!(te.tspans[0].fill, None);
+    }
+
+    #[test]
+    fn row623_color_panel_menu_invert_and_complement_act_per_range() {
+        use crate::geometry::tspan::TspanFill;
+        use crate::workspace::workspace::{DockId, GroupAddr, PanelAddr};
+        let addr = PanelAddr {
+            group: GroupAddr { dock_id: DockId(0), group_idx: 0 },
+            panel_idx: 0,
+        };
+        let mut st = state_with_colored_text();
+        crate::panels::color_panel::dispatch("invert_active_color", addr, &mut st);
+        let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+            panic!("expected Text");
+        };
+        assert_eq!(te.fill, Some(Fill::new(Color::WHITE)), "black parent inverts to white");
+        assert_eq!(te.tspans.len(), 2);
+        assert_eq!(te.tspans[0].fill, None, "inheriting run stays inherit");
+        assert_eq!(
+            te.tspans[1].fill,
+            Some(TspanFill::Paint(Fill::new(Color::rgb(0.0, 1.0, 1.0)))),
+            "red run inverts to cyan"
+        );
+
+        // Complement on a multi-colour text whose parent is black (gray) and word is red:
+        let mut st2 = state_with_colored_text();
+        crate::panels::color_panel::dispatch("complement_active_color", addr, &mut st2);
+        let Element::Text(te2) = st2.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+            panic!("expected Text");
+        };
+        assert_eq!(te2.fill, Some(Fill::new(Color::BLACK)), "black parent stays black");
+        assert_eq!(
+            te2.tspans[1].fill,
+            Some(TspanFill::Paint(Fill::new(Color::rgb(0.0, 1.0, 1.0)))),
+            "red word complements to cyan even when parent is gray"
+        );
+    }
+
+    #[test]
+    fn row623b_color_panel_over_selected_letters_and_caret_while_typing() {
+        use crate::document::controller::FillSummary;
+        use crate::geometry::tspan::TspanFill;
+        use crate::tools::tool::ToolKind;
+
+        let mut st = state_with_colored_text();
+        // Open a text-edit session on the text element [0, 0] via TypeTool press.
+        st.set_tool(ToolKind::Type);
+        {
+            let tab = st.tab_mut().unwrap();
+            tab.model.zoom_level = 1.0;
+            tab.model.view_offset_x = 0.0;
+            tab.model.view_offset_y = 0.0;
+            let tool = tab.tools.get_mut(&ToolKind::Type).unwrap();
+            tool.on_press(&mut tab.model, 105.0, 105.0, false, false);
+            tool.on_release(&mut tab.model, 105.0, 105.0, false, false);
+            let session = tool.edit_session_mut().expect("TypeTool opened an edit session");
+            // Select across the boundary ("lo wo" = 3..8) -> Mixed!
+            session.set_insertion(3, false);
+            session.set_insertion(8, true);
+        }
+        assert_eq!(st.active_fill_summary(), FillSummary::Mixed);
+
+        // Select just "world" (6..11) -> Uniform(red)!
+        {
+            let tab = st.tab_mut().unwrap();
+            let session = tab.tools.get_mut(&ToolKind::Type).unwrap().edit_session_mut().unwrap();
+            session.anchor = 6;
+            session.insertion = 11;
+        }
+        assert_eq!(
+            st.active_fill_summary(),
+            FillSummary::Uniform(Some(Fill::new(Color::rgb(1.0, 0.0, 0.0))))
+        );
+
+        // Select "llo" (2..5) inside the black word and colour it blue via Color panel.
+        {
+            let tab = st.tab_mut().unwrap();
+            let session = tab.tools.get_mut(&ToolKind::Type).unwrap().edit_session_mut().unwrap();
+            session.anchor = 2;
+            session.insertion = 5;
+        }
+        st.set_active_color(BLUE);
+        assert_eq!(
+            st.active_fill_summary(),
+            FillSummary::Uniform(Some(Fill::new(BLUE)))
+        );
+        {
+            let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+                panic!("expected Text");
+            };
+            assert_eq!(te.fill, Some(Fill::new(Color::BLACK)), "parent fill unchanged");
+            let runs: Vec<(&str, Option<TspanFill>)> =
+                te.tspans.iter().map(|t| (t.content.as_str(), t.fill)).collect();
+            assert_eq!(
+                runs,
+                vec![
+                    ("He", None),
+                    ("llo", Some(TspanFill::Paint(Fill::new(BLUE)))),
+                    (" ", None),
+                    ("world", Some(TspanFill::Paint(Fill::new(Color::rgb(1.0, 0.0, 0.0))))),
+                ]
+            );
+        }
+
+        // Setting the selected range to None via `/` (`set_active_to_none`) suppresses ONLY that range.
+        st.set_active_to_none();
+        assert_eq!(st.active_fill_summary(), FillSummary::Uniform(None));
+        {
+            let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+                panic!("expected Text");
+            };
+            assert_eq!(te.tspans[1].fill, Some(TspanFill::None));
+            assert_eq!(te.tspans[3].fill, Some(TspanFill::Paint(Fill::new(Color::rgb(1.0, 0.0, 0.0)))));
+        }
+
+        // Bare caret: setting a fill primes pending_override.fill without editing existing letters,
+        // and typing consumes it into the new letters.
+        {
+            let tab = st.tab_mut().unwrap();
+            let session = tab.tools.get_mut(&ToolKind::Type).unwrap().edit_session_mut().unwrap();
+            session.set_insertion(0, false);
+        }
+        let green = Color::rgb(0.0, 1.0, 0.0);
+        let before_doc = st.tab().unwrap().model.document().clone();
+        st.set_active_color(green);
+        assert_eq!(st.tab().unwrap().model.document().layers, before_doc.layers,
+                   "bare caret colour pick must not rewrite existing text");
+        assert_eq!(
+            st.active_fill_summary(),
+            FillSummary::Uniform(Some(Fill::new(green))),
+            "Color panel reflects primed pending fill at bare caret"
+        );
+        {
+            let tab = st.tab_mut().unwrap();
+            let tool = tab.tools.get_mut(&ToolKind::Type).unwrap();
+            tool.on_key_event(&mut tab.model, "X", crate::tools::tool::KeyMods::default());
+        }
+        {
+            let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+                panic!("expected Text");
+            };
+            assert_eq!(te.tspans[0].content, "X");
+            assert_eq!(te.tspans[0].fill, Some(TspanFill::Paint(Fill::new(green))));
+        }
+
+        // Live drag (`set_active_color_live`) over selected range updates the range without pushing undo.
+        {
+            let tab = st.tab_mut().unwrap();
+            let session = tab.tools.get_mut(&ToolKind::Type).unwrap().edit_session_mut().unwrap();
+            session.set_insertion(0, false);
+            session.set_insertion(1, true);
+        }
+        let cyan = Color::rgb(0.0, 1.0, 1.0);
+        st.set_active_color_live(cyan);
+        assert_eq!(st.active_fill_summary(), FillSummary::Uniform(Some(Fill::new(cyan))));
+
+        // Color panel menu Invert over selected range acts ONLY on that range.
+        let addr = crate::workspace::workspace::PanelAddr {
+            group: crate::workspace::workspace::GroupAddr {
+                dock_id: crate::workspace::workspace::DockId(0),
+                group_idx: 0,
+            },
+            panel_idx: 0,
+        };
+        crate::panels::color_panel::dispatch("invert_active_color", addr, &mut st);
+        assert_eq!(
+            st.active_fill_summary(),
+            FillSummary::Uniform(Some(Fill::new(Color::rgb(1.0, 0.0, 0.0)))),
+            "cyan inverts to red on the selected letter alone"
+        );
+
+        // With fill_on_top == false, stroke writes still act on the element's stroke (not tspan fill).
+        st.fill_on_top = false;
+        st.set_active_color(BLUE);
+        {
+            let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+                panic!("expected Text");
+            };
+            assert_eq!(te.stroke.as_ref().map(|s| s.color), Some(BLUE));
+            assert_eq!(
+                te.tspans[0].fill,
+                Some(TspanFill::Paint(Fill::new(Color::rgb(1.0, 0.0, 0.0)))),
+                "stroke write must leave tspan fill untouched"
+            );
+        }
     }
 }

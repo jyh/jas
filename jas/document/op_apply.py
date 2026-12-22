@@ -1901,6 +1901,33 @@ def op_apply(model: Model, op: dict) -> None:
         if not isinstance(fill_on_top, bool):
             return
         ctrl.demote_selection_to_solid(fill_on_top)
+    elif name == "set_selection_fill":
+        from geometry.element import Color, Fill
+        if "color" not in op:
+            return
+        raw_color = op.get("color")
+        if raw_color is None:
+            ctrl.set_selection_fill(None)
+        elif isinstance(raw_color, str):
+            c = Color.from_hex(raw_color.strip())
+            if c is None:
+                return
+            raw_op = op.get("opacity")
+            if isinstance(raw_op, (int, float)) and not isinstance(raw_op, bool):
+                ctrl.set_selection_fill(Fill(c, max(0.0, min(1.0, float(raw_op)))))
+            else:
+                ctrl.map_selection_fill(
+                    lambda f: Fill(c, f.opacity if f is not None else 1.0))
+    elif name == "edit_selection_color":
+        edit = str_field(op, "edit")
+        fill_on_top = op.get("fill_on_top")
+        if edit is None or not isinstance(fill_on_top, bool):
+            return
+        raw_op = op.get("opacity")
+        opacity = (float(raw_op)
+                   if isinstance(raw_op, (int, float)) and not isinstance(raw_op, bool)
+                   else None)
+        ctrl.edit_selection_color(edit, fill_on_top, opacity)
     elif name == "detach":
         path = parse_path(op.get("path"))
         if path is None:

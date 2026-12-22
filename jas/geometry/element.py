@@ -2265,11 +2265,58 @@ def sync_tspans_from_content(element: Element) -> Element:
 
 
 def with_fill(element: Element, fill: Fill | None) -> Element:
-    """Return a copy of element with fill replaced. Line/Group/Layer unchanged."""
+    """Return a copy of element with fill replaced. Line/Group/Layer unchanged.
+
+    For Text and TextPath (TSPAN.md, Row 623): a fill chosen for a whole text
+    applies to every letter, so per-tspan fill overrides are cleared to inherit
+    and adjacent equal tspans are merged.
+    """
     if isinstance(element, (Line, Group)):
         return element
+    if isinstance(element, TransformedElem):
+        return dataclasses.replace(element, child=with_fill(element.child, fill))
+    if isinstance(element, (Text, TextPath)):
+        from geometry.tspan import merge
+        cleared = [dataclasses.replace(t, fill=None) for t in element.tspans]
+        return dataclasses.replace(element, fill=fill, tspans=tuple(merge(cleared)))
     if hasattr(element, 'fill'):
         return dataclasses.replace(element, fill=fill)
+    return element
+
+
+def map_element_fills(element: Element, fn) -> Element:
+    """Transform every solid fill carried by ``element`` through ``fn(Fill) -> Fill``.
+
+    For Text and TextPath (TSPAN.md, Row 623): colour edits (invert, complement,
+    grayscale) and fill-opacity edits act on each range's own effective fill.
+    The parent fill (when present) and every explicit paint override on a tspan
+    are transformed independently, explicit ``"none"`` overrides stay ``"none"``
+    (unless the transformed parent is also ``None``), overrides that now equal
+    the transformed parent are omitted, and adjacent equal tspans merge.
+    """
+    if isinstance(element, (Line, Group)):
+        return element
+    if isinstance(element, TransformedElem):
+        return dataclasses.replace(element, child=map_element_fills(element.child, fn))
+    if isinstance(element, (Text, TextPath)):
+        from geometry.tspan import TSPAN_FILL_NONE, merge
+        new_parent = fn(element.fill) if element.fill is not None else None
+        new_tspans = []
+        for t in element.tspans:
+            if t.fill is None:
+                nf = None
+            elif t.fill == TSPAN_FILL_NONE:
+                nf = None if new_parent is None else TSPAN_FILL_NONE
+            else:
+                mapped = fn(t.fill)
+                nf = None if mapped == new_parent else mapped
+            new_tspans.append(dataclasses.replace(t, fill=nf))
+        return dataclasses.replace(
+            element, fill=new_parent, tspans=tuple(merge(new_tspans)))
+    if hasattr(element, 'fill'):
+        if element.fill is None:
+            return element
+        return dataclasses.replace(element, fill=fn(element.fill))
     return element
 
 

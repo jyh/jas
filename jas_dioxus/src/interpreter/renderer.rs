@@ -934,6 +934,9 @@ fn set_app_state_field(
             let color = if val.is_null() { None } else { val.as_str().and_then(Color::from_hex) };
             match color {
                 None if val.is_null() => {
+                    if st.apply_fill_to_edit_session(None, false) {
+                        return;
+                    }
                     st.app_default_fill = None;
                     if let Some(tab) = st.tabs.get_mut(st.active_tab) {
                         tab.model.default_fill = None;
@@ -947,6 +950,9 @@ fn set_app_state_field(
                 // Unparseable hex: leave everything alone.
                 None => {}
                 Some(color) => {
+                    if st.apply_fill_to_edit_session(Some(color), false) {
+                        return;
+                    }
                     st.app_default_fill = Some(recolor_fill(st.app_default_fill, color));
                     if let Some(tab) = st.tabs.get_mut(st.active_tab) {
                         tab.model.default_fill = Some(recolor_fill(tab.model.default_fill, color));
@@ -8187,7 +8193,7 @@ fn render_disclosure(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
 fn render_fill_stroke_widget(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     use crate::document::controller::{
         FillSummary, StrokeSummary,
-        selection_fill_summary, selection_stroke_summary,
+        selection_stroke_summary,
     };
     use crate::geometry::element::Stroke;
     use crate::geometry::element::Color;
@@ -8200,7 +8206,7 @@ fn render_fill_stroke_widget(el: &serde_json::Value, ctx: &Scope, rctx: &RenderC
         if let Some(tab) = st.tab() {
             let doc = tab.model.document();
             (
-                selection_fill_summary(doc),
+                st.active_fill_summary(),
                 selection_stroke_summary(doc),
                 tab.model.default_fill,
                 tab.model.default_stroke,

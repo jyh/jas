@@ -6374,6 +6374,11 @@ pub(crate) mod tests {
         run_operation_fixture("operations/tspan_ops.json");
     }
 
+    #[test]
+    fn operation_tspan_fill_ops() {
+        run_operation_fixture("operations/tspan_fill_ops.json");
+    }
+
     /// Symbols P2 operation fixtures (SYMBOLS.md §7): make_symbol, place_instance,
     /// detach, redefine. Each setup parses through the P1 SVG <defs> codec, runs
     /// the op, and pins the canonical JSON all four apps must reproduce.

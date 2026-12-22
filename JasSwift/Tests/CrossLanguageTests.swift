@@ -1135,6 +1135,12 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("tspan_ops.json")
 }
 
+/// Row 623: per-range fill writes, whole-text fill choice clearing tspan
+/// overrides, and per-range colour / fill-opacity edits.
+@Test func operationTspanFillOps() throws {
+    try runOperationFixture("tspan_fill_ops.json")
+}
+
 /// Symbols P2 operation fixtures (SYMBOLS.md §7): make_symbol, place_instance,
 /// detach, redefine. Each setup parses through the P1 SVG <defs> codec, runs
 /// the op, and pins the canonical JSON all apps must reproduce.

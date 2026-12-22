@@ -13,7 +13,7 @@ use crate::document::model::{Model, NonUndoableIntent};
 use crate::geometry::element::{
     control_point_count, control_points, move_control_points,
     move_path_handle, with_fill, with_stroke, with_width_points,
-    Element, Fill, GroupElem, Mask, Stroke, StrokeWidthPoint,
+    Color, Element, Fill, GroupElem, Mask, Stroke, StrokeWidthPoint,
 };
 use crate::algorithms::hit_test::{
     element_intersects_polygon_with, element_intersects_rect_with, point_in_rect,
@@ -1477,6 +1477,94 @@ impl Controller {
             }
         }
         new_doc
+    }
+
+    /// Apply a per-range colour or fill-opacity edit (`invert`, `complement`,
+    /// `grayscale`, or `fill_opacity`) to every selected paintable leaf
+    /// (TSPAN.md, Row 623). For Text / TextPath on the fill side, transforms
+    /// each range's own effective fill rather than clearing per-tspan overrides.
+    /// No-op (leaves no undo step) when nothing changes.
+    pub fn edit_selection_color(
+        model: &mut Model,
+        edit: &str,
+        fill_on_top: bool,
+        opacity: Option<f64>,
+    ) -> bool {
+        let u8_ch = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        let transform_color = |color: Color| -> Color {
+            let (rf, gf, bf, a) = color.to_rgba();
+            let (r, g, b) = (u8_ch(rf), u8_ch(gf), u8_ch(bf));
+            let (nr, ng, nb) = match edit {
+                "invert" => (255 - r, 255 - g, 255 - b),
+                "complement" => {
+                    let sum = r.max(g).max(b) as u16 + r.min(g).min(b) as u16;
+                    ((sum - r as u16) as u8, (sum - g as u16) as u8, (sum - b as u16) as u8)
+                }
+                "grayscale" => {
+                    let lum = (0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    (lum, lum, lum)
+                }
+                _ => return color,
+            };
+            if (nr, ng, nb) == (r, g, b) {
+                return color;
+            }
+            Color::new(nr as f64 / 255.0, ng as f64 / 255.0, nb as f64 / 255.0, a)
+        };
+
+        let clamped_opacity = match edit {
+            "fill_opacity" => match opacity {
+                Some(op) if op.is_finite() => Some(op.clamp(0.0, 1.0)),
+                _ => return false,
+            },
+            "invert" | "complement" | "grayscale" => None,
+            _ => return false,
+        };
+
+        let doc = model.document().clone();
+        if doc.selection.is_empty() {
+            return false;
+        }
+        let mut new_doc = doc.clone();
+        for es in &doc.selection {
+            if let Some(elem) = doc.get_element(&es.path) {
+                let new_elem = if fill_on_top {
+                    let f = |fill: Fill| -> Fill {
+                        if let Some(op) = clamped_opacity {
+                            Fill { opacity: op, ..fill }
+                        } else {
+                            let nc = transform_color(fill.color);
+                            if nc == fill.color { fill } else { Fill { color: nc, ..fill } }
+                        }
+                    };
+                    crate::geometry::element::map_paintable(
+                        elem,
+                        &|leaf| crate::geometry::element::map_element_fills(leaf, &f),
+                    )
+                } else {
+                    crate::geometry::element::map_paintable(elem, &|leaf| {
+                        let Some(mut st) = leaf.stroke().cloned() else { return leaf.clone() };
+                        if let Some(op) = clamped_opacity {
+                            st.opacity = op;
+                        } else {
+                            let nc = transform_color(st.color);
+                            if nc != st.color {
+                                st.color = nc;
+                            }
+                        }
+                        with_stroke(leaf, Some(st))
+                    })
+                };
+                new_doc = new_doc.replace_element(&es.path, new_elem);
+            }
+        }
+        if new_doc.layers == doc.layers {
+            return false;
+        }
+        model.edit_document(new_doc);
+        true
     }
 
     /// Set the `fill_gradient` field of every selected element to the
@@ -3316,6 +3404,14 @@ fn apply_attr_to_tspan(ts: &mut crate::geometry::tspan::Tspan, attr: &str, value
         }
         "font_weight" => ts.font_weight = Some(value.to_string()),
         "font_style" => ts.font_style = Some(value.to_string()),
+        "fill" => {
+            let trimmed = value.trim();
+            if trimmed.eq_ignore_ascii_case("none") {
+                ts.fill = Some(crate::geometry::tspan::TspanFill::None);
+            } else if let Some(c) = Color::from_hex(trimmed) {
+                ts.fill = Some(crate::geometry::tspan::TspanFill::Paint(Fill::new(c)));
+            }
+        }
         _ => {}
     }
 }
@@ -3346,6 +3442,11 @@ fn omit_text_identity(
                 ts.font_style = None;
             }
         }
+        "fill" => {
+            if ts.fill.is_some() && ts.effective_fill(&parent.fill) == parent.fill {
+                ts.fill = None;
+            }
+        }
         _ => {}
     }
 }
@@ -3374,6 +3475,11 @@ fn omit_textpath_identity(
         "font_style" => {
             if ts.font_style.as_deref() == Some(parent.font_style.as_str()) {
                 ts.font_style = None;
+            }
+        }
+        "fill" => {
+            if ts.fill.is_some() && ts.effective_fill(&parent.fill) == parent.fill {
+                ts.fill = None;
             }
         }
         _ => {}
@@ -3815,21 +3921,64 @@ pub fn selection_fill_summary(doc: &Document) -> FillSummary {
     // gives `None` and reported "no fill" for a group whose members all carry
     // one; a group whose members disagree is `Mixed`, the same answer those
     // members give when selected without the group around them.
+    // For Text / TextPath (TSPAN.md, Row 623), inspect every non-empty tspan's
+    // effective fill so a text whose words carry differing fills reports Mixed.
     let mut first: Option<Option<Fill>> = None;
     let mut mixed = false;
+    fn fold_fill(first: &mut Option<Option<Fill>>, mixed: &mut bool, fill: Option<Fill>) {
+        if *mixed {
+            return;
+        }
+        match first {
+            None => *first = Some(fill),
+            Some(prev) => {
+                if *prev != fill {
+                    *mixed = true;
+                }
+            }
+        }
+    }
     for es in &doc.selection {
         let Some(elem) = doc.get_element(&es.path) else { continue };
         crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
             if mixed {
                 return;
             }
-            let fill = leaf.fill().copied();
-            match &first {
-                None => first = Some(fill),
-                Some(prev) => {
-                    if *prev != fill {
-                        mixed = true;
+            match leaf {
+                Element::Text(t) => {
+                    let mut saw_non_empty = false;
+                    for ts in &t.tspans {
+                        if !ts.content.is_empty() {
+                            saw_non_empty = true;
+                            fold_fill(&mut first, &mut mixed, ts.effective_fill(&t.fill));
+                        }
                     }
+                    if !saw_non_empty {
+                        fold_fill(&mut first, &mut mixed, t.fill);
+                    }
+                }
+                Element::TextPath(tp) => {
+                    let mut saw_non_empty = false;
+                    for ts in &tp.tspans {
+                        if !ts.content.is_empty() {
+                            saw_non_empty = true;
+                            fold_fill(&mut first, &mut mixed, ts.effective_fill(&tp.fill));
+                        }
+                    }
+                    if !saw_non_empty {
+                        fold_fill(&mut first, &mut mixed, tp.fill);
+                    }
+                }
+                Element::Rect(_)
+                | Element::Ellipse(_)
+                | Element::Line(_)
+                | Element::Polyline(_)
+                | Element::Polygon(_)
+                | Element::Path(_)
+                | Element::Group(_)
+                | Element::Layer(_)
+                | Element::Live(_) => {
+                    fold_fill(&mut first, &mut mixed, leaf.fill().copied());
                 }
             }
         });
@@ -3838,6 +3987,138 @@ pub fn selection_fill_summary(doc: &Document) -> FillSummary {
         }
     }
     FillSummary::Uniform(first.unwrap_or(None))
+}
+
+/// Summarise the effective fill across `[char_start, char_end)` of a Text or
+/// TextPath (TSPAN.md, Row 623(b)). Returns `Mixed` when overlapping tspans
+/// resolve to differing fills.
+pub fn element_range_fill_summary(
+    elem: &Element,
+    char_start: usize,
+    char_end: usize,
+) -> FillSummary {
+    let (tspans, parent_fill) = match elem {
+        Element::Text(t) => (&t.tspans[..], t.fill),
+        Element::TextPath(tp) => (&tp.tspans[..], tp.fill),
+        Element::Rect(_)
+        | Element::Ellipse(_)
+        | Element::Line(_)
+        | Element::Polyline(_)
+        | Element::Polygon(_)
+        | Element::Path(_)
+        | Element::Group(_)
+        | Element::Layer(_)
+        | Element::Live(_) => return FillSummary::Uniform(elem.fill().copied()),
+    };
+    if char_start >= char_end {
+        return FillSummary::Uniform(element_caret_fill(elem, char_start));
+    }
+    let mut first: Option<Option<Fill>> = None;
+    let mut pos = 0usize;
+    for ts in tspans {
+        let len = ts.content.chars().count();
+        let end = pos + len;
+        if end > char_start && pos < char_end {
+            let eff = ts.effective_fill(&parent_fill);
+            match &first {
+                None => first = Some(eff),
+                Some(prev) if *prev != eff => return FillSummary::Mixed,
+                _ => {}
+            }
+        }
+        pos = end;
+    }
+    FillSummary::Uniform(first.unwrap_or(parent_fill))
+}
+
+/// Effective fill at a bare caret offset in a Text or TextPath: matches typing
+/// inheritance (character immediately to the left of `caret`, or offset 0).
+pub fn element_caret_fill(elem: &Element, caret: usize) -> Option<Fill> {
+    let (tspans, parent_fill) = match elem {
+        Element::Text(t) => (&t.tspans[..], t.fill),
+        Element::TextPath(tp) => (&tp.tspans[..], tp.fill),
+        Element::Rect(_)
+        | Element::Ellipse(_)
+        | Element::Line(_)
+        | Element::Polyline(_)
+        | Element::Polygon(_)
+        | Element::Path(_)
+        | Element::Group(_)
+        | Element::Layer(_)
+        | Element::Live(_) => return elem.fill().copied(),
+    };
+    let probe = caret.saturating_sub(1);
+    let mut pos = 0usize;
+    for ts in tspans {
+        let len = ts.content.chars().count();
+        if len > 0 && probe < pos + len {
+            return ts.effective_fill(&parent_fill);
+        }
+        pos += len;
+    }
+    parent_fill
+}
+
+/// Apply a chosen fill colour (or `None` to suppress) to `[char_start, char_end)`
+/// of `tspans` (TSPAN.md, Row 623(b)). Preserves each targeted range's effective
+/// fill opacity on a colour pick, omits overrides matching `parent_fill`, and
+/// merges adjacent equal tspans.
+pub fn apply_fill_to_tspan_range(
+    tspans: &[crate::geometry::tspan::Tspan],
+    parent_fill: Option<Fill>,
+    char_start: usize,
+    char_end: usize,
+    color: Option<Color>,
+) -> Vec<crate::geometry::tspan::Tspan> {
+    use crate::geometry::tspan::{TspanFill, merge, split_range};
+    if !char_range_fits(tspans, char_start, char_end) || char_start == char_end {
+        return tspans.to_vec();
+    }
+    let (mut split, first, last) = split_range(tspans, char_start, char_end);
+    if let (Some(f), Some(l)) = (first, last) {
+        for ts in &mut split[f..=l] {
+            ts.fill = match color {
+                Some(c) => {
+                    let op = ts.effective_fill(&parent_fill).map_or(1.0, |ef| ef.opacity);
+                    Some(TspanFill::Paint(Fill { color: c, opacity: op }))
+                }
+                None => Some(TspanFill::None),
+            };
+            if ts.effective_fill(&parent_fill) == parent_fill {
+                ts.fill = None;
+            }
+        }
+    }
+    merge(&split)
+}
+
+/// Transform the effective fill of every tspan covering `[char_start, char_end)`
+/// through `f` (used by Invert / Complement on a text-edit range selection).
+pub fn transform_fill_in_tspan_range(
+    tspans: &[crate::geometry::tspan::Tspan],
+    parent_fill: Option<Fill>,
+    char_start: usize,
+    char_end: usize,
+    f: &dyn Fn(Fill) -> Fill,
+) -> Vec<crate::geometry::tspan::Tspan> {
+    use crate::geometry::tspan::{TspanFill, merge, split_range};
+    if !char_range_fits(tspans, char_start, char_end) || char_start == char_end {
+        return tspans.to_vec();
+    }
+    let (mut split, first, last) = split_range(tspans, char_start, char_end);
+    if let (Some(first_i), Some(last_i)) = (first, last) {
+        for ts in &mut split[first_i..=last_i] {
+            if let Some(ef) = ts.effective_fill(&parent_fill) {
+                let nf = f(ef);
+                ts.fill = if Some(nf) == parent_fill {
+                    None
+                } else {
+                    Some(TspanFill::Paint(nf))
+                };
+            }
+        }
+    }
+    merge(&split)
 }
 
 /// True when `path` is a selected path OR sits underneath one.

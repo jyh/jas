@@ -371,6 +371,15 @@ public func tspanSettingCharacterAttribute(
         return mergeFields(t, fontSize: v)
     case "font_weight": return mergeFields(t, fontWeight: value)
     case "font_style": return mergeFields(t, fontStyle: value)
+    case "fill":
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased() == "none" {
+            let tf: TspanFill = .noFill
+            return mergeFields(t, fill: tf)
+        }
+        guard let c = Color.fromHex(trimmed) else { return t }
+        let tf: TspanFill = .paint(Fill(color: c))
+        return mergeFields(t, fill: tf)
     default: return t
     }
 }
@@ -389,6 +398,7 @@ public func tspanClearingCharacterAttribute(
     case "font_size": return mergeFields(t, fontSize: nil)
     case "font_weight": return mergeFields(t, fontWeight: nil)
     case "font_style": return mergeFields(t, fontStyle: nil)
+    case "fill": return mergeFields(t, fill: nil)
     default: return t
     }
 }

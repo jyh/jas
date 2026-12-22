@@ -1717,8 +1717,9 @@ pub fn identity_omit_tspan(
     elem: &crate::geometry::element::Element,
 ) {
     use crate::geometry::element::Element;
-    let (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) = match elem {
+    let (elem_fill, ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) = match elem {
         Element::Text(te) => (
+            te.fill,
             &te.font_family, te.font_size,
             &te.font_weight, &te.font_style,
             &te.text_decoration, &te.text_transform, &te.font_variant,
@@ -1727,6 +1728,7 @@ pub fn identity_omit_tspan(
             &te.aa_mode,
         ),
         Element::TextPath(tp) => (
+            tp.fill,
             &tp.font_family, tp.font_size,
             &tp.font_weight, &tp.font_style,
             &tp.text_decoration, &tp.text_transform, &tp.font_variant,
@@ -1736,6 +1738,9 @@ pub fn identity_omit_tspan(
         ),
         _ => return,
     };
+    if t.fill.is_some() && t.effective_fill(&elem_fill) == elem_fill {
+        t.fill = None;
+    }
     if t.font_family.as_deref() == Some(ff.as_str()) {
         t.font_family = None;
     }

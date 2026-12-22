@@ -48,6 +48,10 @@ pub fn dispatch(cmd: &str, addr: PanelAddr, state: &mut AppState) -> Vec<serde_j
         // selection's when there is one, else the default paint) and push the
         // result to recent colours as `set_active_color` does.
         "invert_active_color" | "complement_active_color" => {
+            let edit = if cmd == "invert_active_color" { "invert" } else { "complement" };
+            if state.edit_fill_in_edit_session(edit) {
+                return Vec::new();
+            }
             return super::panel_menu::dispatch_yaml_menu("color_panel_content", cmd, addr, state);
         }
         _ => {}

@@ -2582,6 +2582,90 @@ public class Controller {
         return doc
     }
 
+    /// Apply a per-range colour or fill-opacity edit (`invert`, `complement`,
+    /// `grayscale`, or `fill_opacity`) to every selected paintable leaf
+    /// (TSPAN.md, Row 623). For Text / TextPath on the fill side, transforms
+    /// each range's own effective fill rather than clearing per-tspan overrides.
+    /// No-op (leaves no undo step) when nothing changes.
+    @discardableResult
+    public func editSelectionColor(
+        edit: String, fillOnTop: Bool, opacity: Double? = nil
+    ) -> Bool {
+        func u8(_ v: Double) -> UInt8 {
+            UInt8(min(255.0, max(0.0, (v * 255.0).rounded())))
+        }
+        func transformColor(_ color: Color) -> Color {
+            let (rf, gf, bf, a) = color.toRgba()
+            let r = u8(rf), g = u8(gf), b = u8(bf)
+            let nr: UInt8, ng: UInt8, nb: UInt8
+            switch edit {
+            case "invert":
+                nr = 255 - r; ng = 255 - g; nb = 255 - b
+            case "complement":
+                let sum = UInt16(max(r, g, b)) + UInt16(min(r, g, b))
+                nr = UInt8(sum - UInt16(r))
+                ng = UInt8(sum - UInt16(g))
+                nb = UInt8(sum - UInt16(b))
+            case "grayscale":
+                let lum = UInt8(min(255.0, max(0.0, (0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)).rounded())))
+                nr = lum; ng = lum; nb = lum
+            default:
+                return color
+            }
+            if nr == r && ng == g && nb == b { return color }
+            return Color.rgb(r: Double(nr) / 255.0, g: Double(ng) / 255.0, b: Double(nb) / 255.0, a: a)
+        }
+
+        let clampedOpacity: Double?
+        switch edit {
+        case "fill_opacity":
+            guard let op = opacity, op.isFinite else { return false }
+            clampedOpacity = min(1.0, max(0.0, op))
+        case "invert", "complement", "grayscale":
+            clampedOpacity = nil
+        default:
+            return false
+        }
+
+        let doc = model.document
+        guard !doc.selection.isEmpty else { return false }
+        var newDoc = doc
+        for es in doc.selection {
+            let elem = doc.getElement(es.path)
+            let newElem: Element
+            if fillOnTop {
+                newElem = elem.mapPaintable { leaf in
+                    mapElementFills(leaf) { fill in
+                        if let op = clampedOpacity {
+                            return Fill(color: fill.color, opacity: op)
+                        }
+                        let nc = transformColor(fill.color)
+                        return nc == fill.color ? fill : Fill(color: nc, opacity: fill.opacity)
+                    }
+                }
+            } else {
+                newElem = elem.mapPaintable { leaf in
+                    guard let st = leaf.stroke else { return leaf }
+                    let newColor = clampedOpacity == nil ? transformColor(st.color) : st.color
+                    let newOp = clampedOpacity ?? st.opacity
+                    if newColor == st.color && newOp == st.opacity { return leaf }
+                    return withStroke(leaf, stroke: Stroke(
+                        color: newColor, width: st.width, linecap: st.linecap,
+                        linejoin: st.linejoin, miterLimit: st.miterLimit,
+                        align: st.align, dashPattern: st.dashPattern,
+                        dashOffset: st.dashOffset, dashAlignAnchors: st.dashAlignAnchors,
+                        startArrow: st.startArrow, endArrow: st.endArrow,
+                        startArrowScale: st.startArrowScale, endArrowScale: st.endArrowScale,
+                        arrowAlign: st.arrowAlign, opacity: newOp))
+                }
+            }
+            newDoc = newDoc.replaceElement(es.path, with: newElem)
+        }
+        if newDoc.layers == doc.layers { return false }
+        model.editDocument(newDoc)
+        return true
+    }
+
     /// Swap the fill and stroke COLOURS — `workspace/actions.yaml`
     /// `swap_fill_stroke` (Shift+X, the fill/stroke widget arrow, the
     /// Color-panel button).
@@ -3056,24 +3140,41 @@ public func selectionFillSummary(_ doc: Document) -> FillSummary {
     let sel = doc.selection
     guard !sel.isEmpty else { return .noSelection }
     // A selected CONTAINER summarises the paint of its members, at any depth —
-    // the read twin of `mapPaintable`. These used to SKIP containers, so a
-    // selected group reported `.noSelection` while Rust's twin reported
-    // `Uniform(None)`: two different wrong answers to the same question.
-    // A group whose members agree now reads back as their common value; one
-    // whose members disagree is `.mixed`, the same answer those members give
-    // when selected without the group around them.
+    // the read twin of `mapPaintable`. For Text / TextPath (TSPAN.md, Row 623),
+    // inspect every non-empty tspan's effective fill so a text whose words carry
+    // differing fills reports `.mixed`.
     var first = true
     var value: Fill? = nil
     var isMixed = false
+    func fold(_ v: Fill?) {
+        if isMixed { return }
+        if first {
+            value = v
+            first = false
+        } else if v != value {
+            isMixed = true
+        }
+    }
     for es in sel {
         doc.getElement(es.path).forEachPaintable { leaf in
             if isMixed { return }
-            let v = leaf.fill
-            if first {
-                value = v
-                first = false
-            } else if v != value {
-                isMixed = true
+            switch leaf {
+            case .text(let t):
+                var sawNonEmpty = false
+                for ts in t.tspans where !ts.content.isEmpty {
+                    sawNonEmpty = true
+                    fold(ts.effectiveFill(t.fill))
+                }
+                if !sawNonEmpty { fold(t.fill) }
+            case .textPath(let tp):
+                var sawNonEmpty = false
+                for ts in tp.tspans where !ts.content.isEmpty {
+                    sawNonEmpty = true
+                    fold(ts.effectiveFill(tp.fill))
+                }
+                if !sawNonEmpty { fold(tp.fill) }
+            default:
+                fold(leaf.fill)
             }
         }
         if isMixed { return .mixed }
@@ -3083,6 +3184,262 @@ public func selectionFillSummary(_ doc: Document) -> FillSummary {
     // guard above owns that — and Rust returns `Uniform(None)` here, so this
     // must too or the ports disagree on an empty group.
     return .uniform(value)
+}
+
+/// Summarise the effective fill across `[charStart, charEnd)` of a Text or
+/// TextPath (TSPAN.md, Row 623(b)). Returns `.mixed` when overlapping tspans
+/// resolve to differing fills.
+public func elementRangeFillSummary(
+    _ elem: Element, charStart: Int, charEnd: Int
+) -> FillSummary {
+    let tspans: [Tspan]
+    let parentFill: Fill?
+    switch elem {
+    case .text(let t): tspans = t.tspans; parentFill = t.fill
+    case .textPath(let tp): tspans = tp.tspans; parentFill = tp.fill
+    default: return .uniform(elem.fill)
+    }
+    if charStart >= charEnd {
+        return .uniform(elementCaretFill(elem, caret: charStart))
+    }
+    var first = true
+    var value: Fill? = nil
+    var pos = 0
+    for ts in tspans {
+        let len = ts.content.unicodeScalars.count
+        let end = pos + len
+        if end > charStart && pos < charEnd {
+            let eff = ts.effectiveFill(parentFill)
+            if first {
+                value = eff
+                first = false
+            } else if eff != value {
+                return .mixed
+            }
+        }
+        pos = end
+    }
+    return .uniform(first ? parentFill : value)
+}
+
+/// Effective fill at a bare caret offset in a Text or TextPath: matches typing
+/// inheritance (character immediately to the left of `caret`, or offset 0).
+public func elementCaretFill(_ elem: Element, caret: Int) -> Fill? {
+    let tspans: [Tspan]
+    let parentFill: Fill?
+    switch elem {
+    case .text(let t): tspans = t.tspans; parentFill = t.fill
+    case .textPath(let tp): tspans = tp.tspans; parentFill = tp.fill
+    default: return elem.fill
+    }
+    let probe = max(0, caret - 1)
+    var pos = 0
+    for ts in tspans {
+        let len = ts.content.unicodeScalars.count
+        if len > 0 && probe < pos + len {
+            return ts.effectiveFill(parentFill)
+        }
+        pos += len
+    }
+    return parentFill
+}
+
+/// Fill summary for the Color panel and fill/stroke widget (TSPAN.md,
+/// Row 623(b)). When a text-edit session is active on `model`, summarises the
+/// selected character range (or pending / caret fill at a bare caret);
+/// otherwise falls back to `selectionFillSummary`.
+public func activeFillSummary(_ model: Model) -> FillSummary {
+    if let session = model.currentEditSession,
+       pathIsValid(model.document, session.path) {
+        let elem = model.document.getElement(session.path)
+        if session.hasSelection {
+            let (lo, hi) = session.selectionRange
+            return elementRangeFillSummary(elem, charStart: lo, charEnd: hi)
+        }
+        if let pending = session.pendingOverride?.fill {
+            switch pending {
+            case .noFill: return .uniform(nil)
+            case .paint(let f): return .uniform(f)
+            }
+        }
+        return .uniform(elementCaretFill(elem, caret: session.insertion))
+    }
+    return selectionFillSummary(model.document)
+}
+
+/// Apply a chosen fill colour (or `nil` to suppress) to `[charStart, charEnd)`
+/// of `tspans` (TSPAN.md, Row 623(b)). Preserves each targeted range's effective
+/// fill opacity on a colour pick, omits overrides matching `parentFill`, and
+/// merges adjacent equal tspans.
+public func applyFillToTspanRange(
+    _ tspans: [Tspan], parentFill: Fill?, charStart: Int, charEnd: Int, color: Color?
+) -> [Tspan] {
+    let total = tspans.reduce(0) { $0 + $1.content.unicodeScalars.count }
+    guard charStart < charEnd, charEnd <= total else { return tspans }
+    var (split, first, last) = splitTspanRange(tspans, charStart: charStart, charEnd: charEnd)
+    if let f = first, let l = last {
+        for i in f...l {
+            let tf: TspanFill
+            if let c = color {
+                let op = split[i].effectiveFill(parentFill)?.opacity ?? 1.0
+                tf = .paint(Fill(color: c, opacity: op))
+            } else {
+                tf = .noFill
+            }
+            var updated = mergeFields(split[i], fill: tf)
+            if updated.effectiveFill(parentFill) == parentFill {
+                updated = mergeFields(updated, fill: nil)
+            }
+            split[i] = updated
+        }
+    }
+    return mergeTspans(split)
+}
+
+/// Transform the effective fill of every tspan covering `[charStart, charEnd)`
+/// through `f` (used by Invert / Complement on a text-edit range selection).
+public func transformFillInTspanRange(
+    _ tspans: [Tspan], parentFill: Fill?, charStart: Int, charEnd: Int, _ f: (Fill) -> Fill
+) -> [Tspan] {
+    let total = tspans.reduce(0) { $0 + $1.content.unicodeScalars.count }
+    guard charStart < charEnd, charEnd <= total else { return tspans }
+    var (split, first, last) = splitTspanRange(tspans, charStart: charStart, charEnd: charEnd)
+    if let fi = first, let li = last {
+        for i in fi...li {
+            if let ef = split[i].effectiveFill(parentFill) {
+                let nf = f(ef)
+                if nf == parentFill {
+                    split[i] = mergeFields(split[i], fill: nil)
+                } else {
+                    let tf: TspanFill = .paint(nf)
+                    split[i] = mergeFields(split[i], fill: tf)
+                }
+            }
+        }
+    }
+    return mergeTspans(split)
+}
+
+/// Route a fill colour write (`color` or `nil` for no fill) into the active
+/// text-edit session when one is open (TSPAN.md, Row 623(b)). Returns `true`
+/// if handled by the edit session.
+public func applyFillToEditSession(model: Model, color: Color?, live: Bool) -> Bool {
+    guard let session = model.currentEditSession,
+          pathIsValid(model.document, session.path) else { return false }
+    let doc = model.document
+    let elem = doc.getElement(session.path)
+    switch elem {
+    case .text, .textPath: break
+    default: return false
+    }
+    if !session.hasSelection {
+        let tf: TspanFill
+        if let c = color {
+            let op = elementCaretFill(elem, caret: session.insertion)?.opacity ?? 1.0
+            tf = .paint(Fill(color: c, opacity: op))
+        } else {
+            tf = .noFill
+        }
+        let tpl = mergeFields(Tspan.defaultTspan(), fill: tf)
+        session.setPendingOverride(tpl)
+        model.objectWillChange.send()
+        return true
+    }
+    let (lo, hi) = session.selectionRange
+    let newElem: Element
+    switch elem {
+    case .text(let t):
+        newElem = .text(t.withTspans(
+            applyFillToTspanRange(t.tspans, parentFill: t.fill, charStart: lo, charEnd: hi, color: color)))
+    case .textPath(let tp):
+        newElem = .textPath(tp.withTspans(
+            applyFillToTspanRange(tp.tspans, parentFill: tp.fill, charStart: lo, charEnd: hi, color: color)))
+    default:
+        return false
+    }
+    let newDoc = doc.replaceElement(session.path, with: newElem)
+    if live {
+        model.beginLiveGesture()
+        model.setDocumentUnbracketed(newDoc, intent: .liveDrag)
+    } else {
+        model.editDocument(newDoc)
+    }
+    return true
+}
+
+/// Route a Color-panel colour edit (`"invert"` or `"complement"`) into the
+/// active text-edit session when fill is on top (TSPAN.md, Row 623(b)).
+public func editFillInEditSession(model: Model, edit: String) -> Bool {
+    guard model.fillOnTop,
+          let session = model.currentEditSession,
+          pathIsValid(model.document, session.path) else { return false }
+    let doc = model.document
+    let elem = doc.getElement(session.path)
+    switch elem {
+    case .text, .textPath: break
+    default: return false
+    }
+    func u8(_ v: Double) -> UInt8 {
+        UInt8(min(255.0, max(0.0, (v * 255.0).rounded())))
+    }
+    func xform(_ fill: Fill) -> Fill {
+        let (rf, gf, bf, a) = fill.color.toRgba()
+        let r = u8(rf), g = u8(gf), b = u8(bf)
+        let nr: UInt8, ng: UInt8, nb: UInt8
+        switch edit {
+        case "invert":
+            nr = 255 - r; ng = 255 - g; nb = 255 - b
+        case "complement":
+            let sum = UInt16(max(r, g, b)) + UInt16(min(r, g, b))
+            nr = UInt8(sum - UInt16(r))
+            ng = UInt8(sum - UInt16(g))
+            nb = UInt8(sum - UInt16(b))
+        default:
+            return fill
+        }
+        if nr == r && ng == g && nb == b { return fill }
+        return Fill(
+            color: Color.rgb(r: Double(nr) / 255.0, g: Double(ng) / 255.0, b: Double(nb) / 255.0, a: a),
+            opacity: fill.opacity)
+    }
+    if !session.hasSelection {
+        let cur: Fill?
+        if let pending = session.pendingOverride?.fill {
+            switch pending {
+            case .noFill: cur = nil
+            case .paint(let f): cur = f
+            }
+        } else {
+            cur = elementCaretFill(elem, caret: session.insertion)
+        }
+        if let f = cur {
+            let nf = xform(f)
+            if nf != f {
+                let tf: TspanFill = .paint(nf)
+                session.setPendingOverride(mergeFields(Tspan.defaultTspan(), fill: tf))
+                ColorPanel.pushRecentColor(nf.color.toHex(), model: model)
+                model.objectWillChange.send()
+            }
+        }
+        return true
+    }
+    let (lo, hi) = session.selectionRange
+    let newElem: Element
+    switch elem {
+    case .text(let t):
+        newElem = .text(t.withTspans(
+            transformFillInTspanRange(t.tspans, parentFill: t.fill, charStart: lo, charEnd: hi, xform)))
+    case .textPath(let tp):
+        newElem = .textPath(tp.withTspans(
+            transformFillInTspanRange(tp.tspans, parentFill: tp.fill, charStart: lo, charEnd: hi, xform)))
+    default:
+        return false
+    }
+    let newDoc = doc.replaceElement(session.path, with: newElem)
+    if newDoc.layers != doc.layers {
+        model.editDocument(newDoc)
+    }
+    return true
 }
 
 /// `sel` with `path` added, preserving §16.4 — a selection never holds an

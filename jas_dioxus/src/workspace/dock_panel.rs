@@ -106,10 +106,10 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     // panel-init values.
     let panel_color: Option<crate::geometry::element::Color> = {
         use crate::document::controller::{FillSummary, StrokeSummary,
-            selection_fill_summary, selection_stroke_summary};
+            selection_stroke_summary};
         st.tab().and_then(|t| {
             if st.fill_on_top {
-                match selection_fill_summary(t.model.document()) {
+                match st.active_fill_summary() {
                     FillSummary::Uniform(Some(f)) => Some(f.color),
                     FillSummary::Uniform(None) => None,
                     _ => t.model.default_fill.map(|f| f.color),
@@ -709,7 +709,7 @@ pub(crate) fn live_fill_stroke_values(
     use crate::document::controller::{FillSummary, StrokeSummary};
     let (sel_fill_summary, sel_stroke_summary) = st.tab()
         .map(|t| (
-            crate::document::controller::selection_fill_summary(t.model.document()),
+            st.active_fill_summary(),
             crate::document::controller::selection_stroke_summary(t.model.document()),
         ))
         .unwrap_or((FillSummary::NoSelection, StrokeSummary::NoSelection));
