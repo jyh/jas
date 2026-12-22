@@ -24471,6 +24471,19 @@
             }
           },
           {
+            "if": "tool.gradient.mode == 'idle'",
+            "then": [
+              {
+                "doc.gradient.probe_hit": {
+                  "x": "event.doc_x",
+                  "y": "event.doc_y",
+                  "reach": "8",
+                  "alt": "event.modifiers.alt"
+                }
+              }
+            ]
+          },
+          {
             "if": "tool.gradient.mode == 'pending' and (abs(event.x - tool.gradient.press_x) > 4 or abs(event.y - tool.gradient.press_y) > 4)",
             "then": [
               {

@@ -24,7 +24,8 @@ state:
   mode:
     default: "idle"
     enum: [idle, handle, pending, anew]
-  # The handle that was pressed, by its name in GRADIENT_TOOL.md, or null.
+  # The handle that is pressed, or that a pointer which is not pressed is over,
+  # by its name in GRADIENT_TOOL.md, or null.
   handle:      { default: null }
   # The press on the page, for the write, and on the screen, for the threshold.
   doc_press_x: { default: 0.0 }
@@ -72,6 +73,14 @@ handlers:
   on_mousemove:
     - set: { tool.gradient.cursor_x: "event.x" }
     - set: { tool.gradient.cursor_y: "event.y" }
+    # The handle under a pointer that is not pressed, for the cursor.
+    - if: "tool.gradient.mode == 'idle'"
+      then:
+        - "doc.gradient.probe_hit":
+            x: "event.doc_x"
+            y: "event.doc_y"
+            reach: "8"
+            alt: "event.modifiers.alt"
     - if: "tool.gradient.mode == 'pending' and (abs(event.x - tool.gradient.press_x) > 4 or abs(event.y - tool.gradient.press_y) > 4)"
       then:
         - set: { tool.gradient.mode: "'anew'" }

@@ -151,7 +151,8 @@ is drawn.
 
 ## Cursor
 
-A crosshair. Over a handle, the pointer that grabs.
+A crosshair. Over a handle the open hand, and the closed one while the
+handle is dragged.
 
 ## What proves it
 

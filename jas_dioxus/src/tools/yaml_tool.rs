@@ -2309,6 +2309,11 @@ pub fn cursor_for_yaml_tool_state(
                 _ => spec_cursor.map(String::from),
             }
         }
+        "gradient" => match (read_str("handle"), read_str("mode")) {
+            ("", _) => spec_cursor.map(String::from),
+            (_, "handle") => Some("grabbing".into()),
+            _ => Some("grab".into()),
+        },
         _ => spec_cursor.map(String::from),
     }
 }
@@ -7740,6 +7745,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The Gradient tool's pointer in a person's hands: a crosshair, over a
+    /// handle the open hand, on one the closed hand, and the crosshair again
+    /// beside it. Swift: `theGradientToolsPointerGrabsOverAHandle`.
+    #[test]
+    fn the_gradient_tools_pointer_grabs_over_a_handle() {
+        let svg = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures/svg/gradient_tool_setup.svg")).unwrap();
+        let mut model = Model::new(crate::geometry::svg::svg_to_document(&svg), None);
+        crate::document::controller::Controller::select_element(&mut model, &vec![0, 0]);
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let mut tool = YamlTool::from_workspace_tool(ws.data().pointer("/tools/gradient").unwrap()).unwrap();
+        tool.activate(&mut model);
+        let is = |t: &YamlTool, want: &str| assert_eq!(t.cursor_css_override().as_deref(), Some(want));
+        is(&tool, "crosshair");
+        tool.on_move(&mut model, 97.5, 52.5, false, false, false);
+        is(&tool, "grab");
+        tool.on_press(&mut model, 97.5, 52.5, false, false);
+        is(&tool, "grabbing");
+        tool.on_move(&mut model, 60.0, 12.5, false, false, true);
+        is(&tool, "grabbing");
+        tool.on_release(&mut model, 60.0, 12.5, false, false);
+        is(&tool, "grab");
+        tool.on_move(&mut model, 5.0, 5.0, false, false, false);
+        is(&tool, "crosshair");
+        tool.on_press(&mut model, 5.0, 5.0, false, false);
+        tool.on_move(&mut model, 30.0, 5.0, false, false, true);
+        is(&tool, "crosshair");
     }
 
     #[test]

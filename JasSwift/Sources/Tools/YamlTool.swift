@@ -71,6 +71,9 @@ public func cursorForYamlToolState(
         default:
             return specCursor
         }
+    case "gradient":
+        if readStr("handle").isEmpty { return specCursor }
+        return readStr("mode") == "handle" ? "grabbing" : "grab"
     default:
         return specCursor
     }
