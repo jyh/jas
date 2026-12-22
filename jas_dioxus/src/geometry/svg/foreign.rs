@@ -807,7 +807,7 @@ fn parse_css_angle_deg(raw: &str) -> Option<f64> {
     let out = match unit.to_ascii_lowercase().as_str() {
         "deg" => v,
         "grad" => v * 0.9,
-        "rad" => v * (180.0 / std::f64::consts::PI),
+        "rad" => v.to_degrees(),
         "turn" => v * 360.0,
         _ => return None,
     };

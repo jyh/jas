@@ -11370,19 +11370,24 @@ pub(crate) mod tests {
             );
 
             let spacing_px = spacing_em * spaced.font_size;
-            let plain_w = Element::Text(plain.clone()).bounds().2;
+            // The line unspaced, by the law that lays a spaced one out: letter by letter
+            // (`letter_widths`). A plain line's box is measured whole, and the two part where
+            // a real face makes one sign of three characters: Windows has the conjunct 29.3
+            // wide whole and 51.9 letter by letter (queue row 703).
+            let face = RunFace { family: &plain.font_family, size: plain.font_size, weight: &plain.font_weight, style: &plain.font_style };
+            let laid_w: f64 = crate::algorithms::text_layout::letter_widths(text, &*crate::text_measure::face_measurer(&face)).iter().sum();
             let spaced_w = Element::Text(spaced.clone()).bounds().2;
-            let got_spacings = (spaced_w - plain_w) / spacing_px;
+            let got_spacings = (spaced_w - laid_w) / spacing_px;
             assert!(
                 (got_spacings - want_spacings).abs() < 1e-6,
-                "{name}: bounds spacings={got_spacings}, want {want_spacings} (plain_w={plain_w}, spaced_w={spaced_w})"
+                "{name}: bounds spacings={got_spacings}, want {want_spacings} (laid_w={laid_w}, spaced_w={spaced_w})"
             );
 
             // Centred line's left shifts by half the added grapheme spacing.
             let mid_plain = load_text(text, "", "middle");
             let mid_spaced = load_text(text, &ls_attr, "middle");
             let want_shift = -0.5 * want_spacings * spacing_px;
-            let got_shift = Element::Text(mid_spaced.clone()).bounds().0 - Element::Text(mid_plain.clone()).bounds().0;
+            let got_shift = Element::Text(mid_spaced.clone()).bounds().0 - (mid_plain.x - laid_w / 2.0);
             assert!(
                 (got_shift - want_shift).abs() < 1e-6,
                 "{name}: middle bounds shift={got_shift}, want {want_shift}"
@@ -11446,9 +11451,9 @@ pub(crate) mod tests {
             );
 
             // Area text painted_box (geometry/element.rs): box wide enough for grapheme-spaced
-            // line (plain_w + (want_spacings + 0.5) * spacing_px) must NOT wrap onto a second line
+            // line (laid_w + (want_spacings + 0.5) * spacing_px) must NOT wrap onto a second line
             // (whereas per-scalar spacing overflows when scalar_count > want_spacings).
-            let wrap_w = plain_w + (want_spacings + 0.5) * spacing_px;
+            let wrap_w = laid_w + (want_spacings + 0.5) * spacing_px;
             let mut area_plain = plain.clone();
             area_plain.width = wrap_w;
             area_plain.height = 1.0;

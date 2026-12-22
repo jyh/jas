@@ -961,23 +961,23 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
             f = .rotate(deg)
         case ("skew", 1):
             guard let ax = parseCssAngleDeg(parts[0]) else { return nil }
-            let kx = tan(ax * Double.pi / 180.0)
+            let kx = tan(ax * (Double.pi / 180.0))
             guard kx.isFinite else { return nil }
             f = .shear(kx, 0)
         case ("skew", 2):
             guard let ax = parseCssAngleDeg(parts[0]), let ay = parseCssAngleDeg(parts[1]) else { return nil }
-            let kx = tan(ax * Double.pi / 180.0)
-            let ky = tan(ay * Double.pi / 180.0)
+            let kx = tan(ax * (Double.pi / 180.0))
+            let ky = tan(ay * (Double.pi / 180.0))
             guard kx.isFinite && ky.isFinite else { return nil }
             f = .shear(kx, ky)
         case ("skewx", 1):
             guard let ax = parseCssAngleDeg(parts[0]) else { return nil }
-            let kx = tan(ax * Double.pi / 180.0)
+            let kx = tan(ax * (Double.pi / 180.0))
             guard kx.isFinite else { return nil }
             f = .shear(kx, 0)
         case ("skewy", 1):
             guard let ay = parseCssAngleDeg(parts[0]) else { return nil }
-            let ky = tan(ay * Double.pi / 180.0)
+            let ky = tan(ay * (Double.pi / 180.0))
             guard ky.isFinite else { return nil }
             f = .shear(0, ky)
         default:
