@@ -2015,6 +2015,7 @@ pub(crate) mod tests {
         "path_eraser_cuts_line.json",
         "path_eraser_cuts_transformed_line.json",
         "path_eraser_cuts_line_in_scaled_group.json",
+        "path_eraser_cuts_radial_path.json",
         "hand_drag_pans.json",
         "zoom_click_zooms_in.json",
     ];
@@ -2203,6 +2204,56 @@ pub(crate) mod tests {
             out.push(e.clone());
         }
         out
+    }
+
+    #[cfg(feature = "web")]
+    /// Row 633: cutting a path carrying a radial gradient keeps its colours in
+    /// place — judged directly by the printed picture before the cut, away from
+    /// the eraser's bite. Swift twin: `pathEraserRadialKeepsPictureBeforeCut`.
+    #[test]
+    fn path_eraser_radial_keeps_picture_before_cut() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(&read_fixture("gestures/path_eraser_cuts_radial_path.json")).unwrap();
+        let tc = &cases[0];
+        let with_board = |mut doc: crate::document::document::Document| {
+            let mut board = crate::document::artboard::Artboard::default_with_id("a".into());
+            (board.x, board.y, board.width, board.height) = (0.0, 0.0, 204.0, 140.0);
+            doc.artboards = vec![board];
+            doc
+        };
+        let before_doc = with_board(test_json_to_document(&read_fixture(&format!(
+            "expected/{}", tc["setup_test_json"].as_str().unwrap()
+        ))));
+        let after_model = run_gesture_model(tc);
+        assert_eq!(
+            after_model.document().layers[0].children().map_or(0, |c| c.len()), 2,
+            "the eraser must sever the radial V-path into two fragments"
+        );
+        let after_doc = with_board(after_model.document().clone());
+        let (Some((w, before)), Some((w2, after))) = (printed_page(&before_doc), printed_page(&after_doc)) else {
+            return;
+        };
+        assert_eq!(w, w2);
+        // Compare every pixel strictly above y = 82 (at least 18 pt above the cut
+        // caps at y = 100): both legs have identical geometry there, so every
+        // radial colour must match the picture before the cut.
+        let mut inked = 0usize;
+        let mut off = 0usize;
+        for y in 0..82usize {
+            for x in 0..w {
+                let i = (y * w + x) * 3;
+                let a = &before[i..i + 3];
+                let b = &after[i..i + 3];
+                if a.iter().any(|&v| v < 250) || b.iter().any(|&v| v < 250) {
+                    inked += 1;
+                }
+                if a.iter().zip(b).any(|(&p, &q)| (p as i32 - q as i32).abs() > 4) {
+                    off += 1;
+                }
+            }
+        }
+        assert!(inked > 500, "expected >500 inked pixels on the upper legs, got {inked}");
+        assert_eq!(off, 0, "cut radial fragments differ from picture before cut: {off} pixels differ of {inked} inked");
     }
 
     #[cfg(feature = "web")]

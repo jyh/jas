@@ -1876,22 +1876,29 @@ private enum PathEditIdentity {
 /// leave N live elements sharing one id and break the unique-id invariant of
 /// REFERENCE_GRAPH.md §2.5. The severing case ALSO re-expresses each
 /// fragment's LINEAR gradients on its own extent — see
-/// `remapFragmentLinearGradients`, applied by the caller after this returns.
-/// Re-express `frag`'s LINEAR fill and stroke gradients on its own extent,
-/// given the `parent` bbox they were authored against. A gradient that is not
-/// linear, or a gradient-less slot, is returned untouched.
+/// `remapFragmentGradients`, applied by the caller after this returns.
+/// Re-express `frag`'s LINEAR and RADIAL fill and stroke gradients on its own
+/// local box, given the `parent` local bbox they were authored against.
+/// Freeform and gradient-less slots are returned untouched.
 ///
-/// `parent` and `fragment` must be the boxes the PAINTER resolves gradients
-/// against, which for a Path is `Element.bounds` on both the fill and the
-/// stroke arm. Mirrors Rust `remap_linear_gradients`.
-private func remapFragmentLinearGradients(
+/// `parent` and `fragment` must be the local boxes the PAINTER resolves
+/// gradients against, which for a Path is `Element.bounds` on both the fill
+/// and the stroke arm. Mirrors Rust `remap_gradients`.
+private func remapFragmentGradients(
     _ frag: Path, parent: GradientBBox, fragment: GradientBBox
 ) -> Path {
     func remapped(_ g: Gradient?) -> Gradient? {
-        guard let g = g, g.type == .linear else { return g }
-        return g.with(stops: remapLinearStops(g.stops, angleDeg: g.angle,
-                                              parent: parent,
-                                              fragment: fragment))
+        guard let g = g else { return nil }
+        switch g.type {
+        case .linear:
+            return g.with(stops: remapLinearStops(g.stops, angleDeg: g.angle,
+                                                  parent: parent,
+                                                  fragment: fragment))
+        case .radial:
+            return remapRadialGradient(g, parent: parent, fragment: fragment)
+        case .freeform:
+            return g
+        }
     }
     return Path(d: frag.d, fill: frag.fill, stroke: frag.stroke,
                 widthPoints: frag.widthPoints,
@@ -2106,8 +2113,10 @@ private func pathEraseAtRect(
                       entryTSeg: docHit.entryTSeg, entry: i.applyPoint(docHit.entry.0, docHit.entry.1),
                       exitTSeg: docHit.exitTSeg, exitPt: i.applyPoint(docHit.exitPt.0, docHit.exitPt.1))
         } ?? docHit
-        // "Fits inside the eraser" is a DOCUMENT-space size.
-        let bounds = frame.map { aabbThrough(pe.bounds, $0) } ?? pe.bounds
+        // "Fits inside the eraser" is a DOCUMENT-space size; gradients are
+        // resolved against the LOCAL bounds (`localBounds`), so keep both.
+        let localBounds = pe.bounds
+        let bounds = frame.map { aabbThrough(localBounds, $0) } ?? localBounds
         if bounds.width <= eraserSize * 2 && bounds.height <= eraserSize * 2 {
             // bbox fits inside the eraser — drop entirely.
             return []
@@ -2138,24 +2147,16 @@ private func pathEraseAtRect(
             let open = cmds.filter { if case .closePath = $0 { return false }; return true }
             var frag = pathWithCommands(pe, open, identity: identity, rings: .preserved)
             if severed {
-                // LINEAR GRADIENTS ARE REMAPPED on the severing arm (S-2,
-                // ruled 2026-07-26). A gradient carries no position -- a
-                // linear one resolves angle + stops against the element's
-                // OWN bbox centre and half-diagonal -- so a fragment that
-                // inherited the parent's stops verbatim re-fitted the
-                // whole ramp to its own smaller box.
-                //
-                // Only the severing arm needs this. A single surviving
-                // fragment is the 1 -> 1 case, which the Theseus law owns;
-                // changing it is a separate ruling. RADIAL is deliberately
-                // left alone (its centre is forced to the bbox centre and
-                // the model has nowhere to record an anchor; JYH accepted
-                // the recentre) and FREEFORM paints nothing. Mirrors
-                // Rust's remap_linear_gradients call site.
+                // LINEAR and RADIAL GRADIENTS ARE REMAPPED on the severing arm
+                // (S-2, row 633): linear stops re-express on the fragment's
+                // span, and radial place fields (`centerX`, `centerY`,
+                // `focusX`, `focusY`, `radius`) re-express on the fragment's
+                // local box so the oval stays in place. FREEFORM paints
+                // nothing. Mirrors Rust's `remap_gradients` call site.
                 let fb = Element.path(frag).bounds
-                frag = remapFragmentLinearGradients(
+                frag = remapFragmentGradients(
                     frag,
-                    parent: (bounds.x, bounds.y, bounds.width, bounds.height),
+                    parent: (localBounds.x, localBounds.y, localBounds.width, localBounds.height),
                     fragment: (fb.x, fb.y, fb.width, fb.height))
             }
             out.append(.path(frag))
