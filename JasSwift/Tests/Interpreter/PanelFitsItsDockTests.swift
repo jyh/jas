@@ -19,6 +19,24 @@ private let dockWidth: CGFloat = 240
 /// its text needs beside the width that the field has for it.
 private struct DrawnField { let text: String; let frame: CGRect; let needs: CGFloat; let has: CGFloat; let enabled: Bool }
 
+/// The width in which a panel's menu shows `words` whole: the words at the small
+/// size, with the edges and the arrow of AppKit's own small menu. (SwiftUI draws
+/// its menu itself, so there is no cell to ask; it needs some 3 points less.)
+@MainActor
+private func menuNeeds(_ words: String) -> CGFloat {
+    let menu = NSPopUpButton(frame: .zero, pullsDown: false)
+    menu.controlSize = .small
+    menu.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+    menu.addItem(withTitle: words)
+    let wide = (words as NSString).size(withAttributes: [.font: menu.font!]).width
+    // The cell answers for the menu's own frame, so the menu is given one, too
+    // narrow for its words: what is not the words' is the edges and the arrow.
+    menu.frame = NSRect(x: 0, y: 0, width: 50, height: menu.intrinsicContentSize.height)
+    let room = (menu.cell as! NSPopUpButtonCell).titleRect(forBounds: menu.bounds).width
+    precondition(room > 0 && room < wide + 1, "the menu's cell gave its words \(room)")
+    return wide + 50 - room
+}
+
 /// Where every widget of `panel` that has an id was drawn, in the dock.
 @MainActor
 private func drawnFrames(_ panel: String, state: [String: Any] = [:]) throws -> [String: CGRect] {
@@ -284,6 +302,82 @@ private func buildPanelFitContext(_ ws: WorkspaceData, _ panel: String) -> [Stri
                     "\(panel): \(row) beside \(edge)")
             #expect(row.allSatisfy { $0.width > 0 && $0.height > 0 && $0.minX >= -0.5 }, "\(panel): \(row)")
         }
+    }
+
+    /// Row 656: a label's place is wide enough for its words. The Stroke
+    /// panel's row of two menus gave "Arrowheads" 56 points of the 64 that its
+    /// spec declares, and the panel read `Arrowhea...`.
+    @Test func aLabelStandsWholeInItsPlace() throws {
+        let ws = try #require(WorkspaceData.load())
+        var asked = 0
+        for panel in Self.planned {
+            let content = try #require(ws.panel(panel)?["content"] as? [String: Any])
+            let ctx = buildPanelFitContext(ws, panel)
+            for leaf in PanelLayout.renderPlan(["content": content], availW: 228, availH: 0, ctx: ctx).leaves
+            where leaf.node["type"] as? String == "text" {
+                let words = evaluateText(leaf.node["content"] as? String ?? "", context: leaf.ctx)
+                let size = ((leaf.node["style"] as? [String: Any])?["font_size"] as? NSNumber)?.doubleValue ?? 12
+                let needs = (words as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width
+                asked += 1
+                #expect(needs <= CGFloat(leaf.w), "\(panel): `\(words)` needs \(needs) in a place of \(leaf.w)")
+            }
+        }
+        #expect(asked >= 20, "only \(asked) labels were asked")
+    }
+
+    /// Row 656: a label stands beside the middle of its field, not above it:
+    /// every app put a planned label at the top of its place. Asked of the light
+    /// that each label draws in its own place.
+    @Test func aLabelStandsBesideTheMiddleOfItsField() throws {
+        let ws = try #require(WorkspaceData.load())
+        var asked = 0
+        for panel in Self.planned {
+            let content = try #require(ws.panel(panel)?["content"] as? [String: Any])
+            let plan = PanelLayout.renderPlan(["content": content], availW: 228, availH: 0,
+                                              ctx: buildPanelFitContext(ws, panel))
+            let picture = try #require(try drawn(panel).picture)
+            let k = CGFloat(picture.pixelsWide) / dockWidth
+            for leaf in plan.leaves where leaf.node["type"] as? String == "text" {
+                let words = leaf.node["content"] as? String ?? ""
+                // A word with a tail below the line has its light lower down.
+                guard !words.contains("{{"), !words.contains(where: { "gjpqy,;()Q".contains($0) }) else { continue }
+                let rows = (Int(CGFloat(leaf.y) * k)..<Int(CGFloat(leaf.y + leaf.h) * k)).filter { y in
+                    (Int(CGFloat(leaf.x) * k)..<Int(CGFloat(leaf.x + leaf.w) * k)).contains {
+                        (picture.colorAt(x: $0, y: y)?.brightnessComponent ?? 0) > 0.6
+                    }
+                }
+                let top = try #require(rows.first, "\(panel): `\(words)` draws nothing"), bottom = try #require(rows.last)
+                let middle = CGFloat(top + bottom + 1) / 2 / k - CGFloat(leaf.y)
+                asked += 1
+                #expect(abs(middle - CGFloat(leaf.h) / 2) <= 1.5,
+                        "\(panel): `\(words)` stands at \(middle) in a place \(leaf.h) high")
+            }
+        }
+        #expect(asked >= 12, "only \(asked) labels were asked")
+    }
+
+    /// Row 656: a menu is as high as its place and shows whole what it holds at
+    /// first, and Opacity's mode menu each of its sixteen modes.
+    @Test func aMenusChoiceIsReadWhole() throws {
+        let ws = try #require(WorkspaceData.load())
+        var asked = 0
+        for panel in Self.planned {
+            let content = try #require(ws.panel(panel)?["content"] as? [String: Any])
+            let ctx = buildPanelFitContext(ws, panel), drawn = try drawnFrames(panel)
+            for leaf in PanelLayout.renderPlan(["content": content], availW: 228, availH: 0, ctx: ctx).leaves
+            where leaf.node["type"] as? String == "select" {
+                let id = leaf.node["id"] as? String ?? "?", frame = try #require(drawn[id], "\(id) is not drawn")
+                #expect(frame.height <= CGFloat(leaf.h) + 0.5, "\(panel): \(id) is \(frame.height) high in a place of \(leaf.h)")
+                let options = (leaf.node["options"] as? [[String: Any]] ?? (leaf.node["options"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? [])
+                let held = evaluate((leaf.node["bind"] as? [String: Any])?["value"] as? String ?? "", context: leaf.ctx).toStringCoerce()
+                for option in options where id == "op_mode" || option["value"] as? String == held {
+                    let label = option["label"] as? String ?? ""
+                    asked += 1
+                    #expect(menuNeeds(label) <= frame.width + 0.5, "\(panel): `\(label)` needs \(menuNeeds(label)) in \(id), \(frame.width) wide")
+                }
+            }
+        }
+        #expect(asked >= 16 + 4, "only \(asked) choices were asked")
     }
 
     @Test func theMenusOfARowDoNotLieOverEachOther() throws {

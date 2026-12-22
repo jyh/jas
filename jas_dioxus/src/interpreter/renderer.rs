@@ -4639,9 +4639,9 @@ fn render_button(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     });
 
     if let Some(handler) = on_click {
-        rsx! { button { id: "{id}", class: "jas-focusable", style: "{disabled_style}{style}", onclick: handler, "{label}" } }
+        rsx! { button { id: "{id}", class: "jas-focusable jas-text-button", style: "{disabled_style}{style}", onclick: handler, "{label}" } }
     } else {
-        rsx! { button { id: "{id}", class: "jas-focusable", style: "{disabled_style}{style}", "{label}" } }
+        rsx! { button { id: "{id}", class: "jas-focusable jas-text-button", style: "{disabled_style}{style}", "{label}" } }
     }
 }
 
@@ -5874,6 +5874,13 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     }
 }
 
+/// A text field's inline style, then the element's own declared style. Until
+/// row 666 the field worked its style out and gave it to nobody: it was the
+/// browser's white, at the browser's width, in every panel and dialog.
+fn text_input_style(style: &str) -> String {
+    format!("min-width:0;max-width:100%;box-sizing:border-box;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);padding:1px 4px;{style}")
+}
+
 fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
@@ -5994,6 +6001,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
             key: "{dom_key}",
             id: "{id}",
             r#type: "text",
+            style: "{visibility_style}{text_input_style(&style)}",
             placeholder: "{placeholder}",
             initial_value: "{value}",
             autofocus: autofocus,
@@ -8480,10 +8488,8 @@ fn render_panel_absolute(
     for leaf in &plan.leaves {
         let (x, y, w, h) = (leaf.x, leaf.y, leaf.w, leaf.h);
         // Render the leaf node with ITS scope (the child/per-row ctx).
-        let inner = render_el(&leaf.node, &leaf.ctx, rctx);
-        let st = format!(
-            "position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;overflow:hidden;"
-        );
+        let inner = render_el(&planned_leaf_node(&leaf.node), &leaf.ctx, rctx);
+        let st = planned_leaf_style(&leaf.node, (x, y, w, h));
         placed.push(Some(rsx! { div { style: "{st}", {inner} } }));
     }
     let chains: Vec<Vec<String>> = plan.leaves.iter()
@@ -8504,6 +8510,32 @@ fn render_panel_absolute(
             }
         }
     }
+}
+
+/// The box of a planned leaf. A `text` stands in the middle of its place's
+/// height, beside the middle of its field, in every app (row 656): at the top of
+/// the place, where a block puts it, each label stood above its field.
+/// Every other kind says so too: the box may be another kind's at the next draw.
+fn planned_leaf_style(node: &serde_json::Value, (x, y, w, h): (i64, i64, i64, i64)) -> String {
+    let middle = if node.get("type").and_then(|t| t.as_str()) == Some("text") { "display:flex;align-items:center;" } else { "display:block;align-items:normal;" };
+    format!("position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;overflow:hidden;{middle}")
+}
+
+/// A planned field fills its place (row 665, the Mac's row 648): one that
+/// declares no width took the browser's own for an `<input>`, some 130 pixels,
+/// and left the rest of its place empty. Any other kind, and a field that says
+/// how wide it is, is drawn as it stands.
+fn planned_leaf_node(node: &serde_json::Value) -> std::borrow::Cow<'_, serde_json::Value> {
+    let field = matches!(node.get("type").and_then(|t| t.as_str()), Some("number_input" | "length_input" | "text_input"));
+    if !field || node.get("style").is_some_and(|s| s.get("width").is_some()) {
+        return std::borrow::Cow::Borrowed(node);
+    }
+    let mut filled = node.clone();
+    if !filled["style"].is_object() {
+        filled["style"] = serde_json::json!({});
+    }
+    filled["style"]["width"] = serde_json::json!("100%");
+    std::borrow::Cow::Owned(filled)
 }
 
 /// Row 290: the placed Path B leaves (each taken once, by its plan index)
@@ -19470,7 +19502,70 @@ mod tile_and_cell_tests {
 /// the dock scrolled sideways by 6 px on any classic-scrollbar platform.
 #[cfg(test)]
 mod path_b_scrollbar_tests {
-    use super::{path_b_avail_w, PATH_B_DOCK_W};
+    use super::{path_b_avail_w, planned_leaf_node, planned_leaf_style, PATH_B_DOCK_W};
+
+    /// Row 666: a text field wears the theme and its own declared style, and is
+    /// hidden when its spec says so.
+    #[test]
+    fn a_text_field_wears_the_theme_and_its_own_style() {
+        let src = include_str!("renderer.rs");
+        let at = src.find("\nfn render_text_input(").expect("the text field's renderer");
+        let field = &src[at..at + src[at..].find("\n}\n").unwrap()];
+        assert_eq!(field.matches("        input {").count(), 1);
+        assert_eq!(field.matches("style: \"{visibility_style}{text_input_style(&style)}\",").count(), 1);
+        let s = super::text_input_style("width:64px;");
+        assert!(s.ends_with("width:64px;"), "its own style comes last: {s}");
+        for part in ["background-color:var(--jas-", "color:var(--jas-text", "border-top-color:var(--jas-border", "max-width:100%"] {
+            assert!(s.contains(part), "{part} is not in {s}");
+        }
+    }
+
+    /// Row 666: a text button wears the theme: both of its forms name the class,
+    /// and the stylesheet gives that class a face, its words and its edge, each a
+    /// colour of the theme.
+    #[test]
+    fn a_text_button_wears_the_theme() {
+        let from = |src: &'static str, start: &str, end: &str| -> &'static str {
+            let at = src.find(start).unwrap_or_else(|| panic!("{start} is not there"));
+            &src[at..at + src[at..].find(end).unwrap()]
+        };
+        let button = from(include_str!("renderer.rs"), "\nfn render_button(", "\n}\n");
+        assert_eq!(button.matches("button { id:").count(), 2);
+        assert_eq!(button.matches("class: \"jas-focusable jas-text-button\"").count(), 2);
+        let rule = from(include_str!("../workspace/app.rs"), ".jas-text-button {{", "}}");
+        for part in ["background-color: var(--jas-", "color: var(--jas-text", "border: 1px solid", "var(--jas-border"] {
+            assert!(rule.contains(part), "{part} is not in {rule}");
+        }
+    }
+
+    /// Row 665: a planned field with no width of its own is as wide as its place.
+    #[test]
+    fn a_planned_field_fills_its_place() {
+        use serde_json::json;
+        for kind in ["number_input", "length_input", "text_input"] {
+            assert_eq!(*planned_leaf_node(&json!({"type": kind, "min": 0})), json!({"type": kind, "min": 0, "style": {"width": "100%"}}));
+            assert_eq!(planned_leaf_node(&json!({"type": kind, "style": {"flex": 1}}))["style"], json!({"flex": 1, "width": "100%"}));
+            let own = json!({"type": kind, "style": {"width": 40}});
+            assert_eq!(*planned_leaf_node(&own), own, "{kind} says how wide it is");
+        }
+        for kind in ["select", "text", "slider", "icon_button"] {
+            let node = json!({"type": kind});
+            assert_eq!(*planned_leaf_node(&node), node, "{kind}");
+        }
+    }
+
+    /// Row 656: a label's words stand in the middle of its place; a widget that
+    /// fills its place is put there as it was.
+    #[test]
+    fn a_planned_label_stands_in_the_middle_of_its_place() {
+        let at = (4, 30, 40, 20);
+        let place = "position:absolute;left:4px;top:30px;width:40px;height:20px;overflow:hidden;";
+        let text = planned_leaf_style(&serde_json::json!({"type": "text", "content": "Cap"}), at);
+        assert_eq!(text, format!("{place}display:flex;align-items:center;"));
+        for kind in ["select", "number_input", "icon_button", "checkbox"] {
+            assert_eq!(planned_leaf_style(&serde_json::json!({"type": kind}), at), format!("{place}display:block;align-items:normal;"), "{kind}");
+        }
+    }
 
     #[test]
     fn with_no_scrollbar_the_width_is_the_canonical_228() {

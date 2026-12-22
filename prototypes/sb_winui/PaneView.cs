@@ -118,7 +118,7 @@ public sealed partial class MainWindow
             Dictionary<string, string> Values, Dictionary<string, string> Static,
             Dictionary<string, string> Display, PaneOptions? Options, PaneItems? Items,
             SliderTrack? Track = null, IReadOnlyList<string>? Events = null,
-            PanelWire.LeafParts? Parts = null, bool? Selected = null)
+            PanelWire.LeafParts? Parts = null, bool? Selected = null, double WordSize = PanelWire.DefaultWordSize)
         {
             internal string? Value(string key) => Values.TryGetValue(key, out var v) ? v : null;
             internal string? Literal(string key) => Static.TryGetValue(key, out var v) ? v : null;
@@ -194,7 +194,9 @@ public sealed partial class MainWindow
                                         rect.GetProperty("x").GetInt64(), rect.GetProperty("y").GetInt64()),
                     // jas §927 item 1: a tile's `bind.selected_in` membership, as
                     // the engine resolved it; null on any other leaf.
-                    PanelWire.ReadSelected(e)));
+                    PanelWire.ReadSelected(e),
+                    // Row 656: the size that the spec gives the leaf's words.
+                    PanelWire.ReadWordSize(e.TryGetProperty("numbers", out var sized) ? sized.GetRawText() : null)));
             }
             var icons = new Dictionary<string, (string Viewbox, string Svg)>();
             foreach (var ic in root.GetProperty("icons").EnumerateObject())
@@ -522,12 +524,20 @@ public sealed partial class MainWindow
                         texts++;
                         var label = new TextBlock
                         {
-                            FontSize = 12,
+                            FontSize = leaf.WordSize,
                             Foreground = _paneInkBrush,
                             TextTrimming = TextTrimming.CharacterEllipsis,
                             TextWrapping = TextWrapping.NoWrap,
-                            VerticalAlignment = VerticalAlignment.Center,
                         };
+                        // Row 656: the words stand in the middle of their place,
+                        // beside the middle of their field. The label is given its
+                        // place's whole height below, where an alignment has
+                        // nothing left to centre in, so the room over a line goes
+                        // above it in halves; the line is measured, on any words.
+                        label.Text = "X";
+                        label.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                        label.Padding = new Thickness(0, PanelWire.WordsTop(leaf.H, label.DesiredSize.Height), 0, 0);
+                        label.Text = "";
                         if (PanelWire.RoutesPress(leaf.Events, leaf.Id, leaf.Path))
                         {
                             textClicks++;
@@ -2537,7 +2547,7 @@ public sealed partial class MainWindow
         {
             var box = new TextBox
             {
-                FontSize = 12,
+                FontSize = leaf.WordSize,
                 MinWidth = 0,
                 MinHeight = 0,
                 Padding = new Thickness(4, 0, 4, 0),
@@ -2899,6 +2909,14 @@ public sealed partial class MainWindow
             // (lightweight styling), so a narrow cell is honoured; MinWidth = 0
             // above does not reach the template's Background border.
             foreach (var (key, value) in PanelWire.ChoiceThemeOverrides) { combo.Resources[key] = value; }
+            // Row 656: the template's arrow column, which no resource reaches.
+            combo.Loaded += (_, _) =>
+            {
+                if (TemplatePart<FrameworkElement>(combo, "DropDownGlyph") is not { } arrow) { return; }
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(arrow) is not Grid { ColumnDefinitions.Count: 2 } grid) { return; }
+                grid.ColumnDefinitions[1].Width = new GridLength(PanelWire.ChoiceArrow.Column);
+                arrow.Margin = new Thickness(0, 0, PanelWire.ChoiceArrow.Right, 0);
+            };
             foreach (var row in items)
             {
                 if (combo.IsEditable) { combo.Items.Add(PanelWire.ChoiceText(row)); continue; }
@@ -3119,14 +3137,20 @@ public sealed partial class MainWindow
         /// An editable combo's own text box (the template part `EditableText`),
         /// or null when the template has none (or is not yet applied).
         /// </summary>
-        private static TextBox? EditableTextBox(ComboBox combo)
+        private static TextBox? EditableTextBox(ComboBox combo) => TemplatePart<TextBox>(combo, "EditableText");
+
+        /// <summary>
+        /// The part of a control's template with this name, or null when the
+        /// template has none (or is not yet applied).
+        /// </summary>
+        private static T? TemplatePart<T>(Control control, string name) where T : FrameworkElement
         {
             var pending = new Stack<DependencyObject>();
-            pending.Push(combo);
+            pending.Push(control);
             while (pending.Count > 0)
             {
                 var node = pending.Pop();
-                if (node is TextBox box && box.Name == "EditableText") { return box; }
+                if (node is T part && part.Name == name) { return part; }
                 var n = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
                 for (var i = 0; i < n; i++) { pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i)); }
             }

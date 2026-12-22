@@ -2249,6 +2249,26 @@ static class Program
             "ComboBoxThemeMinWidth=0", string.Join(",", PanelWire.ChoiceThemeOverrides.Select(o =>
                 o.Key + "=" + o.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))));
 
+        // Row 656: beside its words a choice control draws 4 DIP at each edge and
+        // its arrow, 12 wide and 4 from the edge, in a column of its own. What is
+        // left of the narrowest shipped cells must hold what they show first.
+        Eq("choice arrow: a column of 20, the arrow 4 from its edge, so a cell of 100 leaves 72 for words",
+            "20|4|72", PanelWire.ChoiceArrow.Column + "|" + PanelWire.ChoiceArrow.Right + "|"
+            + (100 - 4 - 4 - PanelWire.ChoiceArrow.Column));
+
+        // Row 656: a label is drawn at the size its spec declares, which the plan
+        // sends among the leaf's numbers; at 12 when it sends none, or no size.
+        Eq("word size: the plan's font_size, else 12",
+            "10|9.5|12|12|12|12|12", string.Join("|", new[]
+            {
+                """{"font_size":10}""", """{"max":5,"font_size":9.5}""", "{}", null, """{"font_size":"10"}""", """{"font_size":0}""", "[",
+            }.Select(j => PanelWire.ReadWordSize(j).ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
+        // Row 656: and in the middle of its place, not at its top.
+        Eq("words top: half of what the line leaves of its place, never above it",
+            "3.5|0|0", string.Join("|", new[] { (20.0, 13.0), (16.0, 16.0), (12.0, 16.0) }
+                .Select(t => PanelWire.WordsTop(t.Item1, t.Item2).ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
         // jas STATUS-flask 1045 (RULED: below): an open_menu popup opens BELOW the
         // button that asked, for parity with the Mac (#1141) and the web. Measured
         // on Windows in 1044 at WinUI's default, above it. WinUI still flips it

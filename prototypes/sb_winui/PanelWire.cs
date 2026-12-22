@@ -883,6 +883,35 @@ internal static class PanelWire
     }
 
     /// <summary>
+    /// Row 656: how far below the top of its place a line of words begins, so
+    /// that it stands in the middle. A line taller than its place begins at the top.
+    /// </summary>
+    internal static double WordsTop(double place, double line) => line < place ? (place - line) / 2 : 0;
+
+    /// <summary>Row 656: the size of a leaf's words when its spec gives none.</summary>
+    internal const double DefaultWordSize = 12;
+
+    /// <summary>
+    /// Row 656: the size of a leaf's words, from the plan's `numbers.font_size`,
+    /// which is the spec's `style.font_size`. The panels' labels declare 9 to 12,
+    /// and drawn all at 12 the longer ones were cut (`Arrowhea...`). The default
+    /// when the plan sends none, or a number that is no size.
+    /// </summary>
+    internal static double ReadWordSize(string? numbersJson)
+    {
+        if (string.IsNullOrEmpty(numbersJson)) { return DefaultWordSize; }
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(numbersJson);
+            var root = doc.RootElement;
+            return root.ValueKind == System.Text.Json.JsonValueKind.Object
+                && root.TryGetProperty("font_size", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number
+                && v.GetDouble() is > 0 and var size ? size : DefaultWordSize;
+        }
+        catch (System.Text.Json.JsonException) { return DefaultWordSize; }
+    }
+
+    /// <summary>
     /// FORK A: where the core's value puts the thumb, read invariantly. Null when
     /// the core sent no number; the thumb is then left where it is.
     /// </summary>
@@ -1357,6 +1386,16 @@ internal static class PanelWire
     /// </summary>
     internal static IReadOnlyList<(string Key, double Value)> ChoiceThemeOverrides { get; } =
         new[] { ("ComboBoxThemeMinWidth", 0.0) };
+
+    /// <summary>
+    /// Row 656: what a choice control's arrow takes of its cell. WinUI 1.8's
+    /// ComboBox template gives the arrow a column of 38 DIP, as a number and not
+    /// as a resource, and stands the 12 DIP arrow 14 from its right edge. The
+    /// panels' menus are narrow: Opacity's mode menu had 39 DIP left for its words
+    /// and read `Norma`. The arrow keeps its size, 4 DIP from the edge as the
+    /// words are from theirs.
+    /// </summary>
+    internal static (double Column, double Right) ChoiceArrow { get; } = (20.0, 4.0);
 
     /// <summary>
     /// jas §612: the plan's layout containers (`chrome` and `containers`, in plan

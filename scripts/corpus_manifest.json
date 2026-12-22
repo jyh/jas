@@ -712,6 +712,24 @@
       },
       "notes": "Row 591(b): SVG 2 single-radius pairing (<rect rx/ry>, <ellipse rx/ry>, auto, explicit 0) and currentColor inheritance across Rust, Swift, and Python. save_idempotence.json pins 4dp save idempotence across all three ports: -0 prints as 0, sub-4dp corner radii are omitted (keeping paired rx/ry when one prints nonzero), and ellipses whose printed radii match emit <circle>."
     },
+    "test_fixtures/svg_save": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each vector pins exact matrix-entry spelling bytes and transform/instance-transform output, and each default-attribute case pins save1==save2 idempotence and omission/presence of default-printing attributes across all three ports",
+      "claim_style": {
+        "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_save_spelling.py)",
+        "rust": "path literal (include_str! in src/geometry/svg.rs matrix_entry_spelling_corpus and default_attrs_idempotence_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift matrixEntrySpellingCorpus and defaultAttrsIdempotenceCorpus)"
+      },
+      "notes": "Shared SVG writer laws across Rust, Swift, and Python: matrix multiplier spelling (fmt_matrix_entry / fmtMatrixEntry) with 4dp translations, and save-1==save-2 idempotence for default-printing stroke-dashoffset/opacity/fill-opacity/stroke-opacity/rgba alpha."
+    },
     "test_fixtures/svg_masks": {
       "kind": "fixtures",
       "required_consumers": [

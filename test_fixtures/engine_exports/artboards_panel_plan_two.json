@@ -111,7 +111,9 @@
       "flags": {},
       "id": "ap_number",
       "items": null,
-      "numbers": {},
+      "numbers": {
+        "font_size": 11
+      },
       "options": null,
       "path": [
         0,
@@ -139,7 +141,9 @@
       "flags": {},
       "id": "ap_name",
       "items": null,
-      "numbers": {},
+      "numbers": {
+        "font_size": 11
+      },
       "options": null,
       "path": [
         0,
@@ -195,7 +199,9 @@
       "flags": {},
       "id": "ap_number",
       "items": null,
-      "numbers": {},
+      "numbers": {
+        "font_size": 11
+      },
       "options": null,
       "path": [
         0,
@@ -223,7 +229,9 @@
       "flags": {},
       "id": "ap_name",
       "items": null,
-      "numbers": {},
+      "numbers": {
+        "font_size": 11
+      },
       "options": null,
       "path": [
         0,

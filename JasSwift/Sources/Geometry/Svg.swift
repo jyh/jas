@@ -202,7 +202,10 @@ private func colorStr(_ c: Color) -> String {
     let r = quantise8(cr)
     let g = quantise8(cg)
     let b = quantise8(cb)
-    if ca < 1.0 { return "rgba(\(r),\(g),\(b),\(fmt(ca)))" }
+    if ca < 1.0 {
+        let fa = fmt(ca)
+        if fa != "1" { return "rgba(\(r),\(g),\(b),\(fa))" }
+    }
     return "rgb(\(r),\(g),\(b))"
 }
 
@@ -262,7 +265,10 @@ func escapeXml(_ s: String) -> String {
 func fillAttrs(_ fill: Fill?) -> String {
     guard let fill = fill else { return " fill=\"none\"" }
     var s = " fill=\"\(colorStr(fill.color))\""
-    if fill.opacity < 1.0 { s += " fill-opacity=\"\(fmt(fill.opacity))\"" }
+    if fill.opacity < 1.0 {
+        let fo = fmt(fill.opacity)
+        if fo != "1" { s += " fill-opacity=\"\(fo)\"" }
+    }
     return s
 }
 
@@ -280,7 +286,10 @@ func strokeAttrs(_ stroke: Stroke?) -> String {
     case .round: s += " stroke-linejoin=\"round\""
     case .bevel: s += " stroke-linejoin=\"bevel\""
     }
-    if stroke.opacity < 1.0 { s += " stroke-opacity=\"\(fmt(stroke.opacity))\"" }
+    if stroke.opacity < 1.0 {
+        let so = fmt(stroke.opacity)
+        if so != "1" { s += " stroke-opacity=\"\(so)\"" }
+    }
     // STANDARD SVG presentation attributes. Dash lengths ride the same pt→px
     // conversion as `stroke-width`; `stroke-miterlimit` is a ratio and is
     // unitless. SVG defaults an omitted `stroke-miterlimit` to 4 while this app
@@ -293,7 +302,10 @@ func strokeAttrs(_ stroke: Stroke?) -> String {
         s += " stroke-dasharray=\"" + stroke.dashPattern.map { fmt(px($0)) }.joined(separator: ",") + "\""
     }
     if stroke.dashOffset != 0.0 && stroke.dashOffset.isFinite {
-        s += " stroke-dashoffset=\"\(fmt(px(stroke.dashOffset)))\""
+        let doff = fmt(px(stroke.dashOffset))
+        if doff != "0" && doff != "-0" {
+            s += " stroke-dashoffset=\"\(doff)\""
+        }
     }
     s += " stroke-miterlimit=\"\(fmt(stroke.miterLimit))\""
     // Workspace-private attribute — see DASH_ALIGN.md §Persistence.
@@ -342,7 +354,9 @@ func instanceTransformAttr(_ t: Transform?) -> String {
 }
 
 private func opacityAttr(_ o: Double) -> String {
-    o >= 1.0 ? "" : " opacity=\"\(fmt(o))\""
+    if o >= 1.0 { return "" }
+    let op = fmt(o)
+    return op == "1" ? "" : " opacity=\"\(op)\""
 }
 
 /// User-visible element name → inkscape:label attribute. We use this
@@ -519,7 +533,10 @@ private func tspanSvg(_ t: Tspan, around body: String) -> String {
         case .paint(let f):
             attrs += " fill=\"\(colorStr(f.color))\""
             if f.opacity < 1.0 {
-                attrs += " fill-opacity=\"\(fmt(f.opacity))\""
+                let fo = fmt(f.opacity)
+                if fo != "1" {
+                    attrs += " fill-opacity=\"\(fo)\""
+                }
             }
         }
     }
@@ -1001,6 +1018,14 @@ func elementSvgWithDefs(_ elem: Element, indent: String) -> (body: String, defs:
 /// `bbox` (pt), or nil for freeform or fewer than two stops. Mirrors Rust's
 /// `standard_gradient_xml`, where the geometry is explained.
 private func standardGradientXml(_ id: String, _ g: Gradient, _ bbox: GradientBBox) -> String? {
+    // Re-read `g` through the exact 6dp `jas:*-gradient` JSON form written beside
+    // this `<defs>` element so save 1's `<stop offset>` and geometry match save 2.
+    let savedG: Gradient? = {
+        guard let data = gradientJson(g).data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return parseGradient(obj)
+    }()
+    let g = savedG ?? g
     guard g.stops.count >= 2, g.type != .freeform else { return nil }
     let (bx, by, bw, bh) = bbox
     let (cx, cy) = (bx + bw / 2, by + bh / 2)
@@ -1064,8 +1089,10 @@ private func pointPaintAt(_ out: String, _ key: String, _ id: String) -> String 
 /// During an export, write each of the element's linear or radial gradients
 /// as a standard element and point its paint at it (I1b-2b).
 private func addStandardGradients(_ elem: Element, _ out: String) -> String {
-    guard let box = SvgExportDefs.box else { return out }
-    let bbox = gradientBBox(elem)
+    // The box is asked of a copy of the element, a group's children with it, so
+    // only for an element that has a gradient.
+    guard let box = SvgExportDefs.box, elem.fillGradient != nil || elem.strokeGradient != nil else { return out }
+    let bbox = gradientBBox(quantizeElemForSvgBounds(elem))
     var out = out
     for (key, g) in [("fill", elem.fillGradient), ("stroke", elem.strokeGradient)] {
         guard let g = g else { continue }
@@ -1566,8 +1593,170 @@ public func documentToSvg(_ doc: Document) -> String {
     SvgOriginals.$current.withValue(SvgOriginals(doc)) { documentSvg(doc) }
 }
 
+private func qPt(_ v: Double) -> Double {
+    guard v.isFinite else { return v }
+    return (Double(fmt(px(v))) ?? px(v)) * (72.0 / 96.0)
+}
+
+private func qTransform(_ t: Transform?) -> Transform? {
+    guard let t else { return nil }
+    return Transform(a: t.a, b: t.b, c: t.c, d: t.d, e: qPt(t.e), f: qPt(t.f))
+}
+
+private func qStroke(_ s: Stroke?) -> Stroke? {
+    s.map { $0.withWidth(qPt($0.width)) }
+}
+
+private func qPathCmds(_ cmds: [PathCommand]) -> [PathCommand] {
+    cmds.map { c in
+        switch c {
+        case .moveTo(let x, let y):
+            return .moveTo(qPt(x), qPt(y))
+        case .lineTo(let x, let y):
+            return .lineTo(qPt(x), qPt(y))
+        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            return .curveTo(x1: qPt(x1), y1: qPt(y1), x2: qPt(x2), y2: qPt(y2), x: qPt(x), y: qPt(y))
+        case .smoothCurveTo(let x2, let y2, let x, let y):
+            return .smoothCurveTo(x2: qPt(x2), y2: qPt(y2), x: qPt(x), y: qPt(y))
+        case .quadTo(let x1, let y1, let x, let y):
+            return .quadTo(x1: qPt(x1), y1: qPt(y1), x: qPt(x), y: qPt(y))
+        case .smoothQuadTo(let x, let y):
+            return .smoothQuadTo(qPt(x), qPt(y))
+        case .arcTo(let rx, let ry, let rot, let la, let sw, let x, let y):
+            let qrot = rot.isFinite ? (Double(fmt(rot)) ?? rot) : rot
+            return .arcTo(rx: qPt(rx), ry: qPt(ry), rotation: qrot, largeArc: la, sweep: sw, x: qPt(x), y: qPt(y))
+        case .closePath:
+            return .closePath
+        }
+    }
+}
+
+private func quantizeElemForSvgBounds(_ root: Element) -> Element {
+    enum Frame {
+        case visit(Element)
+        case rebuildGroup(Group, Int)
+        case rebuildLayer(Layer, Int)
+        case rebuildCompound(CompoundShape, Int)
+        case rebuildTransformed(TransformedElem)
+    }
+    var stack: [Frame] = [.visit(root)]
+    var done: [Element] = []
+    while let frame = stack.popLast() {
+        switch frame {
+        case .visit(let el):
+            switch el {
+            case .line(var v):
+                v.x1 = qPt(v.x1); v.y1 = qPt(v.y1); v.x2 = qPt(v.x2); v.y2 = qPt(v.y2)
+                v.stroke = qStroke(v.stroke); v.transform = qTransform(v.transform)
+                done.append(.line(v))
+            case .rect(var v):
+                v.x = qPt(v.x); v.y = qPt(v.y); v.width = qPt(v.width); v.height = qPt(v.height)
+                v.rx = qPt(v.rx); v.ry = qPt(v.ry)
+                v.stroke = qStroke(v.stroke); v.transform = qTransform(v.transform)
+                done.append(.rect(v))
+            case .ellipse(var v):
+                v.cx = qPt(v.cx); v.cy = qPt(v.cy); v.rx = qPt(v.rx); v.ry = qPt(v.ry)
+                v.stroke = qStroke(v.stroke); v.transform = qTransform(v.transform)
+                done.append(.ellipse(v))
+            case .polyline(var v):
+                v.points = v.points.map { (qPt($0.0), qPt($0.1)) }
+                v.stroke = qStroke(v.stroke); v.transform = qTransform(v.transform)
+                done.append(.polyline(v))
+            case .polygon(var v):
+                v.points = v.points.map { (qPt($0.0), qPt($0.1)) }
+                v.stroke = qStroke(v.stroke); v.transform = qTransform(v.transform)
+                done.append(.polygon(v))
+            case .path(var v):
+                v.d = qPathCmds(v.d)
+                v.stroke = qStroke(v.stroke); v.transform = qTransform(v.transform)
+                done.append(.path(v))
+            case .text(var v):
+                let qFs = qPt(v.fontSize)
+                let qY = qPt(v.y + v.fontSize * 0.8) - qFs * 0.8
+                v.x = qPt(v.x); v.y = qY; v.fontSize = qFs
+                v.width = qPt(v.width)
+                v.tspans = v.tspans.map { ts in
+                    var t = ts
+                    t.fontSize = t.fontSize.map(qPt)
+                    return t
+                }
+                v.stroke = qStroke(v.stroke); v.transform = qTransform(v.transform)
+                done.append(.text(v))
+            case .textPath(var v):
+                v.d = qPathCmds(v.d); v.fontSize = qPt(v.fontSize)
+                v.tspans = v.tspans.map { ts in
+                    var t = ts
+                    t.fontSize = t.fontSize.map(qPt)
+                    return t
+                }
+                v.stroke = qStroke(v.stroke); v.transform = qTransform(v.transform)
+                done.append(.textPath(v))
+            case .group(let g):
+                stack.append(.rebuildGroup(g, g.children.count))
+                for ch in g.children.reversed() { stack.append(.visit(ch)) }
+            case .layer(let l):
+                stack.append(.rebuildLayer(l, l.children.count))
+                for ch in l.children.reversed() { stack.append(.visit(ch)) }
+            case .live(let lv):
+                switch lv {
+                case .compoundShape(let cs):
+                    stack.append(.rebuildCompound(cs, cs.operands.count))
+                    for op in cs.operands.reversed() { stack.append(.visit(op)) }
+                case .transformed(let t):
+                    stack.append(.rebuildTransformed(t))
+                    stack.append(.visit(t.child))
+                case .reference(var r):
+                    r.transform = qTransform(r.transform)
+                    r.instanceTransform = qTransform(r.instanceTransform)
+                    done.append(.live(.reference(r)))
+                case .recorded(var r):
+                    r.transform = qTransform(r.transform)
+                    done.append(.live(.recorded(r)))
+                case .generated(var g):
+                    g.transform = qTransform(g.transform)
+                    done.append(.live(.generated(g)))
+                }
+            }
+        case .rebuildGroup(var g, let n):
+            let start = done.count - n
+            g.children = Array(done[start...])
+            done.removeSubrange(start...)
+            g.transform = qTransform(g.transform)
+            done.append(.group(g))
+        case .rebuildLayer(var l, let n):
+            let start = done.count - n
+            l.children = Array(done[start...])
+            done.removeSubrange(start...)
+            l.transform = qTransform(l.transform)
+            done.append(.layer(l))
+        case .rebuildCompound(var cs, let n):
+            let start = done.count - n
+            cs.operands = Array(done[start...])
+            done.removeSubrange(start...)
+            cs.transform = qTransform(cs.transform)
+            done.append(.live(.compoundShape(cs)))
+        case .rebuildTransformed(var t):
+            t.child = done.removeLast()
+            t.matrix = Transform(a: t.matrix.a, b: t.matrix.b, c: t.matrix.c, d: t.matrix.d,
+                                 e: qPt(t.matrix.e), f: qPt(t.matrix.f))
+            t.transform = qTransform(t.transform)
+            done.append(.live(.transformed(t)))
+        }
+    }
+    return done[0]
+}
+
+private func quantizeDocForSvgBounds(_ doc: Document) -> Document {
+    let layers = doc.layers.map { layer -> Layer in
+        if case .layer(let l) = quantizeElemForSvgBounds(.layer(layer)) { return l }
+        return layer
+    }
+    let symbols = doc.symbols.isEmpty ? doc.symbols : doc.symbols.map(quantizeElemForSvgBounds)
+    return doc.replacing(layers: layers, symbols: symbols)
+}
+
 private func documentSvg(_ doc: Document) -> String {
-    let b = doc.bounds
+    let b = quantizeDocForSvgBounds(doc).bounds
     let vb = "\(fmt(px(b.x))) \(fmt(px(b.y))) \(fmt(px(b.width))) \(fmt(px(b.height)))"
     let setupDefault = doc.documentSetup == DocumentSetup.default
     let prefsDefault = doc.printPreferences == PrintPreferences.default

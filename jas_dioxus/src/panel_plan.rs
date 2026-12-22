@@ -44,6 +44,7 @@
 //!          "static": {"<STATIC_KEYS key>": "<the node's literal>", ...},
 //!          "flags": {"<FLAG_KEYS key>": <the node's literal bool>, ...},
 //!          "numbers": {"<NUMBER_KEYS key>": <the node's literal number>, ...},
+//!                             with `font_size`, its `style`'s, the size of its words
 //!          "events": ["<event>", ...],  the events the node ANSWERS (see [`events_of`])
 //!          "display": {"<bind key>": "<the core-formatted display string>", ...},
 //!          "options": null | [{"kind": "option", "value", "label", "selected"[, "glyph"]}
@@ -143,6 +144,12 @@ pub const FLAG_KEYS: [&str; 2] = ["hollow", "nullable"];
 /// any kind that declares them, as [`FLAG_KEYS`] are.
 pub const NUMBER_KEYS: [&str; 3] = ["max", "min", "step"];
 
+/// The number of a node's `style` that a shell draws by: the size of its words
+/// (row 656). The panels' labels declare 9 to 12 points, and the plan's places
+/// are made for them; drawn all at 12, "Arrowheads" and "Align Stroke" were cut
+/// on Windows. Carried as `numbers.font_size`, by any kind that declares it.
+pub const STYLE_NUMBER_KEY: &str = "font_size";
+
 /// A node's allow-listed LITERAL display strings, plus the allow-listed keys it
 /// carries as a TEMPLATE that the plan does not resolve.
 ///
@@ -215,6 +222,9 @@ fn numbers_of(node: &Value) -> Map<String, Value> {
         if let Some(n) = node.get(key).filter(|v| v.is_number()) {
             out.insert(key.to_string(), n.clone());
         }
+    }
+    if let Some(n) = node.get("style").and_then(|s| s.get(STYLE_NUMBER_KEY)).filter(|v| v.is_number()) {
+        out.insert(STYLE_NUMBER_KEY.to_string(), n.clone());
     }
     out
 }
@@ -2356,6 +2366,7 @@ mod tests {
         // the arm would still read green.
         let mut flags_carried = 0usize;
         let mut numbers_carried = 0usize;
+        let mut sizes_carried = 0usize;
         for pid in panel_ids(&ws) {
             let spec = ws.panel(&pid).unwrap();
             for (sname, ctx) in scopes() {
@@ -2417,7 +2428,10 @@ mod tests {
                             // And the same three for `numbers` (fork A).
                             let nu = e["numbers"].as_object()
                                 .unwrap_or_else(|| panic!("{at}: no numbers map on {e}"));
-                            for (k, v) in nu {
+                            let size = node.get("style").and_then(|s| s.get("font_size")).filter(|v| v.is_number());
+                            assert_eq!(nu.get("font_size"), size, "{at}: the size of its words, from {e}");
+                            sizes_carried += usize::from(size.is_some());
+                            for (k, v) in nu.iter().filter(|(k, _)| *k != "font_size") {
                                 assert!(super::NUMBER_KEYS.contains(&k.as_str()),
                                         "{at}: number {k} crossed");
                                 assert_eq!(Some(v), node.get(k),
@@ -2474,6 +2488,7 @@ mod tests {
         assert!(numbers_carried > 0,
             "vacuous: not one NUMBER_KEYS number was carried, so the number \
              assertions above never ran");
+        assert!(sizes_carried >= 60, "only {sizes_carried} labels carried the size of their words");
         assert!(flags_carried > 0,
             "vacuous: not one FLAG_KEYS bool was carried, so the flag assertions \
              above never ran — the panels walked here have no `nullable`/`hollow` \
@@ -2749,6 +2764,21 @@ mod tests {
         // The control: the same node DOES carry the resolved value, so the
         // empty display above is a scoping decision and not a dead walk.
         assert_eq!(plan["leaves"][0]["values"]["bind.value"], json!("Layer 1.50"), "{plan}");
+    }
+
+    /// Row 656: a leaf's words have the size that its `style` gives them, when
+    /// that is a number.
+    #[test]
+    fn a_leaf_carries_the_size_of_its_words() {
+        for (style, want) in [
+            (json!({"font_size": 10}), json!({"font_size": 10})),
+            (json!({"font_size": 9.5, "width": 64}), json!({"font_size": 9.5})),
+            (json!({"font_size": "{{panel.size}}"}), json!({})),
+            (json!({}), json!({})),
+        ] {
+            assert_eq!(Value::Object(super::numbers_of(&json!({"type": "text", "style": style}))), want);
+        }
+        assert_eq!(Value::Object(super::numbers_of(&json!({"type": "slider", "min": 0, "font_size": 7}))), json!({"min": 0}));
     }
 
     /// Row 183: a `number_input` carries `display["bind.value"]`, the number by
