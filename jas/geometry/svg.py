@@ -5083,6 +5083,192 @@ def _open_uses(root: ET.Element) -> bool:
     return opened_any[0]
 
 
+def _update_keep_spaces(node: ET.Element, parent_keep: bool) -> bool:
+    """Update `keep_spaces` from `xml:space` and inline `style` `white-space`
+    (mirroring Rust `foreign::take_named`)."""
+    keep = parent_keep
+    xml_space = node.attrib.get("{http://www.w3.org/XML/1998/namespace}space")
+    if xml_space is None:
+        xml_space = node.attrib.get("xml:space")
+    if xml_space == "preserve":
+        keep = True
+    elif xml_space == "default":
+        keep = False
+    style_raw = node.attrib.get("style")
+    if style_raw is not None:
+        at_ws = style_raw.find("white-space")
+        if at_ws != -1:
+            v_ws = style_raw[at_ws + 11:].lstrip(" :")
+            keep = v_ws.startswith("pre") and not v_ws.startswith("pre-line")
+    return keep
+
+
+def _is_our_text_style(style: str) -> bool:
+    """Mirror Rust `kept::is_our_text_style`."""
+    for part in style.split(";"):
+        if ":" in part:
+            p, v = part.split(":", 1)
+        else:
+            p, v = part, ""
+        p = p.strip()
+        v = v.strip()
+        if p == "" or p in ("inline-size", "mix-blend-mode") or (p == "white-space" and v == "pre-wrap"):
+            continue
+        return False
+    return True
+
+
+def _is_number_with_unit(node: ET.Element, prop: str, unit: str) -> bool:
+    raw = node.attrib.get(prop)
+    if raw is None:
+        return True
+    if unit and not raw.endswith(unit):
+        return False
+    num = raw[:-len(unit)] if unit else raw
+    return _settle_is_plain_float(num)
+
+
+def _our_tspans(root: ET.Element) -> bool:
+    stack = [c for c in root if _strip_ns(c.tag) == "tspan"]
+    while stack:
+        c = stack.pop()
+        if not (
+            _is_number_with_unit(c, "letter-spacing", "em")
+            and _is_number_with_unit(c, "line-height", "")
+            and (_is_number_with_unit(c, "baseline-shift", "pt") or _is_number_with_unit(c, "baseline-shift", ""))
+        ):
+            return False
+        stack.extend(k for k in c if _strip_ns(k.tag) == "tspan")
+    return True
+
+
+def _text_has_places(node: ET.Element) -> bool:
+    """Mirror Rust `lines::has_places`."""
+    stack = list(node)
+    while stack:
+        c = stack.pop()
+        ctag = _strip_ns(c.tag)
+        if ctag == "tspan":
+            if "x" in c.attrib or "y" in c.attrib or "dy" in c.attrib:
+                return True
+            stack.extend(c)
+        elif ctag == "a":
+            stack.extend(c)
+    return False
+
+
+def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str]) -> bool:
+    """Mirror Rust `foreign::is_ours`: our own saved `<text>` keeps spaces."""
+    def _our_paint(v: str) -> bool:
+        return v == "none" or v.startswith("url(#") or (v.startswith("rgb") and " " not in v and "%" not in v)
+
+    if not all(p in node.attrib for p in _SETTLE_FOUR):
+        return False
+    if not all(_our_paint(node.attrib[p]) for p in ("fill", "stroke")):
+        return False
+    if "class" in node.attrib:
+        return False
+    style = node.attrib.get("style")
+    if style is not None and not _is_our_text_style(style):
+        return False
+    if "dominant-baseline" in here_named:
+        return False
+    if not (
+        _is_number_with_unit(node, "x", "")
+        and _is_number_with_unit(node, "y", "")
+        and "dx" not in node.attrib
+        and "dy" not in node.attrib
+        and _is_number_with_unit(node, "letter-spacing", "em")
+        and _is_number_with_unit(node, "line-height", "pt")
+    ):
+        return False
+    return _our_tspans(node)
+
+
+def _settle_fold_text_whitespace(holder: ET.Element, keep_spaces: bool, placed: bool) -> None:
+    """Fold XML whitespace inside a `<text>` or `<textPath>` holder, matching
+    Rust `foreign::fold_spaces` (Cause 7)."""
+    # Each run: [elem, slot, text, bare, run_keep_spaces, parent_elem_or_None]
+    runs: list[list] = []
+
+    def _gather(parent: ET.Element, in_tspan: bool, parent_keep: bool) -> None:
+        if parent.text:
+            runs.append([parent, "text", parent.text, not in_tspan, parent_keep, None])
+        for child in list(parent):
+            ctag = _strip_ns(child.tag)
+            if ctag in ("tspan", "a"):
+                c_keep = _update_keep_spaces(child, parent_keep)
+                is_tspan = ctag == "tspan"
+                if is_tspan and len(child) == 0 and not child.text:
+                    runs.append([child, "empty_tspan", "", False, c_keep, parent])
+                else:
+                    before = len(runs)
+                    _gather(child, in_tspan or is_tspan, c_keep)
+                    # Track leaf single-text tspan so whitespace-only tspans can be dropped.
+                    if is_tspan and len(child) == 0 and len(runs) == before + 1:
+                        runs[-1][5] = parent
+            if child.tail:
+                runs.append([child, "tail", child.tail, not in_tspan, parent_keep, None])
+
+    _gather(holder, False, keep_spaces)
+    if not runs:
+        return
+
+    after_space = True
+    alone = len(runs) == 1
+    for r in runs:
+        text = r[2]
+        bare = r[3]
+        ks = r[4]
+        if ks:
+            if bare and not alone and not placed and "\n" in text and text.strip() == "":
+                r[2] = ""
+            if r[2]:
+                after_space = r[2][-1] == " "
+            continue
+        folded_chars: list[str] = []
+        for ch in text:
+            is_sp = ch in (" ", "\t", "\n", "\r")
+            if not (is_sp and after_space):
+                folded_chars.append(" " if is_sp else ch)
+            after_space = is_sp
+        folded = "".join(folded_chars)
+        if folded == "" and text != "":
+            r[3] = True
+        r[2] = folded
+
+    for r in reversed(runs):
+        if r[2]:
+            if not r[4] and r[2].endswith(" "):
+                r[2] = r[2][:-1]
+                if r[2] == "":
+                    r[3] = True
+            break
+
+    to_remove: list[tuple[ET.Element, ET.Element]] = []
+    for elem, slot, text, bare, _ks, parent in runs:
+        if slot == "text":
+            elem.text = text
+            if parent is not None and bare and text == "" and len(elem) == 0:
+                to_remove.append((parent, elem))
+        elif slot == "tail":
+            elem.tail = text
+
+    for parent, elem in to_remove:
+        kids = list(parent)
+        if elem not in kids:
+            continue
+        idx = kids.index(elem)
+        tail = elem.tail or ""
+        if tail:
+            if idx == 0:
+                parent.text = (parent.text or "") + tail
+            else:
+                prev = kids[idx - 1]
+                prev.tail = (prev.tail or "") + tail
+        parent.remove(elem)
+
+
 def _settle_node(
     root: ET.Element,
     root_w: float,
@@ -5092,6 +5278,7 @@ def _settle_node(
     init_named: dict[str, str],
     is_root: bool,
     soft_depth: int,
+    init_keep_spaces: bool = False,
 ) -> None:
     """Iterative foreign-SVG settling walk matching Rust `foreign::settle_node`."""
     import copy as _copy
@@ -5100,16 +5287,17 @@ def _settle_node(
     g_tag = f"{ns_prefix}g"
     svg_tag = f"{ns_prefix}svg"
 
-    # Stack items: (node, is_node_root, in_text, vp_w, vp_h, font, hidden, named)
-    stack: list[tuple[ET.Element, bool, bool, float, float, float, bool, dict[str, str]]] = [
-        (root, is_root, False, root_w, root_h, init_font, init_hidden, init_named)
+    # Stack items: (node, is_node_root, in_text, vp_w, vp_h, font, hidden, keep_spaces, named)
+    stack: list[tuple[ET.Element, bool, bool, float, float, float, bool, bool, dict[str, str]]] = [
+        (root, is_root, False, root_w, root_h, init_font, init_hidden, init_keep_spaces, init_named)
     ]
     while stack:
-        node, is_node_root, in_text, vp_w, vp_h, font, hidden, above_named = stack.pop()
+        node, is_node_root, in_text, vp_w, vp_h, font, hidden, keep_spaces, above_named = stack.pop()
         child_w, child_h = vp_w, vp_h
         while True:
             here_font = font
             here_hidden = hidden
+            here_keep_spaces = _update_keep_spaces(node, keep_spaces)
             here_named = dict(above_named)
             _settle_open_font(node)
 
@@ -5171,7 +5359,9 @@ def _settle_node(
             ):
                 if soft_depth < 8 and vp_w > 0.0 and vp_h > 0.0:
                     probe = _copy.deepcopy(node[0])
-                    _settle_node(probe, vp_w, vp_h, here_font, here_hidden, here_named, False, soft_depth + 1)
+                    _settle_node(
+                        probe, vp_w, vp_h, here_font, here_hidden, here_named, False, soft_depth + 1, here_keep_spaces
+                    )
                     if _soft_symbol_crosses_viewport(probe, vp_w, vp_h):
                         node[0].tag = svg_tag
             if local == "use" or opened == "":
@@ -5213,7 +5403,18 @@ def _settle_node(
             elif local == "mask" and (node.attrib.get("maskContentUnits") or "").strip() == "objectBoundingBox":
                 child_w, child_h = 1.0, 1.0
             elif local == "text":
-                # Keep <text> paint and font inherited without rewriting <tspan> children.
+                # Keep <text> paint inherited and fold XML whitespace per foreign::fold_spaces.
+                placed = _jas_get(node, "lines") is not None
+                ours = _settle_text_is_ours(node, here_named) and not _text_has_places(node)
+                text_keep = here_keep_spaces or ours or placed
+                holder = node
+                for ch in node:
+                    if _strip_ns(ch.tag) == "textPath":
+                        holder = ch
+                        text_keep = _update_keep_spaces(ch, text_keep)
+                        break
+                if not placed:
+                    _settle_fold_text_whitespace(holder, text_keep, placed)
                 if "fill" not in here_named:
                     here_named["fill"] = "rgb(0,0,0)"
                 _settle_write_named(node, here_named, _SETTLE_PAINT_PROPS)
@@ -5241,7 +5442,7 @@ def _settle_node(
 
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):
-            stack.append((child, False, child_in_text, child_w, child_h, here_font, here_hidden, here_named))
+            stack.append((child, False, child_in_text, child_w, child_h, here_font, here_hidden, here_keep_spaces, here_named))
 
 
 def _settle_containers(root: ET.Element) -> None:
