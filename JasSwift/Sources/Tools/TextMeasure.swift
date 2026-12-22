@@ -133,3 +133,53 @@ public func applyTextTransform(_ tt: String, _ fv: String, _ content: String) ->
     if tt == "lowercase" { return content.lowercased() }
     return content
 }
+
+/// Bidirectional index map between source characters (what `TextEditSession`
+/// edits) and drawn characters (what `TextLayout` / `PathTextLayout` lays out)
+/// under per-tspan `textTransform` / `fontVariant` (Row 625, e.g. `"ß"` -> `"SS"`).
+/// Mirrors Rust `text_runs::CaseMap`.
+public struct CaseMap {
+    private let srcToDrawn: [Int]
+
+    public init(text: Text) {
+        self.init(tspans: text.tspans, textTransform: text.textTransform, fontVariant: text.fontVariant)
+    }
+
+    public init(textPath: TextPath) {
+        self.init(tspans: textPath.tspans, textTransform: textPath.textTransform, fontVariant: textPath.fontVariant)
+    }
+
+    public init(tspans: [Tspan], textTransform: String, fontVariant: String) {
+        var map: [Int] = []
+        var drawn = 0
+        for t in tspans {
+            let tt = t.textTransform ?? textTransform
+            let fv = t.fontVariant ?? fontVariant
+            for ch in t.content {
+                map.append(drawn)
+                drawn += applyTextTransform(tt, fv, String(ch)).count
+            }
+        }
+        map.append(drawn)
+        self.srcToDrawn = map
+    }
+
+    public func toDrawn(_ src: Int) -> Int {
+        let clamped = max(0, min(src, srcToDrawn.count - 1))
+        return srcToDrawn[clamped]
+    }
+
+    public func toSource(_ drawn: Int) -> Int {
+        let last = srcToDrawn.count - 1
+        var lo = 0, hi = srcToDrawn.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if srcToDrawn[mid] <= drawn { lo = mid + 1 } else { hi = mid }
+        }
+        if lo == 0 { return 0 }
+        let i = lo - 1
+        if i >= last { return last }
+        let a = srcToDrawn[i], b = srcToDrawn[i + 1]
+        return (drawn - a) < (b - drawn) ? i : i + 1
+    }
+}
