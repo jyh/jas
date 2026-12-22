@@ -59,6 +59,8 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows_numerics::Vector2;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::geometry::font_file::FontFile;
 use crate::geometry::pdf::PrintedFace;
 use std::cell::{OnceCell, RefCell};
@@ -487,7 +489,8 @@ struct Placed {
 
 /// **THE DIVERGENCE, in one function.** A run in one face, shaped as DirectWrite
 /// shapes a line (`IDWriteTextAnalyzer`: its scripts, then `GetGlyphs` and
-/// `GetGlyphPlacements` for each), with the contract's letter spacing after each glyph.
+/// `GetGlyphPlacements` for each), with the contract's letter spacing after each letter
+/// (an extended grapheme cluster, as `add_grapheme_spacing` counts them).
 /// Row 609: the face's own tables now set its pairs (a `kern` feature in `GPOS`, which
 /// Segoe UI has and `GetKerningPairAdjustments` cannot read) and its default
 /// features, as a browser's shaper and Core Text do; before, each glyph took its own
@@ -541,7 +544,18 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, letter_spacing: f64, 
                 PCWSTR(locale.as_ptr()), None, None, 0, advances.as_mut_ptr(), offsets.as_mut_ptr())?;
         }
         out.glyphs.extend(&glyphs[..count]);
-        out.advances.extend(advances.iter().map(|a| (*a as f64 + letter_spacing) as f32));
+        if letter_spacing != 0.0 {
+            // Once after each letter a reader sees, on the last glyph of what the face made
+            // of it: an accent on its own is a glyph, and part of the letter before it.
+            let mut unit = 0;
+            for letter in String::from_utf16_lossy(part).graphemes(true) {
+                let first = cluster[unit];
+                unit += letter.encode_utf16().count();
+                let end = cluster[unit..].iter().find(|c| **c > first).map_or(count, |c| *c as usize);
+                advances[end - 1] = (advances[end - 1] as f64 + letter_spacing) as f32;
+            }
+        }
+        out.advances.extend(advances);
         out.offsets.extend(offsets);
     }
     Ok(out)
@@ -815,7 +829,28 @@ mod tests {
         assert!((a32[0] / a16[0] - 2.0).abs() < 1e-3, "advance scales linearly with em size");
 
         let spaced = placed(&face, &text, 16.0, 3.0, &locale).unwrap().advances;
-        assert!((spaced[0] - a16[0] - 3.0).abs() < 1e-3, "letter spacing adds per glyph");
+        assert!((spaced[0] - a16[0] - 3.0).abs() < 1e-3, "letter spacing adds per letter");
+    }
+
+    /// A loose accent is part of its letter: the spacing stands once after both, as the
+    /// layout counts it (`add_grapheme_spacing`), and never between them. No face has an
+    /// `x` with an accent, so the two stay two glyphs.
+    #[test]
+    fn a_loose_accent_is_spaced_with_its_letter() {
+        let locale = user_locale();
+        for family in ["Segoe UI", "Arial"] {
+            let face = font_face(&parse_font_spec(family)).expect("face");
+            for (text, letters) in [("x\u{301}s", 2), ("xs", 2), ("e\u{301}s", 2), ("ffi", 3), ("\u{5e9}\u{5b8}\u{5dc}", 2)] {
+                let units: Vec<u16> = text.encode_utf16().collect();
+                let (plain, spaced) = (placed(&face, &units, 16.0, 0.0, &locale).unwrap(), placed(&face, &units, 16.0, 3.0, &locale).unwrap());
+                assert_eq!(plain.glyphs, spaced.glyphs, "{family} {text}");
+                let more: Vec<f32> = spaced.advances.iter().zip(&plain.advances).map(|(a, b)| a - b).collect();
+                assert!((more.iter().sum::<f32>() - 3.0 * letters as f32).abs() < 1e-3, "{family} {text}: {more:?}");
+                if text.starts_with('x') && more.len() == 3 {
+                    assert!(more[0].abs() < 1e-3 && (more[1] - 3.0).abs() < 1e-3, "{family}: the accent stands off its letter: {more:?}");
+                }
+            }
+        }
     }
 
     /// ⭐ ROW 609, THE TWIN OF THE WEB'S `a_kerned_line_is_laid_out_as_it_is_drawn`. A

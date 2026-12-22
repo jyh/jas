@@ -487,8 +487,8 @@ def test_letter_spacing_follows_grapheme_clusters():
 
     spacing_em = fx["spacing_em"]
     font_size_svg = fx["font_size_svg"]
-    cases = fx["cases"]
-    assert len(cases) >= 6
+    cases = fx["cases"] + fx["cases_unicode_17"]
+    assert len(cases) >= 16
 
     def load_text(text: str, ls: str = "", anchor: str = ""):
         attrs = f'x="16" y="64" font-family="Arial" font-size="{font_size_svg}"'

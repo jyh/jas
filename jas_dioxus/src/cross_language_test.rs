@@ -11326,8 +11326,9 @@ pub(crate) mod tests {
         let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
         let spacing_em = fx["spacing_em"].as_f64().unwrap();
         let font_size_svg = fx["font_size_svg"].as_str().unwrap();
-        let cases = fx["cases"].as_array().unwrap();
-        assert!(cases.len() >= 6);
+        let of = |k: &str| fx[k].as_array().unwrap().clone();
+        let cases = [of("cases"), of("cases_unicode_17")].concat();
+        assert!(cases.len() >= 16);
 
         let load_text = |text: &str, ls: &str, anchor: &str| -> TextElem {
             let mut attrs = format!("x=\"16\" y=\"64\" font-family=\"Arial\" font-size=\"{font_size_svg}\"");
@@ -11351,7 +11352,7 @@ pub(crate) mod tests {
             unit_measurer(f).unwrap()
         };
 
-        for c in cases {
+        for c in &cases {
             let name = c["name"].as_str().unwrap();
             let text = c["text"].as_str().unwrap();
             let want_spacings = c["expected_spacings"].as_f64().unwrap();
