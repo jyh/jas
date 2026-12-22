@@ -1078,24 +1078,9 @@ private func symbolsJson(_ symbols: [Element]) -> String {
 
 // MARK: - JSON → Document parser (inverse of documentToTestJson)
 
-/// Strict JSON number reader: rejects JSON booleans (`true`/`false`), which
-/// `JSONSerialization` boxes as `CFBoolean`-backed `NSNumber`s whose
-/// `doubleValue` is `1`/`0`.
+/// Local alias to the shared strict JSON number reader (`JsonScalar.swift`).
 private func jsonDouble(_ v: Any?) -> Double? {
-    guard let n = v as? NSNumber, !n.isBool else { return nil }
-    return n.doubleValue
-}
-
-private func jsonInt(_ v: Any?) -> Int? {
-    guard let n = v as? NSNumber, !n.isBool else { return nil }
-    return n.intValue
-}
-
-/// Strict JSON boolean reader: rejects JSON numbers (`0`/`1`), which
-/// `JSONSerialization` boxes as `NSNumber`s that bridge to `Bool`.
-private func jsonBool(_ v: Any?) -> Bool? {
-    guard let n = v as? NSNumber, n.isBool else { return nil }
-    return n.boolValue
+    jsonNumber(v)
 }
 
 private func parseF(_ v: Any?) -> Double {
