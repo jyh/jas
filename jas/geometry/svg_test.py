@@ -2388,6 +2388,7 @@ class Cause12TspanCharacterAttrsTest(absltest.TestCase):
         r0, r1 = reopened.layers[0].children[0].tspans
         self.assertEqual(r0.xml_lang, "")
         self.assertIsNone(r1.xml_lang)
+        self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
 class TspanTextDecorationNoneRoundtripTest(absltest.TestCase):
     """`<tspan text-decoration="none">` clears an inherited `<text>`
     decoration and must serialize back as `text-decoration="none"` rather than

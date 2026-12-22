@@ -39,6 +39,8 @@ import Foundation
         let out = documentToTestJson(doc)
         #expect(out.contains("\"x\":\(canonical),"), "vector \(name): expected \"x\":\(canonical) in \(out)")
         #expect(!out.contains(":-0.0,"), "vector \(name): unexpected :-0.0, in \(out)")
+    }
+}
 @Test func parseColorMissingOrWrongTypeAlphaIsOpaque() {
     // Gradient stop with missing `a` stays opaque on round-trip.
     let gradJson = """
