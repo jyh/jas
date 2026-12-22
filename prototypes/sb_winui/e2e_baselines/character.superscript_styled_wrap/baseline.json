@@ -1,7 +1,7 @@
 {
     "item":  "character.superscript_styled_wrap",
     "surface":  "2379x1333",
-    "frame_hash":  "d03cc6187d21a3eaca4422d1040c5bed37bd51d728c7db4ceeb62e429b5b8ee5",
+    "frame_hash":  "22872f42ac64df4454b237c55d29a02b0bcd4db995474e0c925e63eab798127f",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "08f3ba4448a2c945",
     "tab":  "[0,0]=on:\"text_area_styled_wrap.svg *\"",
