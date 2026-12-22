@@ -186,6 +186,12 @@ const OPENED: &str = "data-jas-opened";
 /// `"empty"` when `width <= 0 || height <= 0`), consumed by
 /// `apply_clip_and_mask_attrs` (Row 592a).
 pub(super) const VP_CLIP: &str = "data-jas-vp-clip";
+/// Internal transient marker for an unsized no-`viewBox` `<symbol>` whose
+/// `overflow` clips (Row 627): `open_inner_drawing` emits `VP_CLIP` prefixed
+/// with `"soft "` so `parse_element` clips only if its drawing crosses the
+/// `[0, 0, 100%, 100%]` viewport edge and otherwise unfolds single-child
+/// symbols without adding a group or mask.
+const SOFT_VP_CLIP: &str = "data-jas-soft-vp-clip";
 
 /// An element a `<use>` can name.
 struct Named<'a> {
@@ -327,8 +333,10 @@ impl<'a> Opening<'a> {
             // and that letter is one shape, not a shape in a group.
             let sized = [&use_node, &copy].iter().any(|n| n.attrs.contains_key("width") || n.attrs.contains_key("height"));
             let cuts = || super::nested_svg_clips(&copy.attrs, &copy.attrs.get("style").map(|s| super::parse_inline_style_map(s)));
-            let boxed = tag == "svg" || (tag == "symbol" && (copy.attrs.contains_key("viewBox") || sized && cuts()));
+            let soft_cut = tag == "symbol" && !copy.attrs.contains_key("viewBox") && !sized && cuts();
+            let boxed = tag == "svg" || (tag == "symbol" && (copy.attrs.contains_key("viewBox") || sized && cuts())) || soft_cut;
             if boxed || tag == "symbol" { copy.tag = if boxed { "svg" } else { "g" }.into(); }
+            if soft_cut { copy.attrs.insert(SOFT_VP_CLIP.into(), String::new()); }
             for p in ["href", "xlink:href"] { use_node.attrs.remove(p); }
             for p in ["width", "height"] {
                 if let Some(v) = use_node.attrs.remove(p).filter(|_| boxed) { copy.attrs.insert(p.into(), v); }
@@ -929,6 +937,7 @@ pub(super) fn inner_svg_viewport(
 /// `viewBox` fits (SVG 1.1 §7.8), and clipped to its viewport edges unless
 /// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
+    let soft = node.attrs.remove(SOFT_VP_CLIP).is_some();
     let (tf, cw, ch, clip) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font);
     let style_map = node.attrs.get("style").map(|s| super::parse_inline_style_map(s));
     let clips = super::nested_svg_clips(&node.attrs, &style_map);
@@ -940,6 +949,9 @@ fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
     }
     if clips {
         match clip {
+            Some([cx, cy, rw, rh]) if soft => {
+                node.attrs.insert(VP_CLIP.into(), format!("soft {cx} {cy} {rw} {rh}"));
+            }
             Some([cx, cy, rw, rh]) => {
                 node.attrs.insert(VP_CLIP.into(), format!("{cx} {cy} {rw} {rh}"));
             }

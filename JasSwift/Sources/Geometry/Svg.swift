@@ -3194,38 +3194,115 @@ private func stripOuterPropsForMaskWrapper(_ elem: Element) -> (inner: Element, 
     return (inner, t, op, bm, vis)
 }
 
-private func resolveVpClip(_ node: XMLElement) -> Mask? {
+private func maxTransformScale(_ tf: Transform?) -> Double {
+    guard let t = tf else { return 1.0 }
+    return max(hypot(t.a, t.b), hypot(t.c, t.d))
+}
+
+private func maxStrokePad(_ elem: Element) -> Double {
+    let ownPad = elem.stroke.map { $0.width * 0.5 * max($0.miterLimit, 1.0) } ?? 0.0
+    let childPad: Double
+    switch elem {
+    case .group(let g):
+        childPad = g.children.reduce(0.0) { max($0, maxStrokePad($1)) }
+    case .layer(let l):
+        childPad = l.children.reduce(0.0) { max($0, maxStrokePad($1)) }
+    case .live(.transformed(let t)):
+        childPad = maxStrokePad(t.child) * maxTransformScale(t.matrix)
+    case .line, .rect, .ellipse, .polyline, .polygon, .path, .text, .textPath, .live:
+        childPad = 0.0
+    }
+    return max(ownPad, childPad) * maxTransformScale(elem.transform)
+}
+
+private func elementFitsInRect(_ elem: Element, rx: Double, ry: Double, rw: Double, rh: Double) -> Bool {
+    func childFits(_ c: Element) -> Bool {
+        let (x, y, w, h) = transformedElementBounds(c)
+        let pad = maxStrokePad(c)
+        return x.isFinite && y.isFinite && w.isFinite && h.isFinite
+            && x - pad >= rx && y - pad >= ry
+            && x + w + pad <= rx + rw && y + h + pad <= ry + rh
+    }
+    switch elem {
+    case .group(let g): return g.children.allSatisfy(childFits)
+    case .layer(let l): return l.children.allSatisfy(childFits)
+    default: return childFits(elem)
+    }
+}
+
+private func unwrapSoftSymbolGroup(_ elem: Element) -> Element {
+    guard case .group(let g) = elem,
+          g.children.count == 1,
+          g.mask == nil, !g.locked, !g.isolatedBlending, !g.knockoutGroup else {
+        return elem
+    }
+    let only = g.children[0]
+    if case .live = only { return elem }
+    if (g.opacity < 1.0 && only.opacity < 1.0)
+        || (g.opacity < 1.0 && only.blendMode != .normal)
+        || (g.blendMode != .normal && only.blendMode != .normal)
+        || (g.visibility != .preview && only.visibility != .preview)
+        || (g.id != nil && only.id != nil)
+        || (g.name != nil && only.name != nil) {
+        return elem
+    }
+    var child = only
+    if let gt = g.transform {
+        child = child.withTransformPremultiplied(gt)
+    }
+    if child.id == nil, let gid = g.id { child = child.withId(gid) }
+    if child.name == nil, let gname = g.name { child = child.withName(gname) }
+    if g.opacity < 1.0 { child = child.withCommon(opacity: g.opacity) }
+    if g.blendMode != .normal { child = child.withCommon(blendMode: g.blendMode) }
+    if g.visibility != .preview { child = child.withVisibility(g.visibility) }
+    return child
+}
+
+private func resolveVpClip(_ node: XMLElement, _ elem: Element) -> (Mask?, Bool) {
     guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue?
         .trimmingCharacters(in: .whitespacesAndNewlines),
-          !raw.isEmpty else { return nil }
+          !raw.isEmpty else { return (nil, false) }
     if raw == "empty" {
-        return Mask(subtreeElement: .group(Group(children: [])),
-                    clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+        return (Mask(subtreeElement: .group(Group(children: [])),
+                     clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil), false)
     }
-    let parts = raw.split(whereSeparator: { $0.isWhitespace }).compactMap { Double($0) }
+    let soft: Bool
+    let rest: Substring
+    if raw.hasPrefix("soft ") {
+        soft = true
+        rest = raw.dropFirst(5)
+    } else {
+        soft = false
+        rest = raw[...]
+    }
+    let parts = rest.split(whereSeparator: { $0.isWhitespace }).compactMap { Double($0) }
     guard parts.count == 4,
           parts.allSatisfy({ $0.isFinite }),
-          parts[2] > 0, parts[3] > 0 else { return nil }
+          parts[2] > 0, parts[3] > 0 else { return (nil, false) }
+    let (rx, ry, rw, rh) = (toPt(parts[0]), toPt(parts[1]), toPt(parts[2]), toPt(parts[3]))
+    if soft && elementFitsInRect(elem, rx: rx, ry: ry, rw: rw, rh: rh) {
+        return (nil, true)
+    }
     let rect = Element.rect(Rect(
-        x: toPt(parts[0]), y: toPt(parts[1]),
-        width: toPt(parts[2]), height: toPt(parts[3]),
+        x: rx, y: ry, width: rw, height: rh,
         fill: Fill(color: .white, opacity: 1.0), stroke: nil
     ))
-    return Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+    return (Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil), false)
 }
 
 private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Element {
     let explicitClip: Mask? = node.attribute(forName: "clip-path")?.stringValue
         .flatMap(paintUrlId)
         .flatMap { resolveClipPath($0, target: elem) }
+    let (vpClip, softUnclipped) = resolveVpClip(node, elem)
     let clipMask: Mask?
-    if var vp = resolveVpClip(node), let ex = explicitClip {
+    if var vp = vpClip, let ex = explicitClip {
         vp = Mask(subtreeElement: withMask(vp.subtreeElement, mask: ex),
                   clip: vp.clip, invert: vp.invert, disabled: vp.disabled,
                   linked: vp.linked, unlinkTransform: vp.unlinkTransform)
         clipMask = vp
     } else {
-        clipMask = resolveVpClip(node) ?? explicitClip
+        clipMask = vpClip ?? explicitClip
     }
     let savedMask: Mask?
     if let jv = node.attribute(forName: "jas:mask")?.stringValue, let id = paintUrlId(jv) {
@@ -3237,7 +3314,7 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     }
     switch (clipMask, savedMask) {
     case (nil, nil):
-        return elem
+        return softUnclipped ? unwrapSoftSymbolGroup(elem) : elem
     case (let cm?, nil):
         return withMask(elem, mask: cm)
     case (nil, let sm?):

@@ -3042,6 +3042,57 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Row 627: an unsized no-viewBox `<symbol>` clips to `[0, 0, 100%, 100%]` when
+/// its drawing crosses the edge (unless `overflow` is `visible` or `auto`), and
+/// leaves in-bounds symbols folded with no added group or mask.
+@Test func row627UnsizedSymbolClipsOnlyWhenCrossingViewport() throws {
+    func findId(_ nodes: [Element], _ id: String) -> Element? {
+        for n in nodes {
+            if n.id == id { return n }
+            let kids: [Element]
+            switch n {
+            case .layer(let l): kids = l.children
+            case .group(let g): kids = g.children
+            default: kids = []
+            }
+            if let hit = findId(kids, id) { return hit }
+        }
+        return nil
+    }
+    let neg = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="-10" y="-10" width="60" height="60" fill="#000"/></symbol></defs><use id="t" href="#s" x="30" y="30"/></svg>"##)
+    let nt = try #require(findId(neg.layers.map { .layer($0) }, "t"))
+    let nm = try #require(nt.mask, "unsized symbol crossing origin must clip")
+    if case .rect(let r) = nm.subtreeElement {
+        #expect(abs(r.x) < 1e-3 && abs(r.y) < 1e-3 && abs(r.width - 75.0) < 1e-3 && abs(r.height - 75.0) < 1e-3)
+    } else {
+        Issue.record("expected [0,0,75,75] pt rect clip subtree")
+    }
+
+    let far = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="50" y="10" width="80" height="20" fill="#000"/></symbol></defs><use id="t" href="#s" transform="scale(0.5)"/></svg>"##)
+    let ft = try #require(findId(far.layers.map { .layer($0) }, "t"))
+    let fm = try #require(ft.mask, "unsized symbol crossing far edge must clip")
+    if case .rect(let r) = fm.subtreeElement {
+        #expect(abs(r.width - 75.0) < 1e-3 && abs(r.height - 75.0) < 1e-3)
+    } else {
+        Issue.record("expected rect clip subtree on far-edge symbol")
+    }
+
+    for ov in ["visible", "auto"] {
+        let doc = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s" overflow="## + ov + ##""><rect x="-10" y="-10" width="60" height="60" fill="#000"/></symbol></defs><use id="t" href="#s" x="30" y="30"/></svg>"##)
+        let el = try #require(findId(doc.layers.map { .layer($0) }, "t"))
+        #expect(el.mask == nil, "overflow=\(ov) must not clip")
+    }
+
+    let fit = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><path d="M 10 10 L 30 10 L 30 30 Z" fill="#000"/></symbol></defs><use id="t" href="#s" x="20" y="20"/></svg>"##)
+    let fitEl = try #require(findId(fit.layers.map { .layer($0) }, "t"))
+    #expect(fitEl.mask == nil, "in-bounds unsized symbol must not gain a mask")
+    if case .path = fitEl {
+        // expected bare Path
+    } else {
+        Issue.record("in-bounds single-child unsized symbol must fold to bare Path, got \(fitEl)")
+    }
+}
+
 /// Row 619: `svg_css/css_cascade.json` — `<style>` cascade parity across ports.
 @Test func svgCssCascadeCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
