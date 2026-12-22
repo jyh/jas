@@ -791,10 +791,12 @@ impl<'a> Direct2DPainter<'a> {
     }
 
     /// `brush_on`, with what a gradient has beyond its ends. One that goes on is
-    /// drawn from its one length, which Direct2D repeats: it reads a gradient
-    /// from a table of a few hundred places, so stops said again for each length
-    /// would be blurred where they meet (MEASURED on CI, 12-21: 8 of 255 at five
-    /// lengths, and worse the more there are).
+    /// drawn from its one length, which Direct2D repeats. It reads a gradient at a
+    /// place for each pixel of its length on the surface, and at no more than about
+    /// a thousand for the whole. So with stops said again the step between two
+    /// lengths is smeared when a person zooms in (MEASURED 2026-12-21: beside the
+    /// steps of five lengths of 1,000 pixels a colour was 92 of 255 out, and of 40
+    /// lengths of 144 pixels 101; repeated by Direct2D, 1).
     fn brush_past(rt: &ID2D1RenderTarget, b: &Brush, alpha: f64, past: D2D1_EXTEND_MODE) -> Option<ID2D1Brush> {
         match b {
             Brush::Again(a) => Self::brush_past(rt, &a.one, alpha, if a.mirror { D2D1_EXTEND_MODE_MIRROR } else { D2D1_EXTEND_MODE_WRAP }),

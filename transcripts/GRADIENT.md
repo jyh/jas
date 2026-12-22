@@ -317,8 +317,9 @@ lengths with no pixel wrong. CoreGraphics reads a gradient at one place for each
 pixel of its length, however it is said, so there a colour may stand up to half a
 pixel from its place: on that line within 2 of 255 up to 16 lengths, 8 at 64 and 31
 at 256.
-Direct2D reads one from a smaller table, and stops said again were 8 of 255 out at
-five lengths. That is why it draws the one length and repeats it.
+Direct2D reads one at a place for each pixel too, and at no more than about a
+thousand for the whole of it. Beside the steps of five lengths of 1,000 pixels, said
+again, a colour was 92 of 255 out, and it is 1 where Direct2D repeats the one length.
 
 **How it is known to be right.** `test_fixtures/svg_gradients/radial_fields.json`
 is the wire form and the rule of old files. `test_fixtures/paint/radials.json` is
