@@ -469,7 +469,9 @@
       "flags": {},
       "id": "lp_name",
       "items": null,
-      "numbers": {},
+      "numbers": {
+        "font_size": 11
+      },
       "options": null,
       "path": [
         3,

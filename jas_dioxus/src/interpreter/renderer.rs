@@ -8505,8 +8505,8 @@ fn render_panel_absolute(
 }
 
 /// The box of a planned leaf. A `text` stands in the middle of its place's
-/// height, beside the middle of its field, as Windows draws it (row 656): at the
-/// top of the place, where a block puts it, each label stood above its field.
+/// height, beside the middle of its field, in every app (row 656): at the top of
+/// the place, where a block puts it, each label stood above its field.
 /// Every other kind says so too: the box may be another kind's at the next draw.
 fn planned_leaf_style(node: &serde_json::Value, (x, y, w, h): (i64, i64, i64, i64)) -> String {
     let middle = if node.get("type").and_then(|t| t.as_str()) == Some("text") { "display:flex;align-items:center;" } else { "display:block;align-items:normal;" };

@@ -882,6 +882,12 @@ internal static class PanelWire
         catch (System.Text.Json.JsonException) { return null; }
     }
 
+    /// <summary>
+    /// Row 656: how far below the top of its place a line of words begins, so
+    /// that it stands in the middle. A line taller than its place begins at the top.
+    /// </summary>
+    internal static double WordsTop(double place, double line) => Math.Max(0, (place - line) / 2);
+
     /// <summary>Row 656: the size of a leaf's words when its spec gives none.</summary>
     internal const double DefaultWordSize = 12;
 

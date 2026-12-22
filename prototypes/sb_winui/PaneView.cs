@@ -528,8 +528,16 @@ public sealed partial class MainWindow
                             Foreground = _paneInkBrush,
                             TextTrimming = TextTrimming.CharacterEllipsis,
                             TextWrapping = TextWrapping.NoWrap,
-                            VerticalAlignment = VerticalAlignment.Center,
                         };
+                        // Row 656: the words stand in the middle of their place,
+                        // beside the middle of their field. The label is given its
+                        // place's whole height below, where an alignment has
+                        // nothing left to centre in, so the room over a line goes
+                        // above it in halves; the line is measured, on any words.
+                        label.Text = "X";
+                        label.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                        label.Padding = new Thickness(0, PanelWire.WordsTop(leaf.H, label.DesiredSize.Height), 0, 0);
+                        label.Text = "";
                         if (PanelWire.RoutesPress(leaf.Events, leaf.Id, leaf.Path))
                         {
                             textClicks++;
