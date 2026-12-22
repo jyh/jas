@@ -24,7 +24,7 @@ def test_svg_css_geometry_corpus():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 99)
+    _each_twin(SPELLINGS_PATH, 111)
 
 
 def test_svg_css_transform_corpus():

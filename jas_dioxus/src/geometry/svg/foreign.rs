@@ -122,10 +122,30 @@ impl<'a> Numbers<'a> {
         std::iter::from_fn(|| self.next()).collect()
     }
 
-    /// Every number, or `None` when anything else is there.
-    pub(super) fn all(mut self) -> Option<Vec<f64>> {
-        let v: Vec<f64> = std::iter::from_fn(|| self.next()).collect();
-        self.rest().is_empty().then_some(v)
+    /// Every number with at most one comma between numbers (no leading or
+    /// trailing comma, ASCII SVG whitespace only), or `None` on any fault.
+    pub(super) fn all(self) -> Option<Vec<f64>> {
+        let mut left = Numbers::new(super::trim_svg_ws(self.s));
+        let mut v = Vec::new();
+        while !left.is_done() {
+            if !v.is_empty() { left.one_comma(); }
+            v.push(left.next_here()?);
+        }
+        Some(v)
+    }
+
+    /// Every number of a `points` list: ASCII SVG whitespace only, at most one
+    /// comma between numbers, at most one trailing comma after the last number,
+    /// and NO leading comma; any fault drops the whole list.
+    pub(super) fn points_list(self) -> Vec<f64> {
+        let mut left = Numbers::new(super::trim_svg_ws(self.s));
+        let mut v = Vec::new();
+        while !left.is_done() {
+            let Some(n) = left.next_here() else { return Vec::new(); };
+            v.push(n);
+            left.one_comma();
+        }
+        v
     }
 }
 

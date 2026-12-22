@@ -248,11 +248,31 @@ struct SvgNumbers {
         return out
     }
 
-    /// Every number, or `nil` when anything else is there.
+    /// Every number with at most one comma between numbers (no leading or
+    /// trailing comma, ASCII SVG whitespace only), or `nil` on any fault.
     func all() -> [Double]? {
-        var me = self, out: [Double] = []
-        while let v = me.next() { out.append(v) }
-        return me.peek == nil ? out : nil
+        var me = SvgNumbers(trimSvgWs(String(decoding: b[i...], as: UTF8.self)))
+        var out: [Double] = []
+        while !me.isDone {
+            if !out.isEmpty { me.oneComma() }
+            guard let v = me.nextHere() else { return nil }
+            out.append(v)
+        }
+        return out
+    }
+
+    /// Every number of a `points` list: ASCII SVG whitespace only, at most one
+    /// comma between numbers, at most one trailing comma after the last number,
+    /// and NO leading comma; any fault drops the whole list.
+    func pointsList() -> [Double] {
+        var me = SvgNumbers(trimSvgWs(String(decoding: b[i...], as: UTF8.self)))
+        var out: [Double] = []
+        while !me.isDone {
+            guard let v = me.nextHere() else { return [] }
+            out.append(v)
+            me.oneComma()
+        }
+        return out
     }
 }
 
