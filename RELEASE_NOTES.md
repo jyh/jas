@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — CSS `rem` unit resolves against the document root `<svg>` font-size, not the local `em` (every app)
+
+**Affects:** Imported SVG files using `rem` lengths (in `stroke-width`, `stroke-dasharray`, `stroke-dashoffset`, `font-size`, `letter-spacing`, `line-height`, `baseline-shift`, shape coordinates, or CSS `transform` / `transform-origin`) on elements whose `font-size` differs from the root `<svg>` element's `font-size`.
+
+**What changed.** All three SVG readers (Python, Rust, Swift) previously resolved `rem` identically to `em` (using the local element's `font-size`, so `stroke-width: 1rem` beside `font-size: 10px` read as `10px` instead of `16px`). `rem` now resolves against the document root `<svg>` element's settled `font-size` (defaulting to `16px`, and honoring `font-size` attributes, `font` shorthands, inline `style`, and `<style>` rules on the root `<svg>`, while remaining unchanged inside nested `<svg>` elements), matching Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (7 new twin cases, floor 118, read by Python `test_svg_spellings_corpus`, Rust `svg_spellings_corpus`, and Swift `svgSpellingsCorpus`).
+
 ## 2026-12-22 — a cut, a copy or an undo typed in a text box acts on the text (web)
 
 **Affects:** The web app, with the caret in a panel's or a dialog's text box.
