@@ -22,6 +22,24 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a printed page holds every script, emoji, and the edge of a letter (web)
+
+**Affects:** PDF files that the web app exports, of a drawing with text in a script the
+page's font does not have (Hebrew, Arabic, Chinese and others) or with an emoji, of a text
+with a stroke, or of a word with a soft hyphen.
+
+**What changed.** A letter that the page's font does not have was printed as a question mark.
+The line, or only the emoji in it, is put on the page as the canvas draws it, as a picture of
+288 pixels to an inch, and its words can still be found and copied. **A text with a stroke was
+missing from the page since 2026-12-20, with its fill:** it is there again, the letters first
+and their edges over them, and as letters, not as a picture. A soft hyphen printed as a
+hyphen; it is not printed now. A text filled with a gradient is still not drawn, on the
+canvas or on the page.
+
+**Pinned by:** `a_page_is_printed_in_its_own_letters`, `a_text_with_a_stroke_is_on_the_page`,
+`unprintable_scripts_and_emoji_emit_288dpi_picture_and_searchable_hidden_text` and
+`a_soft_hyphen_is_not_printed` (Rust).
+
 ## 2026-12-22 — an SVG file's untidy numbers are read as a browser reads them (every app)
 
 **Affects:** SVG files from other programs, or edited by hand, in which a number has a space
