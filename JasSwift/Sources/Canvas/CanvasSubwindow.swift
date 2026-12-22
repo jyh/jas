@@ -1129,12 +1129,12 @@ private func buildCGPath(_ path: CGMutablePath, _ cmds: [PathCommand]) {
 }
 
 /// Open zero-length subpaths that have at least one segment or close into a
-/// tiny horizontal segment `[moveTo(x - h, y), lineTo(x + h, y)]` (`h = width * 1e-4`)
+/// tiny horizontal segment `[moveTo(x - h, y), lineTo(x + h, y)]` (`h = width * 1e-4`, and no less than 1e-4)
 /// so CoreGraphics strokes an upright `w × w` square in the same single stroke
 /// pass. Mirrors Rust `painter::open_zero_length_subpaths` for `LineCap::Square`.
 private func openZeroLengthSquareSubpaths(_ cmds: [PathCommand], width: Double) -> ([PathCommand], Bool) {
     let eps = 1e-9
-    let h = width * 1e-4
+    let h = max(width * 1e-4, 1e-4)
     func same(_ a: (Double, Double), _ x: Double, _ y: Double) -> Bool {
         hypot(x - a.0, y - a.1) <= eps
     }

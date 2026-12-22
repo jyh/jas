@@ -384,17 +384,19 @@ pub fn normalized_dash_phase(dash: &[f64], offset: f64) -> f64 {
     if p == 0.0 || p >= period { 0.0 } else { p }
 }
 
-/// Normalize zero-length stroked subpaths (including closed `M x y Z` and
-/// degenerate curves) so every backend paints SVG 2 §13.5.4 caps in a single
-/// stroke pass without double-painting overlaps:
-/// - `LineCap::Round`: rewrite closed/degenerate dots to open
-///   `[MoveTo(x, y), LineTo(x, y)]` (Direct2D draws round caps on open
-///   zero-length figures but suppresses them on closed ones).
-/// - `LineCap::Square`: open every zero-length dot to a horizontal segment of
-///   length `width * 2e-4` (`[MoveTo(x - h, y), LineTo(x + h, y)]`, `h = width * 1e-4`)
-///   so PDF, Direct2D, CoreGraphics, and Canvas2D each draw an upright `w × w`
-///   square by their own square-cap rule, faded once with the rest of the stroke.
-/// - `LineCap::Butt` (or non-positive/non-finite width): unchanged.
+/// The path with every subpath of no length (`M x y L x y`, `M x y Z`, a curve
+/// that goes nowhere) opened into a line along x, one five-thousandth of the
+/// stroke's width long. SVG 2 §13.5.4 gives such a dot its caps, a circle or an
+/// upright square, and the readers do not agree on it: a canvas drops it,
+/// Direct2D drops a closed one, a PDF drops a square one, CoreGraphics turns a
+/// square one by 45 degrees. A line that has a direction is drawn alike by all of
+/// them, in the same stroke as the rest, so that a faded dot on a line is faded
+/// once with it.
+///
+/// A PDF's numbers have four decimals, so a thin stroke's line is no shorter than
+/// two steps of those: it would have no direction again.
+///
+/// Butt caps draw nothing on a dot, and the path comes back as it was.
 pub fn open_zero_length_subpaths(
     path: &[PathCommand],
     cap: LineCap,
@@ -405,7 +407,7 @@ pub fn open_zero_length_subpaths(
     }
     const EPS: f64 = 1e-9;
     let same = |a: (f64, f64), x: f64, y: f64| (x - a.0).hypot(y - a.1) <= EPS;
-    let h = if cap == LineCap::Square { width * 1e-4 } else { 0.0 };
+    let h = (width * 1e-4).max(1e-4);
 
     let mut out: Option<Vec<PathCommand>> = None;
     let mut i = 0;
@@ -423,7 +425,6 @@ pub fn open_zero_length_subpaths(
         let mut has_seg = false;
         let mut closed = false;
         let mut zero = true;
-        let mut simple_open_line = false;
         while i < path.len() {
             match path[i] {
                 PathCommand::MoveTo { .. } => break,
@@ -433,16 +434,7 @@ pub fn open_zero_length_subpaths(
                     i += 1;
                     break;
                 }
-                PathCommand::LineTo { x, y } => {
-                    has_seg = true;
-                    if !same(start, x, y) {
-                        zero = false;
-                    } else if i == sub_start + 1 {
-                        simple_open_line = true;
-                    }
-                    i += 1;
-                }
-                PathCommand::SmoothQuadTo { x, y } => {
+                PathCommand::LineTo { x, y } | PathCommand::SmoothQuadTo { x, y } => {
                     has_seg = true;
                     if !same(start, x, y) {
                         zero = false;
@@ -479,15 +471,12 @@ pub fn open_zero_length_subpaths(
                 }
             }
         }
-        let sub_end = i;
         if closed {
             while i < path.len() && matches!(path[i], PathCommand::ClosePath) {
                 i += 1;
             }
         }
-        let already_simple_open_line =
-            h == 0.0 && !closed && simple_open_line && sub_end == sub_start + 2;
-        if has_seg && zero && !already_simple_open_line {
+        if has_seg && zero {
             let v = out.get_or_insert_with(|| path[..sub_start].to_vec());
             v.push(PathCommand::MoveTo { x: sx - h, y: sy });
             v.push(PathCommand::LineTo { x: sx + h, y: sy });

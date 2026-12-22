@@ -307,125 +307,37 @@ fn the_r6c_scope_line_is_the_same_in_the_amendment_the_ruling_and_the_gate() {
 #[test]
 fn open_zero_length_subpaths_rewrites_closed_and_degenerate_dots() {
     use super::{open_zero_length_subpaths, LineCap, PathCommand as P};
-
-    // Closed zero-length subpath `M x y Z` becomes open `M x y L x y` for Round.
-    let mz = [P::MoveTo { x: 120.0, y: 104.0 }, P::ClosePath];
-    assert_eq!(
-        open_zero_length_subpaths(&mz, LineCap::Round, 20.0).as_ref(),
-        &[P::MoveTo { x: 120.0, y: 104.0 }, P::LineTo { x: 120.0, y: 104.0 }]
-    );
-
-    // For Square, `M x y Z` and `M x y L x y` open into a horizontal segment of width * 2e-4.
-    let h = 20.0 * 1e-4;
-    assert_eq!(
-        open_zero_length_subpaths(&mz, LineCap::Square, 20.0).as_ref(),
-        &[P::MoveTo { x: 120.0 - h, y: 104.0 }, P::LineTo { x: 120.0 + h, y: 104.0 }]
-    );
-    let ml = [P::MoveTo { x: 120.0, y: 104.0 }, P::LineTo { x: 120.0, y: 104.0 }];
-    assert_eq!(
-        open_zero_length_subpaths(&ml, LineCap::Square, 20.0).as_ref(),
-        &[P::MoveTo { x: 120.0 - h, y: 104.0 }, P::LineTo { x: 120.0 + h, y: 104.0 }]
-    );
-
-    // Butt cap and non-positive widths stay untouched without allocation.
-    assert!(matches!(open_zero_length_subpaths(&mz, LineCap::Butt, 20.0), std::borrow::Cow::Borrowed(_)));
-    assert!(matches!(open_zero_length_subpaths(&mz, LineCap::Square, 0.0), std::borrow::Cow::Borrowed(_)));
-
-    // Closed zero-length subpath with explicit zero-length segment `M x y L x y Z`.
-    let mlz = [
-        P::MoveTo { x: 120.0, y: 104.0 },
-        P::LineTo { x: 120.0, y: 104.0 },
-        P::ClosePath,
-    ];
-    assert_eq!(
-        open_zero_length_subpaths(&mlz, LineCap::Round, 20.0).as_ref(),
-        &[P::MoveTo { x: 120.0, y: 104.0 }, P::LineTo { x: 120.0, y: 104.0 }]
-    );
-    assert_eq!(
-        open_zero_length_subpaths(&mlz, LineCap::Square, 20.0).as_ref(),
-        &[P::MoveTo { x: 120.0 - h, y: 104.0 }, P::LineTo { x: 120.0 + h, y: 104.0 }]
-    );
-
-    // Zero-length closed curve subpath.
-    let mcz = [
-        P::MoveTo { x: 50.0, y: 60.0 },
-        P::CurveTo { x1: 50.0, y1: 60.0, x2: 50.0, y2: 60.0, x: 50.0, y: 60.0 },
-        P::ClosePath,
-    ];
-    assert_eq!(
-        open_zero_length_subpaths(&mcz, LineCap::Round, 20.0).as_ref(),
-        &[P::MoveTo { x: 50.0, y: 60.0 }, P::LineTo { x: 50.0, y: 60.0 }]
-    );
-
-    // Bare MoveTo stays untouched (no segment or close).
-    let m_only = [P::MoveTo { x: 120.0, y: 104.0 }];
-    assert!(matches!(open_zero_length_subpaths(&m_only, LineCap::Round, 20.0), std::borrow::Cow::Borrowed(_)));
-    assert!(matches!(open_zero_length_subpaths(&m_only, LineCap::Square, 20.0), std::borrow::Cow::Borrowed(_)));
-
-    // Already open `M x y L x y` stays untouched without allocation for Round.
-    assert!(matches!(open_zero_length_subpaths(&ml, LineCap::Round, 20.0), std::borrow::Cow::Borrowed(_)));
-
-    // Non-zero closed polygon stays closed without allocation.
-    let poly = [
-        P::MoveTo { x: 0.0, y: 0.0 },
-        P::LineTo { x: 10.0, y: 0.0 },
-        P::LineTo { x: 0.0, y: 10.0 },
-        P::ClosePath,
-    ];
-    assert!(matches!(open_zero_length_subpaths(&poly, LineCap::Round, 20.0), std::borrow::Cow::Borrowed(_)));
-    assert!(matches!(open_zero_length_subpaths(&poly, LineCap::Square, 20.0), std::borrow::Cow::Borrowed(_)));
-
-    // Mixed path: non-zero closed subpath preserved, zero-length closed subpath opened.
-    let mixed = [
-        P::MoveTo { x: 0.0, y: 0.0 },
-        P::LineTo { x: 10.0, y: 0.0 },
-        P::ClosePath,
-        P::MoveTo { x: 120.0, y: 104.0 },
-        P::ClosePath,
-    ];
-    assert_eq!(
-        open_zero_length_subpaths(&mixed, LineCap::Round, 20.0).as_ref(),
-        &[
-            P::MoveTo { x: 0.0, y: 0.0 },
-            P::LineTo { x: 10.0, y: 0.0 },
-            P::ClosePath,
-            P::MoveTo { x: 120.0, y: 104.0 },
-            P::LineTo { x: 120.0, y: 104.0 },
-        ]
-    );
-    assert_eq!(
-        open_zero_length_subpaths(&mixed, LineCap::Square, 20.0).as_ref(),
-        &[
-            P::MoveTo { x: 0.0, y: 0.0 },
-            P::LineTo { x: 10.0, y: 0.0 },
-            P::ClosePath,
-            P::MoveTo { x: 120.0 - h, y: 104.0 },
-            P::LineTo { x: 120.0 + h, y: 104.0 },
-        ]
-    );
-
-    // Closed zero-length subpath followed directly by LineTo without MoveTo.
-    let z_then_l = [
-        P::MoveTo { x: 10.0, y: 20.0 },
-        P::ClosePath,
-        P::LineTo { x: 50.0, y: 20.0 },
-    ];
-    assert_eq!(
-        open_zero_length_subpaths(&z_then_l, LineCap::Round, 20.0).as_ref(),
-        &[
-            P::MoveTo { x: 10.0, y: 20.0 },
-            P::LineTo { x: 10.0, y: 20.0 },
-            P::MoveTo { x: 10.0, y: 20.0 },
-            P::LineTo { x: 50.0, y: 20.0 },
-        ]
-    );
-    assert_eq!(
-        open_zero_length_subpaths(&z_then_l, LineCap::Square, 20.0).as_ref(),
-        &[
-            P::MoveTo { x: 10.0 - h, y: 20.0 },
-            P::LineTo { x: 10.0 + h, y: 20.0 },
-            P::MoveTo { x: 10.0, y: 20.0 },
-            P::LineTo { x: 50.0, y: 20.0 },
-        ]
-    );
+    let (m, l) = (|x: f64, y: f64| P::MoveTo { x, y }, |x: f64, y: f64| P::LineTo { x, y });
+    let c = |x: f64, y: f64| P::CurveTo { x1: x, y1: y, x2: x, y2: y, x, y };
+    // (the stroke's width, half the length of the line a dot becomes)
+    for (width, h) in [(20.0, 0.002), (0.1, 0.0001)] {
+        let dot = |x: f64, y: f64| [m(x - h, y), l(x + h, y)];
+        let line = [m(0.0, 0.0), l(10.0, 0.0), P::ClosePath];
+        let rows: [(&str, Vec<P>, Vec<P>); 7] = [
+            ("a dot that is open", vec![m(120.0, 104.0), l(120.0, 104.0)], dot(120.0, 104.0).to_vec()),
+            ("a dot that is closed", vec![m(120.0, 104.0), P::ClosePath], dot(120.0, 104.0).to_vec()),
+            ("closed twice, after a line", vec![m(120.0, 104.0), l(120.0, 104.0), P::ClosePath, P::ClosePath], dot(120.0, 104.0).to_vec()),
+            ("a curve that goes nowhere", vec![m(50.0, 60.0), c(50.0, 60.0), P::ClosePath], dot(50.0, 60.0).to_vec()),
+            ("after a shape, which stays closed", [&line[..], &[m(120.0, 104.0), P::ClosePath]].concat(), [&line[..], &dot(120.0, 104.0)].concat()),
+            ("before a shape", [&[m(120.0, 104.0), P::ClosePath], &line[..]].concat(), [&dot(120.0, 104.0), &line[..]].concat()),
+            ("a line that goes on from it", vec![m(10.0, 20.0), P::ClosePath, l(50.0, 20.0)], [&dot(10.0, 20.0)[..], &[m(10.0, 20.0), l(50.0, 20.0)]].concat()),
+        ];
+        for cap in [LineCap::Round, LineCap::Square] {
+            for (what, path, want) in &rows {
+                assert_eq!(open_zero_length_subpaths(path, cap, width).as_ref(), &want[..], "{what}, {cap:?}, {width}");
+            }
+        }
+    }
+    // The path as it is, and nothing copied.
+    let polygon = [m(0.0, 0.0), l(10.0, 0.0), l(0.0, 10.0), P::ClosePath];
+    let there_and_back = [m(0.0, 0.0), l(10.0, 0.0), l(0.0, 0.0)];
+    let dot = [m(120.0, 104.0), P::ClosePath];
+    for (what, path, cap, width) in [
+        ("a place and no line", &dot[..1], LineCap::Square, 20.0), ("a place and no line", &dot[..1], LineCap::Round, 20.0),
+        ("a polygon", &polygon[..], LineCap::Square, 20.0), ("there and back", &there_and_back[..], LineCap::Round, 20.0),
+        ("a dot with butt caps", &dot[..], LineCap::Butt, 20.0), ("a stroke of no width", &dot[..], LineCap::Square, 0.0),
+        ("a width that is no number", &dot[..], LineCap::Round, f64::NAN),
+    ] {
+        assert!(matches!(open_zero_length_subpaths(path, cap, width), std::borrow::Cow::Borrowed(_)), "{what}, {cap:?}, {width}");
+    }
 }
