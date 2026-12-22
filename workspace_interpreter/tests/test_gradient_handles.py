@@ -15,7 +15,7 @@ import pytest
 from workspace_interpreter.gradient_handles import anew, drag, handles, hit
 
 CORPUS = json.loads((Path(__file__).resolve().parents[2]
-                     / "test_fixtures/gradient_tool/handles.json").read_text(encoding="utf-8"))
+                     / "test_fixtures" / "gradient_tool" / "handles.json").read_text(encoding="utf-8"))
 
 
 def _ids(section: str) -> list:

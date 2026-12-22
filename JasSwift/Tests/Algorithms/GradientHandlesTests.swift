@@ -9,7 +9,7 @@ import Testing
 private let corpus: [String: Any] = {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("test_fixtures/gradient_tool/handles.json")
+        .appendingPathComponent("test_fixtures").appendingPathComponent("gradient_tool/handles.json")
     return (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any] ?? [:]
 }()
 
