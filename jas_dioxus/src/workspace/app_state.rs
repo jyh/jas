@@ -2251,13 +2251,12 @@ pub(crate) fn apply_overrides_to_tspan_range_with_elem(
     }
     let (mut split, first, last) = split_range(tspans, char_start, char_end);
     if let (Some(f), Some(l)) = (first, last) {
-        for i in f..=l {
-            let mut t = split[i].clone();
-            merge_tspan_overrides(&mut t, overrides);
+        // Not a paragraph's marker inside the range: it is empty.
+        for t in split[f..=l].iter_mut().filter(|t| !t.content.is_empty()) {
+            merge_tspan_overrides(t, overrides);
             if let Some(e) = elem {
-                crate::geometry::tspan::identity_omit_tspan(&mut t, e);
+                crate::geometry::tspan::identity_omit_tspan(t, e);
             }
-            split[i] = t;
         }
         merge(&split)
     } else {
@@ -2697,6 +2696,22 @@ mod pending_override_tests {
         assert_eq!(out[1].font_weight.as_deref(), Some("bold"));
         assert_eq!(out[2].content, "o");
         assert!(out[2].font_weight.as_deref() != Some("bold"));
+    }
+
+    /// Letters of two paragraphs made bold together: the marker between them
+    /// is no letter, and takes nothing.
+    #[test]
+    fn a_range_over_two_paragraphs_leaves_the_marker_between_alone() {
+        let marker = |id| Tspan { id, jas_role: Some("paragraph".into()), text_align: Some("center".into()), ..Tspan::default_tspan() };
+        let body = |id, letters: &str| Tspan { id, content: letters.into(), ..Tspan::default_tspan() };
+        let base = vec![marker(0), body(1, "one"), marker(2), body(3, "two")];
+        let bold = Tspan { font_weight: Some("bold".into()), ..Tspan::default_tspan() };
+        let out = apply_overrides_to_tspan_range(&base, 2, 5, &bold);
+        let seen: Vec<_> = out.iter().map(|t| (t.content.as_str(), t.jas_role.is_some(), t.font_weight.is_some())).collect();
+        assert_eq!(seen, [
+            ("", true, false), ("on", false, false), ("e", false, true),
+            ("", true, false), ("tw", false, true), ("o", false, false),
+        ]);
     }
 
     #[test]

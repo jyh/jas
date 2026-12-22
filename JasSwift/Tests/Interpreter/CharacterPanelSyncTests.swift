@@ -668,6 +668,18 @@ private func storedLeading(_ model: Model) -> Double? {
     #expect(out[2].fontWeight != "bold")
 }
 
+/// Letters of two paragraphs made bold together: the marker between them is no
+/// letter, and takes nothing. Twin: Rust
+/// `a_range_over_two_paragraphs_leaves_the_marker_between_alone`.
+@Test func aRangeOverTwoParagraphsLeavesTheMarkerBetweenAlone() {
+    func marker(_ id: UInt32) -> Tspan { Tspan(id: id, jasRole: "paragraph", textAlign: "center") }
+    let base = [marker(0), Tspan(id: 1, content: "one"), marker(2), Tspan(id: 3, content: "two")]
+    let out = applyOverridesToTspanRange(base, charStart: 2, charEnd: 5, overrides: Tspan(id: 0, fontWeight: "bold"))
+    #expect(out.map(\.content) == ["", "on", "e", "", "tw", "o"])
+    #expect(out.map(\.jasRole) == ["paragraph", nil, nil, "paragraph", nil, nil])
+    #expect(out.map(\.fontWeight) == [nil, nil, "bold", nil, "bold", nil])
+}
+
 @Test func applyOverridesToEmptyRangeIsPassthrough() {
     let base = [Tspan(id: 0, content: "hello")]
     let overrides = Tspan(id: 0, content: "", fontWeight: "bold")

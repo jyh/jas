@@ -1245,6 +1245,34 @@ mod tests {
         assert!(!s.has_pending_override());
     }
 
+    /// A letter typed at the end of the first of two paragraphs, with bold
+    /// chosen for it: both paragraphs keep their markers, and so what the
+    /// Paragraph panel gave them (TSPAN.md, Merge adjacent equal).
+    #[test]
+    fn typing_leaves_each_paragraph_its_own_formatting() {
+        use crate::geometry::tspan::Tspan;
+        let marker = |id, align: &str| Tspan {
+            id, jas_role: Some("paragraph".into()), text_align: Some(align.into()), jas_left_indent: Some(20.0),
+            ..Tspan::default_tspan()
+        };
+        let body = |id, letters: &str| Tspan { id, content: letters.into(), ..Tspan::default_tspan() };
+        let mut t = empty_text_elem(0.0, 0.0, 200.0, 100.0);
+        t.tspans = vec![marker(0, "justify"), body(1, "one"), marker(2, "center"), body(3, "two")];
+        let mut doc = Document::default();
+        doc.layers[0].children_mut().unwrap().push(std::rc::Rc::new(Element::Text(t)));
+        let mut s = TextEditSession::new(vec![0, 0], EditTarget::Text, "onetwo".into(), 3, 0.0);
+        s.set_pending_override(&bold_pending());
+        s.insert("X");
+        let doc = s.apply_to_document(&doc).expect("apply");
+        let Some(Element::Text(t)) = doc.get_element(&vec![0, 0]) else { panic!("text") };
+        let seen: Vec<_> = t.tspans.iter()
+            .map(|t| (t.content.as_str(), t.text_align.as_deref(), t.jas_left_indent, t.font_weight.as_deref())).collect();
+        assert_eq!(seen, [
+            ("", Some("justify"), Some(20.0), None), ("one", None, None, None), ("X", None, None, Some("bold")),
+            ("", Some("center"), Some(20.0), None), ("two", None, None, None),
+        ]);
+    }
+
     #[test]
     fn apply_to_document_writes_override_to_typed_range() {
         use crate::geometry::tspan::Tspan;

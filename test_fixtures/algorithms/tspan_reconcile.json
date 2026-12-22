@@ -1,0 +1,163 @@
+{
+  "algorithm": "tspan_reconcile",
+  "comparison": "exact",
+  "description": "reconcile(tspans, content) puts new letters onto the old ranges: the unchanged letters before and after keep their tspans, the changed ones go to the first tspan they touch, and a paragraph's marker takes none. See TSPAN.md Primitives > Put edited letters back.",
+  "vectors": [
+    {
+      "name": "a_letter_typed_in_a_bold_word_is_bold",
+      "input": {"tspans": [
+          {"id": 0, "content": "ab "},
+          {"id": 1, "content": "cd", "font_weight": "bold"}
+        ], "content": "ab cXd"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "ab "},
+          {"id": 1, "content": "cXd", "font_weight": "bold"}
+        ]}
+    },
+    {
+      "name": "a_letter_typed_leaves_every_paragraph_its_marker",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "content": "onXetwo"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "onXe"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ]}
+    },
+    {
+      "name": "the_first_letter_typed_goes_to_the_letters",
+      "_doc": "Not into the marker before them.",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "content": "Xonetwo"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "Xone"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ]}
+    },
+    {
+      "name": "a_letter_typed_between_two_paragraphs_ends_the_first",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "content": "oneXtwo"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "oneX"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ]}
+    },
+    {
+      "name": "a_deletion_across_two_paragraphs_joins_them",
+      "_doc": "The first one's marker stays.",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "content": "onwo"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "onwo"}
+        ]}
+    },
+    {
+      "name": "a_paragraph_deleted_takes_its_marker",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "content": "two"},
+      "expected": {"tspans": [
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ]}
+    },
+    {
+      "name": "the_last_paragraph_deleted_takes_its_marker",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "content": "one"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"}
+        ]}
+    },
+    {
+      "name": "all_letters_deleted_leave_the_first_marker",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "content": ""},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": ""}
+        ]}
+    },
+    {
+      "name": "letters_typed_after_that_are_its_paragraph",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": ""}
+        ], "content": "x"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "x"}
+        ]}
+    },
+    {
+      "name": "letters_typed_after_a_marker_alone",
+      "_doc": "A file may hold a marker and nothing else.",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0}
+        ], "content": "x"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "x"}
+        ]}
+    },
+    {
+      "name": "letters_typed_in_a_marker_with_letters_are_its_own",
+      "input": {"tspans": [
+          {"id": 0, "content": "ab", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "cd"}
+        ], "content": "aXbcd"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "aXb", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "cd"}
+        ]}
+    },
+    {
+      "name": "all_letters_replaced_are_the_first_paragraph",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "content": "x"},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "x"}
+        ]}
+    }
+  ]
+}

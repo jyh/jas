@@ -206,6 +206,25 @@ private func session(_ content: String) -> TextEditSession {
     #expect(s.applyToDocument(doc) == nil)
 }
 
+/// A letter typed at the end of the first of two paragraphs, with bold chosen
+/// for it: both keep their markers, and so what the Paragraph panel gave them
+/// (TSPAN.md, Merge adjacent equal). Twin: Rust
+/// `typing_leaves_each_paragraph_its_own_formatting`.
+@Test func typingLeavesEachParagraphItsOwnFormatting() throws {
+    func marker(_ id: UInt32, _ align: String) -> Tspan { Tspan(id: id, jasRole: "paragraph", jasLeftIndent: 20, textAlign: align) }
+    let text = Text(x: 0, y: 0, tspans: [marker(0, "justify"), Tspan(id: 1, content: "one"), marker(2, "center"), Tspan(id: 3, content: "two")],
+                    fontFamily: "sans-serif", fontSize: 16, width: 200, height: 100)
+    let s = TextEditSession(path: [0, 0], target: .text, content: "onetwo", insertion: 3)
+    s.setPendingOverride(Tspan(id: 0, content: "", fontWeight: "bold"))
+    s.insert("X")
+    let doc = try #require(s.applyToDocument(Document(layers: [Layer(name: "Layer", children: [.text(text)])])))
+    guard case .text(let typed) = doc.getElement([0, 0]) else { Issue.record("no text"); return }
+    #expect(typed.tspans.map(\.content) == ["", "one", "X", "", "two"])
+    #expect(typed.tspans.map(\.textAlign) == ["justify", nil, nil, "center", nil])
+    #expect(typed.tspans.map(\.jasLeftIndent) == [20, nil, nil, 20, nil])
+    #expect(typed.tspans.map(\.fontWeight) == [nil, nil, "bold", nil, nil])
+}
+
 @Test func applyToDocumentWritesContentBack() {
     let layer = Layer(name: "L", children: [.text(emptyTextElem(x: 0, y: 0, width: 0, height: 0))])
     let doc = Document(layers: [layer])

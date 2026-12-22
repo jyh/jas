@@ -1,0 +1,89 @@
+{
+  "algorithm": "tspan_insert",
+  "comparison": "exact",
+  "description": "insert(tspans, at, insert) puts tspans in at a character position, each with a new id. At a paragraph's end they go before the next marker. See TSPAN.md Primitives > Insert tspans.",
+  "vectors": [
+    {
+      "name": "a_bold_word_pasted_in_a_plain_one",
+      "input": {"tspans": [
+          {"id": 0, "content": "hello"}
+        ], "at": 2, "insert": [
+          {"id": 0, "content": "X", "font_weight": "bold"}
+        ]},
+      "expected": {"tspans": [
+          {"id": 0, "content": "he"},
+          {"id": 1, "content": "X", "font_weight": "bold"},
+          {"id": 2, "content": "llo"}
+        ]}
+    },
+    {
+      "name": "letters_pasted_first_follow_the_marker",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "at": 0, "insert": [
+          {"id": 0, "content": "X", "font_weight": "bold"}
+        ]},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 4, "content": "X", "font_weight": "bold"},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ]}
+    },
+    {
+      "name": "letters_pasted_between_two_paragraphs_end_the_first",
+      "_doc": "As a letter typed there does.",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "at": 3, "insert": [
+          {"id": 0, "content": "X", "font_weight": "bold"}
+        ]},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 4, "content": "X", "font_weight": "bold"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ]}
+    },
+    {
+      "name": "letters_pasted_inside_a_paragraph_stay_in_it",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "one"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ], "at": 1, "insert": [
+          {"id": 0, "content": "X", "font_weight": "bold"}
+        ]},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": "o"},
+          {"id": 4, "content": "X", "font_weight": "bold"},
+          {"id": 5, "content": "ne"},
+          {"id": 2, "content": "", "jas_role": "paragraph", "text_align": "center", "jas_left_indent": 20.0},
+          {"id": 3, "content": "two"}
+        ]}
+    },
+    {
+      "name": "letters_pasted_in_an_empty_paragraph",
+      "input": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 1, "content": ""}
+        ], "at": 0, "insert": [
+          {"id": 0, "content": "X", "font_weight": "bold"}
+        ]},
+      "expected": {"tspans": [
+          {"id": 0, "content": "", "jas_role": "paragraph", "text_align": "justify", "jas_left_indent": 20.0},
+          {"id": 2, "content": "X", "font_weight": "bold"}
+        ]}
+    }
+  ]
+}
