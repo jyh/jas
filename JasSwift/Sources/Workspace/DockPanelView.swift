@@ -357,8 +357,11 @@ public struct PanelGroupView: View {
                 // Grip handle (drag to reorder/detach group)
                 SwiftUI.Text(verbatim: "\u{2801}\u{2801}")
                     .font(.system(size: 10))
+                    .lineLimit(1)
                     .foregroundColor(SwiftUI.Color(nsColor: theme.textHint))
                     .padding(.horizontal, 4)
+                    .fixedSize()
+                    .layoutPriority(1)
                     .onDrag {
                         NSItemProvider(object: encodeGroupDrag(GroupAddr(dockId: dockId, groupIdx: groupIdx)) as NSString)
                     }
@@ -376,14 +379,18 @@ public struct PanelGroupView: View {
                         }
                 }
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 // Collapse chevron
                 chevronButton()
+                    .fixedSize()
+                    .layoutPriority(1)
 
                 // Hamburger menu button — hidden when collapsed
                 if !group.collapsed, let activeKind = group.activePanel() {
                     hamburgerButton(activeKind: activeKind)
+                        .fixedSize()
+                        .layoutPriority(1)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -487,10 +494,13 @@ public struct PanelGroupView: View {
         // selection.
         return SwiftUI.Text(label)
             .font(.system(size: 11, weight: isActive ? .bold : .regular))
+            .lineLimit(1)
+            .truncationMode(.tail)
             .foregroundColor(SwiftUI.Color(nsColor: theme.text))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(SwiftUI.Color(nsColor: bg))
+            .help(label)
             .contentShape(Rectangle())
             .onTapGesture { selectTab(pi) }
             // A tab is a Text (see above), so it is not a button to
