@@ -198,3 +198,85 @@ private func makeStore(_ initial: [String: Any] = [:]) -> StateStore {
     #expect(diags.count == 1)
     #expect(diags[0].key == "stroke_width")
 }
+
+// MARK: - Bundle-driven state schema (every state.yaml key & enum)
+
+@Test func everyDeclaredStateKeyAndEnumResolvesFromBundle() throws {
+    let ws = try #require(WorkspaceData.load(), "workspace bundle must load")
+    let defs = try #require(ws.data["state"] as? [String: Any], "bundle has state definitions")
+    #expect(defs.count > 100, "expected > 100 declared state keys, got \(defs.count)")
+
+    var enumCount = 0
+    for (key, rawDef) in defs.sorted(by: { $0.key < $1.key }) {
+        guard let def = rawDef as? [String: Any] else { continue }
+        let entry = getSchemaEntry(key)
+        #expect(entry != nil, "declared state.yaml key \(key) returned nil from getSchemaEntry")
+        guard let entry else { continue }
+
+        let writable = (def["writable"] as? Bool) ?? true
+        #expect(entry.writable == writable, "writable mismatch for \(key)")
+        let nullable = (def["nullable"] as? Bool) ?? false
+        #expect(entry.nullable == nullable, "nullable mismatch for \(key)")
+
+        if (def["type"] as? String) == "enum" {
+            enumCount += 1
+            let values = (def["values"] as? [Any])?.compactMap { $0 as? String } ?? []
+            #expect(!values.isEmpty, "enum key \(key) has no string values")
+            for v in values {
+                let (coerced, err) = coerceValue(v, entry: entry)
+                #expect(err == nil, "enum key \(key) should accept spec value \(v)")
+                #expect(coerced as? String == v)
+            }
+            let (_, badErr) = coerceValue("__not_a_spec_enum_value__", entry: entry)
+            #expect(badErr == "enum_value_not_in_values",
+                    "enum key \(key) must reject values outside its spec enum")
+            let (_, nullErr) = coerceValue(nil, entry: entry)
+            if nullable {
+                #expect(nullErr == nil, "nullable enum key \(key) should accept nil")
+            } else {
+                #expect(nullErr == "null_on_non_nullable",
+                        "non-nullable enum key \(key) must reject nil")
+            }
+        }
+    }
+    #expect(enumCount >= 13, "expected at least 13 spec enum keys, got \(enumCount)")
+
+    // Gradient panel enum keys written via set: { gradient_type: ..., gradient_method: ..., gradient_stroke_sub_mode: ... }
+    let gradPanel = try #require(ws.panel("gradient_panel_content"))
+    let gradState = try #require(gradPanel["state"] as? [String: Any])
+    for (globalKey, panelField) in [
+        ("gradient_type", "type"),
+        ("gradient_method", "method"),
+        ("gradient_stroke_sub_mode", "stroke_sub_mode"),
+    ] {
+        let fieldDef = try #require(gradState[panelField] as? [String: Any])
+        let values = (fieldDef["values"] as? [Any])?.compactMap { $0 as? String } ?? []
+        let entry = getSchemaEntry(globalKey)
+        #expect(entry != nil, "gradient key \(globalKey) returned nil from getSchemaEntry")
+        if let entry {
+            for v in values {
+                let (coerced, err) = coerceValue(v, entry: entry)
+                #expect(err == nil, "\(globalKey) should accept \(v)")
+                #expect(coerced as? String == v)
+            }
+            let (_, badErr) = coerceValue("__not_a_spec_enum_value__", entry: entry)
+            #expect(badErr == "enum_value_not_in_values", "\(globalKey) must reject bogus enum")
+        }
+    }
+
+    // applySetSchemadriven with bundle-declared enum keys
+    let store = makeStore()
+    var diags: [Diagnostic] = []
+    applySetSchemadriven(["last_boolean_op": "union", "align_to": "artboard"],
+                         store: store, diagnostics: &diags)
+    #expect(diags.isEmpty)
+    #expect(store.get("last_boolean_op") as? String == "union")
+    #expect(store.get("align_to") as? String == "artboard")
+
+    var badDiags: [Diagnostic] = []
+    applySetSchemadriven(["last_boolean_op": "bogus_op"], store: store, diagnostics: &badDiags)
+    #expect(badDiags.count == 1)
+    #expect(badDiags[0].reason == "enum_value_not_in_values")
+
+    #expect(getSchemaEntry("no_such_state_key_r470") == nil)
+}

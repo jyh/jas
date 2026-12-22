@@ -122,7 +122,8 @@ fn declared_entry(def: &serde_json::Value) -> SchemaEntry {
         _ => FieldType::String,
     };
     let nullable = def.get("nullable").and_then(|n| n.as_bool()).unwrap_or(false);
-    SchemaEntry { field_type, nullable, writable: true }
+    let writable = def.get("writable").and_then(|w| w.as_bool()).unwrap_or(true);
+    SchemaEntry { field_type, nullable, writable }
 }
 
 /// Look up the schema entry for a global `state:` field by name.
@@ -201,7 +202,8 @@ pub fn get_entry(key: &str) -> Option<SchemaEntry> {
         "boolean_divide_remove_unpainted" => Some(SchemaEntry::new(Bool, false, true)),
         "boolean_apply_simplify_after_op" => Some(SchemaEntry::new(Bool, false, true)),
         "boolean_simplify_precision" => Some(SchemaEntry::new(Number, false, true)),
-        "last_boolean_op" => Some(SchemaEntry::new(String, true, true)),
+        "last_boolean_op" => crate::interpreter::workspace::Workspace::load()
+            .and_then(|w| w.state_defs().get(key).map(declared_entry)),
         // Internal — writable: false
         "_drag_pane" => Some(SchemaEntry::new(String, true, false)),
         "_drag_offset_x" => Some(SchemaEntry::new(Number, false, false)),
@@ -491,6 +493,56 @@ mod tests {
     fn fill_color_is_writable() {
         let entry = get_entry("fill_color").unwrap();
         assert!(entry.writable);
+    }
+
+    #[test]
+    fn every_declared_enum_key_validates_against_spec_values() {
+        let ws = crate::interpreter::workspace::Workspace::load()
+            .expect("embedded workspace.json must load");
+        let defs = ws.state_defs().as_object()
+            .expect("workspace state definitions must be an object");
+        let mut enum_count = 0usize;
+        for (key, def) in defs {
+            if def.get("type").and_then(|t| t.as_str()) != Some("enum") {
+                continue;
+            }
+            enum_count += 1;
+            let entry = match set_key_home(key) {
+                SetKeyHome::Typed(e) | SetKeyHome::Declared(e) => e,
+                SetKeyHome::Unknown => panic!("declared enum key {key:?} returned SetKeyHome::Unknown"),
+            };
+            let values = def.get("values").and_then(|v| v.as_array())
+                .unwrap_or_else(|| panic!("enum key {key:?} missing values"));
+            for v in values {
+                if let Some(s) = v.as_str() {
+                    assert_eq!(
+                        coerce_value(&json!(s), &entry),
+                        Ok(json!(s)),
+                        "enum key {key:?} should accept spec value {s:?}",
+                    );
+                }
+            }
+            assert_eq!(
+                coerce_value(&json!("__not_a_spec_enum_value__"), &entry),
+                Err("enum_value_not_in_values"),
+                "enum key {key:?} must reject values outside its spec enum",
+            );
+            let nullable = def.get("nullable").and_then(|n| n.as_bool()).unwrap_or(false);
+            if nullable {
+                assert_eq!(
+                    coerce_value(&serde_json::Value::Null, &entry),
+                    Ok(serde_json::Value::Null),
+                    "nullable enum key {key:?} should accept null",
+                );
+            } else {
+                assert_eq!(
+                    coerce_value(&serde_json::Value::Null, &entry),
+                    Err("null_on_non_nullable"),
+                    "non-nullable enum key {key:?} must reject null",
+                );
+            }
+        }
+        assert!(enum_count >= 13, "expected at least 13 spec enum keys, got {enum_count}");
     }
 
     // --- unknown key ---
