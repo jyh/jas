@@ -1705,6 +1705,8 @@ class Row626CssAndGroupInheritanceTest(absltest.TestCase):
         self.assertEqual(r_rst.visibility, Visibility.PREVIEW)
         self.assertAlmostEqual(r_rst.fill.opacity, 1.0, places=6)
         self.assertEqual(r_rst.stroke.linecap, LineCap.BUTT)
+
+
 class Row638RootPageScaleTest(absltest.TestCase):
     @staticmethod
     def _drawing(root_attrs: str) -> str:
@@ -1809,6 +1811,8 @@ class Row638RootPageScaleTest(absltest.TestCase):
         # Mask subtree is cropped by a clip Mask whose rect x = -0.1 * vp_w = -0.1 * 144.0 = -14.4 pt.
         self.assertIsNotNone(r.mask.subtree.mask)
         self.assertAlmostEqual(r.mask.subtree.mask.subtree.x, -14.4, places=4)
+
+
 class TspanFontSizeUnitsTest(absltest.TestCase):
     """`<tspan font-size="...">` accepts SVG length units and percentages without raising."""
 
@@ -1832,6 +1836,8 @@ class TspanFontSizeUnitsTest(absltest.TestCase):
         self.assertAlmostEqual(sizes[2], 22.5, places=6)
         self.assertAlmostEqual(sizes[3], 13.5, places=6)
         self.assertIsNone(sizes[4])
+
+
 class ParsePointsFormatTest(absltest.TestCase):
     """SVG `points` accepts space-, comma-, and sign-separated numbers and drops odd trailing values."""
 
@@ -1851,6 +1857,8 @@ class ParsePointsFormatTest(absltest.TestCase):
         self.assertEqual(kids[1].points, ((7.5, 30.0), (30.0, 30.0), (30.0, 39.0)))
         self.assertEqual(kids[2].points, ((7.5, 45.0), (30.0, 45.0), (30.0, 54.0)))
         self.assertEqual(kids[3].points, ((7.5, 60.0), (-30.0, 60.0), (-30.0, -69.0)))
+
+
 class RgbPercentAndHslColorTest(absltest.TestCase):
     """`_parse_color` supports percentage `rgb()`, space/slash CSS Color 4 syntax, and `hsl()`."""
 
@@ -1873,6 +1881,8 @@ class RgbPercentAndHslColorTest(absltest.TestCase):
         self.assertAlmostEqual(r1.fill.color.r, 0.0, places=6)
         self.assertAlmostEqual(r1.fill.color.g, 1.0, places=6)
         self.assertAlmostEqual(r1.fill.color.b, 0.0, places=6)
+
+
 class DedupeLiveChildrenIdsTest(absltest.TestCase):
     """`dedupe_element_ids` clears duplicate ids inside `CompoundShape.operands` and `TransformedElem.child`."""
 
@@ -1887,6 +1897,8 @@ class DedupeLiveChildrenIdsTest(absltest.TestCase):
         self.assertIsNone(cs.operands[0].id)
         self.assertEqual(cs.operands[1].id, "op2")
         self.assertIsNone(r2.id)
+
+
 class InkscapeLabelNameTest(absltest.TestCase):
     """`inkscape:label` survives on `<text>`, `<textPath>`, and promoted top-level `<g>` layers."""
 

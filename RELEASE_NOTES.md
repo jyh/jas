@@ -76,20 +76,43 @@ the number that was a radius is read as one.
 
 **Pinned by:** `test_fixtures/paint/radials.json`, compared with Chrome's drawing, and
 `test_fixtures/svg_gradients/radial_fields.json`.
-## 2026-12-21 — an unsized `<symbol>` without `viewBox` clips shapes that cross its origin or viewport edges (every app)
 
-**Affects:** SVG files containing `<use href="#s">` pointing to a `<symbol>` with no `viewBox`, no `width`/`height`, and no `overflow="visible"` or `overflow="auto"`, where a shape extends into negative symbol coordinates (`x < 0` or `y < 0`) or beyond `100%` of the enclosing viewport.
+## 2026-12-22 — what a `<use>` wears stays where the use is (every app) (#1477)
 
-**What changed.** Unsized no-`viewBox` `<symbol>` instances were left completely unclipped, so shapes extending left or above the symbol's origin drew outside the browser's implicit `[0, 0, 100%, 100%]` viewport clip. They are now clipped at `[0, 0, 100%, 100%]` whenever any child crosses an edge (matching Chrome), while in-bounds symbols (such as glyph `<symbol>` definitions) continue to unfold with no added group or mask.
+**Affects:** SVG files of other programs with a `clip-path` or a `mask` on a `<use>`
+whose symbol holds one shape that is turned or moved, or one `<use>` with a place.
 
-**Pinned by:** `row627_unsized_symbol_clips_only_when_crossing_viewport` / `row627UnsizedSymbolClipsOnlyWhenCrossingViewport`, and `nested_svg_and_boxed_symbol_clip_at_their_edges` / `nestedSvgAndBoxedSymbolClipAtTheirEdges`.
-## 2026-12-21 — a line of no length with square caps draws an axis-aligned square (#1464, every app)
+**What changed.** The clip and the mask turned and moved with that shape, so the cut was
+in the wrong place. They stay in the use's own place, as in a browser. A width or a
+height of a page that is spelled with an exponent or in capitals (`1e2`, `2IN`) is read.
 
-**Affects:** SVG files with a zero-length `<line>` or `<path>` subpath (open or closed) stroked with `stroke-linecap="square"`.
+**Pinned by:** `test_fixtures/svg_symbols/unsized_symbols.json` and
+`test_fixtures/svg_css/spellings.json`, compared with Chrome's drawing.
 
-**What changed.** Direct2D and PDF left zero-length square-cap subpaths blank, and CoreGraphics rotated them into a 45-degree diamond. Every backend now opens zero-length square-cap subpaths into a tiny horizontal segment before stroking so each draws an upright `stroke-width × stroke-width` square in the same single stroke pass (faded once without double-painting overlaps), matching Chrome.
+## 2026-12-21 — a symbol with no size is cut at its edges, as in a browser (every app) (#1462)
 
-**Pinned by:** `test_fixtures/paint/strokes.json` (`a_zero_length_line_with_square_caps`, `a_zero_length_path_with_square_caps`, `a_zero_length_closed_path_with_square_caps`, `a_zero_length_line_with_square_caps_faded`) and `split_zero_length_subpaths_extracts_dots_and_keeps_real_subpaths`.
+**Affects:** SVG files of other programs with a `<use>` of a `<symbol>` that has no
+`viewBox`, no width or height, and no `overflow` of `visible` or `auto`, where a shape
+reaches left of or above the symbol's own origin, or past the width or height of the page.
+
+**What changed.** Such a shape was drawn whole. It is cut at the symbol's edges, as a
+browser cuts it. A symbol whose shapes stay inside opens as it did, layer for layer.
+
+**Pinned by:** `row627_unsized_symbol_clips_only_when_crossing_viewport` and its Swift
+twin, and `test_fixtures/svg_symbols/unsized_symbols.json`.
+
+## 2026-12-21 — a dot is a square under square caps, and fades once (every app) (#1464)
+
+**Affects:** drawings with a line of no length (`M x y L x y`, `M x y Z`) in a path or
+a `<line>`, stroked with square caps, or with round caps and faded over another line of
+the same path.
+
+**What changed.** Under square caps such a dot was missing in a PDF and on Windows, and
+a square on its corner on a Mac. It is an upright square, as wide as the stroke, in
+every app. On the web a faded dot that lay on a line of its own path was painted twice,
+so it was darker there; it is painted once, with the line.
+
+**Pinned by:** `test_fixtures/paint/strokes.json` (the cases named `zero_length`).
 
 ## 2026-12-21 — a coloured word's own underline takes the word's colour (every app) (#1456)
 
