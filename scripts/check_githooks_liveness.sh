@@ -116,6 +116,30 @@ check_repo() {
 }
 
 # ------------------------------------------------------------------ self-test
+# ---- the self-test's git environment (the block of salt #882 and jas-spec #25, by hand) ---------------------------
+# git hands a hook GIT_* variables: every commit hook gets GIT_INDEX_FILE, and in a linked worktree GIT_DIR as well; any caller can
+# export either. `git -C <lab>` and `git init <dir>` do not override them: every init, config and commit below would act on THAT
+# repository or index. So every GIT_* variable but the identity ones is dropped before the first git call (a READ too: a planted GIT_DIR answers a rev-parse for the victim), and the drop is
+# proven twice: a VICTIM repository is planted in GIT_DIR and GIT_INDEX_FILE and the drop runs again, and the FIRST drop is proven by an
+# OUTER repository, written by hand (no git call, so no guard of its own), exported before it. Both must be byte-identical at the verdict.
+drop_git_env() {
+  for _gv in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    case "$_gv" in
+      GIT_AUTHOR_NAME|GIT_AUTHOR_EMAIL|GIT_AUTHOR_DATE) ;;
+      GIT_COMMITTER_NAME|GIT_COMMITTER_EMAIL|GIT_COMMITTER_DATE) ;;
+      *) unset "$_gv" ;;
+    esac
+  done
+}
+victim_sum() {
+  (cd "$VICTIM" && find . -type f | LC_ALL=C sort | while IFS= read -r _vf; do
+     printf '%s ' "$_vf"; cksum < "$_vf"; done) | cksum
+}
+outer_sum() {
+  (cd "$OUTER" && find . | LC_ALL=C sort | while IFS= read -r _of; do
+     printf '%s ' "$_of"; if [ -f "$_of" ]; then cksum < "$_of"; else echo; fi; done) | cksum
+}
+
 selftest() {
   me=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
   tmp=$(mktemp -d) || { echo "self-test: mktemp failed" >&2; exit 2; }
@@ -130,6 +154,24 @@ selftest() {
     esac
   }
   trap cleanup EXIT
+
+  # ---- plant the OUTER repository and the VICTIM, then drop (see the block above) ----------------------------------------
+  OUTER="$tmp/outer"
+  mkdir -p "$OUTER/.git/objects" "$OUTER/.git/refs/heads" && printf 'ref: refs/heads/main\n' > "$OUTER/.git/HEAD" \
+    || { echo "FAIL: the OUTER repository could not be written, so the first drop is unproven" >&2; exit 2; }
+  OUTER_BEFORE=$(outer_sum)
+  GIT_DIR="$OUTER/.git"; GIT_INDEX_FILE="$OUTER/.git/index"
+  export GIT_DIR GIT_INDEX_FILE
+  drop_git_env
+  VICTIM="$tmp/victim"
+  git init -q "$VICTIM" \
+    && git -C "$VICTIM" -c user.name=victim -c user.email=victim@example.invalid -c commit.gpgsign=false \
+         commit -q --allow-empty -m "the victim's only commit" \
+    || { echo "FAIL: the victim repository could not be built, so the git environment is unproven" >&2; exit 2; }
+  VICTIM_BEFORE=$(victim_sum)
+  GIT_DIR="$VICTIM/.git"; GIT_INDEX_FILE="$VICTIM/.git/index"
+  export GIT_DIR GIT_INDEX_FILE
+  drop_git_env
 
   good='#!/bin/sh
 PY=
@@ -291,6 +333,12 @@ sys.exit(0)
       echo "   the 100755 rule is justified by the POSIX host, not by this one.)"
     fi
   fi
+
+  # The victim and the outer repository planted above must be untouched (see "the self-test's git environment").
+  [ "$(victim_sum)" = "$VICTIM_BEFORE" ] \
+    || { echo "FAIL: the self-test WROTE to the repository GIT_DIR named (the planted victim changed): a git call inherited the caller's GIT_* variables" >&2; fail=$((fail + 1)); }
+  [ "$(outer_sum)" = "$OUTER_BEFORE" ] \
+    || { echo "FAIL: the self-test WROTE to the OUTER repository planted before the first drop: a git call before the victim's export inherited GIT_*" >&2; fail=$((fail + 1)); }
 
   if [ "$fail" -eq 0 ]; then
     echo "self-test: PASS — a clean hooks dir passes; four distinct holes each\n            fail; and rule A's premise is DRIVEN on this platform, not assumed"
