@@ -90,6 +90,13 @@ pub(crate) fn string(text: &str) -> String {
     out
 }
 
+/// Whether a character can be encoded by the standard WinAnsi faces without
+/// falling back to a question mark.
+pub(crate) fn can_encode(c: char) -> bool {
+    if c == '?' { return true; }
+    spelled(&c.to_string()).chars().all(|ch| ch == '?' || code(ch) != b'?')
+}
+
 /// The width of each letter from 0x20 on, in thousandths of the size, as the
 /// faces' metrics files say. A slanted Helvetica is as wide as an upright one.
 #[rustfmt::skip]
