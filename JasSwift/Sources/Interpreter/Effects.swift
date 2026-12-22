@@ -1745,8 +1745,14 @@ func gradientPanelValues(_ g: Gradient) -> [String: Any] {
 /// stop list, against the spec's seed table.
 public func applyGradientPanelToSelection(store: StateStore, controller: Controller, key: String? = nil) {
     let fillOnTop = (store.get("fill_on_top") as? Bool) ?? true
-    // The panel shows a tile's gradient also where nothing is selected.
+    // The panel shows a tile's gradient also where nothing is selected, and
+    // before the Gradient panel has first rendered (`setPanel` is a no-op on
+    // an uninitialised scope).
     if key == gradientValueKey, let whole = gradientFromLibrary(store.get(gradientValueKey)) {
+        if !store.hasPanel("gradient_panel_content") {
+            store.initPanel("gradient_panel_content",
+                            defaults: WorkspaceData.load()?.panelStateDefaults("gradient_panel_content") ?? [:])
+        }
         for (field, value) in gradientPanelValues(whole) { store.setPanel("gradient_panel_content", field, value) }
     }
     var g: Gradient
