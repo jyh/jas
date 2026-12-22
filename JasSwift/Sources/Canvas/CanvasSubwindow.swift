@@ -864,14 +864,24 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
             }
         }
     } else {
-        var lines = shape.exact
         let dashes = stroke.dashAlignAnchors && !stroke.dashPattern.isEmpty
-        if dashes || cut != nil {
-            let path = CGMutablePath()
-            buildCGPath(path, dashes ? DashRenderer.expandDashedStroke(path: drawn, dashArray: stroke.dashPattern, alignAnchors: true).flatMap { $0 } : drawn)
-            lines = path
-        }
         let side = stroke.on(closed: isClosedPath(shape.cmds))
+        let width = side == .center ? stroke.width : stroke.width * 2
+        let expanded = dashes ? DashRenderer.expandDashedStroke(path: drawn, dashArray: stroke.dashPattern, alignAnchors: true).flatMap { $0 } : drawn
+        // Row 629: CoreGraphics strokes a zero-length square-cap subpath as a
+        // 45-degree rotated diamond instead of an axis-aligned square. Open
+        // zero-length square-cap subpaths into tiny horizontal segments so
+        // CoreGraphics strokes upright `w × w` squares in the same single pass.
+        let (opened, openedChanged): ([PathCommand], Bool) =
+            (cap == .square && width > 0 && width.isFinite) ? openZeroLengthSquareSubpaths(expanded, width: width) : (expanded, false)
+        let lines: CGPath
+        if dashes || cut != nil || openedChanged {
+            let path = CGMutablePath()
+            buildCGPath(path, opened)
+            lines = path
+        } else {
+            lines = shape.exact
+        }
         ctx.saveGState()
         // On one side: twice as wide, and the other side clipped away.
         switch side {
@@ -884,7 +894,7 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
             ctx.addRect(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
             ctx.clip(using: .evenOdd)
         }
-        setStroke(ctx, stroke, width: side == .center ? stroke.width : stroke.width * 2, cap: cap)
+        setStroke(ctx, stroke, width: width, cap: cap)
         ctx.addPath(lines)
         if let gradient {
             // The outline of the line is new geometry, wound one way all round.
@@ -1118,6 +1128,88 @@ private func buildCGPath(_ path: CGMutablePath, _ cmds: [PathCommand]) {
     }
 }
 
+/// Open zero-length subpaths that have at least one segment or close into a
+/// tiny horizontal segment `[moveTo(x - h, y), lineTo(x + h, y)]` (`h = width * 1e-4`, and no less than 1e-4)
+/// so CoreGraphics strokes an upright `w × w` square in the same single stroke
+/// pass. Mirrors Rust `painter::open_zero_length_subpaths` for `LineCap::Square`.
+private func openZeroLengthSquareSubpaths(_ cmds: [PathCommand], width: Double) -> ([PathCommand], Bool) {
+    let eps = 1e-9
+    let h = max(width * 1e-4, 1e-4)
+    func same(_ a: (Double, Double), _ x: Double, _ y: Double) -> Bool {
+        hypot(x - a.0, y - a.1) <= eps
+    }
+    var out: [PathCommand]? = nil
+    var i = 0
+    while i < cmds.count {
+        guard case .moveTo(let sx, let sy) = cmds[i] else {
+            out?.append(cmds[i])
+            i += 1
+            continue
+        }
+        let start = (sx, sy)
+        let subStart = i
+        i += 1
+        var hasSeg = false
+        var closed = false
+        var zero = true
+        subpathLoop: while i < cmds.count {
+            switch cmds[i] {
+            case .moveTo:
+                break subpathLoop
+            case .closePath:
+                hasSeg = true
+                closed = true
+                i += 1
+                break subpathLoop
+            case .lineTo(let x, let y), .smoothQuadTo(let x, let y):
+                hasSeg = true
+                if !same(start, x, y) { zero = false }
+                i += 1
+            case .quadTo(let x1, let y1, let x, let y):
+                hasSeg = true
+                if !same(start, x1, y1) || !same(start, x, y) { zero = false }
+                i += 1
+            case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+                hasSeg = true
+                if !same(start, x1, y1) || !same(start, x2, y2) || !same(start, x, y) { zero = false }
+                i += 1
+            case .smoothCurveTo(let x2, let y2, let x, let y):
+                hasSeg = true
+                if !same(start, x2, y2) || !same(start, x, y) { zero = false }
+                i += 1
+            case .arcTo(_, _, _, _, _, let x, let y):
+                hasSeg = true
+                if !same(start, x, y) { zero = false }
+                i += 1
+            }
+        }
+        if closed {
+            while i < cmds.count, case .closePath = cmds[i] {
+                i += 1
+            }
+        }
+        if hasSeg && zero {
+            if out == nil {
+                out = Array(cmds[..<subStart])
+            }
+            out?.append(.moveTo(sx - h, sy))
+            out?.append(.lineTo(sx + h, sy))
+            if i < cmds.count {
+                if case .moveTo = cmds[i] {
+                } else {
+                    out?.append(.moveTo(sx, sy))
+                }
+            }
+        } else if out != nil {
+            out?.append(contentsOf: cmds[subStart..<i])
+        }
+    }
+    if let out {
+        return (out, true)
+    }
+    return (cmds, false)
+}
+
 // MARK: - Character-panel attribute parsing (mirrors Rust / OCaml / Python canvas)
 
 /// Parse a CSS length string in "pt". Returns `nil` for empty /
@@ -1230,7 +1322,8 @@ func movedRanges(_ v: Text) -> [MovedRange] {
         let m = makeMeasurer(family: t.fontFamily ?? v.fontFamily,
                              weight: t.fontWeight ?? v.fontWeight,
                              style: t.fontStyle ?? v.fontStyle, size: size)
-        let ws = letterWidths(t.content, m)
+        let shown = applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content)
+        let ws = letterWidths(shown, m)
         let width = ws.reduce(0, +)
         let dxPx = (t.dx ?? 0) * size
         let end = at + ws.count
@@ -1451,10 +1544,11 @@ func movedLettersBox(_ v: Text) -> (left: Double, top: Double, width: Double, he
 /// Where the caret is drawn in the text's own frame: its top and bottom points.
 /// Mirrors Rust `TypeTool::caret`.
 func caretLine(_ v: Text, _ layout: TextLayout, _ insertion: Int) -> (top: (Double, Double), bottom: (Double, Double)) {
+    let drawnPos = CaseMap(text: v).toDrawn(insertion)
     if isNudged(v) {
-        return movedCaret(v, movedRanges(v), insertion)
+        return movedCaret(v, movedRanges(v), drawnPos)
     }
-    let (x, baseline, _) = layout.cursorXY(insertion)
+    let (x, baseline, _) = layout.cursorXY(drawnPos)
     let size = v.fontSize * parseBaselineShift(v.baselineShift, fontSize: v.fontSize).0, scale = letterScale(v)
     let cx = v.x + x * scale.h
     return ((cx, v.y + (baseline - 0.8 * size) * scale.v), (cx, v.y + (baseline + 0.2 * size) * scale.v))
@@ -3875,6 +3969,9 @@ class CanvasNSView: NSView {
         // renders here; TypeTool converts its doc-space caret into
         // screen-space inside its own drawOverlay.
         if let toolCtx = toolContext {
+            // What is selected NOW: an event, or a click in the Artboards panel, may
+            // have changed it since the tool was handed it (row 643).
+            activeTool.setDocumentFacts(artboardToolFacts(toolCtx.model))
             activeTool.drawOverlay(toolCtx, ctx)
         }
         // SH-5: record what this paint rendered so the next updateNSView can
@@ -4096,7 +4193,9 @@ class CanvasNSView: NSView {
             case "x":
                 // Toggle fillOnTop
                 if !hasCmd {
-                    controller?.model.fillOnTop.toggle()
+                    // As a click on the other square: the store too, where a tool and
+                    // a panel's click read it (row 364).
+                    if let model = controller?.model { fillStrokeSquareClick(isFill: !model.fillOnTop, model: model) }
                 } else {
                     super.keyDown(with: event)
                 }

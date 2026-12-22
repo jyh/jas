@@ -143,6 +143,9 @@ flate2 = "1"
 # ops, O(1) structure-sharing clone, sorted iteration, WASM-clean. Backs the
 # Model's `IdIndex` so undo snapshots carry the index in O(1).
 rpds = "1.2"
+# Extended grapheme cluster stepping (UAX #29) for text editing arrows/backspace/delete
+# (Row 644); already in Cargo.lock.
+unicode-segmentation = "1.13"
 wasm-bindgen = { version = "0.2", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }

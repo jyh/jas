@@ -1,0 +1,75 @@
+{
+  "_doc": "Two spellings of one drawing, which every port reads alike: the document of `svg` is the document of `twin`. A colour whose parenthesis nobody closed (CSS closes it at the end), a colour or a fade that is not a number, and a page's width and height as SVG spells a length (an exponent, a unit in capitals, and the units a page has nothing to measure by). Found by a random run of the reference beside Rust (rows 638 and 642).",
+  "cases": [
+    {
+      "name": "a_colour_nobody_closed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(1 2 3\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(1,2,3)\"/></svg>"
+    },
+    {
+      "name": "a_faded_colour_nobody_closed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(10% 20% 30% / 50%\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgba(10%,20%,30%,.5)\"/></svg>"
+    },
+    {
+      "name": "a_colour_of_nan_is_no_colour",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(nan,1,2)\" stroke=\"hsl(nan, 50%, 50%)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"bogus\" stroke=\"bogus\"/></svg>"
+    },
+    {
+      "name": "a_colour_of_inf_is_no_colour",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(inf,1,2)\" stroke=\"hsl(inf, 50%, 50%)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"bogus\" stroke=\"bogus\"/></svg>"
+    },
+    {
+      "name": "a_colour_of_infinity_is_no_colour",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(-infinity,1,2)\" stroke=\"hsl(-infinity, 50%, 50%)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"bogus\" stroke=\"bogus\"/></svg>"
+    },
+    {
+      "name": "an_opacity_of_nan_is_no_colour",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(1 2 3 / nan)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"bogus\"/></svg>"
+    },
+    {
+      "name": "a_page_size_with_an_exponent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"300px\" height=\"1e2\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"300\" height=\"100\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>"
+    },
+    {
+      "name": "a_page_size_with_an_exponent_and_a_unit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"2E+0in\" height=\"10e-1in\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"2in\" height=\"1in\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>"
+    },
+    {
+      "name": "a_page_size_in_capitals",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"2IN\" height=\"72PT\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"2in\" height=\"1in\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>"
+    },
+    {
+      "name": "a_page_size_of_percent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"50%\" height=\"50%\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>"
+    },
+    {
+      "name": "a_page_size_of_10em",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"10em\" height=\"10em\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>"
+    },
+    {
+      "name": "a_page_size_of_2ex",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"2ex\" height=\"2ex\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>"
+    },
+    {
+      "name": "a_page_size_of_auto",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"auto\" height=\"auto\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>"
+    },
+    {
+      "name": "a_page_size_of_nothing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\" width=\"\" height=\"\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\"><rect x=\"1\" y=\"2\" width=\"3\" height=\"4\" fill=\"red\" stroke=\"blue\" stroke-width=\".5\"/></svg>"
+    }
+  ]
+}

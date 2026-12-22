@@ -577,6 +577,14 @@ A leaf's `style.size`, a number, is its width AND its height (`int(size)` each).
 replaces the kind's width and height from A.5. `style.width`, `style.min_width` and
 `style.height` still apply after it, as they do to a kind's size.
 
+**A tile's named size (2026-12-22).** A leaf's own `size`, beside its `type`, is a name:
+`small` 16, `medium` 32, `large` 64, and until the list views are drawn `small_list` 16
+and `large_list` 64. It is read in the leaf's scope, as a bound text is, goes before
+`style.size`, and any other value is no size. Two leaves declare one, the gradient tile
+and the library swatch, each as `{{panel.thumbnail_size}}`. No pass read it, so the plan
+gave a gradient tile 32 x 24 and a swatch 16 whatever the menu said. The web and macOS
+renderers read it through the plan's own function (`named_size`, `namedSize`).
+
 **Why:** a positioned leaf (B.8) needs its declared size, and the rule cannot be scoped to
 positioned leaves without the contract reading "size counts only when positioned". The
 census of 2026-10-12 (compiled bundle): 91 flow leaves in 11 panels declare a size, and 69

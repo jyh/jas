@@ -125,20 +125,7 @@ impl Drop for UserUnitScope {
 /// `None` for relative units (`%`, `em`, `ex`) and anything unparseable:
 /// those say nothing about paper size.
 fn absolute_length_px(s: &str) -> Option<f64> {
-    let s = s.trim();
-    let split = s.find(|c: char| c.is_ascii_alphabetic() || c == '%').unwrap_or(s.len());
-    let (num, unit) = s.split_at(split);
-    let v: f64 = num.trim().parse().ok()?;
-    let per = match unit.trim() {
-        "" | "px" => 1.0,
-        "in" => 96.0,
-        "cm" => 96.0 / 2.54,
-        "mm" => 96.0 / 25.4,
-        "pt" => 96.0 / 72.0,
-        "pc" => 16.0,
-        _ => return None,
-    };
-    Some(v * per)
+    foreign::length(s, f64::NAN, f64::NAN).filter(|v| v.is_finite())
 }
 
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
@@ -3210,10 +3197,12 @@ fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
     if let Some(v) = &t.font_style {
         attrs.push_str(&format!(" font-style=\"{}\"", escape_xml(v)));
     }
-    if let Some(v) = &t.text_decoration
-        && !v.is_empty()
-    {
-        let joined = v.join(" ");
+    if let Some(v) = &t.text_decoration {
+        let joined = if v.is_empty() {
+            "none".to_string()
+        } else {
+            v.join(" ")
+        };
         attrs.push_str(&format!(
             " text-decoration=\"{}\"",
             escape_xml(&joined)
@@ -3645,17 +3634,19 @@ fn parse_color(s: &str) -> Option<Color> {
     let parts: Vec<&str> = inner.trim_end_matches(')')
         .split([',', ' ', '\t', '/']).filter(|p| !p.is_empty()).collect();
     if parts.len() < 3 { return None; }
+    // Rust reads `nan` and `inf` as numbers; a colour has none of them.
+    let number = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
     let part = |i: usize, whole: f64| -> Option<f64> {
         match parts[i].strip_suffix('%') {
-            Some(p) => Some(p.parse::<f64>().ok()? / 100.0),
-            None => Some(parts[i].parse::<f64>().ok()? / whole),
+            Some(p) => Some(number(p)? / 100.0),
+            None => Some(number(parts[i])? / whole),
         }
     };
     let a = if parts.len() > 3 { part(3, 1.0)? } else { 1.0 };
     match kind.trim_end().to_ascii_lowercase().as_str() {
         "rgb" | "rgba" => Some(Color::Rgb { r: part(0, 255.0)?, g: part(1, 255.0)?, b: part(2, 255.0)?, a }),
         "hsl" | "hsla" => {
-            let hue = parts[0].strip_suffix("deg").unwrap_or(parts[0]).parse::<f64>().ok()?.rem_euclid(360.0);
+            let hue = number(parts[0].strip_suffix("deg").unwrap_or(parts[0]))?.rem_euclid(360.0);
             let (sat, light) = (part(1, 100.0)?.clamp(0.0, 1.0), part(2, 100.0)?.clamp(0.0, 1.0));
             // CSS Color 4, 7.1.
             let at = |n: f64| {
@@ -4836,8 +4827,72 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
     Some(Mask { subtree: Box::new(subtree), clip: true, invert: false, disabled: false, linked: true, unlink_transform: None })
 }
 
+fn max_transform_scale(tf: Option<Transform>) -> f64 {
+    match tf {
+        Some(t) => t.a.hypot(t.b).max(t.c.hypot(t.d)),
+        None => 1.0,
+    }
+}
+
+fn max_stroke_pad(elem: &Element) -> f64 {
+    let own_pad = elem
+        .stroke()
+        .map(|s| {
+            let half = s.width * 0.5;
+            match s.linejoin {
+                LineJoin::Miter => half * s.miter_limit.max(1.0),
+                LineJoin::Round | LineJoin::Bevel => half,
+            }
+        })
+        .unwrap_or(0.0);
+    let child_pad = match elem {
+        Element::Group(g) => g.children.iter().map(|c| max_stroke_pad(c)).fold(0.0, f64::max),
+        Element::Layer(l) => l.children.iter().map(|c| max_stroke_pad(c)).fold(0.0, f64::max),
+        Element::Live(super::live::LiveVariant::Transformed(t)) => {
+            max_stroke_pad(&t.child) * max_transform_scale(Some(t.matrix))
+        }
+        Element::Line(_)
+        | Element::Rect(_)
+        | Element::Ellipse(_)
+        | Element::Polyline(_)
+        | Element::Polygon(_)
+        | Element::Path(_)
+        | Element::Text(_)
+        | Element::TextPath(_)
+        | Element::Live(_) => 0.0,
+    };
+    own_pad.max(child_pad) * max_transform_scale(elem.common().transform)
+}
+
+fn element_fits_in_rect(elem: &Element, rx: f64, ry: f64, rw: f64, rh: f64) -> bool {
+    let child_fits = |c: &Element| -> bool {
+        let (x, y, w, h) = transformed_element_bounds(c);
+        let pad = max_stroke_pad(c);
+        x.is_finite()
+            && y.is_finite()
+            && w.is_finite()
+            && h.is_finite()
+            && x - pad >= rx
+            && y - pad >= ry
+            && x + w + pad <= rx + rw
+            && y + h + pad <= ry + rh
+    };
+    match elem {
+        Element::Group(g) => g.children.iter().all(|c| child_fits(c)),
+        Element::Layer(l) => l.children.iter().all(|c| child_fits(c)),
+        _ => child_fits(elem),
+    }
+}
+
+fn soft_symbol_crosses_viewport(node: &XmlNode, wide: f64, tall: f64) -> bool {
+    let Some(elem) = parse_element(node) else {
+        return false;
+    };
+    !element_fits_in_rect(&elem, 0.0, 0.0, pt(wide), pt(tall))
+}
+
 fn resolve_vp_clip(node: &XmlNode) -> Option<Mask> {
-    let raw = node.attrs.get(foreign::VP_CLIP)?.trim();
+    let raw = node.attrs.get(foreign::VP_CLIP).map(|s| s.trim())?;
     if raw == "empty" {
         return Some(Mask {
             subtree: Box::new(Element::Group(GroupElem {
@@ -4854,10 +4909,12 @@ fn resolve_vp_clip(node: &XmlNode) -> Option<Mask> {
         });
     }
     let mut parts = raw.split_whitespace();
-    let cx: f64 = parts.next()?.parse().ok()?;
-    let cy: f64 = parts.next()?.parse().ok()?;
-    let cw: f64 = parts.next()?.parse().ok()?;
-    let ch: f64 = parts.next()?.parse().ok()?;
+    let (cx, cy, cw, ch) = (
+        parts.next()?.parse::<f64>().ok()?,
+        parts.next()?.parse::<f64>().ok()?,
+        parts.next()?.parse::<f64>().ok()?,
+        parts.next()?.parse::<f64>().ok()?,
+    );
     if !(cx.is_finite() && cy.is_finite() && cw.is_finite() && ch.is_finite() && cw > 0.0 && ch > 0.0) {
         return None;
     }
@@ -5852,12 +5909,12 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     flatten_deep_groups(&mut root);
     let _miter = DefaultMiterScope::enter(if is_old_jas_svg(&root) { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
+    let _unit = UserUnitScope::enter(root_unit);
     foreign::settle(&mut root, root_unit);
     // Row 574: `<use>` expansion during `foreign::settle` can compose shallow
     // definitions into >64 nested groups; flatten a second time (fast no-op
     // when depth <= 64).
     flatten_deep_groups(&mut root);
-    let _unit = UserUnitScope::enter(root_unit);
     let _gradients = StdGradientScope::enter(&root);
     let _masks = SvgMasksScope::enter(&root);
     let artboards = parse_artboards(&root);
@@ -11342,6 +11399,75 @@ mod clip_path_and_mask_save_tests {
     }
 
     #[test]
+    fn row627_unsized_symbol_clips_only_when_crossing_viewport() {
+        // Unsized no-viewBox <symbol> whose shape crosses left/top of origin (0,0) clips to [0,0,100,100].
+        let neg = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="-10" y="-10" width="60" height="60" fill="#000"/></symbol></defs><use id="t" href="#s" x="30" y="30"/></svg>"##);
+        let (t, _) = find_with_parent(&neg.layers, "t").expect("t");
+        let m = t.common().mask.as_ref().expect("unsized symbol crossing origin must clip");
+        assert!(m.clip && !m.invert);
+        assert!(
+            matches!(m.subtree.as_ref(), Element::Rect(r) if r.x.abs() < 1e-3 && r.y.abs() < 1e-3 && (r.width - 75.0).abs() < 1e-3 && (r.height - 75.0).abs() < 1e-3),
+            "expected [0,0,75,75] pt clip rect, got {:?}", m.subtree
+        );
+
+        // Unsized no-viewBox <symbol> whose shape crosses right edge (> 100% page width) also clips.
+        let far = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="50" y="10" width="80" height="20" fill="#000"/></symbol></defs><use id="t" href="#s" transform="scale(0.5)"/></svg>"##);
+        let (t, _) = find_with_parent(&far.layers, "t").expect("t");
+        let m = t.common().mask.as_ref().expect("unsized symbol crossing far edge must clip");
+        assert!(matches!(m.subtree.as_ref(), Element::Rect(r) if (r.width - 75.0).abs() < 1e-3 && (r.height - 75.0).abs() < 1e-3));
+
+        // overflow="visible" and overflow="auto" disable clipping on unsized symbols.
+        for ov in ["visible", "auto"] {
+            let doc = svg_to_document(&format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s" overflow="{ov}"><rect x="-10" y="-10" width="60" height="60" fill="#000"/></symbol></defs><use id="t" href="#s" x="30" y="30"/></svg>"##
+            ));
+            let (t, _) = find_with_parent(&doc.layers, "t").expect("t");
+            assert!(t.common().mask.is_none(), "overflow={ov} must not clip");
+        }
+
+        // Unsized no-viewBox <symbol> whose single shape fits inside [0,0,100,100] gains no group and no mask.
+        let fit = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><path d="M 10 10 L 30 10 L 30 30 Z" fill="#000"/></symbol></defs><use id="t" href="#s" x="20" y="20"/></svg>"##);
+        let (t, _) = find_with_parent(&fit.layers, "t").expect("t");
+        assert!(t.common().mask.is_none(), "in-bounds unsized symbol must not gain a mask");
+        assert!(matches!(t, Element::Path(_)), "in-bounds single-child unsized symbol must fold to bare Path, got {:?}", t);
+
+        // Thick round-join stroke 1.5 widths inside the edge must NOT trigger clipping
+        // (miter limit applies only to miter joins).
+        let round_join = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="15" y="15" width="70" height="70" fill="none" stroke="#000" stroke-width="10" stroke-linejoin="round" stroke-miterlimit="10"/></symbol></defs><use id="t" href="#s"/></svg>"##);
+        let (t, _) = find_with_parent(&round_join.layers, "t").expect("t");
+        assert!(t.common().mask.is_none(), "round-join stroke well inside edge must not clip");
+    }
+
+    #[test]
+    fn svg_unsized_symbols_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/unsized_symbols.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid unsized_symbols.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 19);
+        each_twin(cases);
+    }
+
+    /// Every pair of a corpus of twins, and all that differ, not the first.
+    fn each_twin(cases: &[serde_json::Value]) {
+        let read = |c: &serde_json::Value, k: &str| crate::geometry::test_json::document_to_test_json(&svg_to_document(c[k].as_str().unwrap()));
+        let wrong: Vec<String> = cases.iter().filter_map(|c| {
+            let (got, want) = (read(c, "svg"), read(c, "twin"));
+            (got != want).then(|| format!("{}\n  got  {got}\n  want {want}", c["name"]))
+        }).collect();
+        assert!(wrong.is_empty(), "{} of {} differ from their twins:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    }
+
+    /// Rows 638 and 642: two spellings of one drawing.
+    #[test]
+    fn svg_spellings_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 14);
+        each_twin(cases);
+    }
+
+    #[test]
     fn svg_css_cascade_corpus() {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
@@ -11637,5 +11763,49 @@ mod clip_path_and_mask_save_tests {
                 assert!(mask.subtree.common().transform.is_none(), "{name}: subtree must not absorb undo transform");
             }
         }
+    }
+
+    #[test]
+    fn tspan_text_decoration_none_preserved_on_save() {
+        let svg = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">"#,
+            r#"<g><text x="1" y="9" font-family="sans-serif" font-size="16""#,
+            r#" text-decoration="underline" fill="rgb(0,0,0)" stroke="none""#,
+            r#" xml:space="preserve">"#,
+            r#"<tspan text-decoration="none">plain</tspan>"#,
+            r#"<tspan>under</tspan>"#,
+            r#"<tspan text-decoration="line-through">strike</tspan>"#,
+            r#"</text></g></svg>"#,
+        );
+        let doc = svg_to_document(svg);
+        let Element::Text(t) = &*doc.layers[0].children().unwrap()[0] else {
+            panic!("expected Text");
+        };
+        assert_eq!(t.tspans[0].text_decoration, Some(vec![]));
+        assert_eq!(t.tspans[1].text_decoration, None);
+        assert_eq!(t.tspans[2].text_decoration, Some(vec!["line-through".to_string()]));
+
+        let saved = document_to_svg(&doc);
+        assert!(
+            saved.contains(r#"<tspan text-decoration="none">plain</tspan>"#),
+            "saved SVG dropped text-decoration=\"none\":\n{saved}"
+        );
+        assert!(saved.contains("<tspan>under</tspan>"), "saved:\n{saved}");
+        assert!(
+            saved.contains(r#"<tspan text-decoration="line-through">strike</tspan>"#),
+            "saved:\n{saved}"
+        );
+
+        let reopened = svg_to_document(&saved);
+        let Element::Text(rt) = &*reopened.layers[0].children().unwrap()[0] else {
+            panic!("expected Text after reopen");
+        };
+        assert_eq!(rt.tspans[0].text_decoration, Some(vec![]));
+        assert_eq!(rt.tspans[1].text_decoration, None);
+        assert_eq!(rt.tspans[2].text_decoration, Some(vec!["line-through".to_string()]));
+        assert_eq!(
+            crate::geometry::test_json::document_to_test_json(&reopened),
+            crate::geometry::test_json::document_to_test_json(&doc)
+        );
     }
 }

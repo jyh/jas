@@ -72,6 +72,7 @@ shortcuts:
   - { key: "S",            action: select_tool,      params: { tool: scale } }
   - { key: "R",            action: select_tool,      params: { tool: rotate } }
   - { key: "I",            action: select_tool,      params: { tool: eyedropper } }
+  - { key: "G",            action: select_tool,      params: { tool: gradient } }
   - { key: "Z",            action: select_tool,      params: { tool: zoom } }
   - { key: "H",            action: select_tool,      params: { tool: hand } }
   - { key: "Shift+O",      action: select_tool,      params: { tool: artboard } }

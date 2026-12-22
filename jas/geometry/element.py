@@ -513,7 +513,9 @@ def gradient_place(data: dict) -> dict:
     gradient goes, out of its JSON. A spread nobody knows is a pad."""
     def number(key: str, default: float | None) -> float | None:
         v = data.get(key)
-        return default if v is None else float(v)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            return float(v)
+        return default
     spread = data.get("spread_method")
     return {
         "radius": number("radius", 100.0),
@@ -521,7 +523,10 @@ def gradient_place(data: dict) -> dict:
         "center_y": number("center_y", 0.5),
         "focus_x": number("focus_x", None),
         "focus_y": number("focus_y", None),
-        "spread_method": next((s for s in SpreadMethod if s.value == spread), SpreadMethod.PAD),
+        "spread_method": (
+            next((s for s in SpreadMethod if s.value == spread), SpreadMethod.PAD)
+            if isinstance(spread, str) else SpreadMethod.PAD
+        ),
     }
 
 

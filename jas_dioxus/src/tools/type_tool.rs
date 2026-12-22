@@ -96,11 +96,12 @@ impl TypeTool {
     pub(crate) fn caret(&self, model: &Model) -> Option<((f64, f64), (f64, f64))> {
         let (t, lay) = self.build_layout(model)?;
         let insertion = self.session.as_ref()?.insertion;
+        let drawn_pos = crate::algorithms::text_runs::CaseMap::for_text(&t).to_drawn(insertion);
         if crate::algorithms::text_runs::is_nudged(&t) {
             let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
-            return Some(crate::algorithms::text_runs::moved_caret(&t, &ranges, insertion));
+            return Some(crate::algorithms::text_runs::moved_caret(&t, &ranges, drawn_pos));
         }
-        let (x, baseline, _) = lay.cursor_xy(insertion);
+        let (x, baseline, _) = lay.cursor_xy(drawn_pos);
         let size = t.font_size * crate::algorithms::text_runs::baseline_shift(&t).map_or(1.0, |(s, _)| s);
         let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
         let cx = t.x + x * h;
@@ -122,12 +123,13 @@ impl TypeTool {
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((t, lay)) = self.build_layout(model) else { return 0; };
         let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
+        let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
         if crate::algorithms::text_runs::is_nudged(&t) {
             let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
-            return crate::algorithms::text_runs::moved_hit_test(&t, &ranges, x, y);
+            return cm.to_source(crate::algorithms::text_runs::moved_hit_test(&t, &ranges, x, y));
         }
         let (h, v) = crate::algorithms::text_runs::letter_scale(&t);
-        lay.hit_test((x - t.x) / h, (y - t.y) / v)
+        cm.to_source(lay.hit_test((x - t.x) / h, (y - t.y) / v))
     }
 
     /// Re-apply the session's content to the model document, as one change of
@@ -580,44 +582,48 @@ impl CanvasTool for TypeTool {
             }
             "ArrowLeft" => {
                 let s = self.session.as_mut().unwrap();
-                let new_pos = s.insertion.saturating_sub(1);
+                let new_pos = super::text_edit::prev_grapheme_scalar(&s.content, s.insertion);
                 s.set_insertion(new_pos, mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
             }
             "ArrowRight" => {
                 let s = self.session.as_mut().unwrap();
-                let new_pos = s.insertion + 1;
+                let new_pos = super::text_edit::next_grapheme_scalar(&s.content, s.insertion);
                 s.set_insertion(new_pos, mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
             }
             "ArrowUp" | "ArrowDown" => {
-                let Some((_, lay)) = self.build_layout(model) else { return true; };
+                let Some((t, lay)) = self.build_layout(model) else { return true; };
+                let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
                 let s = self.session.as_mut().unwrap();
-                let new_pos = if key == "ArrowUp" {
-                    lay.cursor_up(s.insertion)
+                let drawn = cm.to_drawn(s.insertion);
+                let next_drawn = if key == "ArrowUp" {
+                    lay.cursor_up(drawn)
                 } else {
-                    lay.cursor_down(s.insertion)
+                    lay.cursor_down(drawn)
                 };
-                s.set_insertion(new_pos, mods.shift);
+                s.set_insertion(cm.to_source(next_drawn), mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
             }
             "Home" => {
-                let Some((_, lay)) = self.build_layout(model) else { return true; };
+                let Some((t, lay)) = self.build_layout(model) else { return true; };
+                let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
                 let s = self.session.as_mut().unwrap();
-                let line = lay.line_for_cursor(s.insertion);
-                let new_pos = lay.lines[line].start;
+                let line = lay.line_for_cursor(cm.to_drawn(s.insertion));
+                let new_pos = cm.to_source(lay.lines[line].start);
                 s.set_insertion(new_pos, mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
             }
             "End" => {
-                let Some((_, lay)) = self.build_layout(model) else { return true; };
+                let Some((t, lay)) = self.build_layout(model) else { return true; };
+                let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
                 let s = self.session.as_mut().unwrap();
-                let line = lay.line_for_cursor(s.insertion);
-                let new_pos = lay.lines[line].end;
+                let line = lay.line_for_cursor(cm.to_drawn(s.insertion));
+                let new_pos = cm.to_source(lay.lines[line].end);
                 s.set_insertion(new_pos, mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
@@ -627,7 +633,7 @@ impl CanvasTool for TypeTool {
 
         // Printable character. Filter out single-key control keys we don't
         // want to insert (anything multi-character that wasn't matched).
-        if key.chars().count() == 1 && !mods.cmd() {
+        if super::text_edit::is_single_grapheme(key) && !mods.cmd() {
             self.session.as_mut().unwrap().insert(key);
             self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
             self.sync_to_model(model);
@@ -743,7 +749,9 @@ impl CanvasTool for TypeTool {
 
         // Selection rectangles.
         if session.has_selection() {
-            let (lo, hi) = session.selection_range();
+            let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
+            let (src_lo, src_hi) = session.selection_range();
+            let (lo, hi) = (cm.to_drawn(src_lo), cm.to_drawn(src_hi));
             ctx.set_fill_style_str(&sel_color);
             if crate::algorithms::text_runs::is_nudged(&t) {
                 let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
@@ -1855,5 +1863,183 @@ cd</text>"#;
         }
 
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// Row 625: after a letter that expands to two in capitals (`ß` -> `SS`),
+    /// the caret at the end of `straße` stands at the end of its line, a press
+    /// there types after the last letter, and a press before the final `E`
+    /// types before `e` (not after it).
+    #[test]
+    fn row625_caret_and_press_after_sharp_s_in_capitals() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let mut model = Model::new(doc, None);
+        let Element::Text(t) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
+        let mut tool = TypeTool::new();
+        // Open session with caret after the last source char ("straße" = 6 chars, "STRASSE" = 7 drawn chars).
+        tool.begin_session_existing(&mut model, vec![0, 0], &t, 6);
+        let (_, lay) = tool.build_layout(&model).unwrap();
+        let line_end_x = t.x + lay.lines[0].width;
+        let ((cx, _), _) = tool.caret(&model).unwrap();
+        assert!(
+            (cx - line_end_x).abs() < 1e-4,
+            "caret after 'straße' in capitals must stand at end of line ({line_end_x}), got {cx}"
+        );
+
+        // Press at the end of the line -> types after 'e'.
+        let mid_y = t.y + lay.lines[0].top + lay.lines[0].height * 0.5;
+        tool.on_press(&mut model, line_end_x - 1.0, mid_y, false, false);
+        tool.on_release(&mut model, line_end_x - 1.0, mid_y, false, false);
+        tool.on_key_event(&mut model, "!", KeyMods::default());
+        let Element::Text(after_end) = model.document().get_element(&vec![0, 0]).unwrap() else { panic!("no text") };
+        assert_eq!(after_end.content(), "straße!", "press at end of line must type after last letter");
+
+        // Fresh session: press at the start of the last letter 'E' (glyph 6 of "STRASSE") -> types before 'e'.
+        let doc2 = crate::geometry::svg::svg_to_document(svg);
+        let mut model2 = Model::new(doc2, None);
+        let mut tool2 = TypeTool::new();
+        let e_left_x = t.x + lay.glyphs[6].x + 1.0;
+        tool2.on_press(&mut model2, e_left_x, mid_y, false, false);
+        tool2.on_release(&mut model2, e_left_x, mid_y, false, false);
+        tool2.on_key_event(&mut model2, "!", KeyMods::default());
+        let Element::Text(after_mid) = model2.document().get_element(&vec![0, 0]).unwrap() else { panic!("no text") };
+        assert_eq!(after_mid.content(), "straß!e", "press on left edge of final 'E' must type before 'e'");
+
+        // Multi-line Home/End and ArrowUp/ArrowDown keep source indices exact across `ß` -> `SS`.
+        let multi_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">straße\nstraße</text></g></svg>";
+        let mut model3 = Model::new(crate::geometry::svg::svg_to_document(multi_svg), None);
+        let Element::Text(t3) = model3.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
+        let mut tool3 = TypeTool::new();
+        tool3.begin_session_existing(&mut model3, vec![0, 0], &t3, 0);
+        tool3.on_key_event(&mut model3, "End", KeyMods::default());
+        assert_eq!(tool3.session().unwrap().insertion, 6, "End on line 1 lands at source index 6 (after 'e')");
+        tool3.on_key_event(&mut model3, "ArrowDown", KeyMods::default());
+        assert_eq!(tool3.session().unwrap().insertion, 13, "ArrowDown from end of line 1 lands at end of line 2 (source index 13)");
+        tool3.on_key_event(&mut model3, "Home", KeyMods::default());
+        assert_eq!(tool3.session().unwrap().insertion, 7, "Home on line 2 lands at source index 7 (start of line 2)");
+        tool3.on_key_event(&mut model3, "ArrowUp", KeyMods::default());
+        assert_eq!(tool3.session().unwrap().insertion, 0, "ArrowUp from start of line 2 lands at source index 0");
+    }
+
+    /// Row 625: ArrowUp/ArrowDown map back to source indices mid-line (`ßab\nßab`),
+    /// moved text (`dx`) measures cased letters and maps caret/press/selection, and
+    /// `draw_overlay` paints selection highlights under the mapped drawn letter alone.
+    #[test]
+    fn row625_up_down_moved_text_and_overlay_selection_mapped() {
+        use crate::geometry::element::Transform;
+        use crate::painter::PathCommand;
+        use crate::painter::recording::{Command, RecordingPainter};
+
+        // 1. Mid-line ArrowUp / ArrowDown across `ß` -> `SS`:
+        //    "ßab\nßab" -> source indices: line 1 = 0('ß') 1('a') 2('b') 3('\n'),
+        //    line 2 = 4('ß') 5('a') 6('b') 7(end). After 'a' on line 2 is source 6;
+        //    Up must land after 'a' on line 1 (source 2), Down back to source 6.
+        let ud_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">ßab\nßab</text></g></svg>";
+        let mut ud_model = Model::new(crate::geometry::svg::svg_to_document(ud_svg), None);
+        let Element::Text(ud_t) = ud_model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
+        let mut ud_tool = TypeTool::new();
+        ud_tool.begin_session_existing(&mut ud_model, vec![0, 0], &ud_t, 6);
+        ud_tool.on_key_event(&mut ud_model, "ArrowUp", KeyMods::default());
+        assert_eq!(ud_tool.session().unwrap().insertion, 2, "ArrowUp after 'a' on line 2 must land after 'a' on line 1 (source 2)");
+        ud_tool.on_key_event(&mut ud_model, "ArrowDown", KeyMods::default());
+        assert_eq!(ud_tool.session().unwrap().insertion, 6, "ArrowDown after 'a' on line 1 must land after 'a' on line 2 (source 6)");
+
+        // 2. Drawn selection on plain text ("straße" in capitals, last letter 'e' = source 5..6):
+        //    blue selection rect must cover glyph 6 ('E') alone, not glyph 5 ('S').
+        let plain_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#;
+        let mut p_model = Model::new(crate::geometry::svg::svg_to_document(plain_svg), None);
+        let Element::Text(pt) = p_model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
+        let mut p_tool = TypeTool::new();
+        p_tool.begin_session_existing(&mut p_model, vec![0, 0], &pt, 5);
+        p_tool.session.as_mut().unwrap().set_insertion(6, true);
+        let (_, p_lay) = p_tool.build_layout(&p_model).unwrap();
+        let mut rec = RecordingPainter::new();
+        {
+            let mut ctx = OverlayCtx::new(&mut rec);
+            p_tool.draw_overlay(&p_model, &mut ctx);
+            ctx.finish();
+        }
+        let sel_rects: Vec<_> = rec.commands().iter().filter_map(|c| match c {
+            Command::FillRect { rect, .. } => Some(*rect),
+            _ => None,
+        }).collect();
+        assert_eq!(sel_rects.len(), 1, "expected 1 selection rect, got {sel_rects:?}");
+        let want_x = pt.x + p_lay.glyphs[6].x;
+        let want_w = p_lay.lines[0].width - p_lay.glyphs[6].x;
+        assert!(
+            (sel_rects[0].x - want_x).abs() < 1e-3 && (sel_rects[0].w - want_w).abs() < 1e-3,
+            "selection for last letter 'e' must sit under glyph 6 ('E': x={want_x}, w={want_w}), got {:?}",
+            sel_rects[0]
+        );
+
+        // 3. Moved text (`dx` on second tspan): measured in cased letters ("STR" + "ASSE"),
+        //    caret at source 6 at end of 'E', press on left half of 'E' types before 'e',
+        //    and drawn selection for (5, 6) covers only moved 'E'.
+        let moved_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">str<tspan dx="0.5em">aße</tspan></text></g></svg>"#;
+        let m_doc = crate::geometry::svg::svg_to_document(moved_svg);
+        let mut m_model = Model::new(m_doc, None);
+        let Element::Text(mt) = m_model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no moved text") };
+        assert!(crate::algorithms::text_runs::is_nudged(&mt), "tspan with dx must be nudged");
+        let ranges = crate::algorithms::text_runs::moved_ranges(&mt, &crate::text_measure::face_measurer);
+        assert_eq!(ranges.len(), 2);
+        assert_eq!((ranges[0].start, ranges[0].end, ranges[1].start, ranges[1].end), (0, 3, 3, 7),
+                   "moved_ranges must measure cased letters ('STR' + 'ASSE' = 7 drawn chars)");
+        let r1 = &ranges[1];
+        let e_left = mt.x + r1.transform.apply_point(r1.edges[3], 0.0).0;
+        let e_right = mt.x + r1.transform.apply_point(r1.edges[4], 0.0).0;
+        let mid_y = mt.y + r1.transform.apply_point(0.0, -0.3 * r1.size).1;
+
+        let mut m_tool = TypeTool::new();
+        m_tool.begin_session_existing(&mut m_model, vec![0, 0], &mt, 6);
+        let ((mcx, _), _) = m_tool.caret(&m_model).unwrap();
+        assert!(
+            (mcx - e_right).abs() < 1e-3,
+            "moved text caret at source 6 must stand at right edge of 'E' ({e_right}), got {mcx}"
+        );
+
+        // Drawn selection for last letter 'e' (source 5..6) on moved text.
+        m_tool.session.as_mut().unwrap().set_insertion(5, false);
+        m_tool.session.as_mut().unwrap().set_insertion(6, true);
+        let mut m_rec = RecordingPainter::new();
+        {
+            let mut ctx = OverlayCtx::new(&mut m_rec);
+            m_tool.draw_overlay(&m_model, &mut ctx);
+            ctx.finish();
+        }
+        let mut stack = vec![Transform::IDENTITY];
+        let mut xs: Vec<f64> = Vec::new();
+        for cmd in m_rec.commands() {
+            match cmd {
+                Command::PushState { transform } => {
+                    let cur = stack.last().copied().unwrap_or(Transform::IDENTITY);
+                    stack.push(cur.multiply(transform));
+                }
+                Command::PopState => { stack.pop(); }
+                Command::FillPath { path, .. } => {
+                    let cur = stack.last().copied().unwrap_or(Transform::IDENTITY);
+                    for pc in path {
+                        if let PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } = *pc {
+                            xs.push(cur.apply_point(x, y).0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let sel_min_x = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let sel_max_x = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (sel_min_x - e_left).abs() < 1e-3 && (sel_max_x - e_right).abs() < 1e-3,
+            "moved text selection for 'e' must span [{e_left}, {e_right}], got [{sel_min_x}, {sel_max_x}]"
+        );
+
+        // Press on left half of moved 'E' -> types before 'e'.
+        let mut m_model2 = Model::new(crate::geometry::svg::svg_to_document(moved_svg), None);
+        let mut m_tool2 = TypeTool::new();
+        m_tool2.on_press(&mut m_model2, e_left + 1.0, mid_y, false, false);
+        m_tool2.on_release(&mut m_model2, e_left + 1.0, mid_y, false, false);
+        m_tool2.on_key_event(&mut m_model2, "!", KeyMods::default());
+        let Element::Text(m_after) = m_model2.document().get_element(&vec![0, 0]).unwrap() else { panic!("no text") };
+        assert_eq!(m_after.content(), "straß!e", "press on left half of moved 'E' must type before 'e'");
     }
 }

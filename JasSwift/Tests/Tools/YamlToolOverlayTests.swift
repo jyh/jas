@@ -267,3 +267,77 @@ private func loadTool(_ id: String) -> YamlTool? {
         #expect(model.document.artboards[0].x == (live ? 60 : 0), "control: the artboard itself")
     }
 }
+
+/// What the Gradient tool draws over the drawing, against the reference's places
+/// on the screen (test_fixtures/gradient_tool/overlay.json), read from the pixels
+/// at one and at two a point: a white mark at each handle, a line or an oval
+/// between them, nothing beyond them, and nothing at all where nothing has handles.
+/// Rust reads the same corpus (`gradient_tool_overlay_corpus`).
+@Test func gradientToolOverlayCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures")
+    let read = { (p: String) in try String(contentsOf: root.appendingPathComponent(p), encoding: .utf8) }
+    let corpus = try #require(JSONSerialization.jsonObject(with: Data(read("gradient_tool/overlay.json").utf8)) as? [String: Any])
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 13)
+    for c in cases {
+        let name = c["name"] as? String ?? "?"
+        let from = try (c["setup_test_json"] as? String).map { try testJsonToDocument(read("expected/\($0)")) }
+            ?? svgToDocument(read("svg/\(try #require(c["setup_svg"] as? String))"))
+        let paths = try #require(c["selection"] as? [[Int]])
+        let model = Model(document: from.replacing(selection: paths.map { ElementSelection(path: $0) }))
+        let view = try #require(c["view"] as? [String: Double])
+        (model.zoomLevel, model.viewOffsetX, model.viewOffsetY) = (view["zoom_level"]!, view["view_offset_x"]!, view["view_offset_y"]!)
+        model.stateStore.set("fill_on_top", c["fill_on_top"] as? Bool)
+        let tool = try #require(loadTool("gradient"))
+        let ctx = makeCtxFor(model)
+        tool.activate(ctx)
+        let marks = try #require(c["marks"] as? [String: [Double]]), oval = try #require(c["oval"] as? [[Double]])
+        for scale in [1, 2] {
+            let side = 420 * scale
+            let bmp = makeBitmapContext(side)
+            bmp.translateBy(x: 0, y: CGFloat(side)); bmp.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+            tool.drawOverlay(ctx, bmp)
+            let px = try #require(bmp.data).bindMemory(to: UInt8.self, capacity: side * side * 4)
+            func pixel(_ x: Double, _ y: Double) -> (r: UInt8, b: UInt8, a: UInt8) {
+                let i = (Int(y * Double(scale)) * side + Int(x * Double(scale))) * 4
+                return (px[i], px[i + 2], px[i + 3])
+            }
+            for (h, p) in marks {
+                let at = pixel(p[0], p[1])
+                #expect(at.r == 255 && at.a == 255, "\(name) at \(scale)x: the middle of \(h) is white")
+            }
+            for p in oval { #expect(pixel(p[0], p[1]).a > 0, "\(name) at \(scale)x: the oval passes \(p)") }
+            // Everything that is drawn lies within what is expected, and reaches it.
+            let xs = marks.values.map { $0[0] } + oval.map { $0[0] }, ys = marks.values.map { $0[1] } + oval.map { $0[1] }
+            var (x0, y0, x1, y1) = (Double.infinity, Double.infinity, -Double.infinity, -Double.infinity)
+            for y in 0..<side { for x in 0..<side where px[(y * side + x) * 4 + 3] > 0 {
+                (x0, y0) = (min(x0, Double(x) / Double(scale)), min(y0, Double(y) / Double(scale)))
+                (x1, y1) = (max(x1, Double(x) / Double(scale)), max(y1, Double(y) / Double(scale)))
+            } }
+            #expect((x1 >= x0) == !marks.isEmpty, "\(name) at \(scale)x: something is drawn")
+            guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { continue }
+            #expect(abs(x0 - left) < 8 && abs(x1 - right) < 8 && abs(y0 - top) < 8 && abs(y1 - bottom) < 8,
+                    "\(name) at \(scale)x: drawn in \((x0, y0, x1, y1)), not \((left, top, right, bottom))")
+        }
+    }
+}
+
+/// The handles are those of the paint that is on top when the FRAME is drawn: no
+/// event reaches the tool between the choice and the frame (row 643's fault, of
+/// another fact). Rust: `the_gradient_tool_shows_and_edits_the_paint_on_top`.
+@Test func theGradientHandlesFollowThePaintOnTopWithNoEvent() throws {
+    let tool = try #require(loadTool("gradient"))
+    let gradient = try #require(parseGradient(["type": "linear", "angle": 0]))
+    let model = Model(document: Document(layers: [Layer(children: [
+        withStrokeGradient(.rect(Rect(x: 40, y: 40, width: 60, height: 40, stroke: Stroke(color: .black, width: 2))), strokeGradient: gradient)])],
+        selectedLayer: 0, selection: [ElementSelection(path: [0, 0])]))
+    let ctx = makeCtxFor(model)
+    tool.activate(ctx)
+    for fillOnTop in [true, false, true] {
+        model.stateStore.set("fill_on_top", fillOnTop)
+        let bmp = makeBitmapContext(128)
+        tool.drawOverlay(ctx, bmp)
+        #expect((inkPixelCount(bmp, 128) > 0) == !fillOnTop, "the \(fillOnTop ? "fill" : "stroke") is on top")
+    }
+}

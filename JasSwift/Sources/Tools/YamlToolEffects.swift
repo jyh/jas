@@ -1281,6 +1281,35 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
+    // doc.gradient.probe_hit: { x, y, reach, alt }. The Gradient tool's press
+    // (GRADIENT_TOOL.md, *Hit test*): the handle under the page point (x, y),
+    // within `reach` screen points of it, to tool.gradient.handle, or null.
+    effects["doc.gradient.probe_hit"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let p = (x: evalNumber(args["x"], store: store, ctx: ctx), y: evalNumber(args["y"], store: store, ctx: ctx))
+        let hit = gradientHandleAt(model.document, fillOnTop: store.get("fill_on_top") as? Bool ?? true, p,
+                                   reach: evalNumber(args["reach"], store: store, ctx: ctx) / model.zoomLevel,
+                                   alt: evalBool(args["alt"], store: store, ctx: ctx))
+        store.setTool("gradient", "handle", hit?.rawValue)
+        return nil
+    }
+
+    // doc.gradient.drag: { handle, press_x, press_y, x, y, reach, shift }. What
+    // a drag from the press to (x, y) says, onto the document as it was at the
+    // press. `handle` null: the drag began on none.
+    effects["doc.gradient.drag"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let n = { (k: String) in evalNumber(args[k], store: store, ctx: ctx) }
+        var handle: GradientHandle?
+        if case .string(let name) = evalExprAsValue(args["handle"], store: store, ctx: ctx) {
+            handle = GradientHandle(rawValue: name)
+        }
+        gradientDragTo(model, fillOnTop: store.get("fill_on_top") as? Bool ?? true, handle: handle,
+                       press: (n("press_x"), n("press_y")), to: (n("x"), n("y")),
+                       shift: evalBool(args["shift"], store: store, ctx: ctx), reach: n("reach") / model.zoomLevel)
+        return nil
+    }
+
     // doc.path.probe_partial_hit — { x, y, hit_radius?, shift }. Hit
     // priority: handle on selected Path (→ "handle"), any unlocked CP
     // (→ "moving_pending" plus selection update), else "marquee".
@@ -1531,10 +1560,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // press latched nothing. ARTBOARD_TOOL.md §Click-to-activate.
     effects["doc.artboard.click_narrow"] = { _, _, store in
         let abCtx = (store.evalContext()["tool"] as? [String: Any])?["artboard"] as? [String: Any]
-        if let id = abCtx?["click_narrows"] as? String {
-            artboardsPanelWrite(model, "artboards_panel_selection", [id])
-            artboardsPanelWrite(model, "panel_selection_anchor", id)
-        }
+        if let id = abCtx?["click_narrows"] as? String { artboardSelectOnly(model, id) }
         return nil
     }
 
@@ -1548,8 +1574,9 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     for (effect, commit) in [("doc.artboard.duplicate_apply", false), ("doc.artboard.duplicate_commit", true)] {
         effects[effect] = { spec, ctx, store in
             guard let args = spec as? [String: Any] else { return nil }
-            artboardDuplicate(model: model, store: store,
-                              drag: ArtboardDrag(args, store: store, ctx: ctx), commit: commit)
+            let copy = artboardDuplicate(model: model, store: store,
+                                         drag: ArtboardDrag(args, store: store, ctx: ctx), commit: commit)
+            if commit, let copy { artboardSelectOnly(model, copy) }
             return nil
         }
     }
@@ -1619,6 +1646,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // Undoable create: editDocument self-brackets (joins the owner txn if
         // open). Mirrors Rust artboard_create_commit's edit_document.
         model.editDocument(doc.replacing(artboards: newAbs))
+        artboardSelectOnly(model, newId)
         return nil
     }
 
@@ -1876,22 +1904,29 @@ private enum PathEditIdentity {
 /// leave N live elements sharing one id and break the unique-id invariant of
 /// REFERENCE_GRAPH.md §2.5. The severing case ALSO re-expresses each
 /// fragment's LINEAR gradients on its own extent — see
-/// `remapFragmentLinearGradients`, applied by the caller after this returns.
-/// Re-express `frag`'s LINEAR fill and stroke gradients on its own extent,
-/// given the `parent` bbox they were authored against. A gradient that is not
-/// linear, or a gradient-less slot, is returned untouched.
+/// `remapFragmentGradients`, applied by the caller after this returns.
+/// Re-express `frag`'s LINEAR and RADIAL fill and stroke gradients on its own
+/// local box, given the `parent` local bbox they were authored against.
+/// Freeform and gradient-less slots are returned untouched.
 ///
-/// `parent` and `fragment` must be the boxes the PAINTER resolves gradients
-/// against, which for a Path is `Element.bounds` on both the fill and the
-/// stroke arm. Mirrors Rust `remap_linear_gradients`.
-private func remapFragmentLinearGradients(
+/// `parent` and `fragment` must be the local boxes the PAINTER resolves
+/// gradients against, which for a Path is `Element.bounds` on both the fill
+/// and the stroke arm. Mirrors Rust `remap_gradients`.
+private func remapFragmentGradients(
     _ frag: Path, parent: GradientBBox, fragment: GradientBBox
 ) -> Path {
     func remapped(_ g: Gradient?) -> Gradient? {
-        guard let g = g, g.type == .linear else { return g }
-        return g.with(stops: remapLinearStops(g.stops, angleDeg: g.angle,
-                                              parent: parent,
-                                              fragment: fragment))
+        guard let g = g else { return nil }
+        switch g.type {
+        case .linear:
+            return g.with(stops: remapLinearStops(g.stops, angleDeg: g.angle,
+                                                  parent: parent,
+                                                  fragment: fragment))
+        case .radial:
+            return remapRadialGradient(g, parent: parent, fragment: fragment)
+        case .freeform:
+            return g
+        }
     }
     return Path(d: frag.d, fill: frag.fill, stroke: frag.stroke,
                 widthPoints: frag.widthPoints,
@@ -2106,8 +2141,10 @@ private func pathEraseAtRect(
                       entryTSeg: docHit.entryTSeg, entry: i.applyPoint(docHit.entry.0, docHit.entry.1),
                       exitTSeg: docHit.exitTSeg, exitPt: i.applyPoint(docHit.exitPt.0, docHit.exitPt.1))
         } ?? docHit
-        // "Fits inside the eraser" is a DOCUMENT-space size.
-        let bounds = frame.map { aabbThrough(pe.bounds, $0) } ?? pe.bounds
+        // "Fits inside the eraser" is a DOCUMENT-space size; gradients are
+        // resolved against the LOCAL bounds (`localBounds`), so keep both.
+        let localBounds = pe.bounds
+        let bounds = frame.map { aabbThrough(localBounds, $0) } ?? localBounds
         if bounds.width <= eraserSize * 2 && bounds.height <= eraserSize * 2 {
             // bbox fits inside the eraser — drop entirely.
             return []
@@ -2138,24 +2175,16 @@ private func pathEraseAtRect(
             let open = cmds.filter { if case .closePath = $0 { return false }; return true }
             var frag = pathWithCommands(pe, open, identity: identity, rings: .preserved)
             if severed {
-                // LINEAR GRADIENTS ARE REMAPPED on the severing arm (S-2,
-                // ruled 2026-07-26). A gradient carries no position -- a
-                // linear one resolves angle + stops against the element's
-                // OWN bbox centre and half-diagonal -- so a fragment that
-                // inherited the parent's stops verbatim re-fitted the
-                // whole ramp to its own smaller box.
-                //
-                // Only the severing arm needs this. A single surviving
-                // fragment is the 1 -> 1 case, which the Theseus law owns;
-                // changing it is a separate ruling. RADIAL is deliberately
-                // left alone (its centre is forced to the bbox centre and
-                // the model has nowhere to record an anchor; JYH accepted
-                // the recentre) and FREEFORM paints nothing. Mirrors
-                // Rust's remap_linear_gradients call site.
+                // LINEAR and RADIAL GRADIENTS ARE REMAPPED on the severing arm
+                // (S-2, row 633): linear stops re-express on the fragment's
+                // span, and radial place fields (`centerX`, `centerY`,
+                // `focusX`, `focusY`, `radius`) re-express on the fragment's
+                // local box so the oval stays in place. FREEFORM paints
+                // nothing. Mirrors Rust's `remap_gradients` call site.
                 let fb = Element.path(frag).bounds
-                frag = remapFragmentLinearGradients(
+                frag = remapFragmentGradients(
                     frag,
-                    parent: (bounds.x, bounds.y, bounds.width, bounds.height),
+                    parent: (localBounds.x, localBounds.y, localBounds.width, localBounds.height),
                     fragment: (fb.x, fb.y, fb.width, fb.height))
             }
             out.append(.path(frag))
@@ -4507,6 +4536,13 @@ private func artboardsPanelWrite(_ model: Model, _ key: String, _ value: Any?) {
     store.setPanel(artboardsPanelScope, key, value)
 }
 
+/// `id` is the whole selection and the anchor (a plain click, ARTBOARDS.md
+/// §Selection semantics). Mirrors Rust `artboard_select_only`.
+private func artboardSelectOnly(_ model: Model, _ id: String) {
+    artboardsPanelWrite(model, "artboards_panel_selection", [id])
+    artboardsPanelWrite(model, "panel_selection_anchor", id)
+}
+
 /// True iff `inner` (an element's bbox) is fully contained in
 /// `outer` (an artboard's bounds). ≤ comparison so elements
 /// touching the artboard edge count as contained.
@@ -4940,11 +4976,14 @@ private func duplicateArtboardSubtree(
     }
 }
 
-private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDrag, commit: Bool) {
+///
+/// Answers with the copy's id: at the release it is the selected artboard
+/// (§Selection coupling).
+private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDrag, commit: Bool) -> String? {
     guard let sourceId = artboardToolId(store, "duplicate_source_id"),
           let copyId = artboardToolId(store, "hit_artboard_id"),
           let source = model.document.artboards.first(where: { $0.id == sourceId })
-    else { return }
+    else { return nil }
     let (dx, dy) = drag.displacement(commit: commit)
     artboardDragWrite(model, commit: commit) { doc in
         // T4: a layer gains children and keeps everything else, `id` included.
@@ -4971,6 +5010,7 @@ private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDr
             videoRulerPixelAspectRatio: source.videoRulerPixelAspectRatio)
         return doc.replacing(layers: layers, artboards: doc.artboards + [copy])
     }
+    return copyId
 }
 
 /// doc.artboard.delete_panel_selected — at-least-one invariant

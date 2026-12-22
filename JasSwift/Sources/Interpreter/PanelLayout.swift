@@ -489,7 +489,7 @@ public enum PanelLayout {
         let t = nodeType(n)
         let st = style(n)
         // B.9: a declared size is the leaf's width and height.
-        let size = sizeI(n)
+        let size = sizeI(n, ctx)
         let h = resolveDim(st["height"], 0) ?? size ?? kindHeight(t)
         let fill = isFill(t)
         var w: Int
@@ -527,21 +527,36 @@ public enum PanelLayout {
         return (w, h, fill)
     }
 
-    /// B.9: a leaf's `style.size` (a number), truncated; else nil.
-    private static func sizeI(_ n: [String: Any]) -> Int? {
-        numI(style(n)["size"])
+    /// B.9: a tile's `size` by its name, in points, read in the node's scope as
+    /// a bound text is; nil when it declares none that is known. The one reader:
+    /// the plan's, and the app's tile, swatch and wrapping row. The two list
+    /// views are drawn as thumbnails until their rows are (GRADIENT.md).
+    static func namedSize(_ n: [String: Any], _ ctx: [String: Any]) -> Int? {
+        guard let raw = n["size"] as? String else { return nil }
+        switch raw.contains("{{") ? evaluateText(raw, context: ctx) : raw {
+        case "small", "small_list": return 16
+        case "medium": return 32
+        case "large", "large_list": return 64
+        default: return nil
+        }
+    }
+
+    /// B.9: a tile's `namedSize`; else a leaf's `style.size` (a number),
+    /// truncated; else nil.
+    private static func sizeI(_ n: [String: Any], _ ctx: [String: Any]) -> Int? {
+        namedSize(n, ctx) ?? numI(style(n)["size"])
     }
 
     /// ROW 62 (STATUS-flask §703), the reference's `_leaf_h`: a leaf's height at
     /// its FINAL width `w`. A declared `height` (or B.9's `size`) is the height;
     /// else an `aspect_ratio` (width / height) gives `w / r`, rounded half away
     /// from zero; else the kind's height. Then `min_height` floors it.
-    private static func leafH(_ n: [String: Any], _ w: Int) -> Int {
+    private static func leafH(_ n: [String: Any], _ w: Int, _ ctx: [String: Any]) -> Int {
         let st = style(n)
         var h: Int
         if let d = resolveDim(st["height"], 0) {
             h = d
-        } else if let sz = sizeI(n) {
+        } else if let sz = sizeI(n, ctx) {
             h = sz
         } else if let r = aspectRatio(n) {
             h = Int((Double(w) / r).rounded(.toNearestOrAwayFromZero))
@@ -600,9 +615,9 @@ public enum PanelLayout {
 
     /// STATUS-flask 705 (2), the reference's `_stretches`: a leaf that declares
     /// no `height`, `size` or `aspect_ratio`.
-    private static func stretches(_ n: [String: Any]) -> Bool {
+    private static func stretches(_ n: [String: Any], _ ctx: [String: Any]) -> Bool {
         if isContainer(n) || nodeType(n) == "disclosure" { return false }
-        return resolveDim(style(n)["height"], 0) == nil && sizeI(n) == nil && aspectRatio(n) == nil
+        return resolveDim(style(n)["height"], 0) == nil && sizeI(n, ctx) == nil && aspectRatio(n) == nil
     }
 
     /// STATUS-flask 705 (1b), the reference's `_shrink`: shrink `nat` to sum to
@@ -826,7 +841,7 @@ public enum PanelLayout {
             // A leaf renders at its own width regardless of its slot; clamp it
             // to the width available so it cannot overrun a neighbour.
             let w = (availW > 0 && lw > availW) ? availW : lw
-            let h = leafH(n, w)
+            let h = leafH(n, w, ctx)
             return (w, h, [MItem(path: path, x: 0, y: 0, w: w, h: h, node: n, ctx: ctx)])
         }
     }
@@ -928,7 +943,7 @@ public enum PanelLayout {
         // takes the row's inner height (its declared one, else its tallest
         // child), floored by the leaf's own min_height, and sits at the top.
         let stretched = children.indices.map { k in
-            stretch != nil && !placed[k].items.isEmpty && stretches(children[k].1)
+            stretch != nil && !placed[k].items.isEmpty && stretches(children[k].1, ctx)
         }
         if stretched.contains(true) {
             let lineH: Int

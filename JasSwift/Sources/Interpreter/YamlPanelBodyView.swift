@@ -650,17 +650,13 @@ struct YamlElementView: View {
             // — the previous fixed minimum of 20pt left a ~4pt
             // horizontal gap when cells were the default 16pt
             // swatch size, which read as a wide horizontal seam.
-            let templateWidth: CGFloat = {
-                if let style = template["style"] as? [String: Any] {
-                    if let size = style["size"] as? CGFloat { return size }
-                    if let size = style["size"] as? Int { return CGFloat(size) }
-                    if let w = style["width"] as? CGFloat { return w }
-                    if let w = style["width"] as? Int { return CGFloat(w) }
-                }
-                return 16
-            }()
+            // Row 645: a tile's named size first, so four tiles of 64 do not
+            // stand 18 apart; and a column is as wide as its tile, no wider,
+            // so tiles pack from the left as they do on the web.
+            let side = wrapTileWidth(template, context)
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: templateWidth), spacing: gap)],
+                columns: [GridItem(.adaptive(minimum: side, maximum: side), spacing: gap, alignment: .topLeading)],
+                alignment: .leading,
                 spacing: gap
             ) {
                 ForEach(0..<items.count, id: \.self) { i in
@@ -2106,7 +2102,7 @@ struct YamlElementView: View {
 
     @ViewBuilder
     private func renderColorSwatch() -> some View {
-        let size = (element["style"] as? [String: Any])?["size"] as? CGFloat ?? 16
+        let size = swatchSide(element, context)
         let hollow = element["hollow"] as? Bool ?? false
 
         // The colour and the "is this an explicit none" answer, decided by
@@ -2383,14 +2379,7 @@ struct YamlElementView: View {
     /// gradient_tile — click-to-apply gradient preview.
     @ViewBuilder
     private func renderGradientTile() -> some View {
-        let sizeKey = element["size"] as? String ?? "large"
-        let sz: CGFloat = {
-            switch sizeKey {
-            case "small": return 16
-            case "medium": return 32
-            default: return 64
-            }
-        }()
+        let sz = gradientTileSide(element, context)
         let bind = element["bind"] as? [String: Any]
         let gradientExpr = bind?["gradient"] as? String
         let gradientObj = gradientExpr.flatMap { evaluateBindObject($0) } as? [String: Any]
@@ -3175,7 +3164,8 @@ struct YamlElementView: View {
         // inputs — Character panel font / language / anti-aliasing), fill
         // the parent column so widths line up. Otherwise take intrinsic
         // width so the picker doesn't balloon into empty space (Print
-        // dialog's enum dropdowns rely on this).
+        // dialog's enum dropdowns rely on this), but never more than its
+        // place gives it (row 646, the web's rows 66 (3) and 193).
         let fillsParent = (element["style"] as? [String: Any])?["width"] as? String == "100%"
         let picker = Picker("", selection: Binding<String>(
             get: { currentValue },
@@ -3193,7 +3183,7 @@ struct YamlElementView: View {
         if fillsParent {
             picker.frame(maxWidth: .infinity).padding(.trailing, 24)
         } else {
-            picker.fixedSize(horizontal: true, vertical: false)
+            NaturalWidthInItsPlace { picker }
         }
     }
 
@@ -5190,6 +5180,53 @@ struct YamlPanelBodyView: View {
             )
             .padding(4)
         }
+    }
+}
+
+// MARK: - Sizes (row 645)
+
+/// A gradient tile's side: its named size (B.9, `PanelLayout.namedSize`), else
+/// large. Twin of the web's `gradient_tile_px`.
+func gradientTileSide(_ element: [String: Any], _ context: [String: Any]) -> CGFloat {
+    CGFloat(PanelLayout.namedSize(element, context) ?? 64)
+}
+
+/// A swatch's side: its named size (B.9, as a library's swatches say it), else
+/// its `style.size`, else 16. Twin of the web's `swatch_px`.
+func swatchSide(_ element: [String: Any], _ context: [String: Any]) -> CGFloat {
+    if let named = PanelLayout.namedSize(element, context) { return CGFloat(named) }
+    return styleNumber(element, "size") ?? 16
+}
+
+/// A number of an element's `style`, or nil.
+private func styleNumber(_ element: [String: Any], _ key: String) -> CGFloat? {
+    ((element["style"] as? [String: Any])?[key] as? NSNumber).map { CGFloat($0.doubleValue) }
+}
+
+/// The width of one tile of a wrapping `foreach`, from its template.
+func wrapTileWidth(_ template: [String: Any], _ context: [String: Any]) -> CGFloat {
+    switch template["type"] as? String {
+    case "gradient_tile": return gradientTileSide(template, context)
+    case "color_swatch": return swatchSide(template, context)
+    default: return styleNumber(template, "size") ?? styleNumber(template, "width") ?? 16
+    }
+}
+
+/// A control at its natural width while its place is that wide, and at its
+/// place's width when it is not (row 646). `fixedSize` keeps the natural width
+/// whatever the place, so a menu lay over its neighbour or left the dock; and a
+/// menu with neither fills any place it is given.
+struct NaturalWidthInItsPlace: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let control = subviews.first else { return .zero }
+        let natural = control.sizeThatFits(.unspecified)
+        let width = max(0, min(natural.width, proposal.width ?? natural.width))
+        return CGSize(width: width, height: control.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

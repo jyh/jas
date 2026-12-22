@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import JasLib
@@ -80,4 +81,21 @@ private func clickColorPanel(_ id: String, _ model: Model) throws {
     try clickColorPanel("cp_solid_btn", model)
     let el = try #require(model.document.layers.first?.children.first, "the rect")
     #expect(el.fill == white, "a solid fill is already solid (got \(String(describing: el.fill)))")
+}
+
+/// The canvas's `x` key is the click on the other square: the store too. It
+/// moved only the model, so after it a tool (the Gradient tool, whose own store
+/// is told the app's) went on with the paint that was on top before.
+@MainActor @Test func theXKeyMovesTheStoresFillOnTopAndTheModels() throws {
+    let model = selectedRect(fill: white, stroke: blackStroke)
+    let view = CanvasNSView()
+    view.controller = Controller(model: model)
+    let x = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+        characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7))
+    for onTop in [false, true] {
+        view.keyDown(with: x)
+        #expect(model.fillOnTop == onTop)
+        #expect(model.stateStore.get("fill_on_top") as? Bool == onTop)
+    }
 }

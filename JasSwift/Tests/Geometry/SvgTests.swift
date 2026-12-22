@@ -3043,6 +3043,97 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Row 627: an unsized no-viewBox `<symbol>` clips to `[0, 0, 100%, 100%]` when
+/// its drawing crosses the edge (unless `overflow` is `visible` or `auto`), and
+/// leaves in-bounds symbols folded with no added group or mask.
+@Test func row627UnsizedSymbolClipsOnlyWhenCrossingViewport() throws {
+    func findId(_ nodes: [Element], _ id: String) -> Element? {
+        for n in nodes {
+            if n.id == id { return n }
+            let kids: [Element]
+            switch n {
+            case .layer(let l): kids = l.children
+            case .group(let g): kids = g.children
+            default: kids = []
+            }
+            if let hit = findId(kids, id) { return hit }
+        }
+        return nil
+    }
+    let neg = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="-10" y="-10" width="60" height="60" fill="#000"/></symbol></defs><use id="t" href="#s" x="30" y="30"/></svg>"##)
+    let nt = try #require(findId(neg.layers.map { .layer($0) }, "t"))
+    let nm = try #require(nt.mask, "unsized symbol crossing origin must clip")
+    if case .rect(let r) = nm.subtreeElement {
+        #expect(abs(r.x) < 1e-3 && abs(r.y) < 1e-3 && abs(r.width - 75.0) < 1e-3 && abs(r.height - 75.0) < 1e-3)
+    } else {
+        Issue.record("expected [0,0,75,75] pt rect clip subtree")
+    }
+
+    let far = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="50" y="10" width="80" height="20" fill="#000"/></symbol></defs><use id="t" href="#s" transform="scale(0.5)"/></svg>"##)
+    let ft = try #require(findId(far.layers.map { .layer($0) }, "t"))
+    let fm = try #require(ft.mask, "unsized symbol crossing far edge must clip")
+    if case .rect(let r) = fm.subtreeElement {
+        #expect(abs(r.width - 75.0) < 1e-3 && abs(r.height - 75.0) < 1e-3)
+    } else {
+        Issue.record("expected rect clip subtree on far-edge symbol")
+    }
+
+    for ov in ["visible", "auto"] {
+        let raw = ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s" overflow="OV"><rect x="-10" y="-10" width="60" height="60" fill="#000"/></symbol></defs><use id="t" href="#s" x="30" y="30"/></svg>"##
+            .replacingOccurrences(of: "OV", with: ov)
+        let doc = svgToDocument(raw)
+        let el = try #require(findId(doc.layers.map { .layer($0) }, "t"))
+        #expect(el.mask == nil, "overflow=\(ov) must not clip")
+    }
+
+    let fit = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><path d="M 10 10 L 30 10 L 30 30 Z" fill="#000"/></symbol></defs><use id="t" href="#s" x="20" y="20"/></svg>"##)
+    let fitEl = try #require(findId(fit.layers.map { .layer($0) }, "t"))
+    #expect(fitEl.mask == nil, "in-bounds unsized symbol must not gain a mask")
+    if case .path = fitEl {
+        // expected bare Path
+    } else {
+        Issue.record("in-bounds single-child unsized symbol must fold to bare Path, got \(fitEl)")
+    }
+
+    let roundJoin = svgToDocument(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="15" y="15" width="70" height="70" fill="none" stroke="#000" stroke-width="10" stroke-linejoin="round" stroke-miterlimit="10"/></symbol></defs><use id="t" href="#s"/></svg>"##)
+    let rjEl = try #require(findId(roundJoin.layers.map { .layer($0) }, "t"))
+    #expect(rjEl.mask == nil, "round-join stroke well inside edge must not clip")
+}
+
+/// Rows 638 and 642: `svg_css/spellings.json`, two spellings of one drawing.
+@Test func svgSpellingsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 14)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name)")
+    }
+}
+
+/// Rows 627 and 641: `svg_symbols/unsized_symbols.json`, a symbol and what its `<use>` wears.
+@Test func svgUnsizedSymbolsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_symbols/unsized_symbols.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 19)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): differs from its twin")
+    }
+}
+
 /// Row 619: `svg_css/css_cascade.json` — `<style>` cascade parity across ports.
 @Test func svgCssCascadeCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
@@ -3373,4 +3464,31 @@ private func visName(_ v: Visibility) -> String {
             #expect(sub.transform == nil, "\(name): subtree must not absorb undo transform")
         }
     }
+}
+
+@Test func tspanTextDecorationNonePreservedOnSave() {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g><text x="1" y="9" font-family="sans-serif" font-size="16" text-decoration="underline" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan text-decoration="none">plain</tspan><tspan>under</tspan><tspan text-decoration="line-through">strike</tspan></text></g></svg>
+    """
+    let doc = svgToDocument(svg)
+    guard case .text(let t) = doc.layers[0].children[0] else {
+        Issue.record("expected Text"); return
+    }
+    #expect(t.tspans[0].textDecoration == [])
+    #expect(t.tspans[1].textDecoration == nil)
+    #expect(t.tspans[2].textDecoration == ["line-through"])
+
+    let saved = documentToSvg(doc)
+    #expect(saved.contains(#"<tspan text-decoration="none">plain</tspan>"#))
+    #expect(saved.contains("<tspan>under</tspan>"))
+    #expect(saved.contains(#"<tspan text-decoration="line-through">strike</tspan>"#))
+
+    let reopened = svgToDocument(saved)
+    guard case .text(let rt) = reopened.layers[0].children[0] else {
+        Issue.record("expected Text after reopen"); return
+    }
+    #expect(rt.tspans[0].textDecoration == [])
+    #expect(rt.tspans[1].textDecoration == nil)
+    #expect(rt.tspans[2].textDecoration == ["line-through"])
+    #expect(documentToTestJson(reopened) == documentToTestJson(doc))
 }

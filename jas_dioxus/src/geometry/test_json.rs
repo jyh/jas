@@ -1516,25 +1516,28 @@ fn parse_text_decoration_field(v: &serde_json::Value) -> String {
 }
 
 fn parse_color(v: &serde_json::Value) -> Color {
+    // Missing or non-numeric alpha defaults to opaque (1.0), matching Swift
+    // and Python. Explicit `"a": 0` still yields 0.0.
+    let a = v["a"].as_f64().unwrap_or(1.0);
     match v["space"].as_str().unwrap_or("rgb") {
         "hsb" => Color::Hsb {
             h: parse_f(&v["h"]),
             s: parse_f(&v["s"]),
             b: parse_f(&v["b"]),
-            a: parse_f(&v["a"]),
+            a,
         },
         "cmyk" => Color::Cmyk {
             c: parse_f(&v["c"]),
             m: parse_f(&v["m"]),
             y: parse_f(&v["y"]),
             k: parse_f(&v["k"]),
-            a: parse_f(&v["a"]),
+            a,
         },
         _ => Color::Rgb {
             r: parse_f(&v["r"]),
             g: parse_f(&v["g"]),
             b: parse_f(&v["b"]),
-            a: parse_f(&v["a"]),
+            a,
         },
     }
 }
@@ -2328,6 +2331,53 @@ mod tests {
     }
 
     #[test]
+    fn parse_color_missing_or_wrong_type_alpha_is_opaque() {
+        // Gradient stop with missing `a`, wrong-typed `a`, non-object color,
+        // and explicit `"a": 0` control.
+        let grad_val: serde_json::Value = serde_json::json!({
+            "type": "linear",
+            "angle": 0.0,
+            "aspect_ratio": 100.0,
+            "dither": false,
+            "method": "classic",
+            "stroke_sub_mode": "within",
+            "nodes": [],
+            "stops": [
+                {"color": {"space": "rgb", "r": 1.0, "g": 0.0, "b": 0.0}, "location": 0.0, "midpoint_to_next": 50.0, "opacity": 100.0},
+                {"color": {"space": "rgb", "r": 0.0, "g": 1.0, "b": 0.0, "a": "bad"}, "location": 33.0, "midpoint_to_next": 50.0, "opacity": 100.0},
+                {"color": "not-an-object", "location": 66.0, "midpoint_to_next": 50.0, "opacity": 100.0},
+                {"color": {"space": "rgb", "r": 0.0, "g": 0.0, "b": 1.0, "a": 0.0}, "location": 100.0, "midpoint_to_next": 50.0, "opacity": 100.0}
+            ]
+        });
+        let g = parse_gradient(&grad_val).expect("parse gradient");
+        assert_eq!(g.stops[0].color.alpha(), 1.0, "missing a on stop must be opaque");
+        assert_eq!(g.stops[1].color.alpha(), 1.0, "non-numeric a on stop must be opaque");
+        assert_eq!(g.stops[2].color.alpha(), 1.0, "non-object color on stop must be opaque");
+        assert_eq!(g.stops[3].color.alpha(), 0.0, "control: explicit a=0 stays transparent");
+
+        // All three colour spaces: missing `a`, non-numeric `a`, boolean `a`, and explicit `a: 0`.
+        for (space, base) in [
+            ("rgb", serde_json::json!({"space": "rgb", "r": 0.2, "g": 0.4, "b": 0.6})),
+            ("hsb", serde_json::json!({"space": "hsb", "h": 120.0, "s": 0.5, "b": 0.8})),
+            ("cmyk", serde_json::json!({"space": "cmyk", "c": 0.1, "m": 0.2, "y": 0.3, "k": 0.4})),
+        ] {
+            assert_eq!(parse_color(&base).alpha(), 1.0, "{space}: missing a");
+
+            let mut str_a = base.clone();
+            str_a["a"] = serde_json::json!("opaque");
+            assert_eq!(parse_color(&str_a).alpha(), 1.0, "{space}: string a");
+
+            let mut bool_a = base.clone();
+            bool_a["a"] = serde_json::json!(false);
+            assert_eq!(parse_color(&bool_a).alpha(), 1.0, "{space}: bool a");
+
+            let mut zero_a = base.clone();
+            zero_a["a"] = serde_json::json!(0.0);
+            assert_eq!(parse_color(&zero_a).alpha(), 0.0, "{space}: control a=0");
+        }
+    }
+
+    #[test]
     fn empty_document() {
         let doc = Document::default();
         let json = document_to_test_json(&doc);
@@ -2630,6 +2680,55 @@ mod tests {
         // Trailing zeros are still stripped to one digit, now out to six.
         assert_eq!(fmt(2.5000004), "2.5");
         assert_eq!(fmt(1.100000), "1.1");
+    }
+
+    #[test]
+    fn canonical_json_float_corpus() {
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/canonical_json_float.json"
+        ));
+        let file: serde_json::Value = serde_json::from_str(raw).expect("parse fixture");
+        let vectors = file["vectors"].as_array().expect("vectors array");
+        assert!(!vectors.is_empty());
+        for v in vectors {
+            let name = v["name"].as_str().unwrap_or("?");
+            let input = v["input"].as_f64().expect("input is a number");
+            let canonical = v["canonical"].as_str().expect("canonical is a string");
+
+            assert_eq!(fmt(input), canonical, "vector {name}: fmt");
+
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(Element::Rect(RectElem {
+                        x: input,
+                        y: 0.0,
+                        width: 1.0,
+                        height: 1.0,
+                        rx: 0.0,
+                        ry: 0.0,
+                        fill: None,
+                        stroke: None,
+                        common: CommonProps::default(),
+                        fill_gradient: None,
+                        stroke_gradient: None,
+                    }))],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: Vec::new(),
+                ..Document::default()
+            };
+            let out = document_to_test_json(&doc);
+            assert!(
+                out.contains(&format!("\"x\":{canonical},")),
+                "vector {name}: document_to_test_json missed \"x\":{canonical} in {out}"
+            );
+            assert!(!out.contains(":-0.0,"), "vector {name}: :-0.0, in {out}");
+        }
     }
 
     #[test]

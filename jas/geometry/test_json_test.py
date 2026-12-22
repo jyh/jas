@@ -166,5 +166,78 @@ class SelectionJsonOrderTest(absltest.TestCase):
         self.assertLess(out.index("[0,1]"), out.index("[0,0]"), out)
 
 
+class CanonicalJsonFloatCorpusTest(absltest.TestCase):
+    """Shared canonical-JSON float formatting corpus
+    (`test_fixtures/algorithms/canonical_json_float.json`): 6 decimal places,
+    round half away from zero, and no `-0.0`."""
+
+    def test_canonical_json_float_corpus(self):
+        from document.document import Document
+        from geometry.element import Layer
+        from geometry.test_json import document_to_test_json
+
+        path = os.path.join(
+            _REPO_ROOT, "test_fixtures", "algorithms", "canonical_json_float.json"
+        )
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        vectors = data["vectors"]
+        self.assertTrue(vectors)
+        for v in vectors:
+            name = v["name"]
+            val = float(v["input"])
+            canonical = v["canonical"]
+            with self.subTest(vector=name):
+                self.assertEqual(_fmt(val), canonical)
+                doc = Document(layers=(Layer(children=(
+                    Rect(x=val, y=0.0, width=1.0, height=1.0),
+                )),))
+                out = document_to_test_json(doc)
+                self.assertIn(f'"x":{canonical},', out)
+                self.assertNotIn(':-0.0,', out)
+class ParseColorAlphaDefaultTest(absltest.TestCase):
+    """A color record whose `a` is missing or not a finite number defaults to
+    opaque (`1.0`) across RGB, HSB, and CMYK, while explicit `"a": 0` stays
+    transparent (`0.0`)."""
+
+    def test_missing_or_wrong_type_alpha_is_opaque_and_zero_stays_transparent(self):
+        from geometry.test_json import parse_gradient
+
+        grad = parse_gradient({
+            "type": "linear", "angle": 0.0, "aspect_ratio": 100.0,
+            "dither": False, "method": "classic", "stroke_sub_mode": "within",
+            "nodes": [],
+            "stops": [
+                {"color": {"space": "rgb", "r": 1.0, "g": 0.0, "b": 0.0},
+                 "location": 0.0, "midpoint_to_next": 50.0, "opacity": 100.0},
+                {"color": {"space": "rgb", "r": 0.0, "g": 0.0, "b": 1.0, "a": 0.0},
+                 "location": 100.0, "midpoint_to_next": 50.0, "opacity": 100.0},
+            ],
+        })
+        self.assertIsNotNone(grad)
+        self.assertEqual(grad.stops[0].color, "#ff0000")
+
+        bases = (
+            ("rgb", {"space": "rgb", "r": 0.2, "g": 0.4, "b": 0.6}),
+            ("hsb", {"space": "hsb", "h": 120.0, "s": 0.5, "b": 0.8}),
+            ("cmyk", {"space": "cmyk", "c": 0.1, "m": 0.2, "y": 0.3, "k": 0.4}),
+        )
+        for space, base in bases:
+            for label, extra, want in (
+                ("missing", {}, 1.0),
+                ("string", {"a": "bad"}, 1.0),
+                ("bool", {"a": False}, 1.0),
+                ("control_zero", {"a": 0.0}, 0.0),
+            ):
+                with self.subTest(space=space, case=label):
+                    elem = parse_element_json({
+                        "type": "rect", "x": 0.0, "y": 0.0, "width": 10.0, "height": 10.0,
+                        "rx": 0.0, "ry": 0.0, "locked": False, "opacity": 1.0, "visibility": "preview",
+                        "fill": {"color": {**base, **extra}, "opacity": 1.0},
+                        "stroke": None, "transform": None,
+                    })
+                    self.assertEqual(elem.fill.color.a, want)
+
+
 if __name__ == "__main__":
     absltest.main()

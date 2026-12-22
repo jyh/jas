@@ -19,10 +19,46 @@ public func textEditCursorVisible(_ epochMs: Double) -> Bool {
 //
 // Mirrors the design of `text_edit.rs` / `.ml` / `.py`. The session is the
 // logical state of one in-canvas editing session: which element is being
-// edited, the current content, the cursor and selection (in *char*
-// indices), undo/redo stacks, and the blink-epoch timestamp. Mouse and
-// keyboard handling live in TypeTool / TypeOnPathTool — this type only
-// owns pure operations.
+// edited, the current content, the cursor and selection (in Unicode *scalar*
+// indices, matching Rust `char`, Python `str`, and `TspanPrimitives`),
+// undo/redo stacks, and the blink-epoch timestamp. Mouse and keyboard
+// handling live in TypeTool / TypeOnPathTool — this type only owns pure
+// operations.
+
+/// Convert a clamped Unicode scalar offset (`0...s.unicodeScalars.count`)
+/// into a `String.Index` in `s`.
+public func scalarIndex(_ s: String, _ offset: Int) -> String.Index {
+    let scalars = s.unicodeScalars
+    let clamped = max(0, min(offset, scalars.count))
+    return scalars.index(scalars.startIndex, offsetBy: clamped)
+}
+
+/// Step backward by one grapheme cluster in Unicode scalar coordinates.
+public func prevGraphemeScalar(_ s: String, _ scalarOffset: Int) -> Int {
+    let target = max(0, min(scalarOffset, s.unicodeScalars.count))
+    if target == 0 { return 0 }
+    var scalars = 0
+    for ch in s {
+        let next = scalars + ch.unicodeScalars.count
+        if target <= next { return scalars }
+        scalars = next
+    }
+    return scalars
+}
+
+/// Step forward by one grapheme cluster in Unicode scalar coordinates.
+public func nextGraphemeScalar(_ s: String, _ scalarOffset: Int) -> Int {
+    let total = s.unicodeScalars.count
+    let target = max(0, min(scalarOffset, total))
+    if target >= total { return total }
+    var scalars = 0
+    for ch in s {
+        let next = scalars + ch.unicodeScalars.count
+        if target < next { return next }
+        scalars = next
+    }
+    return total
+}
 
 public enum EditTarget {
     case text
@@ -79,7 +115,7 @@ public final class TextEditSession {
         self.path = path
         self.target = target
         self.content = content
-        let n = content.count
+        let n = content.unicodeScalars.count
         let ins = max(0, min(insertion, n))
         self.insertion = ins
         self.anchor = ins
@@ -153,8 +189,8 @@ public final class TextEditSession {
 
     private func deleteSelectionInner() {
         let (lo, hi) = selectionRange
-        let lower = content.index(content.startIndex, offsetBy: lo)
-        let upper = content.index(content.startIndex, offsetBy: hi)
+        let lower = scalarIndex(content, lo)
+        let upper = scalarIndex(content, hi)
         content.removeSubrange(lower..<upper)
         insertion = lo
         anchor = lo
@@ -164,13 +200,13 @@ public final class TextEditSession {
     public func insert(_ text: String) {
         snapshot()
         if hasSelection { deleteSelectionInner() }
-        let at = content.index(content.startIndex, offsetBy: insertion)
+        let at = scalarIndex(content, insertion)
         content.insert(contentsOf: text, at: at)
-        insertion += text.count
+        insertion += text.unicodeScalars.count
         anchor = insertion
     }
 
-    /// Backspace: delete the selection if any, else the char before the caret.
+    /// Backspace: delete the selection if any, else the grapheme before the caret.
     public func backspace() {
         if hasSelection {
             snapshot()
@@ -179,31 +215,33 @@ public final class TextEditSession {
         }
         if insertion == 0 { return }
         snapshot()
-        let from = content.index(content.startIndex, offsetBy: insertion - 1)
-        let to = content.index(content.startIndex, offsetBy: insertion)
+        let prev = prevGraphemeScalar(content, insertion)
+        let from = scalarIndex(content, prev)
+        let to = scalarIndex(content, insertion)
         content.removeSubrange(from..<to)
-        insertion -= 1
+        insertion = prev
         anchor = insertion
     }
 
-    /// Forward delete: delete the selection if any, else the char after the caret.
+    /// Forward delete: delete the selection if any, else the grapheme after the caret.
     public func deleteForward() {
         if hasSelection {
             snapshot()
             deleteSelectionInner()
             return
         }
-        if insertion >= content.count { return }
+        if insertion >= content.unicodeScalars.count { return }
         snapshot()
-        let from = content.index(content.startIndex, offsetBy: insertion)
-        let to = content.index(content.startIndex, offsetBy: insertion + 1)
+        let next = nextGraphemeScalar(content, insertion)
+        let from = scalarIndex(content, insertion)
+        let to = scalarIndex(content, next)
         content.removeSubrange(from..<to)
         anchor = insertion
     }
 
     /// Move the caret. If `extend`, the anchor stays put to grow the selection.
     public func setInsertion(_ pos: Int, extend: Bool) {
-        let n = content.count
+        let n = content.unicodeScalars.count
         let newPos = max(0, min(pos, n))
         // Non-extending caret movement cancels any pending next-typed-
         // character override (the user abandoned the position where
@@ -217,7 +255,7 @@ public final class TextEditSession {
     /// crossing a tspan boundary — arrow-right lands with `.right`,
     /// arrow-left with `.left`.
     public func setInsertion(_ pos: Int, affinity: Affinity, extend: Bool) {
-        let n = content.count
+        let n = content.unicodeScalars.count
         let newPos = max(0, min(pos, n))
         if !extend && newPos != insertion { clearPendingOverride() }
         insertion = newPos
@@ -240,14 +278,14 @@ public final class TextEditSession {
 
     public func selectAll() {
         anchor = 0
-        insertion = content.count
+        insertion = content.unicodeScalars.count
     }
 
     public func copySelection() -> String? {
         guard hasSelection else { return nil }
         let (lo, hi) = selectionRange
-        let from = content.index(content.startIndex, offsetBy: lo)
-        let to = content.index(content.startIndex, offsetBy: hi)
+        let from = scalarIndex(content, lo)
+        let to = scalarIndex(content, hi)
         return String(content[from..<to])
     }
 
@@ -258,8 +296,8 @@ public final class TextEditSession {
     public func copySelectionWithTspans(_ elementTspans: [Tspan]) -> String? {
         guard hasSelection else { return nil }
         let (lo, hi) = selectionRange
-        let from = content.index(content.startIndex, offsetBy: lo)
-        let to = content.index(content.startIndex, offsetBy: hi)
+        let from = scalarIndex(content, lo)
+        let to = scalarIndex(content, hi)
         let flat = String(content[from..<to])
         let tspans = copyTspanRange(elementTspans, charStart: lo, charEnd: hi)
         tspanClipboard = (flat: flat, tspans: tspans)
@@ -283,7 +321,7 @@ public final class TextEditSession {
     /// session's flat view in sync with the document.
     public func setContent(_ newContent: String, insertion: Int, anchor: Int) {
         self.content = newContent
-        let n = newContent.count
+        let n = newContent.unicodeScalars.count
         self.insertion = max(0, min(insertion, n))
         self.anchor = max(0, min(anchor, n))
     }

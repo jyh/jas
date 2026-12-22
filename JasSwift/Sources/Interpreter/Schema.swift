@@ -43,12 +43,16 @@ struct Diagnostic {
 
 // MARK: - Schema table
 
-private let activeToolValues = [
-    "selection", "partial_selection", "interior_selection",
+/// The tools that the spec's `state.active_tool` names, and no other
+/// (`theToolsAreTheOnesTheSpecNames`).
+let activeToolValues = [
+    "selection", "partial_selection", "interior_selection", "magic_wand",
     "pen", "add_anchor", "delete_anchor", "anchor_point",
-    "pencil", "path_eraser", "smooth",
+    "pencil", "paintbrush", "blob_brush", "path_eraser", "smooth",
     "type", "type_on_path",
-    "line", "rect", "rounded_rect", "polygon", "star", "lasso",
+    "line", "rect", "rounded_rect", "ellipse", "polygon", "star", "lasso",
+    "scale", "rotate", "shear",
+    "hand", "zoom", "artboard", "eyedropper", "gradient",
 ]
 private let strokeCapValues = ["butt", "round", "square"]
 private let strokeJoinValues = ["miter", "round", "bevel"]

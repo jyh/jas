@@ -491,11 +491,12 @@ private final class Opening {
             // letter `width="100%" height="100%"` of a symbol that is `visible`,
             // and that letter is one shape, not a shape in a group.
             let sized = [useNode, copy].contains { $0.said("width") != nil || $0.said("height") != nil }
+            let cuts = nestedSvgClips(copy, copy.said("style").map(flattenParseStyleMap))
+            let softCut = copy.tag == "symbol" && copy.said("viewBox") == nil && !sized && cuts
             let boxed = copy.tag == "svg"
-                || (copy.tag == "symbol"
-                    && (copy.said("viewBox") != nil
-                        || sized && nestedSvgClips(copy, copy.said("style").map(flattenParseStyleMap))))
+                || (copy.tag == "symbol" && (copy.said("viewBox") != nil || sized && cuts))
             if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
+            if softCut { copy.say(svgSoftVpClipAttr, "") }
             for p in ["href", "xlink:href"] { useNode.removeAttribute(forName: p) }
             for p in ["width", "height"] {
                 if boxed, let v = useNode.said(p) { copy.say(p, v) }
@@ -687,13 +688,19 @@ private func moveToPlace(_ node: XMLElement, _ here: Above) {
 /// `here` is what the group has taken.
 private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     let inside = elements(node)
+    /// A clip and a mask are in the group's own place. A shape that is turned or moved
+    /// in it would take them along (row 641); an inner drawing has a place of its own.
+    func hasAPlace(_ n: XMLElement) -> Bool {
+        n.said("transform") != nil || n.tag == "svg"
+            || (n.tag == "use" || n.said(openedMark) != nil) && (n.said("x") != nil || n.said("y") != nil)
+    }
     guard node.tag == "g", inside.count == 1, let only = inside.first, isRead(only),
           // Two opacities multiply, two blend modes are two steps, and a live
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
           node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
           ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
-          !(only.tag == "svg" && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
+          !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
     for p in paintNames + fontNames + ["color", "visibility"] where only.said(p).map(takes) ?? false { only.say(p, nil) }
@@ -744,7 +751,7 @@ func viewBox(_ node: XMLElement) -> [Double]? {
     return v
 }
 
-private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool) {
+private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
     var stack: [(XMLElement, Above, Bool)] = [(root, rootAbove, isRoot)]
     while let (node, above, nodeIsRoot) = stack.popLast() {
         var here = above
@@ -757,6 +764,20 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             // Here it is known what a use's place is a part of, and what the shapes it
             // opened into take.
             let opened = node.said(openedMark)
+            if opened == "" {
+                let kids = elements(node)
+                if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
+                    let copy = kids[0]
+                    copy.say(svgSoftVpClipAttr, nil)
+                    if softDepth < 8, here.wide > 0, here.tall > 0 {
+                        let probe = cloneXmlElement(copy, stripIds: false)
+                        settleNode(probe, here, root: false, softDepth: softDepth + 1)
+                        if softSymbolCrossesViewport(probe, wide: here.wide, tall: here.tall) {
+                            copy.name = "svg"
+                        }
+                    }
+                }
+            }
             if tag == "use" || opened == "" { moveToPlace(node, here) }
             if opened != nil {
                 node.say(openedMark, "placed")
@@ -909,6 +930,7 @@ func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
 }
 
 let svgVpClipAttr = "data-jas-vp-clip"
+private let svgSoftVpClipAttr = "data-jas-soft-vp-clip"
 
 func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double) -> (tf: String?, childW: Double, childH: Double, clip: [Double]?) {
     func side(_ p: String, _ whole: Double, _ or: Double) -> Double { node.said(p).flatMap { length($0, whole, font) } ?? or }

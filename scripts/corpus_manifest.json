@@ -323,6 +323,23 @@
       },
       "notes": "THE BARE-VERB LAW (STATUS-jas row 378): one case per bare verb the schema declares ($defs.effect's string enum; every runner derives the list from the schema and refuses a verb with no case). Four runners read it: the reference, the engine (run_batch with the production EngineHost), the web runner (run_yaml_effects_named) and the Mac's action route (LayersPanel.runEffectsForTest). Row 376's defect, the web dropping every bare verb its bare branch did not name, is the mutant it exists for."
     },
+    "test_fixtures/gradient_tool": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift",
+        "reference"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "the arithmetic of a gradient's handles and the places of their marks; the law would restate workspace_interpreter/gradient_handles.py, which the reference arm runs",
+      "claim_style": {
+        "rust": "path literals (src/algorithms/gradient_handles.rs; src/tools/yaml_tool.rs gradient_tool_overlay_corpus)",
+        "swift": "path literals (Tests/Algorithms/GradientHandlesTests.swift; Tests/Tools/YamlToolOverlayTests.swift gradientToolOverlayCorpus)",
+        "reference": "path literal (workspace_interpreter/tests/test_gradient_handles.py)"
+      },
+      "notes": "The Gradient tool (transcripts/GRADIENT_TOOL.md). handles.json: where each handle stands on a gradient's box, what a drag writes, which handle a press takes. overlay.json: what is drawn over the drawing on the screen, which Rust reads from its recorded commands and Swift from the pixels; the reference has no overlay and does not read it."
+    },
     "test_fixtures/set_literals": {
       "kind": "fixtures",
       "required_consumers": [
@@ -625,6 +642,22 @@
       },
       "notes": "Row 607 PR A: SVG <clipPath> import (userSpaceOnUse, objectBoundingBox, clip-rule, multi-shape union, transforms, nested clipPath, hidden children) and clip+mask ordering alongside saved <mask id='jas-mN'> round-trip."
     },
+    "test_fixtures/svg_symbols": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "runner_symmetry": true,
+      "checker": null,
+      "checker_gap": "each case pairs an in-bounds unsized no-viewBox <symbol> SVG with its overflow=visible twin (main g road) and asserts identical canonical test JSON in Rust and Swift",
+      "claim_style": {
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_unsized_symbols_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgUnsizedSymbolsCorpus)"
+      },
+      "notes": "Row 627: unsized no-viewBox <symbol> clipping parity — ten shortest symfuzz cases inside the viewport open identically to main's g road in both Rust and Swift. Row 641: a clip or a mask that a <use> wears stays in the use's own place when the shape inside is turned or moved."
+    },
     "test_fixtures/svg_css": {
       "kind": "fixtures",
       "required_consumers": [
@@ -638,10 +671,10 @@
       "checker_gap": "each case pairs a <style> sheet SVG with an attribute-only twin and asserts identical canonical test JSON in Rust, Swift, and Python",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_css_cascade.py)",
-        "rust": "path literal (include_str! in src/geometry/svg.rs svg_css_cascade_corpus)",
-        "swift": "path literal (Tests/Geometry/SvgTests.swift svgCssCascadeCorpus)"
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_css_cascade_corpus and svg_spellings_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgCssCascadeCorpus and svgSpellingsCorpus)"
       },
-      "notes": "Row 619: SVG <style> CSS cascade parity (selectors, descendant/child combinators, specificity, five tiers including !important, PRESENTATION_PROPERTIES filtering, at-rule block skipping) across Rust, Swift, and Python."
+      "notes": "Row 619: SVG <style> CSS cascade parity (selectors, descendant/child combinators, specificity, five tiers including !important, PRESENTATION_PROPERTIES filtering, at-rule block skipping) across Rust, Swift, and Python. Rows 638 and 642: spellings.json, two spellings of one drawing (a colour nobody closed or that is not a number; a page size with an exponent or in capitals)."
     },
     "test_fixtures/svg_radii": {
       "kind": "fixtures",

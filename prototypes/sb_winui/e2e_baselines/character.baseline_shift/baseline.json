@@ -1,7 +1,7 @@
 {
     "item":  "character.baseline_shift",
     "surface":  "2379x1333",
-    "frame_hash":  "9d0aec051f976c1dc7b2d0f1094276afb1c3dd579dfbea78605983199cb8b6b2",
+    "frame_hash":  "82195abfea9d5536966e45efe964717cd978fa958eb53ef201204c2f3e88555f",
     "plan_panel":  "character_panel_content",
     "plan_sha":  "e2d3c6c0c420afcf",
     "tab":  "[0,0]=on:\"text_basic.svg *\"",

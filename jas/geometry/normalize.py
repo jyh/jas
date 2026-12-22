@@ -10,7 +10,7 @@ import math
 from dataclasses import replace
 
 from document.document import Document
-from geometry.element import Element, Fill, Group, Stroke
+from geometry.element import CompoundShape, Element, Fill, Group, Stroke, TransformedElem
 
 
 def normalize_document(doc: Document) -> Document:
@@ -57,6 +57,10 @@ def _dedupe_walk(elem: Element, seen: set[str]) -> Element:
             seen.add(elem_id)
     if isinstance(elem, Group):  # also matches Layer (a Group subclass)
         kwargs["children"] = tuple(_dedupe_walk(c, seen) for c in elem.children)
+    elif isinstance(elem, CompoundShape):
+        kwargs["operands"] = tuple(_dedupe_walk(o, seen) for o in elem.operands)
+    elif isinstance(elem, TransformedElem):
+        kwargs["child"] = _dedupe_walk(elem.child, seen)
     return replace(elem, **kwargs) if kwargs else elem
 
 

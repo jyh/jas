@@ -195,8 +195,13 @@ pub struct YamlTool {
     store: StateStore,
     /// Document facts the HOST knows and this tool's private store does not
     /// (the Artboards panel's selection), merged into every dispatch's
-    /// `active_document`. Set by [`CanvasTool::set_document_facts`].
-    document_facts: serde_json::Map<String, serde_json::Value>,
+    /// `active_document`. Set by [`CanvasTool::set_document_facts`], also while
+    /// a frame is drawn, when the tool is only borrowed.
+    document_facts: std::cell::RefCell<serde_json::Map<String, serde_json::Value>>,
+    /// The app's `state.*` as the host last told it ([`BRIDGED_STATE_KEYS`]),
+    /// kept beside the store for the same reason: a handler reads it through
+    /// the store, and an overlay drawn since the last event reads it here.
+    app_state: std::cell::RefCell<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl YamlTool {
@@ -205,7 +210,7 @@ impl YamlTool {
     pub fn new(spec: ToolSpec) -> Self {
         let mut store = StateStore::new();
         store.init_tool(&spec.id, spec.state_defaults.clone());
-        Self { spec, store, document_facts: serde_json::Map::new() }
+        Self { spec, store, document_facts: Default::default(), app_state: Default::default() }
     }
 
     /// Build directly from raw workspace spec JSON. Returns `None` when
@@ -310,6 +315,9 @@ impl YamlTool {
         if handler.is_empty() {
             return;
         }
+        for (k, v) in self.app_state.borrow().iter() {
+            self.store.set(k, v.clone());
+        }
         // Tools can `dispatch:` workspace actions from their handlers
         // (e.g. zoom.yaml's on_mouseup fires `dispatch: { action:
         // zoom_in, params: {...} }` for click-to-zoom). Without the
@@ -323,7 +331,7 @@ impl YamlTool {
         let preferences = crate::interpreter::preferences::current();
         let mut active_document = Self::active_document_payload(model);
         if let Some(o) = active_document.as_object_mut() {
-            o.extend(self.document_facts.clone());
+            o.extend(self.document_facts.borrow().clone());
         }
         let ctx = serde_json::json!({
             "event": event_payload,
@@ -390,6 +398,8 @@ impl EffectHost for ToolHost {
 pub(crate) const TOOL_OWNED_STATE_KEYS: &[&str] = &["transform_reference_point"];
 
 pub(crate) const BRIDGED_STATE_KEYS: &[&str] = &[
+    // Which paint the Gradient tool edits (GRADIENT_TOOL.md).
+    "fill_on_top",
     "fill_color",
     "stroke_color",
     "stroke_brush",
@@ -541,8 +551,8 @@ impl CanvasTool for YamlTool {
         Some((id, params))
     }
 
-    fn set_document_facts(&mut self, facts: &serde_json::Value) {
-        self.document_facts = facts.as_object().cloned().unwrap_or_default();
+    fn set_document_facts(&self, facts: &serde_json::Value) {
+        *self.document_facts.borrow_mut() = facts.as_object().cloned().unwrap_or_default();
     }
 
     fn claims_key(&self, key: &str) -> bool {
@@ -603,10 +613,13 @@ impl CanvasTool for YamlTool {
         let mut eval_ctx = self.store.eval_context();
         let mut active_document = Self::active_document_payload(model);
         if let Some(o) = active_document.as_object_mut() {
-            o.extend(self.document_facts.clone());
+            o.extend(self.document_facts.borrow().clone());
         }
         if let Some(root) = eval_ctx.as_object_mut() {
             root.insert("active_document".into(), active_document);
+            if let Some(state) = root.get_mut("state").and_then(|s| s.as_object_mut()) {
+                state.extend(self.app_state.borrow().clone());
+            }
         }
 
         for overlay in &self.spec.overlay {
@@ -651,6 +664,13 @@ impl CanvasTool for YamlTool {
                 "artboard_resize_handles" => {
                     draw_artboard_resize_handles(ctx, render, &eval_ctx, model);
                 }
+                "gradient_handles" => {
+                    draw_gradient_handles(ctx, &eval_ctx, model);
+                }
+                "gradient_line" => {
+                    let at = |k: &str| eval_number_field(&eval_ctx, render.get(k));
+                    draw_cased(ctx, &[(at("x1"), at("y1")), (at("x2"), at("y2"))], false, &[]);
+                }
                 "artboard_outline_preview" => {
                     draw_artboard_outline_preview(ctx, render, &eval_ctx, model);
                 }
@@ -673,19 +693,20 @@ impl CanvasTool for YamlTool {
     }
 
     fn sync_global_state(
-        &mut self,
+        &self,
         state: &serde_json::Map<String, serde_json::Value>,
     ) {
-        // Copy an ALLOWLIST of app-level keys into this tool's global
-        // state.* namespace (StateStore.set writes `self.state`, never
-        // `self.tools`), so commit-effects read live values. The
+        // Take an ALLOWLIST of app-level keys, for this tool's global
+        // state.* namespace (never `tool.*`): `dispatch` puts them in the
+        // store, so commit-effects read live values, and `draw_overlay`
+        // reads them as they are. The
         // allowlist — not a denylist — is what keeps handler-owned
         // globals (e.g. transform_reference_point, written by the
         // scale/rotate/shear tools mid-gesture) from being clobbered:
         // they simply aren't in the set. See BLOB_BRUSH_TOOL.md.
         for k in BRIDGED_STATE_KEYS {
             if let Some(v) = state.get(*k) {
-                self.store.set(k, v.clone());
+                self.app_state.borrow_mut().insert((*k).to_string(), v.clone());
             }
         }
     }
@@ -970,6 +991,67 @@ fn draw_artboard_outline_preview(
                 ctx.stroke_rect(hx - half, hy - half, HANDLE_SIZE, HANDLE_SIZE);
             }
         }
+    }
+}
+
+/// A run of screen points in the selection's blue on a white casing, so that it
+/// reads on any fill.
+fn draw_cased(ctx: &mut OverlayCtx, points: &[(f64, f64)], closed: bool, dash: &[f64]) {
+    for (colour, width, dash) in [("white", 3.0, &[][..]), ("rgb(0, 120, 255)", 1.0, dash)] {
+        ctx.set_stroke_style_str(colour);
+        ctx.set_line_width(width);
+        ctx.set_line_dash(dash);
+        ctx.begin_path();
+        for (i, (x, y)) in points.iter().enumerate() {
+            if i == 0 { ctx.move_to(*x, *y) } else { ctx.line_to(*x, *y) }
+        }
+        if closed { ctx.close_path(); }
+        ctx.stroke();
+    }
+    ctx.set_line_dash(&[]);
+}
+
+/// `gradient_handles` (GRADIENT_TOOL.md, *Overlay*): the line of a linear, or
+/// a radial's oval and first half-axis, and a mark for each handle, at one size
+/// whatever the zoom.
+fn draw_gradient_handles(ctx: &mut OverlayCtx, eval_ctx: &serde_json::Value, model: &crate::document::model::Model) {
+    use crate::algorithms::gradient_handles::Handle;
+    let fill = eval_ctx.get("state").and_then(|s| s.get("fill_on_top")).and_then(|v| v.as_bool()).unwrap_or(true);
+    let Some(shown) = crate::interpreter::gradient_tool::shown(model.document(), fill) else { return };
+    let to_screen = |(x, y): (f64, f64)| (x * model.zoom_level + model.view_offset_x, y * model.zoom_level + model.view_offset_y);
+    let at = |h: Handle| shown.at(h).map(to_screen);
+    if shown.linear {
+        if let (Some(a), Some(b)) = (at(Handle::Start), at(Handle::End)) { draw_cased(ctx, &[a, b], false, &[]); }
+    } else {
+        draw_cased(ctx, &shown.oval.iter().map(|p| to_screen(*p)).collect::<Vec<_>>(), true, &[4.0, 3.0]);
+        for h in [Handle::First, Handle::Focus] {
+            if let (Some(c), Some(p)) = (at(Handle::Center), at(h)) { draw_cased(ctx, &[c, p], false, &[]); }
+        }
+    }
+    ctx.set_fill_style_str("white");
+    ctx.set_stroke_style_str("rgb(0, 120, 255)");
+    ctx.set_line_width(1.5);
+    for (h, p) in &shown.places {
+        let (x, y) = to_screen(*p);
+        ctx.begin_path();
+        match h {
+            Handle::Start | Handle::Center => ctx.arc(x, y, 4.5, 0.0, std::f64::consts::TAU),
+            Handle::Second => ctx.arc(x, y, 3.5, 0.0, std::f64::consts::TAU),
+            Handle::End | Handle::First => {
+                for (i, (dx, dy)) in [(-4.0, -4.0), (4.0, -4.0), (4.0, 4.0), (-4.0, 4.0)].into_iter().enumerate() {
+                    if i == 0 { ctx.move_to(x + dx, y + dy) } else { ctx.line_to(x + dx, y + dy) }
+                }
+                ctx.close_path();
+            }
+            Handle::Focus => {
+                for (i, (dx, dy)) in [(0.0, -5.5), (5.5, 0.0), (0.0, 5.5), (-5.5, 0.0)].into_iter().enumerate() {
+                    if i == 0 { ctx.move_to(x + dx, y + dy) } else { ctx.line_to(x + dx, y + dy) }
+                }
+                ctx.close_path();
+            }
+        }
+        ctx.fill();
+        ctx.stroke();
     }
 }
 
@@ -2227,6 +2309,11 @@ pub fn cursor_for_yaml_tool_state(
                 _ => spec_cursor.map(String::from),
             }
         }
+        "gradient" => match (read_str("handle"), read_str("mode")) {
+            ("", _) => spec_cursor.map(String::from),
+            (_, "handle") => Some("grabbing".into()),
+            _ => Some("grab".into()),
+        },
         _ => spec_cursor.map(String::from),
     }
 }
@@ -2627,6 +2714,78 @@ mod tests {
         let mut model = Model::default();
         tool.deactivate(&mut model);
         assert_eq!(tool.tool_state("mode"), &serde_json::json!("gone"));
+    }
+
+    /// What the Gradient tool draws over the drawing, against the reference's
+    /// places on the screen (`test_fixtures/gradient_tool/overlay.json`): each
+    /// handle's mark in its own form, a radial's oval, the lines between them,
+    /// and nothing where nothing has handles. Swift reads the same corpus.
+    #[test]
+    fn gradient_tool_overlay_corpus() {
+        use crate::geometry::element::PathCommand;
+        use crate::painter::recording::{Command, RecordingPainter};
+        type P = (f64, f64);
+        let fixture = |p: &str| std::fs::read_to_string(format!("{}/../test_fixtures/{p}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let corpus: serde_json::Value = serde_json::from_str(&fixture("gradient_tool/overlay.json")).unwrap();
+        let point = |v: &serde_json::Value| (v[0].as_f64().unwrap(), v[1].as_f64().unwrap());
+        let near = |a: &P, b: &P| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 13);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let mut doc = match case["setup_test_json"].as_str() {
+                Some(f) => crate::geometry::test_json::test_json_to_document(&fixture(&format!("expected/{f}"))),
+                None => crate::geometry::svg::svg_to_document(&fixture(&format!("svg/{}", case["setup_svg"].as_str().unwrap()))),
+            };
+            doc.selection = case["selection"].as_array().unwrap().iter().map(|p| {
+                crate::document::document::ElementSelection::all(p.as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect())
+            }).collect();
+            let mut model = Model::new(doc, None);
+            let view = |k: &str| case["view"][k].as_f64().unwrap();
+            (model.zoom_level, model.view_offset_x, model.view_offset_y) = (view("zoom_level"), view("view_offset_x"), view("view_offset_y"));
+            let mut tool = YamlTool::from_workspace_tool(ws.data().pointer("/tools/gradient").unwrap()).unwrap();
+            tool.activate(&mut model);
+            tool.sync_global_state(serde_json::json!({"fill_on_top": case["fill_on_top"]}).as_object().unwrap());
+            let mut rec = RecordingPainter::new();
+            let mut ctx = OverlayCtx::new(&mut rec);
+            tool.draw_overlay(&model, &mut ctx);
+            ctx.finish();
+            let points = |path: &[PathCommand]| -> Vec<P> {
+                path.iter().filter_map(|c| match c { PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => Some((*x, *y)), _ => None }).collect()
+            };
+            let (mut marks, mut lines, mut ovals): (Vec<(&str, P)>, Vec<Vec<P>>, Vec<Vec<P>>) = Default::default();
+            for c in rec.commands() {
+                match c {
+                    Command::FillEllipseArc { arc, .. } => marks.push((if arc.rx > 4.0 { "circle" } else { "small circle" }, (arc.cx, arc.cy))),
+                    Command::FillPath { path, .. } => {
+                        let p = points(path);
+                        let mid = (p.iter().map(|q| q.0).sum::<f64>() / 4.0, p.iter().map(|q| q.1).sum::<f64>() / 4.0);
+                        marks.push((if (p[0].0 - mid.0).abs() < 1e-9 { "diamond" } else { "square" }, mid));
+                    }
+                    // The blue line, over its white casing.
+                    Command::StrokePath { path, stroke, .. } if stroke.width == 1.0 => {
+                        let p = points(path);
+                        if p.len() == 2 { lines.push(p) } else { ovals.push([0, 1, 2, 3].map(|k| p[k * p.len() / 4]).to_vec()) }
+                    }
+                    _ => {}
+                }
+            }
+            let at = |h: &str| case["marks"].get(h).map(point);
+            let form = |h: &str| match h { "start" | "center" => "circle", "end" | "first" => "square", "second" => "small circle", _ => "diamond" };
+            let want: Vec<(&str, P)> = case["marks"].as_object().unwrap().iter().map(|(h, p)| (form(h), point(p))).collect();
+            assert_eq!(marks.len(), want.len(), "{name}: {marks:?}");
+            for (f, p) in &want {
+                assert!(marks.iter().any(|(g, q)| f == g && near(p, q)), "{name}: a {f} at {p:?} in {marks:?}");
+            }
+            let joined: Vec<Vec<P>> = [("start", "end"), ("center", "first"), ("center", "focus")].iter()
+                .filter_map(|(a, b)| Some(vec![at(a)?, at(b)?])).collect();
+            assert_eq!(lines.len(), joined.len(), "{name}: {lines:?}");
+            assert!(lines.iter().zip(&joined).all(|(l, w)| l.iter().zip(w).all(|(a, b)| near(a, b))), "{name}: {lines:?}");
+            let oval: Vec<P> = case["oval"].as_array().unwrap().iter().map(point).collect();
+            assert_eq!(ovals.len(), usize::from(!oval.is_empty()), "{name}: {ovals:?}");
+            assert!(ovals.iter().all(|o| o.iter().zip(&oval).all(|(a, b)| near(a, b))), "{name}: {ovals:?}, not {oval:?}");
+        }
     }
 
     /// Another tool chosen during a smoothing drag keeps the work, as one step
@@ -7586,6 +7745,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The Gradient tool's pointer in a person's hands: a crosshair, over a
+    /// handle the open hand, on one the closed hand, and the crosshair again
+    /// beside it. Swift: `theGradientToolsPointerGrabsOverAHandle`.
+    #[test]
+    fn the_gradient_tools_pointer_grabs_over_a_handle() {
+        let svg = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures/svg/gradient_tool_setup.svg")).unwrap();
+        let mut model = Model::new(crate::geometry::svg::svg_to_document(&svg), None);
+        crate::document::controller::Controller::select_element(&mut model, &vec![0, 0]);
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let mut tool = YamlTool::from_workspace_tool(ws.data().pointer("/tools/gradient").unwrap()).unwrap();
+        tool.activate(&mut model);
+        let is = |t: &YamlTool, want: &str| assert_eq!(t.cursor_css_override().as_deref(), Some(want));
+        is(&tool, "crosshair");
+        tool.on_move(&mut model, 97.5, 52.5, false, false, false);
+        is(&tool, "grab");
+        tool.on_press(&mut model, 97.5, 52.5, false, false);
+        is(&tool, "grabbing");
+        tool.on_move(&mut model, 60.0, 12.5, false, false, true);
+        is(&tool, "grabbing");
+        tool.on_release(&mut model, 60.0, 12.5, false, false);
+        is(&tool, "grab");
+        tool.on_move(&mut model, 5.0, 5.0, false, false, false);
+        is(&tool, "crosshair");
+        tool.on_press(&mut model, 5.0, 5.0, false, false);
+        tool.on_move(&mut model, 30.0, 5.0, false, false, true);
+        is(&tool, "crosshair");
     }
 
     #[test]

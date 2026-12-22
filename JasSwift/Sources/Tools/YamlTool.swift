@@ -71,6 +71,9 @@ public func cursorForYamlToolState(
         default:
             return specCursor
         }
+    case "gradient":
+        if readStr("handle").isEmpty { return specCursor }
+        return readStr("mode") == "handle" ? "grabbing" : "grab"
     default:
         return specCursor
     }
@@ -193,6 +196,8 @@ let toolOwnedStateKeys: [String] = ["transform_reference_point"]
 /// the Rust `BRIDGED_STATE_KEYS` in jas_dioxus/src/tools/yaml_tool.rs. See
 /// BLOB_BRUSH_TOOL.md and TESTING_STRATEGY.md.
 let bridgedStateKeys: [String] = [
+    // Which paint the Gradient tool edits (GRADIENT_TOOL.md).
+    "fill_on_top",
     "fill_color",
     "stroke_color",
     "stroke_brush",
@@ -558,6 +563,8 @@ final class YamlTool: CanvasTool {
 
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
         if spec.overlay.isEmpty { return }
+        // What the app holds NOW: the paint on top may have changed since the last event.
+        syncAppState(ctx.model)
         let _reg = registerDocument(ctx.model.document)
         var evalCtx = store.evalContext()
         let opts = ctx.model.document.artboardOptions
@@ -609,6 +616,11 @@ final class YamlTool: CanvasTool {
             case "artboard_resize_handles":
                 drawArtboardResizeHandles(cgCtx, render, evalCtx,
                                           model: ctx.model)
+            case "gradient_handles":
+                drawGradientHandles(cgCtx, evalCtx, model: ctx.model)
+            case "gradient_line":
+                let at = { (k: String) in evalOverlayNumber(render[k], evalCtx) }
+                strokeCased(cgCtx, [CGPoint(x: at("x1"), y: at("y1")), CGPoint(x: at("x2"), y: at("y2"))])
             case "artboard_outline_preview":
                 drawArtboardOutlinePreview(cgCtx, render, evalCtx,
                                            model: ctx.model)
@@ -786,6 +798,64 @@ private func drawArtboardResizeHandles(
                           width: handleSize, height: handleSize)
         cgCtx.fill(rect)
         cgCtx.stroke(rect)
+    }
+    cgCtx.restoreGState()
+}
+
+/// A run of screen points in the selection's blue on a white casing, so that it
+/// reads on any fill. Twin of Rust `draw_cased`.
+private func strokeCased(_ cgCtx: CGContext, _ points: [CGPoint], closed: Bool = false, dash: [CGFloat] = []) {
+    cgCtx.saveGState()
+    for (color, width, dash) in [(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), CGFloat(3), []),
+                                 (CGColor(srgbRed: 0, green: 120/255.0, blue: 1, alpha: 1), CGFloat(1), dash)] {
+        cgCtx.setStrokeColor(color)
+        cgCtx.setLineWidth(width)
+        cgCtx.setLineDash(phase: 0, lengths: dash)
+        cgCtx.beginPath()
+        cgCtx.addLines(between: points)
+        if closed { cgCtx.closePath() }
+        cgCtx.strokePath()
+    }
+    cgCtx.restoreGState()
+}
+
+/// `gradient_handles` (GRADIENT_TOOL.md, *Overlay*): the line of a linear, or a
+/// radial's oval and first half-axis, and a mark for each handle, at one size
+/// whatever the zoom. Twin of Rust `draw_gradient_handles`.
+private func drawGradientHandles(_ cgCtx: CGContext, _ evalCtx: [String: Any], model: Model) {
+    let fillOnTop = (evalCtx["state"] as? [String: Any])?["fill_on_top"] as? Bool ?? true
+    guard let shown = gradientShown(model.document, fillOnTop: fillOnTop) else { return }
+    let screen = { (p: GradientPoint) in
+        CGPoint(x: p.x * model.zoomLevel + model.viewOffsetX, y: p.y * model.zoomLevel + model.viewOffsetY)
+    }
+    let at = shown.places.mapValues(screen)
+    if shown.linear {
+        if let a = at[.start], let b = at[.end] { strokeCased(cgCtx, [a, b]) }
+    } else {
+        strokeCased(cgCtx, shown.oval.map(screen), closed: true, dash: [4, 3])
+        for h in [GradientHandle.first, .focus] {
+            if let c = at[.center], let p = at[h] { strokeCased(cgCtx, [c, p]) }
+        }
+    }
+    cgCtx.saveGState()
+    cgCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    cgCtx.setStrokeColor(CGColor(srgbRed: 0, green: 120/255.0, blue: 1, alpha: 1))
+    cgCtx.setLineWidth(1.5)
+    // The centre before the marks on it, and always in one order.
+    for h in [GradientHandle.start, .end, .center, .first, .second, .focus] {
+        guard let p = at[h] else { continue }
+        func round(_ r: CGFloat) -> CGRect { CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r) }
+        cgCtx.beginPath()
+        switch h {
+        case .start, .center: cgCtx.addEllipse(in: round(4.5))
+        case .second: cgCtx.addEllipse(in: round(3.5))
+        case .end, .first: cgCtx.addRect(round(4))
+        case .focus:
+            cgCtx.addLines(between: [CGPoint(x: p.x, y: p.y - 5.5), CGPoint(x: p.x + 5.5, y: p.y),
+                                     CGPoint(x: p.x, y: p.y + 5.5), CGPoint(x: p.x - 5.5, y: p.y)])
+            cgCtx.closePath()
+        }
+        cgCtx.drawPath(using: .fillStroke)
     }
     cgCtx.restoreGState()
 }

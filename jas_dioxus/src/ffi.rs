@@ -251,6 +251,17 @@ impl JasEngine {
             &self.store.borrow(), self.model.borrow().document()))
     }
 
+    /// What a tool running on its own store is told before every event and
+    /// every frame: the artboard facts, and the app's `state.*` that a tool may
+    /// read (`BRIDGED_STATE_KEYS`), with the paint that the panels show. The
+    /// web's `artboard_tool_facts` and `build_tool_state_map`.
+    pub(crate) fn tool_news(&self) -> (serde_json::Value, serde_json::Map<String, serde_json::Value>) {
+        let mut state: serde_json::Map<_, _> = crate::tools::yaml_tool::BRIDGED_STATE_KEYS.iter()
+            .map(|k| ((*k).to_string(), self.store.borrow().get(k).clone())).collect();
+        state.extend(self.panel.borrow().effective(&self.model.borrow()).state_keys());
+        (self.artboard_facts(), state)
+    }
+
     /// Open `doc` as the session's document — a NEW model, not a mutation.
     ///
     /// ⛔ `Model::new`, NOT `set_document`, AND THE DIFFERENCE IS THE UNDO
@@ -5055,6 +5066,34 @@ mod tests {
         assert_eq!(bounds(e, 2), (1450.0, 0.0, 612.0, 792.0), "it moves");
         assert_eq!(bounds(e, 0), (0.0, 0.0, 612.0, 792.0), "the previously selected artboard stays");
         unsafe { jas_engine_free(e) };
+
+        // 7. THE FRAME SHOWS WHAT IS SELECTED NOW (row 643). The tool was handed
+        //    the panel's facts before an event only, so the frame right after an
+        //    Alt-drag, or after a click in the panel, had the handles of before.
+        let handles = |e: *mut JasEngine| -> Vec<(f64, f64)> {
+            use crate::painter::recording::{Command, RecordingPainter};
+            let mut frame = RecordingPainter::new();
+            crate::ffi_pointer::emit_frame(engine_of(e), &mut frame);
+            frame.commands().iter().filter_map(|c| match c {
+                Command::FillRect { rect, .. } if rect.w == 8.0 && rect.h == 8.0 => Some((rect.x + 4.0, rect.y + 4.0)),
+                _ => None,
+            }).collect()
+        };
+        let around = |(x, y, w, h): (f64, f64, f64, f64)| vec![
+            (x, y), (x + w / 2.0, y), (x + w, y), (x + w, y + h / 2.0),
+            (x + w, y + h), (x + w / 2.0, y + h), (x, y + h), (x, y + h / 2.0)];
+        let e = setup(None);
+        assert!(handles(e).is_empty(), "the control: nothing is selected, no handles");
+        gesture(e, (300.0, 300.0), (300.0, 1200.0), crate::ffi_pointer::MOD_ALT);
+        assert_eq!(bounds(e, 3), (0.0, 900.0, 612.0, 792.0), "the control: the copy");
+        assert_eq!(handles(e), around(bounds(e, 3)), "right after an Alt-drag the handles are on the copy");
+        gesture(e, (2200.0, 100.0), (2300.0, 200.0), 0);
+        assert_eq!(handles(e), around(bounds(e, 4)), "right after one is drawn they are on it");
+        gesture(e, (1000.0, 400.0), (1000.0, 400.0), 0);
+        assert_eq!(handles(e), around(bounds(e, 1)), "right after a click they are on the one that was clicked");
+        engine_of(e).with_store_mut(|s| s.set_panel("artboards", "artboards_panel_selection", serde_json::json!(["ab0002"])));
+        assert_eq!(handles(e), around(bounds(e, 2)), "a choice in the panel moves them, with no event on the canvas");
+        unsafe { jas_engine_free(e) };
     }
 
     /// A PLAN ENTRY NAMES THE EVENTS ITS NODE ANSWERS (flask STATUS § 315):
@@ -8213,6 +8252,11 @@ mod tests {
                         dispatch(e, r#"{"key":"Home"}"#);
                     }
                     if let Some(t) = st["type"].as_str() { typed(t); }
+                    if let Some(keys) = st["keys"].as_array() {
+                        for k in keys {
+                            dispatch(e, &serde_json::json!({"key": k.as_str().unwrap()}).to_string());
+                        }
+                    }
                     if let Some(action) = st["do"].as_str() {
                         let mut req = if door == "key" {
                             let k = chord(action);

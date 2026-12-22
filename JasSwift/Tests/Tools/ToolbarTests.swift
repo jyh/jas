@@ -5,7 +5,17 @@ import Foundation
 // MARK: - Tool enum tests
 
 @Test func toolEnumVariantCount() {
-    #expect(Tool.allCases.count == 29)
+    #expect(Tool.allCases.count == 30)
+}
+
+/// Every tool that the spec's `state.active_tool` names can be chosen by an
+/// action here, and no other; and each has its case. Until 2026-12-22 the list
+/// lacked eleven of them.
+@Test func theToolsAreTheOnesTheSpecNames() throws {
+    let state = try #require(WorkspaceData.load()?.data["state"] as? [String: Any])
+    let want = try #require((state["active_tool"] as? [String: Any])?["values"] as? [String])
+    #expect(activeToolValues.sorted() == want.sorted())
+    #expect(want.allSatisfy { toolFromYamlString($0) != nil })
 }
 
 @Test func toolEnumContainsAllExpected() {
@@ -49,7 +59,7 @@ import Foundation
 @Test func toolConformsToHashable() {
     var set = Set<Tool>()
     for tool in Tool.allCases { set.insert(tool) }
-    #expect(set.count == 29)
+    #expect(set.count == 30)
 }
 
 // MARK: - Tool constants

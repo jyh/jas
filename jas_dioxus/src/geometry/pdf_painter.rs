@@ -306,7 +306,8 @@ impl Painter for PdfPainter<'_> {
     }
 
     fn stroke_path(&mut self, path: &[PathCommand], brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
-        self.stroke(stroke, brush, paint_alpha, |out| push_path(out, path));
+        let opened = crate::painter::open_zero_length_subpaths(path, stroke.cap, stroke.width);
+        self.stroke(stroke, brush, paint_alpha, |out| push_path(out, &opened));
     }
 
     fn fill_rect(&mut self, rect: Rect, brush: &Brush, paint_alpha: f64) {

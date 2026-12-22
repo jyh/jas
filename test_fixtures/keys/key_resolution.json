@@ -58,6 +58,7 @@
       { "name": "tool_scale",             "chord": { "key": "S" } },
       { "name": "tool_rotate",            "chord": { "key": "R" } },
       { "name": "tool_eyedropper",        "chord": { "key": "I" } },
+      { "name": "tool_gradient"  ,        "chord": { "key": "G" } },
       { "name": "tool_zoom",              "chord": { "key": "Z" } },
       { "name": "tool_hand",              "chord": { "key": "H" } },
       { "name": "tool_artboard",          "chord": { "key": "O", "shift": true } },

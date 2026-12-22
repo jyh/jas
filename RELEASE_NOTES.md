@@ -22,6 +22,19 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — words left out of an underline stay out of it when the file is opened again (every app) (#1483)
+
+**Affects:** drawings we saved, with a text that is underlined or struck through but for
+some of its words.
+
+**What changed.** The words without the line were saved as if they said nothing of it, so
+they took the text's own line when the file was opened again. They are saved with
+`text-decoration="none"` now. **Take the line off those words once more and save the file
+again to mend it:** the old file does not say which they were.
+
+**Pinned by:** `tspan_text_decoration_none_preserved_on_save` (Rust) and its twins in Swift
+and in the reference.
+
 ## 2026-12-21 — a live copy with its own fill draws every letter of a coloured text in that fill (every app) (#1455)
 
 **Affects:** SVG files with a `<use>` (live copy) that carries its own `fill` over a
@@ -76,6 +89,43 @@ the number that was a radius is read as one.
 
 **Pinned by:** `test_fixtures/paint/radials.json`, compared with Chrome's drawing, and
 `test_fixtures/svg_gradients/radial_fields.json`.
+
+## 2026-12-22 — what a `<use>` wears stays where the use is (every app) (#1478)
+
+**Affects:** SVG files of other programs with a `clip-path` or a `mask` on a `<use>`
+whose symbol holds one shape that is turned or moved, or one `<use>` with a place.
+
+**What changed.** The clip and the mask turned and moved with that shape, so the cut was
+in the wrong place. They stay in the use's own place, as in a browser. A width or a
+height of a page that is spelled with an exponent or in capitals (`1e2`, `2IN`) is read.
+
+**Pinned by:** `test_fixtures/svg_symbols/unsized_symbols.json` and
+`test_fixtures/svg_css/spellings.json`, compared with Chrome's drawing.
+
+## 2026-12-21 — a symbol with no size is cut at its edges, as in a browser (every app) (#1462)
+
+**Affects:** SVG files of other programs with a `<use>` of a `<symbol>` that has no
+`viewBox`, no width or height, and no `overflow` of `visible` or `auto`, where a shape
+reaches left of or above the symbol's own origin, or past the width or height of the page.
+
+**What changed.** Such a shape was drawn whole. It is cut at the symbol's edges, as a
+browser cuts it. A symbol whose shapes stay inside opens as it did, layer for layer.
+
+**Pinned by:** `row627_unsized_symbol_clips_only_when_crossing_viewport` and its Swift
+twin, and `test_fixtures/svg_symbols/unsized_symbols.json`.
+
+## 2026-12-21 — a dot is a square under square caps, and fades once (every app) (#1464)
+
+**Affects:** drawings with a line of no length (`M x y L x y`, `M x y Z`) in a path or
+a `<line>`, stroked with square caps, or with round caps and faded over another line of
+the same path.
+
+**What changed.** Under square caps such a dot was missing in a PDF and on Windows, and
+a square on its corner on a Mac. It is an upright square, as wide as the stroke, in
+every app. On the web a faded dot that lay on a line of its own path was painted twice,
+so it was darker there; it is painted once, with the line.
+
+**Pinned by:** `test_fixtures/paint/strokes.json` (the cases named `zero_length`).
 
 ## 2026-12-21 — a coloured word's own underline takes the word's colour (every app) (#1456)
 

@@ -261,6 +261,7 @@ impl TabState {
         tools.insert(ToolKind::Zoom, yaml_tool("zoom"));
         tools.insert(ToolKind::Eyedropper, yaml_tool("eyedropper"));
         tools.insert(ToolKind::Artboard, yaml_tool("artboard"));
+        tools.insert(ToolKind::Gradient, yaml_tool("gradient"));
         let mut model = model;
         // Initial centering at construction time uses Model's default
         // viewport (888x900 from layout.yaml). The first call to
@@ -1804,6 +1805,8 @@ impl AppState {
         if let Some(tool) = tab.tools.get(&self.active_tool) {
             let mut painter = crate::painter::canvas2d::Canvas2dPainter::new(&ctx);
             let mut octx = crate::painter::overlay_ctx::OverlayCtx::new(&mut painter);
+            tool.set_document_facts(&self.artboard_tool_facts());
+            tool.sync_global_state(&crate::workspace::dock_panel::build_tool_state_map(self));
             tool.draw_overlay(&tab.model, &mut octx);
             octx.finish();
         }
