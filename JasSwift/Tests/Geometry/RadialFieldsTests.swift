@@ -226,3 +226,20 @@ private func everyFieldSet() -> Gradient {
         }
     }
 }
+
+/// A radial that repeats, whose last stop is not at its edge: one length of it is
+/// what the file says, so its circle ends at that stop. (No file of another program
+/// makes one, as their last stop is where the length ends.) Rust twin:
+/// `svg.rs::a_repeated_radial_whose_last_stop_is_short_is_saved_as_one_length`.
+@Test func aRepeatedRadialWhoseLastStopIsShortIsSavedAsOneLength() throws {
+    let g = Gradient(type: .radial, stops: [GradientStop(color: "#ffffff", location: 0), GradientStop(color: "#000000", location: 80)],
+                     radius: 50, centerX: 0.5, centerY: 0.5, focusX: 0.4, focusY: 0.5, spreadMethod: .repeat)
+    let rect = Element.rect(Rect(x: 0, y: 0, width: 75, height: 75, fill: Fill(color: .black), fillGradient: g))
+    let svg = documentToSvg(Document(layers: [Layer(children: [rect])], artboards: []))
+    let from = try #require(svg.range(of: "<radialGradient id=\"jas-g1\"")), to = try #require(svg.range(of: "</radialGradient>"))
+    let said = String(svg[from.lowerBound..<to.upperBound])
+    // The box is 100 pixels: focus 40, centre 50, radius 25. Four fifths of the way: centre 48, radius 20.
+    for part in ["cx=\"48\"", "cy=\"50\"", "r=\"20\"", "fx=\"40\"", "spreadMethod=\"repeat\"", "offset=\"0\"", "offset=\"1\""] {
+        #expect(said.contains(part), "\(part) in \(said)")
+    }
+}

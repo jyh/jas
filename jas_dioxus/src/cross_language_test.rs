@@ -2380,12 +2380,12 @@ pub(crate) mod tests {
     }
 
     fn drawn_page(pdf: &[u8]) -> Option<(usize, Vec<u8>)> {
-        drawn_page_at(1, pdf)
+        drawn_by(&["-r", "72"], pdf)
     }
 
-    /// The same page at `dots` pixels a point.
-    fn drawn_page_at(dots: usize, pdf: &[u8]) -> Option<(usize, Vec<u8>)> {
-        let out = of_a_reader("pdftoppm", &["-r", &(72 * dots).to_string(), "-f", "1", "-l", "1", "-"], pdf)?;
+    /// The page as `pdftoppm` draws it when it is asked for `how`.
+    fn drawn_by(how: &[&str], pdf: &[u8]) -> Option<(usize, Vec<u8>)> {
+        let out = of_a_reader("pdftoppm", &[how, &["-f", "1", "-l", "1", "-"]].concat(), pdf)?;
         // P6, width, height, 255, then three bytes a pixel.
         let mut at = 0;
         let mut word = || {
@@ -2636,6 +2636,19 @@ pub(crate) mod tests {
             }
             compared += 1;
         }
+        // A gradient on a page that knocks out is where it is on one that does not. It
+        // goes down the page: one put down upside down would not show across it.
+        let ramps = |knockout: bool| {
+            let mut doc = crate::geometry::svg::svg_to_document(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><defs><linearGradient id=\"a\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs>\
+                 <g><rect x=\"20\" y=\"300\" width=\"100\" height=\"60\" fill=\"url(#a)\"/></g><g><rect x=\"200\" y=\"40\" width=\"100\" height=\"60\" fill=\"url(#a)\"/></g></svg>");
+            doc.document_setup.page_knockout_group = knockout;
+            printed_page(&doc)
+        };
+        let (Some((width, a)), Some((_, b))) = (ramps(true), ramps(false)) else { return };
+        let (red, off) = (b.chunks(3).filter(|p| p[0] > 200 && p[1] < 60).count(), apart(width, 3, &a, &b));
+        if red < 200 || off > 0 { wrong.push(format!("gradients on a page that knocks out: {off} pixels differ, {red} are red where it does not")); }
+        compared += 1;
         // The drawing stops at the bleed: the marks have the rest of the page.
         let mut doc = open("", "<rect x=\"-400\" y=\"-400\" width=\"1200\" height=\"1200\" fill=\"rgb(220,20,60)\" stroke=\"none\"/>");
         let mut board = crate::document::artboard::Artboard::default_with_id("a".into());
@@ -2652,9 +2665,9 @@ pub(crate) mod tests {
         // This reader paints a pixel of a gradient in the colour of the pixel's top
         // left corner, where the corpus has the colour in the middle: half a pixel
         // is 10 of 255 on a steep one. At four dots a point one of them has its
-        // corner in that middle.
+        // corner in that middle. The drawings are 75 points across.
         for (name, doc, at) in crate::document::paint::blend_corpus::cases() {
-            let Some((width, px)) = drawn_page_at(4, &crate::geometry::pdf::document_to_pdf(&doc)) else { return };
+            let Some((width, px)) = drawn_by(&["-r", "288", "-x", "0", "-y", "0", "-W", "304", "-H", "304"], &crate::geometry::pdf::document_to_pdf(&doc)) else { return };
             wrong.extend(crate::document::paint::blend_corpus::wrong(&name, &at, |x, y| {
                 let i = ((4 * y as usize + 2) * width + 4 * x as usize + 2) * 3;
                 [px[i], px[i + 1], px[i + 2]]

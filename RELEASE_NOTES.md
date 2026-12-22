@@ -22,6 +22,21 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-21 — a gradient under a mask is in its place in a PDF (web and Windows) (#1459)
+
+**Affects:** PDF files that the web and Windows apps print or export, where a gradient
+is on something with an opacity mask, on something that is put down as a whole (a group
+that fades or blends), or on a page that is a knockout group.
+
+**What changed.** Such a gradient was in the wrong place. In a Mac's Preview and on its
+printers it was often one flat colour. On a page that is a knockout group it was wrong
+in every reader. It is where the drawing has it now, in every reader that was asked:
+Quartz (Preview), poppler and Ghostscript. **Export such a file again to mend it.** The
+macOS app's own PDF was right.
+
+**Pinned by:** `a_gradient_is_placed_on_the_page_in_any_group` and
+`the_printed_page_is_the_drawing`.
+
 ## 2026-12-21 — a gradient that repeats or reflects goes on doing so (every app) (#1459)
 
 **Affects:** SVG files of other programs with a `spreadMethod` of `repeat` or

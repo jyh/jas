@@ -313,9 +313,10 @@ The macOS app clips to the path or the stroked path already, and draws the
 gradient under the matrix inside that clip.
 
 Stops said again are exact in Chrome: on a line of 1,024 pixels it drew 256
-lengths with no pixel wrong. CoreGraphics reads a gradient at 1,040 places,
-however it is said, so there a colour may stand up to a thousandth of the painted
-width from its place: within 2 of 255 up to 16 lengths, 8 at 64 and 31 at 256.
+lengths with no pixel wrong. CoreGraphics reads a gradient at one place for each
+pixel of its length, however it is said, so there a colour may stand up to half a
+pixel from its place: on that line within 2 of 255 up to 16 lengths, 8 at 64 and 31
+at 256.
 Direct2D reads one from a smaller table, and stops said again were 8 of 255 out at
 five lengths. That is why it draws the one length and repeats it.
 

@@ -155,6 +155,19 @@ fn a_repeated_gradient_is_said_as_far_as_the_shape_is_painted() {
     assert_eq!((oval(100.0), oval(10.0)), (2, 11), "the corner is on circle 1.4, and on oval 10.05");
 }
 
+/// A shape for a mask is as opaque as its colours can be, and a gradient that goes
+/// on still goes on in it: as far, and turned round where it was.
+#[test]
+fn a_repeated_gradient_in_a_shape_for_a_mask_is_whole_and_goes_on() {
+    use crate::painter::{Again, Brush, ColorStop, RadialGradient};
+    let again = |alpha: f64| {
+        let stops = [0.0, 1.0].map(|offset| ColorStop { offset, color: Color::new(0.2, 0.4, offset, alpha) }).to_vec();
+        let one = Brush::Radial(RadialGradient { x0: 1.0, y0: 2.0, r0: 0.0, x1: 3.0, y1: 4.0, r1: 5.0, stops });
+        Brush::Again(Box::new(Again { one, mirror: true, from: -3, to: 7 }))
+    };
+    assert_eq!(super::OpaqueShape::brush(&again(0.25)), again(1.0));
+}
+
 /// A radial is as wide as its radius says, an oval's frame says the rest, and
 /// one from a file of before is the circle that it was. (The colours are asked
 /// from the pixels: `paint/radials.json`.)

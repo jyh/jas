@@ -18,10 +18,9 @@ use crate::painter::{Brush, ColorStop, EllipseArc, Mask, Painter, Rect, StrokeSt
 /// A stream being written: a page, or a group in one.
 struct Stream {
     out: String,
-    /// From the space in hand to the stream's own, innermost last. A pattern is
-    /// placed in the stream's space, whatever the space in hand.
+    /// From the space in hand to the one it was begun in, innermost last.
     space: Vec<Transform>,
-    /// From the stream's own space to the page's.
+    /// From the space it was begun in to the page's.
     to_page: Transform,
     /// The open groups: their alphas multiplied, and the innermost's mode.
     groups: Vec<(f64, BlendMode)>,
@@ -38,6 +37,11 @@ impl Stream {
 
     fn here(&self) -> Transform {
         *self.space.last().expect("a pop for each push")
+    }
+
+    /// From the space in hand to the page's.
+    fn on_page(&self) -> Transform {
+        self.to_page.multiply(&self.here())
     }
 
     /// The name for `object` in this stream.
@@ -130,7 +134,7 @@ impl<'a> PdfPainter<'a> {
     /// there need hold.
     fn visible(&self) -> Rect {
         let s = self.streams.last().expect("the page");
-        let Some(back) = s.to_page.multiply(&s.here()).inverse() else { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } };
+        let Some(back) = s.on_page().inverse() else { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } };
         let Rect { x, y, w, h } = self.page;
         let at = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(x, y)| back.apply_point(x, y));
         let (x0, x1) = (at.iter().map(|p| p.0).fold(f64::MAX, f64::min), at.iter().map(|p| p.0).fold(f64::MIN, f64::max));
@@ -141,7 +145,7 @@ impl<'a> PdfPainter<'a> {
     /// Start a group whose space is the space in hand.
     fn begin(&mut self) {
         let s = self.streams.last().expect("the page");
-        let to_page = s.to_page.multiply(&s.here());
+        let to_page = s.on_page();
         self.streams.push(Stream::new(to_page));
     }
 
@@ -153,12 +157,39 @@ impl<'a> PdfPainter<'a> {
     }
 
     /// A group with `content`, in the space in hand.
+    ///
+    /// Its own space is the page's, and `content` starts by going to the one in
+    /// hand. The standard places a gradient in the own space of the group that names
+    /// it, and Quartz places it on the page (MEASURED 2026-12-21: a gradient under a
+    /// mask was one flat colour in Preview). Where the two spaces are one, every
+    /// reader has it in its place. ⛔ Not by the group's `/Matrix`: under one, Quartz
+    /// loses the masks inside the group. [`PdfPainter::on_page`] has the operators.
     fn form(&mut self, content: &str, resources: &str, how: &str) -> usize {
-        let Rect { x, y, w, h } = self.visible();
+        let here = self.top().on_page();
+        let Rect { x, y, w, h } = self.page;
         let mut bbox = String::new();
         for n in [x, y, x + w, y + h] { push_num(&mut bbox, n); }
         self.file.write_stream(&format!(
-            "/Type /XObject /Subtype /Form /BBox [{}] /Group << /S /Transparency {how} >> /Resources {resources}", bbox.trim_end()), content)
+            "/Type /XObject /Subtype /Form /BBox [{}] /Group << /S /Transparency {how} >> /Resources {resources}", bbox.trim_end()),
+            &format!("{} cm\n{content}", six(&here)))
+    }
+
+    /// Write `operators`, which put a group down or set a mask, in the page's space,
+    /// and go on in the one in hand. Nothing where there is no way back from that:
+    /// nothing shows there.
+    fn on_page(&mut self, operators: &str) {
+        let here = self.top().on_page();
+        let Some(back) = here.inverse() else { return };
+        self.top().out.push_str(&format!("{} cm\n{operators}{} cm\n", six(&back), six(&here)));
+    }
+
+    /// Set the graphics state `state`.
+    fn set(&mut self, state: Option<String>, masked: bool) {
+        match state {
+            Some(g) if masked => self.on_page(&format!("/{g} gs\n")),
+            Some(g) => self.top().out.push_str(&format!("/{g} gs\n")),
+            None => {}
+        }
     }
 
     /// The graphics state for an alpha, a mode and a mask. None for the plain one.
@@ -205,11 +236,8 @@ impl<'a> PdfPainter<'a> {
                         mask = Some(self.soft_mask("Luminosity", group));
                     }
                 }
-                let here = self.top().here();
-                let mut d = String::from("<< /Type /Pattern /PatternType 2 /Matrix [");
-                for n in [here.a, here.b, here.c, here.d, here.e, here.f] { push_num(&mut d, n); }
-                d = format!("{}] /Shading {shading} /ColorSpace /DeviceRGB /Function {} >> >>", d.trim_end(),
-                            ramp(&stops, |c| { let (r, g, b, _) = c.to_rgba(); vec![r, g, b] }));
+                let d = format!("<< /Type /Pattern /PatternType 2 /Matrix [{}] /Shading {shading} /ColorSpace /DeviceRGB /Function {} >> >>",
+                                six(&self.top().on_page()), ramp(&stops, |c| { let (r, g, b, _) = c.to_rgba(); vec![r, g, b] }));
                 let id = self.file.write_dict(&d);
                 let name = self.top().name("Pattern", id);
                 if inside { colour += &format!("/Pattern cs /{name} scn\n"); }
@@ -217,9 +245,9 @@ impl<'a> PdfPainter<'a> {
             }
         }
         let state = self.state(alpha, mode, mask);
+        self.top().out.push_str("q\n");
+        self.set(state, mask.is_some());
         let out = &mut self.top().out;
-        out.push_str("q\n");
-        if let Some(g) = state { out.push_str(&format!("/{g} gs\n")); }
         out.push_str(&colour);
         paint(out);
         out.push_str("Q\n");
@@ -246,10 +274,9 @@ impl<'a> PdfPainter<'a> {
     fn put(&mut self, form: usize, alpha: f64, mode: BlendMode, mask: Option<usize>) {
         let state = self.state(alpha, mode, mask);
         let name = self.top().name("XObject", form);
-        let out = &mut self.top().out;
-        out.push_str("q\n");
-        if let Some(g) = state { out.push_str(&format!("/{g} gs\n")); }
-        out.push_str(&format!("/{name} Do\nQ\n"));
+        self.top().out.push_str("q\n");
+        self.on_page(&format!("{}/{name} Do\n", state.map_or(String::new(), |g| format!("/{g} gs\n"))));
+        self.top().out.push_str("Q\n");
     }
 
     /// Close the child of the knockout group in hand, if one is open.
@@ -534,13 +561,22 @@ impl PdfPainter<'_> {
             Some(b) => self.fill(FillRule::EvenOdd, &white, 1.0, |out| { push_rect(out, &all); push_rect(out, &b); }),
         }
         let state = self.state(1.0, BlendMode::Normal, Some(covered)).expect("a mask is a state");
+        self.top().out.push_str("q\n");
+        self.set(Some(state), true);
         let out = &mut self.top().out;
-        out.push_str(&format!("q\n/{state} gs\n{} g\n", if inside.is_some() { 1 } else { 0 }));
+        out.push_str(&format!("{} g\n", if inside.is_some() { 1 } else { 0 }));
         push_rect(out, &inside.unwrap_or(all));
         out.push_str("f\nQ\n");
         let (group, _) = self.end(ISOLATED);
         self.soft_mask("Luminosity", group)
     }
+}
+
+/// The numbers of a space with all their digits: one and its way back are to
+/// cancel, however small the one is and so however large the other.
+fn six(t: &Transform) -> String {
+    // Adding nothing makes a zero with a sign a plain one.
+    [t.a, t.b, t.c, t.d, t.e, t.f].map(|n| (if n.is_finite() { n + 0.0 } else { 0.0 }).to_string()).join(" ")
 }
 
 fn blend_name(m: BlendMode) -> &'static str {
@@ -699,6 +735,108 @@ mod tests {
         let held = String::from_utf8_lossy(&file.into_bytes()).into_owned();
         assert!(held.contains("/ca 0.125 /CA 0.125"), "{held}");
         assert_eq!((page.matches(" gs\n").count(), held.matches(" gs\n").count()), (1, 0), "{page}{held}");
+    }
+
+    /// Every group and every mask is put down in the page's own space, and a gradient
+    /// says where it is on the page, whatever group it is painted in. The standard has
+    /// a gradient placed in the space of the group that names it and Quartz in the
+    /// page's, so the two are to be one space; and Quartz loses a mask inside a group
+    /// that has a `/Matrix`. (Our reader in CI is by the standard. Quartz is asked by
+    /// this arm alone, from what was measured on 2026-12-21.)
+    #[test]
+    fn a_gradient_is_placed_on_the_page_in_any_group() {
+        let spun = Transform { a: 0.6, b: 0.8, c: -0.8, d: 0.6, e: 30.0, f: 7.0 };
+        let wide = Transform { a: 37.0, b: 0.0, c: 0.0, d: 0.003, e: 1.0, f: 2.0 };
+        let numbers = |s: &str| -> Transform {
+            let n: Vec<f64> = s.split_whitespace().map(|n| n.parse().expect("a number")).collect();
+            Transform { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] }
+        };
+        let near = |s: Transform, t: Transform, by: f64| [s.a - t.a, s.b - t.b, s.c - t.c, s.d - t.d, s.e - t.e, s.f - t.f].iter().all(|d| d.abs() < by);
+        // How many groups and masks `operators` put down, each asked where.
+        let put_down = |name: &str, operators: &str, masks: &[String]| {
+            let (mut space, mut count) = (vec![Transform::IDENTITY], 0);
+            for line in operators.lines() {
+                let here = *space.last().unwrap();
+                match line.rsplit(' ').next().unwrap() {
+                    "q" => space.push(here),
+                    "Q" => { space.pop(); }
+                    "cm" => *space.last_mut().unwrap() = here.multiply(&numbers(line.trim_end_matches("cm"))),
+                    "Do" => { count += 1; assert!(near(here, Transform::IDENTITY, 1e-9), "{name}: {line} at {here:?}"); }
+                    "gs" if masks.iter().any(|m| line.starts_with(m)) => { count += 1; assert!(near(here, Transform::IDENTITY, 1e-9), "{name}: {line} at {here:?}"); }
+                    _ => {}
+                }
+            }
+            count
+        };
+        let draw = |p: &mut PdfPainter, last: Color| {
+            p.push_state(wide);
+            let line = Brush::Linear(crate::painter::LinearGradient { x0: 0.0, y0: 0.0, x1: 1.0, y1: 0.0, stops: vec![
+                ColorStop { offset: 0.0, color: Color::BLACK }, ColorStop { offset: 1.0, color: last }] });
+            p.fill_rect(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, &line, 1.0);
+            p.pop_state();
+        };
+        type Around = fn(&mut PdfPainter, &dyn Fn(&mut PdfPainter));
+        let cases: [(&str, usize, Around); 5] = [
+            ("nothing", 0, |p, draw| draw(p)),
+            ("a layer", 1, |p, draw| { p.push_isolated_layer(0.5, BlendMode::Normal); draw(p); p.pop_isolated_layer(); }),
+            ("a masked layer in a turned one", 3, |p, draw| {
+                let turn = Transform { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 5.0, f: 0.0 };
+                p.push_isolated_layer(0.5, BlendMode::Normal);
+                p.push_state(turn);
+                p.push_isolated_layer(0.5, BlendMode::Multiply);
+                p.push_state(turn.inverse().unwrap());
+                draw(p);
+                p.push_mask_layer(Mask::LuminanceClipIn);
+                draw(p);
+                p.pop_mask_layer();
+                p.pop_state();
+                p.pop_isolated_layer();
+                p.pop_state();
+                p.pop_isolated_layer();
+            }),
+            ("a mask that hides", 3, |p, draw| {
+                p.push_isolated_layer(1.0, BlendMode::Normal);
+                draw(p);
+                p.push_mask_layer(Mask::AlphaClipOut);
+                draw(p);
+                p.pop_mask_layer();
+                p.pop_isolated_layer();
+            }),
+            ("a page that knocks out", 0, |p, draw| {
+                p.push_knockout_layer();
+                p.push_knockout_shape();
+                draw(p);
+                p.pop_knockout_shape();
+                draw(p);
+                p.pop_knockout_layer();
+            }),
+        ];
+        // One gradient of whole colours, and one that fades: its light is one more mask.
+        for (last, fades) in [(Color::WHITE, false), (Color::WHITE.with_alpha(0.0), true)] {
+            for (name, puts, around) in cases {
+                let mut file = PdfBuilder::new();
+                let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 99.0, h: 99.0 });
+                p.push_state(spun);
+                around(&mut p, &|p| draw(p, last));
+                p.pop_state();
+                let (page, _) = p.finish();
+                let all = String::from_utf8_lossy(&file.into_bytes()).into_owned();
+                let objects: Vec<&str> = all.split("endobj").collect();
+                let places: Vec<_> = objects.iter().filter(|o| o.contains("/PatternType 2"))
+                    .map(|o| numbers(o.split_once("/Matrix [").expect("a place").1.split_once(']').unwrap().0)).collect();
+                assert!(!places.is_empty(), "{name}: no gradient");
+                for place in &places {
+                    assert!(near(*place, spun.multiply(&wide), 1e-9), "{name}: a gradient at {place:?}");
+                }
+                let masks: Vec<String> = objects.iter().filter(|o| o.contains("/SMask ")).map(|o| format!("/E{} ", o.trim().split(' ').next().unwrap())).collect();
+                let groups: Vec<&str> = objects.iter().filter(|o| o.contains("/Subtype /Form")).copied().collect();
+                assert!(groups.iter().all(|o| !o.contains("/Matrix")), "{name}: a group with a matrix");
+                let inside: usize = groups.iter().map(|o| put_down(name, o.split_once("stream\n").unwrap().1.split_once("endstream").unwrap().0, &masks)).sum();
+                let count = inside + put_down(name, &page, &masks);
+                assert_eq!(count > puts, fades, "{name}: {count} groups and masks put down");
+                assert!(count >= puts, "{name}: {count} groups and masks put down");
+            }
+        }
     }
 
     /// The contract of a layer (`Painter::pop_isolated_layer`): it is put down at

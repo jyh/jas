@@ -55,11 +55,16 @@ private func drawsAsItSays(_ file: Data, atLeast floor: Int) throws {
             drawings.append(("\(name), detached", model.document))
         }
         for (name, doc) in drawings {
-            let px = try blendPixels(doc)
+            // CoreGraphics reads a gradient at a place for each pixel of its length, so
+            // a colour stands up to half a pixel from where it should: 16 of 255 on a
+            // steep one. Drawn nine times as large it is 2 at most. The drawings are 75
+            // points across, and the corpus has the colour in the middle of a point.
+            let dots = 9, points = 76, px = try blendPixels(doc, points: points, dots: dots)
             for p in at {
                 // Pixels in the file, points on the page.
                 let x = try #require(p[0] as? Int) * 3 / 4, y = try #require(p[1] as? Int) * 3 / 4, want = try #require(p[2] as? [Int])
-                let got = (0..<3).map { Int(px[(y * 100 + x) * 4 + $0]) }
+                let middle = ((y * dots + dots / 2) * points * dots + x * dots + dots / 2) * 4
+                let got = (0..<3).map { Int(px[middle + $0]) }
                 #expect(zip(got, want).allSatisfy { abs($0 - $1) <= 3 }, "\(name): at \(x), \(y) \(got), want \(want)")
             }
             read += 1
@@ -270,11 +275,11 @@ private func drawsAsItSays(_ file: Data, atLeast floor: Int) throws {
     }
 }
 
-private func blendPixels(_ doc: Document) throws -> [UInt8] {
-    let n = 100, srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+private func blendPixels(_ doc: Document, points: Int = 100, dots: Int = 1) throws -> [UInt8] {
+    let n = points * dots, srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     let cg = try #require(CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
                                     space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    cg.translateBy(x: 0, y: CGFloat(n)); cg.scaleBy(x: 1, y: -1)
+    cg.translateBy(x: 0, y: CGFloat(n)); cg.scaleBy(x: CGFloat(dots), y: -CGFloat(dots))
     withCanvasRefResolver(DocResolver(doc)) { for layer in doc.layers { drawElement(cg, .layer(layer)) } }
     let px = try #require(cg.data).bindMemory(to: UInt8.self, capacity: n * n * 4)
     return Array(UnsafeBufferPointer(start: px, count: n * n * 4))
