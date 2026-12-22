@@ -1962,17 +1962,20 @@ func buildPanelFullOverrides(_ panel: [String: Any]) -> Tspan {
 /// render on its own; mergeTspans can then collapse same-override
 /// neighbours more aggressively.
 func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
+    let elemFill: Fill?
     let (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa):
         (String, Double, String, String, String, String, String, String,
          String, String, String, String, String)
     switch elem {
     case .text(let te):
+        elemFill = te.fill
         (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) =
             (te.fontFamily, te.fontSize, te.fontWeight, te.fontStyle,
              te.textDecoration, te.textTransform, te.fontVariant,
              te.xmlLang, te.rotate, te.lineHeight, te.letterSpacing,
              te.baselineShift, te.aaMode)
     case .textPath(let tp):
+        elemFill = tp.fill
         (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) =
             (tp.fontFamily, tp.fontSize, tp.fontWeight, tp.fontStyle,
              tp.textDecoration, tp.textTransform, tp.fontVariant,
@@ -1980,6 +1983,10 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
              tp.baselineShift, tp.aaMode)
     default:
         return t
+    }
+    var fill = t.fill
+    if fill != nil && t.effectiveFill(elemFill) == elemFill {
+        fill = nil
     }
     var fontFamily = t.fontFamily
     if fontFamily == ff { fontFamily = nil }
@@ -2037,6 +2044,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     }
     var out = t
     out.baselineShift = baselineShift
+    out.fill = fill
     out.fontFamily = fontFamily
     out.fontSize = fontSize
     out.fontStyle = fontStyle
@@ -2307,9 +2315,17 @@ private func applyCharacterPanelGroupToSelection(
                 p = characterPanelWithElementSiblings(p, base: base, group: group)
             }
             let template = buildPanelPendingTemplate(p, elem)
+            // Preserve any pending fill override from the Color panel (TSPAN.md,
+            // Row 623): the Character panel owns typographic fields, not fill.
+            let preservedFill = session.pendingOverride?.fill
             session.clearPendingOverride()
             if let tpl = template {
-                session.setPendingOverride(tpl)
+                let merged = (tpl.fill == nil && preservedFill != nil)
+                    ? mergeFields(tpl, fill: preservedFill)
+                    : tpl
+                session.setPendingOverride(merged)
+            } else if let fill = preservedFill {
+                session.setPendingOverride(mergeFields(Tspan.defaultTspan(), fill: fill))
             }
             return
         }
@@ -3118,6 +3134,9 @@ public func applyActiveColorWrite(model: Model, write: ColorWrite) {
         return
     }
     if isFill {
+        if applyFillToEditSession(model: model, color: color, live: false) {
+            return
+        }
         if let color = color {
             // Colour-ONLY, exactly like ColorPanel.setActiveColor: the
             // element's fill opacity is preserved (STROKEWIDTH).

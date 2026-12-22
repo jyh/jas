@@ -1393,6 +1393,13 @@ pub(crate) mod tests {
                     }
                 }
             }
+        } else if tc.get("unbracketed").and_then(|v| v.as_bool()) == Some(true) {
+            for op in tc["ops"].as_array().unwrap() {
+                apply_op(&mut model, op);
+                if model.in_txn() {
+                    model.commit_txn();
+                }
+            }
         } else {
             // Flat-`ops` form: one implicit outer transaction. The per-op
             // dispatch + serialize goes through the unified `run_ops_test`
@@ -1457,6 +1464,35 @@ pub(crate) mod tests {
             eprintln!("=== ACTUAL ({}) ===", name);
             eprintln!("{}", actual);
             panic!("Operation test '{}' failed: canonical JSON mismatch", name);
+        }
+
+        if let Some(want_undo) = tc.get("expected_can_undo").and_then(|v| v.as_bool()) {
+            assert_eq!(
+                model.can_undo(),
+                want_undo,
+                "Operation test '{name}': can_undo is {}, expected {want_undo}",
+                model.can_undo()
+            );
+        }
+
+        if let Some(want_summary) = tc.get("expected_fill_summary").and_then(|v| v.as_str()) {
+            use crate::document::controller::{selection_fill_summary, FillSummary};
+            let got = match selection_fill_summary(model.document()) {
+                FillSummary::NoSelection => "no_selection".to_string(),
+                FillSummary::Mixed => "mixed".to_string(),
+                FillSummary::Uniform(None) => "uniform:none".to_string(),
+                FillSummary::Uniform(Some(f)) => {
+                    if (f.opacity - 1.0).abs() < 1e-6 {
+                        format!("uniform:#{}", f.color.to_hex())
+                    } else {
+                        format!("uniform:#{}@{:.2}", f.color.to_hex(), f.opacity)
+                    }
+                }
+            };
+            assert_eq!(
+                got, want_summary,
+                "Operation test '{name}': fill summary is '{got}', expected '{want_summary}'"
+            );
         }
 
         // checkpoint_equivalence gate (OP_LOG.md §6): the journal must replay to
@@ -6394,6 +6430,11 @@ pub(crate) mod tests {
     #[test]
     fn operation_tspan_ops() {
         run_operation_fixture("operations/tspan_ops.json");
+    }
+
+    #[test]
+    fn operation_tspan_fill_ops() {
+        run_operation_fixture("operations/tspan_fill_ops.json");
     }
 
     /// Symbols P2 operation fixtures (SYMBOLS.md §7): make_symbol, place_instance,

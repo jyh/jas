@@ -13,7 +13,7 @@ use wasm_bindgen::JsCast;
 
 use crate::document::controller::{
     FillSummary, StrokeSummary,
-    selection_fill_summary, selection_stroke_summary,
+    selection_stroke_summary,
 };
 use crate::geometry::element::{Color, Stroke};
 use super::app_state::{Act, AppState};
@@ -960,7 +960,7 @@ pub fn App() -> Element {
         let (fill_sum, stroke_sum, df, ds) = if let Some(tab) = st.tab() {
             let doc = tab.model.document();
             (
-                selection_fill_summary(doc),
+                st.active_fill_summary(),
                 selection_stroke_summary(doc),
                 tab.model.default_fill,
                 tab.model.default_stroke,

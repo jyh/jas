@@ -43,7 +43,7 @@ public func resolveActivePaintColor(model: Model) -> Color? {
     // default. Mirrors Rust's `st.tab().and_then { … }`.
     let fromDocument: Color? = {
         if model.fillOnTop {
-            switch selectionFillSummary(model.document) {
+            switch activeFillSummary(model) {
             case .uniform(let f?): return f.color
             case .uniform(nil): return nil
             default: return model.defaultFill?.color

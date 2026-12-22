@@ -664,6 +664,10 @@ impl CanvasTool for TypeTool {
         TypeTool::paste_text(self, model, text)
     }
 
+    fn edit_session(&self) -> Option<&TextEditSession> {
+        self.session.as_ref()
+    }
+
     fn edit_session_mut(&mut self) -> Option<&mut TextEditSession> {
         self.session.as_mut()
     }

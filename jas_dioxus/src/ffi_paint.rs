@@ -2554,7 +2554,10 @@ mod tests {
         // ⛔ 148 → 149 (2026-12-20, row 530): `group_across_artboard_edge` (one layer of solid-fill rects in nested
         // groups straddling an artboard edge, one artboard). PREDICTED to present; the Windows lane measures it.
         // Both pins bumped in the same edit.
-        assert_eq!(total, 149, "the fixture corpus changed size");
+        // ⛔ 149 → 150 (2026-12-21, row 623): `setup_text_empty_tspan_between_blue` (area text with two blue runs
+        // separated by an empty `jas:role="paragraph"` tspan). PREDICTED to present; the Windows lane measures it.
+        // Both pins bumped in the same edit.
+        assert_eq!(total, 150, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2766,6 +2769,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 149, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 150, "the whole corpus presents");
     }
 }

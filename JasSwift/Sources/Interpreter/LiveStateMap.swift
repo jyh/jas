@@ -69,7 +69,7 @@ import Foundation
 public func liveFillStrokeValues(model: Model?) -> (fill: Any?, stroke: Any?) {
     guard let model = model else { return (nil, nil) }
     let fill: Any? = {
-        switch selectionFillSummary(model.document) {
+        switch activeFillSummary(model) {
         case .uniform(let f?): return "#" + f.color.toHex()
         case .uniform(nil): return NSNull()
         case .mixed: return nil

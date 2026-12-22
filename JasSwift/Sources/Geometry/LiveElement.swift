@@ -2135,6 +2135,31 @@ public enum LiveVariant: Equatable {
         }
     }
 
+    public func mapFills(_ f: (Fill) -> Fill) -> LiveVariant {
+        switch self {
+        case .compoundShape(let cs):
+            var updated = cs
+            updated.fill = cs.fill.map(f)
+            return .compoundShape(updated)
+        case .reference(let r):
+            var updated = r
+            updated.fill = r.fill.map(f)
+            return .reference(updated)
+        case .recorded(let rec):
+            var updated = rec
+            updated.fill = rec.fill.map(f)
+            return .recorded(updated)
+        case .generated(let gen):
+            var updated = gen
+            updated.fill = gen.fill.map(f)
+            return .generated(updated)
+        case .transformed(let t):
+            var updated = t
+            updated.child = JasLib.mapElementFills(t.child, f)
+            return .transformed(updated)
+        }
+    }
+
     public func withStroke(_ stroke: Stroke?) -> LiveVariant {
         switch self {
         case .compoundShape(let cs):

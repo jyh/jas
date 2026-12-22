@@ -241,26 +241,20 @@ def _sync_selection_colors(store: StateStore) -> None:
     doc = test_json_to_document(json.dumps(store._document))
     if not doc.selection:
         return
-    elems = []
-    for es in doc.selection:
-        try:
-            elems.append(doc.get_element(es.path))
-        except Exception:
-            continue
-    if not elems:
-        return
-    fills = [
-        ("#" + f.color.to_hex() if f is not None else None)
-        for f in (element_fill(e) for e in elems)
-    ]
-    if len(set(fills)) == 1:
-        store._state["fill_color"] = fills[0]
-    strokes = [
-        ("#" + s.color.to_hex() if s is not None else None)
-        for s in (element_stroke(e) for e in elems)
-    ]
-    if len(set(strokes)) == 1:
-        store._state["stroke_color"] = strokes[0]
+    from document.controller import (
+        FillSummaryUniform, StrokeSummaryUniform,
+        selection_fill_summary, selection_stroke_summary,
+    )
+    fs = selection_fill_summary(doc)
+    if isinstance(fs, FillSummaryUniform):
+        store._state["fill_color"] = (
+            "#" + fs.fill.color.to_hex() if fs.fill is not None else None
+        )
+    ss = selection_stroke_summary(doc)
+    if isinstance(ss, StrokeSummaryUniform):
+        store._state["stroke_color"] = (
+            "#" + ss.stroke.color.to_hex() if ss.stroke is not None else None
+        )
 
 
 def _json_value_eq(a, b) -> bool:
@@ -582,6 +576,7 @@ def _run_case(
             )
             if store._document is not None:
                 store._held_model().commit_txn()
+                _sync_selection_colors(store)
     finally:
         set_test_id_rng(None)
 

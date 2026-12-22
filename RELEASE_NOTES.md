@@ -22,6 +22,19 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-21 — a live copy with its own fill draws every letter of a coloured text in that fill (every app) (#1455)
+
+**Affects:** SVG files with a `<use>` (live copy) that carries its own `fill` over a
+text symbol whose words have per-tspan fill overrides.
+
+**What changed.** Applying a fill to a text left per-tspan fill overrides standing, so a
+live copy with its own fill still drew the master's coloured words in their original
+colours instead of the copy's fill. Choosing a fill for a whole text (including a live
+copy's override fill, per `SYMBOLS.md`) now clears per-tspan fill overrides so every
+letter draws in that one fill.
+
+**Pinned by:** `test_fixtures/operations/tspan_fill_ops.json`.
+
 ## 2026-12-21 — a gradient under a mask is in its place in a PDF (web and Windows) (#1459)
 
 **Affects:** PDF files that the web and Windows apps print or export, where a gradient

@@ -61,6 +61,8 @@ public enum ColorPanel {
         // (color_actions.json) pins the YAML's answer.
         case "invert_active_color", "complement_active_color":
             guard let model = model else { return }
+            let edit = cmd == "invert_active_color" ? "invert" : "complement"
+            if editFillInEditSession(model: model, edit: edit) { return }
             LayersPanel.dispatchYamlAction(cmd, model: model)
         default:
             break
@@ -79,6 +81,10 @@ public enum ColorPanel {
     public static func setActiveColor(_ color: Color, model: Model) {
         let ctrl = Controller(model: model)
         if model.fillOnTop {
+            if applyFillToEditSession(model: model, color: color, live: false) {
+                pushRecentColor(color.toHex(), model: model)
+                return
+            }
             // The APP tier first, exactly as Rust's `set_active_color` does
             // ("Always update app-level defaults", before the per-tab write).
             // A colour committed on a slider / the hex field / the colour bar is
@@ -120,6 +126,9 @@ public enum ColorPanel {
     public static func setActiveColorLive(_ color: Color, model: Model) {
         let ctrl = Controller(model: model)
         if model.fillOnTop {
+            if applyFillToEditSession(model: model, color: color, live: true) {
+                return
+            }
             model.defaultFill = recolorFill(model.defaultFill, color)
             if !model.document.selection.isEmpty {
                 // Live, NON-undoable per-tick write (OP_LOG.md §7/§8); undo is
