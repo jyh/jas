@@ -2425,5 +2425,34 @@ class TspanTextDecorationNoneRoundtripTest(absltest.TestCase):
         self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
 
 
+class GradientPlaceRoundsHalfAwayFromZeroTest(absltest.TestCase):
+    """A file's gradient is placed to 1e-9 of the shape's box, and a half goes
+    away from zero, as in Rust and Swift. A box 1024 wide makes such halves."""
+
+    def _fill(self, gradient: str, width: int = 1024):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">'
+            f'<defs>{gradient}</defs>'
+            f'<rect x="0" y="0" width="{width}" height="1024" fill="url(#g)"/></svg>'
+        )
+        return svg_to_document(svg).layers[0].children[0].fill_gradient
+
+    def test_a_centre_beside_the_box(self):
+        for cx, want in (("-1", -0.000976563), ("1", 0.000976563)):
+            with self.subTest(cx=cx):
+                g = self._fill(
+                    f'<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="{cx}" cy="512" r="300">'
+                    '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient>')
+                self.assertEqual(g.center_x, want)
+
+    def test_a_stop_on_a_half(self):
+        g = self._fill(
+            '<linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="red"/>'
+            '<stop offset="0.000732421875" stop-color="lime"/><stop offset="1" stop-color="blue"/></linearGradient>', width=768)
+        # The box's diagonal is 1280, so the file's line is 20 to 80 of ours and
+        # the stop is at 20.0439453125: to the even digit it would end in 2.
+        self.assertIn(20.043945313, [stop.location for stop in g.stops])
+
+
 if __name__ == "__main__":
     absltest.main()
