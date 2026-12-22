@@ -545,6 +545,14 @@ mod tests {
         assert!(enum_count >= 13, "expected at least 13 spec enum keys, got {enum_count}");
     }
 
+    /// A key is writable unless its declaration says it is not.
+    #[test]
+    fn a_declared_key_is_writable_unless_it_says_not() {
+        let writable = |def: serde_json::Value| declared_entry(&def).writable;
+        assert!(writable(json!({"type": "string"})) && writable(json!({"type": "string", "writable": true})));
+        assert!(!writable(json!({"type": "string", "writable": false})));
+    }
+
     // --- unknown key ---
 
     #[test]
