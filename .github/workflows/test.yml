@@ -491,6 +491,18 @@ jobs:
           MB="$(git merge-base refs/remotes/origin/main HEAD)" || exit 1
           if [ "$MB" != "$(git rev-parse HEAD)" ]; then RANGE="$MB..HEAD"; else RANGE="$(sh scripts/pick_scan_range.sh)" || exit 1; fi
           python scripts/check_baseline_spec_change.py --range "$RANGE"
+      # RELEASE_NOTES.md promises an entry for every change to what a saved document renders.
+      # A pull request that moves a rendering golden adds one, or says why not:
+      # `Release-Note: none: <path or folder/ under test_fixtures/>: <reason>`.
+      - name: A change to what is drawn has its release note
+        if: ${{ !cancelled() }}
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python scripts/check_release_note.py --self-test
+          MB="$(git merge-base refs/remotes/origin/main HEAD)" || exit 1
+          if [ "$MB" != "$(git rev-parse HEAD)" ]; then RANGE="$MB..HEAD"; else RANGE="$(sh scripts/pick_scan_range.sh)" || exit 1; fi
+          python scripts/check_release_note.py --range "$RANGE"
       # The other direction (STATUS-flask section 449): a panel-YAML change can
       # move the plan a WinUI baseline pins, which only the box's re-certify
       # sees. This NAMES the baselines frozen on each changed panel (advice for
@@ -760,6 +772,18 @@ jobs:
           MB="$(git merge-base refs/remotes/origin/main HEAD)" || exit 1
           if [ "$MB" != "$(git rev-parse HEAD)" ]; then RANGE="$MB..HEAD"; else RANGE="$(sh scripts/pick_scan_range.sh)" || exit 1; fi
           python scripts/check_baseline_spec_change.py --range "$RANGE"
+      # RELEASE_NOTES.md promises an entry for every change to what a saved document renders.
+      # A pull request that moves a rendering golden adds one, or says why not:
+      # `Release-Note: none: <path or folder/ under test_fixtures/>: <reason>`.
+      - name: A change to what is drawn has its release note (Windows lane)
+        if: ${{ !cancelled() }}
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python scripts/check_release_note.py --self-test
+          MB="$(git merge-base refs/remotes/origin/main HEAD)" || exit 1
+          if [ "$MB" != "$(git rev-parse HEAD)" ]; then RANGE="$MB..HEAD"; else RANGE="$(sh scripts/pick_scan_range.sh)" || exit 1; fi
+          python scripts/check_release_note.py --range "$RANGE"
 
       # check_private_paths.py ALSO BELONGS ON THIS LANE, and the lane-coverage
       # gate is what said so: it landed wired to ubuntu only, and main went red

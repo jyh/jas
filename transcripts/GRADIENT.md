@@ -227,6 +227,97 @@ Three types, selected via `LINEAR_BUTTON` / `RADIAL_BUTTON` /
   on the canvas via the Gradient tool; the panel edits the selected
   node's color, opacity, and spread radius.
 
+### Where a radial stands, and how far a gradient goes
+
+*Designed 2026-12-21; not built. Until it is, every app draws a radial as a
+circle on the middle of the element's box, with
+`max(width, height) / 2 × aspect_ratio / 100` as its radius, and reads no
+`angle` for it. That is not what the section above says.*
+
+A radial of another program has a centre, a focus, a radius, an oval and a
+turn, and any gradient may repeat or mirror past its end. The model had a
+place for none of them but the radius, and the importer kept that in
+`aspect_ratio`, the one number there was. The radius gets a field of its own,
+and `aspect_ratio` means what the panel, this page and the tool page say.
+
+| Field | Meaning | Default |
+|---|---|---|
+| `gradient.radius` | radial: the first half-axis, in percent of half the longer side of the box | `100` |
+| `gradient.aspect_ratio` | radial: the second half-axis, in percent of the first | `100` |
+| `gradient.angle` | radial: the turn of the first half-axis, counter-clockwise as for a linear | `0` |
+| `gradient.center_x`, `gradient.center_y` | radial: the centre, as a fraction of the box, as a freeform node's place is | `0.5` |
+| `gradient.focus_x`, `gradient.focus_y` | radial: where the first stop is, as a fraction of the box | the centre |
+| `gradient.spread_method` | linear and radial: `pad`, `reflect` or `repeat` past the last stop, as SVG's `spreadMethod` | `pad` |
+
+A fraction of a side that has no length is `0.5`.
+
+**These say every radial that SVG can say, but for `fr`.** A
+`gradientTransform`, or a box that is not square, turns the file's circle into
+an ellipse. The colours depend on that ellipse and on where the focus goes, and
+on nothing else of the transform. So the importer keeps the ellipse's half-axes
+and turn, the longer one first, with the angle in (−90, 90], and `0` for a
+circle.
+
+**A file from before.** The canonical gradient (`gradient_json`), which every
+codec carries, writes a new field only when it is not its default, with one
+exception: a radial whose `aspect_ratio` is not 100 always writes `radius` as
+well. So a radial with an `aspect_ratio` other than 100 and **no** `radius` was
+written before this. Its number was a radius: it is read as
+`radius = aspect_ratio`, `aspect_ratio = 100`, and its `angle`, which nothing
+drew, as `0`. Such a document draws as it always has, and a gradient that uses
+nothing new keeps its bytes. The rule is in the one reader of each language
+(`parse_gradient` and its twins), so a stored session and the clipboard have it
+too. A gradient library does not go through that reader: its tiles set the
+panel's fields. The rule is said once more where a saved library is loaded, in
+step 4.
+
+**How it is drawn.** The Painter contract does not grow. A builder lowers each
+part to what the contract has:
+
+- *Focus*: the contract's radial is two circles, the first of radius 0 on the
+  focus.
+- *Repeat and reflect*: more stops. The end of the gradient is moved out, by
+  whole lengths, until it passes the farthest corner that is painted, and the
+  stops are said again in each length, turned round in every second one for
+  `reflect`. For a radial with a focus the end circle moves along the line from
+  the focus through the centre, which is the same family of circles. After 256
+  lengths the last colour goes on.
+- *An oval, on a fill*: the shape's path taken back through the oval's matrix,
+  and filled with a circle's gradient under that matrix (`push_state`). The
+  edge is the same edge.
+- *An oval, on a stroke*: a stroke under that matrix would be wide one way and
+  thin the other. The stroke is the mask, in white (`push_mask_layer`), of a
+  rectangle that has the gradient under the matrix.
+
+The macOS app clips to the path or the stroked path already, and draws the
+gradient under the matrix inside that clip.
+
+**How it will be known to be right.** A corpus
+`test_fixtures/svg_gradients/radial_gradients.json`, each case a small file with
+the colours that Chrome draws at named places: a moved centre, a focus inside,
+on and outside the circle, a box that is not square, a turned and a sheared
+transform, each `spreadMethod` on both kinds, on a fill and on a stroke. Each app
+draws every case, and draws it again after a save. Beside it, a case for the rule
+of old files that is red without the rule, and the 253 real files.
+
+**In four steps**, each of which leaves every document as it was or as its file
+says:
+
+1. The fields, the codecs and the rule for old files, in Rust, Swift and the
+   reference. The painters still draw a circle, and take `radius` times
+   `aspect_ratio` for its radius, so that the panel's *Aspect Ratio* does what it
+   did until step 2. Nothing on the screen changes.
+2. The painters: centre, focus, oval; then the importer and the exporter fill
+   and write them.
+3. `spread_method`, in the painters, the importer and the exporter.
+4. The panel's *Aspect Ratio* and *Angle* act on a radial, as this page says,
+   and a library's radial brings its `radius`.
+   The centre, focus and radius are the Gradient tool's handles
+   (`GRADIENT_TOOL.md`), one handle to a field.
+
+A linear gradient's `aspect_ratio` is read by no painter either. That is a
+question of its own and is left as it is here.
+
 ## Color stops
 
 The `GRADIENT_SLIDER` widget is the color-stops editor for linear and

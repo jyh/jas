@@ -11,11 +11,90 @@ Each entry names what changed, what it replaced, and where the behaviour is
 pinned by an executing test, so a reader can check the claim rather than
 take it.
 
+CI asks for an entry where a rendering golden moves
+(`scripts/check_release_note.py`).
+
 ---
 
-*No entry was written between 2026-08-31 and 2026-12-19, though what a document
-renders changed often in that time. They are being written from the merged pull
-requests; until then this page is not complete for those months.*
+*The entries from 2026-09-02 to 2026-12-21 were written together on 2026-12-21,
+from the descriptions of the merged pull requests, and are shorter than the ones
+before them. Each names its pull request, where the numbers are. A change that
+only moves what a tool does next, and leaves saved drawings as they were, is not
+here.*
+
+## 2026-12-21 — a word of a text keeps its own colour (every app) (#1442)
+
+**Affects:** SVG files with a text in which some words have a fill of their own.
+
+**What changed.** Every letter was drawn in the text's colour, and saving wrote it
+so. A range now keeps its own fill, or its *none*, through opening, drawing and
+saving.
+
+**Pinned by:** `test_fixtures/paint/text.json` and
+`test_fixtures/svg/text_tspan_character_attrs.svg`.
+
+## 2026-12-21 — a drawing inside a drawing is cut at its edge (every app) (#1438)
+
+**Affects:** SVG files with an `<svg>` inside another, or a `<symbol>` with a
+`viewBox` or a size, where something crosses the edge.
+
+**What changed.** What crossed the edge was drawn. It is cut there now, as a browser
+cuts it, unless the file says `overflow="visible"` or `auto`. In the browser app, a
+line of no length with round ends is now a dot; it drew nothing.
+
+**Pinned by:** `test_fixtures/svg_clips/clip_paths.json` and
+`test_fixtures/paint/strokes.json`.
+
+## 2026-12-21 — five smaller ones (#1441, #1443, #1444, #1445, #1449, #1450)
+
+- **An `<ellipse>` that states one radius** has both, in every app. The other was
+  read as 0. `test_fixtures/svg_radii/one_radius.json`.
+- **A paragraph whose first line hangs** out to the left hangs in the browser and on
+  Windows too, and `ß` in all capitals is `SS` in every text, where a text of several
+  styles or lines, or on a path, kept it or lost letters after it.
+  `test_fixtures/algorithms/text_layout_paragraph.json`,
+  `test_fixtures/paint/text.json`.
+- **The exported PDF** draws the bold that a variable font holds, and the joined
+  letters (ligatures) that a font asks for.
+  `a_variable_face_skia_bold_prints_as_bold`,
+  `gsub_liga_substitutes_in_pdf_and_writes_multichar_tounicode`.
+- **A saved opacity mask** that is inverted, unlinked or has *Clip* off looks the same
+  in a browser as in this app; a browser drew each as a plain clipping mask.
+  `test_fixtures/svg_masks/masks_save_chrome.json`.
+- **A file that nests thousands deep through `<use>`** opens; it ended every app.
+  `svg_row574_use_chains_and_deep_non_containers_open_paint_click_save`.
+
+## 2026-12-20 — a text's stroke is drawn (every app) (#1437)
+
+**Affects:** every text or text on a path that has a stroke.
+
+**What changed.** No app drew it, and a text with a stroke and no fill was not there
+at all. The letters are now filled and then stroked, on the screen and in the PDF.
+
+**Pinned by:** `test_fixtures/paint/stroked_text.json`, ten cases compared with
+Chrome's drawing.
+
+## 2026-12-20 — a stroke keeps its gradient under a brush, a width profile or an arrowhead (every app) (#1420)
+
+**Affects:** strokes with a gradient that also have one of those three.
+
+**What changed.** They were drawn in one flat colour. The gradient now runs over the
+whole of the shape, brush marks and arrowheads included.
+
+**Pinned by:** `test_fixtures/paint/strokes.json`.
+
+## 2026-12-20 — opacity masks, and pairs of letters, on Windows (#1421)
+
+**Affects:** in the Windows app, documents with an opacity mask, and most text.
+
+**What changed.** A mask with *Clip* off was drawn the wrong way round inside its
+box, the box did not turn with its element, and a mask's light was weighed by other
+numbers than in the other two apps. All three now agree with them. Letters that a
+font sets closer together (*AV*, *To*) are set so, as in the other apps; a line of
+text can be a little shorter than it was.
+
+**Pinned by:** `test_fixtures/paint/masks.json` and
+`a_kerned_line_is_laid_out_as_it_is_drawn`.
 
 ## 2026-12-19 — a mask's light counts (macOS app), and another program's masks are read (every app)
 
@@ -32,6 +111,384 @@ as an opacity mask, where it was left out with a notice.
 **Pinned by:** `test_fixtures/paint/masks.json` (the black and dark-grey cases),
 `MaskCompositeIsolationTests`, and `test_fixtures/svg_masks/masks_open.json`, which
 Rust, Swift and the reference all read.
+
+## 2026-12-19 — another program's clip paths are read, and a mask is saved (every app) (#1417)
+
+**Affects:** SVG files with a `<clipPath>`, and every document of ours with an
+opacity mask that was saved and opened again.
+
+**What changed.** A clip path was left out, so what it hid was shown. It opens as an
+opacity mask now. A mask of our own was **lost when the file was saved**; the file
+holds it now. A file saved before this has no mask to bring back.
+
+**Pinned by:** `test_fixtures/svg_clips/clip_paths.json`, and
+`every_field_of_every_kind_is_in_the_file`, which finds the fields to ask about in the
+model itself.
+
+## 2026-12-19 — files with groups nested very deep open (every app) (#1416, #1424)
+
+**Affects:** SVG files with more than 64 groups, links or drawings inside one another.
+
+**What changed.** 200 of them ended the browser app. Such a file opens, and levels
+past the 64th are taken apart. The picture is the same but for a faded group whose
+members overlap, or an effect on such a level; the app says so when it opens one.
+
+**Pinned by:** `test_fixtures/svg_deep_groups/deep_groups.json`.
+
+## 2026-12-19 — a weight is drawn in its face, and Windows finds a letter its font has not (#1413, #1414)
+
+**Affects:** text whose weight is a number, in every app; text in a family with no
+bold or no slanted face, in the macOS app; on Windows, text with letters its own font
+has not (Japanese in Georgia, say).
+
+**What changed.** The macOS app knew no weight but bold, and drew a family without a
+bold or a slant plain; it now takes the nearest face, and makes the slant or the bold
+that is missing, as a browser does. In the browser and on Windows a text with one
+styled word lost the weight of its other words. A letter that was an empty box on
+Windows is drawn in a font that has it.
+
+**Pinned by:** `FontWeightTests`, `test_fixtures/paint/text.json` and
+`a_letter_its_face_has_not_is_drawn_in_the_face_that_has_it`.
+
+## 2026-12-19 — the exported PDF is the drawing (every app) (#1408, #1410, #1413)
+
+**Affects:** every PDF exported, and every page printed. The document on the screen is
+unchanged but for the letters, below.
+
+**What changed.** The page had a painter of its own, and what that one did not know
+was left out or drawn wrong with no word said: round corners were square, gradients
+flat or missing, faded things solid; masks, arrowheads, brushes, width profiles and
+compound shapes were not there. The code that draws the canvas now draws the page.
+Text on the page has its styles, lines, spacing, underline and path. In the browser
+and on Windows the file now holds the fonts of its drawing, where it was all
+Helvetica, Times or Courier with a question mark for a letter outside Western Europe.
+(In the browser this needs leave to read the computer's fonts; without it, those three
+are still used.)
+
+**On the screen too:** in the browser and the macOS app the letters of a line are laid
+out where they are drawn, so a line with pairs such as *AV* may break one word later,
+and the space after such a word is no longer too wide.
+
+**Pinned by:** `the_printed_page_is_the_drawing` and `thePrintedPageIsTheDrawing`,
+which print every painting case and compare it with the canvas,
+`test_fixtures/paint/printed.json`, and `TextKerningTests`.
+
+## 2026-12-19 — colour names, and colours nobody knows (every app) (#1408)
+
+**Affects:** SVG files that name a colour by a word.
+
+**What changed.** All 148 names of CSS are read; 100 of them were not, and the shape lost
+its paint. A shape whose colour is a word nobody knows takes the paint of its group.
+
+**Pinned by:** `test_fixtures/paint/named_colors.json`.
+
+## 2026-12-19 — a stroke looks as the Stroke panel says (every app) (#1406)
+
+**Affects:** strokes set to *Inside* or *Outside*, dashes aligned to corners,
+arrowheads that extend past the end of a path, and brushes on filled shapes.
+
+**What changed.**
+- In the macOS app a stroke set to Inside or Outside **was not drawn at all**. It is.
+- An open path or a line set to Inside or Outside keeps its stroke, on the middle. In
+  the browser a line vanished and an open path was cut.
+- *Align dashes to corners* works on every shape. On all but a plain rectangle or path
+  it drew a solid line.
+- An arrowhead centred on the end of its path stands there; it was moved the other way.
+- In the macOS app a brush is on top of its shape's fill, not under it.
+- On Windows, a page with an arrowhead, a brush, a width profile or aligned dashes is
+  drawn, where it was refused whole.
+
+**Pinned by:** `test_fixtures/paint/strokes.json`: 27 of its 41 shapes were wrong in the
+macOS app and 16 in the browser.
+
+## 2026-12-19 — a scale in a drawing scales its strokes (browser, macOS app) (#1404)
+
+**Affects:** drawings of other programs that scale a shape, and drawings of ours that
+hold a plain scale. (Our Scale tool has not written one since October.)
+
+**What changed.** The stroke kept the width the file said, where the file format,
+every browser and our Windows app scale it. Its width, dashes, arrowheads and round
+corners now scale with the shape. A scale made with our Scale tool still does what its
+*Scale Strokes* box said. The exported PDF left out everything resized with that tool;
+it holds it now.
+
+**Pinned by:** `test_fixtures/paint/scaled_shapes.json`.
+
+## 2026-12-19 — curves and arcs of other programs are curves (browser, Windows) (#1402)
+
+**Affects:** paths with the SVG commands `S`, `T` or `A`.
+
+**What changed.** In the browser app all three were drawn as a straight line to their
+end, so a half circle was a flat line and a rounded corner was cut off. Windows refused
+a page for one arc. They are read as the curves they draw.
+
+**Pinned by:** `test_fixtures/svg/foreign_curves.svg` beside its twin,
+`foreign_curves_plain.svg`.
+
+## 2026-12-18 — a faded group fades as one picture (every app) (#1401)
+
+**Affects:** groups and layers with an opacity whose members overlap, and faded shapes
+with both a fill and a stroke.
+
+**What changed.** The members showed through each other, and a shape's fill showed
+through its own stroke. The thing is now drawn whole and faded once, as the saved file
+always looked in a browser. Where nothing overlaps, nothing changes, and one fade
+inside another is still their product.
+
+**Pinned by:** `test_fixtures/paint/faded.json`.
+
+## 2026-12-18 — blending modes on groups, and the macOS app's colours (#1399)
+
+**Affects:** every document in the macOS app; documents with a blending mode, in every
+app.
+
+**What changed.**
+- **The macOS app drew every fill, stroke, arrowhead and brush lighter than its
+  colour**: (240, 200, 80) came out as (244, 208, 98). It draws the colour as written.
+- A blending mode on a group, a layer or a live copy did nothing in any app. It blends
+  the whole, once. A blended shape no longer darkens its stroke with its own fill.
+- In the browser, an arrow, a stroke of varying width, a brushed line or an underlined
+  text vanished when it was scaled with the Scale tool. It is drawn.
+- A masked thing in a layer shown as outlines was drawn as nothing. It is drawn.
+
+**Pinned by:** `PaintColourTests`, `test_fixtures/paint/blend.json` and
+`test_fixtures/paint/scaled_shapes.json`.
+
+## 2026-12-18 — a live copy is drawn as its original is drawn (every app) (#1395)
+
+**Affects:** symbols, and every `<use>` in an SVG file.
+
+**What changed.** A live copy was its original's outline in one flat paint. A copy of a
+group, a text, a line, a gradient or another copy drew nothing; an open path came
+closed; the original's opacity and turn were lost. It is now drawn as the original is.
+
+**Pinned by:** `test_fixtures/paint/live_copies.json`, each case beside the same drawing
+with no copy in it.
+
+## 2026-12-18 — a saved file keeps the artist's work (every app) (#1396, #1398)
+
+**Affects:** documents saved and opened again, or found again when the app starts.
+
+**What changed.** These were lost by saving, with no word said, and are kept now: a
+placed concept and a recorded element (they came back as empty groups), the blending
+mode of anything, that it was hidden or shown as an outline, a stroke's Inside or
+Outside, a live copy's own fill and stroke, and an artboard's fill and marks. A start
+of the app, or a reload of the page, gave a drawing one default artboard for all it
+had; it keeps every one. **A file saved before this has already lost them.**
+
+**Pinned by:** `every_field_of_every_kind_is_in_the_file`,
+`test_fixtures/svg/kept_looks.svg` and `kept_live.svg`, and
+`test_fixtures/expected/binary_wire.json`.
+
+## 2026-12-18 — the lines of a text are where the Character panel says (every app) (#1393)
+
+**Affects:** every text of two or more lines whose leading is automatic, and every text
+whose leading is set.
+
+**What changed.** Automatic leading is 120 % of the size, as the panel always showed.
+It was drawn at 100 %, so **such lines are a fifth further apart than they were, in
+every file**. A set leading no longer moves the first line: its baseline is 0.8 of the
+size below the top of the text, whatever the leading.
+
+**Pinned by:** `test_fixtures/text_session/lines.json`.
+
+## 2026-12-18 — a text of several lines is several lines in other programs (#1392)
+
+**Affects:** files of ours with a text of several lines, or a text in a frame, opened in
+a browser or another editor. In our own apps nothing changes.
+
+**What changed.** SVG has no line end, so such a text was one long line everywhere else.
+Each line is now saved at its place.
+
+**Pinned by:** `test_fixtures/svg/text_lines.svg` beside `text_lines_placed.svg`.
+
+## 2026-12-18 — a drawing from another program opens as it was drawn (every app) (#1387, #1389, #1398)
+
+**Affects:** SVG files that this app did not write.
+
+**What changed.** A shape that names no fill is black, and a shape takes the paint of
+its group; such shapes opened with none, so many icons lost their lines. Letters beside
+or inside a `<tspan>`, letters kept as symbols (Cairo, matplotlib), paths written
+without spaces, links, switches, units and percentages, and style sheets that select by
+type or id are read. Of 253 real files, 168 matched Chrome's picture closely before and
+195 after.
+
+**Pinned by:** `test_fixtures/svg/foreign_shapes.svg`, `foreign_text.svg`,
+`foreign_corners.svg` and `foreign_hidden.svg`, each beside its plain twin, and
+`inherited_paint.svg`.
+
+## 2026-12-18 — see-through paint, and text with no fill (macOS app) (#1387, #1390)
+
+**Affects:** in the macOS app, shapes whose fill or stroke has an opacity of its own,
+text with no fill, and text that names a list of fonts.
+
+**What changed.** A half-opaque fill or stroke was drawn solid; it is see-through. A
+text with no fill was drawn black; it is not drawn. A text that names several fonts was
+drawn in the system's; it takes the first that the Mac has.
+
+**Pinned by:** `test_fixtures/paint/opacity.json` and `FontFamilyTests`.
+
+## 2026-12-18 — text on a path stands on it (every app) (#1385, #1387)
+
+**Affects:** every text on a path.
+
+**What changed.** The curve ran through the middle of the letters. They stand on it, so
+**the text is higher than it was**. The browser and Windows also drew a faint grey line
+along the path; it is gone.
+
+**Pinned by:** `letters_on_a_path_stand_on_it`.
+
+## 2026-12-16 — a live compound shape sees how its parts are turned (every app) (#1373)
+
+**Affects:** live compound shapes of parts that were turned, scaled or sheared.
+
+**What changed.** The parts were combined as if none had been turned. The shape is now
+what the parts look like. A file saved before this is known by a mark it has not, and is
+put right where the app can tell; one whose parts were turned differently was drawn wrong
+before and is drawn right now.
+
+**Pinned by:** `test_fixtures/svg/compound_old_files.svg` and
+`a_compound_reads_each_operand_through_its_own_transform`.
+
+## 2026-12-04 — a brush's changes for one path are drawn (browser, macOS app) (#1274)
+
+**Affects:** brushed paths with settings of their own (*Brush Options for Selection*).
+
+**What changed.** The path was drawn with the library's brush, and its own settings
+changed nothing. They are laid over the library's.
+
+**Pinned by:** `test_fixtures/brush_overrides/effective_brush.json`.
+
+## 2026-11-22 — Page Isolated Blending and Page Knockout Group (every app) (#1052, #1055)
+
+**Affects:** only documents that turn one of them on (Opacity panel). No document saved
+before could.
+
+**What changed.** With the first, a layer's blending mode blends with the layers under it
+and not with the artboard. With the second, a layer hides the layers under it wherever it
+paints, however see-through it is, and shows the artboard there instead.
+
+**Pinned by:** `PageFlagsTests` and `PageKnockoutTests`.
+
+## 2026-11-21 — blending modes on Windows, and the precision of live shapes (#1025, #1044)
+
+**Affects:** in the Windows app, shapes with a blending mode; on Windows and macOS, live
+shapes where the precision in Boolean Options was changed.
+
+**What changed.** Windows drew Multiply and every other mode as Normal on a shape with no
+mask. It blends. Live shapes are drawn at the precision that is set, as in the browser.
+
+**Pinned by:** `an_unmasked_leafs_blend_mode_reaches_the_painter` and
+`a_frame_paints_live_geometry_at_the_stores_boolean_precision`.
+
+## 2026-11-12 — gradients are there when the app starts again (browser, macOS app) (#903)
+
+**Affects:** documents with gradients that were open when the app was closed.
+
+**What changed.** The stored session dropped every gradient. It holds them.
+
+**Pinned by:** `a_document_keeps_its_gradients_through_the_session_codec`.
+
+## 2026-10-20 — text of several styles is laid out (every app) (#573, #578, #579, #580, #584, #586, #589, #590, #593)
+
+**Affects:** texts with a styled word that are in a frame, or have several lines, a set
+leading, an alignment, tracking, a shift or a turn.
+
+**What changed.** In the browser and on Windows such a text was one line on one baseline,
+running past its frame. It wraps, aligns, justifies and hyphenates as a plain text does,
+and its lists, underlines, shifts and turned letters are drawn. In every app the tracking
+is part of the layout, so a tracked line ends where its frame does. Fourteen settings of a
+styled range (baseline shift, case, small caps, tracking, leading, language and others)
+were lost by saving and are kept; so is the space before a styled word, in the browser and
+on Windows. In the macOS app a raised range was drawn lowered.
+
+**Pinned by:** `styled_area_text_wraps_on_the_legacy_canvas`,
+`StyledJustifiedRotationRenderTests`, `every_tspan_field_survives_a_save_and_reopen` and
+`tracking_and_kerning_are_in_the_layout_and_the_draw`.
+
+## 2026-10-18 — the numbers of a list, and a compound shape's paint (every app) (#547, #563, #565)
+
+**Affects:** numbered lists, and compound shapes saved and opened again.
+
+**What changed.** The second paragraph of a list had no number unless a line end stood
+before it. Each paragraph has one. A compound shape's own fill and stroke were lost by
+saving; the file holds them.
+
+**Pinned by:** `two_wrappers_are_two_numbered_paragraphs` and
+`compound_wrapper_paint_round_trips_through_svg`.
+
+## 2026-10-15 — a document with paragraph settings opens (macOS app) (#448)
+
+**Affects:** documents with indents, spacing, lists, hyphenation or justification.
+
+**What changed.** Saved by any app, such a file **opened blank in the macOS app**, because
+its settings were spelled in a way XML does not allow. They are spelled rightly now, and
+the old spelling is still read.
+
+**Pinned by:** `svgReaderAcceptsTheOldUrnSpelling` and
+`jas_attributes_are_valid_qnames_and_the_old_spelling_still_reads`.
+
+## 2026-10-10 — gradients are saved and read (every app) (#294, #296, #306)
+
+**Affects:** every document with a gradient, and SVG files of other programs with one.
+
+**What changed.** Saving dropped every gradient. The file holds it, and holds it as a
+standard one as well, so other programs draw it. A gradient of another program opened as
+no fill at all; it opens as a gradient, also where one gradient refers to another, as
+Inkscape writes them.
+
+**Pinned by:** `test_fixtures/svg/gradient_fill_and_stroke.svg`,
+`gradient_standard_import.svg` and `an_href_gradient_imports_as_its_inline_equivalent`.
+
+## 2026-10-01 — paint from a style sheet is read (browser, macOS app) (#283)
+
+**Affects:** SVG files that paint by class or by an inline `style`.
+
+**What changed.** Both were passed over, so such shapes opened unpainted. They are read.
+
+**Pinned by:** `test_fixtures/svg/css_class_paint.svg`.
+
+## 2026-09-26 — drawings in real units, turned shapes and centred labels (browser, macOS app) (#261, #262, #263, #264, #270)
+
+**Affects:** SVG files whose root states inches or millimetres, whose shapes have more
+than one transform or are turned about a point, or whose labels are centred or end-aligned.
+
+**What changed.** Such a file opened at the wrong size, on a US Letter sheet it does not
+state. It opens at its own size and on its own sheet. Only the first of several
+transforms was read, and a turn about a point was dropped, so vertical labels lay flat.
+All of them are read. A centred label began at its centre; it is centred.
+
+**Pinned by:** `SvgRootUnitsTests`, `SvgRootSheetTests`, `SvgTransformListTests`,
+`TextAnchorTests`, and their twins in `jas_dioxus/src/geometry/svg.rs`.
+
+## 2026-09-26 — labels, dashes and bold in the exported PDF (browser, macOS app) (#260, #265, #266, #274, #276)
+
+**Affects:** exported PDFs with text or dashed strokes. The change of 2026-12-19 above
+replaced this painter; these stay true of it.
+
+**What changed.** From the browser every label was printed at the corner of the page, and
+from the macOS app a line too high; each is at its place. Bold and italic were printed
+plain. A dash, a round cap or a join was printed as a plain line.
+
+**Pinned by:** `PDFTextOriginTests`, `PDFFontFaceTests` and `PDFStrokeStyleTests`.
+
+## 2026-09-22 — a line keeps its width profile (every app) (#218)
+
+**Affects:** straight lines with a stroke of varying width, saved and opened again.
+
+**What changed.** Saving dropped the profile. The file holds it.
+
+**Pinned by:** `test_fixtures/svg/line_width_profile.svg`.
+
+## 2026-09-02 — a live subtraction keeps its hole (every app) (#88)
+
+**Affects:** live compound shapes made with *Subtract Front* whose front shape lies wholly
+inside the one behind.
+
+**What changed.** The hole was painted over. It is a hole.
+
+**Pinned by:** `a_live_subtractions_hole_is_not_refilled_by_the_paint` and
+`liveSubtractFrontLeavesItsHole`.
 
 ## 2026-08-31 — nested opacity compounds, and a masked element is no longer dimmed twice (macOS app)
 
