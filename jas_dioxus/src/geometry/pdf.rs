@@ -930,6 +930,31 @@ fn fmt_pdf_num(n: f64) -> String {
     }
 }
 
+/// What poppler's `program` answers about a page, and that it has nothing to complain
+/// of. None where this machine has no such program, or another family's of the same
+/// name (Git for Windows brings Xpdf's `pdftotext`, which reads no pipe); CI says on
+/// one lane that it must (`JAS_PRINTED_PAGES=required`).
+#[cfg(test)]
+pub(crate) fn of_a_reader(program: &str, args: &[&str], pdf: &[u8]) -> Option<Vec<u8>> {
+    use std::{io::Write, process::{Command, Stdio}};
+    let version = Command::new(program).arg("-v").output();
+    let lacking = match version {
+        Ok(v) if [&v.stderr, &v.stdout].iter().any(|said| String::from_utf8_lossy(said).contains("poppler")) => None,
+        Ok(v) => Some(format!("it is not poppler's: {}", String::from_utf8_lossy(&v.stderr).lines().next().unwrap_or_default())),
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = lacking {
+        assert!(std::env::var("JAS_PRINTED_PAGES").as_deref() != Ok("required"), "JAS_PRINTED_PAGES is required, and {program} is not here: {why}");
+        eprintln!("NOT RUN: no {program} here ({why})");
+        return None;
+    }
+    let mut run = Command::new(program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    run.stdin.take().unwrap().write_all(pdf).unwrap();
+    let out = run.wait_with_output().unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{program} says: {}", String::from_utf8_lossy(&out.stderr));
+    Some(out.stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1511,26 +1536,54 @@ mod tests {
         assert!(text.contains("(Emoji ) Tj") && text.contains("( end) Tj"), "the letters beside an emoji stay letters");
         assert!(!text.contains("?) Tj"), "no question-mark fallback for scripts");
 
-        // Verify real PDF searchability and rendering with poppler when available.
-        if let Ok(out) = std::process::Command::new("pdftotext").args(["-", "-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().and_then(|mut child| {
-            use std::io::Write;
-            child.stdin.as_mut().unwrap().write_all(&pdf)?;
-            child.wait_with_output()
-        }) {
-            assert!(out.status.success(), "pdftotext failed: {}", String::from_utf8_lossy(&out.stderr));
-            let extracted = String::from_utf8_lossy(&out.stdout);
+        // A reader finds the words, and draws the page.
+        if let Some(out) = of_a_reader("pdftotext", &["-", "-"], &pdf) {
+            let extracted = String::from_utf8_lossy(&out);
             for word in ["עברית", "العربية", "हिन्दी", "שנת", "2026", "טובה", "15.3", "סוף", "Emoji", "😀", "end", "The plain face, AVATAR"] {
                 assert!(extracted.contains(word), "pdftotext missing {word:?} in {extracted:?}");
             }
         }
-        if let Ok(out) = std::process::Command::new("pdftoppm").args(["-png", "-singlefile"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().and_then(|mut child| {
-            use std::io::Write;
-            child.stdin.as_mut().unwrap().write_all(&pdf)?;
-            child.wait_with_output()
-        }) {
-            assert!(out.status.success(), "pdftoppm failed: {}", String::from_utf8_lossy(&out.stderr));
-            assert!(out.stderr.is_empty(), "pdftoppm warnings: {}", String::from_utf8_lossy(&out.stderr));
-            assert!(out.stdout.starts_with(b"\x89PNG\r\n\x1a\n"), "pdftoppm produced valid PNG");
+        if let Some(out) = of_a_reader("pdftoppm", &["-png", "-singlefile"], &pdf) {
+            assert!(out.starts_with(b"\x89PNG\r\n\x1a\n"), "pdftoppm produced valid PNG");
+        }
+    }
+
+    /// A sign made of several (a keycap, a heart with the mark that makes it a picture)
+    /// is one picture, though the text's own face has the first of them; and where the
+    /// platform makes no picture of it, the page is the one of a platform that makes none.
+    #[test]
+    fn a_sign_of_several_letters_is_one_picture() {
+        use crate::geometry::font_file::boxes;
+        use std::cell::RefCell;
+        let file = Rc::new(boxes::font(&boxes::tables()).unwrap());
+        assert!(file.glyph('A').is_some() && file.glyph('\u{20e3}').is_none(), "the control: the face has the letter and not its cap");
+        let faces: Faces = Rc::new(move |_: &str| vec![PrintedFace { file: file.clone(), thicker: 0.0, slant: 0.0, only: None }]);
+        // The codes of the letters a page shows, one after another.
+        let shown = |pdf: &[u8]| -> String {
+            let codes: String = String::from_utf8_lossy(pdf).lines().filter(|l| l.ends_with(" TJ") || l.ends_with(" Tj"))
+                .flat_map(|l| l.split(['<', '(']).skip(1).map(|c| c.split(['>', ')']).next().unwrap().to_string()).collect::<Vec<_>>()).collect();
+            assert!(codes.len() > 8, "the control: letters are shown: {codes}");
+            codes
+        };
+        for (words, want) in [
+            ("BA\u{20e3}B", vec!["A\u{20e3}"]),
+            ("A\u{fe0f}\u{20e3} B", vec!["A\u{fe0f}\u{20e3}"]),
+            // Next to one another they are one picture, as two of any other sign are.
+            ("A\u{20e3}B\u{20e3}", vec!["A\u{20e3}B\u{20e3}"]),
+        ] {
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\" fill=\"rgb(0,0,0)\" stroke=\"none\">{words}</text></svg>");
+            let doc = crate::geometry::svg::svg_to_document(&svg);
+            let calls: Rc<RefCell<Vec<String>>> = Rc::default();
+            let page = |made: bool| {
+                let seen = calls.clone();
+                document_to_pdf_with(&doc, &faces, Some(Rc::new(move |run: &RasterRun<'_>| {
+                    seen.borrow_mut().push(run.text.to_string());
+                    made.then(|| RunPicture { rect: Rect { x: run.x, y: run.y - run.size, w: 12.0, h: run.size }, advance: 12.0, width: 1, height: 1, rgb: vec![0; 3], alpha: vec![255] })
+                })))
+            };
+            page(true);
+            assert_eq!(*calls.borrow(), want, "{words:?}");
+            assert_eq!(shown(&page(false)), shown(&document_to_pdf_with(&doc, &faces, None)), "{words:?}: a picture that was not made");
         }
     }
 

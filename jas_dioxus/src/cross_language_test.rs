@@ -2481,7 +2481,7 @@ pub(crate) mod tests {
 
     /// The page as `pdftoppm` draws it when it is asked for `how`.
     fn drawn_by(how: &[&str], pdf: &[u8]) -> Option<(usize, Vec<u8>)> {
-        let out = of_a_reader("pdftoppm", &[how, &["-f", "1", "-l", "1", "-"]].concat(), pdf)?;
+        let out = crate::geometry::pdf::of_a_reader("pdftoppm", &[how, &["-f", "1", "-l", "1", "-"]].concat(), pdf)?;
         // P6, width, height, 255, then three bytes a pixel.
         let mut at = 0;
         let mut word = || {
@@ -2496,25 +2496,6 @@ pub(crate) mod tests {
         Some((width, out[at..].to_vec()))
     }
 
-    /// What a program that reads PDF says of one, and that it has nothing to complain of.
-    fn of_a_reader(program: &str, args: &[&str], pdf: &[u8]) -> Option<Vec<u8>> {
-        use std::io::Write;
-        let run = std::process::Command::new(program).args(args)
-            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn();
-        let mut run = match run {
-            Ok(run) => run,
-            Err(e) if std::env::var("JAS_PRINTED_PAGES").as_deref() != Ok("required") => {
-                eprintln!("NOT RUN: no {program} here ({e})");
-                return None;
-            }
-            Err(e) => panic!("JAS_PRINTED_PAGES is required, and {program} does not start: {e}"),
-        };
-        run.stdin.take().unwrap().write_all(pdf).unwrap();
-        let out = run.wait_with_output().unwrap();
-        assert!(out.status.success() && out.stderr.is_empty(), "{program} says: {}", String::from_utf8_lossy(&out.stderr));
-        Some(out.stdout)
-    }
-
     /// A page holds the letters of its drawing (PRINT.md, Letters): a text in a face
     /// whose letters are boxes is printed as those boxes, each where the drawing has
     /// the letter, and can be read and searched as text.
@@ -2526,7 +2507,7 @@ pub(crate) mod tests {
     #[test]
     fn a_page_is_printed_in_its_own_letters() {
         use crate::geometry::{font_file::boxes, pdf::{document_to_pdf_in, PrintedFace}};
-        use crate::painter::corpus::apart;
+        use crate::painter::corpus::{apart, strays};
         let faces = |tables: std::collections::BTreeMap<[u8; 4], Vec<u8>>, thicker: f64, slant: f64| -> crate::geometry::pdf::Faces {
             let file = std::rc::Rc::new(boxes::font(&tables).expect("a font"));
             std::rc::Rc::new(move |font: &str| {
@@ -2615,11 +2596,13 @@ pub(crate) mod tests {
             ] {
                 cases.push((name, faces(glyf(), face.0, face.1), drawn, same_as, reads));
             }
-            // One that the face has not is stroked too, in the face it is printed in.
-            let euro = |how: &str| format!("<text x=\"46.68\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" {how}>€</text>");
-            cases.push(("an edge of one it has not", faces(glyf(), 0.0, 0.0), edged(text(blue, "A€B"), red),
-                boxed(blue, &[('A', 0.0), ('B', 48.92)], 0.0) + &euro(&format!("stroke=\"none\" {blue}"))
-                    + &edged(boxed(hollow, &[('A', 0.0), ('B', 48.92)], 0.0), red) + &euro(&format!("{red} {hollow}")), "A€B"));
+            // One that the face has not is stroked too, in the face it is printed in. Spaced, so
+            // that there is white between the edges whichever face a reader has for the €.
+            let euro = |how: &str| format!("<text x=\"56.68\" y=\"60\" font-family=\"Helvetica\" font-size=\"40\" {how}>€</text>");
+            let apart_enough = [('A', 0.0), ('B', 68.92)];
+            cases.push(("an edge of one it has not", faces(glyf(), 0.0, 0.0), edged(text(&spaced, "A€B"), red),
+                boxed(blue, &apart_enough, 0.0) + &euro(&format!("stroke=\"none\" {blue}"))
+                    + &edged(boxed(hollow, &apart_enough, 0.0), red) + &euro(&format!("{red} {hollow}")), "A€B"));
         }
         let mut wrong = vec![];
         for (name, faces, drawn, same_as, reads) in &cases {
@@ -2627,8 +2610,12 @@ pub(crate) mod tests {
             let (Some((width, a)), Some((_, b))) = (drawn_page(&pdf), drawn_page(&twin)) else { return };
             let inked = b.chunks(3).filter(|p| p.iter().any(|v| *v < 250)).count();
             let off = apart(width, 3, &a, &b);
-            if inked < 50 || off > 0 { wrong.push(format!("{name}: {off} pixels differ of {inked} inked")); }
-            let Some(said) = of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf) else { return };
+            if inked < 50 || off > 0 {
+                let first: Vec<_> = strays(width, 3, &a, &b).into_iter().chain(strays(width, 3, &b, &a)).take(8)
+                    .map(|i| format!("({}, {}) {:?} for {:?}", i % width, i / width, &a[i * 3..][..3], &b[i * 3..][..3])).collect();
+                wrong.push(format!("{name}: {off} pixels differ of {inked} inked: {}", first.join(", ")));
+            }
+            let Some(said) = crate::geometry::pdf::of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf) else { return };
             // Letters set far apart read as words of their own.
             let said = String::from_utf8_lossy(&said).trim().replace("A 日 B", "A日 B").replace("A € B", "A€B");
             if said != *reads { wrong.push(format!("{name}: reads {said:?}, not {reads:?}")); }
@@ -2676,7 +2663,7 @@ pub(crate) mod tests {
         assert!(ink_bold > ink_reg + 150, "Skia Bold ({ink_bold} inked) should be noticeably heavier than Regular ({ink_reg} inked)");
         let off = apart(w, 3, &px_bold, &px_reg);
         assert!(off > 100, "Skia Bold vs Regular differed by only {off} pixels");
-        let Some(said) = of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf_bold) else { return };
+        let Some(said) = crate::geometry::pdf::of_a_reader("pdftotext", &["-raw", "-", "-"], &pdf_bold) else { return };
         assert_eq!(String::from_utf8_lossy(&said).trim(), "Skia, its own bold");
     }
 

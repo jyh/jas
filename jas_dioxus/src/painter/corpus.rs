@@ -53,16 +53,21 @@ pub const SCENES: &[(&str, &str)] = &[
 /// to the pixels in its own way, so an edge may be half a pixel off.
 #[cfg(test)]
 pub(crate) fn apart(width: usize, n: usize, a: &[u8], b: &[u8]) -> usize {
+    strays(width, n, a, b).len() + strays(width, n, b, a).len()
+}
+
+/// The pixels of `a`, by their places, that no pixel of `b` in reach accounts for (`apart`).
+#[cfg(test)]
+pub(crate) fn strays(width: usize, n: usize, a: &[u8], b: &[u8]) -> Vec<usize> {
     let height = a.len() / n / width;
-    let strays = |a: &[u8], b: &[u8]| (0..width * height).filter(|&i| {
+    (0..width * height).filter(|&i| {
         let (x, y) = (i % width, i / width);
         (0..n).any(|c| a[i * n + c].abs_diff(b[i * n + c]) > 8 && {
             let around = (y.saturating_sub(1)..(y + 2).min(height)).flat_map(|v| (x.saturating_sub(1)..(x + 2).min(width)).map(move |u| b[(v * width + u) * n + c]));
             let (low, high) = around.fold((255, 0), |(l, h), v: u8| (l.min(v), h.max(v)));
             a[i * n + c] < low.saturating_sub(8) || a[i * n + c] > high.saturating_add(8)
         })
-    }).count();
-    strays(a, b) + strays(b, a)
+    }).collect()
 }
 
 #[cfg(test)]
