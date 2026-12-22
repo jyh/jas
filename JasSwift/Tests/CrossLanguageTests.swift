@@ -136,8 +136,13 @@ private func withoutJasGradients(_ svg: String) -> String {
 /// 1e-3 for the root's four-decimal viewBox, as the Rust arm explains.
 /// A radius, an aspect ratio and both: each is one circle until the oval is
 /// drawn, and the file says that circle.
-@Test(arguments: [(70.0, 100.0, 70.0), (100.0, 70.0, 70.0), (80.0, 50.0, 40.0)])
-func svgJasGradientIsSavedAsAStandardOne(radius: Double, aspectRatio: Double, circle: Double) {
+@Test func svgJasGradientIsSavedAsAStandardOne() {
+    for (radius, aspectRatio, circle) in [(70.0, 100.0, 70.0), (100.0, 70.0, 70.0), (80.0, 50.0, 40.0)] {
+        savedAsAStandardGradient(radius: radius, aspectRatio: aspectRatio, circle: circle)
+    }
+}
+
+private func savedAsAStandardGradient(radius: Double, aspectRatio: Double, circle: Double) {
     let lin = Gradient(type: .linear, angle: 30, aspectRatio: 100, method: .classic, dither: false, strokeSubMode: .within,
                        stops: [GradientStop(color: "#ff0000", opacity: 100, location: 20),
                                GradientStop(color: "#0000ff", opacity: 40, location: 80)], nodes: [])
