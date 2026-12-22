@@ -1057,11 +1057,7 @@ impl<'a> Painter for Direct2DPainter<'a> {
 
     fn stroke_path(&mut self, path: &[PathCommand], brush: &Brush, stroke: &StrokeStyle, paint_alpha: f64) {
         let a = self.effective_alpha(paint_alpha);
-        let pth = if matches!(stroke.cap, LineCap::Round | LineCap::Square) {
-            crate::painter::open_zero_length_subpaths(path).into_owned()
-        } else {
-            path.to_vec()
-        };
+        let pth = crate::painter::open_zero_length_subpaths(path, stroke.cap, stroke.width).into_owned();
         let (br, st) = (brush.clone(), stroke.clone());
         self.blended_primitive(move |rt| {
             let Some(b) = Self::brush_on(rt, &br, a) else { return };

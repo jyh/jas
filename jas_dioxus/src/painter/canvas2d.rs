@@ -516,32 +516,32 @@ impl Painter for Canvas2dPainter<'_> {
         self.set_stroke_brush(brush);
         self.apply_stroke_style(stroke);
         self.apply_alpha(paint_alpha);
-        self.build_path(path);
+        // Row 629: open zero-length square-cap subpaths as tiny horizontal
+        // segments so Canvas2D strokes them as upright squares in one pass
+        // without double-painting overlapping faded strokes.
+        let opened = if stroke.cap == LineCap::Square {
+            crate::painter::open_zero_length_subpaths(path, stroke.cap, stroke.width)
+        } else {
+            std::borrow::Cow::Borrowed(path)
+        };
+        self.build_path(&opened);
         self.target().stroke();
         // Row 592(b): HTML Canvas2D drops zero-length subpaths before stroking,
-        // whereas SVG (and Chrome/CoreGraphics/Direct2D) draws a round/square cap
+        // whereas SVG (and Chrome/CoreGraphics/Direct2D) draws a round cap
         // of diameter `stroke.width` when a subpath has at least one segment/close
         // and zero geometric length.
-        if stroke.width > 0.0 && matches!(stroke.cap, LineCap::Round | LineCap::Square) {
+        if stroke.width > 0.0 && stroke.cap == LineCap::Round {
             let dots = zero_length_subpaths(path);
             if !dots.is_empty() {
                 let r = stroke.width * 0.5;
                 self.set_fill_brush(brush);
                 self.apply_alpha(paint_alpha);
                 for (x, y) in dots {
-                    match stroke.cap {
-                        LineCap::Round => {
-                            self.target().begin_path();
-                            let _ = self.target().ellipse(
-                                x, y, r, r, 0.0, 0.0, std::f64::consts::TAU,
-                            );
-                            self.target().fill();
-                        }
-                        LineCap::Square => {
-                            self.target().fill_rect(x - r, y - r, stroke.width, stroke.width);
-                        }
-                        LineCap::Butt => {}
-                    }
+                    self.target().begin_path();
+                    let _ = self.target().ellipse(
+                        x, y, r, r, 0.0, 0.0, std::f64::consts::TAU,
+                    );
+                    self.target().fill();
                 }
             }
         }
