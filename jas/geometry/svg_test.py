@@ -2140,5 +2140,43 @@ class InkscapeLabelNameTest(absltest.TestCase):
         self.assertEqual(doc.layers[0].children[1].name, "Curved")
 
 
+class Cause12TspanCharacterAttrsTest(absltest.TestCase):
+    """Cause 12: all 11 extended per-<tspan> Character attributes parse and
+    round-trip in the Python reference identically to Rust."""
+
+    def test_all_eleven_tspan_character_attrs_parse_and_roundtrip(self):
+        from geometry.test_json import document_to_test_json
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 200 100">'
+            '<text x="10" y="30" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none">'
+            '<tspan letter-spacing="0.1em" line-height="1.5" font-variant="small-caps"'
+            ' text-transform="uppercase" text-rendering="optimizeLegibility" xml:lang="fr"'
+            ' jas:style-name="Heading" jas:aa-mode="strong" jas:kerning-mode="optical"'
+            ' jas:fractional-widths="true" jas:no-break="true">Alpha</tspan>'
+            '<tspan jas:fractional-widths="false" jas:no-break="false">Beta</tspan>'
+            '</text></svg>'
+        )
+        doc = svg_to_document(svg)
+        t0, t1 = doc.layers[0].children[0].tspans
+        self.assertAlmostEqual(t0.letter_spacing, 0.1, places=6)
+        self.assertAlmostEqual(t0.line_height, 1.5, places=6)
+        self.assertEqual(t0.font_variant, "small-caps")
+        self.assertEqual(t0.text_transform, "uppercase")
+        self.assertEqual(t0.text_rendering, "optimizeLegibility")
+        self.assertEqual(t0.xml_lang, "fr")
+        self.assertEqual(t0.style_name, "Heading")
+        self.assertEqual(t0.jas_aa_mode, "strong")
+        self.assertEqual(t0.jas_kerning_mode, "optical")
+        self.assertIs(t0.jas_fractional_widths, True)
+        self.assertIs(t0.jas_no_break, True)
+        self.assertIs(t1.jas_fractional_widths, False)
+        self.assertIs(t1.jas_no_break, False)
+
+        saved = document_to_svg(doc)
+        reopened = svg_to_document(saved)
+        self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
+
+
 if __name__ == "__main__":
     absltest.main()

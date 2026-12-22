@@ -231,6 +231,25 @@ def _tspan_svg(t) -> str:
         attrs += f' baseline-shift="{_fmt(t.baseline_shift)}pt"'
     if t.dx is not None:
         attrs += f' dx="{_fmt(t.dx)}em"'
+    if t.letter_spacing is not None:
+        attrs += f' letter-spacing="{_fmt(t.letter_spacing)}em"'
+    if t.line_height is not None:
+        attrs += f' line-height="{_fmt(t.line_height)}"'
+    for attr_name, val in (
+        ("font-variant", t.font_variant),
+        ("text-transform", t.text_transform),
+        ("text-rendering", t.text_rendering),
+        ("xml:lang", t.xml_lang),
+        ("jas:style-name", t.style_name),
+        ("jas:aa-mode", t.jas_aa_mode),
+        ("jas:kerning-mode", t.jas_kerning_mode),
+    ):
+        if val is not None:
+            attrs += f' {attr_name}="{escape(val)}"'
+    if t.jas_fractional_widths is not None:
+        attrs += f' jas:fractional-widths="{"true" if t.jas_fractional_widths else "false"}"'
+    if t.jas_no_break is not None:
+        attrs += f' jas:no-break="{"true" if t.jas_no_break else "false"}"'
     attrs += _transform_attr(t.transform)
     if t.jas_role is not None:
         attrs += f' jas:role="{escape(t.jas_role)}"'
@@ -2675,6 +2694,20 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
         return _opt_float(s[:-2].strip())
     baseline_shift = _parse_tspan_baseline_shift(node.get("baseline-shift"))
     dx = _parse_em(node.get("dx"))
+    letter_spacing = _parse_em(node.get("letter-spacing"))
+    line_height = _opt_float(node.get("line-height"))
+    font_variant = node.get("font-variant")
+    text_transform = node.get("text-transform")
+    text_rendering = node.get("text-rendering")
+    xml_lang = (
+        node.get("{http://www.w3.org/XML/1998/namespace}lang")
+        or node.get("xml:lang")
+    )
+    style_name = _jas_get(node, "style-name")
+    jas_aa_mode = _jas_get(node, "aa-mode")
+    jas_kerning_mode = _jas_get(node, "kerning-mode")
+    jas_fractional_widths = _opt_bool(_jas_get(node, "fractional-widths"))
+    jas_no_break = _opt_bool(_jas_get(node, "no-break"))
     transform = _parse_transform(node)
     jas_left_indent = _opt_float(_jas_get(node, "left-indent"))
     jas_right_indent = _opt_float(_jas_get(node, "right-indent"))
@@ -2709,7 +2742,14 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
         font_family=font_family, font_size=font_size,
         font_style=font_style, font_weight=font_weight,
         text_decoration=decoration, baseline_shift=baseline_shift,
-        dx=dx, transform=transform, jas_role=jas_role,
+        dx=dx, letter_spacing=letter_spacing, line_height=line_height,
+        font_variant=font_variant, text_transform=text_transform,
+        text_rendering=text_rendering, xml_lang=xml_lang,
+        style_name=style_name, jas_aa_mode=jas_aa_mode,
+        jas_kerning_mode=jas_kerning_mode,
+        jas_fractional_widths=jas_fractional_widths,
+        jas_no_break=jas_no_break,
+        transform=transform, jas_role=jas_role,
         jas_left_indent=jas_left_indent,
         jas_right_indent=jas_right_indent,
         jas_hyphenate=jas_hyphenate,
