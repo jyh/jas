@@ -106,7 +106,7 @@ private func makeSingleArtboardModel() -> Model {
     artboard.onRelease(ctx, x: 100, y: 100, shift: false, alt: true)
 }
 
-@Test func row528SharedTableMatchesSwiftRuleAndMacShell() throws {
+@MainActor @Test func row528SharedTableMatchesSwiftRuleAndMacShell() throws {
     let fixture = try loadCursorStatesFixture()
     let rows = try #require(fixture["tool_states"] as? [[String: Any]])
     let shells = try #require(fixture["shell_mappings"] as? [String: [String: Any]])
@@ -133,6 +133,10 @@ private func makeSingleArtboardModel() -> Model {
     // a real NSCursor instance without crashing, with distinct dynamic glyphs.
     let coveredKinds = Set(shells.keys.compactMap { CanvasCursor.kind(for: $0) })
     #expect(coveredKinds == Set(CanvasCursorKind.allCases))
+    // Before there is an application the system hands out no arrow and no I-beam: a null
+    // where Swift takes a cursor, whose picture has no size. So this passed only when
+    // another test had made the application first.
+    _ = NSApplication.shared
     let view = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
     for kind in CanvasCursorKind.allCases {
         let cur = view.nsCursor(for: kind)
