@@ -2076,8 +2076,6 @@ def _parse_transform_str(val: str, scale_lengths: bool = True) -> Transform | No
     while rest:
         if acc is not None:
             rest = rest[_ONE_COMMA_RE.match(rest).end():]
-            if not rest:
-                return None
         open_i = rest.find("(")
         if open_i < 0:
             return None
@@ -2704,10 +2702,7 @@ def _parse_matrix_attr(node: ET.Element, attr: str) -> Transform | None:
     t = _trim_svg_ws(val)
     if not (t.startswith("matrix(") and t.endswith(")")):
         return None
-    inner = t[7:-1]
-    if ")" in inner:
-        return None
-    parts = _parse_svg_numbers_all(inner)
+    parts = _parse_svg_numbers_all(t[7:-1])
     if parts is not None and len(parts) == 6:
         return Transform(a=parts[0], b=parts[1], c=parts[2],
                          d=parts[3], e=_pt(parts[4]), f=_pt(parts[5]))

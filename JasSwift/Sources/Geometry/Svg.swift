@@ -2849,7 +2849,6 @@ func parseTransformString(_ val: String, scaleLengths: Bool) -> Transform? {
             rest = rest.drop(while: isSvgWsChar)
             if rest.first == "," { rest = rest.dropFirst() }
             rest = rest.drop(while: isSvgWsChar)
-            if rest.isEmpty { return nil }
         }
         guard let open = rest.firstIndex(of: "("),
               let close = rest[open...].firstIndex(of: ")") else { return nil }
@@ -2899,8 +2898,7 @@ func parseMatrixAttr(_ node: XMLElement, _ attr: String) -> Transform? {
     guard let raw = node.attribute(forName: attr)?.stringValue else { return nil }
     let val = trimSvgWs(raw)
     guard val.hasPrefix("matrix("), val.hasSuffix(")") else { return nil }
-    let inner = val.dropFirst(7).dropLast(1)
-    guard !inner.contains(")"), let parts = SvgNumbers(inner).all(), parts.count == 6 else { return nil }
+    guard let parts = SvgNumbers(val.dropFirst(7).dropLast(1)).all(), parts.count == 6 else { return nil }
     return Transform(a: parts[0], b: parts[1], c: parts[2],
                      d: parts[3], e: toPt(parts[4]), f: toPt(parts[5]))
 }

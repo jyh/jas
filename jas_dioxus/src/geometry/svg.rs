@@ -4284,7 +4284,6 @@ fn parse_transform_str(val: &str, scale_lengths: bool) -> Option<Transform> {
         if acc.is_some() {
             let after_ws = rest.trim_start_matches(SVG_WS);
             rest = after_ws.strip_prefix(',').unwrap_or(after_ws).trim_start_matches(SVG_WS);
-            if rest.is_empty() { return None; }
         }
         let open = rest.find('(')?;
         let name = rest[..open].trim_end_matches(SVG_WS);
@@ -4327,7 +4326,6 @@ fn says_current_compound_schema(node: &XmlNode) -> bool {
 fn parse_matrix_attr(node: &XmlNode, attr: &str) -> Option<Transform> {
     let val = trim_svg_ws(node.attrs.get(attr)?);
     let inner = val.strip_prefix("matrix(")?.strip_suffix(')')?;
-    if inner.contains(')') { return None; }
     let parts = foreign::Numbers::new(inner).all()?;
     let [a, b, c, d, e, f] = parts.as_slice() else { return None; };
     Some(Transform { a: *a, b: *b, c: *c, d: *d, e: pt(*e), f: pt(*f) })
