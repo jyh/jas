@@ -16,7 +16,7 @@ from geometry.normalize import dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
-    CompoundShape, CurveTo, Element, clear_ids,
+    CompoundShape, CurveTo, Element, clear_ids, flatten_path_commands, _arc_lengths,
     Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
@@ -3554,12 +3554,18 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     "".join(t.content for t in tp_tspans)
                     if tp_tspans else (child.text or "")
                 )
-                offset_str = child.get("startOffset", "0")
-                start_offset = 0.0
+                # A share of the path's length. This app writes a percentage;
+                # an SVG file may give a distance along the path (bare user
+                # units or an absolute length), matching Rust and Swift.
+                offset_str = (child.get("startOffset") or "0").strip()
                 if offset_str.endswith("%"):
-                    start_offset = _safe_float(offset_str[:-1]) / 100.0
+                    start_offset = _safe_float(offset_str[:-1].strip()) / 100.0
                 else:
-                    start_offset = _safe_float(offset_str)
+                    along_px = _absolute_length_px(offset_str)
+                    along = _pt(along_px if along_px is not None else 0.0)
+                    pts = flatten_path_commands(d)
+                    total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
+                    start_offset = (along / total) if total > 0.0 else 0.0
                 tp = TextPath(
                     d=d, content=tp_content, start_offset=start_offset,
                     font_family=ff, font_size=fs,
