@@ -2392,6 +2392,19 @@ internal static class KeyWire
         catch (System.Text.Json.JsonException) { return null; }
     }
 
+    /// <summary>`CharacterReceived` gives UTF-16 units one at a time, so a
+    /// character above U+FFFF (an emoji from the system's emoji panel) comes as
+    /// two halves. The first half waits in <paramref name="waiting"/> and gives
+    /// null; the second gives the whole character. A half with no partner
+    /// gives nothing, and never spoils the character after it.</summary>
+    internal static uint? Joined(ref char waiting, char unit)
+    {
+        var first = waiting;
+        waiting = char.IsHighSurrogate(unit) ? unit : '\0';
+        if (!char.IsSurrogate(unit)) { return unit; }
+        return char.IsLowSurrogate(unit) && first != '\0' ? (uint)char.ConvertToUtf32(first, unit) : null;
+    }
+
     /// <summary>A typed character's key name: the character itself, or null
     /// for a control character (the named keys arrive by their own codes).</summary>
     internal static string? CharName(uint c) =>

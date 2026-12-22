@@ -2316,10 +2316,12 @@ public sealed partial class MainWindow : Window
     private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
         if (DialogShown || !DocumentShown || e.OriginalSource is TextBox) { return; }
-        uint c = e.Character;
-        if (c < 0x20 || c == 0x7F) { return; }
+        if (KeyWire.Joined(ref _firstHalf, e.Character) is not uint c || c < 0x20 || c == 0x7F) { return; }
         _canvas.Key(c, KeyMods());
     }
+
+    /// <summary>The first half of a character that comes in two (<see cref="KeyWire.Joined"/>).</summary>
+    private char _firstHalf;
 
     /// <summary>Shift/Alt/Ctrl as `MOD_*` for a key, read from the keyboard state.</summary>
     private static uint KeyMods()
