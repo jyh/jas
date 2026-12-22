@@ -2846,49 +2846,49 @@ private func normalizeClipElement(_ elem: Element, clipRule: FillRule) -> Elemen
             return makeEvenOddClipPath(v.points, transform: v.transform, fill: white)
         }
         v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .polygon(v)
     case .polyline(var v):
         if clipRule == .evenodd && v.points.count >= 2 {
             return makeEvenOddClipPath(v.points, transform: v.transform, fill: white)
         }
         v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .polyline(v)
     case .path(var v):
         v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.fillRule = clipRule
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.fillRule = clipRule; v.id = nil
         return .path(v)
     case .rect(var v):
         v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .rect(v)
     case .ellipse(var v):
         v.fill = white; v.stroke = nil; v.fillGradient = nil; v.strokeGradient = nil
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .ellipse(v)
     case .text(var v):
         v.fill = white; v.stroke = nil
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .text(v)
     case .textPath(var v):
         v.fill = white; v.stroke = nil
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .textPath(v)
     case .line(var v):
         v.stroke = nil; v.strokeGradient = nil
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .line(v)
     case .group(var v):
         v.children = v.children.map { normalizeClipElement($0, clipRule: clipRule) }
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .group(v)
     case .layer(var v):
         v.children = v.children.map { normalizeClipElement($0, clipRule: clipRule) }
-        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal
+        v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .layer(v)
     case .live(let lv):
-        return .live(lv.withFill(white).withStroke(nil).withOpacity(1.0).withVisibility(.preview).withBlendMode(.normal))
+        return .live(lv.withFill(white).withStroke(nil).withOpacity(1.0).withVisibility(.preview).withBlendMode(.normal).withId(nil))
     }
 }
 

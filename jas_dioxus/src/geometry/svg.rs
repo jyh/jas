@@ -10980,6 +10980,7 @@ mod clip_path_and_mask_save_tests {
     }
 
     fn assert_white_opaque_fill_only(e: &Element, label: &str) {
+        assert!(e.common().id.is_none(), "{label}: clip subtree element must have id=None, got {:?}", e.common().id);
         if let Element::Group(g) = e {
             for c in &g.children {
                 assert_white_opaque_fill_only(c, label);
