@@ -601,10 +601,10 @@
       "checker_gap": "each case pins the unread SVG feature keys and the exact YAML-rendered notice sentence and overwrite-line visibility from workspace/dialogs/open_unread_notice.yaml; all three consumers assert against the corpus directly",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_open_unread_notice.py)",
-        "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus)",
-        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus)"
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus and svg_empty_svg_layer_name_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus and svgEmptySvgLayerNameCorpus)"
       },
-      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations, deeply nested groups). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml."
+      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations, deeply nested groups). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml. empty_svg_layer.json pins that an empty <svg> (or one whose children do not open) yields a single empty layer named \"Layer\" across Rust, Swift, and Python."
     },
     "test_fixtures/svg_deep_groups": {
       "kind": "fixtures",
