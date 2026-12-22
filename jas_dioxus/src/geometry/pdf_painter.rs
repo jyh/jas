@@ -11,7 +11,7 @@
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
 use crate::geometry::pdf::{push_num, push_path, PdfBuilder};
 use crate::geometry::pdf_faces;
-use crate::geometry::pdf_letters::PrintedFace;
+use crate::geometry::pdf_letters::{self, PrintedFace, RasterRun, RunPicture};
 use crate::painter::capability::Capability;
 use crate::painter::{Brush, ColorStop, EllipseArc, Mask, Painter, Rect, StrokeStyle, TextRun};
 
@@ -445,6 +445,25 @@ impl Painter for PdfPainter<'_> {
         let faces = self.file.letters.of(font, text);
         let drawn = |c: char| faces.iter().enumerate().find_map(|(i, f)| Some((i, f.glyph(c)?)));
         let letters: Vec<(char, Option<(usize, u16)>)> = text.chars().map(|c| (c, drawn(c))).collect();
+        // Row 612 (web): a run containing any character that no embedded outline face can
+        // print AND that standard WinAnsi would turn into a `?` (Hebrew, Arabic, Indic/SE
+        // Asian scripts, colour emoji) is drawn on a canvas at 288 dpi and placed on the
+        // page as an image, with invisible (`3 Tr`) Unicode text over it so search finds it.
+        let unprintable = *size > 0.0
+            && letters.iter().any(|(c, g)| g.is_none() && !pdf_faces::can_encode(*c));
+        if unprintable {
+            if let Some(pictures) = self.file.letters.pictures.clone() {
+                let here = self.top().on_page();
+                let page_scale = f64::hypot(here.a, here.b).max(f64::hypot(here.c, here.d));
+                let scale = (4.0 * page_scale).clamp(1.0, 16.0);
+                let req = RasterRun { font, size: *size, text, letter_spacing: *letter_spacing, x: *x, y: *y, brush, scale };
+                if let Some(pic) = pictures(&req) {
+                    self.picture(&pic, brush, paint_alpha);
+                    self.hidden_text(text, *size, pic.advance, (*x, *y));
+                    return;
+                }
+            }
+        }
         let measure = crate::text_measure::try_make_measurer(font, *size);
         if *size <= 0.0 || letters.iter().all(|l| l.1.is_none()) {
             return self.standard(font, *size, text, *letter_spacing, measure.map(|m| m(text)), (*x, *y), brush, paint_alpha);
@@ -548,6 +567,85 @@ impl PdfPainter<'_> {
             push_num(out, y);
             out.push_str(&format!("Tm\n({}) Tj\nET\n", pdf_faces::string(text)));
         });
+    }
+
+    /// Place a rasterized text run as an RGB + SMask Image XObject at `pic.rect`
+    /// (in local y-down user space), preserving group alpha, brush alpha, and blend mode.
+    fn picture(&mut self, pic: &RunPicture, brush: &Brush, paint_alpha: f64) {
+        if pic.width == 0 || pic.height == 0 || pic.rect.w <= 0.0 || pic.rect.h <= 0.0 {
+            return;
+        }
+        let (group, mode) = *self.top().groups.last().expect("the page's own");
+        let brush_alpha = match brush {
+            Brush::Solid(c) => c.alpha(),
+            _ => 1.0,
+        };
+        let alpha = paint_alpha * group * brush_alpha;
+        if alpha <= 0.0 {
+            return;
+        }
+        let smask = if pic.alpha.iter().any(|&a| a < 255) {
+            Some(self.file.write_packed(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    pic.width, pic.height
+                ),
+                &pic.alpha,
+            ))
+        } else {
+            None
+        };
+        let smask_entry = smask.map_or(String::new(), |id| format!(" /SMask {id} 0 R"));
+        let img = self.file.write_packed(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8{smask_entry}",
+                pic.width, pic.height
+            ),
+            &pic.rgb,
+        );
+        let img_name = self.top().name("XObject", img);
+        let state = self.state(alpha, mode, None);
+        self.top().out.push_str("q\n");
+        self.set(state, false);
+        let out = &mut self.top().out;
+        // Image XObjects map [0,1]^2 with row 0 at y=1; in our y-down space, d = -h puts
+        // row 0 at pic.rect.y and the last row at pic.rect.y + pic.rect.h (right-side up).
+        for n in [pic.rect.w, 0.0, 0.0, -pic.rect.h, pic.rect.x, pic.rect.y + pic.rect.h] {
+            push_num(out, n);
+        }
+        out.push_str(&format!("cm\n/{img_name} Do\nQ\n"));
+    }
+
+    /// Write `text` invisibly (`3 Tr`) over a rasterized run using the synthetic
+    /// empty-glyph Type0 Unicode font, ordered visually left-to-right so PDF search
+    /// (`pdftotext`, Quartz `PDFKit`, PDFium) finds the exact logical words.
+    fn hidden_text(&mut self, text: &str, size: f64, advance: f64, (x, y): (f64, f64)) {
+        let tokens = pdf_letters::visual_ltr(text);
+        if tokens.is_empty() || size <= 0.0 {
+            return;
+        }
+        let mut hex = String::with_capacity(tokens.len() * 4);
+        let mut font_obj = 0usize;
+        for c in &tokens {
+            let (obj, cid) = self.file.hidden_letter(*c);
+            font_obj = obj;
+            hex += &format!("{cid:04X}");
+        }
+        let name = self.top().name("Font", font_obj);
+        let nominal = tokens.len() as f64 * size * 0.5;
+        let fit = if advance > 0.0 && nominal > 0.0 { (advance / nominal).clamp(0.01, 100.0) } else { 1.0 };
+        let out = &mut self.top().out;
+        out.push_str(&format!("q\nBT\n/{name} "));
+        push_num(out, size);
+        out.push_str("Tf\n3 Tr\n");
+        if (fit - 1.0).abs() > 1e-4 {
+            push_num(out, fit * 100.0);
+            out.push_str("Tz\n");
+        }
+        out.push_str("1 0 0 -1 ");
+        push_num(out, x);
+        push_num(out, y);
+        out.push_str(&format!("Tm\n<{hex}> Tj\nET\nQ\n"));
     }
 
     /// A mask that is white, less what `artwork` covers; or, with a box, white
