@@ -1,0 +1,44 @@
+{
+  "description": "Shared matrix-entry spelling rule (Rust fmt_matrix_entry, Swift fmtMatrixEntry, Python fmt_matrix_entry) and full-precision matrix(a,b,c,d,e,f) writer contract across transform and data-jas-instance-transform (translations e/f remain 4dp).",
+  "vectors": [
+    {"input": "0.0", "want": "0.0"},
+    {"input": "-0.0", "want": "-0.0"},
+    {"input": "1.0", "want": "1.0"},
+    {"input": "-1.0", "want": "-1.0"},
+    {"input": "2.0", "want": "2.0"},
+    {"input": "0.5", "want": "0.5"},
+    {"input": "-0.5", "want": "-0.5"},
+    {"input": "0.7071", "want": "0.7071"},
+    {"input": "0.8660254037844387", "want": "0.8660254037844387"},
+    {"input": "0.49999999999999994", "want": "0.49999999999999994"},
+    {"input": "0.9659258262890683", "want": "0.9659258262890683"},
+    {"input": "0.25881904510252074", "want": "0.25881904510252074"},
+    {"input": "0.7071067811865476", "want": "0.7071067811865476"},
+    {"input": "-0.7071067811865475", "want": "-0.7071067811865475"},
+    {"input": "0.3333333333333333", "want": "0.3333333333333333"},
+    {"input": "0.00001", "want": "0.00001"},
+    {"input": "0.000015", "want": "0.000015"},
+    {"input": "-0.0000001", "want": "-0.0000001"},
+    {"input": "1e16", "want": "10000000000000000.0"},
+    {"input": "1e20", "want": "100000000000000000000.0"},
+    {"input": "1e23", "want": "100000000000000000000000.0"},
+    {"input": "2.5e18", "want": "2500000000000000000.0"},
+    {"input": "-1e17", "want": "-100000000000000000.0"}
+  ],
+  "transform_cases": [
+    {
+      "name": "transform_multipliers_full_precision_and_translation_4dp",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"10\" transform=\"matrix(0.8660254037844387,0.49999999999999994,-0.49999999999999994,0.8660254037844387,0.44444444,12)\"/></svg>",
+      "require": [
+        "transform=\"matrix(0.8660254037844387,0.49999999999999994,-0.49999999999999994,0.8660254037844387,0.4444,12)\""
+      ]
+    },
+    {
+      "name": "instance_transform_multipliers_full_precision_and_translation_4dp",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"r1\" x=\"0\" y=\"0\" width=\"20\" height=\"10\"/><g data-jas-live=\"reference\" data-jas-target=\"r1\" data-jas-instance-transform=\"matrix(0.8660254037844387,0.49999999999999994,-0.49999999999999994,0.8660254037844387,0.44444444,0)\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"10\"/></g></svg>",
+      "require": [
+        "data-jas-instance-transform=\"matrix(0.8660254037844387,0.49999999999999994,-0.49999999999999994,0.8660254037844387,0.4444,0)\""
+      ]
+    }
+  ]
+}

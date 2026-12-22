@@ -375,10 +375,12 @@ fn color_str(c: &Color) -> String {
     let g = (gv * 255.0).round() as u8;
     let b = (bv * 255.0).round() as u8;
     if a < 1.0 {
-        format!("rgba({},{},{},{})", r, g, b, fmt(a))
-    } else {
-        format!("rgb({},{},{})", r, g, b)
+        let fa = fmt(a);
+        if fa != "1" {
+            return format!("rgba({},{},{},{})", r, g, b, fa);
+        }
     }
+    format!("rgb({},{},{})", r, g, b)
 }
 
 fn fill_attrs(fill: &Option<Fill>) -> String {
@@ -387,7 +389,10 @@ fn fill_attrs(fill: &Option<Fill>) -> String {
         Some(f) => {
             let mut s = format!(" fill=\"{}\"", color_str(&f.color));
             if f.opacity < 1.0 {
-                s.push_str(&format!(" fill-opacity=\"{}\"", fmt(f.opacity)));
+                let fo = fmt(f.opacity);
+                if fo != "1" {
+                    s.push_str(&format!(" fill-opacity=\"{}\"", fo));
+                }
             }
             s
         }
@@ -411,7 +416,10 @@ fn stroke_attrs(stroke: &Option<Stroke>) -> String {
                 _ => {}
             }
             if s.opacity < 1.0 {
-                parts.push(format!(" stroke-opacity=\"{}\"", fmt(s.opacity)));
+                let so = fmt(s.opacity);
+                if so != "1" {
+                    parts.push(format!(" stroke-opacity=\"{}\"", so));
+                }
             }
             // STANDARD SVG presentation attributes. Dash lengths ride the same
             // pt→px conversion as `stroke-width`; `stroke-miterlimit` is a
@@ -428,7 +436,10 @@ fn stroke_attrs(stroke: &Option<Stroke>) -> String {
                 parts.push(format!(" stroke-dasharray=\"{}\"", vals.join(",")));
             }
             if s.dash_offset != 0.0 && s.dash_offset.is_finite() {
-                parts.push(format!(" stroke-dashoffset=\"{}\"", fmt(px(s.dash_offset))));
+                let doff = fmt(px(s.dash_offset));
+                if doff != "0" && doff != "-0" {
+                    parts.push(format!(" stroke-dashoffset=\"{}\"", doff));
+                }
             }
             parts.push(format!(" stroke-miterlimit=\"{}\"", fmt(s.miter_limit)));
             // Custom workspace-private attribute — see DASH_ALIGN.md
@@ -478,9 +489,13 @@ fn transform_attr(t: &Option<Transform>) -> String {
 
 fn opacity_attr(opacity: f64) -> String {
     if opacity >= 1.0 {
+        return String::new();
+    }
+    let op = fmt(opacity);
+    if op == "1" {
         String::new()
     } else {
-        format!(" opacity=\"{}\"", fmt(opacity))
+        format!(" opacity=\"{}\"", op)
     }
 }
 
@@ -1078,6 +1093,15 @@ impl Drop for ExportDefsScope {
 /// Coordinates are written at full precision, because the importer inverts
 /// them and four decimals would move the angle.
 fn standard_gradient_xml(id: &str, g: &Gradient, bbox: (f64, f64, f64, f64)) -> Option<String> {
+    // Re-read `g` through the exact 6dp `jas:*-gradient` JSON form that sits
+    // beside this `<defs>` element so save 1's `<stop offset>` and geometry
+    // match save 2 byte for byte.
+    let saved_g = serde_json::from_str::<serde_json::Value>(
+        &crate::geometry::test_json::gradient_json(g),
+    )
+    .ok()
+    .and_then(|v| crate::geometry::test_json::parse_gradient(&v));
+    let g = saved_g.as_deref().unwrap_or(g);
     if g.stops.len() < 2 || g.gtype == GradientType::Freeform {
         return None;
     }
@@ -1161,7 +1185,8 @@ fn add_standard_gradients(elem: &Element, out: String) -> String {
     if !active {
         return out;
     }
-    let bbox = crate::painter::element_render::gradient_bbox(elem);
+    let q_elem = quantize_elem_for_svg_bounds(elem);
+    let bbox = crate::painter::element_render::gradient_bbox(&q_elem);
     let mut out = out;
     for (key, g) in [("fill", elem.fill_gradient()), ("stroke", elem.stroke_gradient())] {
         let Some(g) = g else { continue };
@@ -1966,6 +1991,239 @@ const INKSCAPE_NS: &str = "http://www.inkscape.org/namespaces/inkscape";
 const SODIPODI_NS: &str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd";
 const JAS_NS: &str = "urn:jas:1";
 
+fn q_pt(v: f64) -> f64 {
+    if !v.is_finite() {
+        return v;
+    }
+    fmt(px(v)).parse::<f64>().unwrap_or(px(v)) * PX_TO_PT
+}
+
+fn q_transform(t: Option<Transform>) -> Option<Transform> {
+    t.map(|m| Transform { e: q_pt(m.e), f: q_pt(m.f), ..m })
+}
+
+fn q_stroke(s: Option<Stroke>) -> Option<Stroke> {
+    s.map(|mut st| {
+        st.width = q_pt(st.width);
+        st
+    })
+}
+
+fn q_path_cmds(cmds: &[PathCommand]) -> Vec<PathCommand> {
+    cmds.iter()
+        .map(|c| match *c {
+            PathCommand::MoveTo { x, y } => PathCommand::MoveTo { x: q_pt(x), y: q_pt(y) },
+            PathCommand::LineTo { x, y } => PathCommand::LineTo { x: q_pt(x), y: q_pt(y) },
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => PathCommand::CurveTo {
+                x1: q_pt(x1), y1: q_pt(y1), x2: q_pt(x2), y2: q_pt(y2), x: q_pt(x), y: q_pt(y),
+            },
+            PathCommand::SmoothCurveTo { x2, y2, x, y } => PathCommand::SmoothCurveTo {
+                x2: q_pt(x2), y2: q_pt(y2), x: q_pt(x), y: q_pt(y),
+            },
+            PathCommand::QuadTo { x1, y1, x, y } => PathCommand::QuadTo {
+                x1: q_pt(x1), y1: q_pt(y1), x: q_pt(x), y: q_pt(y),
+            },
+            PathCommand::SmoothQuadTo { x, y } => PathCommand::SmoothQuadTo { x: q_pt(x), y: q_pt(y) },
+            PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep, x, y } => PathCommand::ArcTo {
+                rx: q_pt(rx),
+                ry: q_pt(ry),
+                x_rotation: if x_rotation.is_finite() {
+                    fmt(x_rotation).parse::<f64>().unwrap_or(x_rotation)
+                } else {
+                    x_rotation
+                },
+                large_arc,
+                sweep,
+                x: q_pt(x),
+                y: q_pt(y),
+            },
+            PathCommand::ClosePath => PathCommand::ClosePath,
+        })
+        .collect()
+}
+
+fn quantize_elem_for_svg_bounds(root: &Element) -> Element {
+    enum Frame<'a> {
+        Visit(&'a Element),
+        RebuildGroup(&'a GroupElem, usize),
+        RebuildLayer(&'a LayerElem, usize),
+        RebuildCompound(&'a crate::geometry::live::CompoundShape, usize),
+        RebuildTransformed(&'a crate::geometry::live::TransformedElem),
+    }
+    let mut stack = vec![Frame::Visit(root)];
+    let mut done: Vec<Element> = Vec::new();
+    while let Some(frame) = stack.pop() {
+        match frame {
+            Frame::Visit(el) => match el {
+                Element::Line(e) => {
+                    let mut c = e.clone();
+                    c.x1 = q_pt(c.x1);
+                    c.y1 = q_pt(c.y1);
+                    c.x2 = q_pt(c.x2);
+                    c.y2 = q_pt(c.y2);
+                    c.stroke = q_stroke(c.stroke);
+                    c.common.transform = q_transform(c.common.transform);
+                    done.push(Element::Line(c));
+                }
+                Element::Rect(e) => {
+                    let mut c = e.clone();
+                    c.x = q_pt(c.x);
+                    c.y = q_pt(c.y);
+                    c.width = q_pt(c.width);
+                    c.height = q_pt(c.height);
+                    c.rx = q_pt(c.rx);
+                    c.ry = q_pt(c.ry);
+                    c.stroke = q_stroke(c.stroke);
+                    c.common.transform = q_transform(c.common.transform);
+                    done.push(Element::Rect(c));
+                }
+                Element::Ellipse(e) => {
+                    let mut c = e.clone();
+                    c.cx = q_pt(c.cx);
+                    c.cy = q_pt(c.cy);
+                    c.rx = q_pt(c.rx);
+                    c.ry = q_pt(c.ry);
+                    c.stroke = q_stroke(c.stroke);
+                    c.common.transform = q_transform(c.common.transform);
+                    done.push(Element::Ellipse(c));
+                }
+                Element::Polyline(e) => {
+                    let mut c = e.clone();
+                    c.points = c.points.iter().map(|&(x, y)| (q_pt(x), q_pt(y))).collect();
+                    c.stroke = q_stroke(c.stroke);
+                    c.common.transform = q_transform(c.common.transform);
+                    done.push(Element::Polyline(c));
+                }
+                Element::Polygon(e) => {
+                    let mut c = e.clone();
+                    c.points = c.points.iter().map(|&(x, y)| (q_pt(x), q_pt(y))).collect();
+                    c.stroke = q_stroke(c.stroke);
+                    c.common.transform = q_transform(c.common.transform);
+                    done.push(Element::Polygon(c));
+                }
+                Element::Path(e) => {
+                    let mut c = e.clone();
+                    c.d = q_path_cmds(&c.d);
+                    c.stroke = q_stroke(c.stroke);
+                    c.common.transform = q_transform(c.common.transform);
+                    done.push(Element::Path(c));
+                }
+                Element::Text(e) => {
+                    let mut c = e.clone();
+                    let q_fs = q_pt(c.font_size);
+                    let q_y = q_pt(c.y + c.font_size * 0.8) - q_fs * 0.8;
+                    c.x = q_pt(c.x);
+                    c.y = q_y;
+                    c.font_size = q_fs;
+                    c.width = q_pt(c.width);
+                    for ts in &mut c.tspans {
+                        ts.font_size = ts.font_size.map(q_pt);
+                    }
+                    c.stroke = q_stroke(c.stroke);
+                    c.common.transform = q_transform(c.common.transform);
+                    done.push(Element::Text(c));
+                }
+                Element::TextPath(e) => {
+                    let mut c = e.clone();
+                    c.d = q_path_cmds(&c.d);
+                    c.font_size = q_pt(c.font_size);
+                    for ts in &mut c.tspans {
+                        ts.font_size = ts.font_size.map(q_pt);
+                    }
+                    c.stroke = q_stroke(c.stroke);
+                    c.common.transform = q_transform(c.common.transform);
+                    done.push(Element::TextPath(c));
+                }
+                Element::Group(g) => {
+                    stack.push(Frame::RebuildGroup(g, g.children.len()));
+                    for ch in g.children.iter().rev() {
+                        stack.push(Frame::Visit(ch));
+                    }
+                }
+                Element::Layer(l) => {
+                    stack.push(Frame::RebuildLayer(l, l.children.len()));
+                    for ch in l.children.iter().rev() {
+                        stack.push(Frame::Visit(ch));
+                    }
+                }
+                Element::Live(lv) => match lv {
+                    crate::geometry::live::LiveVariant::CompoundShape(cs) => {
+                        stack.push(Frame::RebuildCompound(cs, cs.operands.len()));
+                        for op in cs.operands.iter().rev() {
+                            stack.push(Frame::Visit(op));
+                        }
+                    }
+                    crate::geometry::live::LiveVariant::Transformed(t) => {
+                        stack.push(Frame::RebuildTransformed(t));
+                        stack.push(Frame::Visit(&t.child));
+                    }
+                    crate::geometry::live::LiveVariant::Reference(r) => {
+                        let mut c = r.clone();
+                        c.common.transform = q_transform(c.common.transform);
+                        c.transform = q_transform(c.transform);
+                        done.push(Element::Live(crate::geometry::live::LiveVariant::Reference(c)));
+                    }
+                    crate::geometry::live::LiveVariant::Recorded(r) => {
+                        let mut c = r.clone();
+                        c.common.transform = q_transform(c.common.transform);
+                        done.push(Element::Live(crate::geometry::live::LiveVariant::Recorded(c)));
+                    }
+                    crate::geometry::live::LiveVariant::Generated(g) => {
+                        let mut c = g.clone();
+                        c.common.transform = q_transform(c.common.transform);
+                        done.push(Element::Live(crate::geometry::live::LiveVariant::Generated(c)));
+                    }
+                },
+            },
+            Frame::RebuildGroup(g, n) => {
+                let start = done.len() - n;
+                let children: Vec<std::rc::Rc<Element>> =
+                    done.drain(start..).map(std::rc::Rc::new).collect();
+                let mut c = g.clone();
+                c.children = children;
+                c.common.transform = q_transform(c.common.transform);
+                done.push(Element::Group(c));
+            }
+            Frame::RebuildLayer(l, n) => {
+                let start = done.len() - n;
+                let children: Vec<std::rc::Rc<Element>> =
+                    done.drain(start..).map(std::rc::Rc::new).collect();
+                let mut c = l.clone();
+                c.children = children;
+                c.common.transform = q_transform(c.common.transform);
+                done.push(Element::Layer(c));
+            }
+            Frame::RebuildCompound(cs, n) => {
+                let start = done.len() - n;
+                let operands: Vec<std::rc::Rc<Element>> =
+                    done.drain(start..).map(std::rc::Rc::new).collect();
+                let mut c = cs.clone();
+                c.operands = operands;
+                c.common.transform = q_transform(c.common.transform);
+                done.push(Element::Live(crate::geometry::live::LiveVariant::CompoundShape(c)));
+            }
+            Frame::RebuildTransformed(t) => {
+                let child = done.pop().unwrap();
+                let mut c = t.clone();
+                c.child = std::rc::Rc::new(child);
+                c.matrix = Transform { e: q_pt(c.matrix.e), f: q_pt(c.matrix.f), ..c.matrix };
+                c.common.transform = q_transform(c.common.transform);
+                done.push(Element::Live(crate::geometry::live::LiveVariant::Transformed(c)));
+            }
+        }
+    }
+    done.pop().unwrap()
+}
+
+fn quantize_doc_for_svg_bounds(doc: &Document) -> Document {
+    let mut out = doc.clone();
+    out.layers = doc.layers.iter().map(quantize_elem_for_svg_bounds).collect();
+    if !doc.symbols.is_empty() {
+        out.symbols = doc.symbols.iter().map(quantize_elem_for_svg_bounds).collect();
+    }
+    out
+}
+
 /// Convert a Document to an SVG string.
 pub fn document_to_svg(doc: &Document) -> String {
     use crate::document::document_setup::DocumentSetup;
@@ -1973,7 +2231,7 @@ pub fn document_to_svg(doc: &Document) -> String {
 
     let _originals = kept::OriginalsScope::enter(doc);
 
-    let (bx, by, bw, bh) = doc.bounds();
+    let (bx, by, bw, bh) = quantize_doc_for_svg_bounds(doc).bounds();
     let vb = format!(
         "{} {} {} {}",
         fmt(px(bx)), fmt(px(by)), fmt(px(bw)), fmt(px(bh))
@@ -3166,7 +3424,10 @@ fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
         Some(crate::geometry::tspan::TspanFill::Paint(f)) => {
             attrs.push_str(&format!(" fill=\"{}\"", color_str(&f.color)));
             if f.opacity < 1.0 {
-                attrs.push_str(&format!(" fill-opacity=\"{}\"", fmt(f.opacity)));
+                let fo = fmt(f.opacity);
+                if fo != "1" {
+                    attrs.push_str(&format!(" fill-opacity=\"{}\"", fo));
+                }
             }
         }
     }
@@ -10088,6 +10349,56 @@ mod tests {
             svg.contains("data-jas-instance-transform=\"matrix(0.8660254037844387,"),
             "instance transform kept 4dp:\n{svg}"
         );
+    }
+
+    #[test]
+    fn matrix_entry_spelling_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/matrix_entry_spelling.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid matrix_entry_spelling.json");
+        let vectors = data["vectors"].as_array().expect("vectors array");
+        assert!(vectors.len() >= 23);
+        for row in vectors {
+            let input = row["input"].as_str().expect("input string");
+            let want = row["want"].as_str().expect("want string");
+            let v: f64 = input.parse().expect("parse f64");
+            assert_eq!(fmt_matrix_entry(v), want, "matrix_entry_spelling vector {input:?}");
+        }
+        let cases = data["transform_cases"].as_array().expect("transform_cases array");
+        assert!(cases.len() >= 2);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let svg = case["svg"].as_str().unwrap();
+            let saved1 = document_to_svg(&svg_to_document(svg));
+            let saved2 = document_to_svg(&svg_to_document(&saved1));
+            for req in case["require"].as_array().unwrap() {
+                let r = req.as_str().unwrap();
+                assert!(saved1.contains(r), "{name}: missing {r:?} in:\n{saved1}");
+            }
+            assert_eq!(saved1, saved2, "{name}: save2 != save1");
+        }
+    }
+
+    #[test]
+    fn default_attrs_idempotence_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/default_attrs_idempotence.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid default_attrs_idempotence.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 15);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let svg = case["svg"].as_str().unwrap();
+            let saved1 = document_to_svg(&svg_to_document(svg));
+            let saved2 = document_to_svg(&svg_to_document(&saved1));
+            for bad in case["forbid"].as_array().unwrap() {
+                let b = bad.as_str().unwrap();
+                assert!(!saved1.contains(b), "{name}: forbidden {b:?} appeared in save1:\n{saved1}");
+            }
+            for req in case["require"].as_array().unwrap() {
+                let r = req.as_str().unwrap();
+                assert!(saved1.contains(r), "{name}: missing {r:?} in save1:\n{saved1}");
+            }
+            assert_eq!(saved1, saved2, "{name}: save2 != save1");
+        }
     }
 }
 

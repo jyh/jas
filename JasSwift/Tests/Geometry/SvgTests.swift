@@ -1839,6 +1839,65 @@ private func spelledMultiplier(_ v: Double) -> String {
             "instance transform not spelled at full multiplier precision:\n\(svg)")
 }
 
+@Test func matrixEntrySpellingCorpus() throws {
+    let url = URL(fileURLWithPath: #file)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_save/matrix_entry_spelling.json")
+    let raw = try Data(contentsOf: url)
+    let data = try #require(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    let vectors = try #require(data["vectors"] as? [[String: Any]])
+    #expect(vectors.count >= 23)
+    for row in vectors {
+        let input = try #require(row["input"] as? String)
+        let want = try #require(row["want"] as? String)
+        let v = try #require(Double(input))
+        #expect(fmtMatrixEntry(v) == want, "matrix_entry_spelling vector \(input)")
+    }
+    let cases = try #require(data["transform_cases"] as? [[String: Any]])
+    #expect(cases.count >= 2)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let saved1 = documentToSvg(svgToDocument(svg))
+        let saved2 = documentToSvg(svgToDocument(saved1))
+        for req in try #require(c["require"] as? [String]) {
+            #expect(saved1.contains(req), "\(name): missing \(req) in:\n\(saved1)")
+        }
+        #expect(saved1 == saved2, "\(name): save2 != save1")
+    }
+}
+
+@Test func defaultAttrsIdempotenceCorpus() throws {
+    let url = URL(fileURLWithPath: #file)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_save/default_attrs_idempotence.json")
+    let raw = try Data(contentsOf: url)
+    let data = try #require(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    let cases = try #require(data["cases"] as? [[String: Any]])
+    #expect(cases.count >= 15)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let saved1 = documentToSvg(svgToDocument(svg))
+        let saved2 = documentToSvg(svgToDocument(saved1))
+        for bad in try #require(c["forbid"] as? [String]) {
+            #expect(!saved1.contains(bad), "\(name): forbidden \(bad) appeared in save1:\n\(saved1)")
+        }
+        for req in try #require(c["require"] as? [String]) {
+            #expect(saved1.contains(req), "\(name): missing \(req) in save1:\n\(saved1)")
+        }
+        #expect(saved1 == saved2, "\(name): save2 != save1")
+    }
+}
+
 // MARK: - BRUSHSAVE: the save format must not drop the stroke profile
 
 /// Twin of Rust's `roundtrip_path_keeps_its_stroke_brush_and_width_profile`.

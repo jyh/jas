@@ -263,7 +263,7 @@ class SvgTest(absltest.TestCase):
         ))
         svg = document_to_svg(Document(layers=(layer,)))
         # translate(36pt, 18pt) -> matrix with e=48, f=24
-        self.assertIn('transform="matrix(1,0,0,1,48,24)"', svg)
+        self.assertIn('transform="matrix(1.0,0.0,0.0,1.0,48,24)"', svg)
 
     def test_stroke_linecap_linejoin(self):
         layer = Layer(children=(
@@ -1607,15 +1607,15 @@ class Row579InstanceTransformSvgTest(absltest.TestCase):
 
         self.assertIn(
             '<g data-jas-live="reference" data-jas-target="bar"'
-            ' data-jas-instance-transform="matrix(3,0,0,3,0,0)"',
+            ' data-jas-instance-transform="matrix(3.0,0.0,0.0,3.0,0,0)"',
             saved,
         )
         self.assertIn(
             '<rect x="0" y="0" width="20" height="12" fill="rgb(255,0,0)"'
-            ' stroke="none" transform="matrix(3,0,0,3,0,0)"/>',
+            ' stroke="none" transform="matrix(3.0,0.0,0.0,3.0,0,0)"/>',
             saved,
         )
-        self.assertNotIn('<use href="#bar" transform="matrix(0,1,-1,0,300,0)" id="instance"', saved)
+        self.assertNotIn('<use href="#bar" transform="matrix(0.0,1.0,-1.0,0.0,300,0)" id="instance"', saved)
 
         reopened = svg_to_document(saved)
         r = reopened.layers[0].children[-1]
