@@ -5001,7 +5001,7 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool) -> Bool 
     if nonNegative && v < 0.0 { return false }
     let unit = String(decoding: bytes[i..<bytes.count], as: UTF8.self).lowercased()
     switch unit {
-    case "", "px", "in", "cm", "mm", "pt", "pc", "em", "rem", "ex", "ch", "%":
+    case "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%":
         return true
     default:
         return false
@@ -5136,6 +5136,14 @@ private func stripCssComments(_ s: String) -> String {
 }
 
 /// Split a CSS declaration list on `;` outside quoted strings and parentheses.
+private func skipCssEscapeScalars(_ scalars: [Unicode.Scalar], _ i: Int) -> Int {
+    let n = scalars.count
+    if i + 2 < n && scalars[i + 1] == "\r" && scalars[i + 2] == "\n" {
+        return i + 3
+    }
+    return min(i + 2, n)
+}
+
 private func splitCssDeclarations(_ body: String) -> [String] {
     let clean = stripCssComments(body)
     let scalars = Array(clean.unicodeScalars)
@@ -5146,7 +5154,9 @@ private func splitCssDeclarations(_ body: String) -> [String] {
     var paren = 0
     while i < n {
         let c = scalars[i]
-        if c == "'" || c == "\"" {
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
             i = cssStringEnd(scalars, i)
         } else if c == "(" {
             paren += 1
@@ -5166,24 +5176,51 @@ private func splitCssDeclarations(_ body: String) -> [String] {
     return items
 }
 
+private func stripTopLevelImportant(_ value: String) -> (String, Bool) {
+    let scalars = Array(value.unicodeScalars)
+    let n = scalars.count
+    var i = 0
+    var paren = 0
+    var lastBang: Int? = nil
+    while i < n {
+        let c = scalars[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if c == "(" {
+            paren += 1
+            i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }
+            i += 1
+        } else if c == "!" && paren == 0 {
+            lastBang = i
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    if let bang = lastBang {
+        let tail = String(String.UnicodeScalarView(scalars[(bang + 1)..<n]))
+        if trimSvgWs(tail).lowercased() == "important" {
+            let head = String(String.UnicodeScalarView(scalars[0..<bang]))
+            return (trimSvgWs(head), true)
+        }
+    }
+    return (value, false)
+}
+
 private func cssTrim(_ s: Substring) -> String {
     s.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// `prop: value; ...` — a rule body or an inline `style`. Presentation
-/// properties only; names are case-insensitive.
 private func parseCssDeclarations(_ body: String) -> [CssDecl] {
     var out: [CssDecl] = []
     for item in splitCssDeclarations(body) {
         guard let colon = item.firstIndex(of: ":") else { continue }
         let prop = trimSvgWs(String(item[..<colon])).lowercased()
-        var value = trimSvgWs(String(item[item.index(after: colon)...]))
-        var important = false
-        if let bang = value.lastIndex(of: "!"),
-           trimSvgWs(String(value[value.index(after: bang)...])).lowercased() == "important" {
-            important = true
-            value = trimSvgWs(String(value[..<bang]))
-        }
+        let (value, important) = stripTopLevelImportant(trimSvgWs(String(item[item.index(after: colon)...])))
         if value.isEmpty || (!presentationProperties.contains(prop) && !geometryProperties.contains(prop)) { continue }
         out.append(CssDecl(prop: prop, value: value, important: important))
     }
@@ -5236,20 +5273,29 @@ private func parseSelector(_ sel: Substring) -> (steps: [CssStep], weight: Int)?
     }
 }
 
-/// Find matching `}` for `scalars[open] == '{'`, skipping quoted strings.
-/// Returns `(bodyEnd, nextStart)`. Unclosed blocks auto-close at EOF.
+/// Find matching `}` for `scalars[open] == '{'`, skipping quoted strings, escapes,
+/// and `(...)` blocks. Returns `(bodyEnd, nextStart)`. Unclosed blocks auto-close at EOF.
 private func findCssBlockEnd(_ scalars: [Unicode.Scalar], _ open: Int) -> (Int, Int) {
     let n = scalars.count
     var depth = 1
+    var paren = 0
     var i = open + 1
     while i < n {
         let c = scalars[i]
-        if c == "'" || c == "\"" {
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
             i = cssStringEnd(scalars, i)
-        } else if c == "{" {
+        } else if c == "(" {
+            paren += 1
+            i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }
+            i += 1
+        } else if c == "{" && paren == 0 {
             depth += 1
             i += 1
-        } else if c == "}" {
+        } else if c == "}" && paren == 0 {
             depth -= 1
             if depth == 0 { return (i, i + 1) }
             i += 1
@@ -5297,7 +5343,9 @@ private func parseStyleSheet(_ text: String) -> [CssRule] {
         var i = pos
         while i < n {
             let c = scalars[i]
-            if c == "'" || c == "\"" {
+            if c == "\\" {
+                i = skipCssEscapeScalars(scalars, i)
+            } else if c == "'" || c == "\"" {
                 i = cssStringEnd(scalars, i)
             } else if c == "{" {
                 open = i
