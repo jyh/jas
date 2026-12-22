@@ -260,7 +260,7 @@ trap cleanup EXIT
 # repository, written by hand (no git call, so no guard of its own), is exported
 # in GIT_DIR and GIT_INDEX_FILE before it and must be byte-identical at the
 # verdict too (GIT_INDEX_FILE is exported only to shadow the caller's index).
-# (This block is the same text in both provers.)
+# (prove_commit_msg_scrub.sh holds the same guard in its own words, with a directory of its own for the two repositories.)
 drop_git_env() {
   for _gv in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
     case "$_gv" in

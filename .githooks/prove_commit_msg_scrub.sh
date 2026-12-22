@@ -38,6 +38,7 @@ outer_sum() {
 }
 
 PLANTROOT=$(mktemp -d) || { echo "FAIL: mktemp -d for the planted repositories" >&2; exit 2; }
+trap 'rm -rf -- "${PLANTROOT:?}"' EXIT   # every way out, the early ones too
 # ---- plant the OUTER repository and the VICTIM, then drop (see the block above) ----------------------------------------
 OUTER="$PLANTROOT/outer"
 mkdir -p "$OUTER/.git/objects" "$OUTER/.git/refs/heads" && printf 'ref: refs/heads/main\n' > "$OUTER/.git/HEAD" \
@@ -353,7 +354,6 @@ git reset -q --hard "$BASE"
   || { echo "FAIL: the self-test WROTE to the repository GIT_DIR named (the planted victim changed): a git call inherited the caller's GIT_* variables" >&2; FAILURES=$((FAILURES + 1)); }
 [ "$(outer_sum)" = "$OUTER_BEFORE" ] \
   || { echo "FAIL: the self-test WROTE to the OUTER repository planted before the first drop: a git call before the victim's export inherited GIT_*" >&2; FAILURES=$((FAILURES + 1)); }
-case "${PLANTROOT:-}" in /*/*) [ -d "$PLANTROOT" ] && rm -rf -- "${PLANTROOT:?}" ;; esac
 
 echo
 if [ "$FAILURES" -eq 0 ]; then
