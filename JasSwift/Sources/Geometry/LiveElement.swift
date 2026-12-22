@@ -706,10 +706,7 @@ public struct RecordedElem: Equatable {
 /// op-params dict, defaulting to 0. Mirrors the Rust `num` closure in
 /// `evaluate_with` / `capture_recipe`.
 func recordedNum(_ params: [String: Any], _ key: String) -> Double {
-    if let n = params[key] as? NSNumber { return n.doubleValue }
-    if let d = params[key] as? Double { return d }
-    if let i = params[key] as? Int { return Double(i) }
-    return 0.0
+    jsonNumber(params[key]) ?? 0.0
 }
 
 /// Read a string-id array recipe-param (`from` / `ids`) from a `[String: Any]`
@@ -1683,10 +1680,7 @@ public struct GeneratedElem: Equatable {
 
 /// Read a numeric value from an `Any` (NSNumber / Double / Int), or nil.
 private func generatedNum(_ v: Any) -> Double? {
-    if let d = v as? Double { return d }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let i = v as? Int { return Double(i) }
-    return nil
+    jsonNumber(v)
 }
 
 // MARK: - Transformed (a live transform OPERATION over one child)

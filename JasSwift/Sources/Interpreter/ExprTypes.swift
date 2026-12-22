@@ -77,15 +77,13 @@ enum Value: Equatable {
             if dict.count == 1, let arr = dict["__path__"] as? [Any] {
                 var idx: [Int] = []
                 for n in arr {
-                    if let i = n as? Int {
+                    if let i = jsonInt(n) {
                         idx.append(i)
-                    } else if let d = n as? Double {
+                    } else if let d = jsonNumber(n) {
                         // saturatingInt (risk R9). Rust requires `as_u64()` here
                         // and falls back to a STRING when it fails, so this
                         // branch is laxer than Rust's — banked in §7.1.
                         idx.append(saturatingInt(d))
-                    } else if let num = n as? NSNumber {
-                        idx.append(num.intValue)
                     } else {
                         // Invalid path element; fall through to JSON-string path
                         if let data = try? JSONSerialization.data(withJSONObject: dict, options: objectTextOptions),

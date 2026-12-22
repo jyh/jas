@@ -263,29 +263,19 @@ public func opTilePanes(setCanvasMaximized: Bool?,
 
 @inline(__always)
 private func intOf(_ op: [String: Any], _ key: String) -> Int {
-    if let n = op[key] as? Int { return n }
-    if let n = op[key] as? NSNumber { return n.intValue }
-    // saturatingInt (risk R9). Rust's twin is `as_u64().unwrap_or(0) as usize`,
-    // which yields 0 for a FRACTIONAL JSON number where this truncates; on
-    // Darwin the NSNumber branch above wins for every Double, so the difference
-    // is latent. Banked in transcripts/CORPUS_CENSUS.md §7.1.
-    if let d = op[key] as? Double { return saturatingInt(d) }
+    if let i = jsonInt(op[key]) { return i }
+    if let d = jsonNumber(op[key]) { return saturatingInt(d) }
     return 0
 }
 
 @inline(__always)
 private func doubleOf(_ op: [String: Any], _ key: String) -> Double {
-    if let d = op[key] as? Double { return d }
-    if let n = op[key] as? NSNumber { return n.doubleValue }
-    if let i = op[key] as? Int { return Double(i) }
-    return 0.0
+    jsonNumber(op[key]) ?? 0.0
 }
 
 @inline(__always)
 private func boolOf(_ op: [String: Any], _ key: String) -> Bool? {
-    if let b = op[key] as? Bool { return b }
-    if let n = op[key] as? NSNumber { return n.boolValue }
-    return nil
+    jsonBool(op[key])
 }
 
 @inline(__always)
@@ -502,13 +492,12 @@ public func layoutApply(_ layout: inout WorkspaceLayout, _ op: [String: Any]) {
         if let s = stringOf(op, "kind") {
             guard let p = pl0.paneByKind(layoutParsePaneKind(s)) else { return }
             id = p.id
-        } else if op["pane_id"] is Int || op["pane_id"] is NSNumber {
-            id = PaneId(intOf(op, "pane_id"))
+        } else if let pid = jsonInt(op["pane_id"]) {
+            id = PaneId(pid)
         } else {
             return // required field missing: skip
         }
-        let hasHeight = op["height"] is Double || op["height"] is NSNumber || op["height"] is Int
-        guard let height = hasHeight ? doubleOf(op, "height") : pl0.pane(id)?.height else { return }
+        guard let height = jsonNumber(op["height"]) ?? pl0.pane(id)?.height else { return }
         layout.panesMut { pl in
             pl.resizePane(id, width: doubleOf(op, "width"), height: height)
         }

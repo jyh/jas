@@ -286,8 +286,7 @@ public func applyPropertiesField(controller: Controller, field: String, value: A
     guard !doc.selection.isEmpty else { return }
     let bbox = selectionEvaluatedBounds(doc)
     func num() -> Double? {
-        if let d = value as? Double { return d }
-        if let n = value as? NSNumber { return n.doubleValue }
+        if let d = jsonNumber(value) { return d }
         if let s = value as? String { return Double(s) }
         return nil
     }
@@ -318,8 +317,8 @@ public func applyPropertiesField(controller: Controller, field: String, value: A
     case "w", "h", "rotation", "shear":
         guard !doc.selection.isEmpty else { return }
         // Constrain-proportions: when on, W/H scale BOTH axes by the ratio.
-        let constrain = (model.stateStore.getPanel("properties_panel_content",
-                                                   "prop_constrain") as? Bool) ?? false
+        let constrain = jsonBool(model.stateStore.getPanel("properties_panel_content",
+                                                           "prop_constrain")) ?? false
         if doc.selection.count == 1, let es = doc.selection.first {
             // SINGLE: local-axes scale / absolute rotation about its center.
             guard let elem = doc.tryGetElement(es.path) else { return }

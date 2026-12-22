@@ -103,8 +103,9 @@ public enum FifoEvents {
             if let id = at as? String, !id.isEmpty {
                 return Spec(kind: kind, target: .id(id), key: nil, flags: flags)
             }
-            if let xy = at as? [NSNumber], xy.count == 2 {
-                return Spec(kind: kind, target: .point(xy[0].doubleValue, xy[1].doubleValue),
+            if let xy = at as? [Any], xy.count == 2,
+               let x = jsonNumber(xy[0]), let y = jsonNumber(xy[1]) {
+                return Spec(kind: kind, target: .point(x, y),
                             key: nil, flags: flags)
             }
             throw refuse("step \(i): 'at' must be an identifier or [x, y]")

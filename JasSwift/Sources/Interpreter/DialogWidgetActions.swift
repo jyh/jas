@@ -133,7 +133,7 @@ enum DialogWidgetActions {
         // r/g/bl setters route through the YAML lambdas which rebuild
         // dialog.color, so subsequent reads of h/s/b/r/g/bl/c/m/y/k/hex
         // see the snapped value.
-        if key == "web_only", let on = value as? Bool, on {
+        if key == "web_only", let on = jsonBool(value), on {
             // Rust clamps BEFORE its cast here (`v.clamp(0.0, 255.0) as i64`,
             // renderer.rs) and this port clamped after; the inputs are the
             // 0...255 r/g/bl getters so the two agree today, but the shape is
@@ -144,8 +144,8 @@ enum DialogWidgetActions {
             }
             func ival(_ k: String) -> Int {
                 if let any = store.getDialog(k) {
-                    if let i = any as? Int { return i }
-                    if let d = any as? Double { return saturatingInt(d.rounded()) }
+                    if let i = jsonInt(any) { return i }
+                    if let d = jsonNumber(any) { return saturatingInt(d.rounded()) }
                 }
                 return 0
             }

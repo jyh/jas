@@ -114,7 +114,8 @@ func commandWithParams(_ obj: [String: Any]) -> String {
         for v in params.values {
             let seg: String
             if let s = v as? String { seg = s }
-            else if let n = v as? NSNumber { seg = n.stringValue }
+            else if let b = jsonBool(v) { seg = b ? "true" : "false" }
+            else if let n = v as? NSNumber, jsonNumber(n) != nil { seg = n.stringValue }
             else { seg = "\(v)" }
             cmd += ":" + seg
         }
@@ -468,10 +469,10 @@ func layersPanelSelection(model: Model?) -> [[Int]] {
 /// One stored path: a `__path__` marker (the stored form, STATUS-jas item 38
 /// step 3c, and what the YAML's own writes produce), or a bare list, still read.
 private func layersStoredPath(_ entry: Any) -> [Int]? {
-    let entry = (entry as? [String: Any])?["__path__"] ?? entry
-    if let ints = entry as? [Int] { return ints }
-    if let nums = entry as? [NSNumber] { return nums.map { $0.intValue } }
-    return nil
+    let raw = (entry as? [String: Any])?["__path__"] ?? entry
+    guard let arr = raw as? [Any] else { return nil }
+    let ints = arr.compactMap { jsonInt($0) }
+    return ints.count == arr.count ? ints : nil
 }
 
 /// Paths as the store holds them: sorted (a Set has no order and the YAML

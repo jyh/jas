@@ -210,7 +210,7 @@ enum WidgetEvent {
             return Result(outcome: "refused", reason: disabled)
         }
         var mods: [String: Any] = [:]
-        for k in clickModifiers { mods[k] = (modifiers[k] as? Bool) ?? false }
+        for k in clickModifiers { mods[k] = jsonBool(modifiers[k]) ?? false }
         let owners = declared(widget, events: clickEvents)
         if !owners.isEmpty {
             let ran = runBehaviors(owners, value: nil, store: store, actions: actions,
@@ -254,7 +254,7 @@ enum WidgetEvent {
             return Result(outcome: "refused", reason: wrongEvent)
         }
         var mods: [String: Any] = [:]
-        for k in clickModifiers { mods[k] = (modifiers[k] as? Bool) ?? false }
+        for k in clickModifiers { mods[k] = jsonBool(modifiers[k]) ?? false }
         let ran = runBehaviors(owners, value: nil, store: store, actions: actions,
                                dialogs: dialogs, platformEffects: platformEffects,
                                model: model, host: host, event: mods)
@@ -296,7 +296,7 @@ enum WidgetEvent {
             return Result(outcome: "refused", reason: disabled)
         }
         var ev: [String: Any] = ["value": text]
-        for k in clickModifiers { ev[k] = (modifiers[k] as? Bool) ?? false }
+        for k in clickModifiers { ev[k] = jsonBool(modifiers[k]) ?? false }
         if event == "keydown", let key = key { ev["key"] = key }
         let ran = runBehaviors(declared(widget, events: [event]), value: text, store: store,
                                actions: actions, dialogs: dialogs,
@@ -1123,7 +1123,7 @@ extension WidgetEvent {
         default:
             // key: GRADIENT.md's keyboard table.
             let k = params["key"] as? String ?? ""
-            let shift = (params["shift"] as? NSNumber)?.boolValue ?? false
+            let shift = jsonBool(params["shift"]) ?? false
             func to(_ here: Double) -> Double? {
                 switch k {
                 case "Home": return 0

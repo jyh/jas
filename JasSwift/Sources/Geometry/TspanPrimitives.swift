@@ -118,53 +118,53 @@ public func tspansFromJsonClipboard(_ jsonStr: String) -> [Tspan]? {
             guard let raw = obj["fill"] else { return nil }
             if let s = raw as? String, s == "none" { return .noFill }
             guard let d = raw as? [String: Any] else { return nil }
-            let op = (d["opacity"] as? NSNumber)?.doubleValue ?? 1.0
+            let op = jsonNumber(d["opacity"]) ?? 1.0
             guard let cd = d["color"] as? [String: Any] else { return nil }
             if let rgb = cd["Rgb"] as? [String: Any] {
                 return .paint(Fill(color: .rgb(
-                    r: (rgb["r"] as? NSNumber)?.doubleValue ?? 0,
-                    g: (rgb["g"] as? NSNumber)?.doubleValue ?? 0,
-                    b: (rgb["b"] as? NSNumber)?.doubleValue ?? 0,
-                    a: (rgb["a"] as? NSNumber)?.doubleValue ?? 1
+                    r: jsonNumber(rgb["r"]) ?? 0,
+                    g: jsonNumber(rgb["g"]) ?? 0,
+                    b: jsonNumber(rgb["b"]) ?? 0,
+                    a: jsonNumber(rgb["a"]) ?? 1
                 ), opacity: op))
             } else if let hsb = cd["Hsb"] as? [String: Any] {
                 return .paint(Fill(color: .hsb(
-                    h: (hsb["h"] as? NSNumber)?.doubleValue ?? 0,
-                    s: (hsb["s"] as? NSNumber)?.doubleValue ?? 0,
-                    b: (hsb["b"] as? NSNumber)?.doubleValue ?? 0,
-                    a: (hsb["a"] as? NSNumber)?.doubleValue ?? 1
+                    h: jsonNumber(hsb["h"]) ?? 0,
+                    s: jsonNumber(hsb["s"]) ?? 0,
+                    b: jsonNumber(hsb["b"]) ?? 0,
+                    a: jsonNumber(hsb["a"]) ?? 1
                 ), opacity: op))
             } else if let cmyk = cd["Cmyk"] as? [String: Any] {
                 return .paint(Fill(color: .cmyk(
-                    c: (cmyk["c"] as? NSNumber)?.doubleValue ?? 0,
-                    m: (cmyk["m"] as? NSNumber)?.doubleValue ?? 0,
-                    y: (cmyk["y"] as? NSNumber)?.doubleValue ?? 0,
-                    k: (cmyk["k"] as? NSNumber)?.doubleValue ?? 0,
-                    a: (cmyk["a"] as? NSNumber)?.doubleValue ?? 1
+                    c: jsonNumber(cmyk["c"]) ?? 0,
+                    m: jsonNumber(cmyk["m"]) ?? 0,
+                    y: jsonNumber(cmyk["y"]) ?? 0,
+                    k: jsonNumber(cmyk["k"]) ?? 0,
+                    a: jsonNumber(cmyk["a"]) ?? 1
                 ), opacity: op))
             } else if let space = cd["space"] as? String {
                 switch space {
                 case "hsb":
                     return .paint(Fill(color: .hsb(
-                        h: (cd["h"] as? NSNumber)?.doubleValue ?? 0,
-                        s: (cd["s"] as? NSNumber)?.doubleValue ?? 0,
-                        b: (cd["b"] as? NSNumber)?.doubleValue ?? 0,
-                        a: (cd["a"] as? NSNumber)?.doubleValue ?? 1
+                        h: jsonNumber(cd["h"]) ?? 0,
+                        s: jsonNumber(cd["s"]) ?? 0,
+                        b: jsonNumber(cd["b"]) ?? 0,
+                        a: jsonNumber(cd["a"]) ?? 1
                     ), opacity: op))
                 case "cmyk":
                     return .paint(Fill(color: .cmyk(
-                        c: (cd["c"] as? NSNumber)?.doubleValue ?? 0,
-                        m: (cd["m"] as? NSNumber)?.doubleValue ?? 0,
-                        y: (cd["y"] as? NSNumber)?.doubleValue ?? 0,
-                        k: (cd["k"] as? NSNumber)?.doubleValue ?? 0,
-                        a: (cd["a"] as? NSNumber)?.doubleValue ?? 1
+                        c: jsonNumber(cd["c"]) ?? 0,
+                        m: jsonNumber(cd["m"]) ?? 0,
+                        y: jsonNumber(cd["y"]) ?? 0,
+                        k: jsonNumber(cd["k"]) ?? 0,
+                        a: jsonNumber(cd["a"]) ?? 1
                     ), opacity: op))
                 default:
                     return .paint(Fill(color: .rgb(
-                        r: (cd["r"] as? NSNumber)?.doubleValue ?? 0,
-                        g: (cd["g"] as? NSNumber)?.doubleValue ?? 0,
-                        b: (cd["b"] as? NSNumber)?.doubleValue ?? 0,
-                        a: (cd["a"] as? NSNumber)?.doubleValue ?? 1
+                        r: jsonNumber(cd["r"]) ?? 0,
+                        g: jsonNumber(cd["g"]) ?? 0,
+                        b: jsonNumber(cd["b"]) ?? 0,
+                        a: jsonNumber(cd["a"]) ?? 1
                     ), opacity: op))
                 }
             }
@@ -173,56 +173,56 @@ public func tspansFromJsonClipboard(_ jsonStr: String) -> [Tspan]? {
         let t = Tspan(
             id: UInt32(i),
             content: obj["content"] as? String ?? "",
-            baselineShift: (obj["baseline_shift"] as? NSNumber)?.doubleValue,
-            dx: (obj["dx"] as? NSNumber)?.doubleValue,
+            baselineShift: jsonNumber(obj["baseline_shift"]),
+            dx: jsonNumber(obj["dx"]),
             fill: parsedFill,
             fontFamily: obj["font_family"] as? String,
-            fontSize: (obj["font_size"] as? NSNumber)?.doubleValue,
+            fontSize: jsonNumber(obj["font_size"]),
             fontStyle: obj["font_style"] as? String,
             fontVariant: obj["font_variant"] as? String,
             fontWeight: obj["font_weight"] as? String,
             jasAaMode: obj["jas_aa_mode"] as? String,
-            jasFractionalWidths: (obj["jas_fractional_widths"] as? NSNumber)?.boolValue,
+            jasFractionalWidths: jsonBool(obj["jas_fractional_widths"]),
             jasKerningMode: obj["jas_kerning_mode"] as? String,
-            jasNoBreak: (obj["jas_no_break"] as? NSNumber)?.boolValue,
+            jasNoBreak: jsonBool(obj["jas_no_break"]),
             jasRole: obj["jas_role"] as? String,
-            jasLeftIndent: (obj["jas_left_indent"] as? NSNumber)?.doubleValue,
-            jasRightIndent: (obj["jas_right_indent"] as? NSNumber)?.doubleValue,
-            jasHyphenate: (obj["jas_hyphenate"] as? NSNumber)?.boolValue,
-            jasHangingPunctuation: (obj["jas_hanging_punctuation"] as? NSNumber)?.boolValue,
+            jasLeftIndent: jsonNumber(obj["jas_left_indent"]),
+            jasRightIndent: jsonNumber(obj["jas_right_indent"]),
+            jasHyphenate: jsonBool(obj["jas_hyphenate"]),
+            jasHangingPunctuation: jsonBool(obj["jas_hanging_punctuation"]),
             jasListStyle: obj["jas_list_style"] as? String,
             textAlign: obj["text_align"] as? String,
             textAlignLast: obj["text_align_last"] as? String,
-            textIndent: (obj["text_indent"] as? NSNumber)?.doubleValue,
-            jasSpaceBefore: (obj["jas_space_before"] as? NSNumber)?.doubleValue,
-            jasSpaceAfter: (obj["jas_space_after"] as? NSNumber)?.doubleValue,
-            jasWordSpacingMin: (obj["jas_word_spacing_min"] as? NSNumber)?.doubleValue,
-            jasWordSpacingDesired: (obj["jas_word_spacing_desired"] as? NSNumber)?.doubleValue,
-            jasWordSpacingMax: (obj["jas_word_spacing_max"] as? NSNumber)?.doubleValue,
-            jasLetterSpacingMin: (obj["jas_letter_spacing_min"] as? NSNumber)?.doubleValue,
-            jasLetterSpacingDesired: (obj["jas_letter_spacing_desired"] as? NSNumber)?.doubleValue,
-            jasLetterSpacingMax: (obj["jas_letter_spacing_max"] as? NSNumber)?.doubleValue,
-            jasGlyphScalingMin: (obj["jas_glyph_scaling_min"] as? NSNumber)?.doubleValue,
-            jasGlyphScalingDesired: (obj["jas_glyph_scaling_desired"] as? NSNumber)?.doubleValue,
-            jasGlyphScalingMax: (obj["jas_glyph_scaling_max"] as? NSNumber)?.doubleValue,
-            jasAutoLeading: (obj["jas_auto_leading"] as? NSNumber)?.doubleValue,
+            textIndent: jsonNumber(obj["text_indent"]),
+            jasSpaceBefore: jsonNumber(obj["jas_space_before"]),
+            jasSpaceAfter: jsonNumber(obj["jas_space_after"]),
+            jasWordSpacingMin: jsonNumber(obj["jas_word_spacing_min"]),
+            jasWordSpacingDesired: jsonNumber(obj["jas_word_spacing_desired"]),
+            jasWordSpacingMax: jsonNumber(obj["jas_word_spacing_max"]),
+            jasLetterSpacingMin: jsonNumber(obj["jas_letter_spacing_min"]),
+            jasLetterSpacingDesired: jsonNumber(obj["jas_letter_spacing_desired"]),
+            jasLetterSpacingMax: jsonNumber(obj["jas_letter_spacing_max"]),
+            jasGlyphScalingMin: jsonNumber(obj["jas_glyph_scaling_min"]),
+            jasGlyphScalingDesired: jsonNumber(obj["jas_glyph_scaling_desired"]),
+            jasGlyphScalingMax: jsonNumber(obj["jas_glyph_scaling_max"]),
+            jasAutoLeading: jsonNumber(obj["jas_auto_leading"]),
             jasSingleWordJustify: obj["jas_single_word_justify"] as? String,
-            jasHyphenateMinWord: (obj["jas_hyphenate_min_word"] as? NSNumber)?.doubleValue,
-            jasHyphenateMinBefore: (obj["jas_hyphenate_min_before"] as? NSNumber)?.doubleValue,
-            jasHyphenateMinAfter: (obj["jas_hyphenate_min_after"] as? NSNumber)?.doubleValue,
-            jasHyphenateLimit: (obj["jas_hyphenate_limit"] as? NSNumber)?.doubleValue,
-            jasHyphenateZone: (obj["jas_hyphenate_zone"] as? NSNumber)?.doubleValue,
-            jasHyphenateBias: (obj["jas_hyphenate_bias"] as? NSNumber)?.doubleValue,
-            jasHyphenateCapitalized: (obj["jas_hyphenate_capitalized"] as? NSNumber)?.boolValue,
-            letterSpacing: (obj["letter_spacing"] as? NSNumber)?.doubleValue,
-            lineHeight: (obj["line_height"] as? NSNumber)?.doubleValue,
-            rotate: (obj["rotate"] as? NSNumber)?.doubleValue,
+            jasHyphenateMinWord: jsonNumber(obj["jas_hyphenate_min_word"]),
+            jasHyphenateMinBefore: jsonNumber(obj["jas_hyphenate_min_before"]),
+            jasHyphenateMinAfter: jsonNumber(obj["jas_hyphenate_min_after"]),
+            jasHyphenateLimit: jsonNumber(obj["jas_hyphenate_limit"]),
+            jasHyphenateZone: jsonNumber(obj["jas_hyphenate_zone"]),
+            jasHyphenateBias: jsonNumber(obj["jas_hyphenate_bias"]),
+            jasHyphenateCapitalized: jsonBool(obj["jas_hyphenate_capitalized"]),
+            letterSpacing: jsonNumber(obj["letter_spacing"]),
+            lineHeight: jsonNumber(obj["line_height"]),
+            rotate: jsonNumber(obj["rotate"]),
             styleName: obj["style_name"] as? String,
             textDecoration: obj["text_decoration"] as? [String],
             textRendering: obj["text_rendering"] as? String,
             textTransform: obj["text_transform"] as? String,
             transform: (obj["transform"] as? [String: Any]).flatMap { m -> Transform? in
-                let k = ["a", "b", "c", "d", "e", "f"].compactMap { (m[$0] as? NSNumber)?.doubleValue }
+                let k = ["a", "b", "c", "d", "e", "f"].compactMap { jsonNumber(m[$0]) }
                 return k.count == 6 ? Transform(a: k[0], b: k[1], c: k[2], d: k[3], e: k[4], f: k[5]) : nil
             },
             xmlLang: obj["xml_lang"] as? String)
