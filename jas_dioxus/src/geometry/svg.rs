@@ -885,13 +885,20 @@ fn paint_url_id(v: &str) -> Option<&str> {
 /// RADIAL keeps its centre, its focus, and the oval that its transform and the
 /// box make of its circle (GRADIENT.md, *Where a radial stands*). `href`
 /// inheritance is resolved before this runs (I1b-3,
-/// `resolve_std_gradient_hrefs`). `spreadMethod` is not read yet (step 3 there).
+/// `resolve_std_gradient_hrefs`). `spreadMethod` is kept for both kinds
+/// ([`crate::algorithms::gradient_spread::spread_linear`]).
 fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Option<Gradient> {
     if def.stops.len() < 2 {
         return None;
     }
     let (bx, by, bw, bh) = bbox;
     let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
+    // The exact word, as in a browser: anything else is a pad.
+    let spread = match def.attrs.get("spreadMethod").map(|v| &**v) {
+        Some("reflect") => SpreadMethod::Reflect,
+        Some("repeat") => SpreadMethod::Repeat,
+        _ => SpreadMethod::Pad,
+    };
     let num_obb = |k: &str, d: f64| -> f64 {
         match def.attrs.get(k).map(|v| v.trim()) {
             Some(v) => match v.strip_suffix('%') {
@@ -983,11 +990,19 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         // gradient on same-sized shapes came back with locations differing in
         // the last bits (flask STATUS §530) and read as a mixed selection.
         // Snapped to 1e-9 percent, far below anything a painter resolves.
-        let stops = crate::algorithms::gradient_remap::remap_linear_stops(&def.stops, angle, parent, bbox)
+        let half_line = bw.hypot(bh) / 2.0;
+        let (placed, spread_method) = if spread == SpreadMethod::Pad || half_line <= 0.0 {
+            (crate::algorithms::gradient_remap::remap_linear_stops(&def.stops, angle, parent, bbox), SpreadMethod::Pad)
+        } else {
+            let centre = (bx + bw / 2.0) * ux + (by + bh / 2.0) * uy;
+            let at = |s: f64| 50.0 * ((s - centre) / half_line + 1.0);
+            crate::algorithms::gradient_spread::spread_linear(&def.stops, spread, at(s0), at(s1))
+        };
+        let stops = placed
             .into_iter()
             .map(|s| GradientStop { location: (s.location * 1e9).round() / 1e9, ..s })
             .collect();
-        return Some(Gradient { gtype: GradientType::Linear, angle, stops, ..Gradient::default() });
+        return Some(Gradient { gtype: GradientType::Linear, angle, stops, spread_method, ..Gradient::default() });
     }
     // The file's circle, and the matrix that lays it on the page: a gradient's
     // own transform, and the shape's box where the circle is said in parts of it.
@@ -1002,7 +1017,11 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         let on_box = Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by };
         (c.0, c.1, num_obb("r", 0.5), num_obb("fx", c.0), num_obb("fy", c.1), on_box.multiply(&own))
     };
-    let mut g = Gradient { gtype: GradientType::Radial, stops: def.stops.clone(), ..Gradient::default() };
+    let mut g = Gradient { gtype: GradientType::Radial, stops: def.stops.clone(), spread_method: spread, ..Gradient::default() };
+    // One length of a radial that goes on ends at its last stop.
+    if spread != SpreadMethod::Pad && let Some(&last) = g.stops.last() && last.location < 100.0 {
+        g.stops.push(GradientStop { location: 100.0, ..last });
+    }
     let half = bw.max(bh) / 2.0;
     // The circle's image is an oval, and the colours depend on that oval and on
     // where the focus goes (GRADIENT.md, *Where a radial stands*).
@@ -1084,13 +1103,25 @@ fn standard_gradient_xml(id: &str, g: &Gradient, bbox: (f64, f64, f64, f64)) -> 
     }
     let (bx, by, bw, bh) = bbox;
     let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);
+    // Of one that goes on, the file says one length: a linear's from its first stop
+    // to its last, a radial's from its focus to its last.
+    let linear = g.gtype == GradientType::Linear;
+    let ends = (if linear { g.stops[0].location } else { 0.0 }, g.stops[g.stops.len() - 1].location);
+    let (spread, from, to) = match g.spread_method {
+        SpreadMethod::Pad => ("", 0.0, 1.0),
+        _ if ends.1 - ends.0 <= 0.0 => ("", 0.0, 1.0),
+        SpreadMethod::Reflect => (" spreadMethod=\"reflect\"", ends.0 / 100.0, ends.1 / 100.0),
+        SpreadMethod::Repeat => (" spreadMethod=\"repeat\"", ends.0 / 100.0, ends.1 / 100.0),
+    };
     let open = match g.gtype {
         GradientType::Linear => {
             let hd = (bw * bw + bh * bh).sqrt() / 2.0;
             let rad = g.angle.to_radians();
             let (dx, dy) = (rad.cos() * hd, -rad.sin() * hd);
-            format!("<linearGradient id=\"{}\" gradientUnits=\"userSpaceOnUse\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\">",
-                    id, fmt_full(px(cx - dx)), fmt_full(px(cy - dy)), fmt_full(px(cx + dx)), fmt_full(px(cy + dy)))
+            let at = |t: f64| (cx + (2.0 * t - 1.0) * dx, cy + (2.0 * t - 1.0) * dy);
+            let ((x1, y1), (x2, y2)) = (at(from), at(to));
+            format!("<linearGradient id=\"{}\" gradientUnits=\"userSpaceOnUse\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"{spread}>",
+                    id, fmt_full(px(x1)), fmt_full(px(y1)), fmt_full(px(x2)), fmt_full(px(y2)))
         }
         _ => {
             let place = g.place_on(bbox);
@@ -1100,13 +1131,16 @@ fn standard_gradient_xml(id: &str, g: &Gradient, bbox: (f64, f64, f64, f64)) -> 
                     format!(" gradientTransform=\"matrix({} {} {} {} {} {})\"", fmt_full(m.a), fmt_full(m.b), fmt_full(m.c), fmt_full(m.d), fmt_full(px(m.e)), fmt_full(px(m.f)))),
                 None => (place.center, place.focus, String::new()),
             };
+            // The circle at a part of the way from the focus out: its centre is on
+            // the line between the two.
+            let centre = (focus.0 + (at.0 - focus.0) * to, focus.1 + (at.1 - focus.1) * to);
             let focus = if g.focus_x.is_some() || g.focus_y.is_some() {
                 format!(" fx=\"{}\" fy=\"{}\"", fmt_full(px(focus.0)), fmt_full(px(focus.1)))
             } else {
                 String::new()
             };
-            format!("<radialGradient id=\"{}\" gradientUnits=\"userSpaceOnUse\" cx=\"{}\" cy=\"{}\" r=\"{}\"{focus}{frame}>",
-                    id, fmt_full(px(at.0)), fmt_full(px(at.1)), fmt_full(px(place.first)))
+            format!("<radialGradient id=\"{}\" gradientUnits=\"userSpaceOnUse\" cx=\"{}\" cy=\"{}\" r=\"{}\"{focus}{frame}{spread}>",
+                    id, fmt_full(px(centre.0)), fmt_full(px(centre.1)), fmt_full(px(place.first * to)))
         }
     };
     let mut xml = format!("    {open}\n");
@@ -1114,7 +1148,7 @@ fn standard_gradient_xml(id: &str, g: &Gradient, bbox: (f64, f64, f64, f64)) -> 
         let (r, gr, b, a) = st.color.to_rgba();
         let alpha = if st.opacity == 100.0 { a } else { st.opacity / 100.0 };
         let mut stop = format!("      <stop offset=\"{}\" stop-color=\"rgb({},{},{})\"",
-                               fmt_full(st.location / 100.0),
+                               fmt_full((st.location / 100.0 - from) / (to - from)),
                                (r * 255.0).round() as u8, (gr * 255.0).round() as u8, (b * 255.0).round() as u8);
         if alpha < 1.0 {
             stop += &format!(" stop-opacity=\"{}\"", fmt_full(alpha));
@@ -7279,6 +7313,46 @@ mod tests {
                     let want = c["fields"][key].as_f64();
                     if got.is_some() != want.is_some() || (got.unwrap_or(0.0) - want.unwrap_or(0.0)).abs() > 1e-3 {
                         wrong.push(format!("{name}, {from}: {key} is {got:?}, not {want:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// `paint/spreads.json`: what the importer keeps of a gradient of another
+    /// program that repeats or reflects, and that the file we write of it says the
+    /// same one again. The colours are read by `document::paint`'s `blend_corpus`.
+    /// Reference twin: `workspace_interpreter/tests/test_spreads_open.py`.
+    #[test]
+    fn spreads_of_other_programs_open() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "paint/spreads.json"));
+        let cases = serde_json::from_str::<serde_json::Value>(raw).unwrap()["cases"].as_array().unwrap().clone();
+        assert!(cases.len() >= 19, "the corpus shrank: {}", cases.len());
+        let mut wrong = Vec::new();
+        for c in &cases {
+            let (name, want) = (c["name"].as_str().unwrap(), &c["fields"]);
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">{}</svg>", c["svg"].as_str().unwrap());
+            let doc = svg_to_document(&svg);
+            let again = svg_to_document(&without_jas_gradients(&document_to_svg(&doc)));
+            for (from, doc) in [("the file", &doc), ("our own file of it", &again)] {
+                let elem = &doc.layers[0].children().unwrap()[0];
+                let g = if c["on"] == "stroke" { elem.stroke_gradient() } else { elem.fill_gradient() };
+                let Some(g) = g else { wrong.push(format!("{name}, {from}: no gradient")); continue };
+                let kinds = (serde_json::to_value(g.gtype).unwrap(), serde_json::to_value(g.spread_method).unwrap());
+                if (&kinds.0, &kinds.1) != (&want["type"], &want["spread_method"]) {
+                    wrong.push(format!("{name}, {from}: {kinds:?}, not {want}"));
+                }
+                let u8s = |c: Color| { let (r, g, b, _) = c.to_rgba(); [r, g, b].map(|v| (v * 255.0).round()) };
+                let stops = want["stops"].as_array().unwrap();
+                let near = |s: &GradientStop, w: &serde_json::Value| (s.location - w[0].as_f64().unwrap()).abs() < 1e-3
+                    && u8s(s.color).iter().zip(u8s(Color::from_hex(w[1].as_str().unwrap()).unwrap())).all(|(a, b)| (a - b).abs() <= 1.0);
+                if stops.len() != g.stops.len() || !g.stops.iter().zip(stops).all(|(s, w)| near(s, w)) {
+                    wrong.push(format!("{name}, {from}: {:?}, not {stops:?}", g.stops.iter().map(|s| (s.location, u8s(s.color))).collect::<Vec<_>>()));
+                }
+                for (key, got) in [("angle", g.angle), ("radius", g.radius)] {
+                    if want[key].as_f64().is_some_and(|w| (got - w).abs() > 1e-3) {
+                        wrong.push(format!("{name}, {from}: {key} is {got}, not {}", want[key]));
                     }
                 }
             }

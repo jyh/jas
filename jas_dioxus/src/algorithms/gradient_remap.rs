@@ -156,24 +156,28 @@ pub fn remap_linear_stops(
             }
         })
         .collect();
+    cut_to_line(&remapped)
+}
 
-    // Clip to [0, 100]. Interior stops survive as they are; the two ends are
-    // replaced by SAMPLES of the remapped ramp, so the colour at the
-    // fragment's own edges is the colour the parent's ramp had there.
+/// `remapped` (at least one stop) clipped to `[0, 100]`. Interior stops survive
+/// as they are; the two ends are replaced by SAMPLES of the remapped ramp, so
+/// the colour at the fragment's own edges is the colour the parent's ramp had
+/// there.
+pub fn cut_to_line(remapped: &[GradientStop]) -> Vec<GradientStop> {
     let mut out: Vec<GradientStop> = Vec::with_capacity(remapped.len() + 2);
-    let (c0, o0) = sample(&remapped, 0.0);
+    let (c0, o0) = sample(remapped, 0.0);
     out.push(GradientStop {
         color: c0,
         opacity: o0,
         location: 0.0,
         midpoint_to_next: remapped[0].midpoint_to_next,
     });
-    for s in &remapped {
+    for s in remapped {
         if s.location > 0.0 && s.location < 100.0 {
             out.push(*s);
         }
     }
-    let (c1, o1) = sample(&remapped, 100.0);
+    let (c1, o1) = sample(remapped, 100.0);
     out.push(GradientStop {
         color: c1,
         opacity: o1,

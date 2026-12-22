@@ -126,7 +126,7 @@ fn an_oval_on_a_stroke_is_drawn_through_its_mask() {
 #[test]
 fn a_radials_circle_is_as_wide_as_its_numbers_say() {
     let bbox = (10.0, 20.0, 40.0, 30.0);
-    let axes = |g: &Gradient| match resolve_gradient(g, bbox) {
+    let axes = |g: &Gradient| match resolve_gradient(g, bbox, &|| bbox) {
         Some(super::Ink { brush: crate::painter::Brush::Radial(r), frame }) => {
             let m = frame.unwrap_or(Transform::IDENTITY);
             assert_eq!((m.apply_point(r.x0, r.y0), r.r0, m.apply_point(r.x1, r.y1)), ((30.0, 35.0), 0.0, (30.0, 35.0)));
