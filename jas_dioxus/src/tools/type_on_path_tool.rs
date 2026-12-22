@@ -601,14 +601,14 @@ impl CanvasTool for TypeOnPathTool {
             }
             "ArrowLeft" => {
                 let s = self.session.as_mut().unwrap();
-                let new_pos = s.insertion.saturating_sub(1);
+                let new_pos = super::text_edit::prev_grapheme_scalar(&s.content, s.insertion);
                 s.set_insertion(new_pos, mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
             }
             "ArrowRight" => {
                 let s = self.session.as_mut().unwrap();
-                let new_pos = s.insertion + 1;
+                let new_pos = super::text_edit::next_grapheme_scalar(&s.content, s.insertion);
                 s.set_insertion(new_pos, mods.shift);
                 s.blink_epoch_ms = now_ms();
                 return true;
@@ -633,7 +633,7 @@ impl CanvasTool for TypeOnPathTool {
             _ => {}
         }
 
-        if key.chars().count() == 1 && !mods.cmd() {
+        if super::text_edit::is_single_grapheme(key) && !mods.cmd() {
             self.session.as_mut().unwrap().insert(key);
             self.session.as_mut().unwrap().blink_epoch_ms = now_ms();
             self.sync_to_model(model);

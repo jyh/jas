@@ -191,6 +191,56 @@ use crate::algorithms::text_layout::ordered_range;
 /// Shared by [`crate::tools::type_tool`] and [`crate::tools::type_on_path_tool`].
 pub const BLINK_HALF_PERIOD_MS: f64 = 530.0;
 
+/// Step backward by one extended grapheme cluster (UAX #29) in Unicode scalar
+/// (`char`) coordinates. Mirrors Swift `prevGraphemeScalar` (Row 644).
+pub fn prev_grapheme_scalar(s: &str, scalar_offset: usize) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    let total = s.chars().count();
+    let target = scalar_offset.min(total);
+    if target == 0 {
+        return 0;
+    }
+    let mut scalars = 0usize;
+    for g in s.graphemes(true) {
+        let next = scalars + g.chars().count();
+        if target <= next {
+            return scalars;
+        }
+        scalars = next;
+    }
+    scalars
+}
+
+/// Step forward by one extended grapheme cluster (UAX #29) in Unicode scalar
+/// (`char`) coordinates. Mirrors Swift `nextGraphemeScalar` (Row 644).
+pub fn next_grapheme_scalar(s: &str, scalar_offset: usize) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    let total = s.chars().count();
+    let target = scalar_offset.min(total);
+    if target >= total {
+        return total;
+    }
+    let mut scalars = 0usize;
+    for g in s.graphemes(true) {
+        let next = scalars + g.chars().count();
+        if target < next {
+            return next;
+        }
+        scalars = next;
+    }
+    total
+}
+
+/// True when `key` is a single extended grapheme cluster (matching Swift
+/// `key.count == 1`), so decomposed accents or ZWJ emoji delivered as a single
+/// key event are inserted whole while named keys (`"Shift"`, `"Tab"`, ...) stay
+/// ignored.
+pub(crate) fn is_single_grapheme(key: &str) -> bool {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut it = key.graphemes(true);
+    it.next().is_some() && it.next().is_none()
+}
+
 /// Snapshot saved on the per-session undo stack.
 #[derive(Debug, Clone, PartialEq)]
 struct EditSnapshot {
@@ -502,7 +552,7 @@ impl TextEditSession {
         self.anchor = self.insertion;
     }
 
-    /// Backspace: delete the selection if any, else the char before the cursor.
+    /// Backspace: delete the selection if any, else the grapheme cluster before the cursor.
     pub fn backspace(&mut self) {
         if self.has_selection() {
             self.snapshot();
@@ -513,7 +563,7 @@ impl TextEditSession {
             return;
         }
         self.snapshot();
-        let new_cursor = self.insertion - 1;
+        let new_cursor = prev_grapheme_scalar(&self.content, self.insertion);
         let start_b = char_to_byte(&self.content, new_cursor);
         let end_b = char_to_byte(&self.content, self.insertion);
         self.content.replace_range(start_b..end_b, "");
@@ -521,7 +571,7 @@ impl TextEditSession {
         self.anchor = self.insertion;
     }
 
-    /// Forward delete: delete the selection if any, else the char after the cursor.
+    /// Forward delete: delete the selection if any, else the grapheme cluster after the cursor.
     pub fn delete_forward(&mut self) {
         if self.has_selection() {
             self.snapshot();
@@ -533,8 +583,9 @@ impl TextEditSession {
             return;
         }
         self.snapshot();
+        let next_cursor = next_grapheme_scalar(&self.content, self.insertion);
         let start_b = char_to_byte(&self.content, self.insertion);
-        let end_b = char_to_byte(&self.content, self.insertion + 1);
+        let end_b = char_to_byte(&self.content, next_cursor);
         self.content.replace_range(start_b..end_b, "");
         self.anchor = self.insertion;
     }
@@ -1372,5 +1423,36 @@ mod tests {
         assert_eq!(target.content, "hi");  // content untouched
         assert_eq!(target.font_weight.as_deref(), Some("bold"));
         assert_eq!(target.font_style.as_deref(), Some("italic"));
+    }
+
+    #[test]
+    fn row644_grapheme_stepping_helpers_and_single_grapheme_key() {
+        let s = "ae\u{0301}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}b";
+        // Scalar boundaries: 0 ("a") 1 ("é") 3 ("👨‍👩‍👧") 8 ("b") 9.
+        assert_eq!(prev_grapheme_scalar(s, 0), 0);
+        assert_eq!(prev_grapheme_scalar(s, 1), 0);
+        assert_eq!(prev_grapheme_scalar(s, 2), 1); // mid-cluster snaps to cluster start
+        assert_eq!(prev_grapheme_scalar(s, 3), 1);
+        assert_eq!(prev_grapheme_scalar(s, 5), 3); // mid-emoji snaps to emoji start
+        assert_eq!(prev_grapheme_scalar(s, 8), 3);
+        assert_eq!(prev_grapheme_scalar(s, 9), 8);
+        assert_eq!(prev_grapheme_scalar(s, 99), 8);
+
+        assert_eq!(next_grapheme_scalar(s, 0), 1);
+        assert_eq!(next_grapheme_scalar(s, 1), 3);
+        assert_eq!(next_grapheme_scalar(s, 2), 3); // mid-cluster advances to cluster end
+        assert_eq!(next_grapheme_scalar(s, 3), 8);
+        assert_eq!(next_grapheme_scalar(s, 5), 8); // mid-emoji advances to emoji end
+        assert_eq!(next_grapheme_scalar(s, 8), 9);
+        assert_eq!(next_grapheme_scalar(s, 9), 9);
+        assert_eq!(next_grapheme_scalar(s, 99), 9);
+
+        assert!(is_single_grapheme("a"));
+        assert!(is_single_grapheme("\u{0301}"));
+        assert!(is_single_grapheme("e\u{0301}"));
+        assert!(is_single_grapheme("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"));
+        assert!(!is_single_grapheme(""));
+        assert!(!is_single_grapheme("ab"));
+        assert!(!is_single_grapheme("Shift"));
     }
 }
