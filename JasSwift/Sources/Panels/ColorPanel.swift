@@ -188,20 +188,6 @@ public enum ColorPanel {
         _recentColorsListeners.append(cb)
     }
 
-    /// Parse a 6-char hex string (with or without `#`) into a Color.
-    /// Returns nil if the string is not a valid hex color.
-    public static func colorFromHex(_ s: String) -> Color? {
-        var hex = s.trimmingCharacters(in: .whitespaces)
-        if hex.hasPrefix("#") { hex.removeFirst() }
-        guard hex.count == 6, let v = UInt32(hex, radix: 16) else {
-            return nil
-        }
-        let r = Double((v >> 16) & 0xff) / 255.0
-        let g = Double((v >> 8) & 0xff) / 255.0
-        let b = Double(v & 0xff) / 255.0
-        return Color.rgb(r: r, g: g, b: b, a: 1.0)
-    }
-
     /// Write the slider values for a given mode into the panel
     /// state derived from a starting color. Called on mode switch
     /// so the sliders reflect the current active color rather than

@@ -1540,7 +1540,9 @@ mod tests {
     fn a_number_ends_where_the_next_can_only_begin() {
         let all = |s| Numbers::new(s).all();
         assert_eq!(all("1-2.5.5,+3e1 4e-1"), Some(vec![1.0, -2.5, 0.5, 30.0, 0.4]));
-        assert_eq!(all(" 5. .5 "), Some(vec![5.0, 0.5]));
+        assert_eq!(all(" 5.0 .5 "), Some(vec![5.0, 0.5]));
+        // A point wants a digit after it: a list with `5.` in it is no list.
+        assert_eq!(all(" 5. .5 "), None);
         assert_eq!(all(""), Some(vec![]));
         assert_eq!(all("1 2px"), None);
         assert_eq!(Numbers::new("1 2 x 3").list(), [1.0, 2.0]);

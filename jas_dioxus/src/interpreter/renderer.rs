@@ -5894,6 +5894,38 @@ fn text_input_style(style: &str) -> String {
     format!("min-width:0;max-width:100%;box-sizing:border-box;color:var(--jas-text,#ccc);background-color:var(--jas-pane-bg-dark,#333);border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);padding:1px 4px;{style}")
 }
 
+/// The Color panel's hex box: the colour its word names, snapped in Web Safe RGB mode, is
+/// committed as the active colour, so the canvas, the sliders and the recent colours take
+/// it. A word that names none changes nothing (`color.yaml`: "Non-hex characters are rejected").
+fn commit_typed_hex(st: &mut crate::workspace::app_state::AppState, text: &str) {
+    let web_safe = st.color_panel_mode == crate::workspace::color_panel_view::ColorMode::WebSafeRgb;
+    if let Some((r, g, b)) = super::color_util::typed_hex(text, web_safe) {
+        st.set_active_color(crate::geometry::element::Color::rgb(
+            r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0));
+    }
+}
+
+/// Put a box's bound value back into it. A commit ends the typing: if it changes the value,
+/// the box is made anew from it (its `key`), and if it is refused the box must not go on
+/// showing the refused word, as the Windows shell's `CommitBox` has it. The event's own
+/// element, never one looked up: two boxes may bear one id (`cp_hex` is the Color panel's
+/// and the Color Picker's).
+fn show_bound_value(evt: &Event<FormData>, value: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use dioxus::web::WebEventExt;
+        use wasm_bindgen::JsCast;
+        if let Some(input) = evt.data().try_as_web_event()
+            .and_then(|e| e.target())
+            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+        {
+            input.set_value(value);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (evt, value);
+}
+
 fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
@@ -5969,6 +6001,10 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
     // (`ab`) are in `ctx`. `autofocus: true` is declared in the YAML too.
     let declares_keydown = declares_event(el, "keydown");
     let declares_blur = declares_event(el, "blur");
+    // A field that commits by its bind alone shows the bound value again after a commit.
+    // One with a behavior of its own reads its text again on `blur`, after this event.
+    let bound_value = (!bind_expr.is_empty() && !declares_keydown && !declares_blur && !has_input_behavior)
+        .then(|| value.clone());
     let autofocus = el.get("autofocus").and_then(|v| v.as_bool()).unwrap_or(false);
     let app_for_keydown = app.clone();
     let app_for_blur = app.clone();
@@ -6047,6 +6083,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
                     // search updates live via oninput below; change event is a no-op
                     return;
                 }
+                if let Some(bound) = &bound_value { show_bound_value(&evt, bound); }
                 match &bind_target {
                     BindTarget::Dialog(field) => {
                         if let Some(mut ds) = dialog_signal() {
@@ -6077,35 +6114,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
                                     Some(PanelKind::Stroke) | None => {
                                         set_stroke_field(&mut st.stroke_panel, &f, &serde_json::json!(v));
                                     }
-                                    Some(PanelKind::Color) if f == "hex" => {
-                                        // The Color panel's hex input is the only
-                                        // text_input in that panel; commit it as
-                                        // an active-color write so the canvas, the
-                                        // sliders, and the recent-colors list all
-                                        // pick up the change. Strip a leading '#'
-                                        // (the YAML omits it from the bound value
-                                        // but tolerate paste) and bail on invalid
-                                        // input to avoid a no-op rebuild.
-                                        let trimmed = v.trim().trim_start_matches('#');
-                                        if let Some(mut color) = crate::geometry::element::Color::from_hex(trimmed) {
-                                            // Web Safe RGB mode: snap each
-                                            // channel to the nearest multiple
-                                            // of 51 (0/51/102/153/204/255)
-                                            // before commit. The sliders are
-                                            // already step=51 but the hex
-                                            // input is unrestricted, so the
-                                            // snap has to happen here.
-                                            if st.color_panel_mode == crate::workspace::color_panel_view::ColorMode::WebSafeRgb {
-                                                let (r, g, b, _) = color.to_rgba();
-                                                let snap = |c: f64| -> f64 {
-                                                    super::color_util::web_safe_channel((c * 255.0).round() as u8) as f64 / 255.0
-                                                };
-                                                color = crate::geometry::element::Color::rgb(
-                                                    snap(r), snap(g), snap(b));
-                                            }
-                                            st.set_active_color(color);
-                                        }
-                                    }
+                                    Some(PanelKind::Color) if f == "hex" => commit_typed_hex(&mut st, &v),
                                     // Artboards, Layers, Swatches, Properties,
                                     // remaining Color fields: no-op until their
                                     // per-panel state lands.
@@ -11258,6 +11267,23 @@ mod tests {
         st.app_default_fill = Color::from_hex(fill_hex).map(Fill::new);
         st.app_default_stroke = Color::from_hex(stroke_hex).map(|c| Stroke::new(c, 1.0));
         st
+    }
+
+    /// The web's hex box: a word that names a colour is the active one, snapped in Web Safe
+    /// RGB mode, and a word that names none leaves the colour and the recent colours.
+    #[test]
+    fn the_hex_box_takes_a_colour_and_refuses_a_word() {
+        use crate::workspace::color_panel_view::ColorMode;
+        let mut st = make_state_with_colors("#0000ff", "#000000");
+        st.fill_on_top = true;
+        let fill = |st: &AppState| st.app_default_fill.map(|f| f.color.to_hex());
+        for (word, web_safe, want) in [("日本", false, "0000ff"), ("+1+1+1", false, "0000ff"), ("f00", false, "0000ff"),
+                                       (" #12AB34 ", false, "12ab34"), ("", false, "12ab34"), ("12zz34", true, "12ab34"),
+                                       ("12ab34", true, "009933")] {
+            st.color_panel_mode = if web_safe { ColorMode::WebSafeRgb } else { ColorMode::Hsb };
+            commit_typed_hex(&mut st, word);
+            assert_eq!(fill(&st).as_deref(), Some(want), "{word:?}");
+        }
     }
 
     /// A number_input's commit is clamped to its DECLARED bounds, on the dialog

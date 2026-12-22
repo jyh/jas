@@ -2,18 +2,30 @@
 
 /// One 8-bit channel snapped to the nearest web-safe value, a multiple of 51
 /// (0, 51, 102, 153, 204, 255), half away from zero. The Color panel's Web
-/// Safe RGB mode applies it to a typed hex on commit (`cp_hex`); the web app
-/// and the engine both call this, and Swift's `PanelWidgetEvents` applies the
-/// same rule.
-pub fn web_safe_channel(c: u8) -> u8 {
+/// Safe RGB mode applies it to a typed hex on commit ([`typed_hex`]).
+fn web_safe_channel(c: u8) -> u8 {
     ((c as f64 / 51.0).round() * 51.0) as u8
+}
+
+/// The colour a person's word in a hex box names (`cp_hex`), or `None` for a word that
+/// names none, and then nothing changes: six hex digits, spaces round them and one `#`
+/// before them allowed. Held to `test_fixtures/algorithms/typed_hex.json`.
+pub fn typed_hex(text: &str, web_safe: bool) -> Option<(u8, u8, u8)> {
+    let h = text.trim();
+    let h = h.strip_prefix('#').unwrap_or(h);
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let (r, g, b) = parse_hex(h);
+    Some(if web_safe { (web_safe_channel(r), web_safe_channel(g), web_safe_channel(b)) } else { (r, g, b) })
 }
 
 /// Parse a hex color string to (r, g, b). Returns (0,0,0) for invalid input.
 pub fn parse_hex(c: &str) -> (u8, u8, u8) {
     let h = c.trim_start_matches('#');
-    // A word of another script may be as many bytes long, and is cut inside a letter.
-    if !h.is_ascii() {
+    // A word of another script may be as many bytes long, and is cut inside a letter;
+    // `from_str_radix` alone also takes a plus sign.
+    if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
         return (0, 0, 0);
     }
     let h = if h.len() == 3 {
@@ -331,6 +343,17 @@ mod tests {
             survives("Value::color", &|| assert!(matches!(Value::color(word), Value::Color(c) if c == word)));
             survives("strict_eq", &|| assert!(Value::Color(word.into()).strict_eq(&Value::Color(word.into()))));
         }
+    }
+
+    /// `from_str_radix` alone takes a plus sign, so six letters with three signs were a colour.
+    #[test]
+    fn a_hex_colour_is_hex_digits_only() {
+        use crate::geometry::element::Color;
+        for word in ["+1+1+1", "#+1+1+1", "12zz34", "-1-1-1", "0x12ab", "1 2 3a"] {
+            assert!(Color::from_hex(word).is_none(), "from_hex of {word:?}");
+            assert_eq!(parse_hex(word), (0, 0, 0), "parse_hex of {word:?}");
+        }
+        assert_eq!(Color::from_hex("#12aB34").unwrap().to_hex(), "12ab34", "the control");
     }
 
     #[test]

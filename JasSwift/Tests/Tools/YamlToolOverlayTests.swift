@@ -182,6 +182,24 @@ private func loadTool(_ id: String) -> YamlTool? {
     return YamlTool.fromWorkspaceTool(spec)
 }
 
+/// The Zoom tool's rectangle says what a marquee will fit; a drag that zooms as it goes
+/// (`preferences.viewport.scrubby_zoom`, the default) has none.
+@Test func aZoomDragDrawsItsRectangleOnlyWhenItIsAMarquee() throws {
+    for (overrides, drawn) in [("{\"viewport.scrubby_zoom\": false}", true), ("{}", false)] {
+        try Preferences.$store.withValue(Preferences.Store()) {
+            Preferences.importOverrides(overrides)
+            let tool = try #require(loadTool("zoom"))
+            let ctx = makeCtxFor(Model(document: Document(
+                layers: [Layer(children: [])], selectedLayer: 0, selection: [])))
+            tool.onPress(ctx, x: 10, y: 10, shift: false, alt: false)
+            tool.onMove(ctx, x: 50, y: 40, shift: false, alt: false, dragging: true)
+            let bmp = makeBitmapContext(64)
+            tool.drawOverlay(ctx, bmp)
+            #expect((inkPixelCount(bmp, 64) > 0) == drawn, "\(overrides)")
+        }
+    }
+}
+
 @Test func pencilBufferPolylineOverlayDrawsInkMidDrag() throws {
     // End-to-end regression: a pencil drag must render a visible preview
     // polyline BEFORE mouseup. The `stroke: black` named-color gap left

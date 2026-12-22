@@ -580,6 +580,8 @@ final class YamlTool: CanvasTool {
         ]
         activeDocument.merge(documentFacts) { _, fact in fact }
         evalCtx["active_document"] = activeDocument
+        // A guard may read a preference, as a handler does (the Zoom tool's marquee).
+        evalCtx["preferences"] = Preferences.current() ?? NSNull()
         for overlay in spec.overlay {
             // Guard evaluates in the same scope the handler used.
             if let guardExpr = overlay.guardExpr,

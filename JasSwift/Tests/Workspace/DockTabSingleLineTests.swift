@@ -10,6 +10,18 @@ import Testing
 // ellipsis when the tabs exceed the remaining bar width; the grip, collapse
 // chevron, and panel menu button stay whole and inside the dock's width.
 
+/// Offers its one child `width` and takes whatever size the child answers, a wider one
+/// too. A `.frame(width:)` round the group says its own width whatever is inside it.
+private struct Offer: Layout {
+    let width: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: width, height: nil))
+    }
+}
+
 @MainActor
 private func measureExpandedGroupSize(
     panels: [PanelKind],
@@ -26,15 +38,16 @@ private func measureExpandedGroupSize(
         get: { layout },
         set: { layout = $0 }
     )
-    let view = PanelGroupView(
-        workspaceLayout: binding,
-        dockId: did,
-        groupIdx: 0,
-        group: group,
-        theme: theme,
-        model: ws.dockModel
-    )
-    .frame(width: width)
+    let view = Offer(width: width) {
+        PanelGroupView(
+            workspaceLayout: binding,
+            dockId: did,
+            groupIdx: 0,
+            group: group,
+            theme: theme,
+            model: ws.dockModel
+        )
+    }
 
     let host = NSHostingView(rootView: view)
     host.frame = NSRect(x: 0, y: 0, width: width, height: 600)

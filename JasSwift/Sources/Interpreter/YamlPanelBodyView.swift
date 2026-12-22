@@ -1142,7 +1142,7 @@ struct YamlElementView: View {
         if hex.count == 3 {
             hex = hex.map { "\($0)\($0)" }.joined()
         }
-        guard hex.count == 6, let v = UInt32(hex, radix: 16) else {
+        guard hex.count == 6, isAsciiHex(hex), let v = UInt32(hex, radix: 16) else {
             return nil
         }
         let r = CGFloat((v >> 16) & 0xff) / 255.0
@@ -3716,7 +3716,6 @@ private struct BufferedTextField: View {
     /// The widget's declared `autofocus`: take focus when it appears.
     var autofocus: Bool = false
     @State private var text: String = ""
-    @State private var syncOnNextChange: Bool = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -3731,18 +3730,12 @@ private struct BufferedTextField: View {
             .onChange(of: focused) { isFocused in
                 if !isFocused { blur?(text) }
             }
-            .onChange(of: externalValue) { newValue in
-                // After a commit we always pull the post-commit
-                // (possibly transformed, e.g. Web Safe snap) value
-                // back even if focus stayed (Enter). Outside of a
-                // commit, only sync when unfocused so a re-render
-                // mid-typing doesn't clobber the user's input.
-                if syncOnNextChange {
-                    text = newValue
-                    syncOnNextChange = false
-                } else if !focused, newValue != text {
-                    text = newValue
-                }
+            .onChange(of: externalValue) { [externalValue] newValue in
+                // A field that a person is typing in keeps their words; one that
+                // is left, or shows the value as it was (a commit put it back
+                // even if focus stayed), takes the new value, which may not be
+                // the typed one (Web Safe RGB snaps it).
+                if !focused || text == externalValue { text = newValue }
             }
             // Tab fires onSubmit AND focused→false; Enter fires only
             // onSubmit. The guard in commitIfChanged makes the Tab
@@ -3755,8 +3748,13 @@ private struct BufferedTextField: View {
 
     private func commitIfChanged() {
         guard text != externalValue else { return }
-        syncOnNextChange = true
-        commit(text)
+        let typed = text
+        // The commit ends the typing: the value as it is comes back, and what the
+        // commit makes of it arrives as a change of it. A refused word, which
+        // changes nothing, stayed in the box until row 692. A field with a
+        // behavior of its own is read again by it, on Enter or `blur`.
+        if keydown == nil, blur == nil { text = externalValue }
+        commit(typed)
     }
 }
 

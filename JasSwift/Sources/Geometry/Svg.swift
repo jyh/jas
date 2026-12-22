@@ -2963,10 +2963,14 @@ private func isPathCmd(_ c: UInt8) -> Bool {
     }
 }
 
-private func parsePathD(_ d: String) -> [PathCommand] {
+private func parsePathD(_ d: String) -> [PathCommand] { readPathD(d).segments }
+
+/// The segments before the first fault, and whether there is no fault: the text is
+/// one whole path, or no text at all.
+private func readPathD(_ d: String) -> (segments: [PathCommand], whole: Bool) {
     var cur = PathCursor(d)
     cur.skipWsp()
-    guard let first = cur.peek, first == 77 || first == 109 else { return [] }
+    guard let first = cur.peek, first == 77 || first == 109 else { return ([], cur.peek == nil) }
 
     var commands: [PathCommand] = []
     var curX = 0.0, curY = 0.0
@@ -2983,57 +2987,57 @@ private func parsePathD(_ d: String) -> [PathCommand] {
             cur.i += 1
             cur.skipWsp()
         } else if command == 0 || command == 90 || command == 122 {
-            break
+            return (plainSegments(commands), false)
         }
         switch command {
         case 77: // M
-            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.moveTo(toPt(x), toPt(y)))
             update(x, y); startX = x; startY = y
             command = 76 // L
         case 109: // m
-            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return (plainSegments(commands), false) }
             let x = curX + dx, y = curY + dy
             commands.append(.moveTo(toPt(x), toPt(y)))
             update(x, y); startX = x; startY = y
             command = 108 // l
         case 76: // L
-            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.lineTo(toPt(x), toPt(y)))
             update(x, y)
         case 108: // l
-            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return (plainSegments(commands), false) }
             let x = curX + dx, y = curY + dy
             commands.append(.lineTo(toPt(x), toPt(y)))
             update(x, y)
         case 72: // H
-            guard let x = cur.nextNum() else { return plainSegments(commands) }
+            guard let x = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.lineTo(toPt(x), toPt(curY)))
             curX = x
         case 104: // h
-            guard let dx = cur.nextNum() else { return plainSegments(commands) }
+            guard let dx = cur.nextNum() else { return (plainSegments(commands), false) }
             let x = curX + dx
             commands.append(.lineTo(toPt(x), toPt(curY)))
             curX = x
         case 86: // V
-            guard let y = cur.nextNum() else { return plainSegments(commands) }
+            guard let y = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.lineTo(toPt(curX), toPt(y)))
             curY = y
         case 118: // v
-            guard let dy = cur.nextNum() else { return plainSegments(commands) }
+            guard let dy = cur.nextNum() else { return (plainSegments(commands), false) }
             let y = curY + dy
             commands.append(.lineTo(toPt(curX), toPt(y)))
             curY = y
         case 67: // C
             guard let x1 = cur.nextNum(), let y1 = cur.nextNum(),
                   let x2 = cur.nextNum(), let y2 = cur.nextNum(),
-                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.curveTo(x1: toPt(x1), y1: toPt(y1), x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
         case 99: // c
             guard let dx1 = cur.nextNum(), let dy1 = cur.nextNum(),
                   let dx2 = cur.nextNum(), let dy2 = cur.nextNum(),
-                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return (plainSegments(commands), false) }
             let x1 = curX + dx1, y1 = curY + dy1
             let x2 = curX + dx2, y2 = curY + dy2
             let x = curX + dx, y = curY + dy
@@ -3041,34 +3045,34 @@ private func parsePathD(_ d: String) -> [PathCommand] {
             update(x, y)
         case 83: // S
             guard let x2 = cur.nextNum(), let y2 = cur.nextNum(),
-                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.smoothCurveTo(x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
         case 115: // s
             guard let dx2 = cur.nextNum(), let dy2 = cur.nextNum(),
-                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return (plainSegments(commands), false) }
             let x2 = curX + dx2, y2 = curY + dy2
             let x = curX + dx, y = curY + dy
             commands.append(.smoothCurveTo(x2: toPt(x2), y2: toPt(y2), x: toPt(x), y: toPt(y)))
             update(x, y)
         case 81: // Q
             guard let x1 = cur.nextNum(), let y1 = cur.nextNum(),
-                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.quadTo(x1: toPt(x1), y1: toPt(y1), x: toPt(x), y: toPt(y)))
             update(x, y)
         case 113: // q
             guard let dx1 = cur.nextNum(), let dy1 = cur.nextNum(),
-                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return (plainSegments(commands), false) }
             let x1 = curX + dx1, y1 = curY + dy1
             let x = curX + dx, y = curY + dy
             commands.append(.quadTo(x1: toPt(x1), y1: toPt(y1), x: toPt(x), y: toPt(y)))
             update(x, y)
         case 84: // T
-            guard let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
+            guard let x = cur.nextNum(), let y = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.smoothQuadTo(toPt(x), toPt(y)))
             update(x, y)
         case 116: // t
-            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+            guard let dx = cur.nextNum(), let dy = cur.nextNum() else { return (plainSegments(commands), false) }
             let x = curX + dx, y = curY + dy
             commands.append(.smoothQuadTo(toPt(x), toPt(y)))
             update(x, y)
@@ -3076,14 +3080,14 @@ private func parsePathD(_ d: String) -> [PathCommand] {
             guard let rx = cur.nextNum(), let ry = cur.nextNum(),
                   let rot = cur.nextNum(),
                   let large = cur.nextFlag(), let sweep = cur.nextFlag(),
-                  let x = cur.nextNum(), let y = cur.nextNum() else { return plainSegments(commands) }
+                  let x = cur.nextNum(), let y = cur.nextNum() else { return (plainSegments(commands), false) }
             commands.append(.arcTo(rx: toPt(rx), ry: toPt(ry), rotation: rot, largeArc: large, sweep: sweep, x: toPt(x), y: toPt(y)))
             update(x, y)
         case 97: // a
             guard let rx = cur.nextNum(), let ry = cur.nextNum(),
                   let rot = cur.nextNum(),
                   let large = cur.nextFlag(), let sweep = cur.nextFlag(),
-                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return plainSegments(commands) }
+                  let dx = cur.nextNum(), let dy = cur.nextNum() else { return (plainSegments(commands), false) }
             let x = curX + dx, y = curY + dy
             commands.append(.arcTo(rx: toPt(rx), ry: toPt(ry), rotation: rot, largeArc: large, sweep: sweep, x: toPt(x), y: toPt(y)))
             update(x, y)
@@ -3091,10 +3095,10 @@ private func parsePathD(_ d: String) -> [PathCommand] {
             commands.append(.closePath)
             curX = startX; curY = startY
         default:
-            return plainSegments(commands)
+            return (plainSegments(commands), false)
         }
     }
-    return plainSegments(commands)
+    return (plainSegments(commands), true)
 }
 
 /// The number `name` says. `inf` and `nan` parse, and a size without an end is no
@@ -3149,7 +3153,9 @@ func parseViewBox(_ v: String) -> [Double]? {
     return (left.isDone && nums[2] > 0 && nums[3] > 0) ? nums : nil
 }
 
-/// Parse an untrimmed SVG/CSS finite ASCII number (`[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`).
+/// Parse an untrimmed SVG/CSS finite ASCII number (`[+-]?([0-9]+(\.[0-9]+)?|\.[0-9]+)([eE][+-]?[0-9]+)?`).
+/// A point wants a digit after it: `5.` is no number to a browser. The readers that find a
+/// number inside a list or before a unit take the point too, and end here.
 /// Rejects surrounding whitespace, underscores, non-ASCII digits, `NaN`, and `±inf`.
 func parseSvgNumberStrict(_ s: String) -> Double? {
     let b = Array(s.utf8)
@@ -3162,7 +3168,8 @@ func parseSvgNumberStrict(_ s: String) -> Double? {
         i += 1
         let fracStart = i
         while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
-        any = any || (i > fracStart)
+        guard i > fracStart else { return nil }
+        any = true
     }
     guard any else { return nil }
     if i < n && (b[i] == 101 || b[i] == 69) {
@@ -4887,6 +4894,7 @@ private func cssGeometryApplies(_ tag: String, _ prop: String, outermost: Bool) 
 }
 
 /// Unwrap CSS `d` (`path('...')`, `path("...")`, or `none`). Mirrors Rust `parse_css_path_d`.
+/// A path that is not whole is refused: the attribute keeps what stands before a fault, CSS none of it.
 private func parseCssPathD(_ raw: String) -> String? {
     let s = trimSvgWs(raw)
     if s.lowercased() == "none" { return "" }
@@ -4895,23 +4903,44 @@ private func parseCssPathD(_ raw: String) -> String? {
     guard inner.count >= 2, let quote = inner.first, (quote == "'" || quote == "\""), inner.last == quote else {
         return nil
     }
-    var out = ""
-    let body = inner.dropFirst().dropLast()
-    var i = body.startIndex
-    while i < body.endIndex {
+    // Letter by letter as CSS counts them: a `Character` may be two (a carriage return and a line feed).
+    let body = Array(inner.unicodeScalars.dropFirst().dropLast())
+    var out = String.UnicodeScalarView()
+    var i = 0
+    func hexDigit(_ at: Int) -> UInt32? {
+        guard at < body.count, body[at].isASCII else { return nil }
+        return Character(body[at]).hexDigitValue.map(UInt32.init)
+    }
+    while i < body.count {
         let c = body[i]
-        i = body.index(after: i)
+        i += 1
         if c == "\\" {
-            guard i < body.endIndex else { return nil }
-            out.append(body[i])
-            i = body.index(after: i)
-        } else if c == quote {
+            guard i < body.count else { return nil }
+            if var code = hexDigit(i) {
+                // One to six hex digits, and one white space after them, name a letter by its number.
+                i += 1
+                var digits = 1
+                while digits < 6, let d = hexDigit(i) { code = code * 16 + d; digits += 1; i += 1 }
+                if i < body.count, [" ", "\t", "\n", "\u{0C}", "\r"].contains(body[i]) {
+                    i += body[i] == "\r" && i + 1 < body.count && body[i + 1] == "\n" ? 2 : 1
+                }
+                guard let letter = Unicode.Scalar(code) else { return nil }
+                out.append(letter)
+            } else if ["\n", "\u{0C}", "\r"].contains(body[i]) {
+                // A line end after the backslash is dropped.
+                i += body[i] == "\r" && i + 1 < body.count && body[i + 1] == "\n" ? 2 : 1
+            } else {
+                out.append(body[i])
+                i += 1
+            }
+        } else if c == quote.unicodeScalars.first {
             return nil
         } else {
             out.append(c)
         }
     }
-    return out
+    let path = String(out)
+    return readPathD(path).whole ? path : nil
 }
 
 /// Validate a CSS geometry length (number with optional unit directly attached).

@@ -15,15 +15,15 @@ SPELLINGS_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "spellings.
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 15)
+    _each_twin(FIXTURE_PATH, 19)
 
 
 def test_svg_css_geometry_corpus():
-    _each_twin(GEOMETRY_PATH, 25)
+    _each_twin(GEOMETRY_PATH, 69)
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 55)
+    _each_twin(SPELLINGS_PATH, 99)
 
 
 def _each_twin(path, floor):

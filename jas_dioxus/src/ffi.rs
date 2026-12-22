@@ -12497,6 +12497,34 @@ mod tests {
         unsafe { jas_engine_free(b) };
     }
 
+    /// "Non-hex characters are rejected" (`color.yaml`, `cp_hex`). Until row 692 the engine
+    /// read a typed word with `parse_hex`, which answers BLACK for what is no colour, so on
+    /// Windows any such word painted the selection black.
+    #[test]
+    fn a_word_that_names_no_colour_changes_nothing_in_the_hex_box() {
+        use crate::document::test_fixture::{model_with, rect};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let id = crate::panel_scope::COLOUR_PANEL;
+        let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[0]));
+        let _ = bind_rows(e, id);
+        let commit = |word: &str| behave(e, id, &serde_json::json!({"widget": "cp_hex", "event": "commit", "value": word}).to_string());
+        let (_, err) = commit("12ab34");
+        assert!(err.is_empty(), "the control: a colour is taken: {err}");
+        let (rows, doc) = (bind_rows(e, id), doc_json(e));
+        let recent = engine_of(e).model.borrow().recent_colors.clone();
+        for word in ["日本", "#日本", "+1+1+1", "f00", "12zz34", "", "#"] {
+            let (reply, err) = commit(word);
+            assert_eq!((reply.as_str(), err), ("", refusal("BadParamType", "panel.hex")), "{word:?}");
+            assert_eq!(doc_json(e), doc, "{word:?} moved the document");
+            assert_eq!(bind_rows(e, id), rows, "{word:?} moved the panel");
+            assert_eq!(engine_of(e).model.borrow().recent_colors, recent, "{word:?} is a recent colour");
+        }
+        let (_, err) = commit(" #FF8000 ");
+        assert!(err.is_empty(), "a hash and spaces are allowed: {err}");
+        assert_eq!(leaf(e, id, "cp_hex")["values"]["bind.value"], "ff8000");
+        unsafe { jas_engine_free(e) };
+    }
+
     /// FORK B2: the colour bar's COMMIT carries a point normalized to [0,1]²
     /// (`"u,v"`), and lands EXACTLY as dispatching `set_active_color` with the
     /// colour `color_util::color_bar_hex(u, v)` names: the rows, the document

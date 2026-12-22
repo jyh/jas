@@ -73,14 +73,12 @@ class Color:
         s = s.lstrip("#")
         if len(s) == 3:
             s = s[0] * 2 + s[1] * 2 + s[2] * 2
-        if len(s) != 6:
+        # `int` alone also takes a sign, a space and a digit of another script.
+        if len(s) != 6 or not all(c in "0123456789abcdefABCDEF" for c in s):
             return None
-        try:
-            ri = int(s[0:2], 16)
-            gi = int(s[2:4], 16)
-            bi = int(s[4:6], 16)
-        except ValueError:
-            return None
+        ri = int(s[0:2], 16)
+        gi = int(s[2:4], 16)
+        bi = int(s[4:6], 16)
         return RgbColor(ri / 255.0, gi / 255.0, bi / 255.0)
 
 

@@ -1438,7 +1438,7 @@ private func withMidpoint(_ s: GradientStop, _ m: Double) -> GradientStop {
 
 /// `#rrggbb` as three 0–255 channels.
 private func hexChannels(_ hex: String) -> [Double]? {
-    guard hex.count == 7, hex.hasPrefix("#") else { return nil }
+    guard hex.count == 7, hex.hasPrefix("#"), isAsciiHex(String(hex.dropFirst())) else { return nil }
     let body = Array(hex.dropFirst())
     var out: [Double] = []
     for i in stride(from: 0, to: 6, by: 2) {

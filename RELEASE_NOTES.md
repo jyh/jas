@@ -22,6 +22,22 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a number that ends in a point is no number, and a path in CSS is taken whole or not at all (every app)
+
+**Affects:** SVG files edited by hand, or from other programs, with a number such as `30.`
+(a point and no digit after it), or with a path in CSS (`d: path("...")`) that has a fault in it
+or a letter written as an escape.
+
+**What changed.** `r="30."` was read as 30. A browser does not read it as a number, and now
+no app does: the shape is drawn as if the attribute were not written, and the same holds for a
+place, a size, an opacity, a dash, a font size and a number in a transform. A path in CSS with a
+fault in it was drawn up to the fault; it is now refused whole, as a browser refuses it, and the
+shape keeps the path of its `d` attribute. The attribute itself still draws what stands before a
+fault. An escape in a CSS path that names a letter by its number (`\4d` for `M`) is read.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` and `test_fixtures/svg_css/css_geometry.json`,
+read by Rust, Swift, and Python.
+
 ## 2026-12-22 — a shape's place, size, radii, and path data given in CSS are read as a browser reads them (every app)
 
 **Affects:** SVG files that set `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, or `d` (`path("...")` / `none`) via inline `style="..."` or `<style>` rules.

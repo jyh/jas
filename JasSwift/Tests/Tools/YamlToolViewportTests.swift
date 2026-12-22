@@ -304,6 +304,31 @@ private func readToolMode(_ tool: YamlTool) -> String {
     #expect(!model.canUndo)
 }
 
+/// A zoom drag goes on from the view as it was: its zoom is multiplied, and the point
+/// under the press stays there. Every other drag here starts at the identity view,
+/// which is also what a snapshot that is not found falls back to.
+@Test func aZoomDragStartsFromTheViewAsItWas() throws {
+    let tool = try #require(zoomTool())
+    let gain = readPrefNumber("scrubby_zoom_gain", default: 0)
+    #expect(gain > 0, "the bundle has the gain")
+    for (zoom, offX, offY) in [(2.0, 15.0, 25.0), (0.5, -120.0, 40.0), (1.0, 100.0, 50.0)] {
+        let model = viewportModel()
+        let ctx = makeCtx(model: model)
+        (model.zoomLevel, model.viewOffsetX, model.viewOffsetY) = (zoom, offX, offY)
+        tool.onPress(ctx, x: 100, y: 80, shift: false, alt: false)
+        for cursor in [180.0, 40.0, 130.0] {
+            tool.onMove(ctx, x: cursor, y: 95, shift: false, alt: false, dragging: true)
+            let want = zoom * exp((cursor - 100) / gain)
+            let at = "from \(zoom) at (\(offX), \(offY)), the cursor at \(cursor)"
+            #expect(abs(model.zoomLevel - want) < 1e-9, "the zoom, \(at)")
+            #expect(abs(model.viewOffsetX - (100 - (100 - offX) / zoom * want)) < 1e-9, "x under the press, \(at)")
+            #expect(abs(model.viewOffsetY - (80 - (80 - offY) / zoom * want)) < 1e-9, "y under the press, \(at)")
+        }
+        tool.onRelease(ctx, x: 130, y: 95, shift: false, alt: false)
+        #expect(!model.canUndo)
+    }
+}
+
 @Test func zoomParitySubthresholdDragIsAClick() throws {
     // A press + tiny move (<=4px) + release is NOT a drag: moved stays
     // false, so mouseup takes the click branch and zooms IN by zoom_step.

@@ -403,13 +403,17 @@ public enum Color: Equatable, Hashable {
     public static func fromHex(_ s: String) -> Color? {
         var hex = s
         if hex.hasPrefix("#") { hex = String(hex.dropFirst()) }
-        guard hex.count == 6 else { return nil }
-        guard let val = UInt32(hex, radix: 16) else { return nil }
+        guard hex.count == 6, isAsciiHex(hex), let val = UInt32(hex, radix: 16) else { return nil }
         let r = Double((val >> 16) & 0xFF) / 255.0
         let g = Double((val >> 8) & 0xFF) / 255.0
         let b = Double(val & 0xFF) / 255.0
         return Color(r: r, g: g, b: b)
     }
+}
+
+/// Whether every letter is one of `0-9 a-f A-F`. `UInt32(_:radix:)` alone also takes a sign.
+func isAsciiHex(_ s: String) -> Bool {
+    s.utf8.allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }
 }
 
 // MARK: - Color-space conversion helpers

@@ -2,17 +2,28 @@
 
 import Foundation
 
+/// The nearest multiple of 51, the channels of a web-safe colour.
+func webSafeChannel(_ c: UInt8) -> UInt8 { UInt8((Int(c) + 25) / 51 * 51) }
+
+/// The colour a person's word in a hex box names (`cp_hex`), or nil for a word that names
+/// none, and then nothing changes: six hex digits, spaces round them and one `#` before
+/// them allowed. Held to `test_fixtures/algorithms/typed_hex.json`; Rust `typed_hex`.
+func typedHex(_ text: String, webSafe: Bool) -> (UInt8, UInt8, UInt8)? {
+    var h = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if h.hasPrefix("#") { h.removeFirst() }
+    guard h.count == 6, isAsciiHex(h) else { return nil }
+    let (r, g, b) = parseHex(h)
+    return webSafe ? (webSafeChannel(r), webSafeChannel(g), webSafeChannel(b)) : (r, g, b)
+}
+
 /// Parse a hex color string to (r, g, b). Returns (0, 0, 0) for invalid input.
 public func parseHex(_ c: String) -> (UInt8, UInt8, UInt8) {
-    var h = c
-    if h.hasPrefix("#") {
-        h = String(h.dropFirst())
-    }
+    var h = String(c.drop { $0 == "#" })
     if h.count == 3 {
         let chars = Array(h)
         h = "\(chars[0])\(chars[0])\(chars[1])\(chars[1])\(chars[2])\(chars[2])"
     }
-    guard h.count == 6 else { return (0, 0, 0) }
+    guard h.count == 6, isAsciiHex(h) else { return (0, 0, 0) }
     let chars = Array(h)
     let rStr = String(chars[0...1])
     let gStr = String(chars[2...3])

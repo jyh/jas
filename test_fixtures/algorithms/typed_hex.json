@@ -1,0 +1,168 @@
+{
+  "_doc": [
+    "A word and the colour it names. `typed` is what a person's word in the Color",
+    "panel's hex box (`cp_hex`) sets: six hex digits, spaces round them and one #",
+    "before them allowed; null is a word that is refused, and then nothing changes",
+    "(workspace/panels/color.yaml: \"Non-hex characters are rejected\"). `web_safe` is",
+    "the same in Web Safe RGB mode, each channel at the nearest multiple of 51.",
+    "`parsed` is what the expression language reads from the same text as a colour:",
+    "any number of #, three digits or six, and black for what is no colour. Worked",
+    "out by hand from those three sentences, not captured from a port."
+  ],
+  "vectors": [
+    {
+      "name": "six_digits",
+      "text": "12ab34",
+      "typed": "#12ab34",
+      "web_safe": "#009933",
+      "parsed": "#12ab34"
+    },
+    {
+      "name": "capitals",
+      "text": "FF8000",
+      "typed": "#ff8000",
+      "web_safe": "#ff9900",
+      "parsed": "#ff8000"
+    },
+    {
+      "name": "a_hash_before_it",
+      "text": "#12ab34",
+      "typed": "#12ab34",
+      "web_safe": "#009933",
+      "parsed": "#12ab34"
+    },
+    {
+      "name": "spaces_round_it",
+      "text": " 12ab34 ",
+      "typed": "#12ab34",
+      "web_safe": "#009933",
+      "parsed": "#000000"
+    },
+    {
+      "name": "black",
+      "text": "000000",
+      "typed": "#000000",
+      "web_safe": "#000000",
+      "parsed": "#000000"
+    },
+    {
+      "name": "channels_beside_the_middle",
+      "text": "191a4d",
+      "typed": "#191a4d",
+      "web_safe": "#003366",
+      "parsed": "#191a4d"
+    },
+    {
+      "name": "two_hashes",
+      "text": "##12ab34",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#12ab34"
+    },
+    {
+      "name": "three_digits",
+      "text": "f00",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#ff0000"
+    },
+    {
+      "name": "five_digits",
+      "text": "12ab3",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "seven_digits",
+      "text": "12ab345",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "nothing",
+      "text": "",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "a_hash_alone",
+      "text": "#",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "six_letters_not_all_digits",
+      "text": "12zz34",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "plus_signs",
+      "text": "+1+1+1",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "minus_signs",
+      "text": "-1-1-1",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "spaces_inside",
+      "text": "1 2 3a",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "a_prefix",
+      "text": "0x12ab",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "a_word_of_six_bytes",
+      "text": "日本",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "a_word_of_six_bytes_with_a_hash",
+      "text": "#日本",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "six_digits_of_another_script",
+      "text": "١٢٣٤٥٦",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "six_wide_digits",
+      "text": "１２３４５６",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    },
+    {
+      "name": "an_accent_on_the_last_digit",
+      "text": "12ab34́",
+      "typed": null,
+      "web_safe": null,
+      "parsed": "#000000"
+    }
+  ]
+}
