@@ -1476,10 +1476,9 @@ private func applySetCharacterAttribute(
         var (split, first, last) = splitTspanRange(
             tspans, charStart: charStart, charEnd: charEnd)
         if let f = first, let l = last {
-            for i in f...l {
+            // Not a paragraph's marker inside the range: it is empty.
+            for i in f...l where !split[i].content.isEmpty {
                 split[i] = tspanSettingCharacterAttribute(split[i], attribute, value)
-            }
-            for i in f...l {
                 split[i] = omitCharacterAttributeIdentity(
                     split[i], attribute,
                     fontFamily: fontFamily, fontSize: fontSize,

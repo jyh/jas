@@ -12,12 +12,16 @@ func linesWorn(_ element: String, _ t: Tspan?, _ size: Double) -> [(below: Doubl
         .map { (below: $0.1 * size, thick: max(size * 0.07, 1)) }
 }
 
-/// A piece of a line worn by letters that follow each other at one size and one
-/// height, or by one turned letter: from `x0` to `x1` of the element, turned by
-/// `angle` radians about where it starts on the letters' baseline.
+/// A piece of a line worn by letters that follow each other at one size, one
+/// height, and one decoration fill, or by one turned letter: from `x0` to `x1`
+/// of the element, turned by `angle` radians about where it starts on the
+/// letters' baseline.
 struct TextLine: Equatable {
     var x0: Double, x1: Double
     let baseline: Double, below: Double, thick: Double, angle: Double
+    /// Row 624: the fill of whoever declares `text-decoration` (the tspan's
+    /// effective fill when `t.textDecoration != nil`, else the element's fill).
+    let fill: Fill?
 }
 
 /// The lines of one laid-out line of `v`, its letters drawn at `size` and turned by
@@ -37,9 +41,10 @@ func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double,
             let t = v.tspans[owner[g.idx]], own = t.fontSize ?? size
             let worn = linesWorn(v.textDecoration, t, own).first { ($0.below < 0) == (kind == 1) }
             guard let worn else { open = nil; continue }
+            let decoFill: Fill? = t.textDecoration != nil ? t.effectiveFill(v.fill) : v.fill
             let piece = TextLine(x0: g.x, x1: g.right, baseline: line.baselineY - (t.baselineShift ?? 0), below: worn.below, thick: worn.thick,
-                                 angle: t.rotate.map { $0 * (Double.pi / 180) } ?? turn)
-            if let i = open, piece.angle == 0, out[i].angle == 0, out[i].baseline == piece.baseline, out[i].below == piece.below {
+                                 angle: t.rotate.map { $0 * (Double.pi / 180) } ?? turn, fill: decoFill)
+            if let i = open, piece.angle == 0, out[i].angle == 0, out[i].baseline == piece.baseline, out[i].below == piece.below, out[i].fill == piece.fill {
                 out[i].x1 = max(out[i].x1, piece.x1)
             } else {
                 out.append(piece)

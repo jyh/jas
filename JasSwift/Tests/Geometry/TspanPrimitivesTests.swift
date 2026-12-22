@@ -45,6 +45,9 @@ private func tspanFromJSON(_ d: [String: Any]) -> Tspan {
         jasFractionalWidths: d["jas_fractional_widths"] as? Bool,
         jasKerningMode: d["jas_kerning_mode"] as? String,
         jasNoBreak: d["jas_no_break"] as? Bool,
+        jasRole: d["jas_role"] as? String,
+        jasLeftIndent: (d["jas_left_indent"] as? NSNumber)?.doubleValue,
+        textAlign: d["text_align"] as? String,
         letterSpacing: (d["letter_spacing"] as? NSNumber)?.doubleValue,
         lineHeight: (d["line_height"] as? NSNumber)?.doubleValue,
         rotate: (d["rotate"] as? NSNumber)?.doubleValue,
@@ -165,6 +168,26 @@ private func optInt(_ v: Any?) -> Int? {
         let got = mergeTspans(parseTspans(input["tspans"]))
         let expectedTspans = parseTspans(expected["tspans"])
         #expect(got == expectedTspans, "vector \(v["name"] ?? "?")")
+    }
+}
+
+// MARK: - reconcile, insert
+
+@Test func tspanReconcileMatchesFixtures() throws {
+    let vectors = try #require(loadFixture("algorithms/tspan_reconcile.json")["vectors"] as? [[String: Any]])
+    for v in vectors {
+        let input = try #require(v["input"] as? [String: Any]), expected = try #require(v["expected"] as? [String: Any])
+        let got = reconcileTspanContent(parseTspans(input["tspans"]), try #require(input["content"] as? String))
+        #expect(got == parseTspans(expected["tspans"]), "vector \(v["name"] ?? "?")")
+    }
+}
+
+@Test func tspanInsertMatchesFixtures() throws {
+    let vectors = try #require(loadFixture("algorithms/tspan_insert.json")["vectors"] as? [[String: Any]])
+    for v in vectors {
+        let input = try #require(v["input"] as? [String: Any]), expected = try #require(v["expected"] as? [String: Any])
+        let got = insertTspansAt(parseTspans(input["tspans"]), charPos: try #require(optInt(input["at"])), parseTspans(input["insert"]))
+        #expect(got == parseTspans(expected["tspans"]), "vector \(v["name"] ?? "?")")
     }
 }
 

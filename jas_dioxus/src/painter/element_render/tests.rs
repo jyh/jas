@@ -4069,6 +4069,65 @@ fn a_styled_runs_underline_is_stroked_under_it() {
 })
 }
 
+/// Row 624: a decoration line takes the fill colour and opacity of whoever
+/// declares `text-decoration` — the word's when the tspan declares it, the
+/// element's when inherited, one of each when both declare it — on both the
+/// runs path and the segmented (`dx`) path, including when the element itself
+/// has `fill: None`.
+#[test]
+fn row624_decoration_colour_follows_whoever_declares_text_decoration() {
+    crate::text_measure::on_a_page(crate::text_measure::page_measurer, || {
+        let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+        let red = Color::new(1.0, 0.0, 0.0, 1.0);
+        let deco_brushes = |e: &crate::geometry::element::TextElem| -> Vec<(Brush, f64)> {
+            let mut rec = RecordingPainter::new();
+            emit_element(&mut rec, &Element::Text(e.clone()), 1.0);
+            rec.commands().iter().filter_map(|c| match c {
+                Command::StrokePath { brush, paint_alpha, .. } => Some((brush.clone(), *paint_alpha)),
+                _ => None,
+            }).collect()
+        };
+        let make = |elem_fill: Option<Fill>, elem_deco: &str, tspan_deco: Option<Vec<String>>, dx: Option<f64>| {
+            let mut e = styled_area(2000.0);
+            e.fill = elem_fill;
+            e.text_decoration = elem_deco.into();
+            e.tspans[2].fill = Some(crate::geometry::tspan::TspanFill::Paint(Fill { color: red, opacity: 0.5 }));
+            e.tspans[2].text_decoration = tspan_deco;
+            e.tspans[2].dx = dx;
+            e
+        };
+        // 1. Word declares underline -> red at 0.5 opacity.
+        let word_only = make(Some(Fill::new(blue)), "none", Some(vec!["underline".into()]), None);
+        assert_eq!(deco_brushes(&word_only), vec![(Brush::Solid(red), 0.5)], "word declares underline");
+        // 2. Text declares underline -> blue across the whole line.
+        let text_only = make(Some(Fill::new(blue)), "underline", None, None);
+        assert_eq!(deco_brushes(&text_only), vec![(Brush::Solid(blue), 1.0)], "text declares underline");
+        // 3. Both declare underline -> blue, then red, then blue (three pieces, not merged).
+        let both = make(Some(Fill::new(blue)), "underline", Some(vec!["underline".into()]), None);
+        assert_eq!(
+            deco_brushes(&both),
+            vec![(Brush::Solid(blue), 1.0), (Brush::Solid(red), 0.5), (Brush::Solid(blue), 1.0)],
+            "both declare underline"
+        );
+        // 4. Segmented (`dx`) path (point text: width=0, height=0): word declares
+        //    line-through -> red at 0.5 opacity; text declares underline -> blue
+        //    across all three non-empty runs (kills "always word's fill").
+        let mut nudged = make(Some(Fill::new(blue)), "none", Some(vec!["line-through".into()]), Some(0.5));
+        (nudged.width, nudged.height) = (0.0, 0.0);
+        assert_eq!(deco_brushes(&nudged), vec![(Brush::Solid(red), 0.5)], "segmented dx word declares strike");
+        let mut nudged_text = make(Some(Fill::new(blue)), "underline", None, Some(0.5));
+        (nudged_text.width, nudged_text.height) = (0.0, 0.0);
+        assert_eq!(
+            deco_brushes(&nudged_text),
+            vec![(Brush::Solid(blue), 1.0), (Brush::Solid(blue), 1.0), (Brush::Solid(blue), 1.0)],
+            "segmented dx text declares underline"
+        );
+        // 5. Unfilled text (`fill: None`): coloured word's own underline still draws in red.
+        let unfilled = make(None, "none", Some(vec!["underline".into()]), None);
+        assert_eq!(deco_brushes(&unfilled), vec![(Brush::Solid(red), 0.5)], "unfilled text with coloured underlined word");
+    })
+}
+
 /// The walk draws a tspan's own baseline shift: its run sits `shift` above the
 /// line's baseline (y down), the other runs on it, and the x does not move.
 #[test]
