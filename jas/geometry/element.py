@@ -2276,9 +2276,11 @@ def with_fill(element: Element, fill: Fill | None) -> Element:
     if isinstance(element, TransformedElem):
         return dataclasses.replace(element, child=with_fill(element.child, fill))
     if isinstance(element, (Text, TextPath)):
-        from geometry.tspan import merge
-        cleared = [dataclasses.replace(t, fill=None) for t in element.tspans]
-        return dataclasses.replace(element, fill=fill, tspans=tuple(merge(cleared)))
+        if any(t.fill is not None for t in element.tspans):
+            from geometry.tspan import merge
+            cleared = [dataclasses.replace(t, fill=None) for t in element.tspans]
+            return dataclasses.replace(element, fill=fill, tspans=tuple(merge(cleared)))
+        return dataclasses.replace(element, fill=fill)
     if hasattr(element, 'fill'):
         return dataclasses.replace(element, fill=fill)
     return element

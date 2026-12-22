@@ -2686,11 +2686,15 @@ public func withFill(_ element: Element, fill: Fill?) -> Element {
     // inherit (`nil`) and adjacent equal tspans are merged.
     case .text(var v):
         v.fill = fill
-        v.tspans = mergeTspans(v.tspans.map { mergeFields($0, fill: nil) })
+        if v.tspans.contains(where: { $0.fill != nil }) {
+            v.tspans = mergeTspans(v.tspans.map { mergeFields($0, fill: nil) })
+        }
         return .text(v)
     case .textPath(var v):
         v.fill = fill
-        v.tspans = mergeTspans(v.tspans.map { mergeFields($0, fill: nil) })
+        if v.tspans.contains(where: { $0.fill != nil }) {
+            v.tspans = mergeTspans(v.tspans.map { mergeFields($0, fill: nil) })
+        }
         return .textPath(v)
     case .group, .layer:
         return element

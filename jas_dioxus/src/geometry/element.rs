@@ -3980,26 +3980,36 @@ pub fn with_fill(elem: &Element, fill: Option<Fill>) -> Element {
         Element::Polygon(e) => Element::Polygon(PolygonElem { fill, ..e.clone() }),
         Element::Path(e) => Element::Path(PathElem { fill, ..e.clone() }),
         Element::Text(e) => {
-            let cleared: Vec<_> = e.tspans.iter().map(|t| {
-                let mut nt = t.clone();
-                nt.fill = None;
-                nt
-            }).collect();
+            let tspans = if e.tspans.iter().any(|t| t.fill.is_some()) {
+                let cleared: Vec<_> = e.tspans.iter().map(|t| {
+                    let mut nt = t.clone();
+                    nt.fill = None;
+                    nt
+                }).collect();
+                crate::geometry::tspan::merge(&cleared)
+            } else {
+                e.tspans.clone()
+            };
             Element::Text(TextElem {
                 fill,
-                tspans: crate::geometry::tspan::merge(&cleared),
+                tspans,
                 ..e.clone()
             })
         }
         Element::TextPath(e) => {
-            let cleared: Vec<_> = e.tspans.iter().map(|t| {
-                let mut nt = t.clone();
-                nt.fill = None;
-                nt
-            }).collect();
+            let tspans = if e.tspans.iter().any(|t| t.fill.is_some()) {
+                let cleared: Vec<_> = e.tspans.iter().map(|t| {
+                    let mut nt = t.clone();
+                    nt.fill = None;
+                    nt
+                }).collect();
+                crate::geometry::tspan::merge(&cleared)
+            } else {
+                e.tspans.clone()
+            };
             Element::TextPath(TextPathElem {
                 fill,
-                tspans: crate::geometry::tspan::merge(&cleared),
+                tspans,
                 ..e.clone()
             })
         }
