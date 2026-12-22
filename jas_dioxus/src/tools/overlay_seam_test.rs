@@ -111,6 +111,11 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
             m.with_txn(|mm| mm.set_document(doc));
         }
 
+        // The Zoom tool's rectangle is a marquee's, and by default its drag zooms
+        // as it goes and has none: ask for the marquee.
+        crate::interpreter::preferences::load_overrides_json(
+            if id == "zoom" { r#"{"viewport.scrubby_zoom": false}"# } else { "{}" });
+
         // BOTH gestures, because tools guard on different ones: a marquee
         // needs a DRAG, while `blob_brush` / `eyedropper` gate a cursor
         // ornament on `has_hovered`, which a non-dragging move is what sets.
@@ -140,6 +145,7 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
         if hovered.is_empty() && dragged.is_empty() { dark.push(id.clone()); }
         else { drew.push(id.clone()); }
     }
+    crate::interpreter::preferences::load_overrides_json("{}");
 
     assert_eq!(
         drew,
