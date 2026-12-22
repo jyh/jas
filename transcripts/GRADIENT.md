@@ -261,6 +261,17 @@ two circles, were each drawn as headless Chrome draws the file.) A focus on its
 circle or outside it is kept too; there Chrome paints a cone and nothing beside
 it, and what each app does is not pinned.
 
+**A gradient of another program that repeats or reflects** says where one length
+of it goes, and its stops may not fill that length. The importer adds a stop at a
+free end, in the colour of the stop next to it. A radial's length is its radius. A
+linear's has to lie on the line that the gradient has here, so one that lies
+outside is moved along by whole lengths (one that reflects is turned round by each).
+One that no move brings inside is longer than half the line, and at most two
+lengths of it are seen: their stops are said, as a `pad`, which is the same picture
+inside the box. The word is `reflect` or `repeat` and nothing else; `Repeat`, or a
+space beside it, is a `pad`, as in a browser. `test_fixtures/paint/spreads.json`
+holds the cases, with the colours that Chrome draws.
+
 **A file from before.** The canonical gradient (`gradient_json`), which every
 codec carries, writes a new field only when it is not its default, with one
 exception: a radial whose `aspect_ratio` is not 100 always writes `radius` as
@@ -286,11 +297,7 @@ part to what the contract has:
   the focus through the centre, which is the same family of circles. After 256
   lengths the last colour goes on.
   *One length* of a radial runs from its focus to its last stop. A linear always
-  spans its box, so one length of it runs from its first stop to its last. The
-  importer adds a stop, in the colour next to it, at an end of the file's length
-  that has none. A linear whose length in the file reaches outside the line it has
-  here cannot be said so: its stops are said again on that line, as a `pad`, which
-  is the same picture inside the box.
+  spans its box, so one length of it runs from its first stop to its last.
 - *An oval, on a fill*: the shape's path taken back through the oval's matrix,
   and filled with a circle's gradient under that matrix (`push_state`). The
   edge is the same edge.
