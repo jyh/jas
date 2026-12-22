@@ -1631,5 +1631,21 @@ class Row579InstanceTransformSvgTest(absltest.TestCase):
         self.assertAlmostEqual(r.transform.e, 225.0, places=6)
 
 
+class DedupeLiveChildrenIdsTest(absltest.TestCase):
+    """`dedupe_element_ids` clears duplicate ids inside `CompoundShape.operands` and `TransformedElem.child`."""
+
+    def test_duplicate_id_cleared_on_compound_shape_operand(self):
+        import os
+        fixture = os.path.join(
+            os.path.dirname(__file__), "..", "..", "test_fixtures", "svg", "dup_id_compound_operand.svg"
+        )
+        doc = svg_to_document(open(fixture, encoding="utf-8").read())
+        r0, cs, r2 = doc.layers[0].children
+        self.assertEqual(r0.id, "dup")
+        self.assertIsNone(cs.operands[0].id)
+        self.assertEqual(cs.operands[1].id, "op2")
+        self.assertIsNone(r2.id)
+
+
 if __name__ == "__main__":
     absltest.main()
