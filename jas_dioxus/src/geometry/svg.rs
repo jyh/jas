@@ -6043,9 +6043,13 @@ const GEOMETRY_PROPERTIES: &[&str] = &[
     "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d",
 ];
 
-fn css_geometry_applies(tag: &str, prop: &str) -> bool {
+/// As Chrome has it: of a drawing only the outermost takes its size from CSS (one inside
+/// another keeps its attributes), and of a use only the place.
+fn css_geometry_applies(tag: &str, prop: &str, outermost: bool) -> bool {
     match prop {
-        "x" | "y" | "width" | "height" => matches!(tag, "rect" | "svg" | "image" | "foreignObject" | "use"),
+        "width" | "height" if tag == "svg" => outermost,
+        "x" | "y" if tag == "use" => true,
+        "x" | "y" | "width" | "height" => matches!(tag, "rect" | "image" | "foreignObject"),
         "cx" | "cy" => matches!(tag, "circle" | "ellipse"),
         "r" => tag == "circle",
         "rx" | "ry" => matches!(tag, "rect" | "ellipse"),
@@ -6352,13 +6356,13 @@ fn collect_style_text(root: &XmlNode, out: &mut String) {
     }
 }
 
-fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement]) -> Option<CssElement> {
+fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement], outermost: bool) -> Option<CssElement> {
     let tag = strip_ns(&node.tag).to_string();
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
         if GEOMETRY_PROPERTIES.contains(&prop) {
-            if !css_geometry_applies(&tag, prop) {
+            if !css_geometry_applies(&tag, prop, outermost) {
                 return;
             }
             let Some(norm) = resolve_css_geometry_value(prop, value) else {
@@ -6429,7 +6433,7 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
     while let Some(step) = work.pop() {
         match step {
             Step::Enter(mut node) => {
-                let pushed_above = if let Some(me) = apply_css_node(&mut node, rules, above) {
+                let pushed_above = if let Some(me) = apply_css_node(&mut node, rules, above, out_stack.is_empty()) {
                     above.push(me);
                     true
                 } else {

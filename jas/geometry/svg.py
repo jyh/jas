@@ -4669,9 +4669,15 @@ _CSS_GEOMETRY_LENGTH_UNITS: frozenset[str] = frozenset({
 })
 
 
-def _css_geometry_applies(tag: str, prop: str) -> bool:
+def _css_geometry_applies(tag: str, prop: str, outermost: bool) -> bool:
+    """As Chrome has it: of a drawing only the outermost takes its size from CSS
+    (one inside another keeps its attributes), and of a use only the place."""
     if prop in ("x", "y", "width", "height"):
-        return tag in ("rect", "svg", "image", "foreignObject", "use")
+        if tag == "svg":
+            return outermost and prop in ("width", "height")
+        if tag == "use":
+            return prop in ("x", "y")
+        return tag in ("rect", "image", "foreignObject")
     if prop in ("cx", "cy"):
         return tag in ("circle", "ellipse")
     if prop == "r":
@@ -4996,7 +5002,7 @@ def _apply_css_only(root: ET.Element) -> None:
 
         def offer(prop: str, key: tuple[int, int, int, int], value: str) -> None:
             if prop in _CSS_GEOMETRY_PROPERTIES:
-                if not _css_geometry_applies(tag, prop):
+                if not _css_geometry_applies(tag, prop, node is root):
                     return
                 norm = _resolve_css_geometry_value(prop, value)
                 if norm is None:

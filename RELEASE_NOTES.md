@@ -26,7 +26,7 @@ here.*
 
 **Affects:** SVG files that set `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, or `d` (`path("...")` / `none`) via inline `style="..."` or `<style>` rules.
 
-**What changed.** CSS geometry properties were ignored on import, so shapes whose size, position, radii, or path data came from CSS opened at 0 or missed their overrides. All three SVG readers now resolve these ten SVG 2 geometry properties through the CSS cascade (attribute < sheet rule < inline style < sheet `!important` < inline `!important`, scoped to the elements SVG 2 defines them on, ignoring invalid or negative size values). The words `initial`, `unset` and `revert` are the property's first value (0, or no size), and not the attribute.
+**What changed.** CSS geometry properties were ignored on import, so shapes whose size, position, radii, or path data came from CSS opened at 0 or missed their overrides. All three SVG readers now resolve these ten SVG 2 geometry properties through the CSS cascade (attribute < sheet rule < inline style < sheet `!important` < inline `!important`, on the elements where Chrome reads them: of a drawing only the outermost takes its size from CSS, and a `<use>` takes its place and not its size; an invalid or negative size is ignored). The words `initial`, `unset` and `revert` are the property's first value (0, or no size), and not the attribute.
 
 **Pinned by:** `test_fixtures/svg_css/css_geometry.json` and `test_fixtures/svg_css/css_cascade.json`, read by Rust, Swift, and Python.
 

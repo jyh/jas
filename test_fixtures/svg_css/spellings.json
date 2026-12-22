@@ -430,6 +430,31 @@
       "name": "rgb_two_letter_line_break_is_a_space",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"rgb(255&#13;&#10;0 0)\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"#f00\"/></svg>"
+    },
+    {
+      "name": "rgb_a_second_slash_is_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"rgb(255 0 0 / .5 / .5)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "rgb_two_values_after_the_slash_is_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"rgb(255 0 0 / .5 .5)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "rgb_four_values_before_the_slash_is_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"rgb(255 0 0 0 / .5)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"#000\"/></svg>"
+    },
+    {
+      "name": "hsl_a_hue_in_DEG",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"hsl(120DEG 100% 50%)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"60\" height=\"60\" fill=\"#0f0\"/></svg>"
+    },
+    {
+      "name": "font_size_keyword_mixed_case_larger",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g font-size=\"20\"><text x=\"5\" y=\"50\" font-size=\"Larger\">Hi</text></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g font-size=\"20\"><text x=\"5\" y=\"50\" font-size=\"24\">Hi</text></g></svg>"
     }
   ]
 }

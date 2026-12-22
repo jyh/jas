@@ -4865,10 +4865,14 @@ private let geometryProperties: Set<String> = [
     "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d",
 ]
 
-private func cssGeometryApplies(_ tag: String, _ prop: String) -> Bool {
+/// As Chrome has it: of a drawing only the outermost takes its size from CSS (one inside
+/// another keeps its attributes), and of a use only the place.
+private func cssGeometryApplies(_ tag: String, _ prop: String, outermost: Bool) -> Bool {
     switch prop {
     case "x", "y", "width", "height":
-        return tag == "rect" || tag == "svg" || tag == "image" || tag == "foreignObject" || tag == "use"
+        if tag == "svg" { return outermost && (prop == "width" || prop == "height") }
+        if tag == "use" { return prop == "x" || prop == "y" }
+        return tag == "rect" || tag == "image" || tag == "foreignObject"
     case "cx", "cy":
         return tag == "circle" || tag == "ellipse"
     case "r":
@@ -5179,7 +5183,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
             var winners: [String: (CssKey, String)] = [:]
             func offer(_ prop: String, _ key: CssKey, _ value: String) {
                 if geometryProperties.contains(prop) {
-                    guard cssGeometryApplies(tag, prop),
+                    guard cssGeometryApplies(tag, prop, outermost: node === root),
                           let norm = resolveCssGeometryValue(prop, value) else { return }
                     if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
                     winners[prop] = (key, norm)
