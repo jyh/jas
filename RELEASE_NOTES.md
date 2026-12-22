@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-21 — a coloured word's own underline takes the word's colour (every app) (#1456)
+
+**Affects:** SVG files with a coloured `<tspan>` that declares `text-decoration` (`underline` or `line-through`), or both `<text>` and `<tspan>` declaring it.
+
+**What changed.** Every underline and strike-through was drawn in the enclosing `<text>` element's fill (and omitted when `<text fill="none">`). A decoration now takes the fill colour and opacity of whoever declares `text-decoration`: the word's where the `<tspan>` declares it, the text's where only the `<text>` declares it, and one of each where both declare it, matching Chrome.
+
+**Pinned by:** `test_fixtures/paint/text.json` (`a_coloured_word_with_its_own_underline`, `a_coloured_word_under_an_underlined_text`, `a_coloured_word_and_text_both_underlined`, `a_coloured_word_with_its_own_strike_moved_along`, `a_coloured_word_moved_along_under_an_underlined_text`, `a_coloured_word_with_its_own_underline_in_unfilled_text`) and `row624_decoration_colour_follows_whoever_declares_text_decoration`.
+
 ## 2026-12-21 — a word of a text keeps its own colour (every app) (#1442)
 
 **Affects:** SVG files with a text in which some words have a fill of their own.

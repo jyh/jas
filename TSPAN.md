@@ -262,8 +262,14 @@ so round-trips are byte-stable:
   On import of another program's file, when every letter of a `<text>` wears
   the same fill and stroke, the element takes them and the tspans inherit;
   when runs differ in fill, each differing run keeps its own `fill` (with
-  `fill-opacity` if non-opaque) on its `<tspan>`. Underlines and text on a
-  path still take the element's own colour.
+  `fill-opacity` if non-opaque) on its `<tspan>`. An underline or strike-through
+  takes the fill colour and opacity of whoever declares `text-decoration`: the
+  element's `fill` when inherited (`text_decoration: null` on the `<tspan>`),
+  the `<tspan>`'s effective `fill` when the `<tspan>` declares `text-decoration`,
+  and one of each where both declare it (matching Chrome; where both declare
+  the same line, a browser draws the text's line under the word's whereas here
+  the word's replaces it, which differs only when the word's fill is non-opaque
+  or its size differs). Text on a path still takes the element's own colour.
 - Custom attributes use the `jas:` namespace declared on the root
   `<svg>` as `xmlns:jas="urn:jas:1"`. The URN is non-resolving and
   versioned; bumping the trailing digit would signal a breaking
