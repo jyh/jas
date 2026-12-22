@@ -67,17 +67,20 @@ class TypeTool: CanvasTool {
     func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
         guard let s = session, let (t, lay) = buildLayout(ctx),
               let (x, y) = pointInElement(ctx.document, s.path, x, y) else { return 0 }
+        let grapheme: Int
         if isNudged(t) {
-            return movedHitTest(t, movedRanges(t), x, y)
+            grapheme = movedHitTest(t, movedRanges(t), x, y)
+        } else {
+            let scale = letterScale(t)
+            grapheme = lay.hitTest((x - t.x) / scale.h, (y - t.y) / scale.v)
         }
-        let scale = letterScale(t)
-        return lay.hitTest((x - t.x) / scale.h, (y - t.y) / scale.v)
+        return graphemeToScalar(s.content, grapheme)
     }
 
     /// The caret's line `(top, bottom)` in the text's own frame, while one is being typed.
     func caret(_ ctx: ToolContext) -> (top: (Double, Double), bottom: (Double, Double))? {
         guard let s = session, let (t, lay) = buildLayout(ctx) else { return nil }
-        return caretLine(t, lay, s.insertion)
+        return caretLine(t, lay, scalarToGrapheme(s.content, s.insertion))
     }
 
     private func syncToModel(_ ctx: ToolContext) {
@@ -249,9 +252,10 @@ class TypeTool: CanvasTool {
         }
         if let new = newTspans {
             replaceElementTspans(ctx, path: s.path, tspans: new)
+            let pastedScalars = text.unicodeScalars.count
             s.setContent(concatTspanContent(new),
-                         insertion: s.insertion + text.count,
-                         anchor: s.insertion + text.count)
+                         insertion: s.insertion + pastedScalars,
+                         anchor: s.insertion + pastedScalars)
             s.blinkEpochMs = nowMs()
             ctx.requestUpdate()
             return true
@@ -355,29 +359,30 @@ class TypeTool: CanvasTool {
             s.deleteForward()
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "ArrowLeft":
-            s.setInsertion(s.insertion - 1, extend: mods.shift)
+            s.setInsertion(prevGraphemeScalar(s.content, s.insertion), extend: mods.shift)
             bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate(); return true
         case "ArrowRight":
-            s.setInsertion(s.insertion + 1, extend: mods.shift)
+            s.setInsertion(nextGraphemeScalar(s.content, s.insertion), extend: mods.shift)
             bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate(); return true
         case "ArrowUp", "ArrowDown":
             if let (_, lay) = buildLayout(ctx) {
-                let np = key == "ArrowUp" ? lay.cursorUp(s.insertion) : lay.cursorDown(s.insertion)
-                s.setInsertion(np, extend: mods.shift)
+                let g = scalarToGrapheme(s.content, s.insertion)
+                let np = key == "ArrowUp" ? lay.cursorUp(g) : lay.cursorDown(g)
+                s.setInsertion(graphemeToScalar(s.content, np), extend: mods.shift)
                 bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
             }
             return true
         case "Home":
             if let (_, lay) = buildLayout(ctx) {
-                let lineNo = lay.lineForCursor(s.insertion)
-                s.setInsertion(lay.lines[lineNo].start, extend: mods.shift)
+                let lineNo = lay.lineForCursor(scalarToGrapheme(s.content, s.insertion))
+                s.setInsertion(graphemeToScalar(s.content, lay.lines[lineNo].start), extend: mods.shift)
                 bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
             }
             return true
         case "End":
             if let (_, lay) = buildLayout(ctx) {
-                let lineNo = lay.lineForCursor(s.insertion)
-                s.setInsertion(lay.lines[lineNo].end, extend: mods.shift)
+                let lineNo = lay.lineForCursor(scalarToGrapheme(s.content, s.insertion))
+                s.setInsertion(graphemeToScalar(s.content, lay.lines[lineNo].end), extend: mods.shift)
                 bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
             }
             return true
@@ -423,7 +428,9 @@ class TypeTool: CanvasTool {
 
         // Selection highlight
         if s.hasSelection {
-            let (lo, hi) = s.selectionRange
+            let (srcLo, srcHi) = s.selectionRange
+            let lo = scalarToGrapheme(s.content, srcLo)
+            let hi = scalarToGrapheme(s.content, srcHi)
             cgCtx.setFillColor(CGColor(srgbRed: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
             if isNudged(t) {
                 for r in movedRanges(t) {
@@ -469,7 +476,7 @@ class TypeTool: CanvasTool {
 
         // Caret
         if cursorVisible(s.blinkEpochMs) {
-            let (top, bottom) = caretLine(t, lay, s.insertion)
+            let (top, bottom) = caretLine(t, lay, scalarToGrapheme(s.content, s.insertion))
             let color = t.fill?.color ?? t.stroke?.color ?? Color(r: 0, g: 0, b: 0)
             let (cr, cg, cb, _) = color.toRgba()
             cgCtx.setStrokeColor(CGColor(srgbRed: cr, green: cg, blue: cb, alpha: 1.0))

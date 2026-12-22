@@ -53,7 +53,7 @@ class TypeOnPathTool: CanvasTool {
     private func cursorAt(_ ctx: ToolContext, _ x: Double, _ y: Double) -> Int {
         guard let s = session, let (_, lay) = buildLayout(ctx),
               let (x, y) = pointInElement(ctx.document, s.path, x, y) else { return 0 }
-        return lay.hitTest(x, y)
+        return graphemeToScalar(s.content, lay.hitTest(x, y))
     }
 
     private func syncToModel(_ ctx: ToolContext) {
@@ -298,9 +298,10 @@ class TypeOnPathTool: CanvasTool {
         }
         if let new = newTspans {
             replaceElementTspans(ctx, path: s.path, tspans: new)
+            let pastedScalars = text.unicodeScalars.count
             s.setContent(concatTspanContent(new),
-                         insertion: s.insertion + text.count,
-                         anchor: s.insertion + text.count)
+                         insertion: s.insertion + pastedScalars,
+                         anchor: s.insertion + pastedScalars)
             s.blinkEpochMs = nowMs()
             ctx.requestUpdate()
             return true
@@ -390,16 +391,16 @@ class TypeOnPathTool: CanvasTool {
             s.deleteForward()
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "ArrowLeft":
-            s.setInsertion(s.insertion - 1, extend: mods.shift)
+            s.setInsertion(prevGraphemeScalar(s.content, s.insertion), extend: mods.shift)
             bump(); ctx.requestUpdate(); return true
         case "ArrowRight":
-            s.setInsertion(s.insertion + 1, extend: mods.shift)
+            s.setInsertion(nextGraphemeScalar(s.content, s.insertion), extend: mods.shift)
             bump(); ctx.requestUpdate(); return true
         case "Home":
             s.setInsertion(0, extend: mods.shift)
             bump(); ctx.requestUpdate(); return true
         case "End":
-            s.setInsertion(s.content.count, extend: mods.shift)
+            s.setInsertion(s.content.unicodeScalars.count, extend: mods.shift)
             bump(); ctx.requestUpdate(); return true
         default:
             if key.count == 1 && !cmd {
@@ -484,7 +485,9 @@ class TypeOnPathTool: CanvasTool {
         }
 
         if s.hasSelection {
-            let (lo, hi) = s.selectionRange
+            let (srcLo, srcHi) = s.selectionRange
+            let lo = scalarToGrapheme(s.content, srcLo)
+            let hi = scalarToGrapheme(s.content, srcHi)
             cgCtx.setFillColor(CGColor(srgbRed: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
             for g in lay.glyphs where g.idx >= lo && g.idx < hi && !g.overflow {
                 let (p, half) = ((g.cx, g.cy, g.angle), g.width / 2)
@@ -494,7 +497,7 @@ class TypeOnPathTool: CanvasTool {
             }
         }
 
-        if cursorVisible(s.blinkEpochMs), let p = lay.cursorPos(s.insertion) {
+        if cursorVisible(s.blinkEpochMs), let p = lay.cursorPos(scalarToGrapheme(s.content, s.insertion)) {
             let color: Color
             if let f = pr.fill { color = f.color }
             else if let st = pr.stroke { color = st.color }
