@@ -922,7 +922,8 @@ def insert_tspans_at(original: list[Tspan], char_pos: int,
                      to_insert: list[Tspan]) -> list[Tspan]:
     """Splice ``to_insert`` into ``original`` at character position
     ``char_pos``. Boundary insert slots between neighbours; mid-tspan
-    insert splits that tspan around the insertion. Ids on
+    insert splits that tspan around the insertion. At a paragraph's end the
+    insertion goes before the next paragraph's marker. Ids on
     ``to_insert`` are reassigned above ``original``'s max id to
     avoid collisions. Final ``merge`` pass collapses adjacent-equal
     tspans.
@@ -943,7 +944,7 @@ def insert_tspans_at(original: list[Tspan], char_pos: int,
     for t in original:
         t_len = len(t.content)
         t_end = cursor + t_len
-        if t_end <= pos:
+        if t_end <= pos and not (t_len == 0 and 0 < pos == cursor):
             before.append(t)
         elif cursor >= pos:
             after.append(t)
@@ -1018,6 +1019,8 @@ def reconcile_content(original: list[Tspan], new_content: str) -> list[Tspan]:
         absorbed = False
         for i, t in enumerate(result):
             t_len = _tspan_byte_len(t)
+            if t_len == 0 and is_paragraph_marker(t):
+                continue
             if pos <= t_len:
                 t_bytes = t.content.encode("utf-8")
                 before = t_bytes[:pos].decode("utf-8")
@@ -1026,9 +1029,9 @@ def reconcile_content(original: list[Tspan], new_content: str) -> list[Tspan]:
                 absorbed = True
                 break
             pos -= t_len
-        if not absorbed and result:
-            last = result[-1]
-            result[-1] = replace(last, content=last.content + new_middle)
+        if not absorbed:
+            # A paragraph's marker and nothing else.
+            result.append(Tspan(id=max(t.id for t in result) + 1, content=new_middle))
         return merge(result)
 
     # Replacement (including pure deletion): walk tspans and absorb
@@ -1066,23 +1069,45 @@ def reconcile_content(original: list[Tspan], new_content: str) -> list[Tspan]:
     return merge(result)
 
 
-def merge(tspans: list[Tspan]) -> list[Tspan]:
-    """Merge adjacent tspans with identical resolved override sets,
-    drop empty-content tspans unconditionally. The surviving (left)
-    tspan keeps its id; the right tspan's id is dropped.
+def is_paragraph_marker(t: Tspan) -> bool:
+    """Whether ``t`` marks where a paragraph starts and carries the
+    paragraph's attributes. It is empty, except in files that write the
+    paragraph's letters into it."""
+    return t.jas_role == "paragraph"
 
-    Preserves the "at least one tspan" invariant: if every tspan would
-    collapse to empty, returns ``[default_tspan()]``.
+
+def merge(tspans: list[Tspan]) -> list[Tspan]:
+    """Merge adjacent tspans with identical resolved override sets, and
+    drop the empty ones, but for the marker of a paragraph that has
+    letters: it carries the paragraph's attributes, and nothing is merged
+    across it. The surviving (left) tspan keeps its id; the right tspan's
+    id is dropped.
+
+    A text with no letters keeps its first marker, if it has one, and one
+    empty tspan (the "at least one tspan" invariant).
     """
-    filtered = [t for t in tspans if t.content != ""]
-    if not filtered:
-        return [default_tspan()]
+    if not any(t.content for t in tspans):
+        marker = next((t for t in tspans if is_paragraph_marker(t)), None)
+        if marker is None:
+            return [default_tspan()]
+        return [marker, replace(default_tspan(), id=marker.id + 1)]
 
     result: list[Tspan] = []
-    for t in filtered:
-        if result and _attrs_equal(result[-1], t):
-            prev = result[-1]
-            result[-1] = replace(prev, content=prev.content + t.content)
+
+    def drop_bare_marker() -> None:
+        # Only a marker is ever empty here.
+        if result and not result[-1].content:
+            result.pop()
+
+    for t in tspans:
+        marker = is_paragraph_marker(t)
+        if not t.content and not marker:
+            continue
+        if marker:
+            drop_bare_marker()
+        if result and not marker and _attrs_equal(result[-1], t):
+            result[-1] = replace(result[-1], content=result[-1].content + t.content)
         else:
             result.append(t)
+    drop_bare_marker()
     return result

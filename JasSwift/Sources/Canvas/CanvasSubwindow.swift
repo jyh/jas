@@ -425,8 +425,11 @@ private func drawRangeByRange(_ ctx: CGContext, _ v: Text, _ color: NSColor) {
         applyTransform(ctx, t.transform)
         ctx.rotate(by: (t.rotate ?? 0) * (Double.pi / 180))
         drawTextLine(ctx, attrStr, at: .zero, fill: effFill, stroke: v.stroke)
-        ctx.setFillColor(color.cgColor)
-        for l in linesWorn(v.textDecoration, t, size) { ctx.fill(CGRect(x: 0, y: l.below - l.thick / 2, width: width, height: l.thick)) }
+        let decoFill = t.textDecoration != nil ? effFill : v.fill
+        if let df = decoFill {
+            ctx.setFillColor(letterColor(df).cgColor)
+            for l in linesWorn(v.textDecoration, t, size) { ctx.fill(CGRect(x: 0, y: l.below - l.thick / 2, width: width, height: l.thick)) }
+        }
         ctx.restoreGState()
         x += width
     }
@@ -2156,10 +2159,11 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
             }
             for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad, shown: drawn.shown) {
+                guard let df = l.fill else { continue }
                 ctx.saveGState()
                 ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
                 ctx.rotate(by: l.angle)
-                ctx.setFillColor(color.cgColor)
+                ctx.setFillColor(letterColor(df).cgColor)
                 ctx.fill(CGRect(x: 0, y: l.below - l.thick / 2, width: l.x1 - l.x0, height: l.thick))
                 ctx.restoreGState()
             }

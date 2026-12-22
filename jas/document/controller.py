@@ -807,6 +807,8 @@ class Controller:
             return
         if first is not None and last is not None:
             for i in range(first, last + 1):
+                if not tspans[i].content:
+                    continue  # a paragraph's marker inside the range
                 ts = _tspan_with_attribute(tspans[i], attribute, value)
                 tspans[i] = _tspan_omit_identity(ts, elem, attribute)
         new_elem = replace(elem, tspans=tuple(merge(tspans)))

@@ -21,24 +21,26 @@ public enum TspanFill: Equatable {
 }
 
 public struct Tspan: Equatable {
-    public let id: UInt32
-    public let content: String
-    public let baselineShift: Double?
-    public let dx: Double?
-    public let fill: TspanFill?
-    public let fontFamily: String?
-    public let fontSize: Double?
-    public let fontStyle: String?
-    public let fontVariant: String?
-    public let fontWeight: String?
-    public let jasAaMode: String?
-    public let jasFractionalWidths: Bool?
-    public let jasKerningMode: String?
-    public let jasNoBreak: Bool?
+    // Settable in this module, so that a changed copy is a copy with one thing
+    // changed: a rebuild from the parts forgets the field that comes next.
+    public internal(set) var id: UInt32
+    public internal(set) var content: String
+    public internal(set) var baselineShift: Double?
+    public internal(set) var dx: Double?
+    public internal(set) var fill: TspanFill?
+    public internal(set) var fontFamily: String?
+    public internal(set) var fontSize: Double?
+    public internal(set) var fontStyle: String?
+    public internal(set) var fontVariant: String?
+    public internal(set) var fontWeight: String?
+    public internal(set) var jasAaMode: String?
+    public internal(set) var jasFractionalWidths: Bool?
+    public internal(set) var jasKerningMode: String?
+    public internal(set) var jasNoBreak: Bool?
     /// Marks a tspan as a paragraph wrapper when set to `"paragraph"`.
     /// Wrapper tspans implicitly group subsequent content tspans (until
     /// the next wrapper) into one paragraph for the Paragraph panel.
-    public let jasRole: String?
+    public internal(set) var jasRole: String?
     // ── Paragraph attributes (Phase 3b panel-surface subset) ────
     // Per PARAGRAPH.md §SVG attribute mapping these live on the
     // paragraph wrapper tspan (jasRole == "paragraph"). Phase 3b
@@ -47,62 +49,62 @@ public struct Tspan: Equatable {
     // remaining panel-surface space-before / space-after /
     // first-line-indent (CSS text-indent) land later.
     /// `jas:left-indent` — pt, unsigned. Effective on paragraph wrappers.
-    public let jasLeftIndent: Double?
+    public internal(set) var jasLeftIndent: Double?
     /// `jas:right-indent` — pt, unsigned. Effective on paragraph wrappers.
-    public let jasRightIndent: Double?
+    public internal(set) var jasRightIndent: Double?
     /// `jas:hyphenate` — boolean master switch on the paragraph wrapper.
-    public let jasHyphenate: Bool?
+    public internal(set) var jasHyphenate: Bool?
     /// `jas:hanging-punctuation` — boolean on the paragraph wrapper.
-    public let jasHangingPunctuation: Bool?
+    public internal(set) var jasHangingPunctuation: Bool?
     /// `jas:list-style` — single backing attr for both BULLETS_DROPDOWN
     /// and NUMBERED_LIST_DROPDOWN. Values: bullet-disc / bullet-open-circle
     /// / bullet-square / bullet-open-square / bullet-dash / bullet-check
     /// / num-decimal / num-lower-alpha / num-upper-alpha / num-lower-roman
     /// / num-upper-roman; absent = no marker.
-    public let jasListStyle: String?
+    public internal(set) var jasListStyle: String?
     // ── Phase 1b1: remaining panel-surface paragraph attrs ──────
     /// CSS `text-align` on the paragraph wrapper tspan.
-    public let textAlign: String?
+    public internal(set) var textAlign: String?
     /// CSS `text-align-last` on the paragraph wrapper tspan.
-    public let textAlignLast: String?
+    public internal(set) var textAlignLast: String?
     /// CSS `text-indent` — pt, signed (negative = hanging indent).
-    public let textIndent: Double?
+    public internal(set) var textIndent: Double?
     /// `jas:space-before` — pt, unsigned.
-    public let jasSpaceBefore: Double?
+    public internal(set) var jasSpaceBefore: Double?
     /// `jas:space-after` — pt, unsigned.
-    public let jasSpaceAfter: Double?
+    public internal(set) var jasSpaceAfter: Double?
     // ── Phase 1b2 / 8: Justification dialog attrs ────────────
-    public let jasWordSpacingMin: Double?
-    public let jasWordSpacingDesired: Double?
-    public let jasWordSpacingMax: Double?
-    public let jasLetterSpacingMin: Double?
-    public let jasLetterSpacingDesired: Double?
-    public let jasLetterSpacingMax: Double?
-    public let jasGlyphScalingMin: Double?
-    public let jasGlyphScalingDesired: Double?
-    public let jasGlyphScalingMax: Double?
-    public let jasAutoLeading: Double?
-    public let jasSingleWordJustify: String?
+    public internal(set) var jasWordSpacingMin: Double?
+    public internal(set) var jasWordSpacingDesired: Double?
+    public internal(set) var jasWordSpacingMax: Double?
+    public internal(set) var jasLetterSpacingMin: Double?
+    public internal(set) var jasLetterSpacingDesired: Double?
+    public internal(set) var jasLetterSpacingMax: Double?
+    public internal(set) var jasGlyphScalingMin: Double?
+    public internal(set) var jasGlyphScalingDesired: Double?
+    public internal(set) var jasGlyphScalingMax: Double?
+    public internal(set) var jasAutoLeading: Double?
+    public internal(set) var jasSingleWordJustify: String?
     // ── Phase 1b3 / 9: Hyphenation dialog attrs ──────────────
-    public let jasHyphenateMinWord: Double?
-    public let jasHyphenateMinBefore: Double?
-    public let jasHyphenateMinAfter: Double?
-    public let jasHyphenateLimit: Double?
-    public let jasHyphenateZone: Double?
-    public let jasHyphenateBias: Double?
-    public let jasHyphenateCapitalized: Bool?
-    public let letterSpacing: Double?
-    public let lineHeight: Double?
-    public let rotate: Double?
-    public let styleName: String?
+    public internal(set) var jasHyphenateMinWord: Double?
+    public internal(set) var jasHyphenateMinBefore: Double?
+    public internal(set) var jasHyphenateMinAfter: Double?
+    public internal(set) var jasHyphenateLimit: Double?
+    public internal(set) var jasHyphenateZone: Double?
+    public internal(set) var jasHyphenateBias: Double?
+    public internal(set) var jasHyphenateCapitalized: Bool?
+    public internal(set) var letterSpacing: Double?
+    public internal(set) var lineHeight: Double?
+    public internal(set) var rotate: Double?
+    public internal(set) var styleName: String?
     /// Sorted-set of decoration members (`"underline"`, `"line-through"`).
     /// `nil` inherits the parent; `[]` is an explicit no-decoration
     /// override; writers sort members alphabetically.
-    public let textDecoration: [String]?
-    public let textRendering: String?
-    public let textTransform: String?
-    public let transform: Transform?
-    public let xmlLang: String?
+    public internal(set) var textDecoration: [String]?
+    public internal(set) var textRendering: String?
+    public internal(set) var textTransform: String?
+    public internal(set) var transform: Transform?
+    public internal(set) var xmlLang: String?
 
     public init(id: UInt32 = 0, content: String = "",
                 baselineShift: Double? = nil, dx: Double? = nil,
