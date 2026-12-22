@@ -26,8 +26,8 @@ _Last reviewed: 2026-04-25_
   from `OpenHandCursor` to `closedHand` during a drag. OCaml +
   Python keep the open-hand cursor throughout (no tool-state
   lookup wired into the cursor resolver).
-- **Flask** — tool not implemented. The Flask app has no canvas
-  subsystem.
+- **Flask** — the tool does not pan. The Flask app's canvas has no pan
+  or zoom, and its engine has none of the `doc.pan.*` effects.
 
 ---
 

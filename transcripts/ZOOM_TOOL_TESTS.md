@@ -33,8 +33,8 @@ _Last reviewed: 2026-04-25_
 - **Clamp-state grayed cursors** — at `min_zoom` / `max_zoom`,
   the spec calls for grayed plus / minus glyphs. Phase 1 still
   shows the active glyph; clicks silently no-op at the boundary.
-- **Flask** — tool not implemented. The Flask app has no canvas
-  subsystem (per `[Flask Tspan deferred]` memory).
+- **Flask** — the tool does not zoom. The Flask app's canvas has no pan
+  or zoom, and its engine has none of the `doc.zoom.*` effects.
 
 ---
 
