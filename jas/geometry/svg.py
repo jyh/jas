@@ -785,8 +785,8 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                   fill=fill, stroke=stroke, opacity=opacity, transform=transform,
                   name=name, id=eid):
             # Both or neither: a reader takes one alone for both.
-            rx_text = _fmt(_px(rx)) if rx > 0 else "0"
-            ry_text = _fmt(_px(ry)) if ry > 0 else "0"
+            rx_text = _fmt(_px(rx))
+            ry_text = _fmt(_px(ry))
             rxy = (
                 f' rx="{rx_text}" ry="{ry_text}"'
                 if rx_text != "0" or ry_text != "0"
@@ -3441,7 +3441,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 v = float(s)
             except ValueError:
                 return None
-            return v if math.isfinite(v) else None
+            return v if math.isfinite(v) and v >= 0.0 else None
 
         rx_raw, ry_raw = opt_r("rx"), opt_r("ry")
         if rx_raw is not None and ry_raw is None:
@@ -5938,6 +5938,14 @@ def _settle_node(
                     _settle_remake(node, p, lambda s, h=here.tall, f=here.font: _flatten_svg_length_px(s, h, f))
                 _settle_remake(node, "r", lambda s, d=diagonal, f=here.font: _flatten_svg_length_px(s, d, f))
                 if local in ("rect", "ellipse"):
+                    for attr in ("rx", "ry"):
+                        raw_r = node.attrib.get(attr)
+                        if raw_r is not None:
+                            try:
+                                if float(raw_r.strip()) < 0.0:
+                                    node.attrib.pop(attr, None)
+                            except ValueError:
+                                pass
                     rx_v = node.attrib.get("rx")
                     ry_v = node.attrib.get("ry")
                     if rx_v is not None and ry_v is None:

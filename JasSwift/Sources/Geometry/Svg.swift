@@ -1340,8 +1340,8 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
 
     case .rect(let v):
         // Both or neither: a reader takes one alone for both.
-        let rxText = v.rx > 0 ? fmt(px(v.rx)) : "0"
-        let ryText = v.ry > 0 ? fmt(px(v.ry)) : "0"
+        let rxText = fmt(px(v.rx))
+        let ryText = fmt(px(v.ry))
         let rxy = rxText != "0" || ryText != "0" ? " rx=\"\(rxText)\" ry=\"\(ryText)\"" : ""
         return "\(indent)<rect x=\"\(fmt(px(v.x)))\" y=\"\(fmt(px(v.y)))\"" +
             " width=\"\(fmt(px(v.width)))\" height=\"\(fmt(px(v.height)))\"" +

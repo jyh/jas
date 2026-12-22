@@ -17,7 +17,7 @@ def test_svg_one_radius_corpus():
     with open(FIXTURE_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) >= 14
+    assert len(cases) >= 18
 
     wrong = []
     for c in cases:
