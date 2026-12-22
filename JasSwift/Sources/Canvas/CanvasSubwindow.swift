@@ -3012,6 +3012,7 @@ private func drawArtboardLabels(_ ctx: CGContext, _ doc: Document) {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11),
             .foregroundColor: NSColor(cgColor: artboardLabelColor) ?? .lightGray,
+            .paragraphStyle: ltrParagraphStyle,
         ]
         let size = label.size(withAttributes: attrs)
         // Sit label just above the top-left corner.

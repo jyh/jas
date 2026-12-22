@@ -15,7 +15,7 @@ func renderedTextWidth(_ s: String, family: String, weight: String, style: Strin
     // regular width, where Georgia-Italic is 80.477), 2 runs in 20 locally.
     return withFontLookup {
         let font = faceOf(family, weight: cssWeight(weight), italic: ["italic", "oblique"].contains(style), size: CGFloat(size)).font
-        return Double(NSAttributedString(string: s, attributes: [.font: font]).size().width)
+        return Double(NSAttributedString(string: s, attributes: [.font: font, .paragraphStyle: ltrParagraphStyle]).size().width)
     }
     #else
     return Double(s.count) * size * approxCharWidthFactor
@@ -89,6 +89,16 @@ func weightDistance(_ asked: Int, _ has: Int) -> (Int, Int) {
 /// A face of a family: its file's own weight, what the system says of it, and how to make it.
 private struct FamilyFace { let weight: Int, traits: CTFontSymbolicTraits, descriptor: CTFontDescriptor }
 
+/// SVG's default `direction: ltr` base writing direction for Core Text and
+/// AppKit sizing (row 681). Without it Core Text infers RTL base direction when
+/// a line begins with Hebrew or Arabic (reversing mixed runs against Chrome)
+/// and `NSAttributedString.size()` drops trailing spaces after RTL letters.
+nonisolated(unsafe) let ltrParagraphStyle: NSParagraphStyle = {
+    let style = NSMutableParagraphStyle()
+    style.baseWritingDirection = .leftToRight
+    return style.copy() as! NSParagraphStyle
+}()
+
 /// A face as letters are drawn in it. A slant that the family has not is in the font
 /// itself; a bold that it has not is a thicker line.
 public struct DrawnFace {
@@ -96,7 +106,11 @@ public struct DrawnFace {
 
     /// What a line of letters says to be drawn in it.
     func attributes(_ color: NSColor) -> [NSAttributedString.Key: Any] {
-        var said: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        var said: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: ltrParagraphStyle,
+        ]
         // In hundredths of the size, and below 0 as the inside is filled too.
         if thicker { said[.strokeWidth] = -100.0 / 32 }
         return said
