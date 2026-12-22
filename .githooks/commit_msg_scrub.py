@@ -40,7 +40,8 @@ GATE_PATH = "scripts/check_commit_trailers.py"
 # refusing every commit on such a branch would be a correct rule enforced at a
 # useless moment. These are read-only lookups of the SAME file -- the patterns
 # still have exactly one source.
-FALLBACK_REFS = ("origin/main", "main")
+# Full names: a tag called `main` or `origin/main` is read before the branch (saltbench #534's class; prove_commit_msg_scrub.sh PHASE 8b).
+FALLBACK_REFS = ("refs/remotes/origin/main", "refs/heads/main")
 
 
 def _exec_source(src: str, origin: str):

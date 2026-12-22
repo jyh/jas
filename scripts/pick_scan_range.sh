@@ -112,6 +112,7 @@ outer_sum() {
 self_test() {
   fails=0
   tmp=$(mktemp -d) || return 1
+  trap 'rm -rf -- "${tmp:?}"' EXIT   # every way out, the early ones too
   here=$(pwd)
 # ---- plant the OUTER repository and the VICTIM, then drop (see the block above) ----------------------------------------
 OUTER="$tmp/outer"
@@ -269,7 +270,6 @@ drop_git_env
   [ "$(outer_sum)" = "$OUTER_BEFORE" ] \
     || { echo "FAIL: the self-test WROTE to the OUTER repository planted before the first drop: a git call before the victim's export inherited GIT_*" >&2; fails=$((fails + 1)); }
   cd "$here" || return 1
-  rm -rf "$tmp"
   if [ "$fails" -ne 0 ]; then
     echo "pick_scan_range SELF-TEST: $fails failure(s)" >&2
     return 1
