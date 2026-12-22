@@ -140,14 +140,19 @@ def as_run(cmd: str, python3_ok: bool) -> str:
 # lane_report.py names "cargo" only to explain an absent toolchain, and this
 # file names it in its own needle, so both read as builders and were skipped
 # (this tool's own --self-test step never ran here until 2026-11-19).
-_CARGO_ARGV = "[" + '"cargo",'  # built, so this file does not spell its own needle
+# The cross-language drivers ask `lane_report.py` for their tool, which builds it; that
+# file holds the argv and is no builder itself, because its own step builds nothing.
+_CARGO_ARGV = "[" + '"cargo",'  # built, so this file does not spell its own needles
+_ASKS_FOR_A_TOOL = "lane_report." + "rust_tool("
+_IS_THE_HELPER = "def " + "rust_tool("
 
 
 def calls_cargo(script: Path) -> bool:
     try:
-        return _CARGO_ARGV in script.read_text(encoding="utf-8", errors="replace")
+        text = script.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
+    return _ASKS_FOR_A_TOOL in text or (_CARGO_ARGV in text and _IS_THE_HELPER not in text)
 
 
 def partition(cmds: list[str], is_cargo, with_cargo: bool) -> tuple[list[str], list[str]]:
@@ -344,7 +349,8 @@ def self_test() -> int:
     check(any("check_cbindgen_freshness" in c for c in live),
           "control: the list holds check_cbindgen_freshness (the #966 miss)")
     builders = {script_of(c) for c in live if calls_cargo(ROOT / "scripts" / script_of(c))}
-    check("cross_language_algorithms.py" in builders and "check_native_core_tests.py" in builders,
+    check({"cross_language_algorithms.py", "cross_language_commutativity.py", "cross_language_workspace.py",
+           "check_native_core_tests.py"} <= builders,
           f"control: the live builders include the cargo-run scripts: {sorted(builders)}")
     check(not builders & {"run_test_yml_steps.py", "lane_report.py"},
           f"a script naming cargo without running it is not skipped: {sorted(builders)}")
