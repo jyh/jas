@@ -120,6 +120,41 @@ fn an_oval_on_a_stroke_is_drawn_through_its_mask() {
             "a filled head hides nothing, so no white is under the layer: {filled:?}");
 }
 
+/// A gradient that repeats is said again as far as its shape is painted: a fill to
+/// its box, a stroke past it, an oval in its own frame. (The colours are asked from
+/// the pixels: `paint/spreads.json`.)
+#[test]
+fn a_repeated_gradient_is_said_as_far_as_the_shape_is_painted() {
+    use crate::painter::Brush;
+    use crate::geometry::element::SpreadMethod;
+    let brush_of = |fill: bool, g: Gradient| -> Brush {
+        let mut e = rect(0.0, 0.0, 100.0, 100.0, Some(Fill::new(Color::BLACK)), (!fill).then(|| Stroke::new(Color::BLACK, 40.0)));
+        let Element::Rect(r) = &mut e else { panic!("a rect") };
+        if fill { r.fill_gradient = Some(Box::new(g)) } else { (r.fill, r.stroke_gradient) = (None, Some(Box::new(g))) }
+        let mut rec = RecordingPainter::new();
+        emit_element(&mut rec, &e, 1.0);
+        rec.commands().iter().find_map(|c| match c {
+            Command::FillRect { brush, .. } | Command::StrokeRect { brush, .. } | Command::FillPath { brush, .. } if !matches!(brush, Brush::Solid(_)) => Some(brush.clone()),
+            _ => None,
+        }).expect("a gradient")
+    };
+    let stops = |last: f64| [0.0, last].map(|location| GradientStop { location, ..radial_grad().stops[0] }).to_vec();
+    // The box's line is 141.4 long, so one length is 14.1 and the box from 0 to 100 has 7.07 of them.
+    let line = |fill| match brush_of(fill, Gradient { gtype: GradientType::Linear, angle: 0.0, stops: stops(10.0), spread_method: SpreadMethod::Repeat, ..Default::default() }) {
+        Brush::Linear(l) => l,
+        other => panic!("a line, not {other:?}"),
+    };
+    let (fill, stroke) = (line(true), line(false));
+    assert!(fill.x0 <= 0.0 && fill.x1 >= 100.0 && fill.stops.len() > 14, "a fill: {} to {}, {} stops", fill.x0, fill.x1, fill.stops.len());
+    assert!(stroke.x0 <= -20.0 && stroke.x1 >= 120.0, "a stroke 20 past the box: {} to {}", stroke.x0, stroke.x1);
+    // An oval a tenth as high as it is wide: ten of the box's corners' height more, in its frame.
+    let oval = |aspect_ratio| match brush_of(true, Gradient { gtype: GradientType::Radial, aspect_ratio, stops: stops(100.0), spread_method: SpreadMethod::Repeat, ..Default::default() }) {
+        Brush::Radial(r) => r.stops.len() / 2,
+        other => panic!("a radial, not {other:?}"),
+    };
+    assert_eq!((oval(100.0), oval(10.0)), (2, 11), "the corner is on circle 1.4, and on oval 10.05");
+}
+
 /// A radial is as wide as its radius says, an oval's frame says the rest, and
 /// one from a file of before is the circle that it was. (The colours are asked
 /// from the pixels: `paint/radials.json`.)

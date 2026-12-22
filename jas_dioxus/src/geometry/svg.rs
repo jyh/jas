@@ -7360,6 +7360,22 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// A radial of ours that repeats, its last stop at 80 and its focus moved: the
+    /// file says one length of it, so its circle is that far out from the focus.
+    #[test]
+    fn a_repeated_radial_whose_last_stop_is_short_is_saved_as_one_length() {
+        let stop = |location: f64, color: Color| GradientStop { color, opacity: 100.0, location, midpoint_to_next: 50.0 };
+        let g = Gradient {
+            gtype: GradientType::Radial, radius: 50.0, center_x: 0.5, center_y: 0.5, focus_x: Some(0.4), focus_y: Some(0.5),
+            stops: vec![stop(0.0, Color::WHITE), stop(80.0, Color::BLACK)], spread_method: SpreadMethod::Repeat, ..Gradient::default()
+        };
+        let xml = standard_gradient_xml("g", &g, (0.0, 0.0, 75.0, 75.0)).expect("a radial");
+        // The box is 100 pixels: focus 40, centre 50, radius 25. Four fifths of the way: centre 48, radius 20.
+        for said in ["cx=\"48\"", "cy=\"50\"", "r=\"20\"", "fx=\"40\"", "spreadMethod=\"repeat\"", "offset=\"0\"", "offset=\"1\""] {
+            assert!(xml.contains(said), "{said} in {xml}");
+        }
+    }
+
     /// I1b-2b: a radial gradient is saved centred on the painter's box with
     /// the radius the painter draws, so it re-imports with the same radius.
     /// It is on a STROKE, which is written `stroke="url(#…) <colour>"`.
