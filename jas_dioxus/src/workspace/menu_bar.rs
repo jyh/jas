@@ -1112,9 +1112,11 @@ mod tests {
         use crate::tools::tool::KeyMods;
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "text_session/edit_commands.json"))).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 14, "the corpus shrank");
         let mut wrong = vec![];
         use crate::tools::tool::ToolKind;
-        for (c, kind) in corpus["cases"].as_array().unwrap().iter()
+        for (c, kind) in cases.iter()
             .flat_map(|c| [(c, ToolKind::Type), (c, ToolKind::TypeOnPath)]) {
             for door in ["key", "menu"] {
                 let mut st = state_on(include_str!("../../../test_fixtures/svg/rect_with_stroke.svg"));
