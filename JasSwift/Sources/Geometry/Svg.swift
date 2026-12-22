@@ -4405,7 +4405,7 @@ public func svgToDocument(_ svg: String) -> Document {
         // SVG has no artboards concept — return with empty artboards
         // so the load-time invariant repair (at the app layer) can
         // seed a default on actual file open.
-        return Document(layers: [Layer(children: [])], artboards: [])
+        return Document(layers: [Layer(name: "Layer", children: [])], artboards: [])
     }
 
     applyCssOnly(root)
