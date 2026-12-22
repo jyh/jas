@@ -1272,6 +1272,11 @@ pub fn App() -> Element {
                selection outline is set inline by render_color_swatch
                and wins via the inline style precedence. */
             .jas-swatch-tile:hover {{ outline: 1px solid var(--jas-accent, #4a90d9); outline-offset: -1px; }}
+            /* A text button (Make Mask, a dialog's OK and Cancel) wears the
+               theme. With no rule it was the browser's own, white in a dark
+               panel (row 666). A spec's own style wins, being inline. */
+            .jas-text-button {{ background-color: var(--jas-button-checked, #505050); color: var(--jas-text, #ccc); border: 1px solid var(--jas-border, #555); border-radius: 4px; padding: 2px 10px; }}
+            .jas-text-button:hover {{ border-color: var(--jas-accent, #4a90d9); }}
             /* Keyboard focus ring for icon-buttons, plain buttons,
                number-inputs, and any widget that opts in with
                class="jas-focusable" — shown for KEYBOARD navigation ONLY.

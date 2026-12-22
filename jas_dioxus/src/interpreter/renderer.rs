@@ -4639,9 +4639,9 @@ fn render_button(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     });
 
     if let Some(handler) = on_click {
-        rsx! { button { id: "{id}", class: "jas-focusable", style: "{disabled_style}{style}", onclick: handler, "{label}" } }
+        rsx! { button { id: "{id}", class: "jas-focusable jas-text-button", style: "{disabled_style}{style}", onclick: handler, "{label}" } }
     } else {
-        rsx! { button { id: "{id}", class: "jas-focusable", style: "{disabled_style}{style}", "{label}" } }
+        rsx! { button { id: "{id}", class: "jas-focusable jas-text-button", style: "{disabled_style}{style}", "{label}" } }
     }
 }
 
@@ -19495,6 +19495,24 @@ mod tile_and_cell_tests {
 #[cfg(test)]
 mod path_b_scrollbar_tests {
     use super::{path_b_avail_w, planned_leaf_node, planned_leaf_style, PATH_B_DOCK_W};
+
+    /// Row 666: a text button wears the theme: both of its forms name the class,
+    /// and the stylesheet gives that class a face, its words and its edge, each a
+    /// colour of the theme.
+    #[test]
+    fn a_text_button_wears_the_theme() {
+        let from = |src: &'static str, start: &str, end: &str| -> &'static str {
+            let at = src.find(start).unwrap_or_else(|| panic!("{start} is not there"));
+            &src[at..at + src[at..].find(end).unwrap()]
+        };
+        let button = from(include_str!("renderer.rs"), "\nfn render_button(", "\n}\n");
+        assert_eq!(button.matches("button { id:").count(), 2);
+        assert_eq!(button.matches("class: \"jas-focusable jas-text-button\"").count(), 2);
+        let rule = from(include_str!("../workspace/app.rs"), ".jas-text-button {{", "}}");
+        for part in ["background-color: var(--jas-", "color: var(--jas-text", "border: 1px solid var(--jas-border"] {
+            assert!(rule.contains(part), "{part} is not in {rule}");
+        }
+    }
 
     /// Row 665: a planned field with no width of its own is as wide as its place.
     #[test]
