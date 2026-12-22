@@ -717,10 +717,25 @@ def element_svg(elem: Element, indent: str = "") -> str:
     return _element_svg(elem, indent)
 
 
+def _gradient_attrs(elem: Element) -> str:
+    """Serialize an element's gradients as `jas:fill-gradient` / `jas:stroke-gradient`
+    (mirroring Rust `svg::gradient_attrs`)."""
+    from geometry.test_json import gradient_json
+
+    s = ""
+    fg = getattr(elem, "fill_gradient", None)
+    if fg is not None:
+        s += f' jas:fill-gradient="{escape(gradient_json(fg), {chr(34): "&quot;"})}"'
+    sg = getattr(elem, "stroke_gradient", None)
+    if sg is not None:
+        s += f' jas:stroke-gradient="{escape(gradient_json(sg), {chr(34): "&quot;"})}"'
+    return s
+
+
 def _element_svg(elem: Element, indent: str) -> str:
     mask_attr = _export_mask_attr(elem)
     out = _element_svg_body(elem, indent)
-    attrs = _kept_attrs(elem) + mask_attr
+    attrs = _gradient_attrs(elem) + _kept_attrs(elem) + mask_attr
     if not attrs and getattr(elem, "blend_mode", BlendMode.NORMAL) == BlendMode.NORMAL:
         return out
     # Right after the tag's name, where the apps put it.
@@ -2212,26 +2227,55 @@ def _oval_axes(m: Transform, r: float) -> tuple[float, float, float]:
     return first * r, det / first * r if first > 0.0 else 0.0, (turn + 180.0 if turn <= -90.0 else turn) + 0.0
 
 
-def _attach_std_gradients(here: dict[str, str], elem: Element) -> Element:
-    if not _ACTIVE_STD_GRADIENTS:
-        return elem
+def _reject_json_constant(c: str):
+    raise ValueError(f"Non-standard JSON constant: {c}")
+
+
+def _parse_jas_gradient_attr(node: ET.Element, name: str) -> Gradient | None:
+    raw = _jas_get(node, name)
+    if not raw:
+        return None
+    from geometry.test_json import parse_gradient
+    try:
+        return parse_gradient(json.loads(raw, parse_constant=_reject_json_constant))
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element) -> Element:
+    """Attach `jas:fill-gradient` / `jas:stroke-gradient` (lossless record wins)
+    or fall back to standard SVG `url(#id)` gradients (mirroring Rust
+    `svg::apply_gradient_attrs`)."""
     if not hasattr(elem, "fill_gradient") and not hasattr(elem, "stroke_gradient"):
         return elem
-    bbox = _gradient_bbox(elem)
-    fill_raw = here.get("fill")
-    if fill_raw and hasattr(elem, "fill_gradient"):
-        gid = _paint_url_id(fill_raw)
-        if gid and gid in _ACTIVE_STD_GRADIENTS:
-            g = _std_gradient_to_jas(_ACTIVE_STD_GRADIENTS[gid], bbox)
-            if g is not None:
-                elem = with_fill_gradient(elem, g)
-    stroke_raw = here.get("stroke")
-    if stroke_raw and hasattr(elem, "stroke_gradient"):
-        gid = _paint_url_id(stroke_raw)
-        if gid and gid in _ACTIVE_STD_GRADIENTS:
-            g = _std_gradient_to_jas(_ACTIVE_STD_GRADIENTS[gid], bbox)
-            if g is not None:
-                elem = with_stroke_gradient(elem, g)
+    bbox: tuple[float, float, float, float] | None = None
+
+    def _std(prop: str) -> Gradient | None:
+        nonlocal bbox
+        if not _ACTIVE_STD_GRADIENTS:
+            return None
+        raw = here.get(prop)
+        if not raw:
+            return None
+        gid = _paint_url_id(raw)
+        if not gid or gid not in _ACTIVE_STD_GRADIENTS:
+            return None
+        if bbox is None:
+            bbox = _gradient_bbox(elem)
+        return _std_gradient_to_jas(_ACTIVE_STD_GRADIENTS[gid], bbox)
+
+    if hasattr(elem, "fill_gradient"):
+        fg = _parse_jas_gradient_attr(node, "fill-gradient")
+        if fg is None:
+            fg = _std("fill")
+        if fg is not None:
+            elem = with_fill_gradient(elem, fg)
+    if hasattr(elem, "stroke_gradient"):
+        sg = _parse_jas_gradient_attr(node, "stroke-gradient")
+        if sg is None:
+            sg = _std("stroke")
+        if sg is not None:
+            elem = with_stroke_gradient(elem, sg)
     return elem
 
 
@@ -3260,7 +3304,7 @@ def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) ->
     elem = _parse_element_body(node, inh)
     if elem is None:
         return None
-    elem = _attach_std_gradients(_resolve_node_paint(node, inh), elem)
+    elem = _apply_gradient_attrs(node, _resolve_node_paint(node, inh), elem)
     mode, visibility = _blend_mode(node), _visibility(node)
     if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
         elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
