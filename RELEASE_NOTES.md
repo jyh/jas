@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — letter-spacing follows each grapheme cluster, not each codepoint (every app and PDF)
+
+**Affects:** Saved drawings with non-zero `letter-spacing` (or numeric `kerning`) on text containing multi-codepoint grapheme clusters — decomposed accents (`e` + combining acute), Hebrew vowel points, ZWJ emoji sequences, or Indic conjuncts (`क्षि`).
+
+**What changed.** Rust layout, canvas wrapping, type-on-a-path, PDF glyph placement, and the Python reference added `letter-spacing` once per Unicode scalar instead of once per extended grapheme cluster (UAX #29), shifting bounds, caret positions, centred lines, line wraps, and printed PDF glyphs by one extra spacing per combining mark or cluster member (Mac Swift/CoreText already counted grapheme clusters). All active ports and PDF export now apply letter-spacing once per extended grapheme cluster, matching Chrome; text with zero letter-spacing is unchanged.
+
+**Pinned by:** `test_fixtures/text_bounds/letter_spacing_graphemes.json` (read by Rust, Swift, and Python), `pdf_letter_spacing_follows_grapheme_clusters_like_canvas`, and `caret_after_decomposed_accent_matches_chrome_with_letter_spacing` (Rust).
+
 ## 2026-12-22 — a number that ends in a point is no number, and a path in CSS is taken whole or not at all (every app)
 
 **Affects:** SVG files edited by hand, or from other programs, with a number such as `30.`

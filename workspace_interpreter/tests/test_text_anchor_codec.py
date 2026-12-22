@@ -472,3 +472,60 @@ def test_styled_point_text_bounds_follow_the_law():
         assert abs(by - want_t) < 1e-4, f"{name}: top {by}, want {want_t}"
         assert abs(bw - want_w) < 1e-4, f"{name}: width {bw}, want {want_w}"
         assert abs(bh - want_h) < 1e-4, f"{name}: height {bh}, want {want_h}"
+
+
+def test_letter_spacing_follows_grapheme_clusters():
+    """Runs test_fixtures/text_bounds/letter_spacing_graphemes.json across all three ports."""
+    fixture_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "test_fixtures",
+        "text_bounds",
+        "letter_spacing_graphemes.json",
+    )
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        fx = json.load(f)
+
+    spacing_em = fx["spacing_em"]
+    font_size_svg = fx["font_size_svg"]
+    cases = fx["cases"]
+    assert len(cases) >= 6
+
+    def load_text(text: str, ls: str = "", anchor: str = ""):
+        attrs = f'x="16" y="64" font-family="Arial" font-size="{font_size_svg}"'
+        if ls:
+            attrs += f' letter-spacing="{ls}"'
+        if anchor:
+            attrs += f' text-anchor="{anchor}"'
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" '
+            f'viewBox="0 0 400 400" width="400" height="400"><g><text {attrs}>{text}</text></g></svg>'
+        )
+        return svg_to_document(svg).layers[0].children[0]
+
+    for c in cases:
+        name = c["name"]
+        text = c["text"]
+        want_spacings = c["expected_spacings"]
+        plain = load_text(text)
+        zero = load_text(text, ls="0em")
+        spaced = load_text(text, ls=f"{spacing_em}em")
+        assert zero.bounds() == plain.bounds(), f"{name}: 0em must equal unspaced bit-for-bit"
+
+        spacing_px = spacing_em * spaced.font_size
+        plain_w = plain.bounds()[2]
+        spaced_w = spaced.bounds()[2]
+        got_spacings = (spaced_w - plain_w) / spacing_px
+        assert abs(got_spacings - want_spacings) < 1e-6, (
+            f"{name}: spacings={got_spacings}, want {want_spacings} "
+            f"(plain_w={plain_w}, spaced_w={spaced_w}, spacing_px={spacing_px})"
+        )
+
+        # Centred line's left shifts by half the added spacing.
+        mid_plain = load_text(text, anchor="middle")
+        mid_spaced = load_text(text, ls=f"{spacing_em}em", anchor="middle")
+        want_shift = -0.5 * want_spacings * spacing_px
+        got_shift = mid_spaced.bounds()[0] - mid_plain.bounds()[0]
+        assert abs(got_shift - want_shift) < 1e-6, (
+            f"{name}: middle anchor shift={got_shift}, want {want_shift}"
+        )
+

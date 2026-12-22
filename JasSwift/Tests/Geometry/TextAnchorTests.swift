@@ -218,3 +218,69 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         #expect(abs(bh - wantH) < 1e-3, "\(name): height \(bh), want \(wantH)")
     }
 }
+
+/// Runs `test_fixtures/text_bounds/letter_spacing_graphemes.json` — letter-spacing
+/// follows extended grapheme clusters (UAX #29), not Unicode scalars, across
+/// point bounds (`movedLettersBox`), `textPerCharWidths`, area `paintedBox`, and CoreText `.kern`.
+@Test func letterSpacingFollowsGraphemeClusters() throws {
+    let fx = try readFixture("text_bounds/letter_spacing_graphemes.json")
+    let spacingEm = try #require(fx["spacing_em"] as? Double)
+    let fontSizeSvg = try #require(fx["font_size_svg"] as? String)
+    let cases = try #require(fx["cases"] as? [[String: Any]])
+    #expect(cases.count >= 6)
+
+    func loadText(_ text: String, ls: String = "", anchor: String = "") -> Text {
+        var attrs = "x=\"16\" y=\"64\" font-family=\"Arial\" font-size=\"\(fontSizeSvg)\""
+        if !ls.isEmpty { attrs += " letter-spacing=\"\(ls)\"" }
+        if !anchor.isEmpty { attrs += " text-anchor=\"\(anchor)\"" }
+        let doc = svgToDocument(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\" width=\"400\" height=\"400\"><g><text \(attrs)>\(text)</text></g></svg>"
+        )
+        guard case .text(let t) = doc.layers[0].children[0] else {
+            fatalError("expected Text")
+        }
+        return t
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let text = try #require(c["text"] as? String)
+        let wantSpacings = Double(try #require(c["expected_spacings"] as? Int))
+        let lsAttr = "\(spacingEm)em"
+
+        let plain = loadText(text)
+        let zero = loadText(text, ls: "0em")
+        let spaced = loadText(text, ls: lsAttr)
+
+        // 0-spacing control: bit-for-bit identical to unspaced.
+        #expect(Element.text(zero).bounds == Element.text(plain).bounds, "\(name): 0em must equal unspaced")
+
+        let spacingPx = spacingEm * spaced.fontSize
+        let plainW = Element.text(plain).bounds.2
+        let spacedW = Element.text(spaced).bounds.2
+        let gotSpacings = (spacedW - plainW) / spacingPx
+        #expect(abs(gotSpacings - wantSpacings) < 1e-4, "\(name): bounds spacings=\(gotSpacings), want \(wantSpacings)")
+
+        // Centred line's left shifts by half the added grapheme spacing.
+        let midPlain = loadText(text, anchor: "middle")
+        let midSpaced = loadText(text, ls: lsAttr, anchor: "middle")
+        let wantShift = -0.5 * wantSpacings * spacingPx
+        let gotShift = Element.text(midSpaced).bounds.0 - Element.text(midPlain).bounds.0
+        #expect(abs(gotShift - wantShift) < 1e-4, "\(name): middle shift=\(gotShift), want \(wantShift)")
+
+        // textPerCharWidths (CanvasSubwindow.swift:1429)
+        let wNoLig = textPerCharWidths(plain.tspans, element: plain, spacing: 0.0)
+        let wSpaced = textPerCharWidths(spaced.tspans, element: spaced, spacing: spacingPx)
+        let perCharSpacings = (wSpaced.reduce(0, +) - wNoLig.reduce(0, +)) / spacingPx
+        #expect(abs(perCharSpacings - wantSpacings) < 1e-4, "\(name): textPerCharWidths spacings=\(perCharSpacings), want \(wantSpacings)")
+
+        // Area text paintedBox (Element.swift:2644): box wide enough for grapheme-spaced
+        // line must NOT wrap onto a second line.
+        let wrapW = plainW + (wantSpacings + 0.5) * spacingPx
+        var areaPlain = plain; areaPlain.width = wrapW; areaPlain.height = 1.0
+        var areaSpaced = spaced; areaSpaced.width = wrapW; areaSpaced.height = 1.0
+        let pbPlain = try #require(paintedBox(.text(areaPlain), NullResolver()))
+        let pbSpaced = try #require(paintedBox(.text(areaSpaced), NullResolver()))
+        #expect(abs(pbSpaced.height - pbPlain.height) < 1e-4, "\(name): area paintedBox wrapped unexpectedly (plainH=\(pbPlain.height), spacedH=\(pbSpaced.height))")
+    }
+}
