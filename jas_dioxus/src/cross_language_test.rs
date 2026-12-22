@@ -2242,10 +2242,11 @@ pub(crate) mod tests {
         out
     }
 
-    #[cfg(feature = "web")]
     /// Row 633: cutting a path carrying a radial gradient keeps its colours in
     /// place — judged directly by the printed picture before the cut, away from
-    /// the eraser's bite. Swift twin: `pathEraserRadialKeepsPictureBeforeCut`.
+    /// the eraser's bite. Runs natively (no `web` gate) via `path_erase_at_rect`;
+    /// the full gesture-runner replay is also pinned in `gesture_corpus`.
+    /// Swift twin: `pathEraserRadialKeepsPictureBeforeCut`.
     #[test]
     fn path_eraser_radial_keeps_picture_before_cut() {
         let cases: Vec<serde_json::Value> =
@@ -2257,10 +2258,17 @@ pub(crate) mod tests {
             doc.artboards = vec![board];
             doc
         };
-        let before_doc = with_board(test_json_to_document(&read_fixture(&format!(
+        let setup_doc = test_json_to_document(&read_fixture(&format!(
             "expected/{}", tc["setup_test_json"].as_str().unwrap()
-        ))));
-        let after_model = run_gesture_model(tc);
+        )));
+        let before_doc = with_board(setup_doc.clone());
+        let mut after_model = Model::new(setup_doc, None);
+        let evs = tc["events"].as_array().unwrap();
+        let x0 = evs[0]["x"].as_f64().unwrap();
+        let y0 = evs[0]["y"].as_f64().unwrap();
+        let x1 = evs[1]["x"].as_f64().unwrap();
+        let y1 = evs[1]["y"].as_f64().unwrap();
+        crate::interpreter::effects::path_erase_at_rect(&mut after_model, x0, y0, x1, y1, 2.0);
         assert_eq!(
             after_model.document().layers[0].children().map_or(0, |c| c.len()), 2,
             "the eraser must sever the radial V-path into two fragments"
