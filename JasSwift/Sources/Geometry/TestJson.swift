@@ -1085,14 +1085,24 @@ private func parseF(_ v: Any?) -> Double {
 
 private func parseColor(_ v: Any?) -> Color {
     guard let d = v as? [String: Any] else { return Color(r: 0, g: 0, b: 0, a: 1) }
+    // Missing or non-numeric alpha defaults to opaque (1.0), matching Rust
+    // and Python. Explicit `"a": 0` stays 0.0; reject JSON booleans which
+    // JSONSerialization bridges to NSNumber.
+    let rawA = d["a"]
+    let a: Double
+    if let n = rawA as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
+        a = n.doubleValue
+    } else {
+        a = 1.0
+    }
     let space = d["space"] as? String ?? "rgb"
     switch space {
     case "hsb":
-        return .hsb(h: parseF(d["h"]), s: parseF(d["s"]), b: parseF(d["b"]), a: parseF(d["a"]))
+        return .hsb(h: parseF(d["h"]), s: parseF(d["s"]), b: parseF(d["b"]), a: a)
     case "cmyk":
-        return .cmyk(c: parseF(d["c"]), m: parseF(d["m"]), y: parseF(d["y"]), k: parseF(d["k"]), a: parseF(d["a"]))
+        return .cmyk(c: parseF(d["c"]), m: parseF(d["m"]), y: parseF(d["y"]), k: parseF(d["k"]), a: a)
     default:
-        return Color(r: parseF(d["r"]), g: parseF(d["g"]), b: parseF(d["b"]), a: parseF(d["a"]))
+        return Color(r: parseF(d["r"]), g: parseF(d["g"]), b: parseF(d["b"]), a: a)
     }
 }
 

@@ -2423,6 +2423,35 @@ fn run_doc_effect(
                 artboard_probe_hit(model, store, ctx, x, y, shift, cmd, alt);
             }
         }
+        "doc.gradient.probe_hit" => {
+            // The Gradient tool's press (GRADIENT_TOOL.md, *Hit test*): the
+            // handle under the page point (x, y), within `reach` screen
+            // points of it, to tool.gradient.handle, or null.
+            if let serde_json::Value::Object(args) = spec {
+                let p = (eval_number(args.get("x"), store, ctx), eval_number(args.get("y"), store, ctx));
+                let reach = eval_number(args.get("reach"), store, ctx) / model.zoom_level;
+                let alt = eval_bool(args.get("alt"), store, ctx);
+                let fill = store.get("fill_on_top").as_bool().unwrap_or(true);
+                let hit = crate::interpreter::gradient_tool::handle_at(model.document(), fill, p, reach, alt);
+                store.set_tool("gradient", "handle", hit.map_or(serde_json::Value::Null, |h| serde_json::json!(h.name())));
+            }
+        }
+        "doc.gradient.drag" => {
+            // What a drag from the press to (x, y) says, onto the document as
+            // it was at the press. `handle` null: the drag began on none.
+            if let serde_json::Value::Object(args) = spec {
+                let press = (eval_number(args.get("press_x"), store, ctx), eval_number(args.get("press_y"), store, ctx));
+                let p = (eval_number(args.get("x"), store, ctx), eval_number(args.get("y"), store, ctx));
+                let reach = eval_number(args.get("reach"), store, ctx) / model.zoom_level;
+                let shift = eval_bool(args.get("shift"), store, ctx);
+                let fill = store.get("fill_on_top").as_bool().unwrap_or(true);
+                let handle = match args.get("handle").and_then(|v| v.as_str()).map(|e| eval_expr(e, store, ctx)) {
+                    Some(Value::Str(name)) => crate::algorithms::gradient_handles::Handle::named(&name),
+                    _ => None,
+                };
+                crate::interpreter::gradient_tool::drag_to(model, fill, handle, press, p, shift, reach);
+            }
+        }
         "doc.path.probe_partial_hit" => {
             // Partial Selection tool's press-time dispatcher. Hit-test
             // priority:

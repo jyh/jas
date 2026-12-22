@@ -2,6 +2,7 @@ pub mod align;
 pub mod arrangement;
 pub mod arrow_trim;
 pub mod arrowheads;
+pub mod gradient_handles;
 pub mod gradient_remap;
 pub mod gradient_spread;
 pub mod boolean;

@@ -3465,3 +3465,30 @@ private func visName(_ v: Visibility) -> String {
         }
     }
 }
+
+@Test func tspanTextDecorationNonePreservedOnSave() {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g><text x="1" y="9" font-family="sans-serif" font-size="16" text-decoration="underline" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan text-decoration="none">plain</tspan><tspan>under</tspan><tspan text-decoration="line-through">strike</tspan></text></g></svg>
+    """
+    let doc = svgToDocument(svg)
+    guard case .text(let t) = doc.layers[0].children[0] else {
+        Issue.record("expected Text"); return
+    }
+    #expect(t.tspans[0].textDecoration == [])
+    #expect(t.tspans[1].textDecoration == nil)
+    #expect(t.tspans[2].textDecoration == ["line-through"])
+
+    let saved = documentToSvg(doc)
+    #expect(saved.contains(#"<tspan text-decoration="none">plain</tspan>"#))
+    #expect(saved.contains("<tspan>under</tspan>"))
+    #expect(saved.contains(#"<tspan text-decoration="line-through">strike</tspan>"#))
+
+    let reopened = svgToDocument(saved)
+    guard case .text(let rt) = reopened.layers[0].children[0] else {
+        Issue.record("expected Text after reopen"); return
+    }
+    #expect(rt.tspans[0].textDecoration == [])
+    #expect(rt.tspans[1].textDecoration == nil)
+    #expect(rt.tspans[2].textDecoration == ["line-through"])
+    #expect(documentToTestJson(reopened) == documentToTestJson(doc))
+}

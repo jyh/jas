@@ -247,6 +247,41 @@
       "expected": "default"
     },
     {
+      "id": "gradient_idle",
+      "tool": "gradient",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "handle": null },
+      "expected": "crosshair"
+    },
+    {
+      "id": "gradient_over_a_handle",
+      "tool": "gradient",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "idle", "handle": "end" },
+      "expected": "grab"
+    },
+    {
+      "id": "gradient_drags_a_handle",
+      "tool": "gradient",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "handle", "handle": "end" },
+      "expected": "grabbing"
+    },
+    {
+      "id": "gradient_pressed_beside",
+      "tool": "gradient",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "pending", "handle": null },
+      "expected": "crosshair"
+    },
+    {
+      "id": "gradient_drags_anew",
+      "tool": "gradient",
+      "spec_cursor": "crosshair",
+      "state": { "mode": "anew", "handle": null },
+      "expected": "crosshair"
+    },
+    {
       "id": "static_selection",
       "tool": "selection",
       "spec_cursor": "arrow",

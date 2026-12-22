@@ -1,0 +1,1274 @@
+[
+  {
+    "_doc": "The end of a linear pulled straight up: the line stands at 90, whatever way the pointer took.",
+    "name": "gradient_end_turns_the_line",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 97.5,
+        "y": 52.5
+      },
+      {
+        "kind": "move",
+        "x": 81.75,
+        "y": 27.5,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 60.0,
+        "y": 12.5,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 60.0,
+        "y": 12.5
+      }
+    ],
+    "expected_json": "gradient_end_turns_the_line_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The start of a linear, on the other side of the middle.",
+    "name": "gradient_start_turns_the_line",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 22.5,
+        "y": 52.5
+      },
+      {
+        "kind": "move",
+        "x": 48.75,
+        "y": 67.5,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 69.0,
+        "y": 92.5,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 69.0,
+        "y": 92.5
+      }
+    ],
+    "expected_json": "gradient_start_turns_the_line_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Shift holds the line to the nearest 45 degrees.",
+    "name": "gradient_end_with_shift",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 97.5,
+        "y": 52.5
+      },
+      {
+        "kind": "move",
+        "x": 96.75,
+        "y": 36.5,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "move",
+        "x": 90.0,
+        "y": 30.5,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 90.0,
+        "y": 30.5,
+        "shift": true
+      }
+    ],
+    "expected_json": "gradient_end_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A radial's centre, off the middle of its box.",
+    "name": "gradient_center_moves",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 180.0,
+        "y": 60.0
+      },
+      {
+        "kind": "move",
+        "x": 175.5,
+        "y": 49.0,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 165,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 165,
+        "y": 48
+      }
+    ],
+    "expected_json": "gradient_center_moves_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The first half-axis takes its length and its direction from the pointer; the second keeps its proportion.",
+    "name": "gradient_first_axis",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 195.0,
+        "y": 60.0
+      },
+      {
+        "kind": "move",
+        "x": 190.5,
+        "y": 70.0,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 180,
+        "y": 90,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 180,
+        "y": 90
+      }
+    ],
+    "expected_json": "gradient_first_axis_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The second half-axis moves along its own line only.",
+    "name": "gradient_second_axis",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 180.0,
+        "y": 51.0
+      },
+      {
+        "kind": "move",
+        "x": 188.0,
+        "y": 39.5,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 190,
+        "y": 38,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 190,
+        "y": 38
+      }
+    ],
+    "expected_json": "gradient_second_axis_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Alt on the centre pulls the focus off it, and the centre stays.",
+    "name": "gradient_focus_off_the_centre",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 180.0,
+        "y": 60.0,
+        "alt": true
+      },
+      {
+        "kind": "move",
+        "x": 189.0,
+        "y": 50.5,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 192,
+        "y": 51,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 192,
+        "y": 51
+      }
+    ],
+    "expected_json": "gradient_focus_off_the_centre_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A focus let go near the centre goes back to it, and its two fields are gone.",
+    "name": "gradient_focus_back_to_the_centre",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        5
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 75.0,
+        "y": 202.5
+      },
+      {
+        "kind": "move",
+        "x": 72.5,
+        "y": 196.25,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 64,
+        "y": 200,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 64,
+        "y": 200
+      }
+    ],
+    "expected_json": "gradient_focus_back_to_the_centre_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A centre moved carries the focus that stands off it.",
+    "name": "gradient_center_carries_the_focus",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        5
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 60.0,
+        "y": 202.5
+      },
+      {
+        "kind": "move",
+        "x": 55.5,
+        "y": 201.25,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 45,
+        "y": 210,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 45,
+        "y": 210
+      }
+    ],
+    "expected_json": "gradient_center_carries_the_focus_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The rectangle stands in a group that is turned a quarter: its line runs downward on the page, and the pointer goes back through the turn.",
+    "name": "gradient_end_in_a_turned_group",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        3,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 202.5,
+        "y": 187.5
+      },
+      {
+        "kind": "move",
+        "x": 179.25,
+        "y": 152.75,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 150,
+        "y": 128,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 150,
+        "y": 128
+      }
+    ],
+    "expected_json": "gradient_end_in_a_turned_group_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "With the stroke on top the tool edits the stroke, on the rectangle without its stroke width.",
+    "name": "gradient_end_of_a_stroke",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        4
+      ]
+    ],
+    "app_state": {
+      "fill_on_top": false
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 302.434165,
+        "y": 165.0
+      },
+      {
+        "kind": "move",
+        "x": 281.717082,
+        "y": 107.5,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 255,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 255,
+        "y": 60
+      }
+    ],
+    "expected_json": "gradient_end_of_a_stroke_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A drag that is not on a handle: the direction of the drag.",
+    "name": "gradient_linear_anew",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 45,
+        "y": 45
+      },
+      {
+        "kind": "move",
+        "x": 48,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 45,
+        "y": 72,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 45,
+        "y": 72
+      }
+    ],
+    "expected_json": "gradient_linear_anew_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A radial anew: the press is the centre and the pointer the end of the first half-axis.",
+    "name": "gradient_radial_anew",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 165,
+        "y": 45
+      },
+      {
+        "kind": "move",
+        "x": 168,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 165,
+        "y": 75,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 165,
+        "y": 75
+      }
+    ],
+    "expected_json": "gradient_radial_anew_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A solid colour becomes a gradient first: from its own colour to white.",
+    "name": "gradient_solid_is_promoted",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        2
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 45,
+        "y": 130
+      },
+      {
+        "kind": "move",
+        "x": 48,
+        "y": 133,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 75,
+        "y": 130,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 75,
+        "y": 130
+      }
+    ],
+    "expected_json": "gradient_solid_is_promoted_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Several selected: each on its own box, the one in the turned group by its own axes.",
+    "name": "gradient_several_anew",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        3,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 103,
+        "y": 103,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 70,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 70
+      }
+    ],
+    "expected_json": "gradient_several_anew_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A click on a handle changes nothing.",
+    "name": "gradient_click_on_a_handle",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 97.5,
+        "y": 52.5
+      },
+      {
+        "kind": "release",
+        "x": 97.5,
+        "y": 52.5
+      }
+    ],
+    "expected_json": "gradient_click_on_a_handle_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "A click on another shape selects it, and leaves no undo step.",
+    "name": "gradient_click_selects",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 180,
+        "y": 80
+      },
+      {
+        "kind": "release",
+        "x": 181,
+        "y": 81
+      }
+    ],
+    "expected_json": "gradient_click_selects_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "Shift adds the shape to the selection.",
+    "name": "gradient_shift_click_adds",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 180,
+        "y": 80,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 180,
+        "y": 80,
+        "shift": true
+      }
+    ],
+    "expected_json": "gradient_shift_click_adds_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "A near miss of a handle must not lose the handles: a click on an empty place keeps the selection.",
+    "name": "gradient_click_on_nothing",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5
+      },
+      {
+        "kind": "release",
+        "x": 5,
+        "y": 5
+      }
+    ],
+    "expected_json": "gradient_click_on_nothing_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "Nothing selected: a drag does nothing.",
+    "name": "gradient_drag_with_nothing_selected",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [],
+    "events": [
+      {
+        "kind": "press",
+        "x": 5,
+        "y": 5
+      },
+      {
+        "kind": "move",
+        "x": 60,
+        "y": 60,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 60,
+        "y": 60
+      }
+    ],
+    "expected_json": "gradient_drag_with_nothing_selected_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "Escape during the drag: the gradient is as it was at the press, and the moves that follow do nothing.",
+    "name": "gradient_escape_takes_it_back",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 97.5,
+        "y": 52.5
+      },
+      {
+        "kind": "move",
+        "x": 60.0,
+        "y": 12.5,
+        "dragging": true
+      },
+      {
+        "kind": "key",
+        "key": "Escape"
+      },
+      {
+        "kind": "move",
+        "x": 60.0,
+        "y": 92.5,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 60.0,
+        "y": 92.5
+      }
+    ],
+    "expected_json": "gradient_escape_takes_it_back_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "A handle brought back to where it was pressed writes what was there: no undo step.",
+    "name": "gradient_back_to_the_press",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 97.5,
+        "y": 52.5
+      },
+      {
+        "kind": "move",
+        "x": 60.0,
+        "y": 12.5,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 97.5,
+        "y": 52.5,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 97.5,
+        "y": 52.5
+      }
+    ],
+    "expected_json": "gradient_back_to_the_press_expected.json",
+    "expected_can_undo": false,
+    "expected_undo_steps": 0
+  },
+  {
+    "_doc": "At 200 %, scrolled: the events are canvas pixels. The press is 5 points, 10 pixels, beside the handle: too far, so the drag says the gradient anew.",
+    "name": "gradient_end_zoomed",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": -100.0,
+      "view_offset_y": -50.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 105.0,
+        "y": 55.0
+      },
+      {
+        "kind": "move",
+        "x": 20.0,
+        "y": -25.0,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 20.0,
+        "y": -25.0
+      }
+    ],
+    "expected_json": "gradient_end_zoomed_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same, 3 points, 6 pixels, beside the handle: it is taken.",
+    "name": "gradient_end_zoomed_in_reach",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": -100.0,
+      "view_offset_y": -50.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 101.0,
+        "y": 55.0
+      },
+      {
+        "kind": "move",
+        "x": 20.0,
+        "y": -25.0,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 20.0,
+        "y": -25.0
+      }
+    ],
+    "expected_json": "gradient_end_zoomed_in_reach_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Shift on a drag that is not on a handle: the direction goes to the nearest 45 degrees.",
+    "name": "gradient_linear_anew_with_shift",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 45,
+        "y": 45
+      },
+      {
+        "kind": "move",
+        "x": 48,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 75,
+        "y": 30,
+        "dragging": true,
+        "shift": true
+      },
+      {
+        "kind": "release",
+        "x": 75,
+        "y": 30,
+        "shift": true
+      }
+    ],
+    "expected_json": "gradient_linear_anew_with_shift_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "Two selected: neither shows a handle, so a press where the second's centre stands says both anew.",
+    "name": "gradient_no_handle_of_two",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 180.0,
+        "y": 60.0
+      },
+      {
+        "kind": "move",
+        "x": 183.0,
+        "y": 63.0,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 201.0,
+        "y": 72.0,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 201.0,
+        "y": 72.0
+      }
+    ],
+    "expected_json": "gradient_no_handle_of_two_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "At 200 % a focus let go 6 points, 12 pixels, from the centre stays off it.",
+    "name": "gradient_focus_zoomed_stays_off",
+    "setup_svg": "gradient_tool_setup.svg",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        5
+      ]
+    ],
+    "view": {
+      "zoom_level": 2.0,
+      "view_offset_x": -100.0,
+      "view_offset_y": -50.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "events": [
+      {
+        "kind": "press",
+        "x": 50.0,
+        "y": 355.0
+      },
+      {
+        "kind": "move",
+        "x": 32.0,
+        "y": 355.0,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 32.0,
+        "y": 355.0
+      }
+    ],
+    "expected_json": "gradient_focus_zoomed_stays_off_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A group: its open member, and not the locked one, the hidden one or what a locked group holds.",
+    "name": "gradient_group_leaves_the_locked_and_the_hidden",
+    "setup_test_json": "gradient_tool_members.json",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 45,
+        "y": 45
+      },
+      {
+        "kind": "move",
+        "x": 48,
+        "y": 48,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 45,
+        "y": 72,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 45,
+        "y": 72
+      }
+    ],
+    "expected_json": "gradient_group_leaves_the_locked_and_the_hidden_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A group with one member that can be edited shows that member's handles.",
+    "name": "gradient_handle_in_a_group_of_one",
+    "setup_test_json": "gradient_tool_members.json",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 97.5,
+        "y": 52.5
+      },
+      {
+        "kind": "move",
+        "x": 57.5,
+        "y": 22.5,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 57.5,
+        "y": 22.5
+      }
+    ],
+    "expected_json": "gradient_handle_in_a_group_of_one_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The shape's own transform is a quarter turn: the pointer goes back through it.",
+    "name": "gradient_end_of_a_turned_shape",
+    "setup_test_json": "gradient_tool_members.json",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        2
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 232.5,
+        "y": 172.5
+      },
+      {
+        "kind": "move",
+        "x": 262.5,
+        "y": 152.5,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 262.5,
+        "y": 152.5
+      }
+    ],
+    "expected_json": "gradient_end_of_a_turned_shape_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A text cannot hold a gradient, so it does not count: the handles of the one that can are there.",
+    "name": "gradient_handle_beside_a_text",
+    "setup_test_json": "gradient_tool_members.json",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        2
+      ],
+      [
+        0,
+        3
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 232.5,
+        "y": 172.5
+      },
+      {
+        "kind": "move",
+        "x": 262.5,
+        "y": 152.5,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 262.5,
+        "y": 152.5
+      }
+    ],
+    "expected_json": "gradient_handle_beside_a_text_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The shape is drawn at twice its size: 10 points on the page are out of reach of the centre, though 5 of its own.",
+    "name": "gradient_focus_in_a_doubled_shape_stays_off",
+    "setup_test_json": "gradient_tool_members.json",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 120.0,
+        "y": 150.0
+      },
+      {
+        "kind": "move",
+        "x": 100.0,
+        "y": 150.0,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 100.0,
+        "y": 150.0
+      }
+    ],
+    "expected_json": "gradient_focus_in_a_doubled_shape_stays_off_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "The same, 6 points on the page: the focus goes back to the centre.",
+    "name": "gradient_focus_in_a_doubled_shape_goes_back",
+    "setup_test_json": "gradient_tool_members.json",
+    "tool": "gradient",
+    "selection": [
+      [
+        0,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 120.0,
+        "y": 150.0
+      },
+      {
+        "kind": "move",
+        "x": 96.0,
+        "y": 150.0,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 96.0,
+        "y": 150.0
+      }
+    ],
+    "expected_json": "gradient_focus_in_a_doubled_shape_goes_back_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": "A layer is walked into as a group is.",
+    "name": "gradient_layer_anew",
+    "setup_test_json": "gradient_tool_members.json",
+    "tool": "gradient",
+    "selection": [
+      [
+        0
+      ]
+    ],
+    "events": [
+      {
+        "kind": "press",
+        "x": 100,
+        "y": 100
+      },
+      {
+        "kind": "move",
+        "x": 103,
+        "y": 103,
+        "dragging": true
+      },
+      {
+        "kind": "move",
+        "x": 130,
+        "y": 70,
+        "dragging": true
+      },
+      {
+        "kind": "release",
+        "x": 130,
+        "y": 70
+      }
+    ],
+    "expected_json": "gradient_layer_anew_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  }
+]

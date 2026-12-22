@@ -47,9 +47,11 @@ from and write to this value; no synchronization protocol is needed.
   Document libraries). Always enabled when a document is open.
 
 - `DOCUMENT_LIBRARY_SIZE_DROPDOWN` — `select` that chooses how library
-  tiles are rendered: Small / Medium / Large Thumbnail View, plus
+  tiles are rendered: Small / Medium / Large Thumbnail View (16, 32 and
+  64 points a side, as a library's swatches are in `SWATCHES.md`), plus
   Small / Large List View. The two list-view items carry
-  `status: pending_renderer` until the list-row render path lands.
+  `status: pending_renderer` until the list-row render path lands, and
+  draw thumbnails of 16 and 64 until then.
 
 - `GRADIENT_TILE` — a gradient `color_swatch`-equivalent tile rendered
   once per gradient in the active library. Single-click applies the
@@ -132,9 +134,11 @@ active library.
 ```yaml
 panel:
 - .row:                                          # preset browser
-  - "Presets:"
-  - DOCUMENT_LIBRARY_DROPDOWN
-  - DOCUMENT_LIBRARY_SIZE_DROPDOWN
+  - .col-3: "Presets:"
+  - .col-9: DOCUMENT_LIBRARY_DROPDOWN
+- .row:
+  - .col-3: "Size:"
+  - .col-9: DOCUMENT_LIBRARY_SIZE_DROPDOWN
 - .row:                                          # tile strip
   # foreach gradient in active library
   - GRADIENT_TILE

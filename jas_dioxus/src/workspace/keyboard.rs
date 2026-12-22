@@ -605,9 +605,11 @@ pub(crate) fn make_keydown_handler(
                     let mut dialog_sig = dialog_sig;
                     (act.borrow_mut())(Box::new(move |st: &mut AppState| {
                         let kind = st.active_tool;
+                        let app_state = crate::workspace::dock_panel::build_tool_state_map(st);
                         let facts = st.artboard_tool_facts();
                         let opened = if let Some(tab) = st.tab_mut()
                             && let Some(tool) = tab.tools.get_mut(&kind) {
+                                tool.sync_global_state(&app_state);
                                 tool.set_document_facts(&facts);
                                 tool.on_key_event(&mut tab.model, name, km);
                                 tool.take_opened_dialog()

@@ -1,0 +1,85 @@
+{
+  "_doc": [
+    "The canonical Test-JSON FLOAT formatting rule, pinned byte-for-byte.",
+    "",
+    "Every float a canonical Test-JSON writer emits passes through ONE",
+    "formatter per port: `fmt` in jas_dioxus/src/geometry/test_json.rs,",
+    "`fmt` in JasSwift/Sources/Geometry/TestJson.swift, and `_fmt` in",
+    "jas/geometry/test_json.py.",
+    "",
+    "THE RULE (CROSS_LANGUAGE_TESTING.md):",
+    "  1. Six decimal places (1e-6 grid).",
+    "  2. Round half AWAY from zero (matches Rust `f64::round` and Swift",
+    "     `Double.rounded()`): positive halves round up, negative halves round",
+    "     down (more negative).",
+    "  3. A value that rounds to zero is written `0.0`, never `-0.0`.",
+    "  4. Integral results keep `.0`; non-integral results strip trailing",
+    "     zeros down to at least one fractional digit.",
+    "",
+    "Driven in Python by CanonicalJsonFloatCorpusTest, in Rust by",
+    "geometry::test_json::tests::canonical_json_float_corpus, and in Swift",
+    "by canonicalJsonFloatCorpus."
+  ],
+  "vectors": [
+    {
+      "name": "negative_half_tie",
+      "why": "Exact negative half at 6dp (from real SVG geometry): half-away-from-zero gives -147.640658, while floor(x + 0.5) gave -147.640657.",
+      "input": -147.6406575,
+      "canonical": "-147.640658"
+    },
+    {
+      "name": "positive_half_tie_control",
+      "why": "Positive mirror of negative_half_tie: control vector.",
+      "input": 147.6406575,
+      "canonical": "147.640658"
+    },
+    {
+      "name": "negative_half_at_zero_boundary",
+      "why": "Exact -0.5e-6 rounds away from zero to -0.000001; both half-toward-+inf and half-to-even yield 0.0.",
+      "input": -0.0000005,
+      "canonical": "-0.000001"
+    },
+    {
+      "name": "positive_half_at_zero_boundary_control",
+      "why": "Exact +0.5e-6 rounds away from zero to 0.000001; half-to-even yields 0.0.",
+      "input": 0.0000005,
+      "canonical": "0.000001"
+    },
+    {
+      "name": "negative_even_digit_half_tie",
+      "why": "Exact -2.5e-6 distinguishes half-away-from-zero (-0.000003) from both half-toward-+inf and half-to-even (-0.000002).",
+      "input": -0.0000025,
+      "canonical": "-0.000003"
+    },
+    {
+      "name": "positive_even_digit_half_tie_control",
+      "why": "Positive mirror of -2.5e-6: distinguishes half-away-from-zero (0.000003) from half-to-even (0.000002).",
+      "input": 0.0000025,
+      "canonical": "0.000003"
+    },
+    {
+      "name": "negative_below_half_rounds_to_unsigned_zero",
+      "why": "A negative value smaller than 0.5e-6 rounds to 0.0, never -0.0.",
+      "input": -0.0000004,
+      "canonical": "0.0"
+    },
+    {
+      "name": "negative_zero_normalizes_to_zero",
+      "why": "-0.0 is written 0.0, never -0.0.",
+      "input": -0.0,
+      "canonical": "0.0"
+    },
+    {
+      "name": "six_decimals_positive_and_negative",
+      "why": "Six decimal places, not four.",
+      "input": -3.14159265,
+      "canonical": "-3.141593"
+    },
+    {
+      "name": "integral_negative_keeps_decimal",
+      "why": "Integral values keep .0 and trailing zeros are stripped.",
+      "input": -72.0,
+      "canonical": "-72.0"
+    }
+  ]
+}

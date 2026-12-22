@@ -60,6 +60,55 @@ def test_a_size_moves_a_flow_rows_next_cell():
     assert r[(1,)]["x"] == 11 + 2
 
 
+# ── B.9: a tile's named size ─────────────────────────────────────────
+
+def _tile(kind, size, style=None):
+    return {"type": kind, "size": size, "style": style or {}}
+
+
+def _tile_rect(node, ctx=None, avail_w=200):
+    out = layout_panel({"content": {"type": "container", "children": [node]}}, avail_w, 0, ctx)
+    r = {tuple(i["path"]): i["rect"] for i in out}[(0,)]
+    return r["w"], r["h"]
+
+
+def test_a_named_size_is_a_tiles_width_and_height():
+    for kind in ("gradient_tile", "color_swatch"):
+        for name, px in (("small", 16), ("medium", 32), ("large", 64), ("small_list", 16), ("large_list", 64)):
+            assert _tile_rect(_tile(kind, name)) == (px, px), (kind, name)
+
+
+def test_a_named_size_is_read_in_the_tiles_own_scope():
+    # As the two shipped tiles say it: a template over the panel's state.
+    for name, px in (("small", 16), ("medium", 32), ("large", 64)):
+        ctx = {"panel": {"thumbnail_size": name}}
+        assert _tile_rect(_tile("gradient_tile", "{{panel.thumbnail_size}}"), ctx) == (px, px)
+
+
+def test_a_size_nobody_names_is_no_size():
+    # The controls: an unknown name, an empty scope and a number keep the kind's own
+    # (a gradient tile's is the width it is given).
+    for size in ("huge", "", "{{panel.thumbnail_size}}", 40, None):
+        assert _tile_rect(_tile("color_swatch", size)) == (16, 16), size
+        assert _tile_rect(_tile("gradient_tile", size)) == (200, 24), size
+
+
+def test_a_named_size_goes_before_the_styles_and_a_width_after_it():
+    assert _tile_rect(_tile("color_swatch", "medium", {"size": 20})) == (32, 32)
+    assert _tile_rect(_tile("color_swatch", "huge", {"size": 20})) == (20, 20)
+    assert _tile_rect(_tile("color_swatch", "medium", {"width": 50, "height": 9})) == (50, 9)
+
+
+def test_tiles_wrap_by_their_named_size():
+    # Three of 64 and two gaps of 2 fill 196; the fourth starts the next line.
+    ctx = {"panel": {"thumbnail_size": "large"}, "data": {"tiles": [{}, {}, {}, {}]}}
+    out = layout_panel({"content": {"type": "container", "layout": "wrap", "style": {"gap": 2},
+                                    "foreach": {"source": "data.tiles", "as": "g"},
+                                    "do": _tile("gradient_tile", "{{panel.thumbnail_size}}")}}, 200, 0, ctx)
+    r = {tuple(i["path"]): i["rect"] for i in out}
+    assert [(r[(i,)]["x"], r[(i,)]["y"]) for i in range(4)] == [(0, 0), (66, 0), (132, 0), (0, 66)]
+
+
 # ── B.8: a child's position ──────────────────────────────────────────
 
 def test_a_positioned_child_is_placed_at_its_point_inside_the_padding():

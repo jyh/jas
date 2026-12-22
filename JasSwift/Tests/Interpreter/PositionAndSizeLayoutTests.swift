@@ -56,6 +56,60 @@ private func col(_ children: [[String: Any]]) -> [String: Any] {
     #expect(r[[1]]?.x == 11 + 2)
 }
 
+/// The rects of `node`'s first `n` children in 200 points, in `ctx`.
+private func childRects(_ node: [String: Any], _ n: Int, _ ctx: [String: Any]) -> [[Int]] {
+    let out = PanelLayout.layoutPanel(["content": node], availW: 200, ctx: ctx)
+    return (0..<n).map { i in
+        guard let r = out.first(where: { ($0["path"] as? [Int]) == [i] })?["rect"] as? [String: Any] else { return [] }
+        return ["x", "y", "w", "h"].compactMap { r[$0] as? Int }
+    }
+}
+
+private func tileRect(_ tile: [String: Any], _ ctx: [String: Any] = [:]) -> [[Int]] {
+    childRects(col([tile]), 1, ctx)
+}
+
+private func tile(_ kind: String, _ size: Any, _ style: [String: Any] = [:]) -> [String: Any] {
+    ["type": kind, "size": size, "style": style]
+}
+
+@Test func aNamedSizeIsATilesWidthAndHeight() {
+    for kind in ["gradient_tile", "color_swatch"] {
+        for (name, px) in [("small", 16), ("medium", 32), ("large", 64), ("small_list", 16), ("large_list", 64)] {
+            #expect(tileRect(tile(kind, name)) == [[0, 0, px, px]], "\(kind) \(name)")
+        }
+    }
+}
+
+@Test func aNamedSizeIsReadInTheTilesOwnScope() {
+    for (name, px) in [("small", 16), ("medium", 32), ("large", 64)] {
+        let got = tileRect(tile("gradient_tile", "{{panel.thumbnail_size}}"), ["panel": ["thumbnail_size": name]])
+        #expect(got == [[0, 0, px, px]], "\(name)")
+    }
+}
+
+@Test func aSizeNobodyNamesIsNoSize() {
+    for size in ["huge", "", "{{panel.thumbnail_size}}", 40, NSNull()] as [Any] {
+        #expect(tileRect(tile("color_swatch", size)) == [[0, 0, 16, 16]], "\(size)")
+        #expect(tileRect(tile("gradient_tile", size)) == [[0, 0, 200, 24]], "\(size)")
+    }
+}
+
+@Test func aNamedSizeGoesBeforeTheStylesAndAWidthAfterIt() {
+    #expect(tileRect(tile("color_swatch", "medium", ["size": 20])) == [[0, 0, 32, 32]])
+    #expect(tileRect(tile("color_swatch", "huge", ["size": 20])) == [[0, 0, 20, 20]])
+    #expect(tileRect(tile("color_swatch", "medium", ["width": 50, "height": 9])) == [[0, 0, 50, 9]])
+}
+
+@Test func tilesWrapByTheirNamedSize() {
+    let row: [String: Any] = ["type": "container", "layout": "wrap", "style": ["gap": 2],
+                              "foreach": ["source": "data.tiles", "as": "g"],
+                              "do": tile("gradient_tile", "{{panel.thumbnail_size}}")]
+    let four: [[String: Any]] = [[:], [:], [:], [:]]
+    let got = childRects(row, 4, ["panel": ["thumbnail_size": "large"], "data": ["tiles": four]])
+    #expect(got.map { Array($0.prefix(2)) } == [[0, 0], [66, 0], [132, 0], [0, 66]])
+}
+
 @Test func aPositionedChildIsPlacedAtItsPointInsideThePadding() {
     let r = rects(["type": "container", "style": ["padding": 5],
                    "children": [at(4.32, 15.84, btn(["size": 10]))]])

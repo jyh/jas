@@ -4193,7 +4193,9 @@ class CanvasNSView: NSView {
             case "x":
                 // Toggle fillOnTop
                 if !hasCmd {
-                    controller?.model.fillOnTop.toggle()
+                    // As a click on the other square: the store too, where a tool and
+                    // a panel's click read it (row 364).
+                    if let model = controller?.model { fillStrokeSquareClick(isFill: !model.fillOnTop, model: model) }
                 } else {
                     super.keyDown(with: event)
                 }

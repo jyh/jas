@@ -47,7 +47,7 @@ _WORKSPACE_JSON = _ROOT / "workspace" / "workspace.json"
 _GOLDEN = _ROOT / "test_fixtures" / "expected" / "toolbar_structure.json"
 
 # Expected number of toolbar slots (icon_button children of tool_grid).
-_EXPECTED_SLOTS = 13
+_EXPECTED_SLOTS = 14
 
 
 def _find_node(node, node_id):

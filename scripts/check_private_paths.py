@@ -253,7 +253,16 @@ _FAMILY_RE = [f + r"(?:-[A-Za-z0-9_.]+)*" for f in _FAMILY]
 #   segment is KEPT: history still carries it and a scrub gate must see the past too.
 #   ⛔ Assembled from parts, like every other root here: this file must not match its own patterns.
 _CFG_SEGS = ["acc" + "ount", "ac" + "ct", _SEAT]
-_CFGDIR = r"\.claude-(?:" + "|".join(_CFG_SEGS) + r")-[A-Za-z0-9_-]+"
+# ⛔ DESK AKY (d), ruled 2026-12-17: THE SEGMENT IS STRUCTURAL, any lower-case word, `bench` excepted (the public benchmark's own
+#   cell config dir, public since September). A list names only the segments someone thought of, so a segment born later passed this
+#   gate and no list can be complete without writing a private word into a public tree. `_CFG_SEGS` above is the second half of
+#   the pattern: its words are refused whatever stands before them. KNOWN LIMITS: a segment holding a digit, a capital, `_` or `.` passes,
+#   and the cut pattern `_CUT_CFG`, in the copies that have one, still lists the account forms only. THE FOLLOW-UP (kent's #1006 read, MED-1): not after the word `anthropic`, so a
+#   public Bedrock model id (`us.anthropic.claude-<family>-...`) passes. THE WORD WHOLE: a letter, digit, `_` or `-` before it makes it another word
+#   (arms p-cfg-phil and p-cfg-hyphen; until 2026-12-21 any word that ended so passed). Other
+#   ordinary names of the same shape (a third-party tool's home dir, a CSS class) are refused too: reword or except one when met,
+#   never list them in advance.
+_CFGDIR = (r"(?:(?<!(?<![A-Za-z0-9_-])anthropic)\.claude-(?!bench-)[a-z]+|\.claude-(?:" + "|".join(_CFG_SEGS) + r"))-[A-Za-z0-9_-]+")
 _KIT_RE = "Documents" + r"[/" + chr(92)*2 + r"]+" + _SEAT   # separator-agnostic
 _KIT = "Documents/" + _SEAT                                      # display form only
 _BUS = "FLEET" + r"\.md"
@@ -747,7 +756,104 @@ def is_shallow() -> bool:
     return out.stdout.strip() == "true"
 
 
+# ---------------------------------------------------------------- the self-test's git environment
+# git hands a hook GIT_* variables: every commit hook gets GIT_INDEX_FILE (an absolute path under `git commit -a` and in
+# a linked worktree), and in a linked worktree GIT_DIR as well; any caller can export either. A `git init`, `add`,
+# `commit` or `config` that inherits them acts on THAT repository or index, whatever directory it was pointed at. So the
+# self-test runs with every GIT_* variable dropped except the identity ones, and proves the drop on a victim: a scratch
+# repository is planted in GIT_DIR and GIT_INDEX_FILE before the drop and must be byte-identical after the body. The
+# victim's own build is proven the same way: an OUTER repository, written by hand (no git call, so no guard of its own), is
+# planted in GIT_DIR first and must be byte-identical too, so that deleting the build's guard (env=clean) writes it and reds
+# the self-test, with no caller of CI's own. GIT_INDEX_FILE is planted beside it only to shadow the caller's index. The
+# functions under test are not changed: outside the self-test a caller's GIT_DIR is honoured as before. LIMIT: the
+# victim proves the drop for git calls that read `os.environ` while the body runs. An environment copied at import, or
+# bound as a default argument, is outside it: a git call handed one acts on the caller's GIT_DIR, the victim stays
+# byte-identical, and the self-test can stay green. (This block is the same text in every script that carries it.)
+_GIT_IDENTITY = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+                 "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE")
+
+
+def _git_free_self_test(body):
+    """Run `body()` (a self-test) with no caller GIT_* variable but the identity ones; red if the planted victim changed."""
+    import hashlib
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    def digest(top):
+        h = hashlib.sha256()
+        for d, dirs, files in os.walk(top):
+            dirs.sort()
+            for f in sorted(files):
+                p = os.path.join(d, f)
+                h.update(os.path.relpath(p, top).replace(os.sep, "/").encode("utf-8", "surrogateescape") + b"\0")
+                with open(p, "rb") as fh:
+                    h.update(hashlib.sha256(fh.read()).digest())
+        return h.hexdigest()
+
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in _GIT_IDENTITY}
+    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_")}
+    tmp = tempfile.mkdtemp(prefix="selftest-victim-")
+    try:
+        outer = os.path.join(tmp, "outer")
+        os.makedirs(os.path.join(outer, ".git", "objects"))
+        os.makedirs(os.path.join(outer, ".git", "refs", "heads"))
+        with open(os.path.join(outer, ".git", "HEAD"), "w", encoding="utf-8", newline="") as fh:
+            fh.write("ref: refs/heads/main\n")
+        outer_before = digest(outer)
+        os.environ["GIT_DIR"] = os.path.join(outer, ".git")
+        os.environ["GIT_INDEX_FILE"] = os.path.join(outer, ".git", "index")
+        victim = os.path.join(tmp, "victim")
+        os.makedirs(victim)
+        with open(os.path.join(victim, "precious.txt"), "w", encoding="utf-8", newline="") as fh:
+            fh.write("the victim's one file\n")
+        g = ["git", "-C", victim, "-c", "user.name=victim", "-c", "user.email=victim@example.invalid",
+             "-c", "commit.gpgsign=false"]
+        for a in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "the victim's only commit"]):
+            r = subprocess.run(g + a, env=clean, capture_output=True)
+            if r.returncode != 0:
+                print("SELF-TEST FAIL: the victim repository could not be built (git " + a[0] + " rc "
+                      + str(r.returncode) + "), so the self-test's git environment is unproven")
+                return 1
+        before = digest(victim)
+        os.environ["GIT_DIR"] = os.path.join(victim, ".git")
+        os.environ["GIT_INDEX_FILE"] = os.path.join(victim, ".git", "index")
+        dropped = [k for k in os.environ if k.startswith("GIT_") and k not in _GIT_IDENTITY]
+        for k in dropped:
+            del os.environ[k]
+        print("self-test git environment: " + str(len(dropped)) + " GIT_* variable(s) dropped, a victim's GIT_DIR and "
+              "GIT_INDEX_FILE among them; the victim is compared after the body", flush=True)
+        changed = True
+        try:
+            rc = body()
+        finally:
+            changed = digest(victim) != before
+            wrote_outer = digest(outer) != outer_before
+            for k in [k for k in os.environ if k.startswith("GIT_")]:
+                del os.environ[k]
+            os.environ.update(saved)
+            if changed:
+                print("SELF-TEST FAIL: the self-test WROTE to the repository GIT_DIR named (the planted victim is not "
+                      "byte-identical after the body): a git call of the self-test inherited the caller's GIT_* variables",
+                      flush=True)
+            if wrote_outer:
+                print("SELF-TEST FAIL: the self-test WROTE to the OUTER repository planted before the victim's build "
+                      "(not byte-identical after the body): a git call of the victim's build inherited the caller's "
+                      "GIT_* variables", flush=True)
+        return (rc or 1) if changed or wrote_outer else rc
+    finally:
+        for k in [k for k in os.environ if k.startswith("GIT_")]:
+            del os.environ[k]
+        os.environ.update(saved)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def self_test() -> int:
+    return _git_free_self_test(_self_test_inner)
+
+
+def _self_test_inner() -> int:
     """BOTH ARMS DRIVEN BEFORE TRUST. A planted path must FAIL; a role-worded
     message must PASS. The fixtures are the three real instances that were
     measured in this repository after the ruling — not invented shapes."""
@@ -809,6 +915,22 @@ def self_test() -> int:
         ("p-cfg", "config lives in ~/.claude-" + "ac" + "count" + "-EXAMPLE/settings.json"),
         ("p-cfg-short", "config lives in ~/.claude-" + "a" + "cct" + "-EXAMPLE/settings.json"),
         ("p-cfg-old", "config lives in ~/.claude-" + "se" + "at" + "-EXAMPLE/settings.json"),
+        # DESK AKY (d): the segment is STRUCTURAL, so any lower-case word must be caught, never only the words a list names. The
+        #   words are NEUTRAL, chosen for no lane; the second only BEGINS with the excepted segment, so the exception must end at its `-`.
+        ("p-cfg-any", "config lives in ~/.claude-" + "quar" + "tz" + "-EXAMPLE/settings.json"),
+        ("p-cfg-prefix", "config lives in /Users/x/.claude-" + "bench" + "mark" + "-EXAMPLE/projects/x.jsonl"),
+        # The follow-up (kent's #1006 read, MED-1 and LOW-2): the Bedrock exception is `anthropic` exactly, so a dir name merely
+        #   ENDING in letters is still caught; and the segment has no length bound, one letter or thirteen.
+        ("p-cfg-topic", "config lives in ~/topic.claude-" + "quar" + "tz" + "-EXAMPLE/settings.json"),
+        # A word that only ENDS in the excepted one is not it, and a listed segment is caught whatever stands before it (a non-author read of
+        #   saltbench #539, 2026-12-21: all five passed, and the three with a listed segment were caught before the exception was added).
+        ("p-cfg-phil", "config lives in ~/phil" + "anthropic.claude-" + "quar" + "tz" + "-EXAMPLE/settings.json"),
+        ("p-cfg-phil-listed", "config lives in ~/phil" + "anthropic.claude-" + "ac" + "count" + "-EXAMPLE/settings.json"),
+        ("p-cfg-hyphen", "config lives in ~/my-anthropic.claude-" + "quar" + "tz" + "-EXAMPLE/settings.json"),
+        ("p-cfg-word-listed", "config lives in ~/anthropic.claude-" + "ac" + "count" + "-EXAMPLE/settings.json"),
+        ("p-cfg-word-short", "config lives in ~/anthropic.claude-" + "a" + "cct" + "-EXAMPLE/settings.json"),
+        ("p-cfg-one", "config lives in ~/.claude-" + "q" + "-EXAMPLE/settings.json"),
+        ("p-cfg-long", "config lives in ~/.claude-" + "constel" + "lation" + "-EXAMPLE/settings.json"),
         # The bus-citation arm needs A line number, never THAT line number --
         # the anchor below is synthetic for the same reason as ee5a84a's.
         ("p-bus", "as minuted at " + _BUS.replace(chr(92), "") + ":99999"),
@@ -981,6 +1103,13 @@ def self_test() -> int:
         ("cut-c-noparent", "the ratio is " + "saltbench-" + "s"),
         ("cut-c-cfgdir", "settings live in ~/.claude"),
         ("cut-c-cfgfile", "see ~/.claude-code"),
+        # DESK AKY (d), the two compliant shapes the structural rule must keep passing: the public benchmark's cell config dir (the one
+        #   excepted segment) and a plugin manifest path (no `-` after the word).
+        ("c-cfg-bench", "the S2-Rust cell runs on ~/.claude-" + "bench" + "-rust"),
+        ("c-cfg-plugin", "the manifest is .claude-" + "plugin" + "/plugin.json"),
+        # The follow-up (kent's #1006 read, MED-1): a public Bedrock model id names `anthropic.claude-<family>-...`, any region prefix.
+        ("c-cfg-bedrock", "the model id is us.anthropic.claude-" + "son" + "net" + "-4-5-v1:0"),
+        ("c-cfg-bedrock-bare", "the model id is anthropic.claude-" + "hai" + "ku" + "-4-5-v1:0"),
         ("cut-c-mark-public", "the clone at /Users/x/projects/claude/salt" + chr(0x2026)),
         ("cut-c-mark-ticks", "see `/Users/x/projects/claude/saltbench`"),
         ("cut-c-mark-paren", "(the dirs are under projects/claude/seats)"),
@@ -1359,6 +1488,47 @@ def self_test() -> int:
         failures.append("the digest line must carry the withheld text's length")
     if len(finding_lines([("x", "w", "")])) != 1:
         failures.append("an empty excerpt prints identity+shape alone, never a blank")
+
+    # 8b. A PATH IS READ ONCE, WHATEVER STAGES THE INDEX HOLDS. In the middle of a conflicted merge `git ls-files` names the
+    #     path once for each stage, and the working file was read that many times: every line in it then stood two or three times.
+    #     A copy of this gate that COUNTS its baseline rows called the extra ones new and refused the merge (x86lean's); one that tests membership
+    #     printed a count too high. Driven on a real conflicted merge.
+    #     A line that truly stands twice in the file must still count twice: it is the PATH that is taken once, not the row.
+    tmp8 = tempfile.mkdtemp(prefix="x86lean-ppstage-selftest-")
+    here8 = os.getcwd()
+    try:
+        def s8(*a):
+            return subprocess.run(["git", "-C", tmp8, *a], capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+        def w8(name, text):
+            with open(os.path.join(tmp8, name), "w", encoding="utf-8", newline="") as fh:
+                fh.write(text)
+        s8("init", "-q", "-b", "trunk")
+        s8("config", "user.email", "selftest@example.invalid")
+        s8("config", "user.name", "selftest")
+        s8("config", "commit.gpgsign", "false")
+        w8("both.md", "base\n")
+        w8("calm.md", "calm\n")
+        s8("add", "-A"); s8("commit", "-qm", "base")
+        s8("checkout", "-qb", "side")
+        w8("both.md", "side\n")
+        s8("commit", "-qam", "side")
+        s8("checkout", "-q", "trunk")
+        w8("both.md", "trunk\n")
+        s8("commit", "-qam", "trunk")
+        s8("merge", "-q", "side")
+        w8("both.md", "once\ntwice\ntwice\n")
+        stages = s8("ls-files", "-z").stdout.split("\0").count("both.md")
+        if stages != 3:
+            failures.append(f"tree_rows selftest: the fixture must hold a conflicted path in 3 stages (it holds {stages})")
+        os.chdir(tmp8)
+        got = sorted(tree_rows())
+        if got != [("both.md", "once"), ("both.md", "twice"), ("both.md", "twice"), ("calm.md", "calm")]:
+            failures.append("tree_rows must read a conflicted path ONCE and keep a line's own standings "
+                            f"(rows read: {got})")
+    finally:
+        os.chdir(here8)
+        shutil.rmtree(tmp8, ignore_errors=True)
 
     # 9. THE HISTORY RATCHET, DRIVEN ON A REAL THROWAWAY REPOSITORY -- and the
     #    two arms that matter are DIFFERENTIAL: they assert that the two-dot
@@ -1809,7 +1979,8 @@ def tree_rows(exclude_self: bool = True) -> list[tuple[str, str]]:
         # Windows: the cwd is on another drive (a self-test scratch repo under C:\ beside a checkout on D:\), so this
         #   file cannot be in the scanned tree and there is nothing to exclude (systems, 2026-10-17, measured on jas #503).
         own = None
-    for path in out.split("\0"):
+    # each path ONCE: a conflicted index names it once per stage
+    for path in dict.fromkeys(out.split("\0")):
         if not path or (exclude_self and path == own):
             continue
         try:

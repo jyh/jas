@@ -323,6 +323,23 @@
       },
       "notes": "THE BARE-VERB LAW (STATUS-jas row 378): one case per bare verb the schema declares ($defs.effect's string enum; every runner derives the list from the schema and refuses a verb with no case). Four runners read it: the reference, the engine (run_batch with the production EngineHost), the web runner (run_yaml_effects_named) and the Mac's action route (LayersPanel.runEffectsForTest). Row 376's defect, the web dropping every bare verb its bare branch did not name, is the mutant it exists for."
     },
+    "test_fixtures/gradient_tool": {
+      "kind": "fixtures",
+      "required_consumers": [
+        "rust",
+        "swift",
+        "reference"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "the arithmetic of a gradient's handles and the places of their marks; the law would restate workspace_interpreter/gradient_handles.py, which the reference arm runs",
+      "claim_style": {
+        "rust": "path literals (src/algorithms/gradient_handles.rs; src/tools/yaml_tool.rs gradient_tool_overlay_corpus)",
+        "swift": "path literals (Tests/Algorithms/GradientHandlesTests.swift; Tests/Tools/YamlToolOverlayTests.swift gradientToolOverlayCorpus)",
+        "reference": "path literal (workspace_interpreter/tests/test_gradient_handles.py)"
+      },
+      "notes": "The Gradient tool (transcripts/GRADIENT_TOOL.md). handles.json: where each handle stands on a gradient's box, what a drag writes, which handle a press takes. overlay.json: what is drawn over the drawing on the screen, which Rust reads from its recorded commands and Swift from the pixels; the reference has no overlay and does not read it."
+    },
     "test_fixtures/set_literals": {
       "kind": "fixtures",
       "required_consumers": [

@@ -1024,7 +1024,7 @@ class SvgImportTest(absltest.TestCase):
     def test_svg_bare_role_attr_on_tspan_is_not_read_as_jas_role(self):
         svg = (
             '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1">'
-            '<g><text x="0" y="0">'
+            '<g><text x="0" y="0" xml:space="preserve">'
             '<tspan role="img">foreign</tspan>'
             '<tspan jas:role="paragraph"></tspan>'
             '</text></g></svg>'
@@ -2138,6 +2138,408 @@ class InkscapeLabelNameTest(absltest.TestCase):
         self.assertEqual(doc.layers[0].name, "Promoted Group")
         self.assertEqual(doc.layers[0].children[0].name, "A note")
         self.assertEqual(doc.layers[0].children[1].name, "Curved")
+
+
+class Cause7TextWhitespaceTest(absltest.TestCase):
+    """Cause 7: foreign <text> folds XML whitespace (leading line breaks,
+    interior runs, inter-tspan spacing) unless xml:space="preserve",
+    white-space:pre/pre-wrap, or jas's own text spelling applies."""
+
+    def test_leading_line_break_and_preserve_override(self):
+        wrap = lambda body: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>'
+
+        d = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12">\n  ABC000Z  </text>'))
+        self.assertEqual(d.layers[0].children[0].content, "ABC000Z")
+
+        # xml:space="preserve" on the text or an ancestor group keeps spaces.
+        d_pres = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" xml:space="preserve">\n  ABC000Z  </text>'))
+        self.assertEqual(d_pres.layers[0].children[0].content, "\n  ABC000Z  ")
+
+        d_g = svg_to_document(wrap('<g xml:space="preserve"><text x="10" y="20" font-family="Verdana" font-size="12">\n  ABC000Z  </text></g>'))
+        self.assertEqual(d_g.layers[0].children[0].content, "\n  ABC000Z  ")
+
+        # Child xml:space="default" re-enables collapsing under a preserving group.
+        d_def = svg_to_document(wrap('<g xml:space="preserve"><text x="10" y="20" font-family="Verdana" font-size="12" xml:space="default">\n  ABC000Z  </text></g>'))
+        self.assertEqual(d_def.layers[0].children[0].content, "ABC000Z")
+
+        # CSS white-space: pre keeps spaces; white-space: pre-line collapses them.
+        d_pre = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" style="white-space: pre">\n  ABC  </text>'))
+        self.assertEqual(d_pre.layers[0].children[0].content, "\n  ABC  ")
+
+        d_preline = svg_to_document(wrap('<g xml:space="preserve"><text x="10" y="20" font-family="Verdana" font-size="12" style="white-space: pre-line">\n  ABC  </text></g>'))
+        self.assertEqual(d_preline.layers[0].children[0].content, "ABC")
+
+    def test_interior_run_of_spaces_and_ours_preservation(self):
+        wrap = lambda body: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>'
+
+        d = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12">foo   \t\n  bar</text>'))
+        self.assertEqual(d.layers[0].children[0].content, "foo bar")
+
+        d_pres = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" xml:space="preserve">foo   \t\n  bar</text>'))
+        self.assertEqual(d_pres.layers[0].children[0].content, "foo   \t\n  bar")
+
+        # Our own saved <text> spelling keeps double spaces even without xml:space="preserve".
+        d_ours = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" fill="rgb(0,0,0)" stroke="none">foo   bar</text>'))
+        self.assertEqual(d_ours.layers[0].children[0].content, "foo   bar")
+
+    def test_space_between_two_tspans(self):
+        wrap = lambda body: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>'
+
+        # Inter-tspan newline/spaces fold to a single space; leading/trailing fold away.
+        d = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12">\n  <tspan>a</tspan>\n  <tspan>b</tspan>\n</text>'))
+        t = d.layers[0].children[0]
+        self.assertEqual(t.content, "a b")
+        self.assertEqual([s.content for s in t.tspans], ["a", " ", "b"])
+
+        # Space at end of first tspan collapses subsequent space between tspans.
+        d2 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12"><tspan>a </tspan>  <tspan>b</tspan></text>'))
+        t2 = d2.layers[0].children[0]
+        self.assertEqual(t2.content, "a b")
+        self.assertEqual([s.content for s in t2.tspans], ["a ", "b"])
+
+        # Under xml:space="preserve", newline-only indentation between tspans is still stripped.
+        d3 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" xml:space="preserve">\n  <tspan>a</tspan>\n  <tspan>b</tspan>\n</text>'))
+        t3 = d3.layers[0].children[0]
+        self.assertEqual([s.content for s in t3.tspans], ["a", "b"])
+
+        # A whitespace-only tspan folds away, while an originally empty tspan stays.
+        d4 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12"><tspan>   </tspan>hello</text>'))
+        self.assertEqual(d4.layers[0].children[0].content, "hello")
+
+        d5 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12"><tspan></tspan>hello</text>'))
+        self.assertEqual([s.content for s in d5.layers[0].children[0].tspans], ["", "hello"])
+class Cause9JasGradientAttrsTest(absltest.TestCase):
+    """Cause 9: jas:fill-gradient and jas:stroke-gradient parse losslessly
+    and survive document_to_svg -> svg_to_document round-trip."""
+
+    def test_parse_and_roundtrip_jas_gradient_fixtures(self):
+        import os
+        from geometry.test_json import document_to_test_json
+
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cases = [
+            ("gradient_fill_and_stroke.svg", True, True, 2),
+            ("gradient_fill_only.svg", True, False, 2),
+            ("gradient_three_stops.svg", True, False, 3),
+        ]
+        for fname, expect_fill, expect_stroke, stop_count in cases:
+            svg = open(os.path.join(root, "test_fixtures", "svg", fname), encoding="utf-8").read()
+            doc = svg_to_document(svg)
+            el = doc.layers[0].children[0]
+            if expect_fill:
+                self.assertIsNotNone(el.fill_gradient, fname)
+                self.assertEqual(len(el.fill_gradient.stops), stop_count, fname)
+                self.assertAlmostEqual(el.fill_gradient.angle, -30.0, places=6)
+                self.assertAlmostEqual(el.fill_gradient.aspect_ratio, 150.0, places=6)
+                self.assertTrue(el.fill_gradient.dither, fname)
+            if expect_stroke:
+                stroke_el = doc.layers[0].children[1]
+                self.assertIsNotNone(stroke_el.stroke_gradient, fname)
+                self.assertAlmostEqual(stroke_el.stroke_gradient.radius, 200.0, places=6)
+            else:
+                self.assertIsNone(el.stroke_gradient, fname)
+            saved = document_to_svg(doc)
+            self.assertIn("jas:fill-gradient=", saved, fname)
+            if expect_stroke:
+                self.assertIn("jas:stroke-gradient=", saved, fname)
+            reopened = svg_to_document(saved)
+            self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc), fname)
+
+    def test_jas_gradient_wins_over_standard_url_and_malformed_falls_back(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100">'
+            '<defs><linearGradient id="g"><stop offset="0" stop-color="#0000ff"/><stop offset="1" stop-color="#00ff00"/></linearGradient></defs>'
+            '<rect x="10" y="10" width="40" height="40" fill="url(#g)"'
+            ' jas:fill-gradient="{&quot;angle&quot;:45.0,&quot;aspect_ratio&quot;:120.0,&quot;dither&quot;:true,&quot;method&quot;:&quot;smooth&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:35.0,&quot;opacity&quot;:100.0},{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}"/>'
+            '<rect x="60" y="10" width="30" height="30" fill="url(#g)" jas:fill-gradient="{malformed"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r0, r1 = doc.layers[0].children
+        self.assertIsNotNone(r0.fill_gradient)
+        self.assertAlmostEqual(r0.fill_gradient.angle, 45.0, places=6)
+        self.assertAlmostEqual(r0.fill_gradient.aspect_ratio, 120.0, places=6)
+        self.assertAlmostEqual(r0.fill_gradient.stops[0].midpoint_to_next, 35.0, places=6)
+        # Malformed jas:fill-gradient is ignored and falls back to standard url(#g).
+        self.assertIsNotNone(r1.fill_gradient)
+        self.assertAlmostEqual(r1.fill_gradient.angle, 0.0, places=6)
+
+    def test_parse_gradient_field_by_field_ignores_wrong_typed_fields(self):
+        # Wrong-typed fields (string for color, string for angle, int for dither,
+        # non-list for stops, null radius) fall back field-by-field like Rust/Swift
+        # instead of crashing or rejecting the whole gradient record.
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100">'
+            '<defs><linearGradient id="g"><stop offset="0" stop-color="#0000ff"/><stop offset="1" stop-color="#00ff00"/></linearGradient></defs>'
+            '<rect x="10" y="10" width="40" height="40" fill="url(#g)"'
+            ' jas:fill-gradient="{&quot;type&quot;:&quot;radial&quot;,&quot;angle&quot;:&quot;x&quot;,&quot;aspect_ratio&quot;:150,&quot;radius&quot;:null,&quot;dither&quot;:&quot;5&quot;,&quot;stops&quot;:[{&quot;color&quot;:&quot;x&quot;,&quot;opacity&quot;:true,&quot;location&quot;:&quot;5&quot;}]}"/>'
+            '<rect x="60" y="10" width="30" height="30" fill="url(#g)"'
+            ' jas:fill-gradient="{&quot;angle&quot;:30,&quot;stops&quot;:&quot;5&quot;,&quot;dither&quot;:1}"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r0, r1 = doc.layers[0].children
+        self.assertIsNotNone(r0.fill_gradient)
+        self.assertAlmostEqual(r0.fill_gradient.angle, 0.0, places=6)
+        self.assertAlmostEqual(r0.fill_gradient.radius, 150.0, places=6)
+        self.assertFalse(r0.fill_gradient.dither)
+        self.assertEqual(len(r0.fill_gradient.stops), 1)
+        self.assertEqual(r0.fill_gradient.stops[0].color, "#000000")
+        self.assertAlmostEqual(r0.fill_gradient.stops[0].opacity, 100.0, places=6)
+        self.assertAlmostEqual(r0.fill_gradient.stops[0].location, 0.0, places=6)
+        self.assertIsNotNone(r1.fill_gradient)
+        self.assertAlmostEqual(r1.fill_gradient.angle, 30.0, places=6)
+        self.assertEqual(len(r1.fill_gradient.stops), 0)
+        self.assertFalse(r1.fill_gradient.dither)
+class Cause12TspanCharacterAttrsTest(absltest.TestCase):
+    """Cause 12: all 11 extended per-<tspan> Character attributes parse and
+    round-trip in the Python reference identically to Rust."""
+
+    def test_all_eleven_tspan_character_attrs_parse_and_roundtrip(self):
+        from geometry.test_json import document_to_test_json
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 200 100">'
+            '<text x="10" y="30" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none">'
+            '<tspan letter-spacing="0.1em" line-height="1.5" font-variant="small-caps"'
+            ' text-transform="uppercase" text-rendering="optimizeLegibility" xml:lang="fr"'
+            ' jas:style-name="Heading" jas:aa-mode="strong" jas:kerning-mode="optical"'
+            ' jas:fractional-widths="true" jas:no-break="true">Alpha</tspan>'
+            '<tspan jas:fractional-widths="false" jas:no-break="false">Beta</tspan>'
+            '</text></svg>'
+        )
+        doc = svg_to_document(svg)
+        t0, t1 = doc.layers[0].children[0].tspans
+        self.assertAlmostEqual(t0.letter_spacing, 0.1, places=6)
+        self.assertAlmostEqual(t0.line_height, 1.5, places=6)
+        self.assertEqual(t0.font_variant, "small-caps")
+        self.assertEqual(t0.text_transform, "uppercase")
+        self.assertEqual(t0.text_rendering, "optimizeLegibility")
+        self.assertEqual(t0.xml_lang, "fr")
+        self.assertEqual(t0.style_name, "Heading")
+        self.assertEqual(t0.jas_aa_mode, "strong")
+        self.assertEqual(t0.jas_kerning_mode, "optical")
+        self.assertIs(t0.jas_fractional_widths, True)
+        self.assertIs(t0.jas_no_break, True)
+        self.assertIs(t1.jas_fractional_widths, False)
+        self.assertIs(t1.jas_no_break, False)
+
+        saved = document_to_svg(doc)
+        reopened = svg_to_document(saved)
+        self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
+
+    def test_tspan_string_attrs_escape_quotes_in_json_and_svg(self):
+        import json
+        from geometry.test_json import document_to_test_json
+
+        val = 'a "b" & <c>'
+        escaped = 'a &quot;b&quot; &amp; &lt;c&gt;'
+        cases = (
+            ("jas:style-name", "style_name"),
+            ("jas:aa-mode", "jas_aa_mode"),
+            ("jas:kerning-mode", "jas_kerning_mode"),
+            ("font-variant", "font_variant"),
+            ("text-transform", "text_transform"),
+            ("text-rendering", "text_rendering"),
+            ("xml:lang", "xml_lang"),
+            ("font-family", "font_family"),
+            ("font-weight", "font_weight"),
+            ("font-style", "font_style"),
+            ("jas:list-style", "jas_list_style"),
+            ("jas:role", "jas_role"),
+            ("text-align", "text_align"),
+            ("text-align-last", "text_align_last"),
+            ("jas:single-word-justify", "jas_single_word_justify"),
+        )
+        for svg_attr, json_key in cases:
+            with self.subTest(attr=svg_attr):
+                svg = (
+                    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100">'
+                    '<g><text x="1" y="9" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)"'
+                    ' stroke="none" xml:space="preserve">'
+                    f'<tspan {svg_attr}="{escaped}">one</tspan>'
+                    '</text></g></svg>'
+                )
+                doc = svg_to_document(svg)
+                canon = document_to_test_json(doc)
+                parsed = json.loads(canon)
+                span_json = parsed["layers"][0]["children"][0]["tspans"][0]
+                self.assertEqual(span_json[json_key], val)
+                saved = document_to_svg(doc)
+                reopened = svg_to_document(saved)
+                self.assertEqual(len(reopened.layers[0].children), 1)
+                self.assertEqual(document_to_test_json(reopened), canon)
+
+    def test_tspan_empty_xml_lang_is_empty_string_not_none(self):
+        from geometry.test_json import document_to_test_json
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<g><text x="1" y="9" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)"'
+            ' stroke="none" xml:space="preserve">'
+            '<tspan xml:lang="">A</tspan><tspan>B</tspan>'
+            '</text></g></svg>'
+        )
+        doc = svg_to_document(svg)
+        t0, t1 = doc.layers[0].children[0].tspans
+        self.assertEqual(t0.xml_lang, "")
+        self.assertIsNone(t1.xml_lang)
+        reopened = svg_to_document(document_to_svg(doc))
+        r0, r1 = reopened.layers[0].children[0].tspans
+        self.assertEqual(r0.xml_lang, "")
+        self.assertIsNone(r1.xml_lang)
+        self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
+class TspanTextDecorationNoneRoundtripTest(absltest.TestCase):
+    """`<tspan text-decoration="none">` clears an inherited `<text>`
+    decoration and must serialize back as `text-decoration="none"` rather than
+    being omitted (which would re-inherit the parent's underline on reopen)."""
+
+    def test_tspan_text_decoration_none_preserved_on_save(self):
+        from geometry.test_json import document_to_test_json
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<g><text x="1" y="9" font-family="sans-serif" font-size="16"'
+            ' text-decoration="underline" fill="rgb(0,0,0)" stroke="none"'
+            ' xml:space="preserve">'
+            '<tspan text-decoration="none">plain</tspan>'
+            '<tspan>under</tspan>'
+            '<tspan text-decoration="line-through">strike</tspan>'
+            '</text></g></svg>'
+        )
+        doc = svg_to_document(svg)
+        t0, t1, t2 = doc.layers[0].children[0].tspans
+        self.assertEqual(t0.text_decoration, ())
+        self.assertIsNone(t1.text_decoration)
+        self.assertEqual(t2.text_decoration, ("line-through",))
+
+        saved = document_to_svg(doc)
+        self.assertIn('<tspan text-decoration="none">plain</tspan>', saved)
+        self.assertIn('<tspan>under</tspan>', saved)
+        self.assertIn('<tspan text-decoration="line-through">strike</tspan>', saved)
+
+        reopened = svg_to_document(saved)
+        r0, r1, r2 = reopened.layers[0].children[0].tspans
+        self.assertEqual(r0.text_decoration, ())
+        self.assertIsNone(r1.text_decoration)
+        self.assertEqual(r2.text_decoration, ("line-through",))
+        self.assertEqual(document_to_test_json(reopened), document_to_test_json(doc))
+
+
+class GradientPlaceRoundsHalfAwayFromZeroTest(absltest.TestCase):
+    """A file's gradient is placed to 1e-9 of the shape's box, and a half goes
+    away from zero, as in Rust and Swift. A box 1024 wide makes such halves."""
+
+    def _fill(self, gradient: str, width: int = 1024):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">'
+            f'<defs>{gradient}</defs>'
+            f'<rect x="0" y="0" width="{width}" height="1024" fill="url(#g)"/></svg>'
+        )
+        return svg_to_document(svg).layers[0].children[0].fill_gradient
+
+    def test_a_centre_beside_the_box(self):
+        for cx, want in (("-1", -0.000976563), ("1", 0.000976563)):
+            with self.subTest(cx=cx):
+                g = self._fill(
+                    f'<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="{cx}" cy="512" r="300">'
+                    '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient>')
+                self.assertEqual(g.center_x, want)
+
+    def test_a_stop_on_a_half(self):
+        g = self._fill(
+            '<linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="red"/>'
+            '<stop offset="0.000732421875" stop-color="lime"/><stop offset="1" stop-color="blue"/></linearGradient>', width=768)
+        # The box's diagonal is 1280, so the file's line is 20 to 80 of ours and
+        # the stop is at 20.0439453125: to the even digit it would end in 2.
+        self.assertIn(20.043945313, [stop.location for stop in g.stops])
+
+
+class SettleTextFullTest(absltest.TestCase):
+    """Unified iterative `foreign::settle_text` in Python: places, units,
+    inherited font, spacing, dominant-baseline, nested `<tspan>`/`<a>` gather,
+    whitespace folding, multi-line joining/splitting, and fill hoisting."""
+
+    def test_deep_nested_tspans_do_not_overflow_stack(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<text x="0" y="20">' + "<tspan>" * 2000 + "hi" + "</tspan>" * 2000 + "</text></svg>"
+        )
+        doc = svg_to_document(svg)
+        t = doc.layers[0].children[0]
+        self.assertEqual(t.content, "hi")
+
+    def test_foreign_text_without_tspan_settles_place_units_font_and_spacing(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<g font-family="Georgia" font-size="16">'
+            '<text x="1em" y="2em" dominant-baseline="middle"'
+            ' letter-spacing="2px" line-height="150%">hi</text>'
+            '</g></svg>'
+        )
+        doc = svg_to_document(svg)
+        t = doc.layers[0].children[0]
+        self.assertEqual(t.font_family, "Georgia")
+        self.assertAlmostEqual(t.x, 12.0, places=6)          # 1em = 16px = 12pt
+        # baseline y = 32px + 0.27*16 = 36.32px -> 27.24pt; top = y - 0.8*12 = 17.64pt
+        self.assertAlmostEqual(t.y, 17.64, places=6)
+        self.assertEqual(t.letter_spacing, "0.125em")
+        self.assertEqual(t.line_height, "18pt")
+
+    def test_tspan_spacing_units_and_words(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="0" y="20" font-size="16">'
+            '<tspan letter-spacing="2px" line-height="24px" baseline-shift="super">hi</tspan>'
+            '</text></svg>'
+        )
+        doc = svg_to_document(svg)
+        ts = doc.layers[0].children[0].tspans[0]
+        self.assertAlmostEqual(ts.letter_spacing, 0.125, places=6)
+        self.assertAlmostEqual(ts.line_height, 1.5, places=6)
+        self.assertAlmostEqual(ts.baseline_shift, 4.0, places=6)  # (16/3)px * 0.75 = 4pt
+
+    def test_multiline_join_split_and_unanimous_fill_hoist(self):
+        # Uniform pitch -> single Text with \n and line-height, unanimous fill hoisted.
+        svg_join = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="10" y="20" font-size="16">'
+            '<tspan x="10" y="20" fill="red">A</tspan>'
+            '<tspan x="10" y="40" fill="red">B</tspan>'
+            '<tspan x="10" y="60" fill="red">C</tspan>'
+            '</text></svg>'
+        )
+        doc_j = svg_to_document(svg_join)
+        t = doc_j.layers[0].children[0]
+        self.assertEqual(t.content, "A\nB\nC")
+        self.assertEqual(t.line_height, "15pt")
+        self.assertAlmostEqual(t.fill.color.r, 1.0, places=6)
+        self.assertTrue(all(sp.fill is None for sp in t.tspans))
+
+        # Different x positions -> split into Group of two Texts.
+        svg_split = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="0" y="20" font-size="16">'
+            '<tspan x="10" y="20">Left</tspan>'
+            '<tspan x="80" y="20">Right</tspan>'
+            '</text></svg>'
+        )
+        doc_s = svg_to_document(svg_split)
+        self.assertEqual(len(doc_s.layers[0].children), 2)
+        self.assertEqual(doc_s.layers[0].children[0].content, "Left")
+        self.assertEqual(doc_s.layers[0].children[1].content, "Right")
+
+    def test_inline_link_flattens_and_keeps_words(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<text x="0" y="20">one <a fill="red">two</a> three</text></svg>'
+        )
+        doc = svg_to_document(svg)
+        t = doc.layers[0].children[0]
+        self.assertEqual(t.content, "one two three")
+        self.assertEqual(len(t.tspans), 3)
+        self.assertIsNotNone(t.tspans[1].fill)
+        self.assertAlmostEqual(t.tspans[1].fill.color.r, 1.0, places=6)
 
 
 if __name__ == "__main__":

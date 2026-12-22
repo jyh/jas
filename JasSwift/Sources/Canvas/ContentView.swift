@@ -34,6 +34,7 @@ public enum Tool: String, CaseIterable {
     case zoom
     case artboard
     case eyedropper
+    case gradient
 }
 
 /// Map a Tool enum case to the matching workspace/tools/*.yaml
@@ -70,6 +71,7 @@ func toolYamlId(_ tool: Tool) -> String? {
     case .zoom: return "zoom"
     case .artboard: return "artboard"
     case .eyedropper: return "eyedropper"
+    case .gradient: return "gradient"
     case .typeTool, .typeOnPath: return nil
     }
 }
@@ -114,6 +116,7 @@ func toolFromYamlString(_ s: String) -> Tool? {
     case "zoom": return .zoom
     case "artboard": return .artboard
     case "eyedropper": return .eyedropper
+    case "gradient": return .gradient
     default: return nil
     }
 }
@@ -153,6 +156,7 @@ func yamlToolString(_ tool: Tool) -> String {
     case .zoom: return "zoom"
     case .artboard: return "artboard"
     case .eyedropper: return "eyedropper"
+    case .gradient: return "gradient"
     }
 }
 

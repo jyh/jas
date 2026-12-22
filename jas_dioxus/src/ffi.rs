@@ -251,6 +251,17 @@ impl JasEngine {
             &self.store.borrow(), self.model.borrow().document()))
     }
 
+    /// What a tool running on its own store is told before every event and
+    /// every frame: the artboard facts, and the app's `state.*` that a tool may
+    /// read (`BRIDGED_STATE_KEYS`), with the paint that the panels show. The
+    /// web's `artboard_tool_facts` and `build_tool_state_map`.
+    pub(crate) fn tool_news(&self) -> (serde_json::Value, serde_json::Map<String, serde_json::Value>) {
+        let mut state: serde_json::Map<_, _> = crate::tools::yaml_tool::BRIDGED_STATE_KEYS.iter()
+            .map(|k| ((*k).to_string(), self.store.borrow().get(k).clone())).collect();
+        state.extend(self.panel.borrow().effective(&self.model.borrow()).state_keys());
+        (self.artboard_facts(), state)
+    }
+
     /// Open `doc` as the session's document — a NEW model, not a mutation.
     ///
     /// ⛔ `Model::new`, NOT `set_document`, AND THE DIFFERENCE IS THE UNDO

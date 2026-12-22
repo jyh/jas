@@ -106,6 +106,31 @@ private func makeSingleArtboardModel() -> Model {
     artboard.onRelease(ctx, x: 100, y: 100, shift: false, alt: true)
 }
 
+/// The Gradient tool's pointer in a person's hands: a crosshair, over a handle the
+/// open hand, on one the closed hand, and the crosshair again beside it.
+/// Rust: `the_gradient_tools_pointer_grabs_over_a_handle`.
+@Test func theGradientToolsPointerGrabsOverAHandle() throws {
+    let gradient = try #require(parseGradient(["type": "linear", "angle": 0]))
+    let model = Model(document: Document(layers: [Layer(children: [
+        withFillGradient(.rect(Rect(x: 40, y: 40, width: 60, height: 80, fill: Fill(color: .black))), fillGradient: gradient)])],
+        selectedLayer: 0, selection: [ElementSelection(path: [0, 0])]))
+    let ctx = makeCursorTestCtx(model: model)
+    let tool = loadWorkspaceTool("gradient")
+    tool.activate(ctx)
+    #expect(tool.cursorOverride() == "crosshair")
+    // Half the diagonal, 50, to each side of the middle, (70, 80).
+    tool.onMove(ctx, x: 120, y: 80, shift: false, alt: false, dragging: false)
+    #expect(tool.cursorOverride() == "grab")
+    tool.onPress(ctx, x: 120, y: 80, shift: false, alt: false)
+    #expect(tool.cursorOverride() == "grabbing")
+    tool.onMove(ctx, x: 70, y: 30, shift: false, alt: false, dragging: true)
+    #expect(tool.cursorOverride() == "grabbing")
+    tool.onRelease(ctx, x: 70, y: 30, shift: false, alt: false)
+    #expect(tool.cursorOverride() == "grab")
+    tool.onMove(ctx, x: 5, y: 5, shift: false, alt: false, dragging: false)
+    #expect(tool.cursorOverride() == "crosshair")
+}
+
 @MainActor @Test func row528SharedTableMatchesSwiftRuleAndMacShell() throws {
     let fixture = try loadCursorStatesFixture()
     let rows = try #require(fixture["tool_states"] as? [[String: Any]])

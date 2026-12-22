@@ -37,9 +37,10 @@ def _fmt(v: float) -> str:
     # oracle shared the SVG writer's position quantizer, so a divergence below
     # 1e-4 was invisible by construction. Six and not more: see the rationale
     # beside `fmt` in jas_dioxus/src/geometry/test_json.rs.
-    # Use math.floor(x + 0.5) instead of round() to avoid Python's
-    # banker's rounding (round-half-to-even), matching the other languages.
-    rounded = math.floor(v * 1000000 + 0.5) / 1000000
+    # Round half away from zero to match Rust `f64::round()` and Swift
+    # `Double.rounded()`, and add `+ 0.0` so values rounding to zero never
+    # print `-0.0`.
+    rounded = math.copysign(math.floor(abs(v) * 1000000 + 0.5), v) / 1000000 + 0.0
     if rounded == math.trunc(rounded) and rounded % 1 == 0:
         return f"{rounded:.1f}"
     s = f"{rounded:.6f}"
@@ -330,7 +331,7 @@ def _text_decoration_array_json(td: str) -> str:
     Empty string or ``"none"`` produces ``[]``. Matches Rust's
     canonical form."""
     tokens = sorted({t for t in td.split() if t and t != "none"})
-    return "[" + ",".join(f'"{t}"' for t in tokens) + "]"
+    return _json_array([_json_string(t) for t in tokens])
 
 
 _PARAGRAPH_KEYS = (
@@ -440,7 +441,7 @@ def _tspan_json(t) -> str:
     else:
         members = sorted(t.text_decoration)
         o._entries.append(("text_decoration",
-            "[" + ",".join(f'"{m}"' for m in members) + "]"))
+            _json_array([_json_string(m) for m in members])))
     o._entries.append(("text_rendering", _null_or_str(t.text_rendering)))
     o._entries.append(("text_transform", _null_or_str(t.text_transform)))
     o.null("transform")  # transform on tspan omitted for now
@@ -484,7 +485,7 @@ def _null_or_num(v):
 
 
 def _null_or_str(v):
-    return "null" if v is None else f'"{v}"'
+    return "null" if v is None else _json_string(v)
 
 
 def _null_or_bool(v):
@@ -1081,13 +1082,19 @@ _VISIBILITY_MAP = {"invisible": Visibility.INVISIBLE,
 
 
 def _parse_color(d: dict) -> Color:
+    a_raw = d.get("a")
+    a = (
+        float(a_raw)
+        if isinstance(a_raw, (int, float)) and not isinstance(a_raw, bool) and math.isfinite(a_raw)
+        else 1.0
+    )
     space = d.get("space", "rgb")
     if space == "rgb":
-        return RgbColor(r=d["r"], g=d["g"], b=d["b"], a=d["a"])
+        return RgbColor(r=d["r"], g=d["g"], b=d["b"], a=a)
     elif space == "hsb":
-        return HsbColor(h=d["h"], s=d["s"], b=d["b"], a=d["a"])
+        return HsbColor(h=d["h"], s=d["s"], b=d["b"], a=a)
     elif space == "cmyk":
-        return CmykColor(c=d["c"], m=d["m"], y=d["y"], k=d["k"], a=d["a"])
+        return CmykColor(c=d["c"], m=d["m"], y=d["y"], k=d["k"], a=a)
     raise ValueError(f"Unknown color space: {space}")
 
 
@@ -1138,31 +1145,81 @@ def _enum_or(enum_cls, value, default):
         return default
 
 
+def _json_num(v, default: float) -> float:
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+        return float(v)
+    return default
+
+
+def _json_bool(v, default: bool) -> bool:
+    return v if isinstance(v, bool) else default
+
+
+def _json_str(v) -> str | None:
+    return v if isinstance(v, str) else None
+
+
+def _parse_color_lenient(d) -> Color:
+    if not isinstance(d, dict):
+        return RgbColor(r=0.0, g=0.0, b=0.0, a=0.0)
+    space = d.get("space") if isinstance(d.get("space"), str) else "rgb"
+    if space == "hsb":
+        return HsbColor(
+            h=_json_num(d.get("h"), 0.0),
+            s=_json_num(d.get("s"), 0.0),
+            b=_json_num(d.get("b"), 0.0),
+            a=_json_num(d.get("a"), 0.0),
+        )
+    if space == "cmyk":
+        return CmykColor(
+            c=_json_num(d.get("c"), 0.0),
+            m=_json_num(d.get("m"), 0.0),
+            y=_json_num(d.get("y"), 0.0),
+            k=_json_num(d.get("k"), 0.0),
+            a=_json_num(d.get("a"), 0.0),
+        )
+    return RgbColor(
+        r=_json_num(d.get("r"), 0.0),
+        g=_json_num(d.get("g"), 0.0),
+        b=_json_num(d.get("b"), 0.0),
+        a=_json_num(d.get("a"), 0.0),
+    )
+
+
 def parse_gradient(v) -> Gradient | None:
     if not isinstance(v, dict):
         return None
+    raw_stops = v.get("stops")
+    stops_in = raw_stops if isinstance(raw_stops, list) else []
+    raw_nodes = v.get("nodes")
+    nodes_in = raw_nodes if isinstance(raw_nodes, list) else []
     return Gradient(
-        type=_enum_or(GradientType, v.get("type"), GradientType.LINEAR),
-        angle=float(v.get("angle", 0.0)),
-        aspect_ratio=float(v.get("aspect_ratio", 100.0)),
-        method=_enum_or(GradientMethod, v.get("method"), GradientMethod.CLASSIC),
-        dither=bool(v.get("dither", False)),
-        stroke_sub_mode=_enum_or(StrokeSubMode, v.get("stroke_sub_mode"),
+        type=_enum_or(GradientType, _json_str(v.get("type")), GradientType.LINEAR),
+        angle=_json_num(v.get("angle"), 0.0),
+        aspect_ratio=_json_num(v.get("aspect_ratio"), 100.0),
+        method=_enum_or(GradientMethod, _json_str(v.get("method")), GradientMethod.CLASSIC),
+        dither=_json_bool(v.get("dither"), False),
+        stroke_sub_mode=_enum_or(StrokeSubMode, _json_str(v.get("stroke_sub_mode")),
                                  StrokeSubMode.WITHIN),
         **gradient_place(v),
         stops=tuple(
-            GradientStop(color="#" + _parse_color(st["color"]).to_hex(),
-                         location=float(st.get("location", 0.0)),
-                         opacity=float(st.get("opacity", 100.0)),
-                         midpoint_to_next=float(st.get("midpoint_to_next", 50.0)))
-            for st in v.get("stops") or []),
+            GradientStop(
+                color="#" + _parse_color_lenient(st.get("color") if isinstance(st, dict) else None).to_hex(),
+                location=_json_num(st.get("location") if isinstance(st, dict) else None, 0.0),
+                opacity=_json_num(st.get("opacity") if isinstance(st, dict) else None, 100.0),
+                midpoint_to_next=_json_num(st.get("midpoint_to_next") if isinstance(st, dict) else None, 50.0),
+            )
+            for st in stops_in),
         nodes=tuple(
-            GradientNode(x=float(n.get("x", 0.0)), y=float(n.get("y", 0.0)),
-                         color="#" + _parse_color(n["color"]).to_hex(),
-                         opacity=float(n.get("opacity", 100.0)),
-                         spread=float(n.get("spread", 25.0)))
-            for n in v.get("nodes") or []),
-    ).from_before(says_radius="radius" in v)
+            GradientNode(
+                x=_json_num(n.get("x") if isinstance(n, dict) else None, 0.0),
+                y=_json_num(n.get("y") if isinstance(n, dict) else None, 0.0),
+                color="#" + _parse_color_lenient(n.get("color") if isinstance(n, dict) else None).to_hex(),
+                opacity=_json_num(n.get("opacity") if isinstance(n, dict) else None, 100.0),
+                spread=_json_num(n.get("spread") if isinstance(n, dict) else None, 25.0),
+            )
+            for n in nodes_in),
+    ).from_before(says_radius=v.get("radius") is not None)
 
 
 def _parse_mask(v) -> Mask | None:

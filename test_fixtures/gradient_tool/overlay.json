@@ -1,0 +1,399 @@
+{
+  "_doc": [
+    "What the Gradient tool draws over the drawing (transcripts/GRADIENT_TOOL.md, Overlay), on the screen: where the mark of each handle",
+    "stands, and the four points of a radial's oval at quarter turns from `first` by way of `second`. No marks: nothing is drawn.",
+    "Rust reads its recorded drawing commands, Swift the pixels of a picture."
+  ],
+  "cases": [
+    {
+      "name": "a linear",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          0
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {
+        "start": [
+          22.5,
+          52.5
+        ],
+        "end": [
+          97.5,
+          52.5
+        ]
+      },
+      "oval": []
+    },
+    {
+      "name": "a linear, zoomed and scrolled",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          0
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 2,
+        "view_offset_x": -20,
+        "view_offset_y": -50
+      },
+      "marks": {
+        "start": [
+          25.0,
+          55.0
+        ],
+        "end": [
+          175.0,
+          55.0
+        ]
+      },
+      "oval": []
+    },
+    {
+      "name": "a radial, zoomed and scrolled",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          1
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 2,
+        "view_offset_x": -20,
+        "view_offset_y": -50
+      },
+      "marks": {
+        "center": [
+          340.0,
+          70.0
+        ],
+        "first": [
+          370.0,
+          70.0
+        ],
+        "second": [
+          340.0,
+          52.0
+        ]
+      },
+      "oval": [
+        [
+          370.0,
+          70.0
+        ],
+        [
+          340.0,
+          52.0
+        ],
+        [
+          310.0,
+          70.0
+        ],
+        [
+          340.0,
+          88.0
+        ]
+      ]
+    },
+    {
+      "name": "a focus off the centre",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          5
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {
+        "center": [
+          60.0,
+          202.5
+        ],
+        "first": [
+          75.0,
+          202.5
+        ],
+        "second": [
+          60.0,
+          187.5
+        ],
+        "focus": [
+          75.0,
+          202.5
+        ]
+      },
+      "oval": [
+        [
+          75.0,
+          202.5
+        ],
+        [
+          60.0,
+          187.5
+        ],
+        [
+          45.0,
+          202.5
+        ],
+        [
+          60.0,
+          217.5
+        ]
+      ]
+    },
+    {
+      "name": "a stroke's, in its own place",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          4
+        ]
+      ],
+      "fill_on_top": false,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {
+        "start": [
+          207.5658,
+          165.0
+        ],
+        "end": [
+          302.4342,
+          165.0
+        ]
+      },
+      "oval": []
+    },
+    {
+      "name": "in a turned group",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          3,
+          0
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {
+        "start": [
+          202.5,
+          112.5
+        ],
+        "end": [
+          202.5,
+          187.5
+        ]
+      },
+      "oval": []
+    },
+    {
+      "name": "a radial drawn at twice its size",
+      "setup_test_json": "gradient_tool_members.json",
+      "selection": [
+        [
+          0,
+          1
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {
+        "center": [
+          90.0,
+          150.0
+        ],
+        "first": [
+          120.0,
+          150.0
+        ],
+        "second": [
+          90.0,
+          120.0
+        ],
+        "focus": [
+          120.0,
+          150.0
+        ]
+      },
+      "oval": [
+        [
+          120.0,
+          150.0
+        ],
+        [
+          90.0,
+          120.0
+        ],
+        [
+          60.0,
+          150.0
+        ],
+        [
+          90.0,
+          180.0
+        ]
+      ]
+    },
+    {
+      "name": "a group of one",
+      "setup_test_json": "gradient_tool_members.json",
+      "selection": [
+        [
+          0,
+          0
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {
+        "start": [
+          22.5,
+          52.5
+        ],
+        "end": [
+          97.5,
+          52.5
+        ]
+      },
+      "oval": []
+    },
+    {
+      "name": "beside a text",
+      "setup_test_json": "gradient_tool_members.json",
+      "selection": [
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {
+        "start": [
+          232.5,
+          97.5
+        ],
+        "end": [
+          232.5,
+          172.5
+        ]
+      },
+      "oval": []
+    },
+    {
+      "name": "two selected: nothing",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {},
+      "oval": []
+    },
+    {
+      "name": "a solid colour: nothing",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          2
+        ]
+      ],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {},
+      "oval": []
+    },
+    {
+      "name": "a fill, with the stroke on top: nothing",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [
+        [
+          0,
+          0
+        ]
+      ],
+      "fill_on_top": false,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {},
+      "oval": []
+    },
+    {
+      "name": "nothing selected: nothing",
+      "setup_svg": "gradient_tool_setup.svg",
+      "selection": [],
+      "fill_on_top": true,
+      "view": {
+        "zoom_level": 1,
+        "view_offset_x": 0,
+        "view_offset_y": 0
+      },
+      "marks": {},
+      "oval": []
+    }
+  ]
+}
