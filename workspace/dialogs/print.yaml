@@ -1265,7 +1265,7 @@ print:
                           bind:
                             value: "dialog.cm_printer_profile"
                 - { type: text,
-                    content: "ICC profile names are stored on save but not yet embedded in the PDF — that lands in a follow-up.",
+                    content: "The profile's name is saved with the document. The profile is not put in the PDF yet.",
                     style: { font_size: 10, color: "var(--jas-text-dim,#888)" } }
 
                 - type: separator
@@ -1368,13 +1368,13 @@ print:
                           bind:
                             value: "dialog.adv_overprint_flattener_preset"
                 - { type: text,
-                    content: "The flattener pipeline isn't wired in yet — Phase 6 stores the choice on disk and round-trips it through Print Preferences.",
+                    content: "These settings are saved with the document. They do not change the PDF yet.",
                     style: { font_size: 10, color: "var(--jas-text-dim,#888)" } }
 
       # ── Footer strip ─────────────────────────────────
       - type: container
         layout: row
-        style: { gap: 8, padding: 12, alignment: center, justify: end, border_top: "1px solid var(--jas-border,#555)" }
+        style: { gap: 8, padding: 12, alignment: center, border_top: "1px solid var(--jas-border,#555)" }
         children:
           - id: pr_page_setup
             type: button

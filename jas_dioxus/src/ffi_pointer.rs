@@ -455,13 +455,7 @@ unsafe fn jas_pointer_event_inner(
 /// # Safety
 /// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
 pub(crate) unsafe fn jas_key_event(e: *mut JasEngine, code: u32, mods: u32) -> JasStatus {
-    let Some(engine) = (unsafe { e.as_ref() }) else { return JasStatus::NullHandle };
-    let km = crate::tools::tool::KeyMods {
-        shift: mods & MOD_SHIFT != 0,
-        ctrl: mods & MOD_CMD != 0,
-        alt: mods & MOD_ALT != 0,
-        meta: false,
-    };
+    if e.is_null() { return JasStatus::NullHandle; }
     // The key's NAME, as `route_key` takes it: a named key or the character.
     let name: String = match code {
         KEY_ESCAPE => "Escape".into(),
@@ -480,9 +474,23 @@ pub(crate) unsafe fn jas_key_event(e: *mut JasEngine, code: u32, mods: u32) -> J
             None => return JasStatus::BadParamType,
         },
     };
+    unsafe { key_event_str(e, &name, mods) }
+}
+
+/// String-key twin of [`jas_key_event`] so `ffi::dispatch_key` can deliver a
+/// multi-scalar extended grapheme cluster (e.g. `e\u{0301}`) intact to the
+/// active tool's `on_key_event`.
+pub(crate) unsafe fn key_event_str(e: *mut JasEngine, name: &str, mods: u32) -> JasStatus {
+    let Some(engine) = (unsafe { e.as_ref() }) else { return JasStatus::NullHandle };
+    let km = crate::tools::tool::KeyMods {
+        shift: mods & MOD_SHIFT != 0,
+        ctrl: mods & MOD_CMD != 0,
+        alt: mods & MOD_ALT != 0,
+        meta: false,
+    };
     // The eyedropper's armed pick takes an Escape first, and nothing else sees
     // it (`gradient_host::cancel_pick`; the web's and the Mac's order too).
-    if code == KEY_ESCAPE && engine.with_store_mut(crate::interpreter::gradient_host::cancel_pick) {
+    if name == "Escape" && engine.with_store_mut(crate::interpreter::gradient_host::cancel_pick) {
         return JasStatus::Ok;
     }
     use crate::workspace::resolve_key::{route_key, KeyRoute};
@@ -492,7 +500,7 @@ pub(crate) unsafe fn jas_key_event(e: *mut JasEngine, code: u32, mods: u32) -> J
     // CAPTURES the keyboard or CLAIMS the key decides, as on the web.
     let route = {
         let slot = engine.tool_slot();
-        route_key(&name, km, |key| {
+        route_key(name, km, |key| {
             slot.as_ref().is_some_and(|(_, t)| t.captures_keyboard() || t.claims_key(key))
         })
     };

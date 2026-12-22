@@ -35,9 +35,11 @@ delete_orphan_confirm:
     children:
       - type: text
         content: 'Deleting will leave {{param.count}} live {{ if param.count == 1 then "instance" else "instances" }} empty.'
-      - type: row
-        style: { justify: end, gap: 8 }
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
         children:
+          - { type: spacer, style: { flex: 1 } }
           - { id: delete_orphan_cancel_btn, type: button, label: "Cancel", action: dismiss_dialog }
           - id: delete_orphan_ok_btn
             type: button

@@ -2599,6 +2599,18 @@ static class Program
         Eq("key: a character name is that one character, a control character none", "O|=|(null)|(null)",
             (KeyWire.CharName('O') ?? "(null)") + "|" + (KeyWire.CharName('=') ?? "(null)") + "|"
             + (KeyWire.CharName(0x07) ?? "(null)") + "|" + (KeyWire.CharName(0x7F) ?? "(null)"));
+        // Typed characters come one UTF-16 unit at a time: an emoji is two.
+        string TypedUnits(string utf16)
+        {
+            var halfWaiting = '\0';
+            return string.Join("|", utf16.Select(half => KeyWire.Joined(ref halfWaiting, half) is uint whole ? KeyWire.Name(whole) ?? "(null)" : "."));
+        }
+        Eq("key: an emoji's two halves are one character", ".|\U0001F600|a", TypedUnits("\U0001F600a"));
+        Eq("key: two emoji in a row are two characters", ".|\U0001F600|.|\U0001F680", TypedUnits("\U0001F600\U0001F680"));
+        Eq("key: a first half alone is nothing, and the next character is itself", ".|a|b", TypedUnits("\uD83Dab"));
+        Eq("key: a second half alone is nothing", ".|a", TypedUnits("\uDE00a"));
+        Eq("key: a half that waited is not joined past another character", ".|a|.", TypedUnits("\uD83Da\uDE00"));
+        Eq("key: the last first half is the one that is joined", ".|.|\U0001F600", TypedUnits("\uD83E\uD83D\uDE00"));
         // jas §305: Save All names `"save_all_then_close": <bool>`, never with
         // `close_window`. The SHELL saves every modified document, then closes
         // only if every save succeeded. Only a named true acts.

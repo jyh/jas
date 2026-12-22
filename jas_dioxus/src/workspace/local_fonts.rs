@@ -396,4 +396,58 @@ pub(crate) mod browser_tests {
         run("if (window.jasHad) window.queryLocalFonts = window.jasHad; else delete window.queryLocalFonts", &[]).await;
         assert_eq!(offered(), had);
     }
+
+    /// Row 612 (web): a run with letters a page cannot hold as letters (Hebrew, Arabic,
+    /// Devanagari, colour emoji) is drawn on a canvas at 288 dpi and placed on the page as
+    /// an image with invisible (`3 Tr`) searchable text; plain Latin stays letters, never a picture.
+    #[wasm_bindgen_test]
+    async fn a_page_draws_scripts_and_emoji_as_pictures_with_hidden_text() {
+        let pdf_of = |svg: &str| {
+            let doc = crate::geometry::svg::svg_to_document(svg);
+            String::from_utf8_lossy(&crate::geometry::pdf::document_to_pdf(&doc)).into_owned()
+        };
+        let image_dim = |pdf: &str, key: &str| -> Option<u32> {
+            let after = pdf.split("/ColorSpace /DeviceRGB").next()?.rsplit(key).next()?;
+            after.split_whitespace().next()?.parse().ok()
+        };
+        let scripts = pdf_of(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 80" width="640" height="80"><text x="10" y="32" font-family="Arial" font-size="20" fill="rgb(30,60,90)" stroke="none">עברית  العربية  हिन्दी</text></svg>"#);
+        assert!(scripts.contains("/Subtype /Image"), "three-scripts line must be drawn as a picture");
+        assert!(scripts.contains("/SMask"), "three-scripts picture must carry an alpha mask");
+        assert!(scripts.contains("3 Tr\n"), "three-scripts picture must carry invisible searchable text");
+        assert!(scripts.contains("/ToUnicode"), "invisible text must carry a /ToUnicode CMap");
+        assert!(!scripts.contains("(?????) Tj"), "three-scripts line must not fall back to question marks");
+        // At 288 dpi (4 px/pt) for 15pt (20px SVG) text, width > 150px and height > 30px.
+        let sw = image_dim(&scripts, "/Width ").expect("scripts image /Width");
+        let sh = image_dim(&scripts, "/Height ").expect("scripts image /Height");
+        assert!(sw > 150 && sh > 30, "expected 288-dpi image dimensions for three-scripts line, got {sw}x{sh}");
+
+        let emoji = pdf_of(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 80" width="320" height="80"><text x="10" y="32" font-family="Apple Color Emoji" font-size="20" fill="rgb(30,60,90)" stroke="none">Emoji 😀 end</text></svg>"#);
+        assert!(emoji.contains("/Subtype /Image"), "emoji run must be drawn as a picture");
+        assert!(emoji.contains("3 Tr\n"), "emoji run must carry invisible searchable text");
+        assert!(emoji.contains("/ToUnicode"), "emoji invisible text must carry a /ToUnicode CMap");
+        let ew = image_dim(&emoji, "/Width ").expect("emoji image /Width");
+        let eh = image_dim(&emoji, "/Height ").expect("emoji image /Height");
+        // The emoji alone is the picture (some 80 pixels), and not its sentence (over 300).
+        assert!((20..150).contains(&ew) && eh > 30, "expected the emoji alone at 288 dpi, got {ew}x{eh}");
+        assert!(emoji.contains("(Emoji ) Tj") && emoji.contains("( end) Tj"), "the words beside an emoji stay letters");
+
+        // An edge is a picture too, larger by its width than that of the inside, and the
+        // line is said once for both (row 678).
+        let line = |paint: &str| pdf_of(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 80" width="320" height="80"><text x="20" y="40" font-family="Arial" font-size="20" {paint}>עברית</text></svg>"#));
+        let (inside, edge) = (r#"fill="rgb(30,60,90)""#, r#"stroke="rgb(200,0,0)" stroke-width="6" stroke-linejoin="round""#);
+        let high = |pdf: &str| image_dim(pdf, "/Height ").expect("a picture's /Height");
+        let (plain, hollow, both) = (line(&format!(r#"{inside} stroke="none""#)), line(&format!(r#"fill="none" {edge}"#)), line(&format!("{inside} {edge}")));
+        // 6 units of the drawing are 18 pixels at 288 to an inch.
+        let more = high(&hollow) as i64 - high(&plain) as i64;
+        assert!((15..=21).contains(&more), "the edge's picture is {more} pixels higher, and not 18");
+        for (name, pdf, pictures) in [("inside", &plain, 1), ("edge", &hollow, 1), ("both", &both, 2)] {
+            assert_eq!((pdf.matches("/ColorSpace /DeviceRGB").count(), pdf.matches("3 Tr\n").count()), (pictures, 1), "{name}");
+        }
+
+        // CONTROL: plain Latin still prints as letters, never as a picture.
+        let latin = pdf_of(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 80" width="320" height="80"><text x="10" y="32" font-family="sans-serif" font-size="20" fill="rgb(30,60,90)" stroke="none">The plain face, AVATAR</text></svg>"#);
+        assert!(!latin.contains("/Subtype /Image"), "plain Latin must NOT be drawn as a picture");
+        assert!(!latin.contains("3 Tr\n"), "plain Latin must NOT use invisible text");
+        assert!(latin.contains("(The plain face, AVATAR) Tj"), "plain Latin must stay letters");
+    }
 }

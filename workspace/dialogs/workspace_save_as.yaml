@@ -25,9 +25,11 @@ workspace_save_as:
         style: { color: "#cc4444", font_size: 11 }
         bind:
           visible: 'dialog.name == "Workspace"'
-      - type: row
-        style: { justify: end, gap: 8 }
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
         children:
+          - { type: spacer, style: { flex: 1 } }
           - { id: ws_cancel, type: button, label: "Cancel", action: dismiss_dialog }
           - id: ws_save
             type: button

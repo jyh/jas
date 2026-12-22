@@ -348,16 +348,7 @@ impl<'a> Canvas2dPainter<'a> {
     }
 
     fn apply_stroke_style(&self, s: &StrokeStyle) {
-        self.target().set_line_width(s.width);
-        self.target().set_line_cap(cap_str(s.cap));
-        self.target().set_line_join(join_str(s.join));
-        self.target().set_miter_limit(s.miter);
-        let arr = js_sys::Array::new();
-        for d in &s.dash {
-            arr.push(&JsValue::from_f64(*d));
-        }
-        let _ = self.target().set_line_dash(&arr);
-        self.target().set_line_dash_offset(if s.dash.is_empty() { 0.0 } else { s.dash_offset });
+        set_stroke_style(self.target(), s);
     }
 
     fn build_path(&self, path: &[PathCommand]) {
@@ -787,6 +778,9 @@ impl Painter for Canvas2dPainter<'_> {
                 // loud guard if that invariant is ever violated.
                 unimplemented!("PlacedGlyphs is PH3; text must stay on the legacy path");
             }
+            // The walk sends one only where a page is printed (`can_stroke_text`): on the
+            // canvas a text with a stroke is the legacy renderer's.
+            TextRun::Edge { .. } => unimplemented!("an edge is drawn on a page; stroked text must stay on the legacy path"),
         }
     }
 }
@@ -795,6 +789,20 @@ impl Painter for Canvas2dPainter<'_> {
 // Typed-style → CSS lowering. This is the ONLY place colors become strings
 // (R3/R5). Mirrors today's `render::css_color` byte-for-byte.
 // ---------------------------------------------------------------------------
+
+/// The width, ends, corners and dashes of the lines drawn next.
+pub(crate) fn set_stroke_style(ctx: &CanvasRenderingContext2d, s: &StrokeStyle) {
+    ctx.set_line_width(s.width);
+    ctx.set_line_cap(cap_str(s.cap));
+    ctx.set_line_join(join_str(s.join));
+    ctx.set_miter_limit(s.miter);
+    let arr = js_sys::Array::new();
+    for d in &s.dash {
+        arr.push(&JsValue::from_f64(*d));
+    }
+    let _ = ctx.set_line_dash(&arr);
+    ctx.set_line_dash_offset(if s.dash.is_empty() { 0.0 } else { s.dash_offset });
+}
 
 fn css_color(c: &Color) -> String {
     let (r, g, b, a) = c.to_rgba();

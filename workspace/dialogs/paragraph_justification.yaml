@@ -182,7 +182,7 @@ paragraph_justification:
                 type: number_input
                 min: 0
                 max: 1000
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.word_spacing_min"
           - type: col
@@ -193,7 +193,7 @@ paragraph_justification:
                 type: number_input
                 min: 0
                 max: 1000
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.word_spacing_desired"
           - type: col
@@ -204,7 +204,7 @@ paragraph_justification:
                 type: number_input
                 min: 0
                 max: 1000
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.word_spacing_max"
 
@@ -224,7 +224,7 @@ paragraph_justification:
                 type: number_input
                 min: -100
                 max: 500
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.letter_spacing_min"
           - type: col
@@ -235,7 +235,7 @@ paragraph_justification:
                 type: number_input
                 min: -100
                 max: 500
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.letter_spacing_desired"
           - type: col
@@ -246,7 +246,7 @@ paragraph_justification:
                 type: number_input
                 min: -100
                 max: 500
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.letter_spacing_max"
 
@@ -266,7 +266,7 @@ paragraph_justification:
                 type: number_input
                 min: 50
                 max: 200
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.glyph_scaling_min"
           - type: col
@@ -277,7 +277,7 @@ paragraph_justification:
                 type: number_input
                 min: 50
                 max: 200
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.glyph_scaling_desired"
           - type: col
@@ -288,7 +288,7 @@ paragraph_justification:
                 type: number_input
                 min: 50
                 max: 200
-                style: { width: "100%" }
+                style: { width: 88 }
                 bind:
                   value: "dialog.glyph_scaling_max"
 
@@ -347,7 +347,7 @@ paragraph_justification:
       # ── Footer: Preview | Cancel | OK ──
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: end }
+        style: { gap: 8, alignment: center }
         children:
           - id: pj_preview
             type: toggle

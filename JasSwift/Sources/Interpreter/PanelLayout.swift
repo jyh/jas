@@ -428,7 +428,7 @@ public enum PanelLayout {
     }
 
     /// CSS 1/2/4-value shorthand -> (top, right, bottom, left), ints.
-    private static func parsePadding(_ v: Any?) -> (Int, Int, Int, Int) {
+    static func parsePadding(_ v: Any?) -> (Int, Int, Int, Int) {
         guard let v = v, !(v is NSNull) else { return (0, 0, 0, 0) }
         if let n = v as? NSNumber { let i = n.intValue; return (i, i, i, i) }
         var parts: [Int] = []

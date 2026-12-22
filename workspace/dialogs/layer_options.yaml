@@ -278,7 +278,7 @@ layer_options:
       # Cancel + OK
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: end }
+        style: { gap: 8, alignment: center }
         children:
           - type: spacer
             style: { flex: 1 }

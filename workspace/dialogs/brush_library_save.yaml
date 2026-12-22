@@ -32,9 +32,11 @@ brush_library_save:
         placeholder: "My Brushes"
         bind:
           value: "dialog.name"
-      - type: row
-        style: { justify: end, gap: 8 }
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
         children:
+          - { type: spacer, style: { flex: 1 } }
           - { id: brush_library_save_cancel, type: button, label: "Cancel", action: dismiss_dialog }
           - id: brush_library_save_save
             type: button

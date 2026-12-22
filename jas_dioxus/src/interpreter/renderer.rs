@@ -170,6 +170,10 @@ fn render_el_settled(
         }
     }
 
+    if drawn_nowhere(el, ctx) {
+        return rsx! {};
+    }
+
     // _template tag available for native widget overrides when needed.
     // Currently using generic rendering for all templates (matches Flask).
 
@@ -4201,6 +4205,15 @@ fn is_visible(el: &serde_json::Value, ctx: &serde_json::Value) -> bool {
         }
     }
     true
+}
+
+/// Whether a widget's `bind.visible` leaves it out of the page. It is asked
+/// here, of every kind: when each kind's own code had to ask, four did, and a
+/// brush option showed its Random fields beside "Fixed". Those four keep their
+/// box and hide it themselves, so a field being typed in is not made again.
+fn drawn_nowhere(el: &serde_json::Value, ctx: &serde_json::Value) -> bool {
+    let kind = el.get("type").and_then(|t| t.as_str()).unwrap_or("");
+    !matches!(kind, "container" | "row" | "col" | "text" | "text_input" | "tree_view") && !is_visible(el, ctx)
 }
 
 /// Get the element ID attribute.
@@ -16474,6 +16487,66 @@ mod tests {
         assert_eq!(view(&st)["any_modified"], serde_json::json!(true), "tab 1 is edited");
         st.tabs.clear();
         assert_eq!(view(&st)["any_modified"], serde_json::json!(false), "no document");
+    }
+
+    /// A brush option's Random fields are there for Random only.
+    #[test]
+    fn a_widget_that_is_not_visible_is_not_on_the_page() {
+        fn find<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            if v.get("id").and_then(|i| i.as_str()) == Some(id) { return Some(v); }
+            match v {
+                serde_json::Value::Object(m) => m.values().find_map(|c| find(c, id)),
+                serde_json::Value::Array(a) => a.iter().find_map(|c| find(c, id)),
+                _ => None,
+            }
+        }
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let dialog = ws.dialog("brush_options").unwrap();
+        for (id, fixed) in [("bo_cal_size_min", true), ("bo_cal_size_max", true), ("bo_cal_size_base", false), ("bo_cal_size_mode", false)] {
+            let el = find(dialog, id).unwrap_or_else(|| panic!("{id}"));
+            let nowhere = |mode: &str| {
+                let mut state = serde_json::Map::new();
+                for k in dialog["state"].as_object().unwrap().keys().filter(|k| k.ends_with("variation_mode")) {
+                    state.insert(k.clone(), serde_json::json!(mode));
+                }
+                super::drawn_nowhere(el, &serde_json::json!({ "dialog": state }))
+            };
+            assert_eq!(nowhere("fixed"), fixed, "{id} with Fixed");
+            assert!(!nowhere("random"), "{id} with Random");
+        }
+        let hidden = |kind: &str| super::drawn_nowhere(&serde_json::json!({"type": kind, "bind": {"visible": "false"}}), &serde_json::json!({}));
+        assert!(hidden("select") && hidden("separator") && hidden("icon_button"));
+        assert!(!hidden("text_input"), "a field being typed in keeps its box");
+    }
+
+    /// Every name a dialog's body reads from a scope is in the scope the web
+    /// draws it with: `active_document` and `theme` were not, so Artboard
+    /// Options wrote no count, left Delete live with one artboard, and Scale
+    /// framed its groups in white.
+    #[test]
+    fn a_dialogs_body_finds_every_scope_it_reads() {
+        use crate::interpreter::dialog_state::{body_reads, body_scope, build_dialog_state};
+        let st = make_state_with_artboards(&["aaa00001"]);
+        let mut live = crate::workspace::dock_panel::build_live_state_map(&st);
+        live.insert("stroke_brush".into(), serde_json::json!("default_brushes/basic"));
+        let outer = super::build_dialog_outer_scope(&st);
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let scope_of = |id: &str| {
+            let ds = build_dialog_state(id, &serde_json::Map::new(), &live, &outer).unwrap();
+            body_scope(&ds, &live, &outer)
+        };
+        let (mut asked, mut missing) = (0, vec![]);
+        for (id, def) in ws.data()["dialogs"].as_object().unwrap() {
+            let (n, m) = body_reads(&def["content"], &scope_of(id));
+            asked += n;
+            missing.extend(m.into_iter().map(|p| format!("{id}: {p}")));
+        }
+        assert!(missing.is_empty(), "{missing:#?}");
+        assert!(asked >= 15, "the bodies read {asked}");
+        let scope: super::Scope = scope_of("artboard_options").into();
+        assert_eq!(super::expr::eval_text("Artboards: {{active_document.artboards_count}}", &scope), "Artboards: 1");
+        let scope: super::Scope = scope_of("blob_brush_tool_options").into();
+        assert_eq!(super::expr::eval_text("{{brush_type_of(state.stroke_brush)}}", &scope), "calligraphic");
     }
 
     #[test]

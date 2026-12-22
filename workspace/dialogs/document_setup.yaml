@@ -124,7 +124,7 @@ document_setup:
                               condition: "dialog.bleed_uniform"
                               then:
                                 - set: { dialog.bleed_bottom: "dialog.bleed_top", dialog.bleed_left: "dialog.bleed_top", dialog.bleed_right: "dialog.bleed_top" }
-                  - { type: text, content: "Bottom:", style: { font_size: 11, width: 60, padding_left: 12 } }
+                  - { type: text, content: "Bottom:", style: { font_size: 11, width: 60 } }
                   - id: ds_bleed_bottom
                     summary: "Bleed Bottom"
                     type: number_input
@@ -156,7 +156,7 @@ document_setup:
                               condition: "dialog.bleed_uniform"
                               then:
                                 - set: { dialog.bleed_top: "dialog.bleed_left", dialog.bleed_bottom: "dialog.bleed_left", dialog.bleed_right: "dialog.bleed_left" }
-                  - { type: text, content: "Right:",  style: { font_size: 11, width: 60, padding_left: 12 } }
+                  - { type: text, content: "Right:",  style: { font_size: 11, width: 60 } }
                   - id: ds_bleed_right
                     summary: "Bleed Right"
                     type: number_input
@@ -221,7 +221,7 @@ document_setup:
             min: 1
             style: { width: 80 }
             bind: { value: "dialog.grid_size" }
-          - { type: text, content: "Color:", style: { font_size: 11, width: 50, padding_left: 12 } }
+          - { type: text, content: "Color:", style: { font_size: 11, width: 50 } }
           - id: ds_grid_color
             summary: "Grid Color"
             type: text_input
@@ -281,13 +281,13 @@ document_setup:
         bind:
           checked: "dialog.discard_white_overprint"
       - type: text
-        content: "Phase 6 stores these on disk and round-trips them through Document Setup. The flattener pipeline + simulated paper rendering land in a follow-up."
+        content: "The paper, flattener and overprint settings are saved with the document. They do not change the drawing or the PDF yet."
         style: { font_size: 10, color: "var(--jas-text-dim,#888)" }
 
       # Footer: Cancel / OK
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: end }
+        style: { gap: 8, alignment: center }
         children:
           - type: spacer
             style: { flex: 1 }

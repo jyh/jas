@@ -36,7 +36,7 @@ artboard_options:
     a correct one requires.
 
   modal: true
-  width: 380
+  width: 400
 
   params:
     artboard_id: { type: string }
@@ -212,33 +212,34 @@ artboard_options:
                           then:
                             - set: { dialog.height: "dialog.width / dialog.chain_link_ratio" }
           - type: col
-            col: 1
+            col: 2
             children:
-              - id: ao_chain_link
-                type: icon_button
-                bind:
-                  icon: "if dialog.chain_link_engaged then 'chain_linked' else 'chain_broken'"
-                summary: "Lock width / height aspect ratio"
-                description: >
-                  Toggle — when engaged, W and H scale proportionally.
-                  Dialog-session-only; default off on each open.
-                style: { size: 16 }
-                behavior:
-                  - event: click
-                    action: toggle_artboard_chain_link
-          - type: col
-            col: 1
-            children:
-              - id: ao_reference_point
-                type: reference_point_widget
-                summary: "Reference point"
-                description: "3×3 grid; exactly one anchor active. Changes X / Y display, not storage."
-                bind:
-                  value: "panel.reference_point"
-                behavior:
-                  - event: change
-                    action: set_artboard_reference_point
-                    params: { anchor: "event.value" }
+              - type: container
+                layout: row
+                style: { gap: 4, alignment: center }
+                children:
+                  - id: ao_chain_link
+                    type: icon_button
+                    bind:
+                      icon: "if dialog.chain_link_engaged then 'chain_linked' else 'chain_broken'"
+                    summary: "Lock width / height aspect ratio"
+                    description: >
+                      Toggle — when engaged, W and H scale proportionally.
+                      Dialog-session-only; default off on each open.
+                    style: { size: 16 }
+                    behavior:
+                      - event: click
+                        action: toggle_artboard_chain_link
+                  - id: ao_reference_point
+                    type: reference_point_widget
+                    summary: "Reference point"
+                    description: "3×3 grid; exactly one anchor active. Changes X / Y display, not storage."
+                    bind:
+                      value: "panel.reference_point"
+                    behavior:
+                      - event: change
+                        action: set_artboard_reference_point
+                        params: { anchor: "event.value" }
           - type: col
             col: 1
             children:
@@ -295,7 +296,7 @@ artboard_options:
                 bind:
                   value: "dialog.y_rp"
 
-      # Orientation / Fill row
+      # Orientation row
       - type: row
         children:
           - type: col
@@ -323,15 +324,16 @@ artboard_options:
                   - event: change
                     condition: "event.value != (if dialog.height >= dialog.width then 'portrait' else 'landscape')"
                     action: toggle_artboard_orientation
+
+      # Fill row: its menu needs room for "Transparent"
+      - type: row
+        children:
           - type: col
-            col: 2
-            children: []
-          - type: col
-            col: 1
+            col: 3
             children:
               - { type: text, content: "Fill:", style: { font_size: 11 } }
           - type: col
-            col: 2
+            col: 4
             children:
               - id: ao_fill_dropdown
                 summary: "Fill"
@@ -452,7 +454,7 @@ artboard_options:
       # Footer: Delete / Cancel / OK
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: end }
+        style: { gap: 8, alignment: center }
         children:
           - id: ao_delete
             type: button

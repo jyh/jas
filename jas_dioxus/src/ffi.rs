@@ -1936,32 +1936,17 @@ impl Named {
 /// its own default.
 unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, name: &str,
                        mods: Option<&serde_json::Value>, clipboard: Option<&serde_json::Value>) -> JasBytes {
-    use crate::ffi_pointer::{KEY_ARROW_DOWN, KEY_ARROW_LEFT, KEY_ARROW_RIGHT, KEY_ARROW_UP, KEY_BACKSPACE,
-                             KEY_DELETE, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_TAB,
-                             MOD_ALT, MOD_CMD, MOD_SHIFT};
-    let code = match name {
-        "Delete" => KEY_DELETE,
-        "Backspace" => KEY_BACKSPACE,
-        "Enter" => KEY_ENTER,
-        "Escape" => KEY_ESCAPE,
-        "ArrowUp" => KEY_ARROW_UP,
-        "ArrowDown" => KEY_ARROW_DOWN,
-        "ArrowLeft" => KEY_ARROW_LEFT,
-        "ArrowRight" => KEY_ARROW_RIGHT,
-        "Home" => KEY_HOME,
-        "End" => KEY_END,
-        "Tab" => KEY_TAB,
-        _ => {
-            let mut chars = name.chars();
-            match (chars.next(), chars.next()) {
-                (Some(c), None) => c as u32,
-                _ => {
-                    set_panel_event_error(engine, "BadKey", name);
-                    return JasBytes::empty();
-                }
-            }
-        }
-    };
+    use crate::ffi_pointer::{MOD_ALT, MOD_CMD, MOD_SHIFT};
+    let is_named = matches!(
+        name,
+        "Delete" | "Backspace" | "Enter" | "Escape"
+        | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight"
+        | "Home" | "End" | "Tab"
+    );
+    if !is_named && !crate::tools::text_edit::is_single_grapheme(name) {
+        set_panel_event_error(engine, "BadKey", name);
+        return JasBytes::empty();
+    }
     let flag = |k: &str| mods.and_then(|m| m.get(k)).and_then(serde_json::Value::as_bool).unwrap_or(false);
     let mask = if flag("shift") { MOD_SHIFT } else { 0 }
         | if flag("alt") { MOD_ALT } else { 0 }
@@ -1992,7 +1977,7 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
             _ => {}
         }
     }
-    if matches!(code, KEY_DELETE | KEY_BACKSPACE) && mask & MOD_CMD == 0 {
+    if matches!(name, "Delete" | "Backspace") && mask & MOD_CMD == 0 {
         let taken = engine.tool_slot().as_ref()
             .is_some_and(|(_, t)| t.captures_keyboard() || t.claims_key(name));
         if !taken {
@@ -2022,7 +2007,7 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
         }
     }
     let generation = engine.model.borrow().generation();
-    let status = unsafe { crate::ffi_pointer::jas_key_event(e, code, mask) };
+    let status = unsafe { crate::ffi_pointer::key_event_str(e, name, mask) };
     let doc_changed = engine.model.borrow().generation() != generation;
     if status != JasStatus::Ok && !doc_changed {
         // flask §556 finding H: a command chord the engine does not run
@@ -2687,7 +2672,7 @@ fn dialog_ctx(engine: &JasEngine, store_ctx: &serde_json::Value) -> serde_json::
             ctx[key] = v.clone();
         }
     }
-    ctx
+    crate::interpreter::dialog_state::with_body_globals(ctx)
 }
 
 /// **A widget of the open dialog, acted on** (the dialog door, design
@@ -6895,6 +6880,30 @@ mod tests {
     /// `panel.reference_point` (the 3x3 widget and the X / Y display); the
     /// engine's scope carried only `dialog` and `param`, so it read "" (flask
     /// STATUS §281).
+    /// The Windows half of `a_dialogs_body_finds_every_scope_it_reads`.
+    #[test]
+    fn a_planned_dialog_finds_every_scope_it_reads() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("multi_layer.svg");
+        let ws = Workspace::load().unwrap();
+        let (mut asked, mut missing) = (0, vec![]);
+        for (id, def) in ws.data()["dialogs"].as_object().unwrap() {
+            let store_ctx = {
+                let mut store = engine_of(e).store.borrow_mut();
+                store.init_panel("artboards", [("reference_point".to_string(), serde_json::json!("center"))].into());
+                store.set_active_panel(Some("artboards"));
+                store.init_dialog(id, Default::default(), None);
+                store.eval_context()
+            };
+            let (n, m) = crate::interpreter::dialog_state::body_reads(&def["content"], &dialog_ctx(engine_of(e), &store_ctx));
+            asked += n;
+            missing.extend(m.into_iter().map(|p| format!("{id}: {p}")));
+        }
+        unsafe { jas_engine_free(e) };
+        assert!(missing.is_empty(), "{missing:#?}");
+        assert!(asked >= 15, "the bodies read {asked}");
+    }
+
     #[test]
     fn the_dialog_scope_reads_the_active_panels_fields() {
         let _counters = crate::ffi_instr::test_lock::lock();
@@ -8258,7 +8267,7 @@ mod tests {
             &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/../test_fixtures/text_session/edit_commands.json")).unwrap()).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 11, "the corpus shrank");
+        assert!(cases.len() >= 14, "the corpus shrank");
         let ws = Workspace::load().unwrap();
         let chord = |action: &str| crate::workspace::resolve_key::command_chord(action).expect("the command has a chord");
         let item = |action: &str| {

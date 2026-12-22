@@ -48,7 +48,7 @@ private func corpusCases() throws -> [[String: Any]] {
 private func run(_ what: String, again: (x: Double, y: Double), tool: @autoclosure () -> any CanvasTool, pasteboard: (any CanvasTool, NSPasteboard) -> Void,
                  open: (any CanvasTool, ToolContext) -> Void) throws {
     let cases = try corpusCases()
-    #expect(cases.count >= 11, "the corpus shrank")
+    #expect(cases.count >= 14, "the corpus shrank")
     for c in cases {
         let name = try #require(c["name"] as? String)
         for door in ["key", "menu"] {

@@ -14,7 +14,7 @@ use crate::document::print_preferences::{
     FontDownload, MarksAndBleed, OutputMode, PrintLayers, ScalingMode,
 };
 use crate::geometry::element::*;
-pub use crate::geometry::pdf_letters::{Faces, PrintedFace};
+pub use crate::geometry::pdf_letters::{Faces, Pictures, PrintedFace, RasterRun, RunPicture};
 use crate::geometry::pdf_letters::Letters;
 use crate::geometry::pdf_painter::PdfPainter;
 use crate::painter::{Brush, Painter, Rect};
@@ -65,14 +65,26 @@ pub fn letters_printed(doc: &Document) -> BTreeMap<String, BTreeSet<char>> {
 }
 
 /// The document as a PDF: catalog, pages, page objects, content streams, the fonts,
-/// xref, trailer.
+/// xref, trailer. On the web, runs a page cannot hold as letters (complex scripts,
+/// colour emoji) are drawn on a 288-dpi canvas and overlaid with invisible searchable text.
 pub fn document_to_pdf_in(doc: &Document, faces: &Faces) -> Vec<u8> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    let pictures = web_sys::window().map(|_| crate::geometry::pdf_letters::canvas_pictures());
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    let pictures = None;
+    document_to_pdf_with(doc, faces, pictures)
+}
+
+/// Like [`document_to_pdf_in`], with an explicit rasterizer for runs the page cannot
+/// hold as letters (used on the web with the 288-dpi browser canvas and in host tests).
+pub fn document_to_pdf_with(doc: &Document, faces: &Faces, pictures: Option<Pictures>) -> Vec<u8> {
     let mut b = PdfBuilder::new();
     match doc.print_preferences.graphics.font_download {
         FontDownload::None => {}
         FontDownload::Subset => b.letters.faces = Some(faces.clone()),
         FontDownload::Complete => (b.letters.faces, b.letters.whole) = (Some(faces.clone()), true),
     }
+    b.letters.pictures = pictures;
     write_document(&mut b, doc);
     b.into_bytes()
 }
@@ -918,6 +930,31 @@ fn fmt_pdf_num(n: f64) -> String {
     }
 }
 
+/// What poppler's `program` answers about a page, and that it has nothing to complain
+/// of. None where this machine has no such program, or another family's of the same
+/// name (Git for Windows brings Xpdf's `pdftotext`, which reads no pipe); CI says on
+/// one lane that it must (`JAS_PRINTED_PAGES=required`).
+#[cfg(test)]
+pub(crate) fn of_a_reader(program: &str, args: &[&str], pdf: &[u8]) -> Option<Vec<u8>> {
+    use std::{io::Write, process::{Command, Stdio}};
+    let version = Command::new(program).arg("-v").output();
+    let lacking = match version {
+        Ok(v) if [&v.stderr, &v.stdout].iter().any(|said| String::from_utf8_lossy(said).contains("poppler")) => None,
+        Ok(v) => Some(format!("it is not poppler's: {}", String::from_utf8_lossy(&v.stderr).lines().next().unwrap_or_default())),
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = lacking {
+        assert!(std::env::var("JAS_PRINTED_PAGES").as_deref() != Ok("required"), "JAS_PRINTED_PAGES is required, and {program} is not here: {why}");
+        eprintln!("NOT RUN: no {program} here ({why})");
+        return None;
+    }
+    let mut run = Command::new(program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    run.stdin.take().unwrap().write_all(pdf).unwrap();
+    let out = run.wait_with_output().unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{program} says: {}", String::from_utf8_lossy(&out.stderr));
+    Some(out.stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1448,6 +1485,217 @@ mod tests {
             let want = 120.0 * 72.0 / 96.0 - k * w;
             assert!((m[4] - want).abs() < 1e-3, "{anchor}: origin x {} != {want}", m[4]);
         }
+    }
+
+    /// Row 612 (web): a line with letters that are drawn as their neighbours have them
+    /// (Hebrew, Arabic, Devanagari) is a picture at 288 dpi (4 px/pt) with invisible
+    /// (`3 Tr`) searchable text; an emoji is one by itself, and the letters round it stay
+    /// letters; plain Latin has none. Asked of `pdftotext` and `pdftoppm` where they are.
+    #[test]
+    fn unprintable_scripts_and_emoji_emit_288dpi_picture_and_searchable_hidden_text() {
+        use std::cell::RefCell;
+        let svg = r#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 200" width="640" height="200">
+  <text x="10" y="32" font-family="Arial" font-size="20" fill="rgb(30,60,90)" stroke="none">עברית  العربية  हिन्दी</text>
+  <text x="10" y="170" font-family="Arial" font-size="20" fill="rgb(30,60,90)" stroke="none">שנת 2026 טובה (מאוד) 15.3 סוף</text>
+  <text x="10" y="78" font-family="Apple Color Emoji" font-size="20" fill="rgb(30,60,90)" stroke="none">Emoji 😀 end</text>
+  <text x="10" y="124" font-family="sans-serif" font-size="20" fill="rgb(30,60,90)" stroke="none">The plain face, AVATAR</text>
+</svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let calls: Rc<RefCell<Vec<(String, f64)>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen = calls.clone();
+        let pictures: Pictures = Rc::new(move |run: &RasterRun<'_>| {
+            seen.borrow_mut().push((run.text.to_string(), run.scale));
+            let w = 8u32;
+            let h = 4u32;
+            Some(RunPicture {
+                rect: Rect { x: run.x, y: run.y - run.size, w: 120.0, h: run.size * 1.2 },
+                advance: 120.0,
+                width: w,
+                height: h,
+                rgb: vec![30, 60, 90].repeat((w * h) as usize),
+                alpha: (0..(w * h)).map(|i| if i % 2 == 0 { 255 } else { 128 }).collect(),
+            })
+        });
+        let faces: Faces = Rc::new(|_| vec![]);
+        let pdf = document_to_pdf_with(&doc, &faces, Some(pictures));
+
+        let recorded = calls.borrow();
+        assert_eq!(recorded.len(), 3, "only the 3 unprintable runs may be rasterized, got: {recorded:?}");
+        assert_eq!(recorded[0].0, "עברית  العربية  हिन्दी");
+        assert_eq!(recorded[1].0, "שנת 2026 טובה (מאוד) 15.3 סוף");
+        assert_eq!(recorded[2].0, "😀");
+        assert!((recorded[0].1 - 4.0).abs() < 1e-6, "288 dpi = 4.0 px/pt, got {}", recorded[0].1);
+        assert!((recorded[1].1 - 4.0).abs() < 1e-6, "288 dpi = 4.0 px/pt, got {}", recorded[1].1);
+
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask").count(), 3, "3 RGB+SMask pictures");
+        assert_eq!(text.matches("3 Tr\n").count(), 3, "3 invisible text overlays");
+        assert!(text.contains("/ToUnicode"), "hidden font must carry /ToUnicode");
+        assert!(text.contains("(The plain face, AVATAR) Tj"), "plain Latin control must stay letters");
+        assert!(text.contains("(Emoji ) Tj") && text.contains("( end) Tj"), "the letters beside an emoji stay letters");
+        assert!(!text.contains("?) Tj"), "no question-mark fallback for scripts");
+
+        // A reader finds the words, and draws the page.
+        if let Some(out) = of_a_reader("pdftotext", &["-", "-"], &pdf) {
+            let extracted = String::from_utf8_lossy(&out);
+            for word in ["עברית", "العربية", "हिन्दी", "שנת", "2026", "טובה", "15.3", "סוף", "Emoji", "😀", "end", "The plain face, AVATAR"] {
+                assert!(extracted.contains(word), "pdftotext missing {word:?} in {extracted:?}");
+            }
+        }
+        if let Some(out) = of_a_reader("pdftoppm", &["-png", "-singlefile"], &pdf) {
+            assert!(out.starts_with(b"\x89PNG\r\n\x1a\n"), "pdftoppm produced valid PNG");
+        }
+    }
+
+    /// A sign made of several (a keycap, a heart with the mark that makes it a picture)
+    /// is one picture, though the text's own face has the first of them; and where the
+    /// platform makes no picture of it, the page is the one of a platform that makes none.
+    #[test]
+    fn a_sign_of_several_letters_is_one_picture() {
+        use crate::geometry::font_file::boxes;
+        use std::cell::RefCell;
+        let file = Rc::new(boxes::font(&boxes::tables()).unwrap());
+        assert!(file.glyph('A').is_some() && file.glyph('\u{20e3}').is_none(), "the control: the face has the letter and not its cap");
+        let faces: Faces = Rc::new(move |_: &str| vec![PrintedFace { file: file.clone(), thicker: 0.0, slant: 0.0, only: None }]);
+        // The codes of the letters a page shows, one after another.
+        let shown = |pdf: &[u8]| -> String {
+            let codes: String = String::from_utf8_lossy(pdf).lines().filter(|l| l.ends_with(" TJ") || l.ends_with(" Tj"))
+                .flat_map(|l| l.split(['<', '(']).skip(1).map(|c| c.split(['>', ')']).next().unwrap().to_string()).collect::<Vec<_>>()).collect();
+            assert!(codes.len() > 8, "the control: letters are shown: {codes}");
+            codes
+        };
+        for (words, want) in [
+            ("BA\u{20e3}B", vec!["A\u{20e3}"]),
+            ("A\u{fe0f}\u{20e3} B", vec!["A\u{fe0f}\u{20e3}"]),
+            // Next to one another they are one picture, as two of any other sign are.
+            ("A\u{20e3}B\u{20e3}", vec!["A\u{20e3}B\u{20e3}"]),
+        ] {
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\" fill=\"rgb(0,0,0)\" stroke=\"none\">{words}</text></svg>");
+            let doc = crate::geometry::svg::svg_to_document(&svg);
+            let calls: Rc<RefCell<Vec<String>>> = Rc::default();
+            let page = |made: bool| {
+                let seen = calls.clone();
+                document_to_pdf_with(&doc, &faces, Some(Rc::new(move |run: &RasterRun<'_>| {
+                    seen.borrow_mut().push(run.text.to_string());
+                    made.then(|| RunPicture { rect: Rect { x: run.x, y: run.y - run.size, w: 12.0, h: run.size }, advance: 12.0, width: 1, height: 1, rgb: vec![0; 3], alpha: vec![255] })
+                })))
+            };
+            page(true);
+            assert_eq!(*calls.borrow(), want, "{words:?}");
+            assert_eq!(shown(&page(false)), shown(&document_to_pdf_with(&doc, &faces, None)), "{words:?}: a picture that was not made");
+        }
+    }
+
+    /// Row 678: a text with a stroke is on the page of a platform that has no outlines
+    /// of its letters (the web): the letters themselves are stroked, over their inside,
+    /// wherever letters are drawn.
+    #[cfg(not(all(feature = "d2d", windows)))]
+    #[test]
+    fn a_text_with_a_stroke_is_on_the_page() {
+        let paint = r#"font-family="Arial" font-size="20" stroke="rgb(0,0,255)" stroke-width="2" stroke-linejoin="round""#;
+        let framed = r#"style="inline-size: 200px; white-space: pre-wrap;" jas:box-height="160""#;
+        for (place, body, words) in [
+            ("a line", format!(r#"<text x="10" y="40" FILL {paint}>Both</text>"#), vec!["Both"]),
+            ("a line in two styles", format!(r#"<text x="10" y="40" FILL {paint}>Bo<tspan font-weight="bold">th</tspan></text>"#), vec!["Bo", "th"]),
+            ("letters turned one by one", format!(r#"<text x="10" y="40" rotate="30" FILL {paint}>Hi</text>"#), vec!["H", "i"]),
+            ("a frame", format!(r#"<text x="10" y="40" {framed} FILL {paint}>Both</text>"#), vec!["Both"]),
+            ("a path", format!(r#"<text FILL {paint}><textPath path="M10 60 L300 60">Hi</textPath></text>"#), vec!["H", "i"]),
+        ] {
+            for (fill, inside) in [(r#"fill="rgb(255,0,0)""#, true), (r#"fill="none""#, false)] {
+                let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 200" width="400" height="200">{}</svg>"#, body.replace("FILL", fill));
+                let s = String::from_utf8_lossy(&in_standard_faces(&crate::geometry::svg::svg_to_document(&svg))).into_owned();
+                for word in &words {
+                    let shown: Vec<&str> = s.split("BT\n").skip(1).filter(|b| b.split("ET\n").next().unwrap().contains(&format!("({word}) Tj"))).collect();
+                    assert_eq!(shown.len(), 1 + inside as usize, "{place}, {fill}: {word} is shown {} times\n{s}", shown.len());
+                    let edge = shown.last().unwrap().split("ET\n").next().unwrap();
+                    assert!(edge.contains("1.5 w\n1 j\n") && edge.contains("1 Tr\n"), "{place}, {fill}: {word} has no edge: {edge}");
+                    assert!(!inside || !shown[0].split("ET\n").next().unwrap().contains(" Tr\n"), "{place}: the inside is a plain one");
+                }
+                assert_eq!((s.contains("0 0 1 RG\n"), s.contains("1 0 0 rg\n")), (true, inside), "{place}, {fill}");
+            }
+            // An edge of no width is none: on a page a width of 0 is the thinnest line there is.
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 200" width="400" height="200">{}</svg>"#,
+                body.replace("FILL", r#"fill="rgb(255,0,0)""#).replace(r#"stroke-width="2""#, r#"stroke-width="0""#));
+            let s = String::from_utf8_lossy(&in_standard_faces(&crate::geometry::svg::svg_to_document(&svg))).into_owned();
+            assert_eq!((s.contains("1 0 0 rg\n"), s.contains(" Tr\n")), (true, false), "{place}, with an edge of no width\n{s}");
+        }
+    }
+
+    /// An edge that a page cannot hold as letters is a picture of the edge, by its own
+    /// width, over the picture of the inside; and the text is said once for both.
+    #[cfg(not(all(feature = "d2d", windows)))]
+    #[test]
+    fn a_stroked_line_that_is_a_picture_is_said_once() {
+        use std::cell::RefCell;
+        for (fill, want) in [("rgb(30,60,90)", vec![None, Some(1.5)]), ("none", vec![Some(1.5)])] {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><text x="10" y="30" font-family="Arial" font-size="20" fill="{fill}" stroke="rgb(200,0,0)" stroke-width="2">עברית</text></svg>"#);
+            let calls: Rc<RefCell<Vec<Option<f64>>>> = Rc::default();
+            let seen = calls.clone();
+            let pictures: Pictures = Rc::new(move |run: &RasterRun<'_>| {
+                seen.borrow_mut().push(run.edge.map(|s| s.width));
+                Some(RunPicture { rect: Rect { x: run.x, y: run.y - run.size, w: 60.0, h: run.size }, advance: 60.0, width: 2, height: 2, rgb: vec![200; 12], alpha: vec![200; 4] })
+            });
+            let pdf = document_to_pdf_with(&crate::geometry::svg::svg_to_document(&svg), &(Rc::new(|_: &str| vec![]) as Faces), Some(pictures));
+            assert_eq!(*calls.borrow(), want, "fill {fill}");
+            assert_eq!(String::from_utf8_lossy(&pdf).matches("3 Tr\n").count(), 1, "fill {fill}: the text is said once");
+        }
+    }
+
+    /// Row 679: a hyphen that only says where a word may be broken is not a letter: no
+    /// face prints it, it has no width, and the word is found whole.
+    #[test]
+    fn a_soft_hyphen_is_not_printed() {
+        use crate::geometry::font_file::boxes;
+        let doc = crate::geometry::svg::svg_to_document("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\" fill=\"rgb(0,0,0)\" stroke=\"none\">so\u{ad}ft</text></svg>");
+        let s = String::from_utf8_lossy(&in_standard_faces(&doc)).into_owned();
+        assert!(s.contains("(soft) Tj"), "{s}");
+        // A face that has one: the box of a B stands for it.
+        let mut of = boxes::tables();
+        let cmap = of.get_mut(b"cmap").unwrap();
+        for at in [12 + 14 + 4, 12 + 16 + 8 + 4] { cmap[at..at + 2].copy_from_slice(&0xadu16.to_be_bytes()); }
+        cmap[12 + 16 + 16 + 4..][..2].copy_from_slice(&4u16.wrapping_sub(0xad).to_be_bytes());
+        let file = Rc::new(boxes::font(&of).unwrap());
+        assert_eq!(file.glyph('\u{ad}'), Some(4), "the control: the face has the letter");
+        let faces: Faces = Rc::new(move |_: &str| vec![PrintedFace { file: file.clone(), thicker: 0.0, slant: 0.0, only: None }]);
+        let page = |words: &str| {
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-size=\"12\" fill=\"rgb(0,0,0)\" stroke=\"none\">{words}</text></svg>");
+            document_to_pdf_in(&crate::geometry::svg::svg_to_document(&svg), &faces)
+        };
+        assert!(page("A\u{ad}B") == page("AB"), "the page of a word with one is the page of the word without");
+    }
+
+    /// A scaled complex-script run rasterizes at 288 dpi ON THE PAGE (4 × page scale),
+    /// and an opacity/blend mode on the run carries into the image's ExtGState.
+    #[test]
+    fn scaled_and_faded_picture_run_keeps_page_dpi_alpha_and_blend() {
+        use std::cell::RefCell;
+        let svg = r#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200">
+  <g transform="scale(2)">
+    <text x="10" y="30" font-family="Arial" font-size="20" fill="rgb(30,60,90)" fill-opacity="0.4" style="mix-blend-mode:multiply">עברית</text>
+  </g>
+</svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let scale_seen = Rc::new(RefCell::new(0.0f64));
+        let slot = scale_seen.clone();
+        let pictures: Pictures = Rc::new(move |run: &RasterRun<'_>| {
+            *slot.borrow_mut() = run.scale;
+            Some(RunPicture {
+                rect: Rect { x: run.x, y: run.y - run.size, w: 60.0, h: run.size },
+                advance: 60.0,
+                width: 4,
+                height: 4,
+                rgb: vec![30, 60, 90].repeat(16),
+                alpha: vec![200; 16],
+            })
+        });
+        let faces: Faces = Rc::new(|_: &str| vec![]);
+        let pdf = document_to_pdf_with(&doc, &faces, Some(pictures));
+        assert!((*scale_seen.borrow() - 8.0).abs() < 1e-6, "2x scaled text must rasterize at 8.0 px/local-unit (= 288 dpi on page), got {}", *scale_seen.borrow());
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/ca 0.4"), "fill-opacity must ride on image ExtGState: {text}");
+        assert!(text.contains("/BM /Multiply"), "blend mode must ride on image ExtGState: {text}");
     }
 }
 

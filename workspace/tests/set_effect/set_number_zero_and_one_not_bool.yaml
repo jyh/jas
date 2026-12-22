@@ -1,0 +1,29 @@
+description: "set: JSON/YAML 0 and 1 are numbers (never bools), and true/false are bools (never numbers)"
+schema:
+  state:
+    fill_on_top:
+      type: bool
+      default: false
+    stroke_width:
+      type: number
+      default: 5.0
+    opacity:
+      type: number
+      default: 0.5
+initial_state:
+  fill_on_top: false
+  stroke_width: 5.0
+  opacity: 0.5
+effect:
+  set:
+    stroke_width: 0
+    opacity: 1
+    fill_on_top: 1
+expected_state:
+  fill_on_top: false
+  stroke_width: 0.0
+  opacity: 1.0
+expected_diagnostics:
+  - level: error
+    key: fill_on_top
+    reason: type_mismatch

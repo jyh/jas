@@ -296,7 +296,7 @@ pub fn subtree_needs_legacy(elem: &Element, caps: Caps) -> bool {
 /// ([`crate::text_measure::on_a_page`]). Elsewhere a page is drawn by the web's canvas,
 /// which lays these out by the same rules.
 pub fn text_needs_legacy(t: &crate::geometry::element::TextElem) -> bool {
-    if t.stroke.is_some() && !crate::text_measure::can_outline_text() {
+    if t.stroke.is_some() && !crate::text_measure::can_stroke_text() {
         return true;
     }
     if takes_the_runs(t) {
@@ -435,7 +435,9 @@ pub fn runs_plan_excludes(t: &crate::geometry::element::TextElem) -> bool {
 
 /// Emit one piece of text through the frozen `Painter` seam: unstroked text
 /// stays on `draw_text_run`; stroked text goes through its glyph outlines
-/// (`fill_path` then `stroke_path`, row 578).
+/// (`fill_path` then `stroke_path`, row 578), or where there are none as the letters
+/// and then their edges (row 678): never both at once, as a letter's inside would
+/// cover the edge of the one before it.
 fn emit_text_piece(
     p: &mut dyn Painter,
     run: &TextRun,
@@ -456,6 +458,10 @@ fn emit_text_piece(
     }
     if let Some(f) = fill {
         p.draw_text_run(run, &Brush::Solid(f.color), eff * f.opacity);
+    }
+    if let Some(s) = stroke {
+        let edge = TextRun::Edge { of: Box::new(run.clone()), stroke: stroke_style(s, s.width), said: fill.is_some() };
+        p.draw_text_run(&edge, &Brush::Solid(s.color), eff * s.opacity);
     }
 }
 
@@ -855,7 +861,7 @@ fn emit_text_line(p: &mut dyn Painter, x0: f64, x1: f64, y: f64, width: f64, bru
 /// known. Content that is empty, as Type on a Path makes it on its first click,
 /// draws nothing and is no reason.
 fn text_path_needs_legacy(e: &crate::geometry::element::TextPathElem) -> bool {
-    if e.stroke.is_some() && !crate::text_measure::can_outline_text() {
+    if e.stroke.is_some() && !crate::text_measure::can_stroke_text() {
         return true;
     }
     e.d.is_empty() || (!e.content().is_empty() && crate::algorithms::text_runs::along_path(e, &walk_measurer).is_none())

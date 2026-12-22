@@ -212,6 +212,21 @@ private func valueToAnyDlg(_ v: Value) -> Any? {
     }
 }
 
+/// The context a dialog's BODY is drawn with, the view's own: `state` as it
+/// is now, not the workspace's defaults (Blob Brush Options asks for the
+/// stroke's brush), the `theme`'s colours, and the `brush_libraries` that
+/// `brush_type_of` looks its brush up in. The web's is `body_scope`.
+func dialogBodyContext(_ ds: YamlDialogState, model: Model?, outer: [String: Any]) -> [String: Any] {
+    var ctx = buildDialogEvalContextWithGetters(
+        store: model?.stateStore, state: ds.state, params: ds.params, outer: outer)
+    guard let ws = WorkspaceData.load() else { return ctx }
+    ctx["state"] = dialogStateScope(model: model)
+    let base = ws.theme()?["base"] as? [String: Any]
+    ctx["theme"] = ["colors": base?["colors"] ?? [String: Any]()]
+    ctx["brush_libraries"] = model?.stateStore.getDataPath("brush_libraries") ?? ws.brushLibraries()
+    return ctx
+}
+
 /// SwiftUI view that renders a YAML dialog as a modal overlay.
 ///
 /// ``outerScope`` is a closure evaluated on each render that returns a
@@ -427,12 +442,7 @@ struct YamlDialogOverlay: View {
         let content = dlgDef?["content"] as? [String: Any]
 
         if let content = content {
-            let ctx = buildDialogEvalContextWithGetters(
-                store: model?.stateStore,
-                state: ds.state,
-                params: ds.params,
-                outer: outerScope()
-            )
+            let ctx = dialogBodyContext(ds, model: model, outer: outerScope())
             YamlElementView(
                 element: content,
                 context: ctx,
@@ -451,7 +461,9 @@ struct YamlDialogOverlay: View {
                 onStoreDialogClosed: { dialogState = nil }
             )
                 .foregroundColor(SwiftUI.Color(nsColor: theme.text))
-                .padding(4)
+                // The content's own `padding` insets it (row 670). A dialog's
+                // rows start at its left edge, not at the middle of what is left.
+                .frame(maxWidth: isModal(ds) ? .infinity : nil, alignment: .topLeading)
                 // Row 275 (c): the dialog's body is one AX element CONTAINING
                 // its widgets, named `<dialog id>_dialog`, so a level-2 driver
                 // addresses a dialog step's widget inside the open dialog.

@@ -228,12 +228,14 @@ func widthPointsValue(_ pts: [StrokeWidthPoint]) -> String {
 }
 
 func parseWidthPoints(_ s: String) -> [StrokeWidthPoint] {
-    s.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).compactMap { triple in
+    splitSvgTokens(s).compactMap { triple in
         let f = triple.split(separator: ",", omittingEmptySubsequences: false)
         // A trailing field means a newer writer; refuse the row rather than
         // silently reading three of four.
         guard f.count == 3,
-              let t = Double(f[0]), let l = Double(f[1]), let r = Double(f[2])
+              let t = parseSvgNumberStrict(String(f[0])),
+              let l = parseSvgNumberStrict(String(f[1])),
+              let r = parseSvgNumberStrict(String(f[2]))
         else { return nil }
         return StrokeWidthPoint(t: t, widthLeft: l, widthRight: r)
     }
@@ -2116,10 +2118,8 @@ private func absoluteLengthPx(_ raw: String) -> Double? {
 /// drawing's bounds and whose size equals the unitless root size, k = 1 px).
 /// Mirrors Rust `root_user_unit_pt`.
 private func rootUserUnitPt(_ root: XMLElement) -> Double {
-    guard let vbRaw = root.attribute(forName: "viewBox")?.stringValue else { return pxToPt }
-    let vb = vbRaw.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" })
-        .compactMap { Double($0) }
-    guard vb.count == 4, vb[2] > 0, vb[3] > 0 else { return pxToPt }
+    guard let vbRaw = root.attribute(forName: "viewBox")?.stringValue,
+          let vb = parseViewBox(vbRaw) else { return pxToPt }
     let sx = root.attribute(forName: "width")?.stringValue.flatMap(absoluteLengthPx).map { $0 / vb[2] }
     let sy = root.attribute(forName: "height")?.stringValue.flatMap(absoluteLengthPx).map { $0 / vb[3] }
     let pxPerUnit: Double
@@ -2135,12 +2135,9 @@ private func rootUserUnitPt(_ root: XMLElement) -> Double {
 /// `gradientUnits="userSpaceOnUse"` (SVG 1.1 §7.10, §13.2.2). Mirrors Rust's
 /// `root_viewport_pt`.
 private func rootViewportPt(_ root: XMLElement) -> (Double, Double) {
-    if let vbRaw = root.attribute(forName: "viewBox")?.stringValue {
-        let vb = vbRaw.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" })
-            .compactMap { Double($0) }
-        if vb.count == 4 && vb[2] > 0 && vb[3] > 0 {
-            return (toPt(vb[2]), toPt(vb[3]))
-        }
+    if let vbRaw = root.attribute(forName: "viewBox")?.stringValue,
+       let vb = parseViewBox(vbRaw) {
+        return (toPt(vb[2]), toPt(vb[3]))
     }
     let w = root.attribute(forName: "width")?.stringValue.flatMap(absoluteLengthPx)
         .flatMap { $0 > 0 ? $0 : nil } ?? 300.0
@@ -2219,10 +2216,10 @@ private func colorFunction(_ s: String) -> Color? {
     guard let open = s.firstIndex(of: "(") else { return nil }
     var inner = s[s.index(after: open)...]
     while inner.hasSuffix(")") { inner = inner.dropLast() }
-    let parts = inner.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "/" }).map(String.init)
+    let parts = splitSvgTokens(String(inner), comma: true, slash: true)
     guard parts.count >= 3 else { return nil }
-    /// Swift reads `nan` and `inf` as numbers; a colour has none of them.
-    func number(_ s: String) -> Double? { parseSvgNumber(s) }
+    /// Strict ASCII finite number: rejects `nan`, `inf`, underscores, U+00A0, and whitespace before `%`.
+    func number(_ s: String) -> Double? { parseSvgNumberStrict(s) }
     func part(_ i: Int, _ whole: Double) -> Double? {
         parts[i].hasSuffix("%") ? number(String(parts[i].dropLast())).map { $0 / 100 } : number(parts[i]).map { $0 / whole }
     }
@@ -2339,17 +2336,17 @@ func isValidSvgPaintValue(_ s: String) -> Bool {
 /// writes it, or a bare number in user units (px), as another application
 /// writes it. A keyword or a percentage is not a tspan's numeric shift.
 private func tspanBaselineShift(_ raw: String) -> Double? {
-    let s = raw.trimmingCharacters(in: .whitespaces)
-    if s.hasSuffix("pt") { return Double(s.dropLast(2).trimmingCharacters(in: .whitespaces)) }
-    let n = s.hasSuffix("px") ? String(s.dropLast(2)) : s
-    return Double(n.trimmingCharacters(in: .whitespaces)).map(toPt)
+    let s = trimSvgWs(raw)
+    if s.hasSuffix("pt") { return parseSvgNumber(String(s.dropLast(2))) }
+    if s.hasSuffix("px") { return parseSvgNumber(String(s.dropLast(2))).map(toPt) }
+    return parseSvgNumberStrict(s).map(toPt)
 }
 
 /// A length in em (`0.1em`), the unit tracking and a dx are stored in.
 private func emValue(_ raw: String) -> Double? {
-    let s = raw.trimmingCharacters(in: .whitespaces)
+    let s = trimSvgWs(raw)
     guard s.hasSuffix("em") else { return nil }
-    return Double(s.dropLast(2).trimmingCharacters(in: .whitespaces))
+    return parseSvgNumber(String(s.dropLast(2)))
 }
 
 /// A `<tspan>` as one or more Tspans (a multi-value `rotate` splits it), each
@@ -2376,7 +2373,7 @@ private func parseTspan(_ node: XMLElement) -> [Tspan] {
             jasKerningMode: .some(a("jas:kerning-mode")),
             jasNoBreak: .some(a("jas:no-break").map { $0 == "true" }),
             letterSpacing: .some(a("letter-spacing").flatMap(emValue)),
-            lineHeight: .some(a("line-height").flatMap { Double($0.trimmingCharacters(in: .whitespaces)) }),
+            lineHeight: .some(a("line-height").flatMap(parseSvgNumber)),
             styleName: .some(a("jas:style-name")),
             textRendering: .some(a("text-rendering")),
             textTransform: .some(a("text-transform")),
@@ -2400,14 +2397,13 @@ private func parseTspanLayout(_ node: XMLElement) -> [Tspan] {
     }
     let rotateVals: [Double] = (node.attribute(forName: "rotate")?.stringValue)
         .map { raw in
-            raw.split(whereSeparator: { $0.isWhitespace })
-                .compactMap { Double($0) }
+            splitSvgTokens(raw).compactMap(parseSvgNumberStrict)
         } ?? []
     let jasRole = node.attribute(forName: "jas:role")?.stringValue
     let jasLeftIndent = (node.attribute(forName: "jas:left-indent")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasRightIndent = (node.attribute(forName: "jas:right-indent")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasHyphenate = (node.attribute(forName: "jas:hyphenate")?.stringValue)
         .map { $0 == "true" }
     let jasHangingPunctuation = (node.attribute(forName: "jas:hanging-punctuation")?.stringValue)
@@ -2416,44 +2412,44 @@ private func parseTspanLayout(_ node: XMLElement) -> [Tspan] {
     let textAlign = node.attribute(forName: "text-align")?.stringValue
     let textAlignLast = node.attribute(forName: "text-align-last")?.stringValue
     let textIndent = (node.attribute(forName: "text-indent")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasSpaceBefore = (node.attribute(forName: "jas:space-before")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasSpaceAfter = (node.attribute(forName: "jas:space-after")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasWordSpacingMin = (node.attribute(forName: "jas:word-spacing-min")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasWordSpacingDesired = (node.attribute(forName: "jas:word-spacing-desired")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasWordSpacingMax = (node.attribute(forName: "jas:word-spacing-max")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasLetterSpacingMin = (node.attribute(forName: "jas:letter-spacing-min")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasLetterSpacingDesired = (node.attribute(forName: "jas:letter-spacing-desired")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasLetterSpacingMax = (node.attribute(forName: "jas:letter-spacing-max")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasGlyphScalingMin = (node.attribute(forName: "jas:glyph-scaling-min")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasGlyphScalingDesired = (node.attribute(forName: "jas:glyph-scaling-desired")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasGlyphScalingMax = (node.attribute(forName: "jas:glyph-scaling-max")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasAutoLeading = (node.attribute(forName: "jas:auto-leading")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasSingleWordJustify = node.attribute(forName: "jas:single-word-justify")?.stringValue
     let jasHyphenateMinWord = (node.attribute(forName: "jas:hyphenate-min-word")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasHyphenateMinBefore = (node.attribute(forName: "jas:hyphenate-min-before")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasHyphenateMinAfter = (node.attribute(forName: "jas:hyphenate-min-after")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasHyphenateLimit = (node.attribute(forName: "jas:hyphenate-limit")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasHyphenateZone = (node.attribute(forName: "jas:hyphenate-zone")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasHyphenateBias = (node.attribute(forName: "jas:hyphenate-bias")?.stringValue)
-        .flatMap(Double.init)
+        .flatMap(parseSvgNumber)
     let jasHyphenateCapitalized = (node.attribute(forName: "jas:hyphenate-capitalized")?.stringValue)
         .map { $0 == "true" }
     let chars = Array(content)
@@ -2653,11 +2649,11 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     // from a foreign file is TRUNCATED rather than silently reinterpreted —
     // mirrors the Rust ceiling, which is a fixed [f64; 6].
     var dashPattern: [Double] = []
-    let dashRaw = (node.attribute(forName: "stroke-dasharray")?.stringValue ?? "")
-    if dashRaw.trimmingCharacters(in: .whitespaces) != "none" {
-        for tok in dashRaw.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" }) {
+    let dashRaw = trimSvgWs(node.attribute(forName: "stroke-dasharray")?.stringValue ?? "")
+    if dashRaw != "none" {
+        for tok in splitSvgTokens(dashRaw, comma: true) {
             if dashPattern.count == 6 { break }
-            guard let v = Double(tok) else { dashPattern = []; break }
+            guard let v = parseSvgNumberStrict(tok) else { dashPattern = []; break }
             dashPattern.append(toPt(v))
         }
     }
@@ -2755,6 +2751,7 @@ private func parseTransformString(_ val: String, scaleLengths: Bool) -> Transfor
 /// its operands are drawn through their own transforms. An absent or unreadable
 /// `data-jas-schema` is an old file. Mirrors Rust's.
 private func saysCurrentCompoundSchema(_ node: XMLElement) -> Bool {
+    // Integer schema version counter, not an SVG floating-point attribute.
     let said = node.attribute(forName: "data-jas-schema")?.stringValue.flatMap { Int($0) }
     return (said ?? 1) >= compoundSchema
 }
@@ -2766,10 +2763,15 @@ private func saysCurrentCompoundSchema(_ node: XMLElement) -> Bool {
 func parseMatrixAttr(_ node: XMLElement, _ attr: String) -> Transform? {
     guard let val = node.attribute(forName: attr)?.stringValue else { return nil }
     guard val.hasPrefix("matrix(") else { return nil }
-    let inner = val.dropFirst(7).dropLast(1)
-    let parts = inner.split(whereSeparator: { $0 == "," || $0 == " " })
-        .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-    guard parts.count == 6 else { return nil }
+    let inner = String(val.dropFirst(7).dropLast(1))
+    let raw = splitSvgTokens(inner, comma: true)
+    guard raw.count == 6 else { return nil }
+    var parts: [Double] = []
+    parts.reserveCapacity(6)
+    for tok in raw {
+        guard let v = parseSvgNumberStrict(tok) else { return nil }
+        parts.append(v)
+    }
     return Transform(a: parts[0], b: parts[1], c: parts[2],
                      d: parts[3], e: toPt(parts[4]), f: toPt(parts[5]))
 }
@@ -2834,6 +2836,7 @@ private struct PathCursor {
             while i < b.count && (48...57).contains(b[i]) { i += 1 }
             if i == expStart { return nil }
         }
+        // Path `d` cursor: ASCII digits/dot/exponent already validated above, plus finite & Float range check below.
         guard let v = Double(String(decoding: b[start..<i], as: UTF8.self)),
               v.isFinite, Float(v).isFinite else { return nil }
         skipCommaWsp()
@@ -3008,6 +3011,44 @@ func trimSvgWs(_ s: String) -> String {
     return String(decoding: b[lo..<hi], as: UTF8.self)
 }
 
+/// Split on SVG ASCII whitespace (space, tab, LF, FF, CR) and optionally `,` / `/`.
+/// Operates on UTF-8 bytes so `\r\n` is split cleanly and U+00A0 is never a separator.
+func splitSvgTokens(_ s: String, comma: Bool = false, slash: Bool = false) -> [String] {
+    let b = Array(s.utf8)
+    var out: [String] = []
+    var start = 0
+    var i = 0
+    while i < b.count {
+        let c = b[i]
+        let sep = c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D
+            || (comma && c == 0x2C) || (slash && c == 0x2F)
+        if sep {
+            if i > start { out.append(String(decoding: b[start..<i], as: UTF8.self)) }
+            start = i + 1
+        }
+        i += 1
+    }
+    if i > start { out.append(String(decoding: b[start..<i], as: UTF8.self)) }
+    return out
+}
+
+/// The four numbers of a `viewBox`, or `nil` when it cannot be read. Between
+/// two numbers stands white space with at most one comma in it, or nothing
+/// where the next number can only be the next number (`0-5`). Any other thing
+/// in it, a fifth number too, makes the whole box unreadable, and so does a
+/// size below zero: a browser draws as if there were no box. A browser draws
+/// nothing at all in a box of size zero; an editor opens what is in it.
+func parseViewBox(_ v: String) -> [Double]? {
+    var left = SvgNumbers(trimSvgWs(v))
+    var nums: [Double] = []
+    for i in 0..<4 {
+        if i > 0 { left.oneComma() }
+        guard let n = left.nextHere() else { return nil }
+        nums.append(n)
+    }
+    return (left.isDone && nums[2] > 0 && nums[3] > 0) ? nums : nil
+}
+
 /// Parse an untrimmed SVG/CSS finite ASCII number (`[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`).
 /// Rejects surrounding whitespace, underscores, non-ASCII digits, `NaN`, and `±inf`.
 func parseSvgNumberStrict(_ s: String) -> Double? {
@@ -3031,6 +3072,7 @@ func parseSvgNumberStrict(_ s: String) -> Double? {
         while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
         guard i > expStart else { return nil }
     }
+    // The single `Double(_:)` backing the unified SVG number parser (above loop validates ASCII syntax).
     guard i == n, let v = Double(s), v.isFinite else { return nil }
     return v
 }
@@ -3565,10 +3607,15 @@ private func resolveVpClip(_ node: XMLElement) -> Mask? {
         return Mask(subtreeElement: .group(Group(children: [])),
                     clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
     }
-    let parts = raw.split(whereSeparator: { $0.isWhitespace }).compactMap { Double($0) }
-    guard parts.count == 4,
-          parts.allSatisfy({ $0.isFinite }),
-          parts[2] > 0, parts[3] > 0 else { return nil }
+    let rawParts = splitSvgTokens(raw)
+    guard rawParts.count == 4 else { return nil }
+    var parts: [Double] = []
+    parts.reserveCapacity(4)
+    for tok in rawParts {
+        guard let v = parseSvgNumberStrict(tok) else { return nil }
+        parts.append(v)
+    }
+    guard parts[2] > 0, parts[3] > 0 else { return nil }
     let rect = Element.rect(Rect(
         x: toPt(parts[0]), y: toPt(parts[1]), width: toPt(parts[2]), height: toPt(parts[3]),
         fill: Fill(color: .white, opacity: 1.0), stroke: nil
@@ -3901,10 +3948,11 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             : tspanChildren.map(\.content).joined()
         var tw = 0.0
         if let style = elem.attribute(forName: "style")?.stringValue {
-            if let range = style.range(of: #"inline-size:\s*([\d.]+)px"#, options: .regularExpression) {
+            if let range = style.range(of: #"inline-size:[ \t\n\f\r]*([0-9.]+)px"#, options: .regularExpression) {
                 let match = style[range]
-                if let numRange = match.range(of: #"[\d.]+"#, options: .regularExpression) {
-                    tw = toPt(Double(match[numRange]) ?? 0)
+                if let numRange = match.range(of: #"[0-9.]+"#, options: .regularExpression),
+                   let v = parseSvgNumberStrict(String(match[numRange])) {
+                    tw = toPt(v)
                 }
             }
         }
@@ -5314,7 +5362,7 @@ private func parseArtboards(_ root: XMLElement) -> [Artboard] {
                 showCenterMark: page.said("jas:center-mark") == "true",
                 showCrossHairs: page.said("jas:cross-hairs") == "true",
                 showVideoSafeAreas: page.said("jas:video-safe-areas") == "true",
-                videoRulerPixelAspectRatio: page.said("jas:video-ruler-pixel-aspect-ratio").flatMap(Double.init) ?? 1.0))
+                videoRulerPixelAspectRatio: page.said("jas:video-ruler-pixel-aspect-ratio").flatMap(parseSvgNumber) ?? 1.0))
         }
     }
     return out
@@ -5344,11 +5392,9 @@ private func parseJasPrintBlocks(_ root: XMLElement) -> (DocumentSetup, PrintPre
 /// origin. nil when the root states no size, so an unsized file keeps the
 /// document's own default. Mirrors Rust `root_sheet`.
 private func rootSheet(_ root: XMLElement) -> Artboard? {
-    let vb = (root.attribute(forName: "viewBox")?.stringValue ?? "")
-        .split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\t" || $0 == "\n" })
-        .compactMap { Double($0) }
     let x, y, w, h: Double
-    if vb.count == 4, vb[2] > 0, vb[3] > 0 {
+    if let vbRaw = root.attribute(forName: "viewBox")?.stringValue,
+       let vb = parseViewBox(vbRaw) {
         (x, y, w, h) = (toPt(vb[0]), toPt(vb[1]), toPt(vb[2]), toPt(vb[3]))
     } else {
         // No viewBox: user units are px, so the size converts px -> pt.

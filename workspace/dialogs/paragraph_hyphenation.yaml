@@ -164,7 +164,7 @@ paragraph_hyphenation:
                 type: number_input
                 min: 2
                 max: 25
-                style: { width: "100%" }
+                style: { width: 80 }
                 bind:
                   value: "dialog.hyphenate_min_word"
                   disabled: "not dialog.hyphenate"
@@ -190,7 +190,7 @@ paragraph_hyphenation:
                 type: number_input
                 min: 1
                 max: 10
-                style: { width: "100%" }
+                style: { width: 80 }
                 bind:
                   value: "dialog.hyphenate_min_before"
                   disabled: "not dialog.hyphenate"
@@ -216,7 +216,7 @@ paragraph_hyphenation:
                 type: number_input
                 min: 1
                 max: 10
-                style: { width: "100%" }
+                style: { width: 80 }
                 bind:
                   value: "dialog.hyphenate_min_after"
                   disabled: "not dialog.hyphenate"
@@ -242,7 +242,7 @@ paragraph_hyphenation:
                 type: number_input
                 min: 0
                 max: 25
-                style: { width: "100%" }
+                style: { width: 80 }
                 bind:
                   value: "dialog.hyphenate_limit"
                   disabled: "not dialog.hyphenate"
@@ -268,7 +268,7 @@ paragraph_hyphenation:
                 type: number_input
                 min: 0
                 max: 1296
-                style: { width: "100%" }
+                style: { width: 80 }
                 bind:
                   value: "dialog.hyphenate_zone"
                   disabled: "not dialog.hyphenate"
@@ -285,6 +285,7 @@ paragraph_hyphenation:
               - id: ph_bias
                 summary: "Better Spacing to Fewer Hyphens"
                 type: slider
+                style: { width: "100%" }
                 min: 0
                 max: 6
                 step: 1
@@ -293,18 +294,13 @@ paragraph_hyphenation:
                   disabled: "not dialog.hyphenate"
 
       # ── Slider endpoint labels ──
-      - type: row
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
         children:
-          - type: col
-            col: 6
-            children:
-              - { type: text, content: "Better Spacing",
-                  style: { font_size: 10 } }
-          - type: col
-            col: 6
-            children:
-              - { type: text, content: "Fewer Hyphens",
-                  style: { font_size: 10, alignment: end } }
+          - { type: text, content: "Better Spacing", style: { font_size: 10 } }
+          - { type: spacer, style: { flex: 1 } }
+          - { type: text, content: "Fewer Hyphens", style: { font_size: 10 } }
 
       # ── Hyphenate Capitalized Words ──
       - type: row
@@ -322,7 +318,7 @@ paragraph_hyphenation:
       # ── Footer: Preview | Cancel | OK ──
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: end }
+        style: { gap: 8, alignment: center }
         children:
           - id: ph_preview
             type: toggle

@@ -180,20 +180,7 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
     let outer_scope = super::renderer::build_dialog_outer_scope(&st);
     drop(st);
 
-    // Build eval context — dialog map includes computed getters
-    // evaluated with the outer scope in view.
-    let dialog_map: serde_json::Map<String, serde_json::Value> =
-        ds.eval_context_with_outer(Some(&outer_scope));
-    let param_map: serde_json::Map<String, serde_json::Value> =
-        ds.params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-
-    let icons = ws.icons().clone();
-    let eval_ctx = serde_json::json!({
-        "state": live_state,
-        "dialog": serde_json::Value::Object(dialog_map),
-        "param": serde_json::Value::Object(param_map),
-        "icons": icons,
-    });
+    let eval_ctx = super::dialog_state::body_scope(&ds, &live_state, &outer_scope);
 
     let content = dlg_def.get("content").cloned().unwrap_or(serde_json::json!({}));
 

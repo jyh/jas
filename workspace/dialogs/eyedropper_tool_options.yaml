@@ -104,7 +104,7 @@ eyedropper_tool_options:
               checked: "dialog.stroke"
           - type: container
             layout: column
-            style: { gap: 2, padding_left: 20 }
+            style: { gap: 2, padding: "0 0 0 20" }
             children:
               - { id: eto_stroke_color,       type: toggle, label: "Color",                bind: { checked: "dialog.stroke_color",       disabled: "not dialog.stroke" } }
               - { id: eto_stroke_weight,      type: toggle, label: "Weight",               bind: { checked: "dialog.stroke_weight",      disabled: "not dialog.stroke" } }
@@ -127,7 +127,7 @@ eyedropper_tool_options:
               checked: "dialog.opacity"
           - type: container
             layout: column
-            style: { gap: 2, padding_left: 20 }
+            style: { gap: 2, padding: "0 0 0 20" }
             children:
               - { id: eto_opacity_alpha,      type: toggle, label: "Opacity %",             bind: { checked: "dialog.opacity_alpha",      disabled: "not dialog.opacity" } }
               - { id: eto_opacity_blend,      type: toggle, label: "Blend mode",            bind: { checked: "dialog.opacity_blend",      disabled: "not dialog.opacity" } }
@@ -144,7 +144,7 @@ eyedropper_tool_options:
               checked: "dialog.character"
           - type: container
             layout: column
-            style: { gap: 2, padding_left: 20 }
+            style: { gap: 2, padding: "0 0 0 20" }
             children:
               - { id: eto_character_font,     type: toggle, label: "Font",                  bind: { checked: "dialog.character_font",     disabled: "not dialog.character" } }
               - { id: eto_character_size,     type: toggle, label: "Size",                  bind: { checked: "dialog.character_size",     disabled: "not dialog.character" } }
@@ -165,7 +165,7 @@ eyedropper_tool_options:
               checked: "dialog.paragraph"
           - type: container
             layout: column
-            style: { gap: 2, padding_left: 20 }
+            style: { gap: 2, padding: "0 0 0 20" }
             children:
               - { id: eto_paragraph_align,     type: toggle, label: "Alignment",            bind: { checked: "dialog.paragraph_align",     disabled: "not dialog.paragraph" } }
               - { id: eto_paragraph_indent,    type: toggle, label: "Indents",              bind: { checked: "dialog.paragraph_indent",    disabled: "not dialog.paragraph" } }
@@ -175,12 +175,13 @@ eyedropper_tool_options:
       # ── Reset + Cancel + OK ──
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: space-between }
+        style: { gap: 8, alignment: center }
         children:
           - id: eto_reset
             type: button
             label: "Reset"
             action: eyedropper_tool_options_reset
+          - { type: spacer, style: { flex: 1 } }
           - type: container
             layout: row
             style: { gap: 8 }

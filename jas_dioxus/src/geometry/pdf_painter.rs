@@ -8,10 +8,12 @@
 //! knocks out is its layers, each less what the ones above it cover: PDF has a
 //! group for that, and not every reader draws it.
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::geometry::element::{BlendMode, Color, FillRule, LineCap, LineJoin, PathCommand, StrokeAlign, Transform};
 use crate::geometry::pdf::{push_num, push_path, PdfBuilder};
 use crate::geometry::pdf_faces;
-use crate::geometry::pdf_letters::PrintedFace;
+use crate::geometry::pdf_letters::{self, Pictures, PrintedFace, RasterRun, RunPicture};
 use crate::painter::capability::Capability;
 use crate::painter::{Brush, ColorStop, EllipseArc, Mask, Painter, Rect, StrokeStyle, TextRun};
 
@@ -69,6 +71,19 @@ impl Stream {
 /// one thing.
 #[derive(Clone, Copy, PartialEq)]
 enum On { Inside, Edge, Both }
+
+/// What letters are drawn with.
+#[derive(Clone, Copy)]
+struct Ink<'a> {
+    brush: &'a Brush,
+    alpha: f64,
+    /// Their edges, in this style, and not their insides.
+    edge: Option<&'a StrokeStyle>,
+    /// The text is on the page already, under this: a reader is told that this says
+    /// nothing more, and those that listen to that find it once (poppler; Quartz does
+    /// not, nor in a page that Chrome makes. MEASURED 2026-12-22).
+    said: bool,
+}
 
 /// What is being bracketed, innermost last.
 enum Open {
@@ -441,53 +456,103 @@ impl Painter for PdfPainter<'_> {
     }
 
     fn draw_text_run(&mut self, run: &TextRun, brush: &Brush, paint_alpha: f64) {
+        // An edge is its letters again, stroked and not filled. A width of 0 is none.
+        let (run, edge, said) = match run {
+            TextRun::Edge { stroke, .. } if !(stroke.width > 0.0 && stroke.width.is_finite()) => return,
+            TextRun::Edge { of, stroke, said } => (&**of, Some(stroke), *said),
+            _ => (run, None, false),
+        };
+        if said { self.top().out.push_str("/Span << /ActualText () >> BDC\n"); }
+        self.letters(run, &Ink { brush, alpha: paint_alpha, edge, said });
+        if said { self.top().out.push_str("EMC\n"); }
+    }
+}
+
+impl PdfPainter<'_> {
+    /// Draw the letters of a run.
+    fn letters(&mut self, run: &TextRun, how: &Ink) {
         let TextRun::FastRun { font, size, text, letter_spacing, x, y } = run else { return };
+        // A hyphen that only says where a word may be broken is no letter, though a face has one.
+        let text = &text.replace('\u{ad}', "");
         let faces = self.file.letters.of(font, text);
-        let drawn = |c: char| faces.iter().enumerate().find_map(|(i, f)| Some((i, f.glyph(c)?)));
-        let letters: Vec<(char, Option<(usize, u16)>)> = text.chars().map(|c| (c, drawn(c))).collect();
+        let face_of = |c: char| faces.iter().enumerate().find_map(|(i, f)| Some((i, f.glyph(c)?)));
+        let letters: Vec<(char, Option<(usize, u16)>)> = text.chars().map(|c| (c, face_of(c))).collect();
+        // What no face has a letter for is drawn as the screen draws it, where the platform
+        // can: the whole of a line whose letters are drawn as their neighbours have them,
+        // and of any other only what is missing (an emoji), so that the rest stays letters.
+        let mut drawn = vec![false; letters.len()];
+        let pictures = self.file.letters.pictures.clone().filter(|_| *size > 0.0);
+        if let Some(pictures) = &pictures {
+            let missing = |l: &(char, Option<(usize, u16)>)| l.1.is_none() && !pdf_faces::can_encode(l.0);
+            if letters.iter().any(|l| missing(l) && pdf_letters::needs_its_neighbours(l.0))
+                && self.drawn(pictures, (font, *size, text, *letter_spacing), (*x, *y), how)
+            {
+                return;
+            }
+            let mut at = 0;
+            for cluster in text.graphemes(true) {
+                let end = at + cluster.chars().count();
+                if letters[at..end].iter().any(missing) { drawn[at..end].fill(true); }
+                at = end;
+            }
+        }
         let measure = crate::text_measure::try_make_measurer(font, *size);
-        if *size <= 0.0 || letters.iter().all(|l| l.1.is_none()) {
-            return self.standard(font, *size, text, *letter_spacing, measure.map(|m| m(text)), (*x, *y), brush, paint_alpha);
+        if *size <= 0.0 || letters.iter().zip(&drawn).all(|(l, d)| l.1.is_none() && !d) {
+            return self.standard(font, *size, text, *letter_spacing, measure.map(|m| m(text)), (*x, *y), how);
         }
         let measure = measure.unwrap_or_else(|| crate::text_measure::page_measurer(font, *size));
         // Each letter where the drawing has it, and not where its face would.
         let widths = crate::algorithms::text_layout::letter_widths(text, &*measure);
         let (mut at, mut x) = (0, *x);
-        for piece in letters.chunk_by(|a, b| a.1.map(|l| l.0) == b.1.map(|l| l.0)) {
-            let widths = &widths[at..at + piece.len()];
-            let wide: f64 = widths.iter().sum();
-            match piece[0].1 {
-                None => {
-                    let text: String = piece.iter().map(|l| l.0).collect();
-                    self.standard(font, *size, &text, *letter_spacing, Some(wide), (x, *y), brush, paint_alpha);
-                }
-                Some((face, _)) => {
-                    let mut shaped: Vec<(String, u16, f64)> = piece
-                        .iter()
-                        .zip(widths)
-                        .map(|((c, l), w)| (c.to_string(), l.expect("of this face").1, w + letter_spacing))
-                        .collect();
-                    if *letter_spacing == 0.0 {
-                        shaped = faces[face].file.ligate(shaped);
-                    }
-                    self.own(&faces[face], *size, &shaped, (x, *y), brush, paint_alpha);
+        let letters: Vec<_> = letters.into_iter().zip(drawn).collect();
+        type Letter = ((char, Option<(usize, u16)>), bool);
+        let face = |l: &Letter| l.0.1.map(|of| of.0);
+        // A sign made of several is one picture, whichever of them a face has.
+        for piece in letters.chunk_by(|a, b| a.1 == b.1 && (a.1 || face(a) == face(b))) {
+            if let (Some(pictures), true) = (&pictures, piece[0].1) {
+                let part: String = piece.iter().map(|l| l.0.0).collect();
+                if self.drawn(pictures, (font, *size, &part, *letter_spacing), (x, *y), how) {
+                    // Several signs that are one picture are as wide as it is, and not as each.
+                    x += measure(&part) + letter_spacing * part.graphemes(true).count() as f64;
+                    at += piece.len();
+                    continue;
                 }
             }
-            (at, x) = (at + piece.len(), x + wide + letter_spacing * piece.len() as f64);
+            for piece in piece.chunk_by(|a, b| face(a) == face(b)) {
+                let widths = &widths[at..at + piece.len()];
+                let wide: f64 = widths.iter().sum();
+                match face(&piece[0]) {
+                    None => {
+                        let part: String = piece.iter().map(|l| l.0.0).collect();
+                        self.standard(font, *size, &part, *letter_spacing, Some(wide), (x, *y), how);
+                    }
+                    Some(face) => {
+                        let mut shaped: Vec<(String, u16, f64)> = piece
+                            .iter()
+                            .zip(widths)
+                            .map(|(((c, l), _), w)| (c.to_string(), l.expect("of this face").1, w + letter_spacing))
+                            .collect();
+                        if *letter_spacing == 0.0 {
+                            shaped = faces[face].file.ligate(shaped);
+                        }
+                        self.own(&faces[face], *size, &shaped, (x, *y), how);
+                    }
+                }
+                (at, x) = (at + piece.len(), x + wide + letter_spacing * piece.len() as f64);
+            }
         }
     }
-}
 
-impl PdfPainter<'_> {
     /// Letters in a face of the file: each a text cluster, its glyph, and how
     /// far on the next one is.
-    fn own(&mut self, face: &PrintedFace, size: f64, letters: &[(String, u16, f64)], (x, y): (f64, f64), brush: &Brush, alpha: f64) {
+    fn own(&mut self, face: &PrintedFace, size: f64, letters: &[(String, u16, f64)], (x, y): (f64, f64), how: &Ink) {
+        let Ink { brush, alpha, edge, .. } = *how;
         let whole = alpha * self.top().groups.last().expect("the page's own").0;
-        if let (true, Brush::Solid(c)) = (face.thicker > 0.0, brush) && whole * c.alpha() < 1.0 {
+        if let (true, Brush::Solid(c)) = (face.thicker > 0.0 && edge.is_none(), brush) && whole * c.alpha() < 1.0 {
             // Its edge and its inside are one thing, faded once; a reader may fade each.
             let mode = self.top().groups.last().expect("the page's own").1;
             self.begin();
-            self.own(face, size, letters, (x, y), &Brush::Solid(c.with_alpha(1.0)), 1.0);
+            self.own(face, size, letters, (x, y), &Ink { brush: &Brush::Solid(c.with_alpha(1.0)), alpha: 1.0, ..*how });
             let (form, _) = self.end(ISOLATED);
             return self.put(form, whole * c.alpha(), mode, None);
         }
@@ -506,11 +571,14 @@ impl PdfPainter<'_> {
             owed += face.file.advance(*glyph).round() - *wide * 1000.0 / size;
         }
         let name = self.top().name("Font", object);
-        self.paint(brush, alpha, if face.thicker > 0.0 { On::Both } else { On::Inside }, |out| {
+        self.paint(brush, alpha, if edge.is_some() { On::Edge } else if face.thicker > 0.0 { On::Both } else { On::Inside }, |out| {
             out.push_str(&format!("BT\n/{name} "));
             push_num(out, size);
             out.push_str("Tf\n");
-            if face.thicker > 0.0 {
+            if let Some(s) = edge {
+                // A letter made thicker has an edge as much wider, as a canvas has it.
+                push_edge(out, &StrokeStyle { width: s.width + face.thicker * size, ..s.clone() });
+            } else if face.thicker > 0.0 {
                 push_num(out, face.thicker * size);
                 out.push_str("w 2 Tr\n");
             }
@@ -523,17 +591,18 @@ impl PdfPainter<'_> {
 
     /// Text in the nearest of the faces every reader has, as wide as the drawing has it.
     #[allow(clippy::too_many_arguments)] // a run's parts, each once
-    fn standard(&mut self, font: &str, size: f64, text: &str, letter_spacing: f64, drawn: Option<f64>, (x, y): (f64, f64), brush: &Brush, alpha: f64) {
+    fn standard(&mut self, font: &str, size: f64, text: &str, letter_spacing: f64, drawn: Option<f64>, (x, y): (f64, f64), how: &Ink) {
         let face = pdf_faces::nearest(font);
         let id = self.file.font(face.name);
         let printed = face.width(text, size);
         let drawn = drawn.unwrap_or(printed);
         let fit = if printed > 0.0 && drawn > 0.0 { drawn / printed } else { 1.0 };
         let name = self.top().name("Font", id);
-        self.paint(brush, alpha, On::Inside, |out| {
+        self.paint(how.brush, how.alpha, if how.edge.is_some() { On::Edge } else { On::Inside }, |out| {
             out.push_str(&format!("BT\n/{name} "));
             push_num(out, size);
             out.push_str("Tf\n");
+            if let Some(s) = how.edge { push_edge(out, s); }
             if (fit - 1.0).abs() > 1e-4 {
                 push_num(out, fit * 100.0);
                 out.push_str("Tz\n");
@@ -548,6 +617,97 @@ impl PdfPainter<'_> {
             push_num(out, y);
             out.push_str(&format!("Tm\n({}) Tj\nET\n", pdf_faces::string(text)));
         });
+    }
+
+    /// Text as the screen draws it, 288 pixels to an inch of the page, with the text itself
+    /// over it and not seen, so that it is found; whether there is such a picture.
+    fn drawn(&mut self, pictures: &Pictures, (font, size, text, letter_spacing): (&str, f64, &str, f64), (x, y): (f64, f64), how: &Ink) -> bool {
+        let here = self.top().on_page();
+        let scale = 4.0 * f64::hypot(here.a, here.b).max(f64::hypot(here.c, here.d));
+        if !(scale > 0.0 && scale.is_finite()) { return false; }
+        let Some(pic) = pictures(&RasterRun { font, size, text, letter_spacing, x, y, brush: how.brush, edge: how.edge, scale }) else { return false };
+        self.picture(&pic, how.brush, how.alpha);
+        if !how.said { self.hidden_text(text, size, pic.advance, (x, y)); }
+        true
+    }
+
+    /// Place a rasterized text run as an RGB + SMask Image XObject at `pic.rect`
+    /// (in local y-down user space), preserving group alpha, brush alpha, and blend mode.
+    fn picture(&mut self, pic: &RunPicture, brush: &Brush, paint_alpha: f64) {
+        if pic.width == 0 || pic.height == 0 || pic.rect.w <= 0.0 || pic.rect.h <= 0.0 {
+            return;
+        }
+        let (group, mode) = *self.top().groups.last().expect("the page's own");
+        let brush_alpha = match brush {
+            Brush::Solid(c) => c.alpha(),
+            _ => 1.0,
+        };
+        let alpha = paint_alpha * group * brush_alpha;
+        if alpha <= 0.0 {
+            return;
+        }
+        let smask = if pic.alpha.iter().any(|&a| a < 255) {
+            Some(self.file.write_packed(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    pic.width, pic.height
+                ),
+                &pic.alpha,
+            ))
+        } else {
+            None
+        };
+        let smask_entry = smask.map_or(String::new(), |id| format!(" /SMask {id} 0 R"));
+        let img = self.file.write_packed(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8{smask_entry}",
+                pic.width, pic.height
+            ),
+            &pic.rgb,
+        );
+        let img_name = self.top().name("XObject", img);
+        let state = self.state(alpha, mode, None);
+        self.top().out.push_str("q\n");
+        self.set(state, false);
+        let out = &mut self.top().out;
+        // Image XObjects map [0,1]^2 with row 0 at y=1; in our y-down space, d = -h puts
+        // row 0 at pic.rect.y and the last row at pic.rect.y + pic.rect.h (right-side up).
+        for n in [pic.rect.w, 0.0, 0.0, -pic.rect.h, pic.rect.x, pic.rect.y + pic.rect.h] {
+            push_num(out, n);
+        }
+        out.push_str(&format!("cm\n/{img_name} Do\nQ\n"));
+    }
+
+    /// Write `text` invisibly (`3 Tr`) over a rasterized run using the synthetic
+    /// empty-glyph Type0 Unicode font, ordered visually left-to-right so PDF search
+    /// (`pdftotext`, Quartz `PDFKit`, PDFium) finds the exact logical words.
+    fn hidden_text(&mut self, text: &str, size: f64, advance: f64, (x, y): (f64, f64)) {
+        let tokens = pdf_letters::from_the_left(text);
+        if tokens.is_empty() || size <= 0.0 {
+            return;
+        }
+        let mut hex = String::with_capacity(tokens.len() * 4);
+        let mut font_obj = 0usize;
+        for c in &tokens {
+            let (obj, cid) = self.file.hidden_letter(c);
+            font_obj = obj;
+            hex += &format!("{cid:04X}");
+        }
+        let name = self.top().name("Font", font_obj);
+        let nominal = tokens.len() as f64 * size * 0.5;
+        let fit = if advance > 0.0 && nominal > 0.0 { (advance / nominal).clamp(0.01, 100.0) } else { 1.0 };
+        let out = &mut self.top().out;
+        out.push_str(&format!("q\nBT\n/{name} "));
+        push_num(out, size);
+        out.push_str("Tf\n3 Tr\n");
+        if (fit - 1.0).abs() > 1e-4 {
+            push_num(out, fit * 100.0);
+            out.push_str("Tz\n");
+        }
+        out.push_str("1 0 0 -1 ");
+        push_num(out, x);
+        push_num(out, y);
+        out.push_str(&format!("Tm\n<{hex}> Tj\nET\nQ\n"));
     }
 
     /// A mask that is white, less what `artwork` covers; or, with a box, white
@@ -603,6 +763,13 @@ fn push_rgb(out: &mut String, c: &Color) -> f64 {
 fn push_rect(out: &mut String, r: &Rect) {
     for n in [r.x, r.y, r.w, r.h] { push_num(out, n); }
     out.push_str("re\n");
+}
+
+/// Letters shown from here on are stroked in this style, and not filled. A width is in
+/// the drawing's units, whatever the size of the letters.
+fn push_edge(out: &mut String, s: &StrokeStyle) {
+    push_style(out, s);
+    out.push_str("1 Tr\n");
 }
 
 /// The line's width, ends, corners and dashes, each where it is not what PDF
