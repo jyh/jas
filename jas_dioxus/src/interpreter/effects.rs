@@ -2364,7 +2364,9 @@ fn run_doc_effect(
         "doc.artboard.duplicate_apply" | "doc.artboard.duplicate_commit" => {
             if let serde_json::Value::Object(args) = spec {
                 let drag = ArtboardDrag::read(args, store, ctx);
-                artboard_duplicate(model, store, &drag, name == "doc.artboard.duplicate_commit");
+                let commit = name == "doc.artboard.duplicate_commit";
+                let copy = artboard_duplicate(model, store, &drag, commit);
+                if let Some(id) = copy.filter(|_| commit) { artboard_select_only(store, id); }
             }
         }
         "doc.artboard.move_apply" | "doc.artboard.move_commit" => {
@@ -2385,7 +2387,7 @@ fn run_doc_effect(
                 let y1 = eval_number(args.get("y1"), store, ctx);
                 let x2 = eval_number(args.get("x2"), store, ctx);
                 let y2 = eval_number(args.get("y2"), store, ctx);
-                artboard_create_commit(model, x1, y1, x2, y2);
+                if let Some(id) = artboard_create_commit(model, x1, y1, x2, y2) { artboard_select_only(store, id); }
             }
         }
         "doc.artboard.probe_hit" => {
@@ -5051,14 +5053,18 @@ fn duplicate_artboard_subtree(
 /// §Alt-drag duplicate, one frame: the original stays where it is; its copy,
 /// and a copy of each element it alone contains, stand at the drag's
 /// displacement (recursing into straddling groups leaf-by-leaf per Row 530).
-fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag, commit: bool) {
+///
+/// Answers with the copy's id: at the release it is the selected artboard
+/// (§Selection coupling).
+fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag, commit: bool) -> Option<String> {
     use crate::document::artboard::{next_artboard_name, Artboard};
     use crate::geometry::element::{Element, LayerElem};
     use std::rc::Rc;
     let (Some(source_id), Some(copy_id)) =
         (artboard_tool_id(store, "duplicate_source_id"), artboard_tool_id(store, "hit_artboard_id"))
-    else { return };
-    let Some(source) = model.document().artboards.iter().find(|a| a.id == source_id).cloned() else { return };
+    else { return None };
+    let source = model.document().artboards.iter().find(|a| a.id == source_id).cloned()?;
+    let copied = copy_id.clone();
     let (dx, dy) = drag.displacement(commit);
     // A COPY IS A NEW ELEMENT, so it may not wear the identity that is still
     // live on the original (REFERENCE_GRAPH.md §2.5 uniqueness; the
@@ -5083,6 +5089,7 @@ fn artboard_duplicate(model: &mut Model, store: &StateStore, drag: &ArtboardDrag
         let name = next_artboard_name(&doc.artboards);
         doc.artboards.push(Artboard { id: copy_id, name, x: source.x + dx, y: source.y + dy, ..source });
     });
+    Some(copied)
 }
 
 /// Compute new (x, y, w, h) for a resize gesture given the handle
@@ -5326,7 +5333,7 @@ fn artboard_resize(model: &mut Model, store: &StateStore, handle: &str, drag: &A
 /// §Drag-to-create. Rounds the in-flight rect to integer pt, clamps
 /// each dimension to >= 1 pt, mints a fresh id, picks the next
 /// "Artboard N" name, and appends to document.artboards.
-fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64) {
+fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64) -> Option<String> {
     use crate::document::artboard::{
         generate_artboard_id, mint_unique_ids, next_artboard_name, Artboard,
     };
@@ -5343,13 +5350,11 @@ fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64)
     // doc.create_artboard pattern in renderer.rs).
     let mut existing_ids: std::collections::HashSet<String> =
         new_doc.artboards.iter().map(|a| a.id.clone()).collect();
-    let Some(ids) = mint_unique_ids(1, &mut existing_ids, &mut || {
+    let id = mint_unique_ids(1, &mut existing_ids, &mut || {
         generate_artboard_id(None)
-    }) else {
-        return;
-    };
+    })?.remove(0);
 
-    let mut ab = Artboard::default_with_id(ids[0].clone());
+    let mut ab = Artboard::default_with_id(id.clone());
     ab.name = next_artboard_name(&new_doc.artboards);
     ab.x = raw_x;
     ab.y = raw_y;
@@ -5360,6 +5365,7 @@ fn artboard_create_commit(model: &mut Model, x1: f64, y1: f64, x2: f64, y2: f64)
 
     new_doc.artboards.push(ab);
     model.edit_document(new_doc);
+    Some(id)
 }
 
 /// Implementation of doc.artboard.probe_hit per ARTBOARD_TOOL.md

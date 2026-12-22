@@ -555,5 +555,51 @@
     ],
     "expected_json": "artboard_duplicate_group_leaf_by_leaf_expected.json",
     "expected_can_undo": true
+  },
+  {
+    "_doc": [
+      "The copy an Alt-drag leaves is the artboard that is selected (ARTBOARD_TOOL.md, Selection coupling), so its",
+      "handles are the ones a person takes: a drag on its right edge makes the COPY 40 points wider."
+    ],
+    "name": "artboard_duplicate_selects_the_copy",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150, "alt": true},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true, "alt": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true, "alt": true},
+      {"kind": "release", "x": 360, "y": 150, "alt": true},
+      {"kind": "press", "x": 420, "y": 100},
+      {"kind": "move", "x": 460, "y": 100, "dragging": true},
+      {"kind": "move", "x": 500, "y": 100, "dragging": true},
+      {"kind": "release", "x": 500, "y": 100}
+    ],
+    "expected_json": "artboard_duplicate_selects_the_copy_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 2
+  },
+  {
+    "_doc": [
+      "The artboard a drag drew is the one that is selected (ARTBOARD_TOOL.md, Selection coupling), so its handles",
+      "are there at once: a drag on its right edge makes it 40 points wider."
+    ],
+    "name": "artboard_create_selects_it",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 500, "y": 550},
+      {"kind": "move", "x": 580, "y": 630, "dragging": true},
+      {"kind": "move", "x": 660, "y": 670, "dragging": true},
+      {"kind": "release", "x": 660, "y": 670},
+      {"kind": "press", "x": 660, "y": 610},
+      {"kind": "move", "x": 700, "y": 610, "dragging": true},
+      {"kind": "move", "x": 740, "y": 610, "dragging": true},
+      {"kind": "release", "x": 740, "y": 610}
+    ],
+    "expected_json": "artboard_create_selects_it_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 2
   }
 ]

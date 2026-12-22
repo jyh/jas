@@ -1531,10 +1531,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     // press latched nothing. ARTBOARD_TOOL.md §Click-to-activate.
     effects["doc.artboard.click_narrow"] = { _, _, store in
         let abCtx = (store.evalContext()["tool"] as? [String: Any])?["artboard"] as? [String: Any]
-        if let id = abCtx?["click_narrows"] as? String {
-            artboardsPanelWrite(model, "artboards_panel_selection", [id])
-            artboardsPanelWrite(model, "panel_selection_anchor", id)
-        }
+        if let id = abCtx?["click_narrows"] as? String { artboardSelectOnly(model, id) }
         return nil
     }
 
@@ -1548,8 +1545,9 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
     for (effect, commit) in [("doc.artboard.duplicate_apply", false), ("doc.artboard.duplicate_commit", true)] {
         effects[effect] = { spec, ctx, store in
             guard let args = spec as? [String: Any] else { return nil }
-            artboardDuplicate(model: model, store: store,
-                              drag: ArtboardDrag(args, store: store, ctx: ctx), commit: commit)
+            let copy = artboardDuplicate(model: model, store: store,
+                                         drag: ArtboardDrag(args, store: store, ctx: ctx), commit: commit)
+            if commit, let copy { artboardSelectOnly(model, copy) }
             return nil
         }
     }
@@ -1619,6 +1617,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // Undoable create: editDocument self-brackets (joins the owner txn if
         // open). Mirrors Rust artboard_create_commit's edit_document.
         model.editDocument(doc.replacing(artboards: newAbs))
+        artboardSelectOnly(model, newId)
         return nil
     }
 
@@ -4508,6 +4507,13 @@ private func artboardsPanelWrite(_ model: Model, _ key: String, _ value: Any?) {
     store.setPanel(artboardsPanelScope, key, value)
 }
 
+/// `id` is the whole selection and the anchor (a plain click, ARTBOARDS.md
+/// §Selection semantics). Mirrors Rust `artboard_select_only`.
+private func artboardSelectOnly(_ model: Model, _ id: String) {
+    artboardsPanelWrite(model, "artboards_panel_selection", [id])
+    artboardsPanelWrite(model, "panel_selection_anchor", id)
+}
+
 /// True iff `inner` (an element's bbox) is fully contained in
 /// `outer` (an artboard's bounds). ≤ comparison so elements
 /// touching the artboard edge count as contained.
@@ -4941,11 +4947,14 @@ private func duplicateArtboardSubtree(
     }
 }
 
-private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDrag, commit: Bool) {
+///
+/// Answers with the copy's id: at the release it is the selected artboard
+/// (§Selection coupling).
+private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDrag, commit: Bool) -> String? {
     guard let sourceId = artboardToolId(store, "duplicate_source_id"),
           let copyId = artboardToolId(store, "hit_artboard_id"),
           let source = model.document.artboards.first(where: { $0.id == sourceId })
-    else { return }
+    else { return nil }
     let (dx, dy) = drag.displacement(commit: commit)
     artboardDragWrite(model, commit: commit) { doc in
         // T4: a layer gains children and keeps everything else, `id` included.
@@ -4972,6 +4981,7 @@ private func artboardDuplicate(model: Model, store: StateStore, drag: ArtboardDr
             videoRulerPixelAspectRatio: source.videoRulerPixelAspectRatio)
         return doc.replacing(layers: layers, artboards: doc.artboards + [copy])
     }
+    return copyId
 }
 
 /// doc.artboard.delete_panel_selected — at-least-one invariant
