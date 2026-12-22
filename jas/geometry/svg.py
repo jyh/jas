@@ -6388,7 +6388,7 @@ def svg_to_document(svg: str) -> Document:
         root = ET.fromstring(svg)
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
-        return Document(layers=(Layer(children=()),))
+        return Document(layers=(Layer(name="Layer", children=()),))
     _apply_css_only(root)
     _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
@@ -6463,7 +6463,7 @@ def svg_to_document(svg: str) -> Document:
                     layers[-1] = dataclasses.replace(
                         layers[-1], children=layers[-1].children + (elem,))
         if not layers:
-            layers = [Layer(children=())]
+            layers = [Layer(name="Layer", children=())]
         return dedupe_element_ids(normalize_document(Document(
             layers=tuple(layers),
             symbols=tuple(symbols),

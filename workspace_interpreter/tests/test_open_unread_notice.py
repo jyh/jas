@@ -22,6 +22,7 @@ import geometry.svg as svg_mod
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_open_notice", "unread_parts.json")
+EMPTY_LAYER_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_open_notice", "empty_svg_layer.json")
 
 
 def _open_dialog_state(ws: dict, dialog_id: str, params: dict) -> dict:
@@ -118,3 +119,18 @@ def test_open_unread_notice_deep_use_chain_and_cycles():
     parts3, visits3, total3 = svg_mod._svg_unread_parts_counted(self_cycle_svg)
     assert parts3 == []
     assert visits3 <= total3 * 10
+
+
+def test_empty_svg_layer_name_corpus():
+    with open(EMPTY_LAYER_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) >= 3
+    for case in cases:
+        name = case["name"]
+        doc = svg_mod.svg_to_document(case["svg"])
+        assert len(doc.layers) == 1, f"{name}: expected 1 layer, got {len(doc.layers)}"
+        assert len(doc.layers[0].children) == 0, f"{name}: expected empty layer"
+        assert doc.layers[0].name == case["expected_layer_name"], (
+            f"{name}: got layer name {doc.layers[0].name!r}, expected {case['expected_layer_name']!r}"
+        )

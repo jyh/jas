@@ -10687,6 +10687,25 @@ mod damaged_path_data_tests {
     }
 
     #[test]
+    fn svg_empty_svg_layer_name_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/empty_svg_layer.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid empty_svg_layer.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 3);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let doc = svg_to_document(c["svg"].as_str().unwrap());
+            assert_eq!(doc.layers.len(), 1, "{name}: expected 1 layer");
+            assert!(doc.layers[0].children().unwrap().is_empty(), "{name}: expected empty layer");
+            assert_eq!(
+                doc.layers[0].common().name.as_deref(),
+                Some(c["expected_layer_name"].as_str().unwrap()),
+                "{name}: layer name mismatch"
+            );
+        }
+    }
+
+    #[test]
     fn svg_unread_parts_deep_use_chain_and_cycles() {
         // Row 552 (#1411 review): 20,000-use chain must not overflow the stack
         // (tested on a 2 MB thread matching WASM/worker stack constraints), and

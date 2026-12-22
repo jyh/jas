@@ -2430,6 +2430,24 @@ private func everyFieldTspan() -> Tspan {
     }
 }
 
+/// Shared empty-SVG layer-name corpus (`svg_open_notice/empty_svg_layer.json`).
+@Test func svgEmptySvgLayerNameCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/empty_svg_layer.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 3)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let doc = svgToDocument(try #require(c["svg"] as? String))
+        #expect(doc.layers.count == 1, "\(name): expected 1 layer")
+        #expect(doc.layers[0].children.isEmpty, "\(name): expected empty layer")
+        #expect(doc.layers[0].name == (c["expected_layer_name"] as? String), "\(name): layer name mismatch")
+    }
+}
+
 /// Row 552 (#1411 review): a 20,000-use chain must not overflow the stack,
 /// and 2-node / self-use cycles must terminate with bounded visits.
 @Test func svgUnreadPartsDeepUseChainAndCycles() {
