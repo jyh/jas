@@ -3750,6 +3750,69 @@ mod detach_corpus_tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// Every place in `v` that holds a number or a boolean, as a JSON pointer,
+    /// one for each (kind of the object it is in, key).
+    fn kinds_of_leaf(v: &Value, holder: &str, at: String, seen: &mut std::collections::BTreeSet<String>, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                let holder = m.get("type").and_then(Value::as_str).unwrap_or(holder);
+                for (k, c) in m {
+                    if k == "selection" { continue; }  // index paths: strict by design
+                    let here = format!("{at}/{k}");
+                    if c.is_number() || c.is_boolean() {
+                        if seen.insert(format!("{holder}.{k}")) { out.push(here); }
+                    } else {
+                        kinds_of_leaf(c, &format!("{holder}.{k}"), here, seen, out);
+                    }
+                }
+            }
+            Value::Array(a) => for (i, c) in a.iter().enumerate() {
+                let here = format!("{at}/{i}");
+                if c.is_number() || c.is_boolean() {
+                    if seen.insert(format!("{holder}[]")) { out.push(here); }
+                } else {
+                    kinds_of_leaf(c, holder, here, seen, out);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// Item 22's law for a whole document: a value of the wrong kind (a boolean
+    /// where a number stands, a number where a boolean stands) reads as `null`
+    /// does. Each field of each kind of object in the shared documents is asked
+    /// once. Left out: a gradient's `radius`, where any value but `null` is said
+    /// (`svg_gradients/lenient_json.json` holds it), and what these readers
+    /// refuse outright when it is missing (a point's two numbers, a transformed
+    /// element's `scale_strokes`), and `params`, which holds whatever it is
+    /// given. Twin: Swift `aValueOfTheWrongKindReadsAsNull`.
+    #[test]
+    fn a_value_of_the_wrong_kind_reads_as_null() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures/expected");
+        let mut files: Vec<_> = std::fs::read_dir(dir).expect("the shared documents")
+            .map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        files.sort();
+        let read = |v: &Value| super::document_to_test_json(&super::test_json_to_document(&v.to_string()));
+        let (mut seen, mut asked, mut wrong) = (std::collections::BTreeSet::new(), 0, vec![]);
+        for f in files {
+            let Ok(doc) = serde_json::from_str::<Value>(&std::fs::read_to_string(&f).unwrap()) else { continue };
+            if doc.get("layers").is_none() { continue; }
+            let mut places = vec![];
+            kinds_of_leaf(&doc, "doc", String::new(), &mut seen, &mut places);
+            for p in places {
+                if ["_gradient/radius", "/scale_strokes"].iter().any(|s| p.ends_with(s)) || ["/points/", "/params/"].iter().any(|s| p.contains(s)) { continue; }
+                let (mut other, mut none) = (doc.clone(), doc.clone());
+                let was = other.pointer_mut(&p).unwrap();
+                *was = if was.is_boolean() { serde_json::json!(1) } else { serde_json::json!(true) };
+                *none.pointer_mut(&p).unwrap() = Value::Null;
+                asked += 1;
+                if read(&other) != read(&none) { wrong.push(format!("{} {p}", f.file_name().unwrap().to_string_lossy())); }
+            }
+        }
+        assert!(asked > 200, "the shared documents shrank: {asked}");
+        assert!(wrong.is_empty(), "{} of {asked}:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     #[test]
     fn lenient_gradient_json_corpus() {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_gradients/lenient_json.json"));
