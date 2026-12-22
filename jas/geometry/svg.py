@@ -2858,34 +2858,44 @@ def _normalize_clip_element(elem: Element, clip_rule: FillRule) -> Element:
                 cmds.append(LineTo(px_pt, py_pt))
             cmds.append(ClosePath())
             return Path(d=tuple(cmds), fill=white, stroke=None, opacity=1.0,
-                        transform=elem.transform, fill_rule=FillRule.EVENODD)
+                        transform=elem.transform, fill_rule=FillRule.EVENODD, id=None)
         return dataclasses.replace(
             elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
-            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL,
+            id=None)
     if isinstance(elem, Path):
         return dataclasses.replace(
             elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
             opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL,
-            fill_rule=clip_rule)
+            fill_rule=clip_rule, id=None)
     if isinstance(elem, (Rect, Ellipse)):
         return dataclasses.replace(
             elem, fill=white, stroke=None, fill_gradient=None, stroke_gradient=None,
-            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL,
+            id=None)
     if isinstance(elem, (Text, TextPath)):
         return dataclasses.replace(
             elem, fill=white, stroke=None,
-            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL,
+            id=None)
     if isinstance(elem, Line):
         return dataclasses.replace(
             elem, stroke=None, stroke_gradient=None,
-            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL,
+            id=None)
     if isinstance(elem, (Group, Layer)):
         return dataclasses.replace(
             elem,
             children=tuple(_normalize_clip_element(c, clip_rule) for c in elem.children),
-            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL)
+            opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL,
+            id=None)
     # Live variants
-    kw: dict = {"opacity": 1.0, "visibility": Visibility.PREVIEW, "blend_mode": BlendMode.NORMAL}
+    kw: dict = {
+        "opacity": 1.0,
+        "visibility": Visibility.PREVIEW,
+        "blend_mode": BlendMode.NORMAL,
+        "id": None,
+    }
     if hasattr(elem, "fill"):
         kw["fill"] = white
     if hasattr(elem, "stroke"):

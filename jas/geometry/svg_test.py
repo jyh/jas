@@ -1631,5 +1631,28 @@ class Row579InstanceTransformSvgTest(absltest.TestCase):
         self.assertAlmostEqual(r.transform.e, 225.0, places=6)
 
 
+class ClipPathStripIdTest(absltest.TestCase):
+    """Shapes cloned from `<clipPath>` have their `id` cleared (matches Rust)."""
+
+    def test_clippath_subtree_clears_ids(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<defs>'
+            '<clipPath id="c1"><path id="clip-shape" d="M 0 0 L 50 0 L 50 50 Z"/></clipPath>'
+            '<clipPath id="c2"><g id="cg"><rect id="cr" x="0" y="0" width="20" height="20"/></g></clipPath>'
+            '</defs>'
+            '<rect id="r1" x="0" y="0" width="80" height="80" clip-path="url(#c1)"/>'
+            '<rect id="r2" x="0" y="0" width="80" height="80" clip-path="url(#c2)"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        r1, r2 = doc.layers[0].children
+        self.assertIsNotNone(r1.mask)
+        self.assertIsNone(r1.mask.subtree.id)
+        self.assertIsNotNone(r2.mask)
+        self.assertIsNone(r2.mask.subtree.id)
+        self.assertIsNone(r2.mask.subtree.children[0].id)
+
+
 if __name__ == "__main__":
     absltest.main()
