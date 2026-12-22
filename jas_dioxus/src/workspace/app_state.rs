@@ -2702,6 +2702,7 @@ mod pending_override_tests {
     /// is no letter, and takes nothing.
     #[test]
     fn a_range_over_two_paragraphs_leaves_the_marker_between_alone() {
+        use crate::geometry::tspan::Tspan;
         let marker = |id| Tspan { id, jas_role: Some("paragraph".into()), text_align: Some("center".into()), ..Tspan::default_tspan() };
         let body = |id, letters: &str| Tspan { id, content: letters.into(), ..Tspan::default_tspan() };
         let base = vec![marker(0), body(1, "one"), marker(2), body(3, "two")];
