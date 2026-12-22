@@ -11441,7 +11441,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/unsized_symbols.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid unsized_symbols.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 15);
+        assert!(cases.len() >= 19);
         each_twin(cases);
     }
 

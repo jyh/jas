@@ -77,6 +77,21 @@
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath></defs><g clip-path=\"url(#c)\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"16\" transform=\"translate(0 50)\"/></g></svg>"
     },
     {
+      "name": "a_clip_on_a_use_does_not_move_with_a_live_copy_in_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><rect id=\"b\" x=\"0\" y=\"0\" width=\"50\" height=\"16\" fill=\"red\" stroke=\"none\"/><symbol id=\"s\"><use href=\"#b\" x=\"30\" y=\"20\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><rect id=\"b\" x=\"0\" y=\"0\" width=\"50\" height=\"16\" fill=\"red\" stroke=\"none\"/></defs><g clip-path=\"url(#c)\"><use href=\"#b\" x=\"30\" y=\"20\"/></g></svg>"
+    },
+    {
+      "name": "a_clip_on_a_use_is_not_scaled_with_the_symbols_own_box",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><symbol id=\"s\" viewBox=\"0 0 40 40\"><rect x=\"5\" y=\"5\" width=\"30\" height=\"30\"/></symbol></defs><use href=\"#s\" width=\"80\" height=\"80\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath></defs><g clip-path=\"url(#c)\"><svg viewBox=\"0 0 40 40\" width=\"80\" height=\"80\"><rect x=\"5\" y=\"5\" width=\"30\" height=\"30\"/></svg></g></svg>"
+    },
+    {
+      "name": "a_clip_on_a_use_does_not_turn_with_the_symbol",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><symbol id=\"s\" transform=\"rotate(20 30 30)\" overflow=\"visible\"><rect x=\"13\" y=\"16\" width=\"48\" height=\"53\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath></defs><g clip-path=\"url(#c)\"><g transform=\"rotate(20 30 30)\"><rect x=\"13\" y=\"16\" width=\"48\" height=\"53\"/></g></g></svg>"
+    },
+    {
       "name": "a_clip_on_a_use_of_a_shape_that_stands_still_is_the_shapes",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><symbol id=\"s\"><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask></defs><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\" clip-path=\"url(#c)\"/></svg>"
