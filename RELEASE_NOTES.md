@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a shape's place, size, radii, and path data given in CSS are read as a browser reads them (every app)
+
+**Affects:** SVG files that set `x`, `y`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, or `d` (`path("...")` / `none`) via inline `style="..."` or `<style>` rules.
+
+**What changed.** CSS geometry properties were ignored on import, so shapes whose size, position, radii, or path data came from CSS opened at 0 or missed their overrides. All three SVG readers now resolve these ten SVG 2 geometry properties through the CSS cascade (attribute < sheet rule < inline style < sheet `!important` < inline `!important`, scoped to the elements SVG 2 defines them on, ignoring invalid or negative size values).
+
+**Pinned by:** `test_fixtures/svg_css/css_geometry.json` and `test_fixtures/svg_css/css_cascade.json`, read by Rust, Swift, and Python.
+
 ## 2026-12-22 — an SVG file's untidy numbers are read as a browser reads them (every app)
 
 **Affects:** SVG files from other programs, or edited by hand, in which a number has a space

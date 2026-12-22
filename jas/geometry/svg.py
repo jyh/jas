@@ -4532,6 +4532,102 @@ _CSS_PRESENTATION_PROPERTIES: frozenset[str] = frozenset({
 
 _CSS_WIDE_KEYWORDS: frozenset[str] = frozenset({"inherit", "initial", "unset", "revert"})
 
+# SVG 2 geometry properties (§4.2). Mirrors Rust `GEOMETRY_PROPERTIES` and Swift `geometryProperties`.
+_CSS_GEOMETRY_PROPERTIES: frozenset[str] = frozenset({
+    "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d",
+})
+_CSS_GEOMETRY_LENGTH_UNITS: frozenset[str] = frozenset({
+    "", "px", "in", "cm", "mm", "pt", "pc", "em", "rem", "ex", "ch", "%",
+})
+
+
+def _css_geometry_applies(tag: str, prop: str) -> bool:
+    if prop in ("x", "y", "width", "height"):
+        return tag in ("rect", "svg", "image", "foreignObject", "use")
+    if prop in ("cx", "cy"):
+        return tag in ("circle", "ellipse")
+    if prop == "r":
+        return tag == "circle"
+    if prop in ("rx", "ry"):
+        return tag in ("rect", "ellipse")
+    if prop == "d":
+        return tag == "path"
+    return False
+
+
+def _parse_css_path_d(raw: str) -> str | None:
+    s = _trim_svg_ws(raw)
+    if s.lower() == "none":
+        return ""
+    if len(s) < 6 or s[:5].lower() != "path(" or not s.endswith(")"):
+        return None
+    inner = _trim_svg_ws(s[5:-1])
+    if len(inner) < 2 or inner[0] not in ("'", '"') or inner[-1] != inner[0]:
+        return None
+    quote = inner[0]
+    body = inner[1:-1]
+    out: list[str] = []
+    i = 0
+    n = len(body)
+    while i < n:
+        c = body[i]
+        i += 1
+        if c == "\\":
+            if i >= n:
+                return None
+            out.append(body[i])
+            i += 1
+        elif c == quote:
+            return None
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def _is_valid_css_geometry_length(raw: str, non_negative: bool) -> bool:
+    s = _trim_svg_ws(raw)
+    n = len(s)
+    i = 0
+    if i < n and s[i] in "+-":
+        i += 1
+    int_start = i
+    while i < n and "0" <= s[i] <= "9":
+        i += 1
+    has_digits = i > int_start
+    if i < n and s[i] == ".":
+        i += 1
+        frac_start = i
+        while i < n and "0" <= s[i] <= "9":
+            i += 1
+        has_digits = has_digits or (i > frac_start)
+    if not has_digits:
+        return False
+    if i < n and s[i] in "eE":
+        j = i + 1
+        if j < n and s[j] in "+-":
+            j += 1
+        exp_start = j
+        while j < n and "0" <= s[j] <= "9":
+            j += 1
+        if j > exp_start:
+            i = j
+    v = _parse_svg_number_strict(s[:i])
+    if v is None:
+        return False
+    if non_negative and v < 0.0:
+        return False
+    return s[i:].lower() in _CSS_GEOMETRY_LENGTH_UNITS
+
+
+def _resolve_css_geometry_value(prop: str, raw: str) -> str | None:
+    s = _trim_svg_ws(raw)
+    if prop == "d":
+        return _parse_css_path_d(s)
+    if prop in ("width", "height", "rx", "ry") and s.lower() == "auto":
+        return "auto"
+    non_negative = prop in ("width", "height", "r", "rx", "ry")
+    return s if _is_valid_css_geometry_length(s, non_negative) else None
+
 
 def _strip_css_comments(s: str) -> str:
     out: list[str] = []
@@ -4564,7 +4660,7 @@ def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
         if bang >= 0 and value[bang + 1:].strip().lower() == "important":
             important = True
             value = value[:bang].rstrip()
-        if not value or prop not in _CSS_PRESENTATION_PROPERTIES:
+        if not value or (prop not in _CSS_PRESENTATION_PROPERTIES and prop not in _CSS_GEOMETRY_PROPERTIES):
             continue
         out.append((prop, value, important))
     return out
@@ -4580,7 +4676,7 @@ def _strip_presentation_from_style(style: str) -> str:
         if colon < 0:
             continue
         prop = s[:colon].strip().lower()
-        if prop in _CSS_PRESENTATION_PROPERTIES:
+        if prop in _CSS_PRESENTATION_PROPERTIES or prop in _CSS_GEOMETRY_PROPERTIES:
             continue
         kept.append(s)
     return "; ".join(kept)
@@ -4763,9 +4859,20 @@ def _apply_css_only(root: ET.Element) -> None:
         if not entering:
             above.pop()
             continue
+        tag = _strip_ns(node.tag)
         winners: dict[str, tuple[tuple[int, int, int, int], str]] = {}
 
         def offer(prop: str, key: tuple[int, int, int, int], value: str) -> None:
+            if prop in _CSS_GEOMETRY_PROPERTIES:
+                if not _css_geometry_applies(tag, prop):
+                    return
+                norm = _resolve_css_geometry_value(prop, value)
+                if norm is None:
+                    return
+                prev = winners.get(prop)
+                if prev is None or key > prev[0]:
+                    winners[prop] = (key, norm)
+                return
             low = value.strip().lower()
             if prop in ("fill", "stroke") and low not in _CSS_WIDE_KEYWORDS and not _is_valid_paint_value(value):
                 return
@@ -4778,7 +4885,7 @@ def _apply_css_only(root: ET.Element) -> None:
         me: tuple[str, str | None, frozenset[str]] | None = None
         if rules:
             me = (
-                _strip_ns(node.tag),
+                tag,
                 node.attrib.get("id"),
                 frozenset((node.attrib.get("class") or "").split()),
             )
