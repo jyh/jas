@@ -677,6 +677,7 @@ private func row636ToolContext(model: Model, ctrl: Controller) -> ToolContext {
     #expect(abs((top.0 - before.0) * 2 - (before.0 - 20)) < 0.01, "\(before.0) and \(top.0)")
     // A press where the caret stood finds the same place again.
     #expect(tool.cursorAt(ctx, top.0 + 1, 50) == 3 && tool.cursorAt(ctx, before.0 + 1, 50) == 1)
+}
 
 @MainActor @Test func row636GraphemeMappingInsertDeleteArrowAndCaret() throws {
     let textStr = "e\u{0301}ab" // 4 Unicode scalars: [0..2]="é", [2]="a", [3]="b" (3 graphemes)

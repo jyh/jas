@@ -581,6 +581,30 @@
   },
   {
     "_doc": [
+      "An Alt-drag that Escape ends leaves no copy, and the ORIGINAL selected as the press left it: the",
+      "next drag, on its right edge, makes it 40 points wider."
+    ],
+    "name": "artboard_duplicate_escape_keeps_the_original_selected",
+    "setup_svg": "turned_layer_on_an_artboard.svg",
+    "tool": "artboard",
+    "view": {"zoom_level": 2.0, "view_offset_x": -100.0, "view_offset_y": -50.0, "viewport_w": 800.0, "viewport_h": 600.0},
+    "events": [
+      {"kind": "press", "x": 200, "y": 150, "alt": true},
+      {"kind": "move", "x": 280, "y": 150, "dragging": true, "alt": true},
+      {"kind": "move", "x": 360, "y": 150, "dragging": true, "alt": true},
+      {"kind": "key", "key": "Escape"},
+      {"kind": "release", "x": 360, "y": 150},
+      {"kind": "press", "x": 260, "y": 100},
+      {"kind": "move", "x": 300, "y": 100, "dragging": true},
+      {"kind": "move", "x": 340, "y": 100, "dragging": true},
+      {"kind": "release", "x": 340, "y": 100}
+    ],
+    "expected_json": "artboard_duplicate_escape_keeps_the_original_selected_expected.json",
+    "expected_can_undo": true,
+    "expected_undo_steps": 1
+  },
+  {
+    "_doc": [
       "The artboard a drag drew is the one that is selected (ARTBOARD_TOOL.md, Selection coupling), so its handles",
       "are there at once: a drag on its right edge makes it 40 points wider."
     ],

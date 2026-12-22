@@ -72,6 +72,11 @@
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask></defs><g clip-path=\"url(#c)\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"16\" transform=\"translate(30 20)\"/></g></svg>"
     },
     {
+      "name": "a_clip_on_a_use_does_not_move_with_a_symbol_in_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><symbol id=\"s\"><use href=\"#b\" y=\"50\"/></symbol><symbol id=\"b\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"16\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath></defs><g clip-path=\"url(#c)\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"16\" transform=\"translate(0 50)\"/></g></svg>"
+    },
+    {
       "name": "a_clip_on_a_use_of_a_shape_that_stands_still_is_the_shapes",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask><symbol id=\"s\"><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\"/></symbol></defs><use href=\"#s\" clip-path=\"url(#c)\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><clipPath id=\"c\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\"/></clipPath><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"60\" fill=\"#fff\"/></mask></defs><rect x=\"34\" y=\"34\" width=\"50\" height=\"16\" clip-path=\"url(#c)\"/></svg>"
