@@ -689,10 +689,10 @@
       "checker_gap": "each case pairs a one-radius <rect>/<ellipse> or currentColor SVG with an explicit twin and asserts identical canonical test JSON in Rust, Swift, and Python",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_one_radius.py)",
-        "rust": "path literal (include_str! in src/geometry/svg.rs svg_one_radius_corpus)",
-        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOneRadiusCorpus)"
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_one_radius_corpus and svg_save_idempotence_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOneRadiusCorpus and svgSaveIdempotenceCorpus)"
       },
-      "notes": "Row 591(b): SVG 2 single-radius pairing (<rect rx/ry>, <ellipse rx/ry>, auto, explicit 0) and currentColor inheritance across Rust, Swift, and Python."
+      "notes": "Row 591(b): SVG 2 single-radius pairing (<rect rx/ry>, <ellipse rx/ry>, auto, explicit 0) and currentColor inheritance across Rust, Swift, and Python. save_idempotence.json pins 4dp save idempotence across all three ports: -0 prints as 0, sub-4dp corner radii are omitted (keeping paired rx/ry when one prints nonzero), and ellipses whose printed radii match emit <circle>."
     },
     "test_fixtures/svg_masks": {
       "kind": "fixtures",

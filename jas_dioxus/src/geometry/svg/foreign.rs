@@ -886,8 +886,14 @@ fn plain_lengths(node: &mut XmlNode, here: &Above) {
     remake(node, "r", |s| length(s, diagonal, here.font));
 }
 
-/// A rectangle or ellipse that names one radius (or `auto` for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
+/// A rectangle or ellipse that names one radius (or `auto` or a negative
+/// value for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 fn both_corners(node: &mut XmlNode) {
+    for p in ["rx", "ry"] {
+        if node.attrs.get(p).and_then(|s| s.trim().parse::<f64>().ok()).is_some_and(|v| v < 0.0) {
+            node.attrs.remove(p);
+        }
+    }
     match (node.attrs.get("rx").cloned(), node.attrs.get("ry").cloned()) {
         (Some(v), None) => { node.attrs.insert("ry".into(), v); }
         (None, Some(v)) => { node.attrs.insert("rx".into(), v); }

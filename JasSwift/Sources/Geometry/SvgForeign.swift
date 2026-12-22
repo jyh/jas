@@ -902,8 +902,14 @@ private func plainLengths(_ node: XMLElement, _ here: Above) {
     remake(node, "r") { length($0, here.diagonal, here.font) }
 }
 
-/// A rectangle or ellipse that names one radius (or `auto` for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
+/// A rectangle or ellipse that names one radius (or `auto` or a negative
+/// value for the other) has both (SVG 2 §10.3/§10.5, Row 591b).
 private func bothCorners(_ node: XMLElement) {
+    for p in ["rx", "ry"] {
+        if let s = node.said(p), let v = Double(trimmed(s)), v < 0 {
+            node.removeAttribute(forName: p)
+        }
+    }
     switch (node.said("rx"), node.said("ry")) {
     case let (v?, nil): node.say("ry", v)
     case let (nil, v?): node.say("rx", v)

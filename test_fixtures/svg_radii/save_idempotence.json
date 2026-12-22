@@ -1,0 +1,59 @@
+{
+  "_doc": "Shared SVG save-idempotence corpus: (B) -0 prints as 0 in fmt/_fmt, (E) corner radii that both print as 0 are omitted while one-sided nonzero radii keep both rx and ry, and (F) an ellipse whose printed radii match writes <circle>. Rust, Swift, and Python must all satisfy every case and produce save1 == save2.",
+  "cases": [
+    {
+      "name": "neg_zero_viewbox_and_coords",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-0.00001 -0.00001 100 100\"><rect x=\"-0.00001\" y=\"-0.0\" width=\"50\" height=\"50\" fill=\"#000\"/></svg>",
+      "must_contain": ["x=\"0\"", "y=\"0\""],
+      "must_not_contain": ["\"-0\"", "\"-0 ", " -0 ", " -0\""]
+    },
+    {
+      "name": "neg_nonzero_kept",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-10 -10 100 100\"><rect x=\"-0.0001\" y=\"-0.0002\" width=\"50\" height=\"50\" fill=\"#000\"/></svg>",
+      "must_contain": ["x=\"-0.0001\"", "y=\"-0.0002\""],
+      "must_not_contain": ["\"-0\""]
+    },
+    {
+      "name": "rect_sub_4dp_corner_radii",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"0.00001\" ry=\"0.00001\" fill=\"#000\"/></svg>",
+      "must_contain": ["<rect "],
+      "must_not_contain": ["rx=", "ry="]
+    },
+    {
+      "name": "rect_one_sub_4dp_corner_radius_other_zero",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"0.00001\" ry=\"0\" fill=\"#000\"/></svg>",
+      "must_contain": ["<rect "],
+      "must_not_contain": ["rx=", "ry="]
+    },
+    {
+      "name": "rect_one_nonzero_other_sub_4dp",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"4\" ry=\"0.00001\" fill=\"#000\"/></svg>",
+      "must_contain": ["rx=\"4\" ry=\"0\""],
+      "must_not_contain": []
+    },
+    {
+      "name": "rect_one_zero_other_nonzero",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"0\" ry=\"4\" fill=\"#000\"/></svg>",
+      "must_contain": ["rx=\"0\" ry=\"4\""],
+      "must_not_contain": []
+    },
+    {
+      "name": "rect_visible_corner_radius_kept",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"0.0002\" ry=\"0.0002\" fill=\"#000\"/></svg>",
+      "must_contain": ["rx=\"0.0002\" ry=\"0.0002\""],
+      "must_not_contain": []
+    },
+    {
+      "name": "ellipse_sub_4dp_diff_prints_circle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20.00001\" ry=\"20.00002\" fill=\"#000\"/></svg>",
+      "must_contain": ["<circle ", "r=\"20\""],
+      "must_not_contain": ["<ellipse "]
+    },
+    {
+      "name": "ellipse_visible_diff_stays_ellipse",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" ry=\"20.0002\" fill=\"#000\"/></svg>",
+      "must_contain": ["<ellipse ", "rx=\"20\" ry=\"20.0002\""],
+      "must_not_contain": ["<circle "]
+    }
+  ]
+}

@@ -262,7 +262,7 @@ fn fmt(v: f64) -> String {
     let s = format!("{:.4}", v);
     let s = s.trim_end_matches('0');
     let s = s.trim_end_matches('.');
-    s.to_string()
+    if s == "-0" { "0".to_string() } else { s.to_string() }
 }
 
 /// THE MATRIX-ENTRY SPELLING RULE (JYH, R2, 2026-07-31). Print `v` so that
@@ -272,7 +272,7 @@ fn fmt(v: f64) -> String {
 ///   2. EXACTLY ONE decimal point, always present.
 ///   3. Shortest digit string that round-trips, with trailing fraction
 ///      zeros stripped down to — but not past — ONE digit (`1` → `1.0`).
-///   4. `-0.0` keeps its sign, as [`fmt`] already does: `-0.0`.
+///   4. `-0.0` keeps its sign: `-0.0`.
 ///
 /// SPELLED IDENTICALLY IN JasSwift — `fmtMatrixEntry` in
 /// `JasSwift/Sources/Geometry/Svg.swift`. The two comments cross-reference
@@ -1565,8 +1565,10 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
         }
         Element::Rect(e) => {
             // Both or neither: a reader takes one alone for both.
-            let rxy = if e.rx > 0.0 || e.ry > 0.0 {
-                format!(" rx=\"{}\" ry=\"{}\"", fmt(px(e.rx)), fmt(px(e.ry)))
+            let rx_text = fmt(px(e.rx));
+            let ry_text = fmt(px(e.ry));
+            let rxy = if rx_text != "0" || ry_text != "0" {
+                format!(" rx=\"{}\" ry=\"{}\"", rx_text, ry_text)
             } else {
                 String::new()
             };
@@ -11486,12 +11488,34 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_radii/one_radius.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid one_radius.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 14);
+        assert!(cases.len() >= 18);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
             assert_eq!(got, want, "{name}: parsed SVG differs from twin");
+        }
+    }
+
+    #[test]
+    fn svg_save_idempotence_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_radii/save_idempotence.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid save_idempotence.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 9);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let save1 = document_to_svg(&svg_to_document(c["svg"].as_str().unwrap()));
+            for needle in c["must_contain"].as_array().unwrap() {
+                let n = needle.as_str().unwrap();
+                assert!(save1.contains(n), "{name}: missing {n:?} in:\n{save1}");
+            }
+            for needle in c["must_not_contain"].as_array().unwrap() {
+                let n = needle.as_str().unwrap();
+                assert!(!save1.contains(n), "{name}: unexpected {n:?} in:\n{save1}");
+            }
+            let save2 = document_to_svg(&svg_to_document(&save1));
+            assert_eq!(save2, save1, "{name}: save2 != save1");
         }
     }
 
