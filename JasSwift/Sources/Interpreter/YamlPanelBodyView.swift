@@ -5063,8 +5063,8 @@ struct YamlPanelBodyView: View {
                     onStoreDialogClosed: onStoreDialogClosed
                 )
                 .environment(\.plannedWidth, CGFloat(leaf.w))
-                // Row 656: a label stands beside the middle of its field, as
-                // Windows draws it, not at the top of its place, above it.
+                // Row 656: a label stands beside the middle of its field, not at
+                // the top of its place, above it.
                 .frame(width: CGFloat(leaf.w), height: CGFloat(leaf.h),
                        alignment: leaf.node["type"] as? String == "text" ? .leading : .topLeading)
                 .offset(x: CGFloat(leaf.x), y: CGFloat(leaf.y))

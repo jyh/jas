@@ -1752,16 +1752,7 @@ private func quantizeDocForSvgBounds(_ doc: Document) -> Document {
         return layer
     }
     let symbols = doc.symbols.isEmpty ? doc.symbols : doc.symbols.map(quantizeElemForSvgBounds)
-    return Document(
-        rawLayers: layers,
-        rawSymbols: symbols,
-        rawSelectedLayer: doc.selectedLayer,
-        rawSelection: doc.selection,
-        rawArtboards: doc.artboards,
-        rawArtboardOptions: doc.artboardOptions,
-        rawDocumentSetup: doc.documentSetup,
-        rawPrintPreferences: doc.printPreferences
-    )
+    return doc.replacing(layers: layers, symbols: symbols)
 }
 
 private func documentSvg(_ doc: Document) -> String {

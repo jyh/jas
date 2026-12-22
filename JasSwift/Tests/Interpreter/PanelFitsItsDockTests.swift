@@ -325,9 +325,9 @@ private func buildPanelFitContext(_ ws: WorkspaceData, _ panel: String) -> [Stri
         #expect(asked >= 20, "only \(asked) labels were asked")
     }
 
-    /// Row 656: a label stands beside the middle of its field, not above it. The
-    /// Mac and the web put a planned label at the top of its place; Windows
-    /// centres it. Asked of the light that each label draws in its own place.
+    /// Row 656: a label stands beside the middle of its field, not above it:
+    /// every app put a planned label at the top of its place. Asked of the light
+    /// that each label draws in its own place.
     @Test func aLabelStandsBesideTheMiddleOfItsField() throws {
         let ws = try #require(WorkspaceData.load())
         var asked = 0
