@@ -3168,6 +3168,30 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Shared save-idempotence corpus (`svg_radii/save_idempotence.json`):
+/// `-0` prints as `0`, sub-4dp corner radii are omitted, and equal-printing ellipse radii write `<circle>`.
+@Test func svgSaveIdempotenceCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_radii/save_idempotence.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 9)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let save1 = documentToSvg(svgToDocument(try #require(c["svg"] as? String)))
+        for needle in try #require(c["must_contain"] as? [String]) {
+            #expect(save1.contains(needle), "\(name): missing \(needle) in:\n\(save1)")
+        }
+        for needle in try #require(c["must_not_contain"] as? [String]) {
+            #expect(!save1.contains(needle), "\(name): unexpected \(needle) in:\n\(save1)")
+        }
+        let save2 = documentToSvg(svgToDocument(save1))
+        #expect(save2 == save1, "\(name): save2 != save1")
+    }
+}
+
 @Test func namedviewWritesRealSodipodiNamespaceAndReadsBoth() {
     let doc = Document(
         layers: [Layer(children: [])],

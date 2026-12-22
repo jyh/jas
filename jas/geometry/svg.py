@@ -39,7 +39,7 @@ def _fmt(v: float) -> str:
     """Format a float, stripping trailing zeros."""
     s = f"{v:.4f}"
     s = s.rstrip("0").rstrip(".")
-    return s
+    return "0" if s == "-0" else s
 
 
 def _color_str(c: Color) -> str:
@@ -784,11 +784,14 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case Rect(x=x, y=y, width=w, height=h, rx=rx, ry=ry,
                   fill=fill, stroke=stroke, opacity=opacity, transform=transform,
                   name=name, id=eid):
-            rxy = ""
-            if rx > 0:
-                rxy += f' rx="{_fmt(_px(rx))}"'
-            if ry > 0:
-                rxy += f' ry="{_fmt(_px(ry))}"'
+            # Both or neither: a reader takes one alone for both.
+            rx_text = _fmt(_px(rx)) if rx > 0 else "0"
+            ry_text = _fmt(_px(ry)) if ry > 0 else "0"
+            rxy = (
+                f' rx="{rx_text}" ry="{ry_text}"'
+                if rx_text != "0" or ry_text != "0"
+                else ""
+            )
             return (f'{indent}<rect x="{_fmt(_px(x))}" y="{_fmt(_px(y))}"'
                     f' width="{_fmt(_px(w))}" height="{_fmt(_px(h))}"'
                     f'{rxy}'
@@ -808,19 +811,22 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case Ellipse(cx=cx, cy=cy, rx=rx, ry=ry,
                      fill=fill, stroke=stroke, opacity=opacity, transform=transform,
                      name=name, id=eid):
-            # ONE ROUND KIND: the tag is RE-DERIVED, not stored. Equal radii
-            # emit <circle>, so a file's circles survive a round trip. The
+            # ONE ROUND KIND: the tag is RE-DERIVED, not stored. Equal printed
+            # radii emit <circle>, so a file's circles survive a round trip and
+            # sub-4dp differences do not flip tags on the next save. The
             # mirror is a rewrite we accept: a deliberate <ellipse rx=5 ry=5>
             # comes back out as <circle>. The transform is not consulted.
             # Mirrors the Rust `element_svg` Ellipse arm.
-            if rx == ry:
+            rx_text = _fmt(_px(rx))
+            ry_text = _fmt(_px(ry))
+            if rx_text == ry_text:
                 return (f'{indent}<circle cx="{_fmt(_px(cx))}" cy="{_fmt(_px(cy))}"'
-                        f' r="{_fmt(_px(rx))}"'
+                        f' r="{rx_text}"'
                         f'{_fill_attrs(fill)}{_stroke_attrs(stroke)}'
                         f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                         f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}/>')
             return (f'{indent}<ellipse cx="{_fmt(_px(cx))}" cy="{_fmt(_px(cy))}"'
-                    f' rx="{_fmt(_px(rx))}" ry="{_fmt(_px(ry))}"'
+                    f' rx="{rx_text}" ry="{ry_text}"'
                     f'{_fill_attrs(fill)}{_stroke_attrs(stroke)}'
                     f'{_opacity_attr(opacity)}{_transform_attr(transform)}'
                     f'{_id_lock_attrs(eid, elem.locked)}{_name_attr(name)}/>')

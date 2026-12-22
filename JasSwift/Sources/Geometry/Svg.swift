@@ -78,7 +78,8 @@ private func fmt(_ v: Double) -> String {
     if end > s.startIndex && s[s.index(before: end)] == "." {
         end = s.index(before: end)
     }
-    return String(s[s.startIndex..<end])
+    let out = String(s[s.startIndex..<end])
+    return out == "-0" ? "0" : out
 }
 
 /// THE MATRIX-ENTRY SPELLING RULE (JYH, R2, 2026-07-31). Print `v` so that
@@ -88,7 +89,7 @@ private func fmt(_ v: Double) -> String {
 ///   2. EXACTLY ONE decimal point, always present.
 ///   3. Shortest digit string that round-trips, with trailing fraction
 ///      zeros stripped down to — but not past — ONE digit (`1` → `1.0`).
-///   4. `-0.0` keeps its sign, as `fmt` already does: `-0.0`.
+///   4. `-0.0` keeps its sign: `-0.0`.
 ///
 /// SPELLED IDENTICALLY IN jas_dioxus — `fmt_matrix_entry` in
 /// `jas_dioxus/src/geometry/svg.rs`. The two comments cross-reference each
@@ -1339,7 +1340,9 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
 
     case .rect(let v):
         // Both or neither: a reader takes one alone for both.
-        let rxy = v.rx > 0 || v.ry > 0 ? " rx=\"\(fmt(px(v.rx)))\" ry=\"\(fmt(px(v.ry)))\"" : ""
+        let rxText = v.rx > 0 ? fmt(px(v.rx)) : "0"
+        let ryText = v.ry > 0 ? fmt(px(v.ry)) : "0"
+        let rxy = rxText != "0" || ryText != "0" ? " rx=\"\(rxText)\" ry=\"\(ryText)\"" : ""
         return "\(indent)<rect x=\"\(fmt(px(v.x)))\" y=\"\(fmt(px(v.y)))\"" +
             " width=\"\(fmt(px(v.width)))\" height=\"\(fmt(px(v.height)))\"" +
             "\(rxy)\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
