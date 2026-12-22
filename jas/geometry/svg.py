@@ -2232,13 +2232,24 @@ def _parse_opacity(node: ET.Element) -> float:
     return _safe_float(node.get("opacity"), 1.0)
 
 
+_SVG_NUMBER_STEP_RE = re.compile(r"[ \t\r\n\f,]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
+
+
 def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
-    """Parse a points attribute like '0,0 96,0 48,96'."""
-    result = []
-    for pair in s.strip().split():
-        parts = pair.split(",")
-        result.append((_pt(float(parts[0])), _pt(float(parts[1]))))
-    return tuple(result)
+    """Parse an SVG `points` attribute into `(x, y)` pairs in points.
+
+    Scans consecutive SVG numbers separated by whitespace, commas, or signs,
+    stopping at the first non-number token and dropping any odd trailing
+    coordinate (mirroring Rust `parse_points` / `foreign::Numbers`)."""
+    nums: list[float] = []
+    pos = 0
+    while pos < len(s):
+        m = _SVG_NUMBER_STEP_RE.match(s, pos)
+        if not m:
+            break
+        nums.append(float(m.group(1)))
+        pos = m.end()
+    return tuple((_pt(nums[i]), _pt(nums[i + 1])) for i in range(0, len(nums) - 1, 2))
 
 
 # SVG 2 section 9.3.9 path d-attribute parser

@@ -1631,5 +1631,26 @@ class Row579InstanceTransformSvgTest(absltest.TestCase):
         self.assertAlmostEqual(r.transform.e, 225.0, places=6)
 
 
+class ParsePointsFormatTest(absltest.TestCase):
+    """SVG `points` accepts space-, comma-, and sign-separated numbers and drops odd trailing values."""
+
+    def test_polyline_and_polygon_points_separators_and_odd_tail(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<polyline points="10 20 40 20 40 32"/>'
+            '<polyline points="10,40,40,40,40,52"/>'
+            '<polyline points="10, 60 40, 60 40, 72"/>'
+            '<polygon points="10,80-40,80-40-92 999"/>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        kids = doc.layers[0].children
+        self.assertEqual(len(kids), 4)
+        self.assertEqual(kids[0].points, ((7.5, 15.0), (30.0, 15.0), (30.0, 24.0)))
+        self.assertEqual(kids[1].points, ((7.5, 30.0), (30.0, 30.0), (30.0, 39.0)))
+        self.assertEqual(kids[2].points, ((7.5, 45.0), (30.0, 45.0), (30.0, 54.0)))
+        self.assertEqual(kids[3].points, ((7.5, 60.0), (-30.0, 60.0), (-30.0, -69.0)))
+
+
 if __name__ == "__main__":
     absltest.main()
