@@ -12785,8 +12785,10 @@ mod tests {
         let (r1, _, b1, _) = g0.stops[1].color.to_rgba();
         assert!((r0 - 1.0).abs() < 1e-9 && b0.abs() < 1e-9,
             "the fragment's near end is still full red");
-        assert!((r1 - (1.0 - t)).abs() < 1e-9 && (b1 - t).abs() < 1e-9,
-            "the fragment's far end is the ramp colour at t={t}, got \
+        // A cut end's colour is held in 8 bits a channel, as Swift's hex is.
+        let q8 = |v: f64| (v * 255.0).round() / 255.0;
+        assert!((r1 - q8(1.0 - t)).abs() < 1e-9 && (b1 - q8(t)).abs() < 1e-9,
+            "the fragment's far end is the ramp colour at t={t} in 8 bits, got \
              r={r1} b={b1} — an un-remapped fragment would report r=0 b=1");
     }
 

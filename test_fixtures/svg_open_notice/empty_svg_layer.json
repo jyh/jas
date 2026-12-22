@@ -1,5 +1,5 @@
 {
-  "_doc": "Shared empty-SVG layer-name corpus: an empty <svg>, or one whose children do not open (e.g. an <image> with an empty href or only <defs>), yields a single empty layer named \"Layer\" (matching a new document's first layer) across Rust, Swift, and Python.",
+  "_doc": "Shared empty-SVG layer-name corpus: an empty <svg>, one whose children do not open (e.g. an <image> with an empty href or only <defs>), or a file that is no XML, yields a single empty layer named \"Layer\" (matching a new document's first layer) across Rust, Swift, and Python.",
   "cases": [
     {
       "name": "empty_svg",
@@ -14,6 +14,11 @@
     {
       "name": "only_defs",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><rect id=\"r\" width=\"10\" height=\"10\"/></defs></svg>",
+      "expected_layer_name": "Layer"
+    },
+    {
+      "name": "damaged_file",
+      "svg": "<svg",
       "expected_layer_name": "Layer"
     }
   ]
