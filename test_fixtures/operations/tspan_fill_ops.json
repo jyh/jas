@@ -730,5 +730,59 @@
     ],
     "expected_json": "tspan_fill_set_selection_keeps_opacity_expected.json",
     "expected_fill_summary": "uniform:#0000ff@0.50"
+  },
+  {
+    "name": "text_area_two_para_colored_word_set_fill_and_invert",
+    "setup_svg": "text_area_two_para.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 4,
+        "char_end": 8,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "set_selection_fill",
+        "color": "#00aa00"
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_two_para_set_fill_invert_expected.json",
+    "expected_fill_summary": "uniform:#ff55ff"
+  },
+  {
+    "name": "text_area_two_para_colored_word_invert_keeps_paragraphs",
+    "setup_svg": "text_area_two_para.svg",
+    "ops": [
+      {
+        "op": "set_character_attribute",
+        "path": [0, 0],
+        "char_start": 47,
+        "char_end": 54,
+        "attribute": "fill",
+        "value": "#ff0000"
+      },
+      {
+        "op": "select_element",
+        "path": [0, 0]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "invert",
+        "fill_on_top": true
+      }
+    ],
+    "expected_json": "tspan_fill_two_para_colored_invert_expected.json",
+    "expected_fill_summary": "mixed"
   }
 ]
