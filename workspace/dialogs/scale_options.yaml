@@ -123,16 +123,20 @@ scale_options:
               - type: col
                 col: 5
                 children:
-                  - id: so_uniform_pct
-                    summary: "Uniform Scale (%)"
-                    type: number_input
-                    min: -100000
-                    max: 100000
-                    step: 1
-                    suffix: "%"
-                    bind:
-                      value: "dialog.uniform_pct"
-                      disabled: "not dialog.uniform"
+                  - type: container
+                    layout: row
+                    style: { gap: 4, alignment: center }
+                    children:
+                      - id: so_uniform_pct
+                        summary: "Uniform Scale (%)"
+                        type: number_input
+                        min: -100000
+                        max: 100000
+                        step: 1
+                        bind:
+                          value: "dialog.uniform_pct"
+                          disabled: "not dialog.uniform"
+                      - { type: text, content: "%", style: { font_size: 11 } }
 
           # Non-Uniform radio + (indented) Horizontal / Vertical
           - type: row
@@ -158,16 +162,20 @@ scale_options:
               - type: col
                 col: 5
                 children:
-                  - id: so_horizontal_pct
-                    summary: "Horizontal Scale (%)"
-                    type: number_input
-                    min: -100000
-                    max: 100000
-                    step: 1
-                    suffix: "%"
-                    bind:
-                      value: "dialog.horizontal_pct"
-                      disabled: "dialog.uniform"
+                  - type: container
+                    layout: row
+                    style: { gap: 4, alignment: center }
+                    children:
+                      - id: so_horizontal_pct
+                        summary: "Horizontal Scale (%)"
+                        type: number_input
+                        min: -100000
+                        max: 100000
+                        step: 1
+                        bind:
+                          value: "dialog.horizontal_pct"
+                          disabled: "dialog.uniform"
+                      - { type: text, content: "%", style: { font_size: 11 } }
 
           - type: row
             style: { padding: "0 0 0 24" }
@@ -179,16 +187,20 @@ scale_options:
               - type: col
                 col: 5
                 children:
-                  - id: so_vertical_pct
-                    summary: "Vertical Scale (%)"
-                    type: number_input
-                    min: -100000
-                    max: 100000
-                    step: 1
-                    suffix: "%"
-                    bind:
-                      value: "dialog.vertical_pct"
-                      disabled: "dialog.uniform"
+                  - type: container
+                    layout: row
+                    style: { gap: 4, alignment: center }
+                    children:
+                      - id: so_vertical_pct
+                        summary: "Vertical Scale (%)"
+                        type: number_input
+                        min: -100000
+                        max: 100000
+                        step: 1
+                        bind:
+                          value: "dialog.vertical_pct"
+                          disabled: "dialog.uniform"
+                      - { type: text, content: "%", style: { font_size: 11 } }
 
       # ── Options group ──
       - type: container
@@ -243,12 +255,13 @@ scale_options:
       # ── Reset + Copy + Cancel + OK ──
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: space-between }
+        style: { gap: 8, alignment: center }
         children:
           - id: so_reset
             type: button
             label: "Reset"
             action: scale_options_reset
+          - { type: spacer, style: { flex: 1 } }
           - type: container
             layout: row
             style: { gap: 8 }

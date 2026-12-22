@@ -288,13 +288,13 @@ brush_options:
           visible: 'dialog.brush_type != "calligraphic"'
         children:
           - type: text
-            content: "Body for this brush type is not yet available."
+            content: "The options of this kind of brush cannot be changed here yet."
             style: { font_size: 11, color: "var(--app-text-dim, #888)", text_align: center }
 
       # ── Bottom row: OK / Cancel ───────────────────────────
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: end }
+        style: { gap: 8, alignment: center }
         children:
           - type: spacer
             style: { flex: 1 }

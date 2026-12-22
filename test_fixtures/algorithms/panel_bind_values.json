@@ -5172,6 +5172,7 @@
         "path": [
           2,
           2,
+          0,
           0
         ],
         "id": "ao_chain_link",
@@ -5182,8 +5183,9 @@
       {
         "path": [
           2,
-          3,
-          0
+          2,
+          0,
+          1
         ],
         "id": "ao_reference_point",
         "key": "bind.value",
@@ -5193,7 +5195,7 @@
       {
         "path": [
           2,
-          5,
+          4,
           0
         ],
         "id": "ao_x",
@@ -5236,8 +5238,8 @@
       },
       {
         "path": [
-          4,
-          4,
+          5,
+          1,
           0
         ],
         "id": "ao_fill_dropdown",
@@ -5247,8 +5249,8 @@
       },
       {
         "path": [
-          4,
           5,
+          2,
           0
         ],
         "id": "ao_fill_swatch",
@@ -5258,7 +5260,7 @@
       },
       {
         "path": [
-          7
+          8
         ],
         "id": "ao_show_center_mark",
         "key": "bind.checked",
@@ -5267,7 +5269,7 @@
       },
       {
         "path": [
-          8
+          9
         ],
         "id": "ao_show_cross_hairs",
         "key": "bind.checked",
@@ -5276,7 +5278,7 @@
       },
       {
         "path": [
-          9
+          10
         ],
         "id": "ao_show_video_safe_areas",
         "key": "bind.checked",
@@ -5285,7 +5287,7 @@
       },
       {
         "path": [
-          10,
+          11,
           1,
           0
         ],
@@ -5296,7 +5298,7 @@
       },
       {
         "path": [
-          13
+          14
         ],
         "id": "ao_fade_region",
         "key": "bind.checked",
@@ -5305,7 +5307,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "id": "ao_update_while_dragging",
         "key": "bind.checked",
@@ -5314,7 +5316,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "id": "ao_update_while_dragging",
         "key": "bind.disabled",
@@ -5323,7 +5325,7 @@
       },
       {
         "path": [
-          16
+          17
         ],
         "id": "",
         "key": "content",
@@ -5332,7 +5334,7 @@
       },
       {
         "path": [
-          17,
+          18,
           0
         ],
         "id": "ao_delete",
@@ -5391,6 +5393,7 @@
         "path": [
           2,
           2,
+          0,
           0
         ],
         "id": "ao_chain_link",
@@ -5401,8 +5404,9 @@
       {
         "path": [
           2,
-          3,
-          0
+          2,
+          0,
+          1
         ],
         "id": "ao_reference_point",
         "key": "bind.value",
@@ -5412,7 +5416,7 @@
       {
         "path": [
           2,
-          5,
+          4,
           0
         ],
         "id": "ao_x",
@@ -5455,8 +5459,8 @@
       },
       {
         "path": [
-          4,
-          4,
+          5,
+          1,
           0
         ],
         "id": "ao_fill_dropdown",
@@ -5466,8 +5470,8 @@
       },
       {
         "path": [
-          4,
           5,
+          2,
           0
         ],
         "id": "ao_fill_swatch",
@@ -5477,7 +5481,7 @@
       },
       {
         "path": [
-          7
+          8
         ],
         "id": "ao_show_center_mark",
         "key": "bind.checked",
@@ -5486,7 +5490,7 @@
       },
       {
         "path": [
-          8
+          9
         ],
         "id": "ao_show_cross_hairs",
         "key": "bind.checked",
@@ -5495,7 +5499,7 @@
       },
       {
         "path": [
-          9
+          10
         ],
         "id": "ao_show_video_safe_areas",
         "key": "bind.checked",
@@ -5504,7 +5508,7 @@
       },
       {
         "path": [
-          10,
+          11,
           1,
           0
         ],
@@ -5515,7 +5519,7 @@
       },
       {
         "path": [
-          13
+          14
         ],
         "id": "ao_fade_region",
         "key": "bind.checked",
@@ -5524,7 +5528,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "id": "ao_update_while_dragging",
         "key": "bind.checked",
@@ -5533,7 +5537,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "id": "ao_update_while_dragging",
         "key": "bind.disabled",
@@ -5542,7 +5546,7 @@
       },
       {
         "path": [
-          16
+          17
         ],
         "id": "",
         "key": "content",
@@ -5551,7 +5555,7 @@
       },
       {
         "path": [
-          17,
+          18,
           0
         ],
         "id": "ao_delete",
@@ -5610,6 +5614,7 @@
         "path": [
           2,
           2,
+          0,
           0
         ],
         "id": "ao_chain_link",
@@ -5620,8 +5625,9 @@
       {
         "path": [
           2,
-          3,
-          0
+          2,
+          0,
+          1
         ],
         "id": "ao_reference_point",
         "key": "bind.value",
@@ -5631,7 +5637,7 @@
       {
         "path": [
           2,
-          5,
+          4,
           0
         ],
         "id": "ao_x",
@@ -5674,8 +5680,8 @@
       },
       {
         "path": [
-          4,
-          4,
+          5,
+          1,
           0
         ],
         "id": "ao_fill_dropdown",
@@ -5685,8 +5691,8 @@
       },
       {
         "path": [
-          4,
           5,
+          2,
           0
         ],
         "id": "ao_fill_swatch",
@@ -5696,7 +5702,7 @@
       },
       {
         "path": [
-          7
+          8
         ],
         "id": "ao_show_center_mark",
         "key": "bind.checked",
@@ -5705,7 +5711,7 @@
       },
       {
         "path": [
-          8
+          9
         ],
         "id": "ao_show_cross_hairs",
         "key": "bind.checked",
@@ -5714,7 +5720,7 @@
       },
       {
         "path": [
-          9
+          10
         ],
         "id": "ao_show_video_safe_areas",
         "key": "bind.checked",
@@ -5723,7 +5729,7 @@
       },
       {
         "path": [
-          10,
+          11,
           1,
           0
         ],
@@ -5734,7 +5740,7 @@
       },
       {
         "path": [
-          13
+          14
         ],
         "id": "ao_fade_region",
         "key": "bind.checked",
@@ -5743,7 +5749,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "id": "ao_update_while_dragging",
         "key": "bind.checked",
@@ -5752,7 +5758,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "id": "ao_update_while_dragging",
         "key": "bind.disabled",
@@ -5761,7 +5767,7 @@
       },
       {
         "path": [
-          16
+          17
         ],
         "id": "",
         "key": "content",
@@ -5770,7 +5776,7 @@
       },
       {
         "path": [
-          17,
+          18,
           0
         ],
         "id": "ao_delete",
@@ -5829,6 +5835,7 @@
         "path": [
           2,
           2,
+          0,
           0
         ],
         "id": "ao_chain_link",
@@ -5839,8 +5846,9 @@
       {
         "path": [
           2,
-          3,
-          0
+          2,
+          0,
+          1
         ],
         "id": "ao_reference_point",
         "key": "bind.value",
@@ -5850,7 +5858,7 @@
       {
         "path": [
           2,
-          5,
+          4,
           0
         ],
         "id": "ao_x",
@@ -5893,8 +5901,8 @@
       },
       {
         "path": [
-          4,
-          4,
+          5,
+          1,
           0
         ],
         "id": "ao_fill_dropdown",
@@ -5904,8 +5912,8 @@
       },
       {
         "path": [
-          4,
           5,
+          2,
           0
         ],
         "id": "ao_fill_swatch",
@@ -5915,7 +5923,7 @@
       },
       {
         "path": [
-          7
+          8
         ],
         "id": "ao_show_center_mark",
         "key": "bind.checked",
@@ -5924,7 +5932,7 @@
       },
       {
         "path": [
-          8
+          9
         ],
         "id": "ao_show_cross_hairs",
         "key": "bind.checked",
@@ -5933,7 +5941,7 @@
       },
       {
         "path": [
-          9
+          10
         ],
         "id": "ao_show_video_safe_areas",
         "key": "bind.checked",
@@ -5942,7 +5950,7 @@
       },
       {
         "path": [
-          10,
+          11,
           1,
           0
         ],
@@ -5953,7 +5961,7 @@
       },
       {
         "path": [
-          13
+          14
         ],
         "id": "ao_fade_region",
         "key": "bind.checked",
@@ -5962,7 +5970,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "id": "ao_update_while_dragging",
         "key": "bind.checked",
@@ -5971,7 +5979,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "id": "ao_update_while_dragging",
         "key": "bind.disabled",
@@ -5980,7 +5988,7 @@
       },
       {
         "path": [
-          16
+          17
         ],
         "id": "",
         "key": "content",
@@ -5989,7 +5997,7 @@
       },
       {
         "path": [
-          17,
+          18,
           0
         ],
         "id": "ao_delete",

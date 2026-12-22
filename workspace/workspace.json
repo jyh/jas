@@ -29232,12 +29232,19 @@
             }
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "appearance_save_as_cancel",
                 "type": "button",
@@ -29287,12 +29294,19 @@
             "content": "The brush \"{{param.brush_name}}\" has been modified. Apply changes to existing strokes using this brush?"
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "ats_cancel_btn",
                 "type": "button",
@@ -29319,7 +29333,7 @@
       "summary": "Artboard Options",
       "description": "Modal dialog for editing the properties of a single artboard. ARTBOARDS.md \u00a7Artboard Options Dialogue.\nBatched commit: edits don't apply until OK; Cancel discards; a single undo entry records the OK (via snapshot inside the confirm action, plus the dialog-snapshot preview-restore for reversible preview_targets).\nLayout follows the reference image: Name / Preset rows, then a pair of rows with Width / Height on the left and X / Y on the right (with the reference-point widget and chain-link toggle in the middle column). Orientation button and Fill selector share the next row. Display section groups the three show_* toggles plus the Video Ruler Pixel Aspect Ratio input. Global section carries the document-wide fade_region_outside_artboard toggle with the indented update_while_dragging toggle. Info section displays the live Artboards count. Footer: Delete / Cancel / OK.\nPhase-1 deferrals: CHAIN_LINK_BUTTON state persists in dialog state but does not alter Width / Height edits (drag-resize is not wired). video_ruler_pixel_aspect_ratio round-trips but does not distort the canvas. fade_region_outside_artboard round-trips and is op-logged, but no native port paints a fade for it; its toggle stays ENABLED rather than greyed, because it edits real document state that survives undo/redo and serialization, so a click is not a no-op \u2014 only the canvas render is deferred. That is the same treatment video_ruler_pixel_aspect_ratio gets in this Dialogue, and it is the opposite of a control whose action declares no effects at all (those are marked disabled; see the fill/stroke widget's Gradient button). ARTBOARDS.md \u00a7Document-global display toggles carries why the first fade implementation was withdrawn and what a correct one requires.\n",
       "modal": true,
-      "width": 380,
+      "width": 400,
       "params": {
         "artboard_id": {
           "type": "string"
@@ -29606,47 +29620,51 @@
               },
               {
                 "type": "col",
-                "col": 1,
+                "col": 2,
                 "children": [
                   {
-                    "id": "ao_chain_link",
-                    "type": "icon_button",
-                    "bind": {
-                      "icon": "if dialog.chain_link_engaged then 'chain_linked' else 'chain_broken'"
-                    },
-                    "summary": "Lock width / height aspect ratio",
-                    "description": "Toggle \u2014 when engaged, W and H scale proportionally. Dialog-session-only; default off on each open.\n",
+                    "type": "container",
+                    "layout": "row",
                     "style": {
-                      "size": 16
+                      "gap": 4,
+                      "alignment": "center"
                     },
-                    "behavior": [
+                    "children": [
                       {
-                        "event": "click",
-                        "action": "toggle_artboard_chain_link"
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "col",
-                "col": 1,
-                "children": [
-                  {
-                    "id": "ao_reference_point",
-                    "type": "reference_point_widget",
-                    "summary": "Reference point",
-                    "description": "3\u00d73 grid; exactly one anchor active. Changes X / Y display, not storage.",
-                    "bind": {
-                      "value": "panel.reference_point"
-                    },
-                    "behavior": [
+                        "id": "ao_chain_link",
+                        "type": "icon_button",
+                        "bind": {
+                          "icon": "if dialog.chain_link_engaged then 'chain_linked' else 'chain_broken'"
+                        },
+                        "summary": "Lock width / height aspect ratio",
+                        "description": "Toggle \u2014 when engaged, W and H scale proportionally. Dialog-session-only; default off on each open.\n",
+                        "style": {
+                          "size": 16
+                        },
+                        "behavior": [
+                          {
+                            "event": "click",
+                            "action": "toggle_artboard_chain_link"
+                          }
+                        ]
+                      },
                       {
-                        "event": "change",
-                        "action": "set_artboard_reference_point",
-                        "params": {
-                          "anchor": "event.value"
-                        }
+                        "id": "ao_reference_point",
+                        "type": "reference_point_widget",
+                        "summary": "Reference point",
+                        "description": "3\u00d73 grid; exactly one anchor active. Changes X / Y display, not storage.",
+                        "bind": {
+                          "value": "panel.reference_point"
+                        },
+                        "behavior": [
+                          {
+                            "event": "change",
+                            "action": "set_artboard_reference_point",
+                            "params": {
+                              "anchor": "event.value"
+                            }
+                          }
+                        ]
                       }
                     ]
                   }
@@ -29822,15 +29840,15 @@
                     ]
                   }
                 ]
-              },
+              }
+            ]
+          },
+          {
+            "type": "row",
+            "children": [
               {
                 "type": "col",
-                "col": 2,
-                "children": []
-              },
-              {
-                "type": "col",
-                "col": 1,
+                "col": 3,
                 "children": [
                   {
                     "type": "text",
@@ -29843,7 +29861,7 @@
               },
               {
                 "type": "col",
-                "col": 2,
+                "col": 4,
                 "children": [
                   {
                     "id": "ao_fill_dropdown",
@@ -30030,8 +30048,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "end"
+              "alignment": "center"
             },
             "children": [
               {
@@ -30234,6 +30251,9 @@
                         "id": "bbo_fidelity",
                         "summary": "Fidelity",
                         "type": "slider",
+                        "style": {
+                          "width": "100%"
+                        },
                         "min": 1,
                         "max": 5,
                         "step": 1,
@@ -30246,34 +30266,32 @@
                 ]
               },
               {
-                "type": "row",
+                "type": "container",
+                "layout": "row",
+                "style": {
+                  "gap": 8,
+                  "alignment": "center"
+                },
                 "children": [
                   {
-                    "type": "col",
-                    "col": 6,
-                    "children": [
-                      {
-                        "type": "text",
-                        "content": "Accurate",
-                        "style": {
-                          "font_size": 10
-                        }
-                      }
-                    ]
+                    "type": "text",
+                    "content": "Accurate",
+                    "style": {
+                      "font_size": 10
+                    }
                   },
                   {
-                    "type": "col",
-                    "col": 6,
-                    "children": [
-                      {
-                        "type": "text",
-                        "content": "Smooth",
-                        "style": {
-                          "font_size": 10,
-                          "alignment": "end"
-                        }
-                      }
-                    ]
+                    "type": "spacer",
+                    "style": {
+                      "flex": 1
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "Smooth",
+                    "style": {
+                      "font_size": 10
+                    }
                   }
                 ]
               }
@@ -30691,8 +30709,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "space-between"
+              "alignment": "center"
             },
             "children": [
               {
@@ -30700,6 +30717,12 @@
                 "type": "button",
                 "label": "Reset",
                 "action": "blob_brush_tool_options_reset"
+              },
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
               },
               {
                 "type": "container",
@@ -30958,8 +30981,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "end"
+              "alignment": "center"
             },
             "children": [
               {
@@ -31040,12 +31062,19 @@
             }
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "brush_library_save_cancel",
                 "type": "button",
@@ -31725,7 +31754,7 @@
             "children": [
               {
                 "type": "text",
-                "content": "Body for this brush type is not yet available.",
+                "content": "The options of this kind of brush cannot be changed here yet.",
                 "style": {
                   "font_size": 11,
                   "color": "var(--app-text-dim, #888)",
@@ -31739,8 +31768,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "end"
+              "alignment": "center"
             },
             "children": [
               {
@@ -32584,12 +32612,19 @@
             "content": "Cutting will leave {{param.count}} live {{ if param.count == 1 then \"instance\" else \"instances\" }} empty."
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "cut_orphan_cancel_btn",
                 "type": "button",
@@ -32630,12 +32665,19 @@
             "content": "Deleting will leave {{param.count}} live {{ if param.count == 1 then \"instance\" else \"instances\" }} empty."
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "delete_layer_orphan_cancel_btn",
                 "type": "button",
@@ -32676,12 +32718,19 @@
             "content": "Deleting will leave {{param.count}} live {{ if param.count == 1 then \"instance\" else \"instances\" }} empty."
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "delete_orphan_cancel_btn",
                 "type": "button",
@@ -32725,12 +32774,19 @@
             "content": "Deleting will leave {{param.count}} live {{ if param.count == 1 then \"instance\" else \"instances\" }} empty."
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "delete_symbol_orphan_cancel_btn",
                 "type": "button",
@@ -33279,7 +33335,7 @@
           },
           {
             "type": "text",
-            "content": "Phase 6 stores these on disk and round-trips them through Document Setup. The flattener pipeline + simulated paper rendering land in a follow-up.",
+            "content": "The paper, flattener and overprint settings are saved with the document. They do not change the drawing or the PDF yet.",
             "style": {
               "font_size": 10,
               "color": "var(--jas-text-dim,#888)"
@@ -33290,8 +33346,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "end"
+              "alignment": "center"
             },
             "children": [
               {
@@ -33810,8 +33865,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "space-between"
+              "alignment": "center"
             },
             "children": [
               {
@@ -33819,6 +33873,12 @@
                 "type": "button",
                 "label": "Reset",
                 "action": "eyedropper_tool_options_reset"
+              },
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
               },
               {
                 "type": "container",
@@ -33921,12 +33981,19 @@
             }
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "gradient_library_save_cancel",
                 "type": "button",
@@ -34365,8 +34432,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "end"
+              "alignment": "center"
             },
             "children": [
               {
@@ -34489,12 +34555,19 @@
             "content": "If you save over it, they will be gone."
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "open_unread_notice_ok_btn",
                 "type": "button",
@@ -34583,6 +34656,9 @@
                         "id": "pto_fidelity",
                         "summary": "Fidelity",
                         "type": "slider",
+                        "style": {
+                          "width": "100%"
+                        },
                         "min": 1,
                         "max": 5,
                         "step": 1,
@@ -34595,34 +34671,32 @@
                 ]
               },
               {
-                "type": "row",
+                "type": "container",
+                "layout": "row",
+                "style": {
+                  "gap": 8,
+                  "alignment": "center"
+                },
                 "children": [
                   {
-                    "type": "col",
-                    "col": 6,
-                    "children": [
-                      {
-                        "type": "text",
-                        "content": "Accurate",
-                        "style": {
-                          "font_size": 10
-                        }
-                      }
-                    ]
+                    "type": "text",
+                    "content": "Accurate",
+                    "style": {
+                      "font_size": 10
+                    }
                   },
                   {
-                    "type": "col",
-                    "col": 6,
-                    "children": [
-                      {
-                        "type": "text",
-                        "content": "Smooth",
-                        "style": {
-                          "font_size": 10,
-                          "alignment": "end"
-                        }
-                      }
-                    ]
+                    "type": "spacer",
+                    "style": {
+                      "flex": 1
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "Smooth",
+                    "style": {
+                      "font_size": 10
+                    }
                   }
                 ]
               }
@@ -34743,8 +34817,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "space-between"
+              "alignment": "center"
             },
             "children": [
               {
@@ -34752,6 +34825,12 @@
                 "type": "button",
                 "label": "Reset",
                 "action": "paintbrush_tool_options_reset"
+              },
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
               },
               {
                 "type": "container",
@@ -34916,7 +34995,7 @@
                     "min": 2,
                     "max": 25,
                     "style": {
-                      "width": "100%"
+                      "width": 80
                     },
                     "bind": {
                       "value": "dialog.hyphenate_min_word",
@@ -34967,7 +35046,7 @@
                     "min": 1,
                     "max": 10,
                     "style": {
-                      "width": "100%"
+                      "width": 80
                     },
                     "bind": {
                       "value": "dialog.hyphenate_min_before",
@@ -35018,7 +35097,7 @@
                     "min": 1,
                     "max": 10,
                     "style": {
-                      "width": "100%"
+                      "width": 80
                     },
                     "bind": {
                       "value": "dialog.hyphenate_min_after",
@@ -35069,7 +35148,7 @@
                     "min": 0,
                     "max": 25,
                     "style": {
-                      "width": "100%"
+                      "width": 80
                     },
                     "bind": {
                       "value": "dialog.hyphenate_limit",
@@ -35120,7 +35199,7 @@
                     "min": 0,
                     "max": 1296,
                     "style": {
-                      "width": "100%"
+                      "width": 80
                     },
                     "bind": {
                       "value": "dialog.hyphenate_zone",
@@ -35147,6 +35226,9 @@
                     "id": "ph_bias",
                     "summary": "Better Spacing to Fewer Hyphens",
                     "type": "slider",
+                    "style": {
+                      "width": "100%"
+                    },
                     "min": 0,
                     "max": 6,
                     "step": 1,
@@ -35160,34 +35242,32 @@
             ]
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
+            "style": {
+              "gap": 8,
+              "alignment": "center"
+            },
             "children": [
               {
-                "type": "col",
-                "col": 6,
-                "children": [
-                  {
-                    "type": "text",
-                    "content": "Better Spacing",
-                    "style": {
-                      "font_size": 10
-                    }
-                  }
-                ]
+                "type": "text",
+                "content": "Better Spacing",
+                "style": {
+                  "font_size": 10
+                }
               },
               {
-                "type": "col",
-                "col": 6,
-                "children": [
-                  {
-                    "type": "text",
-                    "content": "Fewer Hyphens",
-                    "style": {
-                      "font_size": 10,
-                      "alignment": "end"
-                    }
-                  }
-                ]
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
+              {
+                "type": "text",
+                "content": "Fewer Hyphens",
+                "style": {
+                  "font_size": 10
+                }
               }
             ]
           },
@@ -35216,8 +35296,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "end"
+              "alignment": "center"
             },
             "children": [
               {
@@ -35446,7 +35525,7 @@
                     "min": 0,
                     "max": 1000,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.word_spacing_min"
@@ -35465,7 +35544,7 @@
                     "min": 0,
                     "max": 1000,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.word_spacing_desired"
@@ -35484,7 +35563,7 @@
                     "min": 0,
                     "max": 1000,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.word_spacing_max"
@@ -35521,7 +35600,7 @@
                     "min": -100,
                     "max": 500,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.letter_spacing_min"
@@ -35540,7 +35619,7 @@
                     "min": -100,
                     "max": 500,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.letter_spacing_desired"
@@ -35559,7 +35638,7 @@
                     "min": -100,
                     "max": 500,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.letter_spacing_max"
@@ -35596,7 +35675,7 @@
                     "min": 50,
                     "max": 200,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.glyph_scaling_min"
@@ -35615,7 +35694,7 @@
                     "min": 50,
                     "max": 200,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.glyph_scaling_desired"
@@ -35634,7 +35713,7 @@
                     "min": 50,
                     "max": 200,
                     "style": {
-                      "width": "100%"
+                      "width": 88
                     },
                     "bind": {
                       "value": "dialog.glyph_scaling_max"
@@ -35752,8 +35831,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "end"
+              "alignment": "center"
             },
             "children": [
               {
@@ -38328,7 +38406,7 @@
                     },
                     {
                       "type": "text",
-                      "content": "ICC profile names are stored on save but not yet embedded in the PDF \u2014 that lands in a follow-up.",
+                      "content": "The profile's name is saved with the document. The profile is not put in the PDF yet.",
                       "style": {
                         "font_size": 10,
                         "color": "var(--jas-text-dim,#888)"
@@ -38558,7 +38636,7 @@
                     },
                     {
                       "type": "text",
-                      "content": "The flattener pipeline isn't wired in yet \u2014 Phase 6 stores the choice on disk and round-trips it through Print Preferences.",
+                      "content": "These settings are saved with the document. They do not change the PDF yet.",
                       "style": {
                         "font_size": 10,
                         "color": "var(--jas-text-dim,#888)"
@@ -38576,7 +38654,6 @@
               "gap": 8,
               "padding": 12,
               "alignment": "center",
-              "justify": "end",
               "border_top": "1px solid var(--jas-border,#555)"
             },
             "children": [
@@ -38819,16 +38896,32 @@
                 "col": 8,
                 "children": [
                   {
-                    "id": "ro_angle",
-                    "summary": "Angle",
-                    "type": "number_input",
-                    "min": -360,
-                    "max": 360,
-                    "step": 0.1,
-                    "suffix": "\u00b0",
-                    "bind": {
-                      "value": "dialog.angle"
-                    }
+                    "type": "container",
+                    "layout": "row",
+                    "style": {
+                      "gap": 4,
+                      "alignment": "center"
+                    },
+                    "children": [
+                      {
+                        "id": "ro_angle",
+                        "summary": "Angle",
+                        "type": "number_input",
+                        "min": -360,
+                        "max": 360,
+                        "step": 0.1,
+                        "bind": {
+                          "value": "dialog.angle"
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "content": "\u00b0",
+                        "style": {
+                          "font_size": 11
+                        }
+                      }
+                    ]
                   }
                 ]
               }
@@ -38847,8 +38940,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "space-between"
+              "alignment": "center"
             },
             "children": [
               {
@@ -38856,6 +38948,12 @@
                 "type": "button",
                 "label": "Reset",
                 "action": "rotate_options_reset"
+              },
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
               },
               {
                 "type": "container",
@@ -38925,12 +39023,19 @@
             "content": "Save changes to \"{{param.filename}}\"?"
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "sct_cancel_btn",
                 "type": "button",
@@ -38975,12 +39080,19 @@
             "content": "You have unsaved changes. Save before closing?"
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "scw_cancel_btn",
                 "type": "button",
@@ -39131,17 +39243,33 @@
                     "col": 5,
                     "children": [
                       {
-                        "id": "so_uniform_pct",
-                        "summary": "Uniform Scale (%)",
-                        "type": "number_input",
-                        "min": -100000,
-                        "max": 100000,
-                        "step": 1,
-                        "suffix": "%",
-                        "bind": {
-                          "value": "dialog.uniform_pct",
-                          "disabled": "not dialog.uniform"
-                        }
+                        "type": "container",
+                        "layout": "row",
+                        "style": {
+                          "gap": 4,
+                          "alignment": "center"
+                        },
+                        "children": [
+                          {
+                            "id": "so_uniform_pct",
+                            "summary": "Uniform Scale (%)",
+                            "type": "number_input",
+                            "min": -100000,
+                            "max": 100000,
+                            "step": 1,
+                            "bind": {
+                              "value": "dialog.uniform_pct",
+                              "disabled": "not dialog.uniform"
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "font_size": 11
+                            }
+                          }
+                        ]
                       }
                     ]
                   }
@@ -39197,17 +39325,33 @@
                     "col": 5,
                     "children": [
                       {
-                        "id": "so_horizontal_pct",
-                        "summary": "Horizontal Scale (%)",
-                        "type": "number_input",
-                        "min": -100000,
-                        "max": 100000,
-                        "step": 1,
-                        "suffix": "%",
-                        "bind": {
-                          "value": "dialog.horizontal_pct",
-                          "disabled": "dialog.uniform"
-                        }
+                        "type": "container",
+                        "layout": "row",
+                        "style": {
+                          "gap": 4,
+                          "alignment": "center"
+                        },
+                        "children": [
+                          {
+                            "id": "so_horizontal_pct",
+                            "summary": "Horizontal Scale (%)",
+                            "type": "number_input",
+                            "min": -100000,
+                            "max": 100000,
+                            "step": 1,
+                            "bind": {
+                              "value": "dialog.horizontal_pct",
+                              "disabled": "dialog.uniform"
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "font_size": 11
+                            }
+                          }
+                        ]
                       }
                     ]
                   }
@@ -39237,17 +39381,33 @@
                     "col": 5,
                     "children": [
                       {
-                        "id": "so_vertical_pct",
-                        "summary": "Vertical Scale (%)",
-                        "type": "number_input",
-                        "min": -100000,
-                        "max": 100000,
-                        "step": 1,
-                        "suffix": "%",
-                        "bind": {
-                          "value": "dialog.vertical_pct",
-                          "disabled": "dialog.uniform"
-                        }
+                        "type": "container",
+                        "layout": "row",
+                        "style": {
+                          "gap": 4,
+                          "alignment": "center"
+                        },
+                        "children": [
+                          {
+                            "id": "so_vertical_pct",
+                            "summary": "Vertical Scale (%)",
+                            "type": "number_input",
+                            "min": -100000,
+                            "max": 100000,
+                            "step": 1,
+                            "bind": {
+                              "value": "dialog.vertical_pct",
+                              "disabled": "dialog.uniform"
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "font_size": 11
+                            }
+                          }
+                        ]
                       }
                     ]
                   }
@@ -39338,8 +39498,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "space-between"
+              "alignment": "center"
             },
             "children": [
               {
@@ -39347,6 +39506,12 @@
                 "type": "button",
                 "label": "Reset",
                 "action": "scale_options_reset"
+              },
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
               },
               {
                 "type": "container",
@@ -39471,16 +39636,32 @@
                 "col": 8,
                 "children": [
                   {
-                    "id": "sho_angle",
-                    "summary": "Shear Angle",
-                    "type": "number_input",
-                    "min": -89.9,
-                    "max": 89.9,
-                    "step": 0.1,
-                    "suffix": "\u00b0",
-                    "bind": {
-                      "value": "dialog.angle"
-                    }
+                    "type": "container",
+                    "layout": "row",
+                    "style": {
+                      "gap": 4,
+                      "alignment": "center"
+                    },
+                    "children": [
+                      {
+                        "id": "sho_angle",
+                        "summary": "Shear Angle",
+                        "type": "number_input",
+                        "min": -89.9,
+                        "max": 89.9,
+                        "step": 0.1,
+                        "bind": {
+                          "value": "dialog.angle"
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "content": "\u00b0",
+                        "style": {
+                          "font_size": 11
+                        }
+                      }
+                    ]
                   }
                 ]
               }
@@ -39562,17 +39743,33 @@
                     "col": 7,
                     "children": [
                       {
-                        "id": "sho_axis_angle",
-                        "summary": "Custom Axis Angle",
-                        "type": "number_input",
-                        "min": -180,
-                        "max": 180,
-                        "step": 0.1,
-                        "suffix": "\u00b0",
-                        "bind": {
-                          "value": "dialog.axis_angle",
-                          "disabled": "dialog.axis != 'custom'"
-                        }
+                        "type": "container",
+                        "layout": "row",
+                        "style": {
+                          "gap": 4,
+                          "alignment": "center"
+                        },
+                        "children": [
+                          {
+                            "id": "sho_axis_angle",
+                            "summary": "Custom Axis Angle",
+                            "type": "number_input",
+                            "min": -180,
+                            "max": 180,
+                            "step": 0.1,
+                            "bind": {
+                              "value": "dialog.axis_angle",
+                              "disabled": "dialog.axis != 'custom'"
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "\u00b0",
+                            "style": {
+                              "font_size": 11
+                            }
+                          }
+                        ]
                       }
                     ]
                   }
@@ -39593,8 +39790,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "space-between"
+              "alignment": "center"
             },
             "children": [
               {
@@ -39602,6 +39798,12 @@
                 "type": "button",
                 "label": "Reset",
                 "action": "shear_options_reset"
+              },
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
               },
               {
                 "type": "container",
@@ -39697,12 +39899,19 @@
             }
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "swatch_library_save_cancel",
                 "type": "button",
@@ -40924,8 +41133,7 @@
             "layout": "row",
             "style": {
               "gap": 8,
-              "alignment": "center",
-              "justify": "end"
+              "alignment": "center"
             },
             "children": [
               {
@@ -41792,12 +42000,19 @@
             }
           },
           {
-            "type": "row",
+            "type": "container",
+            "layout": "row",
             "style": {
-              "justify": "end",
-              "gap": 8
+              "gap": 8,
+              "alignment": "center"
             },
             "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
               {
                 "id": "ws_cancel",
                 "type": "button",

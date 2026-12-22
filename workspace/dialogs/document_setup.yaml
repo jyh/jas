@@ -281,13 +281,13 @@ document_setup:
         bind:
           checked: "dialog.discard_white_overprint"
       - type: text
-        content: "Phase 6 stores these on disk and round-trips them through Document Setup. The flattener pipeline + simulated paper rendering land in a follow-up."
+        content: "The paper, flattener and overprint settings are saved with the document. They do not change the drawing or the PDF yet."
         style: { font_size: 10, color: "var(--jas-text-dim,#888)" }
 
       # Footer: Cancel / OK
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: end }
+        style: { gap: 8, alignment: center }
         children:
           - type: spacer
             style: { flex: 1 }

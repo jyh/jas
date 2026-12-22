@@ -65,7 +65,9 @@ open_unread_notice:
         bind:
           visible: "dialog.can_overwrite"
         content: "If you save over it, they will be gone."
-      - type: row
-        style: { justify: end, gap: 8 }
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
         children:
+          - { type: spacer, style: { flex: 1 } }
           - { id: open_unread_notice_ok_btn, type: button, label: "OK", variant: primary, action: dismiss_dialog }

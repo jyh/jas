@@ -175,12 +175,13 @@ eyedropper_tool_options:
       # ── Reset + Cancel + OK ──
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: space-between }
+        style: { gap: 8, alignment: center }
         children:
           - id: eto_reset
             type: button
             label: "Reset"
             action: eyedropper_tool_options_reset
+          - { type: spacer, style: { flex: 1 } }
           - type: container
             layout: row
             style: { gap: 8 }

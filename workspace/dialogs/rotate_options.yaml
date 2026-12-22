@@ -53,15 +53,19 @@ rotate_options:
           - type: col
             col: 8
             children:
-              - id: ro_angle
-                summary: "Angle"
-                type: number_input
-                min: -360
-                max: 360
-                step: 0.1
-                suffix: "°"
-                bind:
-                  value: "dialog.angle"
+              - type: container
+                layout: row
+                style: { gap: 4, alignment: center }
+                children:
+                  - id: ro_angle
+                    summary: "Angle"
+                    type: number_input
+                    min: -360
+                    max: 360
+                    step: 0.1
+                    bind:
+                      value: "dialog.angle"
+                  - { type: text, content: "°", style: { font_size: 11 } }
 
       # ── Preview ──
       - id: ro_preview
@@ -73,12 +77,13 @@ rotate_options:
       # ── Reset + Copy + Cancel + OK ──
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: space-between }
+        style: { gap: 8, alignment: center }
         children:
           - id: ro_reset
             type: button
             label: "Reset"
             action: rotate_options_reset
+          - { type: spacer, style: { flex: 1 } }
           - type: container
             layout: row
             style: { gap: 8 }

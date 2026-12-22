@@ -320,7 +320,7 @@ swatch_options:
       # Bottom row: Preview, Cancel, OK
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: end }
+        style: { gap: 8, alignment: center }
         children:
           - id: so_preview
             type: toggle

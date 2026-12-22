@@ -73,21 +73,19 @@ paintbrush_tool_options:
                   - id: pto_fidelity
                     summary: "Fidelity"
                     type: slider
+                    style: { width: "100%" }
                     min: 1
                     max: 5
                     step: 1
                     bind:
                       value: "dialog.fidelity"
-          - type: row
+          - type: container
+            layout: row
+            style: { gap: 8, alignment: center }
             children:
-              - type: col
-                col: 6
-                children:
-                  - { type: text, content: "Accurate", style: { font_size: 10 } }
-              - type: col
-                col: 6
-                children:
-                  - { type: text, content: "Smooth", style: { font_size: 10, alignment: end } }
+              - { type: text, content: "Accurate", style: { font_size: 10 } }
+              - { type: spacer, style: { flex: 1 } }
+              - { type: text, content: "Smooth", style: { font_size: 10 } }
 
       # ── Options section ──
       - type: container
@@ -153,12 +151,13 @@ paintbrush_tool_options:
       # ── Reset + Cancel + OK ──
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: space-between }
+        style: { gap: 8, alignment: center }
         children:
           - id: pto_reset
             type: button
             label: "Reset"
             action: paintbrush_tool_options_reset
+          - { type: spacer, style: { flex: 1 } }
           - type: container
             layout: row
             style: { gap: 8 }

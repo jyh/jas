@@ -53,22 +53,38 @@
         "path": [
           2
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           2,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          2,
+          1
         ],
         "type": "button",
         "id": "appearance_save_as_cancel",
@@ -82,7 +98,7 @@
       {
         "path": [
           2,
-          1
+          2
         ],
         "type": "button",
         "id": "appearance_save_as_save",
@@ -136,22 +152,38 @@
         "path": [
           1
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           1,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
         ],
         "type": "button",
         "id": "ats_cancel_btn",
@@ -165,7 +197,7 @@
       {
         "path": [
           1,
-          1
+          2
         ],
         "type": "button",
         "id": "ats_apply_btn",
@@ -516,7 +548,7 @@
         "type": "col",
         "id": "",
         "kind": "col",
-        "col": 1,
+        "col": 2,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
@@ -526,6 +558,25 @@
         "path": [
           2,
           2,
+          0
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          2,
+          2,
+          0,
           0
         ],
         "type": "icon_button",
@@ -540,6 +591,24 @@
         "style": [
           "size"
         ]
+      },
+      {
+        "path": [
+          2,
+          2,
+          0,
+          1
+        ],
+        "type": "reference_point_widget",
+        "id": "ao_reference_point",
+        "kind": "reference_point_widget",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [
+          "value"
+        ],
+        "style": []
       },
       {
         "path": [
@@ -561,37 +630,6 @@
           3,
           0
         ],
-        "type": "reference_point_widget",
-        "id": "ao_reference_point",
-        "kind": "reference_point_widget",
-        "col": 0,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [
-          "value"
-        ],
-        "style": []
-      },
-      {
-        "path": [
-          2,
-          4
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 1,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          2,
-          4,
-          0
-        ],
         "type": "text",
         "id": "",
         "kind": "text",
@@ -606,7 +644,7 @@
       {
         "path": [
           2,
-          5
+          4
         ],
         "type": "col",
         "id": "",
@@ -620,7 +658,7 @@
       {
         "path": [
           2,
-          5,
+          4,
           0
         ],
         "type": "number_input",
@@ -868,13 +906,12 @@
       },
       {
         "path": [
-          4,
-          2
+          5
         ],
-        "type": "col",
+        "type": "row",
         "id": "",
-        "kind": "col",
-        "col": 2,
+        "kind": "row",
+        "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
@@ -882,13 +919,13 @@
       },
       {
         "path": [
-          4,
-          3
+          5,
+          0
         ],
         "type": "col",
         "id": "",
         "kind": "col",
-        "col": 1,
+        "col": 3,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
@@ -896,8 +933,8 @@
       },
       {
         "path": [
-          4,
-          3,
+          5,
+          0,
           0
         ],
         "type": "text",
@@ -913,13 +950,13 @@
       },
       {
         "path": [
-          4,
-          4
+          5,
+          1
         ],
         "type": "col",
         "id": "",
         "kind": "col",
-        "col": 2,
+        "col": 4,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
@@ -927,8 +964,8 @@
       },
       {
         "path": [
-          4,
-          4,
+          5,
+          1,
           0
         ],
         "type": "select",
@@ -944,8 +981,8 @@
       },
       {
         "path": [
-          4,
-          5
+          5,
+          2
         ],
         "type": "col",
         "id": "",
@@ -958,8 +995,8 @@
       },
       {
         "path": [
-          4,
           5,
+          2,
           0
         ],
         "type": "color_swatch",
@@ -977,7 +1014,7 @@
       },
       {
         "path": [
-          5
+          6
         ],
         "type": "separator",
         "id": "",
@@ -990,7 +1027,7 @@
       },
       {
         "path": [
-          6
+          7
         ],
         "type": "text",
         "id": "",
@@ -1006,7 +1043,7 @@
       },
       {
         "path": [
-          7
+          8
         ],
         "type": "toggle",
         "id": "ao_show_center_mark",
@@ -1021,7 +1058,7 @@
       },
       {
         "path": [
-          8
+          9
         ],
         "type": "toggle",
         "id": "ao_show_cross_hairs",
@@ -1036,7 +1073,7 @@
       },
       {
         "path": [
-          9
+          10
         ],
         "type": "toggle",
         "id": "ao_show_video_safe_areas",
@@ -1051,7 +1088,7 @@
       },
       {
         "path": [
-          10
+          11
         ],
         "type": "row",
         "id": "",
@@ -1064,7 +1101,7 @@
       },
       {
         "path": [
-          10,
+          11,
           0
         ],
         "type": "col",
@@ -1078,7 +1115,7 @@
       },
       {
         "path": [
-          10,
+          11,
           0,
           0
         ],
@@ -1095,7 +1132,7 @@
       },
       {
         "path": [
-          10,
+          11,
           1
         ],
         "type": "col",
@@ -1109,7 +1146,7 @@
       },
       {
         "path": [
-          10,
+          11,
           1,
           0
         ],
@@ -1128,7 +1165,7 @@
       },
       {
         "path": [
-          11
+          12
         ],
         "type": "separator",
         "id": "",
@@ -1141,7 +1178,7 @@
       },
       {
         "path": [
-          12
+          13
         ],
         "type": "text",
         "id": "",
@@ -1157,7 +1194,7 @@
       },
       {
         "path": [
-          13
+          14
         ],
         "type": "toggle",
         "id": "ao_fade_region",
@@ -1172,7 +1209,7 @@
       },
       {
         "path": [
-          14
+          15
         ],
         "type": "toggle",
         "id": "ao_update_while_dragging",
@@ -1188,7 +1225,7 @@
       },
       {
         "path": [
-          15
+          16
         ],
         "type": "separator",
         "id": "",
@@ -1201,7 +1238,7 @@
       },
       {
         "path": [
-          16
+          17
         ],
         "type": "text",
         "id": "",
@@ -1217,7 +1254,7 @@
       },
       {
         "path": [
-          17
+          18
         ],
         "type": "container",
         "id": "",
@@ -1228,13 +1265,12 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
         "path": [
-          17,
+          18,
           0
         ],
         "type": "button",
@@ -1250,7 +1286,7 @@
       },
       {
         "path": [
-          17,
+          18,
           1
         ],
         "type": "spacer",
@@ -1266,7 +1302,7 @@
       },
       {
         "path": [
-          17,
+          18,
           2
         ],
         "type": "button",
@@ -1280,7 +1316,7 @@
       },
       {
         "path": [
-          17,
+          18,
           3
         ],
         "type": "button",
@@ -1425,42 +1461,31 @@
         "bind": [
           "value"
         ],
-        "style": []
+        "style": [
+          "width"
+        ]
       },
       {
         "path": [
           2,
           2
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "alignment",
+          "gap"
+        ]
       },
       {
         "path": [
           2,
           2,
-          0
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 6,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          2,
-          2,
-          0,
           0
         ],
         "type": "text",
@@ -1480,21 +1505,22 @@
           2,
           1
         ],
-        "type": "col",
+        "type": "spacer",
         "id": "",
-        "kind": "col",
-        "col": 6,
+        "kind": "spacer",
+        "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "flex"
+        ]
       },
       {
         "path": [
           2,
           2,
-          1,
-          0
+          2
         ],
         "type": "text",
         "id": "",
@@ -1504,7 +1530,6 @@
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "alignment",
           "font_size"
         ]
       },
@@ -2076,8 +2101,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -2099,6 +2123,22 @@
           4,
           1
         ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          4,
+          2
+        ],
         "type": "container",
         "id": "",
         "kind": "container",
@@ -2113,7 +2153,7 @@
       {
         "path": [
           4,
-          1,
+          2,
           0
         ],
         "type": "button",
@@ -2128,7 +2168,7 @@
       {
         "path": [
           4,
-          1,
+          2,
           1
         ],
         "type": "button",
@@ -2521,8 +2561,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -2625,22 +2664,38 @@
         "path": [
           2
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           2,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          2,
+          1
         ],
         "type": "button",
         "id": "brush_library_save_cancel",
@@ -2654,7 +2709,7 @@
       {
         "path": [
           2,
-          1
+          2
         ],
         "type": "button",
         "id": "brush_library_save_save",
@@ -3286,8 +3341,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -4726,22 +4780,38 @@
         "path": [
           1
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           1,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
         ],
         "type": "button",
         "id": "cut_orphan_cancel_btn",
@@ -4755,7 +4825,7 @@
       {
         "path": [
           1,
-          1
+          2
         ],
         "type": "button",
         "id": "cut_orphan_ok_btn",
@@ -4807,22 +4877,38 @@
         "path": [
           1
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           1,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
         ],
         "type": "button",
         "id": "delete_layer_orphan_cancel_btn",
@@ -4836,7 +4922,7 @@
       {
         "path": [
           1,
-          1
+          2
         ],
         "type": "button",
         "id": "delete_layer_orphan_ok_btn",
@@ -4888,22 +4974,38 @@
         "path": [
           1
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           1,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
         ],
         "type": "button",
         "id": "delete_orphan_cancel_btn",
@@ -4917,7 +5019,7 @@
       {
         "path": [
           1,
-          1
+          2
         ],
         "type": "button",
         "id": "delete_orphan_ok_btn",
@@ -4969,22 +5071,38 @@
         "path": [
           1
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           1,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
         ],
         "type": "button",
         "id": "delete_symbol_orphan_cancel_btn",
@@ -4998,7 +5116,7 @@
       {
         "path": [
           1,
-          1
+          2
         ],
         "type": "button",
         "id": "delete_symbol_orphan_ok_btn",
@@ -5688,8 +5806,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -6356,8 +6473,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -6379,6 +6495,22 @@
           6,
           1
         ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          6,
+          2
+        ],
         "type": "container",
         "id": "",
         "kind": "container",
@@ -6393,7 +6525,7 @@
       {
         "path": [
           6,
-          1,
+          2,
           0
         ],
         "type": "button",
@@ -6408,7 +6540,7 @@
       {
         "path": [
           6,
-          1,
+          2,
           1
         ],
         "type": "button",
@@ -6476,22 +6608,38 @@
         "path": [
           2
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           2,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          2,
+          1
         ],
         "type": "button",
         "id": "gradient_library_save_cancel",
@@ -6505,7 +6653,7 @@
       {
         "path": [
           2,
-          1
+          2
         ],
         "type": "button",
         "id": "gradient_library_save_save",
@@ -7157,8 +7305,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -7261,22 +7408,38 @@
         "path": [
           2
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           2,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          2,
+          1
         ],
         "type": "button",
         "id": "open_unread_notice_ok_btn",
@@ -7390,42 +7553,31 @@
         "bind": [
           "value"
         ],
-        "style": []
+        "style": [
+          "width"
+        ]
       },
       {
         "path": [
           0,
           2
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "alignment",
+          "gap"
+        ]
       },
       {
         "path": [
           0,
           2,
-          0
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 6,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          0,
-          2,
-          0,
           0
         ],
         "type": "text",
@@ -7445,21 +7597,22 @@
           2,
           1
         ],
-        "type": "col",
+        "type": "spacer",
         "id": "",
-        "kind": "col",
-        "col": 6,
+        "kind": "spacer",
+        "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "flex"
+        ]
       },
       {
         "path": [
           0,
           2,
-          1,
-          0
+          2
         ],
         "type": "text",
         "id": "",
@@ -7469,7 +7622,6 @@
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "alignment",
           "font_size"
         ]
       },
@@ -7716,8 +7868,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -7739,6 +7890,22 @@
           2,
           1
         ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          2,
+          2
+        ],
         "type": "container",
         "id": "",
         "kind": "container",
@@ -7753,7 +7920,7 @@
       {
         "path": [
           2,
-          1,
+          2,
           0
         ],
         "type": "button",
@@ -7768,7 +7935,7 @@
       {
         "path": [
           2,
-          1,
+          2,
           1
         ],
         "type": "button",
@@ -8419,39 +8586,29 @@
           "disabled",
           "value"
         ],
-        "style": []
+        "style": [
+          "width"
+        ]
       },
       {
         "path": [
           7
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "alignment",
+          "gap"
+        ]
       },
       {
         "path": [
           7,
-          0
-        ],
-        "type": "col",
-        "id": "",
-        "kind": "col",
-        "col": 6,
-        "visible": true,
-        "dyn_visible": false,
-        "bind": [],
-        "style": []
-      },
-      {
-        "path": [
-          7,
-          0,
           0
         ],
         "type": "text",
@@ -8470,20 +8627,21 @@
           7,
           1
         ],
-        "type": "col",
+        "type": "spacer",
         "id": "",
-        "kind": "col",
-        "col": 6,
+        "kind": "spacer",
+        "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "flex"
+        ]
       },
       {
         "path": [
           7,
-          1,
-          0
+          2
         ],
         "type": "text",
         "id": "",
@@ -8493,7 +8651,6 @@
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "alignment",
           "font_size"
         ]
       },
@@ -8555,8 +8712,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -9403,8 +9559,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -9740,7 +9895,6 @@
           "alignment",
           "border_top",
           "gap",
-          "justify",
           "padding"
         ]
       },
@@ -9922,6 +10076,25 @@
           1,
           0
         ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1,
+          0,
+          0
+        ],
         "type": "number_input",
         "id": "ro_angle",
         "kind": "number_input",
@@ -9932,6 +10105,24 @@
           "value"
         ],
         "style": []
+      },
+      {
+        "path": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "font_size"
+        ]
       },
       {
         "path": [
@@ -9961,8 +10152,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -9984,6 +10174,22 @@
           2,
           1
         ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          2,
+          2
+        ],
         "type": "container",
         "id": "",
         "kind": "container",
@@ -9998,7 +10204,7 @@
       {
         "path": [
           2,
-          1,
+          2,
           0
         ],
         "type": "button",
@@ -10013,7 +10219,7 @@
       {
         "path": [
           2,
-          1,
+          2,
           1
         ],
         "type": "button",
@@ -10028,7 +10234,7 @@
       {
         "path": [
           2,
-          1,
+          2,
           2
         ],
         "type": "button",
@@ -10081,22 +10287,38 @@
         "path": [
           1
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           1,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
         ],
         "type": "button",
         "id": "sct_cancel_btn",
@@ -10110,7 +10332,7 @@
       {
         "path": [
           1,
-          1
+          2
         ],
         "type": "button",
         "id": "sct_discard_btn",
@@ -10124,7 +10346,7 @@
       {
         "path": [
           1,
-          2
+          3
         ],
         "type": "button",
         "id": "sct_save_btn",
@@ -10176,22 +10398,38 @@
         "path": [
           1
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           1,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          1,
+          1
         ],
         "type": "button",
         "id": "scw_cancel_btn",
@@ -10205,7 +10443,7 @@
       {
         "path": [
           1,
-          1
+          2
         ],
         "type": "button",
         "id": "scw_dont_save_btn",
@@ -10219,7 +10457,7 @@
       {
         "path": [
           1,
-          2
+          3
         ],
         "type": "button",
         "id": "scw_save_btn",
@@ -10233,7 +10471,7 @@
       {
         "path": [
           1,
-          3
+          4
         ],
         "type": "button",
         "id": "scw_save_all_btn",
@@ -10433,6 +10671,26 @@
           1,
           0
         ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1,
+          1,
+          0,
+          0
+        ],
         "type": "number_input",
         "id": "so_uniform_pct",
         "kind": "number_input",
@@ -10444,6 +10702,25 @@
           "value"
         ],
         "style": []
+      },
+      {
+        "path": [
+          0,
+          1,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "font_size"
+        ]
       },
       {
         "path": [
@@ -10563,6 +10840,26 @@
           1,
           0
         ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          0,
+          3,
+          1,
+          0,
+          0
+        ],
         "type": "number_input",
         "id": "so_horizontal_pct",
         "kind": "number_input",
@@ -10574,6 +10871,25 @@
           "value"
         ],
         "style": []
+      },
+      {
+        "path": [
+          0,
+          3,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "font_size"
+        ]
       },
       {
         "path": [
@@ -10646,6 +10962,26 @@
           1,
           0
         ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          0,
+          4,
+          1,
+          0,
+          0
+        ],
         "type": "number_input",
         "id": "so_vertical_pct",
         "kind": "number_input",
@@ -10657,6 +10993,25 @@
           "value"
         ],
         "style": []
+      },
+      {
+        "path": [
+          0,
+          4,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "font_size"
+        ]
       },
       {
         "path": [
@@ -10834,8 +11189,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -10857,6 +11211,22 @@
           3,
           1
         ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          3,
+          2
+        ],
         "type": "container",
         "id": "",
         "kind": "container",
@@ -10871,7 +11241,7 @@
       {
         "path": [
           3,
-          1,
+          2,
           0
         ],
         "type": "button",
@@ -10886,7 +11256,7 @@
       {
         "path": [
           3,
-          1,
+          2,
           1
         ],
         "type": "button",
@@ -10901,7 +11271,7 @@
       {
         "path": [
           3,
-          1,
+          2,
           2
         ],
         "type": "button",
@@ -11120,6 +11490,25 @@
           1,
           0
         ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1,
+          0,
+          0
+        ],
         "type": "number_input",
         "id": "sho_angle",
         "kind": "number_input",
@@ -11130,6 +11519,24 @@
           "value"
         ],
         "style": []
+      },
+      {
+        "path": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "font_size"
+        ]
       },
       {
         "path": [
@@ -11266,6 +11673,26 @@
           1,
           0
         ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          1,
+          3,
+          1,
+          0,
+          0
+        ],
         "type": "number_input",
         "id": "sho_axis_angle",
         "kind": "number_input",
@@ -11277,6 +11704,25 @@
           "value"
         ],
         "style": []
+      },
+      {
+        "path": [
+          1,
+          3,
+          1,
+          0,
+          1
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "font_size"
+        ]
       },
       {
         "path": [
@@ -11306,8 +11752,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -11329,6 +11774,22 @@
           3,
           1
         ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          3,
+          2
+        ],
         "type": "container",
         "id": "",
         "kind": "container",
@@ -11343,7 +11804,7 @@
       {
         "path": [
           3,
-          1,
+          2,
           0
         ],
         "type": "button",
@@ -11358,7 +11819,7 @@
       {
         "path": [
           3,
-          1,
+          2,
           1
         ],
         "type": "button",
@@ -11373,7 +11834,7 @@
       {
         "path": [
           3,
-          1,
+          2,
           2
         ],
         "type": "button",
@@ -11441,22 +11902,38 @@
         "path": [
           2
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           2,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          2,
+          1
         ],
         "type": "button",
         "id": "swatch_library_save_cancel",
@@ -11470,7 +11947,7 @@
       {
         "path": [
           2,
-          1
+          2
         ],
         "type": "button",
         "id": "swatch_library_save_save",
@@ -13501,8 +13978,7 @@
         "bind": [],
         "style": [
           "alignment",
-          "gap",
-          "justify"
+          "gap"
         ]
       },
       {
@@ -13701,22 +14177,38 @@
         "path": [
           3
         ],
-        "type": "row",
+        "type": "container",
         "id": "",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
-          "gap",
-          "justify"
+          "alignment",
+          "gap"
         ]
       },
       {
         "path": [
           3,
           0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          3,
+          1
         ],
         "type": "button",
         "id": "ws_cancel",
@@ -13730,7 +14222,7 @@
       {
         "path": [
           3,
-          1
+          2
         ],
         "type": "button",
         "id": "ws_save",

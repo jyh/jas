@@ -15,9 +15,11 @@ save_changes_tab:
     style: { gap: 12, padding: 16 }
     children:
       - { type: text, content: "Save changes to \"{{param.filename}}\"?" }
-      - type: row
-        style: { justify: end, gap: 8 }
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
         children:
+          - { type: spacer, style: { flex: 1 } }
           - { id: sct_cancel_btn, type: button, label: "Cancel",  action: dismiss_dialog }
           - { id: sct_discard_btn, type: button, label: "Discard", action: discard_and_close_tab, params: { index: "param.index" } }
           - { id: sct_save_btn, type: button, label: "Save",    action: save_and_close, variant: primary }
@@ -35,9 +37,11 @@ save_changes_window:
     style: { gap: 12, padding: 16 }
     children:
       - { type: text, content: "You have unsaved changes. Save before closing?" }
-      - type: row
-        style: { justify: end, gap: 8 }
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
         children:
+          - { type: spacer, style: { flex: 1 } }
           - { id: scw_cancel_btn, type: button, label: "Cancel",     action: dismiss_dialog }
           - { id: scw_dont_save_btn, type: button, label: "Don't Save", action: close_without_saving }
           - { id: scw_save_btn, type: button, label: "Save",       action: save_and_close }

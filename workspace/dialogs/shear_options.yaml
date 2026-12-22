@@ -68,15 +68,19 @@ shear_options:
           - type: col
             col: 8
             children:
-              - id: sho_angle
-                summary: "Shear Angle"
-                type: number_input
-                min: -89.9
-                max: 89.9
-                step: 0.1
-                suffix: "°"
-                bind:
-                  value: "dialog.angle"
+              - type: container
+                layout: row
+                style: { gap: 4, alignment: center }
+                children:
+                  - id: sho_angle
+                    summary: "Shear Angle"
+                    type: number_input
+                    min: -89.9
+                    max: 89.9
+                    step: 0.1
+                    bind:
+                      value: "dialog.angle"
+                  - { type: text, content: "°", style: { font_size: 11 } }
 
       # ── Axis group ──
       - type: container
@@ -116,16 +120,20 @@ shear_options:
               - type: col
                 col: 7
                 children:
-                  - id: sho_axis_angle
-                    summary: "Custom Axis Angle"
-                    type: number_input
-                    min: -180
-                    max: 180
-                    step: 0.1
-                    suffix: "°"
-                    bind:
-                      value: "dialog.axis_angle"
-                      disabled: "dialog.axis != 'custom'"
+                  - type: container
+                    layout: row
+                    style: { gap: 4, alignment: center }
+                    children:
+                      - id: sho_axis_angle
+                        summary: "Custom Axis Angle"
+                        type: number_input
+                        min: -180
+                        max: 180
+                        step: 0.1
+                        bind:
+                          value: "dialog.axis_angle"
+                          disabled: "dialog.axis != 'custom'"
+                      - { type: text, content: "°", style: { font_size: 11 } }
 
       # ── Preview ──
       - id: sho_preview
@@ -137,12 +145,13 @@ shear_options:
       # ── Reset + Copy + Cancel + OK ──
       - type: container
         layout: row
-        style: { gap: 8, alignment: center, justify: space-between }
+        style: { gap: 8, alignment: center }
         children:
           - id: sho_reset
             type: button
             label: "Reset"
             action: shear_options_reset
+          - { type: spacer, style: { flex: 1 } }
           - type: container
             layout: row
             style: { gap: 8 }
