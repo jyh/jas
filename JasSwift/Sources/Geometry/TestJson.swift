@@ -1078,23 +1078,35 @@ private func symbolsJson(_ symbols: [Element]) -> String {
 
 // MARK: - JSON → Document parser (inverse of documentToTestJson)
 
+/// Strict JSON number reader: rejects JSON booleans (`true`/`false`), which
+/// `JSONSerialization` boxes as `CFBoolean`-backed `NSNumber`s whose
+/// `doubleValue` is `1`/`0`.
+private func jsonDouble(_ v: Any?) -> Double? {
+    guard let n = v as? NSNumber, !n.isBool else { return nil }
+    return n.doubleValue
+}
+
+private func jsonInt(_ v: Any?) -> Int? {
+    guard let n = v as? NSNumber, !n.isBool else { return nil }
+    return n.intValue
+}
+
+/// Strict JSON boolean reader: rejects JSON numbers (`0`/`1`), which
+/// `JSONSerialization` boxes as `NSNumber`s that bridge to `Bool`.
+private func jsonBool(_ v: Any?) -> Bool? {
+    guard let n = v as? NSNumber, n.isBool else { return nil }
+    return n.boolValue
+}
+
 private func parseF(_ v: Any?) -> Double {
-    if let n = v as? NSNumber { return n.doubleValue }
-    return 0.0
+    jsonDouble(v) ?? 0.0
 }
 
 private func parseColor(_ v: Any?) -> Color {
     guard let d = v as? [String: Any] else { return Color(r: 0, g: 0, b: 0, a: 1) }
     // Missing or non-numeric alpha defaults to opaque (1.0), matching Rust
-    // and Python. Explicit `"a": 0` stays 0.0; reject JSON booleans which
-    // JSONSerialization bridges to NSNumber.
-    let rawA = d["a"]
-    let a: Double
-    if let n = rawA as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
-        a = n.doubleValue
-    } else {
-        a = 1.0
-    }
+    // and Python. Explicit `"a": 0` stays 0.0; reject JSON booleans.
+    let a = jsonDouble(d["a"]) ?? 1.0
     let space = d["space"] as? String ?? "rgb"
     switch space {
     case "hsb":
@@ -1108,7 +1120,7 @@ private func parseColor(_ v: Any?) -> Color {
 
 private func parseFill(_ v: Any?) -> Fill? {
     guard let d = v as? [String: Any] else { return nil }
-    let opacity = (d["opacity"] as? Double) ?? 1.0
+    let opacity = jsonDouble(d["opacity"]) ?? 1.0
     return Fill(color: parseColor(d["color"]), opacity: opacity)
 }
 
@@ -1126,7 +1138,7 @@ private func parseStroke(_ v: Any?) -> Stroke? {
     case "bevel": lj = .bevel
     default: lj = .miter
     }
-    let opacity = (d["opacity"] as? Double) ?? 1.0
+    let opacity = jsonDouble(d["opacity"]) ?? 1.0
     // The four extended stroke keys (absent ⇒ the default, matching the
     // writer's identity-omission convention). These took the initializer's
     // defaults here until 2026-07-28, which is why a dashed, inside-aligned
@@ -1138,7 +1150,7 @@ private func parseStroke(_ v: Any?) -> Stroke? {
     default: align = .center
     }
     let dashes = (d["dash_pattern"] as? [Any] ?? []).prefix(6).map { parseF($0) }
-    let rawDashOffset = (d["dash_offset"] as? NSNumber)?.doubleValue ?? 0.0
+    let rawDashOffset = jsonDouble(d["dash_offset"]) ?? 0.0
     let dashOffset = (rawDashOffset.isFinite && rawDashOffset != 0.0) ? rawDashOffset : 0.0
     // The five arrowhead fields, absent when default (the writer's identity
     // omission). Measured in all three codecs by codec_field_survival (rows
@@ -1146,15 +1158,15 @@ private func parseStroke(_ v: Any?) -> Stroke? {
     // and its writer close test_json. Mirrors Rust `test_json_to_stroke`.
     return Stroke(color: parseColor(d["color"]), width: parseF(d["width"]),
                   linecap: lc, linejoin: lj,
-                  miterLimit: (d["miter_limit"] as? NSNumber)?.doubleValue ?? 10.0,
+                  miterLimit: jsonDouble(d["miter_limit"]) ?? 10.0,
                   align: align,
                   dashPattern: Array(dashes),
                   dashOffset: dashOffset,
-                  dashAlignAnchors: d["dash_align_anchors"] as? Bool ?? false,
+                  dashAlignAnchors: jsonBool(d["dash_align_anchors"]) ?? false,
                   startArrow: Arrowhead(rawValue: d["start_arrow"] as? String ?? "none") ?? .none,
                   endArrow: Arrowhead(rawValue: d["end_arrow"] as? String ?? "none") ?? .none,
-                  startArrowScale: (d["start_arrow_scale"] as? NSNumber)?.doubleValue ?? 100.0,
-                  endArrowScale: (d["end_arrow_scale"] as? NSNumber)?.doubleValue ?? 100.0,
+                  startArrowScale: jsonDouble(d["start_arrow_scale"]) ?? 100.0,
+                  endArrowScale: jsonDouble(d["end_arrow_scale"]) ?? 100.0,
                   arrowAlign: d["arrow_align"] as? String == "center_at_end" ? .centerAtEnd : .tipAtEnd,
                   opacity: opacity)
 }
@@ -1163,40 +1175,40 @@ func parseGradient(_ v: Any?) -> Gradient? {
     guard let d = v as? [String: Any] else { return nil }
     let stops = (d["stops"] as? [[String: Any]] ?? []).map { s in
         GradientStop(color: "#" + parseColor(s["color"]).toHex(),
-                     opacity: (s["opacity"] as? NSNumber)?.doubleValue ?? 100,
+                     opacity: jsonDouble(s["opacity"]) ?? 100,
                      location: parseF(s["location"]),
-                     midpointToNext: (s["midpoint_to_next"] as? NSNumber)?.doubleValue ?? 50)
+                     midpointToNext: jsonDouble(s["midpoint_to_next"]) ?? 50)
     }
     let nodes = (d["nodes"] as? [[String: Any]] ?? []).map { n in
         GradientNode(x: parseF(n["x"]), y: parseF(n["y"]),
                      color: "#" + parseColor(n["color"]).toHex(),
-                     opacity: (n["opacity"] as? NSNumber)?.doubleValue ?? 100,
-                     spread: (n["spread"] as? NSNumber)?.doubleValue ?? 25)
+                     opacity: jsonDouble(n["opacity"]) ?? 100,
+                     spread: jsonDouble(n["spread"]) ?? 25)
     }
     return Gradient(
         type: GradientType(rawValue: d["type"] as? String ?? "linear") ?? .linear,
         angle: parseF(d["angle"]),
-        aspectRatio: (d["aspect_ratio"] as? NSNumber)?.doubleValue ?? 100,
+        aspectRatio: jsonDouble(d["aspect_ratio"]) ?? 100,
         method: GradientMethod(rawValue: d["method"] as? String ?? "classic") ?? .classic,
-        dither: d["dither"] as? Bool ?? false,
+        dither: jsonBool(d["dither"]) ?? false,
         strokeSubMode: StrokeSubMode(rawValue: d["stroke_sub_mode"] as? String ?? "within") ?? .within,
         stops: stops, nodes: nodes,
-        radius: (d["radius"] as? NSNumber)?.doubleValue ?? 100,
-        centerX: (d["center_x"] as? NSNumber)?.doubleValue ?? 0.5,
-        centerY: (d["center_y"] as? NSNumber)?.doubleValue ?? 0.5,
-        focusX: (d["focus_x"] as? NSNumber)?.doubleValue,
-        focusY: (d["focus_y"] as? NSNumber)?.doubleValue,
+        radius: jsonDouble(d["radius"]) ?? 100,
+        centerX: jsonDouble(d["center_x"]) ?? 0.5,
+        centerY: jsonDouble(d["center_y"]) ?? 0.5,
+        focusX: jsonDouble(d["focus_x"]),
+        focusY: jsonDouble(d["focus_y"]),
         spreadMethod: SpreadMethod(rawValue: d["spread_method"] as? String ?? "pad") ?? .pad
-    ).fromBefore(saysRadius: d["radius"] is NSNumber)
+    ).fromBefore(saysRadius: d["radius"] != nil && !(d["radius"] is NSNull))
 }
 
 private func parseMask(_ v: Any?) -> Mask? {
     guard let d = v as? [String: Any], d["subtree"] != nil else { return nil }
     return Mask(subtreeElement: parseElement(d["subtree"]),
-                clip: d["clip"] as? Bool ?? true,
-                invert: d["invert"] as? Bool ?? false,
-                disabled: d["disabled"] as? Bool ?? false,
-                linked: d["linked"] as? Bool ?? true,
+                clip: jsonBool(d["clip"]) ?? true,
+                invert: jsonBool(d["invert"]) ?? false,
+                disabled: jsonBool(d["disabled"]) ?? false,
+                linked: jsonBool(d["linked"]) ?? true,
                 unlinkTransform: parseTransform(d["unlink_transform"]))
 }
 
@@ -1234,8 +1246,8 @@ private func applyExtendedElementFields(_ elem: Element, _ d: [String: Any]) -> 
     // so a new container kind cannot silently miss it, and it routes through a
     // clone-then-mutate helper so no copy site is created.
     e = withContainerBlendFlags(e,
-                                isolatedBlending: d["isolated_blending"] as? Bool ?? false,
-                                knockoutGroup: d["knockout_group"] as? Bool ?? false)
+                                isolatedBlending: jsonBool(d["isolated_blending"]) ?? false,
+                                knockoutGroup: jsonBool(d["knockout_group"]) ?? false)
     // A layer's own colour, clone-then-mutate like the flags above.
     if case .layer(var l) = e {
         l.color = normalizeLayerColor(d["color"] as? String)
@@ -1272,7 +1284,7 @@ private func parseVisibility(_ v: Any?) -> Visibility {
 private func parseCommon(_ d: [String: Any]) -> (Double, Transform?, Bool, Visibility, String?, String?) {
     (parseF(d["opacity"]),
      parseTransform(d["transform"]),
-     d["locked"] as? Bool ?? false,
+     jsonBool(d["locked"]) ?? false,
      parseVisibility(d["visibility"]),
      d["name"] as? String,
      d["id"] as? String)
@@ -1294,8 +1306,8 @@ private func parsePathCommands(_ v: Any?) -> [PathCommand] {
         case "T": return .smoothQuadTo(parseF(c["x"]), parseF(c["y"]))
         case "A": return .arcTo(rx: parseF(c["rx"]), ry: parseF(c["ry"]),
                                 rotation: parseF(c["x_rotation"]),
-                                largeArc: c["large_arc"] as? Bool ?? false,
-                                sweep: c["sweep"] as? Bool ?? false,
+                                largeArc: jsonBool(c["large_arc"]) ?? false,
+                                sweep: jsonBool(c["sweep"]) ?? false,
                                 x: parseF(c["x"]), y: parseF(c["y"]))
         default: return .closePath
         }
@@ -1366,50 +1378,50 @@ private func parseTspan(_ d: [String: Any]) -> Tspan {
         // jas_dioxus's parse_tspan_id (risk R9).
         id: tspanIdFromJson(d["id"]),
         content: d["content"] as? String ?? "",
-        baselineShift: (d["baseline_shift"] as? NSNumber)?.doubleValue,
-        dx: (d["dx"] as? NSNumber)?.doubleValue,
+        baselineShift: jsonDouble(d["baseline_shift"]),
+        dx: jsonDouble(d["dx"]),
         fill: parseTspanFill(d["fill"]),
         fontFamily: d["font_family"] as? String,
-        fontSize: (d["font_size"] as? NSNumber)?.doubleValue,
+        fontSize: jsonDouble(d["font_size"]),
         fontStyle: d["font_style"] as? String,
         fontVariant: d["font_variant"] as? String,
         fontWeight: d["font_weight"] as? String,
         jasAaMode: d["jas_aa_mode"] as? String,
-        jasFractionalWidths: d["jas_fractional_widths"] as? Bool,
+        jasFractionalWidths: jsonBool(d["jas_fractional_widths"]),
         jasKerningMode: d["jas_kerning_mode"] as? String,
-        jasNoBreak: d["jas_no_break"] as? Bool,
+        jasNoBreak: jsonBool(d["jas_no_break"]),
         jasRole: d["jas_role"] as? String,
-        jasLeftIndent: (d["jas_left_indent"] as? NSNumber)?.doubleValue,
-        jasRightIndent: (d["jas_right_indent"] as? NSNumber)?.doubleValue,
-        jasHyphenate: d["jas_hyphenate"] as? Bool,
-        jasHangingPunctuation: d["jas_hanging_punctuation"] as? Bool,
+        jasLeftIndent: jsonDouble(d["jas_left_indent"]),
+        jasRightIndent: jsonDouble(d["jas_right_indent"]),
+        jasHyphenate: jsonBool(d["jas_hyphenate"]),
+        jasHangingPunctuation: jsonBool(d["jas_hanging_punctuation"]),
         jasListStyle: d["jas_list_style"] as? String,
         textAlign: d["text_align"] as? String,
         textAlignLast: d["text_align_last"] as? String,
-        textIndent: (d["text_indent"] as? NSNumber)?.doubleValue,
-        jasSpaceBefore: (d["jas_space_before"] as? NSNumber)?.doubleValue,
-        jasSpaceAfter: (d["jas_space_after"] as? NSNumber)?.doubleValue,
-        jasWordSpacingMin: (d["jas_word_spacing_min"] as? NSNumber)?.doubleValue,
-        jasWordSpacingDesired: (d["jas_word_spacing_desired"] as? NSNumber)?.doubleValue,
-        jasWordSpacingMax: (d["jas_word_spacing_max"] as? NSNumber)?.doubleValue,
-        jasLetterSpacingMin: (d["jas_letter_spacing_min"] as? NSNumber)?.doubleValue,
-        jasLetterSpacingDesired: (d["jas_letter_spacing_desired"] as? NSNumber)?.doubleValue,
-        jasLetterSpacingMax: (d["jas_letter_spacing_max"] as? NSNumber)?.doubleValue,
-        jasGlyphScalingMin: (d["jas_glyph_scaling_min"] as? NSNumber)?.doubleValue,
-        jasGlyphScalingDesired: (d["jas_glyph_scaling_desired"] as? NSNumber)?.doubleValue,
-        jasGlyphScalingMax: (d["jas_glyph_scaling_max"] as? NSNumber)?.doubleValue,
-        jasAutoLeading: (d["jas_auto_leading"] as? NSNumber)?.doubleValue,
+        textIndent: jsonDouble(d["text_indent"]),
+        jasSpaceBefore: jsonDouble(d["jas_space_before"]),
+        jasSpaceAfter: jsonDouble(d["jas_space_after"]),
+        jasWordSpacingMin: jsonDouble(d["jas_word_spacing_min"]),
+        jasWordSpacingDesired: jsonDouble(d["jas_word_spacing_desired"]),
+        jasWordSpacingMax: jsonDouble(d["jas_word_spacing_max"]),
+        jasLetterSpacingMin: jsonDouble(d["jas_letter_spacing_min"]),
+        jasLetterSpacingDesired: jsonDouble(d["jas_letter_spacing_desired"]),
+        jasLetterSpacingMax: jsonDouble(d["jas_letter_spacing_max"]),
+        jasGlyphScalingMin: jsonDouble(d["jas_glyph_scaling_min"]),
+        jasGlyphScalingDesired: jsonDouble(d["jas_glyph_scaling_desired"]),
+        jasGlyphScalingMax: jsonDouble(d["jas_glyph_scaling_max"]),
+        jasAutoLeading: jsonDouble(d["jas_auto_leading"]),
         jasSingleWordJustify: d["jas_single_word_justify"] as? String,
-        jasHyphenateMinWord: (d["jas_hyphenate_min_word"] as? NSNumber)?.doubleValue,
-        jasHyphenateMinBefore: (d["jas_hyphenate_min_before"] as? NSNumber)?.doubleValue,
-        jasHyphenateMinAfter: (d["jas_hyphenate_min_after"] as? NSNumber)?.doubleValue,
-        jasHyphenateLimit: (d["jas_hyphenate_limit"] as? NSNumber)?.doubleValue,
-        jasHyphenateZone: (d["jas_hyphenate_zone"] as? NSNumber)?.doubleValue,
-        jasHyphenateBias: (d["jas_hyphenate_bias"] as? NSNumber)?.doubleValue,
-        jasHyphenateCapitalized: d["jas_hyphenate_capitalized"] as? Bool,
-        letterSpacing: (d["letter_spacing"] as? NSNumber)?.doubleValue,
-        lineHeight: (d["line_height"] as? NSNumber)?.doubleValue,
-        rotate: (d["rotate"] as? NSNumber)?.doubleValue,
+        jasHyphenateMinWord: jsonDouble(d["jas_hyphenate_min_word"]),
+        jasHyphenateMinBefore: jsonDouble(d["jas_hyphenate_min_before"]),
+        jasHyphenateMinAfter: jsonDouble(d["jas_hyphenate_min_after"]),
+        jasHyphenateLimit: jsonDouble(d["jas_hyphenate_limit"]),
+        jasHyphenateZone: jsonDouble(d["jas_hyphenate_zone"]),
+        jasHyphenateBias: jsonDouble(d["jas_hyphenate_bias"]),
+        jasHyphenateCapitalized: jsonBool(d["jas_hyphenate_capitalized"]),
+        letterSpacing: jsonDouble(d["letter_spacing"]),
+        lineHeight: jsonDouble(d["line_height"]),
+        rotate: jsonDouble(d["rotate"]),
         styleName: d["style_name"] as? String,
         textDecoration: decor,
         textRendering: d["text_rendering"] as? String,
@@ -1623,7 +1635,7 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
             guard let matrix = parseTransform(d["matrix"]) else {
                 fatalError("transformed: no matrix in \(d)")
             }
-            guard let scaleStrokes = d["scale_strokes"] as? Bool else {
+            guard let scaleStrokes = jsonBool(d["scale_strokes"]) else {
                 fatalError("transformed: no scale_strokes in \(d)")
             }
             return .live(.transformed(TransformedElem(
@@ -1675,9 +1687,9 @@ private func parseArtboard(_ v: [String: Any]) -> Artboard {
         width: parseF(v["width"]),
         height: parseF(v["height"]),
         fill: ArtboardFill.fromCanonical((v["fill"] as? String) ?? "transparent"),
-        showCenterMark: (v["show_center_mark"] as? Bool) ?? false,
-        showCrossHairs: (v["show_cross_hairs"] as? Bool) ?? false,
-        showVideoSafeAreas: (v["show_video_safe_areas"] as? Bool) ?? false,
+        showCenterMark: jsonBool(v["show_center_mark"]) ?? false,
+        showCrossHairs: jsonBool(v["show_cross_hairs"]) ?? false,
+        showVideoSafeAreas: jsonBool(v["show_video_safe_areas"]) ?? false,
         videoRulerPixelAspectRatio: rawAspect == 0.0 ? 1.0 : rawAspect
     )
 }
@@ -1692,8 +1704,8 @@ private func parseArtboards(_ v: Any?) -> [Artboard] {
 private func parseArtboardOptions(_ v: Any?) -> ArtboardOptions {
     guard let d = v as? [String: Any] else { return .default }
     return ArtboardOptions(
-        fadeRegionOutsideArtboard: (d["fade_region_outside_artboard"] as? Bool) ?? true,
-        updateWhileDragging: (d["update_while_dragging"] as? Bool) ?? true
+        fadeRegionOutsideArtboard: jsonBool(d["fade_region_outside_artboard"]) ?? true,
+        updateWhileDragging: jsonBool(d["update_while_dragging"]) ?? true
     )
 }
 
@@ -1701,21 +1713,21 @@ private func parseDocumentSetup(_ v: Any?) -> DocumentSetup {
     guard let d = v as? [String: Any] else { return .default }
     let def = DocumentSetup.default
     return DocumentSetup(
-        bleedTop: (d["bleed_top"] as? NSNumber)?.doubleValue ?? def.bleedTop,
-        bleedRight: (d["bleed_right"] as? NSNumber)?.doubleValue ?? def.bleedRight,
-        bleedBottom: (d["bleed_bottom"] as? NSNumber)?.doubleValue ?? def.bleedBottom,
-        bleedLeft: (d["bleed_left"] as? NSNumber)?.doubleValue ?? def.bleedLeft,
-        bleedUniform: (d["bleed_uniform"] as? Bool) ?? def.bleedUniform,
-        showImagesOutline: (d["show_images_outline"] as? Bool) ?? def.showImagesOutline,
-        highlightSubstitutedGlyphs: (d["highlight_substituted_glyphs"] as? Bool) ?? def.highlightSubstitutedGlyphs,
-        gridSize: (d["grid_size"] as? NSNumber)?.doubleValue ?? def.gridSize,
+        bleedTop: jsonDouble(d["bleed_top"]) ?? def.bleedTop,
+        bleedRight: jsonDouble(d["bleed_right"]) ?? def.bleedRight,
+        bleedBottom: jsonDouble(d["bleed_bottom"]) ?? def.bleedBottom,
+        bleedLeft: jsonDouble(d["bleed_left"]) ?? def.bleedLeft,
+        bleedUniform: jsonBool(d["bleed_uniform"]) ?? def.bleedUniform,
+        showImagesOutline: jsonBool(d["show_images_outline"]) ?? def.showImagesOutline,
+        highlightSubstitutedGlyphs: jsonBool(d["highlight_substituted_glyphs"]) ?? def.highlightSubstitutedGlyphs,
+        gridSize: jsonDouble(d["grid_size"]) ?? def.gridSize,
         gridColor: (d["grid_color"] as? String) ?? def.gridColor,
         paperColor: (d["paper_color"] as? String) ?? def.paperColor,
-        simulateColoredPaper: (d["simulate_colored_paper"] as? Bool) ?? def.simulateColoredPaper,
+        simulateColoredPaper: jsonBool(d["simulate_colored_paper"]) ?? def.simulateColoredPaper,
         transparencyFlattenerPreset: FlattenerPreset(rawValue: (d["transparency_flattener_preset"] as? String) ?? "") ?? def.transparencyFlattenerPreset,
-        discardWhiteOverprint: (d["discard_white_overprint"] as? Bool) ?? def.discardWhiteOverprint,
-        pageIsolatedBlending: (d["page_isolated_blending"] as? Bool) ?? def.pageIsolatedBlending,
-        pageKnockoutGroup: (d["page_knockout_group"] as? Bool) ?? def.pageKnockoutGroup
+        discardWhiteOverprint: jsonBool(d["discard_white_overprint"]) ?? def.discardWhiteOverprint,
+        pageIsolatedBlending: jsonBool(d["page_isolated_blending"]) ?? def.pageIsolatedBlending,
+        pageKnockoutGroup: jsonBool(d["page_knockout_group"]) ?? def.pageKnockoutGroup
     )
 }
 
@@ -1723,7 +1735,7 @@ private func parseAdvanced(_ v: Any?) -> Advanced {
     guard let d = v as? [String: Any] else { return .default }
     let def = Advanced.default
     return Advanced(
-        printAsBitmap: (d["print_as_bitmap"] as? Bool) ?? def.printAsBitmap,
+        printAsBitmap: jsonBool(d["print_as_bitmap"]) ?? def.printAsBitmap,
         overprintFlattenerPreset: FlattenerPreset(rawValue: (d["overprint_flattener_preset"] as? String) ?? "") ?? def.overprintFlattenerPreset
     )
 }
@@ -1736,7 +1748,7 @@ private func parseColorManagement(_ v: Any?) -> ColorManagement {
         colorHandling: ColorHandling(rawValue: (d["color_handling"] as? String) ?? "") ?? def.colorHandling,
         printerProfile: (d["printer_profile"] as? String) ?? def.printerProfile,
         renderingIntent: RenderingIntent(rawValue: (d["rendering_intent"] as? String) ?? "") ?? def.renderingIntent,
-        preserveRgbNumbers: (d["preserve_rgb_numbers"] as? Bool) ?? def.preserveRgbNumbers
+        preserveRgbNumbers: jsonBool(d["preserve_rgb_numbers"]) ?? def.preserveRgbNumbers
     )
 }
 
@@ -1744,12 +1756,12 @@ private func parseGraphics(_ v: Any?) -> Graphics {
     guard let d = v as? [String: Any] else { return .default }
     let def = Graphics.default
     return Graphics(
-        flatness: (d["flatness"] as? NSNumber)?.doubleValue ?? def.flatness,
+        flatness: jsonDouble(d["flatness"]) ?? def.flatness,
         fontDownload: FontDownload(rawValue: (d["font_download"] as? String) ?? "") ?? def.fontDownload,
         postscriptLevel: PostScriptLevel(rawValue: (d["postscript_level"] as? String) ?? "") ?? def.postscriptLevel,
         dataFormat: DataFormat(rawValue: (d["data_format"] as? String) ?? "") ?? def.dataFormat,
-        compatibleGradientPrinting: (d["compatible_gradient_printing"] as? Bool) ?? def.compatibleGradientPrinting,
-        rasterEffectsResolution: (d["raster_effects_resolution"] as? NSNumber)?.doubleValue ?? def.rasterEffectsResolution
+        compatibleGradientPrinting: jsonBool(d["compatible_gradient_printing"]) ?? def.compatibleGradientPrinting,
+        rasterEffectsResolution: jsonDouble(d["raster_effects_resolution"]) ?? def.rasterEffectsResolution
     )
 }
 
@@ -1759,9 +1771,9 @@ private func parseInkOverride(_ v: Any?) -> InkOverride {
     }
     return InkOverride(
         name: (d["name"] as? String) ?? "",
-        print: (d["print"] as? Bool) ?? true,
-        frequency: (d["frequency"] as? NSNumber)?.doubleValue ?? 75.0,
-        angle: (d["angle"] as? NSNumber)?.doubleValue ?? 45.0,
+        print: jsonBool(d["print"]) ?? true,
+        frequency: jsonDouble(d["frequency"]) ?? 75.0,
+        angle: jsonDouble(d["angle"]) ?? 45.0,
         dotShape: DotShape(rawValue: (d["dot_shape"] as? String) ?? "") ?? .round
     )
 }
@@ -1780,8 +1792,8 @@ private func parseOutput(_ v: Any?) -> Output {
         emulsion: Emulsion(rawValue: (d["emulsion"] as? String) ?? "") ?? def.emulsion,
         imagePolarity: ImagePolarity(rawValue: (d["image_polarity"] as? String) ?? "") ?? def.imagePolarity,
         printerResolution: (d["printer_resolution"] as? String) ?? def.printerResolution,
-        convertSpotToProcess: (d["convert_spot_to_process"] as? Bool) ?? def.convertSpotToProcess,
-        overprintBlack: (d["overprint_black"] as? Bool) ?? def.overprintBlack,
+        convertSpotToProcess: jsonBool(d["convert_spot_to_process"]) ?? def.convertSpotToProcess,
+        overprintBlack: jsonBool(d["overprint_black"]) ?? def.overprintBlack,
         inks: inks
     )
 }
@@ -1790,19 +1802,19 @@ private func parseMarksAndBleed(_ v: Any?) -> MarksAndBleed {
     guard let d = v as? [String: Any] else { return .default }
     let def = MarksAndBleed.default
     return MarksAndBleed(
-        allPrinterMarks: (d["all_printer_marks"] as? Bool) ?? def.allPrinterMarks,
-        trimMarks: (d["trim_marks"] as? Bool) ?? def.trimMarks,
-        registrationMarks: (d["registration_marks"] as? Bool) ?? def.registrationMarks,
-        colorBars: (d["color_bars"] as? Bool) ?? def.colorBars,
-        pageInformation: (d["page_information"] as? Bool) ?? def.pageInformation,
+        allPrinterMarks: jsonBool(d["all_printer_marks"]) ?? def.allPrinterMarks,
+        trimMarks: jsonBool(d["trim_marks"]) ?? def.trimMarks,
+        registrationMarks: jsonBool(d["registration_marks"]) ?? def.registrationMarks,
+        colorBars: jsonBool(d["color_bars"]) ?? def.colorBars,
+        pageInformation: jsonBool(d["page_information"]) ?? def.pageInformation,
         printerMarkType: PrinterMarkType(rawValue: (d["printer_mark_type"] as? String) ?? "") ?? def.printerMarkType,
-        trimMarkWeight: (d["trim_mark_weight"] as? NSNumber)?.doubleValue ?? def.trimMarkWeight,
-        markOffset: (d["mark_offset"] as? NSNumber)?.doubleValue ?? def.markOffset,
-        useDocumentBleed: (d["use_document_bleed"] as? Bool) ?? def.useDocumentBleed,
-        bleedTop: (d["bleed_top"] as? NSNumber)?.doubleValue ?? def.bleedTop,
-        bleedRight: (d["bleed_right"] as? NSNumber)?.doubleValue ?? def.bleedRight,
-        bleedBottom: (d["bleed_bottom"] as? NSNumber)?.doubleValue ?? def.bleedBottom,
-        bleedLeft: (d["bleed_left"] as? NSNumber)?.doubleValue ?? def.bleedLeft
+        trimMarkWeight: jsonDouble(d["trim_mark_weight"]) ?? def.trimMarkWeight,
+        markOffset: jsonDouble(d["mark_offset"]) ?? def.markOffset,
+        useDocumentBleed: jsonBool(d["use_document_bleed"]) ?? def.useDocumentBleed,
+        bleedTop: jsonDouble(d["bleed_top"]) ?? def.bleedTop,
+        bleedRight: jsonDouble(d["bleed_right"]) ?? def.bleedRight,
+        bleedBottom: jsonDouble(d["bleed_bottom"]) ?? def.bleedBottom,
+        bleedLeft: jsonDouble(d["bleed_left"]) ?? def.bleedLeft
     )
 }
 
@@ -1816,26 +1828,26 @@ private func parsePrintPreferences(_ v: Any?) -> PrintPreferences {
     return PrintPreferences(
         presetName: (d["preset_name"] as? String) ?? def.presetName,
         printerName: printer,
-        copies: (d["copies"] as? NSNumber)?.intValue ?? def.copies,
-        collate: (d["collate"] as? Bool) ?? def.collate,
-        reverseOrder: (d["reverse_order"] as? Bool) ?? def.reverseOrder,
+        copies: jsonInt(d["copies"]) ?? def.copies,
+        collate: jsonBool(d["collate"]) ?? def.collate,
+        reverseOrder: jsonBool(d["reverse_order"]) ?? def.reverseOrder,
         artboardRangeMode: ArtboardRangeMode(rawValue: (d["artboard_range_mode"] as? String) ?? "") ?? def.artboardRangeMode,
         artboardRange: (d["artboard_range"] as? String) ?? def.artboardRange,
-        ignoreArtboards: (d["ignore_artboards"] as? Bool) ?? def.ignoreArtboards,
-        skipBlankArtboards: (d["skip_blank_artboards"] as? Bool) ?? def.skipBlankArtboards,
+        ignoreArtboards: jsonBool(d["ignore_artboards"]) ?? def.ignoreArtboards,
+        skipBlankArtboards: jsonBool(d["skip_blank_artboards"]) ?? def.skipBlankArtboards,
         mediaSize: MediaSize(rawValue: (d["media_size"] as? String) ?? "") ?? def.mediaSize,
-        mediaWidth: (d["media_width"] as? NSNumber)?.doubleValue ?? def.mediaWidth,
-        mediaHeight: (d["media_height"] as? NSNumber)?.doubleValue ?? def.mediaHeight,
+        mediaWidth: jsonDouble(d["media_width"]) ?? def.mediaWidth,
+        mediaHeight: jsonDouble(d["media_height"]) ?? def.mediaHeight,
         orientation: Orientation(rawValue: (d["orientation"] as? String) ?? "") ?? def.orientation,
-        autoRotate: (d["auto_rotate"] as? Bool) ?? def.autoRotate,
-        transverse: (d["transverse"] as? Bool) ?? def.transverse,
+        autoRotate: jsonBool(d["auto_rotate"]) ?? def.autoRotate,
+        transverse: jsonBool(d["transverse"]) ?? def.transverse,
         printLayers: PrintLayers(rawValue: (d["print_layers"] as? String) ?? "") ?? def.printLayers,
-        placementX: (d["placement_x"] as? NSNumber)?.doubleValue ?? def.placementX,
-        placementY: (d["placement_y"] as? NSNumber)?.doubleValue ?? def.placementY,
+        placementX: jsonDouble(d["placement_x"]) ?? def.placementX,
+        placementY: jsonDouble(d["placement_y"]) ?? def.placementY,
         scalingMode: ScalingMode(rawValue: (d["scaling_mode"] as? String) ?? "") ?? def.scalingMode,
-        customScale: (d["custom_scale"] as? NSNumber)?.doubleValue ?? def.customScale,
-        tileOverlapH: (d["tile_overlap_h"] as? NSNumber)?.doubleValue ?? def.tileOverlapH,
-        tileOverlapV: (d["tile_overlap_v"] as? NSNumber)?.doubleValue ?? def.tileOverlapV,
+        customScale: jsonDouble(d["custom_scale"]) ?? def.customScale,
+        tileOverlapH: jsonDouble(d["tile_overlap_h"]) ?? def.tileOverlapH,
+        tileOverlapV: jsonDouble(d["tile_overlap_v"]) ?? def.tileOverlapV,
         tileRange: (d["tile_range"] as? String) ?? def.tileRange,
         marksAndBleed: parseMarksAndBleed(d["marks_and_bleed"]),
         output: parseOutput(d["output"]),
@@ -1857,7 +1869,7 @@ package func testJsonToDocument(_ json: String) -> Document {
         guard case .layer(let l) = elem else { fatalError("Expected layer element") }
         return l
     }
-    let selectedLayer = (v["selected_layer"] as? NSNumber)?.intValue ?? 0
+    let selectedLayer = jsonInt(v["selected_layer"]) ?? 0
     let selection = parseSelection(v["selection"])
     let artboards = parseArtboards(v["artboards"])
     let artboardOptions = parseArtboardOptions(v["artboard_options"])

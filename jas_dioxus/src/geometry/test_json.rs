@@ -3750,6 +3750,25 @@ mod detach_corpus_tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    #[test]
+    fn lenient_gradient_json_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_gradients/lenient_json.json"));
+        let data: Value = serde_json::from_str(raw).expect("valid lenient_json.json");
+        let cases = data["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 6);
+        let mut wrong = Vec::new();
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let g = super::parse_gradient(&c["read"]).expect("a gradient");
+            let got = super::gradient_json(&g);
+            let want = c["written"].as_str().unwrap();
+            if got != want {
+                wrong.push(format!("{name}:\n  got ={got}\n  want={want}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// Shared Detach parity corpus (`test_fixtures/algorithms/detach.json`).
     /// Reference twin: `workspace_interpreter/tests/test_detach_corpus.py`.
     /// Swift twin: `JasSwift/Tests/Geometry/DetachCorpusTests.swift`.
