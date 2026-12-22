@@ -6172,7 +6172,7 @@ fn is_valid_css_geometry_length(raw: &str, non_negative: bool) -> bool {
     let unit = &s[i..];
     matches!(
         unit.to_ascii_lowercase().as_str(),
-        "" | "px" | "in" | "cm" | "mm" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%"
+        "" | "px" | "in" | "cm" | "mm" | "q" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%"
     )
 }
 
@@ -6306,7 +6306,21 @@ fn strip_css_comments(s: &str) -> String {
     out
 }
 
-/// Split a CSS declaration list on `;` outside quoted strings and parentheses.
+/// Advance `i` past a CSS backslash escape at `bytes[i] == b'\\'`
+/// (handling `\r\n` as a single newline per CSS Syntax 3 §3.3, and keeping
+/// UTF-8 char boundaries intact).
+fn skip_css_escape(s: &str, i: usize) -> usize {
+    let b = s.as_bytes();
+    if i + 2 < b.len() && b[i + 1] == b'\r' && b[i + 2] == b'\n' {
+        i + 3
+    } else if i + 1 < b.len() {
+        i + 1 + s[i + 1..].chars().next().map_or(0, char::len_utf8)
+    } else {
+        b.len()
+    }
+}
+
+/// Split a CSS declaration list on `;` outside quoted strings, escapes, and parentheses.
 fn split_css_declarations(body: &str) -> Vec<String> {
     let clean = strip_css_comments(body);
     let b = clean.as_bytes();
@@ -6317,6 +6331,7 @@ fn split_css_declarations(body: &str) -> Vec<String> {
     let mut paren = 0usize;
     while i < n {
         match b[i] {
+            b'\\' => i = skip_css_escape(&clean, i),
             b'\'' | b'"' => i = css_string_end(&clean, i),
             b'(' => { paren += 1; i += 1; }
             b')' => { paren = paren.saturating_sub(1); i += 1; }
@@ -6332,6 +6347,32 @@ fn split_css_declarations(body: &str) -> Vec<String> {
     items
 }
 
+/// Strip trailing `!important` only when `!` is at top level (outside quotes,
+/// escapes, and `(...)`).
+fn strip_top_level_important(value: &str) -> (&str, bool) {
+    let b = value.as_bytes();
+    let n = b.len();
+    let mut i = 0;
+    let mut paren = 0usize;
+    let mut last_bang: Option<usize> = None;
+    while i < n {
+        match b[i] {
+            b'\\' => i = skip_css_escape(value, i),
+            b'\'' | b'"' => i = css_string_end(value, i),
+            b'(' => { paren += 1; i += 1; }
+            b')' => { paren = paren.saturating_sub(1); i += 1; }
+            b'!' if paren == 0 => { last_bang = Some(i); i += 1; }
+            _ => i += 1,
+        }
+    }
+    if let Some(bang) = last_bang
+        && trim_svg_ws(&value[bang + 1..]).eq_ignore_ascii_case("important")
+    {
+        return (trim_svg_ws(&value[..bang]), true);
+    }
+    (value, false)
+}
+
 /// `prop: value; ...` — the body of a rule, or an inline `style`. Keeps only
 /// presentation properties; property names are case-insensitive.
 fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
@@ -6339,14 +6380,7 @@ fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
     for item in split_css_declarations(body) {
         let Some(colon) = item.find(':') else { continue };
         let prop = trim_svg_ws(&item[..colon]).to_ascii_lowercase();
-        let mut value = trim_svg_ws(&item[colon + 1..]);
-        let mut important = false;
-        if let Some(bang) = value.rfind('!')
-            && trim_svg_ws(&value[bang + 1..]).eq_ignore_ascii_case("important")
-        {
-            important = true;
-            value = trim_svg_ws(&value[..bang]);
-        }
+        let (value, important) = strip_top_level_important(trim_svg_ws(&item[colon + 1..]));
         if value.is_empty()
             || (!PRESENTATION_PROPERTIES.contains(&prop.as_str())
                 && !GEOMETRY_PROPERTIES.contains(&prop.as_str()))
@@ -6405,18 +6439,22 @@ fn parse_selector(sel: &str) -> Option<(Vec<CssStep>, usize)> {
     }
 }
 
-/// Find matching `}` for `s[open] == '{'`, skipping quoted strings.
-/// Returns `(body_end, next_start)`. Unclosed blocks auto-close at EOF.
+/// Find matching `}` for `s[open] == '{'`, skipping quoted strings, escapes,
+/// and `(...)` blocks. Returns `(body_end, next_start)`. Unclosed blocks auto-close at EOF.
 fn find_css_block_end(s: &str, open: usize) -> (usize, usize) {
     let b = s.as_bytes();
     let n = b.len();
     let mut depth = 1usize;
+    let mut paren = 0usize;
     let mut i = open + 1;
     while i < n {
         match b[i] {
+            b'\\' => i = skip_css_escape(s, i),
             b'\'' | b'"' => i = css_string_end(s, i),
-            b'{' => { depth += 1; i += 1; }
-            b'}' => {
+            b'(' => { paren += 1; i += 1; }
+            b')' => { paren = paren.saturating_sub(1); i += 1; }
+            b'{' if paren == 0 => { depth += 1; i += 1; }
+            b'}' if paren == 0 => {
                 depth -= 1;
                 if depth == 0 {
                     return (i, i + 1);
@@ -6468,6 +6506,7 @@ fn parse_stylesheet(text: &str) -> Vec<CssRule> {
         let mut open = None;
         while i < b.len() {
             match b[i] {
+                b'\\' => i = skip_css_escape(rest, i),
                 b'\'' | b'"' => i = css_string_end(rest, i),
                 b'{' => { open = Some(i); break; }
                 _ => i += 1,
@@ -12647,7 +12686,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 67);
+        assert!(cases.len() >= 89);
         each_twin(cases);
     }
 
