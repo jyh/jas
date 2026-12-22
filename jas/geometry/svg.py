@@ -2093,8 +2093,8 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
         r = _len_usu("r", 0.5, vp_diag)
     else:
         r = _num_obb("r", 0.5) * max(bw, bh)
-    aspect_ratio = min(max(100.0 * r / half, 1.0), 1000.0) if half > 0.0 else 100.0
-    return Gradient(type=GradientType.RADIAL, angle=0.0, aspect_ratio=aspect_ratio, stops=tuple(stops))
+    radius = min(max(100.0 * r / half, 1.0), 1000.0) if half > 0.0 else 100.0
+    return Gradient(type=GradientType.RADIAL, radius=radius, stops=tuple(stops))
 
 
 def _attach_std_gradients(here: dict[str, str], elem: Element) -> Element:

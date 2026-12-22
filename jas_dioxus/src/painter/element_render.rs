@@ -1939,7 +1939,7 @@ fn resolve_gradient(g: &Gradient, bbox: (f64, f64, f64, f64)) -> Option<Brush> {
         GradientType::Radial => {
             let cx = bx + bw / 2.0;
             let cy = by + bh / 2.0;
-            let r = (bw.max(bh) / 2.0) * (g.aspect_ratio / 100.0).max(0.01);
+            let r = g.circle_radius(bw, bh);
             Some(Brush::Radial(RadialGradient { x0: cx, y0: cy, r0: 0.0, x1: cx, y1: cy, r1: r, stops }))
         }
         GradientType::Freeform => None,

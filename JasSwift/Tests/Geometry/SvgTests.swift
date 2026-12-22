@@ -2333,9 +2333,9 @@ private func everyFieldTspan() -> Tspan {
             }
         } else {
             #expect(g.type == .radial, "\(name): expected radial")
-            let wantAr = try #require(c["expected_aspect_ratio"] as? Double)
-            #expect(abs(g.aspectRatio - wantAr) < 1e-1,
-                    "\(name): aspectRatio=\(g.aspectRatio), expected \(wantAr)")
+            let want = try #require(c["expected_radius"] as? Double)
+            #expect(abs(g.radius - want) < 1e-1, "\(name): radius=\(g.radius), expected \(want)")
+            #expect(g.aspectRatio == 100, "\(name): a circle")
         }
     }
 }

@@ -278,6 +278,8 @@ func gradientJson(_ g: Gradient) -> String {
         so.num("opacity", s.opacity)
         return so.build()
     }))
+    for (key, value) in g.placed { o.num(key, value) }
+    if g.spreadMethod != .pad { o.str("spread_method", g.spreadMethod.rawValue) }
     o.str("stroke_sub_mode", g.strokeSubMode.rawValue)
     o.str("type", g.type.rawValue)
     return o.build()
@@ -1168,7 +1170,14 @@ func parseGradient(_ v: Any?) -> Gradient? {
         method: GradientMethod(rawValue: d["method"] as? String ?? "classic") ?? .classic,
         dither: d["dither"] as? Bool ?? false,
         strokeSubMode: StrokeSubMode(rawValue: d["stroke_sub_mode"] as? String ?? "within") ?? .within,
-        stops: stops, nodes: nodes)
+        stops: stops, nodes: nodes,
+        radius: (d["radius"] as? NSNumber)?.doubleValue ?? 100,
+        centerX: (d["center_x"] as? NSNumber)?.doubleValue ?? 0.5,
+        centerY: (d["center_y"] as? NSNumber)?.doubleValue ?? 0.5,
+        focusX: (d["focus_x"] as? NSNumber)?.doubleValue,
+        focusY: (d["focus_y"] as? NSNumber)?.doubleValue,
+        spreadMethod: SpreadMethod(rawValue: d["spread_method"] as? String ?? "pad") ?? .pad
+    ).fromBefore(saysRadius: d["radius"] is NSNumber)
 }
 
 private func parseMask(_ v: Any?) -> Mask? {

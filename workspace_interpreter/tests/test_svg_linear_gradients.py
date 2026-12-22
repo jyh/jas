@@ -67,6 +67,7 @@ def test_svg_linear_gradients_corpus():
                     )
         else:
             assert grad.type == GradientType.RADIAL, f"{name}: expected radial, got {grad.type}"
-            assert abs(grad.aspect_ratio - c["expected_aspect_ratio"]) < 1e-1, (
-                f"{name}: aspect_ratio={grad.aspect_ratio:.4f}, expected {c['expected_aspect_ratio']:.4f}"
+            assert grad.aspect_ratio == 100.0, f"{name}: a circle"
+            assert abs(grad.radius - c["expected_radius"]) < 1e-1, (
+                f"{name}: radius={grad.radius:.4f}, expected {c['expected_radius']:.4f}"
             )

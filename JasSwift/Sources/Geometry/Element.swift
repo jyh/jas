@@ -647,6 +647,14 @@ public enum StrokeSubMode: String, Codable, Equatable, Hashable {
     case across
 }
 
+/// What a linear or a radial gradient does past its last stop, as SVG's
+/// `spreadMethod`. See GRADIENT.md.
+public enum SpreadMethod: String, Codable, Equatable, Hashable {
+    case pad
+    case reflect
+    case `repeat`
+}
+
 /// A single color stop inside a linear/radial gradient.
 ///
 /// `color` is stored as a hex string ("#rrggbb") for wire-format
@@ -702,22 +710,82 @@ public struct GradientNode: Codable, Equatable, Hashable {
 
 /// A gradient value usable as a fill or stroke. See GRADIENT.md §Document model.
 public struct Gradient: Codable, Equatable, Hashable {
-    public let type: GradientType
-    public let angle: Double
-    public let aspectRatio: Double
-    public let method: GradientMethod
-    public let dither: Bool
-    public let strokeSubMode: StrokeSubMode
-    public let stops: [GradientStop]
-    public let nodes: [GradientNode]
+    // Each is a `var`, so that a gradient with one thing changed is a copy with
+    // that thing set. One built again from its parts loses the part that was
+    // added last.
+    public var type: GradientType
+    public var angle: Double
+    /// A radial's second half-axis, in percent of its first (`radius`).
+    public var aspectRatio: Double
+    public var method: GradientMethod
+    public var dither: Bool
+    public var strokeSubMode: StrokeSubMode
+    public var stops: [GradientStop]
+    public var nodes: [GradientNode]
+    /// A radial's first half-axis, in percent of half the longer side of the
+    /// box (GRADIENT.md, *Where a radial stands*).
+    public var radius: Double
+    /// A radial's centre, as fractions of the box.
+    public var centerX: Double
+    public var centerY: Double
+    /// Where a radial's first stop is, as fractions of the box; nil is the
+    /// centre.
+    public var focusX: Double?
+    public var focusY: Double?
+    /// What a linear or a radial does past its last stop.
+    public var spreadMethod: SpreadMethod
 
     public init(type: GradientType = .linear, angle: Double = 0, aspectRatio: Double = 100,
                 method: GradientMethod = .classic, dither: Bool = false,
                 strokeSubMode: StrokeSubMode = .within,
-                stops: [GradientStop] = [], nodes: [GradientNode] = []) {
+                stops: [GradientStop] = [], nodes: [GradientNode] = [],
+                radius: Double = 100, centerX: Double = 0.5, centerY: Double = 0.5,
+                focusX: Double? = nil, focusY: Double? = nil, spreadMethod: SpreadMethod = .pad) {
         self.type = type; self.angle = angle; self.aspectRatio = aspectRatio
         self.method = method; self.dither = dither; self.strokeSubMode = strokeSubMode
         self.stops = stops; self.nodes = nodes
+        self.radius = radius; self.centerX = centerX; self.centerY = centerY
+        self.focusX = focusX; self.focusY = focusY; self.spreadMethod = spreadMethod
+    }
+
+    /// This gradient with other stops, and nothing else changed.
+    func with(stops: [GradientStop]) -> Gradient {
+        var g = self
+        g.stops = stops
+        return g
+    }
+
+    /// The numbers of a radial's place that are written: each that is not its
+    /// default, and the radius of an oval always. A radial with an aspect ratio
+    /// and no radius is one from before there was a radius (`fromBefore`).
+    var placed: [(String, Double)] {
+        let oval = type == .radial && aspectRatio != 100
+        var out: [(String, Double)] = []
+        if radius != 100 || oval { out.append(("radius", radius)) }
+        if centerX != 0.5 { out.append(("center_x", centerX)) }
+        if centerY != 0.5 { out.append(("center_y", centerY)) }
+        if let x = focusX { out.append(("focus_x", x)) }
+        if let y = focusY { out.append(("focus_y", y)) }
+        return out
+    }
+
+    /// This gradient as it was meant. Until 2026-12 a radial's aspect ratio was
+    /// its radius, and nothing drew its angle (GRADIENT.md, *A file from
+    /// before*).
+    func fromBefore(saysRadius: Bool) -> Gradient {
+        guard !saysRadius, type == .radial, aspectRatio != 100 else { return self }
+        var g = self
+        g.radius = aspectRatio
+        g.aspectRatio = 100
+        g.angle = 0
+        return g
+    }
+
+    /// The radius of the circle that a radial is drawn as on a box `w` by `h`.
+    /// The oval is not drawn yet: its two numbers make one circle, as they did
+    /// when they were one (GRADIENT.md, the four steps).
+    func circleRadius(_ w: Double, _ h: Double) -> Double {
+        (max(w, h) / 2) * max(radius / 100 * aspectRatio / 100, 0.01)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -729,6 +797,12 @@ public struct Gradient: Codable, Equatable, Hashable {
         case strokeSubMode = "stroke_sub_mode"
         case stops
         case nodes
+        case radius
+        case centerX = "center_x"
+        case centerY = "center_y"
+        case focusX = "focus_x"
+        case focusY = "focus_y"
+        case spreadMethod = "spread_method"
     }
 
     public init(from decoder: Decoder) throws {
@@ -741,6 +815,14 @@ public struct Gradient: Codable, Equatable, Hashable {
         strokeSubMode = try c.decodeIfPresent(StrokeSubMode.self, forKey: .strokeSubMode) ?? .within
         stops = try c.decodeIfPresent([GradientStop].self, forKey: .stops) ?? []
         nodes = try c.decodeIfPresent([GradientNode].self, forKey: .nodes) ?? []
+        let said = try c.decodeIfPresent(Double.self, forKey: .radius)
+        radius = said ?? 100
+        centerX = try c.decodeIfPresent(Double.self, forKey: .centerX) ?? 0.5
+        centerY = try c.decodeIfPresent(Double.self, forKey: .centerY) ?? 0.5
+        focusX = try c.decodeIfPresent(Double.self, forKey: .focusX)
+        focusY = try c.decodeIfPresent(Double.self, forKey: .focusY)
+        spreadMethod = try c.decodeIfPresent(SpreadMethod.self, forKey: .spreadMethod) ?? .pad
+        self = fromBefore(saysRadius: said != nil)
     }
 }
 

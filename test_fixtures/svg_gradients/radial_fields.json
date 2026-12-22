@@ -1,0 +1,90 @@
+{
+  "_doc": "Where a radial stands and how far a gradient goes (transcripts/GRADIENT.md): how the canonical gradient is read and written. Each case is a gradient as a file holds it (`read`), what its fields are then (`fields`), and the canonical text that is written of it (`written`). Worked out by hand from the page's rule; no port wrote any of it. Read by Rust, Swift and the reference.",
+  "count": 14,
+  "cases": [
+    {
+      "name": "a plain radial keeps its bytes",
+      "read": {"angle": 0.0, "aspect_ratio": 100.0, "dither": false, "method": "classic", "nodes": [], "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 0.0, "aspect_ratio": 100.0, "radius": 100.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "an old radial's aspect ratio was its radius, and its angle turned nothing",
+      "read": {"angle": 45.0, "aspect_ratio": 150.0, "dither": false, "method": "classic", "nodes": [], "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 0.0, "aspect_ratio": 100.0, "radius": 150.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"radius\":150.0,\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "an old radial that is a full circle keeps the angle it says",
+      "read": {"angle": 45.0, "aspect_ratio": 100.0, "dither": false, "method": "classic", "nodes": [], "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 45.0, "aspect_ratio": 100.0, "radius": 100.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":45.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "a linear is not a radial: its aspect ratio stays, and no radius is written",
+      "read": {"angle": 30.0, "aspect_ratio": 150.0, "dither": false, "method": "classic", "nodes": [], "stops": [], "stroke_sub_mode": "within", "type": "linear"},
+      "fields": {"angle": 30.0, "aspect_ratio": 150.0, "radius": 100.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":30.0,\"aspect_ratio\":150.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"linear\"}"
+    },
+    {
+      "name": "a freeform is not a radial either",
+      "read": {"angle": 10.0, "aspect_ratio": 70.0, "dither": false, "method": "points", "nodes": [], "stops": [], "stroke_sub_mode": "within", "type": "freeform"},
+      "fields": {"angle": 10.0, "aspect_ratio": 70.0, "radius": 100.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":10.0,\"aspect_ratio\":70.0,\"dither\":false,\"method\":\"points\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"freeform\"}"
+    },
+    {
+      "name": "an oval says its radius, though it is the default, so that it is not taken for an old one",
+      "read": {"angle": 30.0, "aspect_ratio": 50.0, "dither": false, "method": "classic", "nodes": [], "radius": 100.0, "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 30.0, "aspect_ratio": 50.0, "radius": 100.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":30.0,\"aspect_ratio\":50.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"radius\":100.0,\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "a small oval",
+      "read": {"angle": -60.0, "aspect_ratio": 25.0, "dither": false, "method": "classic", "nodes": [], "radius": 80.0, "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": -60.0, "aspect_ratio": 25.0, "radius": 80.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":-60.0,\"aspect_ratio\":25.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"radius\":80.0,\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "a circle of another radius",
+      "read": {"angle": 0.0, "aspect_ratio": 100.0, "dither": false, "method": "classic", "nodes": [], "radius": 40.0, "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 0.0, "aspect_ratio": 100.0, "radius": 40.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"radius\":40.0,\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "a centre moved one way writes that one alone",
+      "read": {"angle": 0.0, "aspect_ratio": 100.0, "center_x": 0.25, "dither": false, "method": "classic", "nodes": [], "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 0.0, "aspect_ratio": 100.0, "radius": 100.0, "center_x": 0.25, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"center_x\":0.25,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "a centre outside the box, moved the other way",
+      "read": {"angle": 0.0, "aspect_ratio": 100.0, "center_y": -0.75, "dither": false, "method": "classic", "nodes": [], "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 0.0, "aspect_ratio": 100.0, "radius": 100.0, "center_x": 0.5, "center_y": -0.75, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"center_y\":-0.75,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "a focus, one half of it in the middle of the box",
+      "read": {"angle": 0.0, "aspect_ratio": 100.0, "center_x": 0.25, "dither": false, "focus_x": 0.5, "focus_y": 0.125, "method": "classic", "nodes": [], "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 0.0, "aspect_ratio": 100.0, "radius": 100.0, "center_x": 0.25, "center_y": 0.5, "focus_x": 0.5, "focus_y": 0.125, "spread_method": "pad"},
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"center_x\":0.25,\"dither\":false,\"focus_x\":0.5,\"focus_y\":0.125,\"method\":\"classic\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "a linear that mirrors",
+      "read": {"angle": 90.0, "aspect_ratio": 100.0, "dither": false, "method": "classic", "nodes": [], "spread_method": "reflect", "stops": [], "stroke_sub_mode": "within", "type": "linear"},
+      "fields": {"angle": 90.0, "aspect_ratio": 100.0, "radius": 100.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "reflect"},
+      "written": "{\"angle\":90.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"spread_method\":\"reflect\",\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"linear\"}"
+    },
+    {
+      "name": "everything at once, on a radial that repeats",
+      "read": {"angle": 15.0, "aspect_ratio": 60.0, "center_x": 0.3, "center_y": 0.7, "dither": true, "focus_x": 0.4, "focus_y": 0.6, "method": "smooth", "nodes": [], "radius": 120.0, "spread_method": "repeat", "stops": [], "stroke_sub_mode": "along", "type": "radial"},
+      "fields": {"angle": 15.0, "aspect_ratio": 60.0, "radius": 120.0, "center_x": 0.3, "center_y": 0.7, "focus_x": 0.4, "focus_y": 0.6, "spread_method": "repeat"},
+      "written": "{\"angle\":15.0,\"aspect_ratio\":60.0,\"center_x\":0.3,\"center_y\":0.7,\"dither\":true,\"focus_x\":0.4,\"focus_y\":0.6,\"method\":\"smooth\",\"nodes\":[],\"radius\":120.0,\"spread_method\":\"repeat\",\"stops\":[],\"stroke_sub_mode\":\"along\",\"type\":\"radial\"}"
+    },
+    {
+      "name": "a spread nobody knows is a pad",
+      "read": {"angle": 0.0, "aspect_ratio": 100.0, "dither": false, "method": "classic", "nodes": [], "spread_method": "wrap", "stops": [], "stroke_sub_mode": "within", "type": "radial"},
+      "fields": {"angle": 0.0, "aspect_ratio": 100.0, "radius": 100.0, "center_x": 0.5, "center_y": 0.5, "focus_x": null, "focus_y": null, "spread_method": "pad"},
+      "written": "{\"angle\":0.0,\"aspect_ratio\":100.0,\"dither\":false,\"method\":\"classic\",\"nodes\":[],\"stops\":[],\"stroke_sub_mode\":\"within\",\"type\":\"radial\"}"
+    }
+  ]
+}

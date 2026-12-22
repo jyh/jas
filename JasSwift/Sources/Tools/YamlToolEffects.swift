@@ -1889,15 +1889,9 @@ private func remapFragmentLinearGradients(
 ) -> Path {
     func remapped(_ g: Gradient?) -> Gradient? {
         guard let g = g, g.type == .linear else { return g }
-        // Gradient's properties are `let`, so this is a full rebuild rather
-        // than a field write. Every field but `stops` is forwarded verbatim.
-        return Gradient(type: g.type, angle: g.angle,
-                        aspectRatio: g.aspectRatio, method: g.method,
-                        dither: g.dither, strokeSubMode: g.strokeSubMode,
-                        stops: remapLinearStops(g.stops, angleDeg: g.angle,
-                                                parent: parent,
-                                                fragment: fragment),
-                        nodes: g.nodes)
+        return g.with(stops: remapLinearStops(g.stops, angleDeg: g.angle,
+                                              parent: parent,
+                                              fragment: fragment))
     }
     return Path(d: frag.d, fill: frag.fill, stroke: frag.stroke,
                 widthPoints: frag.widthPoints,

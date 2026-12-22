@@ -489,6 +489,14 @@ pub(crate) fn gradient_json(g: &Gradient) -> String {
         s_o.build()
     }).collect();
     o.raw("stops", json_array(&stops));
+    for (key, value) in g.placed() {
+        o.num(key, value);
+    }
+    match g.spread_method {
+        SpreadMethod::Pad => {}
+        SpreadMethod::Reflect => o.str_val("spread_method", "reflect"),
+        SpreadMethod::Repeat => o.str_val("spread_method", "repeat"),
+    }
     o.str_val("stroke_sub_mode", stroke_sub_mode_str(g.stroke_sub_mode));
     o.str_val("type", gradient_type_str(g.gtype));
     o.build()
@@ -1653,7 +1661,17 @@ pub(crate) fn parse_gradient(v: &serde_json::Value) -> Option<Box<Gradient>> {
             opacity: n["opacity"].as_f64().unwrap_or(100.0),
             spread: n["spread"].as_f64().unwrap_or(25.0),
         }).collect(),
-    }))
+        radius: v["radius"].as_f64().unwrap_or(100.0),
+        center_x: v["center_x"].as_f64().unwrap_or(0.5),
+        center_y: v["center_y"].as_f64().unwrap_or(0.5),
+        focus_x: v["focus_x"].as_f64(),
+        focus_y: v["focus_y"].as_f64(),
+        spread_method: match v["spread_method"].as_str().unwrap_or("pad") {
+            "reflect" => SpreadMethod::Reflect,
+            "repeat" => SpreadMethod::Repeat,
+            _ => SpreadMethod::Pad,
+        },
+    }.from_before(!v["radius"].is_null())))
 }
 
 fn parse_mask(v: &serde_json::Value) -> Option<Box<Mask>> {
@@ -3596,6 +3614,41 @@ mod detach_corpus_tests {
             }
             _ => Some(format!("{path}: got {got}, expected {expected}")),
         }
+    }
+
+    /// Where a radial stands and how far a gradient goes
+    /// (`svg_gradients/radial_fields.json`, GRADIENT.md): how the canonical
+    /// gradient is read and written.
+    /// Reference twin: `workspace_interpreter/tests/test_radial_fields.py`.
+    /// Swift twin: `JasSwift/Tests/Geometry/RadialFieldsTests.swift`.
+    #[test]
+    fn radial_fields_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_gradients/radial_fields.json"));
+        let data: Value = serde_json::from_str(raw).expect("the corpus is JSON");
+        let cases = data["cases"].as_array().expect("cases");
+        assert_eq!((cases.len(), data["count"].as_u64()), (14, Some(14)));
+        let mut wrong = Vec::new();
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let g = super::parse_gradient(&c["read"]).expect("a gradient");
+            let fields = serde_json::json!({
+                "angle": g.angle, "aspect_ratio": g.aspect_ratio, "radius": g.radius,
+                "center_x": g.center_x, "center_y": g.center_y,
+                "focus_x": g.focus_x, "focus_y": g.focus_y, "spread_method": g.spread_method,
+            });
+            if fields != c["fields"] {
+                wrong.push(format!("{name}: read {fields}"));
+            }
+            let written = super::gradient_json(&g);
+            if written != c["written"].as_str().unwrap() {
+                wrong.push(format!("{name}: wrote {written}"));
+            }
+            // What is written is read as the same gradient, and not as an old one.
+            if super::parse_gradient(&serde_json::from_str(&written).unwrap()) != Some(g) {
+                wrong.push(format!("{name}: is another gradient when it is read again"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// Shared Detach parity corpus (`test_fixtures/algorithms/detach.json`).
