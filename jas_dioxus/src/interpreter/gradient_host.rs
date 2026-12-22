@@ -1075,7 +1075,7 @@ mod tests {
         let edits: Vec<(&str, Edit)> = vec![
             ("the slider's list", Box::new(|m| assert!(apply_stops(m, true, &stops_to_json(&seed_gradient(None).stops))))),
             ("a stop's opacity", Box::new(|m| { apply_stop_edit(m, true, "opacity", &json!(33.0), 1).unwrap(); })),
-            ("a midpoint", Box::new(|m| apply_midpoint_edit(m, true, &json!(20.0), 0).unwrap())),
+            ("a midpoint", Box::new(|m| apply_midpoint_edit(m, true, &json!(10.0), 0).unwrap())),
             field("gradient_type", json!("linear")),
             field("gradient_angle", json!(77.0)),
             field("gradient_aspect_ratio", json!(45.0)),

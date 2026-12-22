@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import CoreGraphics
 @testable import JasLib
 
 /// Where a radial stands and how far a gradient goes (GRADIENT.md).
@@ -71,7 +72,11 @@ private func everyFieldSet() -> Gradient {
         drawShape(ctx, shape, fill: Fill(color: .black), stroke: nil, fillGradient: g, strokeGradient: nil)
         let px = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
         // The part of the way to blue, ten and forty points from the centre.
-        return [60, 90].map { Double(px[(50 * size + $0) * 4 + 2]) / 255 }
+        func blue(_ x: Int) -> Double {
+            let at: Int = (50 * size + x) * 4 + 2
+            return Double(px[at]) / 255
+        }
+        return [blue(60), blue(90)]
     }
     let stops = [GradientStop(color: "#ff0000", location: 0), GradientStop(color: "#0000ff", location: 100)]
     // Half the box is 50, so a radius of 40 is 20 points.
@@ -95,7 +100,7 @@ private func everyFieldSet() -> Gradient {
         (gradientStopsKey, [["color": "#000000", "opacity": 100, "location": 0, "midpoint_to_next": 50],
                             ["color": "#ffffff", "opacity": 100, "location": 100, "midpoint_to_next": 50]], [:]),
         ("gradient_stop_opacity", 33.0, ["selected_stop_index": 1]),
-        (gradientMidpointKey, 20.0, ["selected_midpoint_index": 0]),
+        (gradientMidpointKey, 10.0, ["selected_midpoint_index": 0]),
         ("gradient_type", "linear", [:]), ("gradient_angle", 77.0, [:]), ("gradient_aspect_ratio", 45.0, [:]),
         ("gradient_method", "classic", [:]), ("gradient_dither", false, [:]), ("gradient_stroke_sub_mode", "within", [:]),
     ]
