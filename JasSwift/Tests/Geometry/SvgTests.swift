@@ -2340,6 +2340,24 @@ private func everyFieldTspan() -> Tspan {
     }
 }
 
+/// Shared standard SVG gradient stop-offset and cut-stop color quantization corpus
+/// (`svg_gradients/stop_offsets_and_cut_color.json`).
+@Test func svgStopOffsetsAndCutColorCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_gradients/stop_offsets_and_cut_color.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 7)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): differs from twin")
+    }
+}
+
 /// Row 606: bare `url(#id)` on fill or stroke has an empty fallback and must not
 /// print an "unrecognized SVG color value" warning to stdout.
 @Test func svgUrlPaintEmitsNoStdoutWarning() throws {

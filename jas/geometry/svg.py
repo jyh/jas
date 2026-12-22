@@ -1878,9 +1878,9 @@ def _resolve_stop_color(raw: str | None, current: tuple[RgbColor, float] | None)
 
 
 def _rgb_to_hex(r: float, g: float, b: float) -> str:
-    ri = int(round(min(max(r, 0.0), 1.0) * 255.0))
-    gi = int(round(min(max(g, 0.0), 1.0) * 255.0))
-    bi = int(round(min(max(b, 0.0), 1.0) * 255.0))
+    ri = int(math.floor(min(max(r, 0.0), 1.0) * 255.0 + 0.5))
+    gi = int(math.floor(min(max(g, 0.0), 1.0) * 255.0 + 0.5))
+    bi = int(math.floor(min(max(b, 0.0), 1.0) * 255.0 + 0.5))
     return f"#{ri:02x}{gi:02x}{bi:02x}"
 
 
@@ -1898,6 +1898,7 @@ def _collect_std_gradients(
             gid = node.get("id")
             if gid:
                 stops: list[GradientStop] = []
+                prev_off = 0.0
                 for c in node:
                     if _strip_ns(c.tag) != "stop":
                         continue
@@ -1908,10 +1909,11 @@ def _collect_std_gradients(
                         else:
                             off = float(raw_off)
                     except ValueError:
-                        continue
+                        off = 0.0
                     if not math.isfinite(off):
-                        continue
-                    off = min(max(off, 0.0), 1.0)
+                        off = 0.0
+                    off = max(min(max(off, 0.0), 1.0), prev_off)
+                    prev_off = off
                     stop_cur = _node_current_color_rgb(c, here_color)
                     c_style = _inline_style_map(c)
                     sc_raw = c_style.get("stop-color", c.get("stop-color"))
