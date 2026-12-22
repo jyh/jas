@@ -217,7 +217,7 @@ pub fn apply_render_key(model: &mut Model, fill_on_top: bool, key: &str, value: 
 
 /// A member's active-attribute gradient: its own, or the seed its solid
 /// colour (or none) promotes to.
-fn member_gradient(leaf: &crate::geometry::element::Element, fill_on_top: bool) -> Gradient {
+pub(crate) fn member_gradient(leaf: &crate::geometry::element::Element, fill_on_top: bool) -> Gradient {
     let own = if fill_on_top { leaf.fill_gradient() } else { leaf.stroke_gradient() };
     own.cloned().unwrap_or_else(|| seed_gradient(
         if fill_on_top { leaf.fill().map(|f| f.color) } else { leaf.stroke().map(|s| s.color) }))

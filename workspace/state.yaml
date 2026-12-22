@@ -7,7 +7,7 @@ state:
              type, type_on_path,
              line, rect, rounded_rect, ellipse, polygon, star, lasso,
              scale, rotate, shear,
-             hand, zoom, artboard, eyedropper]
+             hand, zoom, artboard, eyedropper, gradient]
     default: selection
     description: "Currently selected drawing tool"
 

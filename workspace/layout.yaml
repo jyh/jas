@@ -622,6 +622,36 @@ layout:
                 bind:
                   checked: 'state.active_tool == "artboard"'
 
+              # Row 6, Col 1: Gradient
+              - id: btn_gradient_slot
+                type: icon_button
+                summary: "Gradient (G)"
+                description: >
+                  Edit a gradient on the shape it paints. The one selected
+                  element that has a gradient shows its handles: the two ends
+                  of a linear's line, or a radial's centre, half-axes and
+                  focus. Drag a handle to write what it stands for; drag
+                  anywhere else to say the gradient of the selection anew.
+                  Edits the fill, or the stroke when the stroke is on top.
+                  Double-click the icon to open the Gradient panel. No
+                  long-press alternates. See GRADIENT_TOOL.md.
+                icon: "gradient"
+                grid: { row: 6, col: 1 }
+                style:
+                  size: "{{theme.sizes.tool_button}}"
+                  checked_bg: "{{theme.colors.button_checked}}"
+                  hover: { background: "{{theme.colors.button_checked}}" }
+                behavior:
+                  - event: click
+                    action: select_tool
+                    params: { tool: gradient }
+                  # Double-click is dispatched by each app's toolbar
+                  # dispatcher reading the active tool's
+                  # tool_options_panel field — see
+                  # workspace/tools/gradient.yaml.
+                bind:
+                  checked: 'state.active_tool == "gradient"'
+
           - type: spacer
             style: { height: 8 }
 

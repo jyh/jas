@@ -7775,6 +7775,10 @@
       "viewbox": "0 0 28 28",
       "svg": "<path d=\"M5,6 L18,6 L23,11 L23,23 L5,23 Z\"\n  fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"\n  stroke-linejoin=\"miter\"/>\n<polyline points=\"18,6 18,11 23,11\"\n  fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"\n  stroke-linejoin=\"miter\"/>\n"
     },
+    "gradient": {
+      "viewbox": "0 0 28 28",
+      "svg": "<rect x=\"4\" y=\"6\" width=\"5\" height=\"16\" fill=\"currentColor\" opacity=\"0.8\"/> <rect x=\"9\" y=\"6\" width=\"5\" height=\"16\" fill=\"currentColor\" opacity=\"0.5\"/> <rect x=\"14\" y=\"6\" width=\"5\" height=\"16\" fill=\"currentColor\" opacity=\"0.25\"/> <rect x=\"4\" y=\"6\" width=\"20\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/> <line x1=\"8\" y1=\"14\" x2=\"20\" y2=\"14\" stroke=\"currentColor\" stroke-width=\"2\"/> <circle cx=\"8\" cy=\"14\" r=\"2.5\" fill=\"#3c3c3c\" stroke=\"currentColor\" stroke-width=\"1.5\"/> <rect x=\"17.5\" y=\"11.5\" width=\"5\" height=\"5\" fill=\"#3c3c3c\" stroke=\"currentColor\" stroke-width=\"1.5\"/>\n"
+    },
     "paintbrush": {
       "viewbox": "0 0 256 256",
       "svg": "<path fill=\"currentColor\" d=\"M30,230 L60,255 L200,115 L165,80 Z\"/> <rect fill=\"#5f5f5b\" x=\"165\" y=\"60\" width=\"45\" height=\"30\"\n  transform=\"rotate(-45, 187, 75)\"/>\n<path fill=\"currentColor\" d=\"M195,45 Q225,20 250,40 Q255,70 225,90 Q200,90 185,65 Z\"/> <path fill=\"none\" stroke=\"#fff\" stroke-width=\"4\" stroke-linecap=\"round\"\n  d=\"M205,55 L225,82 M220,45 L238,70 M235,45 L242,75\"/>\n"
@@ -9257,6 +9261,36 @@
                   ],
                   "bind": {
                     "checked": "state.active_tool == \"artboard\""
+                  }
+                },
+                {
+                  "id": "btn_gradient_slot",
+                  "type": "icon_button",
+                  "summary": "Gradient (G)",
+                  "description": "Edit a gradient on the shape it paints. The one selected element that has a gradient shows its handles: the two ends of a linear's line, or a radial's centre, half-axes and focus. Drag a handle to write what it stands for; drag anywhere else to say the gradient of the selection anew. Edits the fill, or the stroke when the stroke is on top. Double-click the icon to open the Gradient panel. No long-press alternates. See GRADIENT_TOOL.md.\n",
+                  "icon": "gradient",
+                  "grid": {
+                    "row": 6,
+                    "col": 1
+                  },
+                  "style": {
+                    "size": "{{theme.sizes.tool_button}}",
+                    "checked_bg": "{{theme.colors.button_checked}}",
+                    "hover": {
+                      "background": "{{theme.colors.button_checked}}"
+                    }
+                  },
+                  "behavior": [
+                    {
+                      "event": "click",
+                      "action": "select_tool",
+                      "params": {
+                        "tool": "gradient"
+                      }
+                    }
+                  ],
+                  "bind": {
+                    "checked": "state.active_tool == \"gradient\""
                   }
                 }
               ]
@@ -10931,6 +10965,13 @@
       }
     },
     {
+      "key": "G",
+      "action": "select_tool",
+      "params": {
+        "tool": "gradient"
+      }
+    },
+    {
       "key": "Z",
       "action": "select_tool",
       "params": {
@@ -11045,7 +11086,8 @@
         "hand",
         "zoom",
         "artboard",
-        "eyedropper"
+        "eyedropper",
+        "gradient"
       ],
       "default": "selection",
       "description": "Currently selected drawing tool"
@@ -24289,6 +24331,299 @@
           "cache": "state.eyedropper_cache"
         }
       }
+    },
+    "gradient": {
+      "id": "gradient",
+      "cursor": "crosshair",
+      "menu_label": "Gradient Tool",
+      "shortcut": "G",
+      "tool_options_panel": "gradient",
+      "state": {
+        "mode": {
+          "default": "idle",
+          "enum": [
+            "idle",
+            "handle",
+            "pending",
+            "anew"
+          ]
+        },
+        "handle": {
+          "default": null
+        },
+        "doc_press_x": {
+          "default": 0.0
+        },
+        "doc_press_y": {
+          "default": 0.0
+        },
+        "press_x": {
+          "default": 0.0
+        },
+        "press_y": {
+          "default": 0.0
+        },
+        "cursor_x": {
+          "default": 0.0
+        },
+        "cursor_y": {
+          "default": 0.0
+        },
+        "moved": {
+          "default": false
+        }
+      },
+      "handlers": {
+        "on_enter": [
+          {
+            "set": {
+              "tool.gradient.mode": "'idle'"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.moved": "false"
+            }
+          }
+        ],
+        "on_leave": [
+          {
+            "if": "tool.gradient.moved",
+            "then": [
+              {
+                "doc.preview.clear": {}
+              },
+              {
+                "doc.snapshot.restore": {}
+              }
+            ]
+          },
+          {
+            "set": {
+              "tool.gradient.mode": "'idle'"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.moved": "false"
+            }
+          }
+        ],
+        "on_mousedown": [
+          {
+            "doc.gradient.probe_hit": {
+              "x": "event.doc_x",
+              "y": "event.doc_y",
+              "reach": "8",
+              "alt": "event.modifiers.alt"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.mode": "if tool.gradient.handle == null then 'pending' else 'handle'"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.doc_press_x": "event.doc_x"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.doc_press_y": "event.doc_y"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.press_x": "event.x"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.press_y": "event.y"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.cursor_x": "event.x"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.cursor_y": "event.y"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.moved": "false"
+            }
+          }
+        ],
+        "on_mousemove": [
+          {
+            "set": {
+              "tool.gradient.cursor_x": "event.x"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.cursor_y": "event.y"
+            }
+          },
+          {
+            "if": "tool.gradient.mode == 'pending' and (abs(event.x - tool.gradient.press_x) > 4 or abs(event.y - tool.gradient.press_y) > 4)",
+            "then": [
+              {
+                "set": {
+                  "tool.gradient.mode": "'anew'"
+                }
+              }
+            ]
+          },
+          {
+            "if": "tool.gradient.mode == 'handle' or tool.gradient.mode == 'anew'",
+            "then": [
+              {
+                "if": "tool.gradient.moved",
+                "then": [
+                  {
+                    "doc.preview.restore": {}
+                  }
+                ],
+                "else": [
+                  {
+                    "doc.snapshot": {}
+                  },
+                  {
+                    "doc.preview.capture": {}
+                  },
+                  {
+                    "set": {
+                      "tool.gradient.moved": "true"
+                    }
+                  }
+                ]
+              },
+              {
+                "doc.gradient.drag": {
+                  "handle": "tool.gradient.handle",
+                  "press_x": "tool.gradient.doc_press_x",
+                  "press_y": "tool.gradient.doc_press_y",
+                  "x": "event.doc_x",
+                  "y": "event.doc_y",
+                  "reach": "8",
+                  "shift": "event.modifiers.shift"
+                }
+              }
+            ]
+          }
+        ],
+        "on_mouseup": [
+          {
+            "if": "tool.gradient.mode == 'pending'",
+            "then": [
+              {
+                "let": {
+                  "hit": "hit_test(event.doc_x, event.doc_y, active_document.isolation_root)"
+                },
+                "in": [
+                  {
+                    "if": "hit != null",
+                    "then": [
+                      {
+                        "if": "event.modifiers.shift",
+                        "then": [
+                          {
+                            "doc.toggle_selection": "hit"
+                          }
+                        ],
+                        "else": [
+                          {
+                            "if": "not selection_contains(hit)",
+                            "then": [
+                              {
+                                "doc.set_selection": {
+                                  "paths": [
+                                    "hit"
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "if": "tool.gradient.moved",
+            "then": [
+              {
+                "doc.preview.clear": {}
+              }
+            ]
+          },
+          {
+            "set": {
+              "tool.gradient.mode": "'idle'"
+            }
+          },
+          {
+            "set": {
+              "tool.gradient.moved": "false"
+            }
+          }
+        ],
+        "on_keydown": [
+          {
+            "if": "event.key == 'Escape' and tool.gradient.mode != 'idle'",
+            "then": [
+              {
+                "if": "tool.gradient.moved",
+                "then": [
+                  {
+                    "doc.preview.clear": {}
+                  },
+                  {
+                    "doc.snapshot.restore": {}
+                  }
+                ]
+              },
+              {
+                "set": {
+                  "tool.gradient.mode": "'idle'"
+                }
+              },
+              {
+                "set": {
+                  "tool.gradient.moved": "false"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "overlay": [
+        {
+          "if": "tool.gradient.mode != 'anew'",
+          "render": {
+            "type": "gradient_handles"
+          }
+        },
+        {
+          "if": "tool.gradient.mode == 'anew'",
+          "render": {
+            "type": "gradient_line",
+            "x1": "tool.gradient.press_x",
+            "y1": "tool.gradient.press_y",
+            "x2": "tool.gradient.cursor_x",
+            "y2": "tool.gradient.cursor_y"
+          }
+        }
+      ]
     },
     "hand": {
       "id": "hand",

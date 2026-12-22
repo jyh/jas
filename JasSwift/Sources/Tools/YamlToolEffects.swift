@@ -1281,6 +1281,35 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
+    // doc.gradient.probe_hit: { x, y, reach, alt }. The Gradient tool's press
+    // (GRADIENT_TOOL.md, *Hit test*): the handle under the page point (x, y),
+    // within `reach` screen points of it, to tool.gradient.handle, or null.
+    effects["doc.gradient.probe_hit"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let p = (x: evalNumber(args["x"], store: store, ctx: ctx), y: evalNumber(args["y"], store: store, ctx: ctx))
+        let hit = gradientHandleAt(model.document, fillOnTop: store.get("fill_on_top") as? Bool ?? true, p,
+                                   reach: evalNumber(args["reach"], store: store, ctx: ctx) / model.zoomLevel,
+                                   alt: evalBool(args["alt"], store: store, ctx: ctx))
+        store.setTool("gradient", "handle", hit?.rawValue)
+        return nil
+    }
+
+    // doc.gradient.drag: { handle, press_x, press_y, x, y, reach, shift }. What
+    // a drag from the press to (x, y) says, onto the document as it was at the
+    // press. `handle` null: the drag began on none.
+    effects["doc.gradient.drag"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let n = { (k: String) in evalNumber(args[k], store: store, ctx: ctx) }
+        var handle: GradientHandle?
+        if case .string(let name) = evalExprAsValue(args["handle"], store: store, ctx: ctx) {
+            handle = GradientHandle(rawValue: name)
+        }
+        gradientDragTo(model, fillOnTop: store.get("fill_on_top") as? Bool ?? true, handle: handle,
+                       press: (n("press_x"), n("press_y")), to: (n("x"), n("y")),
+                       shift: evalBool(args["shift"], store: store, ctx: ctx), reach: n("reach") / model.zoomLevel)
+        return nil
+    }
+
     // doc.path.probe_partial_hit — { x, y, hit_radius?, shift }. Hit
     // priority: handle on selected Path (→ "handle"), any unlocked CP
     // (→ "moving_pending" plus selection update), else "marquee".

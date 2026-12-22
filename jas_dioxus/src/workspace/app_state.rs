@@ -261,6 +261,7 @@ impl TabState {
         tools.insert(ToolKind::Zoom, yaml_tool("zoom"));
         tools.insert(ToolKind::Eyedropper, yaml_tool("eyedropper"));
         tools.insert(ToolKind::Artboard, yaml_tool("artboard"));
+        tools.insert(ToolKind::Gradient, yaml_tool("gradient"));
         let mut model = model;
         // Initial centering at construction time uses Model's default
         // viewport (888x900 from layout.yaml). The first call to

@@ -204,6 +204,7 @@ func createTools() -> [Tool: CanvasTool] {
         (.blobBrush,           "blob_brush"),
         (.artboard,            "artboard"),
         (.eyedropper,          "eyedropper"),
+        (.gradient,            "gradient"),
     ]
     var registry: [Tool: CanvasTool] = [
         .typeTool:   TypeTool(),

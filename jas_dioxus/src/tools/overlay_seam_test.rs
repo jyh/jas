@@ -91,7 +91,7 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
         .filter(|id| !tool(id).spec().overlay.is_empty())
         .cloned()
         .collect();
-    assert_eq!(ids.len(), 20, "the workspace's overlay tools: {ids:?}");
+    assert_eq!(ids.len(), 21, "the workspace's overlay tools: {ids:?}");
 
     let mut drew: Vec<String> = Vec::new();
     let mut dark: Vec<String> = Vec::new();
@@ -122,7 +122,7 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
         t.on_move(&mut m, 60.0, 90.0, false, false, true);
         let dragged = overlay_of(&t, &m);
 
-        // ⛔ AND NEITHER PASS MAY LEAK A FRAME. ⚠️ FOR THESE TWENTY THIS IS A
+        // ⛔ AND NEITHER PASS MAY LEAK A FRAME. ⚠️ FOR THESE TWENTY-ONE THIS IS A
         // TRIPWIRE, NOT A PROOF: no YAML overlay opens a frame at all, so it
         // asserts 0 == 0 and a mutant that gutted `finish()` survived it. The
         // arm below is the one that actually loads it -- `type_tool` and
@@ -143,7 +143,7 @@ fn every_workspace_overlay_draws_through_the_painter_seam() {
 
     assert_eq!(
         drew,
-        ["artboard", "blob_brush", "ellipse", "interior_selection", "lasso",
+        ["artboard", "blob_brush", "ellipse", "gradient", "interior_selection", "lasso",
          "line", "paintbrush", "partial_selection", "pen", "pencil",
          "polygon", "rect", "rotate", "rounded_rect", "scale", "selection",
          "shear", "star", "zoom"],
