@@ -333,7 +333,11 @@ private func setupOneRectSelectionModel() -> Model {
         .frame(width: 240, alignment: .topLeading)
         .background(SwiftUI.Color(red: 0.22, green: 0.22, blue: 0.22))
 
-        let host = NSHostingView(rootView: view)
+        // Dark Gray is a dark appearance, and the app says so to the system
+        // (JasApp `.preferredColorScheme`). A test host has no app, and in a light
+        // appearance the system's own controls write in near black.
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
+        host.appearance = NSAppearance(named: .darkAqua)
         host.frame = NSRect(x: 0, y: 0, width: 240, height: 150)
         let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
@@ -379,9 +383,12 @@ private func setupOneRectSelectionModel() -> Model {
     let (maskedRed, maskedBlack) = try countRedAndBlack(repMasked)
     let (_, unclippedBlack) = try countRedAndBlack(repUnclipped)
     #expect(noneRed == 0, "Unselected Mac Opacity panel must have no red content pixels (got \(noneRed))")
-    #expect(noneBlack == 0, "Unselected Mac Opacity panel must have no black mask-ground pixels (got \(noneBlack))")
+    // The mask's black ground is over 500 dots. The panel's own controls may have a few
+    // near-black ones: none on one Mac, 52 on GitHub's with the same code.
+    let ground = 500
+    #expect(noneBlack < ground, "Unselected Mac Opacity panel must have no black mask ground (got \(noneBlack))")
     #expect(maskedRed > 500, "Mac Opacity content preview must paint the selected red rect (redPx=\(maskedRed))")
-    #expect(maskedBlack > 500, "Mac Opacity clipping mask preview must paint black ground (blackPx=\(maskedBlack))")
+    #expect(maskedBlack - noneBlack > ground, "Mac Opacity clipping mask preview must paint black ground (blackPx=\(maskedBlack), without a mask \(noneBlack))")
     #expect(unclippedBlack < maskedBlack / 4, "Clip-off mask preview must switch to white ground (unclippedBlack=\(unclippedBlack) vs maskedBlack=\(maskedBlack))")
     #expect(try rgbaPixels(repDisabled) != rgbaPixels(repMasked), "Disabled mask preview must dim relative to enabled mask")
 }
