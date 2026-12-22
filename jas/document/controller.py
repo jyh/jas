@@ -2298,23 +2298,29 @@ def selection_fill_summary(doc: Document) -> FillSummary:
     """Compute the fill summary for the current selection."""
     if not doc.selection:
         return FillSummaryNoSelection()
-    from geometry.element import Text, TextPath
+    from geometry.element import Text, TextPath, TransformedElem
     # A selected CONTAINER summarises the paint of its members, at any depth
     # (the read twin of map_paintable), as in the ports: reading the Group's
     # own paint reported "none" for a group whose members all carry one.
     # For Text / TextPath (TSPAN.md, Row 623), inspect every non-empty tspan's
     # effective fill so a text whose words carry differing fills reports Mixed.
+    def _leaf_fills(elem):
+        if isinstance(elem, TransformedElem):
+            out = []
+            for inner in paintable_leaves(elem.child):
+                out.extend(_leaf_fills(inner))
+            return out
+        if isinstance(elem, (Text, TextPath)):
+            non_empty = [t for t in elem.tspans if t.content]
+            return ([t.effective_fill(elem.fill) for t in non_empty]
+                    if non_empty else [elem.fill])
+        return [_element_fill(elem)]
+
     first = None
     first_set = False
     for es in doc.selection:
         for leaf in paintable_leaves(doc.get_element(es.path)):
-            if isinstance(leaf, (Text, TextPath)):
-                non_empty = [t for t in leaf.tspans if t.content]
-                fills = ([t.effective_fill(leaf.fill) for t in non_empty]
-                         if non_empty else [leaf.fill])
-            else:
-                fills = [_element_fill(leaf)]
-            for fill in fills:
+            for fill in _leaf_fills(leaf):
                 if not first_set:
                     first = fill
                     first_set = True

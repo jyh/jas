@@ -263,6 +263,31 @@ private func makeColoredTextModel() -> Model {
         #expect(te.tspans[0].fill == .paint(Fill(color: green)))
     }
 
+    // Live drag (`setActiveColorLive`) updates the selected range without pushing undo;
+    // releasing commits ONE undo step, and ONE Undo restores the pre-drag colour (LOW 3).
+    do {
+        let dragModel = makeColoredTextModel()
+        let dragSession = TextEditSession(path: [0, 0], target: .text, content: "Hello world", insertion: 0)
+        dragModel.beginTyping(dragSession)
+        dragSession.setInsertion(0, extend: false)
+        dragSession.setInsertion(5, extend: true)
+        #expect(!dragModel.canUndo, "clean start has no undo")
+        let yellow = Color.rgb(r: 1, g: 1, b: 0, a: 1)
+        let cyanLive = Color.rgb(r: 0, g: 1, b: 1, a: 1)
+        ColorPanel.setActiveColorLive(yellow, model: dragModel)
+        #expect(activeFillSummary(dragModel) == .uniform(Fill(color: yellow)))
+        #expect(!dragModel.canUndo, "live drag tick 1 must push no undo")
+        ColorPanel.setActiveColorLive(cyanLive, model: dragModel)
+        #expect(activeFillSummary(dragModel) == .uniform(Fill(color: cyanLive)))
+        #expect(!dragModel.canUndo, "live drag tick 2 must push no undo")
+        ColorPanel.setActiveColor(cyanLive, model: dragModel)
+        #expect(dragModel.canUndo, "release commits one undo step")
+        dragModel.undo()
+        #expect(activeFillSummary(dragModel) == .uniform(Fill(color: .black)),
+                "one Undo restores pre-drag colour")
+        #expect(!dragModel.canUndo, "entire drag+release was one undo step")
+    }
+
     // Live drag (`setActiveColorLive`) updates the selected range live.
     session.setInsertion(0, extend: false)
     session.setInsertion(1, extend: true)
@@ -270,11 +295,13 @@ private func makeColoredTextModel() -> Model {
     ColorPanel.setActiveColorLive(cyan, model: model)
     #expect(activeFillSummary(model) == .uniform(Fill(color: cyan)))
 
-    // Color panel menu Invert over selected range acts ONLY on that range.
+    // Color panel menu Invert over selected range acts ONLY on that range AND pushes recent colour (LOW 1).
     let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
     var layout = WorkspaceLayout.defaultLayout()
     panelDispatch(.color, cmd: "invert_active_color", addr: addr, layout: &layout, model: model)
     #expect(activeFillSummary(model) == .uniform(Fill(color: red)))
+    #expect(model.recentColors.first == "#ff0000",
+            "inverting selected letters must push the inverted colour to recentColors")
 
     // With fillOnTop == false, stroke writes still act on the element's stroke (not tspan fill).
     model.fillOnTop = false
@@ -284,4 +311,68 @@ private func makeColoredTextModel() -> Model {
         #expect(te.tspans[0].fill == .paint(Fill(color: red)),
                 "stroke write must leave tspan fill untouched")
     }
+}
+
+@Test func row623CaretFillAndBoldSurviveBothOrders() throws {
+    let blue = Color.rgb(r: 0, g: 0, b: 1, a: 1)
+    for colorFirst in [true, false] {
+        let model = makeColoredTextModel()
+        model.stateStore.initPanel("character_panel_content", defaults: [
+            "font_family": "sans-serif",
+            "font_size": 16.0,
+            "style_name": "Regular",
+            "all_caps": false, "small_caps": false,
+            "superscript": false, "subscript": false,
+            "underline": false, "strikethrough": false,
+            "language": "",
+            "anti_aliasing": "Sharp",
+            "leading": 19.2,
+            "tracking": 0.0,
+            "kerning": "Auto",
+            "vertical_scale": 100.0, "horizontal_scale": 100.0,
+            "baseline_shift": 0.0, "character_rotation": 0.0,
+        ])
+        let session = TextEditSession(path: [0, 0], target: .text, content: "Hello world", insertion: 0)
+        model.beginTyping(session)
+        session.setInsertion(0, extend: false)
+
+        if colorFirst {
+            ColorPanel.setActiveColor(blue, model: model)
+            model.stateStore.setPanel("character_panel_content", "style_name", "Bold")
+            applyCharacterPanelToSelection(store: model.stateStore,
+                                           controller: Controller(model: model),
+                                           edited: "style_name")
+        } else {
+            model.stateStore.setPanel("character_panel_content", "style_name", "Bold")
+            applyCharacterPanelToSelection(store: model.stateStore,
+                                           controller: Controller(model: model),
+                                           edited: "style_name")
+            ColorPanel.setActiveColor(blue, model: model)
+        }
+        session.insert("Z")
+        if let newDoc = session.applyToDocument(model.document) {
+            model.writeTyping(newDoc)
+        }
+        guard case .text(let te) = model.document.getElement([0, 0]) else {
+            Issue.record("expected Text"); return
+        }
+        #expect(te.tspans[0].content == "Z", "colorFirst=\(colorFirst)")
+        #expect(te.tspans[0].fill == .paint(Fill(color: blue)),
+                "typed letter must keep pending blue fill (colorFirst=\(colorFirst))")
+        #expect(te.tspans[0].fontWeight == "bold",
+                "typed letter must keep pending bold weight (colorFirst=\(colorFirst))")
+    }
+}
+
+@Test func row623RangeFillSummarySkipsEmptyTspans() throws {
+    let blue = Color.rgb(r: 0, g: 0, b: 1, a: 1)
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 256 128">
+      <g><text fill="rgb(0,0,0)" stroke="none" font-family="sans-serif" font-size="16" x="0" y="20" xml:space="preserve"><tspan jas:role="paragraph"></tspan><tspan fill="rgb(0,0,255)">First</tspan><tspan jas:role="paragraph"></tspan><tspan fill="rgb(0,0,255)">Second</tspan></text></g>
+    </svg>
+    """
+    let doc = svgToDocument(svg)
+    let te = doc.getElement([0, 0])
+    #expect(elementRangeFillSummary(te, charStart: 0, charEnd: 11) == .uniform(Fill(color: blue)),
+            "empty paragraph tspan between two blue runs must not make range summary Mixed")
 }

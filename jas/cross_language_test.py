@@ -930,6 +930,11 @@ class CrossLanguageTest(absltest.TestCase):
                         model.redo()
                     else:
                         self.fail(f"Unknown history directive: {h}")
+            elif tc.get("unbracketed"):
+                for op in tc["ops"]:
+                    self._apply_op(model, ctrl, op)
+                    if model.in_txn:
+                        model.commit_txn()
             else:
                 model.begin_txn()
                 for op in tc["ops"]:
@@ -939,6 +944,33 @@ class CrossLanguageTest(absltest.TestCase):
             actual = document_to_test_json(model.document)
             self.assertEqual(actual, expected,
                 f"Operation test '{name}' failed")
+
+            if "expected_can_undo" in tc:
+                want_undo = tc["expected_can_undo"]
+                self.assertEqual(model.can_undo, want_undo,
+                    f"Operation test '{name}': can_undo is {model.can_undo}, expected {want_undo}")
+
+            if "expected_fill_summary" in tc:
+                from document.controller import (
+                    selection_fill_summary, FillSummaryNoSelection,
+                    FillSummaryMixed, FillSummaryUniform,
+                )
+                s = selection_fill_summary(model.document)
+                if isinstance(s, FillSummaryNoSelection):
+                    got_s = "no_selection"
+                elif isinstance(s, FillSummaryMixed):
+                    got_s = "mixed"
+                elif isinstance(s, FillSummaryUniform):
+                    if s.fill is None:
+                        got_s = "uniform:none"
+                    elif abs(s.fill.opacity - 1.0) < 1e-6:
+                        got_s = f"uniform:#{s.fill.color.to_hex()}"
+                    else:
+                        got_s = f"uniform:#{s.fill.color.to_hex()}@{s.fill.opacity:.2f}"
+                else:
+                    got_s = repr(s)
+                self.assertEqual(got_s, tc["expected_fill_summary"],
+                    f"Operation test '{name}': fill summary is {got_s!r}, expected {tc['expected_fill_summary']!r}")
 
             # checkpoint_equivalence gate (OP_LOG.md §6): the journal must
             # replay to the same document as the snapshot path.

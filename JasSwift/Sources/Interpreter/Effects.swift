@@ -2319,9 +2319,17 @@ private func applyCharacterPanelGroupToSelection(
                 p = characterPanelWithElementSiblings(p, base: base, group: group)
             }
             let template = buildPanelPendingTemplate(p, elem)
+            // Preserve any pending fill override from the Color panel (TSPAN.md,
+            // Row 623): the Character panel owns typographic fields, not fill.
+            let preservedFill = session.pendingOverride?.fill
             session.clearPendingOverride()
             if let tpl = template {
-                session.setPendingOverride(tpl)
+                let merged = (tpl.fill == nil && preservedFill != nil)
+                    ? mergeFields(tpl, fill: preservedFill)
+                    : tpl
+                session.setPendingOverride(merged)
+            } else if let fill = preservedFill {
+                session.setPendingOverride(mergeFields(Tspan.defaultTspan(), fill: fill))
             }
             return
         }

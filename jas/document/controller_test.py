@@ -1991,6 +1991,29 @@ class FillStrokeControllerTest(absltest.TestCase):
         self.assertIsInstance(summary, StrokeSummaryUniform)
         self.assertIsNone(summary.stroke)
 
+    def test_edit_selection_color_noop_returns_false_and_leaves_no_undo(self):
+        from geometry.element import Fill
+        rect = Rect(x=0, y=0, width=10, height=10, fill=Fill(RgbColor(0, 0, 0)))
+        layer = Layer(children=(rect,))
+        doc = Document(layers=(layer,))
+        model = Model(document=doc)
+        ctrl = Controller(model=model)
+        # Empty selection -> False, no undo.
+        self.assertFalse(ctrl.edit_selection_color("invert", True))
+        self.assertFalse(model.can_undo)
+        ctrl.set_selection(frozenset({ElementSelection.all((0, 0))}))
+        # Black is already grayscale and achromatic (complement no-op) -> False, no undo.
+        self.assertFalse(ctrl.edit_selection_color("grayscale", True))
+        self.assertFalse(ctrl.edit_selection_color("complement", True))
+        # Unknown edit or invalid fill_opacity -> False, no undo.
+        self.assertFalse(ctrl.edit_selection_color("bogus", True))
+        self.assertFalse(ctrl.edit_selection_color("fill_opacity", True, None))
+        self.assertFalse(ctrl.edit_selection_color("fill_opacity", True, True))
+        self.assertFalse(model.can_undo)
+        # Invert black -> white -> True, pushes undo.
+        self.assertTrue(ctrl.edit_selection_color("invert", True))
+        self.assertTrue(model.can_undo)
+
 
 class MaskLifecycleTest(absltest.TestCase):
     """Phase 3b: Controller mask-lifecycle methods."""

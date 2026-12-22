@@ -1479,6 +1479,32 @@ impl Controller {
         new_doc
     }
 
+    /// Apply a colour edit (`"invert"`, `"complement"`, or `"grayscale"`) to a single `Color`.
+    /// Returns `color` unchanged when the edit name is unknown or leaves RGB equal.
+    pub fn transform_color_edit(edit: &str, color: Color) -> Color {
+        let u8_ch = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        let (rf, gf, bf, a) = color.to_rgba();
+        let (r, g, b) = (u8_ch(rf), u8_ch(gf), u8_ch(bf));
+        let (nr, ng, nb) = match edit {
+            "invert" => (255 - r, 255 - g, 255 - b),
+            "complement" => {
+                let sum = r.max(g).max(b) as u16 + r.min(g).min(b) as u16;
+                ((sum - r as u16) as u8, (sum - g as u16) as u8, (sum - b as u16) as u8)
+            }
+            "grayscale" => {
+                let lum = (0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                (lum, lum, lum)
+            }
+            _ => return color,
+        };
+        if (nr, ng, nb) == (r, g, b) {
+            return color;
+        }
+        Color::new(nr as f64 / 255.0, ng as f64 / 255.0, nb as f64 / 255.0, a)
+    }
+
     /// Apply a per-range colour or fill-opacity edit (`invert`, `complement`,
     /// `grayscale`, or `fill_opacity`) to every selected paintable leaf
     /// (TSPAN.md, Row 623). For Text / TextPath on the fill side, transforms
@@ -1490,30 +1516,6 @@ impl Controller {
         fill_on_top: bool,
         opacity: Option<f64>,
     ) -> bool {
-        let u8_ch = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u8;
-        let transform_color = |color: Color| -> Color {
-            let (rf, gf, bf, a) = color.to_rgba();
-            let (r, g, b) = (u8_ch(rf), u8_ch(gf), u8_ch(bf));
-            let (nr, ng, nb) = match edit {
-                "invert" => (255 - r, 255 - g, 255 - b),
-                "complement" => {
-                    let sum = r.max(g).max(b) as u16 + r.min(g).min(b) as u16;
-                    ((sum - r as u16) as u8, (sum - g as u16) as u8, (sum - b as u16) as u8)
-                }
-                "grayscale" => {
-                    let lum = (0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    (lum, lum, lum)
-                }
-                _ => return color,
-            };
-            if (nr, ng, nb) == (r, g, b) {
-                return color;
-            }
-            Color::new(nr as f64 / 255.0, ng as f64 / 255.0, nb as f64 / 255.0, a)
-        };
-
         let clamped_opacity = match edit {
             "fill_opacity" => match opacity {
                 Some(op) if op.is_finite() => Some(op.clamp(0.0, 1.0)),
@@ -1535,7 +1537,7 @@ impl Controller {
                         if let Some(op) = clamped_opacity {
                             Fill { opacity: op, ..fill }
                         } else {
-                            let nc = transform_color(fill.color);
+                            let nc = Self::transform_color_edit(edit, fill.color);
                             if nc == fill.color { fill } else { Fill { color: nc, ..fill } }
                         }
                     };
@@ -1549,7 +1551,7 @@ impl Controller {
                         if let Some(op) = clamped_opacity {
                             st.opacity = op;
                         } else {
-                            let nc = transform_color(st.color);
+                            let nc = Self::transform_color_edit(edit, st.color);
                             if nc != st.color {
                                 st.color = nc;
                             }
@@ -3938,49 +3940,57 @@ pub fn selection_fill_summary(doc: &Document) -> FillSummary {
             }
         }
     }
+    fn fold_leaf(leaf: &Element, first: &mut Option<Option<Fill>>, mixed: &mut bool) {
+        if *mixed {
+            return;
+        }
+        match leaf {
+            Element::Text(t) => {
+                let mut saw_non_empty = false;
+                for ts in &t.tspans {
+                    if !ts.content.is_empty() {
+                        saw_non_empty = true;
+                        fold_fill(first, mixed, ts.effective_fill(&t.fill));
+                    }
+                }
+                if !saw_non_empty {
+                    fold_fill(first, mixed, t.fill);
+                }
+            }
+            Element::TextPath(tp) => {
+                let mut saw_non_empty = false;
+                for ts in &tp.tspans {
+                    if !ts.content.is_empty() {
+                        saw_non_empty = true;
+                        fold_fill(first, mixed, ts.effective_fill(&tp.fill));
+                    }
+                }
+                if !saw_non_empty {
+                    fold_fill(first, mixed, tp.fill);
+                }
+            }
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(tr)) => {
+                crate::geometry::element::for_each_paintable(&tr.child, &mut |inner| {
+                    fold_leaf(inner, first, mixed);
+                });
+            }
+            Element::Rect(_)
+            | Element::Ellipse(_)
+            | Element::Line(_)
+            | Element::Polyline(_)
+            | Element::Polygon(_)
+            | Element::Path(_)
+            | Element::Group(_)
+            | Element::Layer(_)
+            | Element::Live(_) => {
+                fold_fill(first, mixed, leaf.fill().copied());
+            }
+        }
+    }
     for es in &doc.selection {
         let Some(elem) = doc.get_element(&es.path) else { continue };
         crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
-            if mixed {
-                return;
-            }
-            match leaf {
-                Element::Text(t) => {
-                    let mut saw_non_empty = false;
-                    for ts in &t.tspans {
-                        if !ts.content.is_empty() {
-                            saw_non_empty = true;
-                            fold_fill(&mut first, &mut mixed, ts.effective_fill(&t.fill));
-                        }
-                    }
-                    if !saw_non_empty {
-                        fold_fill(&mut first, &mut mixed, t.fill);
-                    }
-                }
-                Element::TextPath(tp) => {
-                    let mut saw_non_empty = false;
-                    for ts in &tp.tspans {
-                        if !ts.content.is_empty() {
-                            saw_non_empty = true;
-                            fold_fill(&mut first, &mut mixed, ts.effective_fill(&tp.fill));
-                        }
-                    }
-                    if !saw_non_empty {
-                        fold_fill(&mut first, &mut mixed, tp.fill);
-                    }
-                }
-                Element::Rect(_)
-                | Element::Ellipse(_)
-                | Element::Line(_)
-                | Element::Polyline(_)
-                | Element::Polygon(_)
-                | Element::Path(_)
-                | Element::Group(_)
-                | Element::Layer(_)
-                | Element::Live(_) => {
-                    fold_fill(&mut first, &mut mixed, leaf.fill().copied());
-                }
-            }
+            fold_leaf(leaf, &mut first, &mut mixed);
         });
         if mixed {
             return FillSummary::Mixed;
@@ -4017,6 +4027,9 @@ pub fn element_range_fill_summary(
     let mut pos = 0usize;
     for ts in tspans {
         let len = ts.content.chars().count();
+        if len == 0 {
+            continue;
+        }
         let end = pos + len;
         if end > char_start && pos < char_end {
             let eff = ts.effective_fill(&parent_fill);
@@ -4076,7 +4089,11 @@ pub fn apply_fill_to_tspan_range(
     }
     let (mut split, first, last) = split_range(tspans, char_start, char_end);
     if let (Some(f), Some(l)) = (first, last) {
+        // Not a paragraph's marker inside the range: it is empty.
         for ts in &mut split[f..=l] {
+            if ts.content.is_empty() {
+                continue;
+            }
             ts.fill = match color {
                 Some(c) => {
                     let op = ts.effective_fill(&parent_fill).map_or(1.0, |ef| ef.opacity);
@@ -4107,7 +4124,11 @@ pub fn transform_fill_in_tspan_range(
     }
     let (mut split, first, last) = split_range(tspans, char_start, char_end);
     if let (Some(first_i), Some(last_i)) = (first, last) {
+        // Not a paragraph's marker inside the range: it is empty.
         for ts in &mut split[first_i..=last_i] {
+            if ts.content.is_empty() {
+                continue;
+            }
             if let Some(ef) = ts.effective_fill(&parent_fill) {
                 let nf = f(ef);
                 ts.fill = if Some(nf) == parent_fill {

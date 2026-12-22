@@ -1240,7 +1240,10 @@ impl AppState {
     /// active text-edit session when fill is on top (TSPAN.md, Row 623(b)).
     /// Returns `true` if handled by the edit session.
     pub(crate) fn edit_fill_in_edit_session(&mut self, edit: &str) -> bool {
-        use crate::document::controller::{element_caret_fill, transform_fill_in_tspan_range};
+        use crate::document::controller::{
+            element_caret_fill, element_range_fill_summary, transform_fill_in_tspan_range,
+            Controller, FillSummary,
+        };
         use crate::geometry::element::Element;
         use crate::geometry::tspan::{Tspan, TspanFill};
 
@@ -1264,24 +1267,12 @@ impl AppState {
         if !matches!(elem, Element::Text(_) | Element::TextPath(_)) {
             return false;
         }
-        let u8_ch = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u8;
         let xform = |fill: Fill| -> Fill {
-            let (rf, gf, bf, a) = fill.color.to_rgba();
-            let (r, g, b) = (u8_ch(rf), u8_ch(gf), u8_ch(bf));
-            let (nr, ng, nb) = match edit {
-                "invert" => (255 - r, 255 - g, 255 - b),
-                "complement" => {
-                    let sum = r.max(g).max(b) as u16 + r.min(g).min(b) as u16;
-                    ((sum - r as u16) as u8, (sum - g as u16) as u8, (sum - b as u16) as u8)
-                }
-                _ => return fill,
-            };
-            if (nr, ng, nb) == (r, g, b) {
-                return fill;
-            }
-            Fill {
-                color: Color::new(nr as f64 / 255.0, ng as f64 / 255.0, nb as f64 / 255.0, a),
-                opacity: fill.opacity,
+            let nc = Controller::transform_color_edit(edit, fill.color);
+            if nc == fill.color {
+                fill
+            } else {
+                Fill { color: nc, opacity: fill.opacity }
             }
         };
         if !has_sel {
@@ -1316,9 +1307,16 @@ impl AppState {
             }
             _ => return false,
         };
+        let pushed_hex = match element_range_fill_summary(&new_elem, lo, hi) {
+            FillSummary::Uniform(Some(nf)) => Some(nf.color.to_hex()),
+            _ => None,
+        };
         let new_doc = doc.replace_element(&path, new_elem);
         if new_doc.layers != doc.layers {
             tab.model.edit_document(new_doc);
+            if let Some(hex) = pushed_hex {
+                tab.model.push_recent_color(hex, true, Some(10));
+            }
         }
         true
     }
@@ -1942,12 +1940,18 @@ impl AppState {
         if let Some((_path, template)) = pending_route {
             let tool = tab.tools.get_mut(&active_tool).unwrap();
             let session = tool.edit_session_mut().unwrap();
-            // Replace semantics: the panel state is authoritative for
-            // the next-typed-character override. Clear first, then
-            // merge the new template so subsequent panel clicks with
-            // the same attributes don't accumulate duplicates.
+            // Replace semantics for typographic fields, preserving any pending
+            // fill primed by the Color panel (TSPAN.md, Row 623).
+            let preserved_fill = session.pending_override.as_ref().and_then(|p| p.fill);
             session.clear_pending_override();
-            if let Some(tspan) = template {
+            if let Some(mut tspan) = template {
+                if tspan.fill.is_none() {
+                    tspan.fill = preserved_fill;
+                }
+                session.set_pending_override(&tspan);
+            } else if let Some(fill) = preserved_fill {
+                let mut tspan = crate::geometry::tspan::Tspan::default_tspan();
+                tspan.fill = Some(fill);
                 session.set_pending_override(&tspan);
             }
             return;
@@ -6047,7 +6051,44 @@ mod stroke_panel_field_scope_tests {
             assert_eq!(te.tspans[0].fill, Some(TspanFill::Paint(Fill::new(green))));
         }
 
-        // Live drag (`set_active_color_live`) over selected range updates the range without pushing undo.
+        // Live drag (`set_active_color_live`) over selected range updates the range without pushing undo;
+        // releasing commits ONE undo step, and ONE Undo restores the pre-drag colour (Row 623 LOW 3).
+        {
+            let mut drag_st = state_with_colored_text();
+            drag_st.set_tool(ToolKind::Type);
+            {
+                let tab = drag_st.tab_mut().unwrap();
+                tab.model.zoom_level = 1.0;
+                tab.model.view_offset_x = 0.0;
+                tab.model.view_offset_y = 0.0;
+                let tool = tab.tools.get_mut(&ToolKind::Type).unwrap();
+                tool.on_press(&mut tab.model, 105.0, 105.0, false, false);
+                tool.on_release(&mut tab.model, 105.0, 105.0, false, false);
+                let session = tool.edit_session_mut().unwrap();
+                session.set_insertion(0, false);
+                session.set_insertion(5, true);
+            }
+            assert!(!drag_st.tab().unwrap().model.can_undo(), "clean start has no undo");
+            let yellow = Color::rgb(1.0, 1.0, 0.0);
+            let cyan_live = Color::rgb(0.0, 1.0, 1.0);
+            drag_st.set_active_color_live(yellow);
+            assert_eq!(drag_st.active_fill_summary(), FillSummary::Uniform(Some(Fill::new(yellow))));
+            assert!(!drag_st.tab().unwrap().model.can_undo(), "live drag tick 1 must push no undo");
+            drag_st.set_active_color_live(cyan_live);
+            assert_eq!(drag_st.active_fill_summary(), FillSummary::Uniform(Some(Fill::new(cyan_live))));
+            assert!(!drag_st.tab().unwrap().model.can_undo(), "live drag tick 2 must push no undo");
+            drag_st.set_active_color(cyan_live);
+            assert!(drag_st.tab().unwrap().model.can_undo(), "release commits one undo step");
+            drag_st.tab_mut().unwrap().model.undo();
+            assert_eq!(
+                drag_st.active_fill_summary(),
+                FillSummary::Uniform(Some(Fill::new(Color::BLACK))),
+                "one Undo restores pre-drag colour"
+            );
+            assert!(!drag_st.tab().unwrap().model.can_undo(), "entire drag+release was one undo step");
+        }
+
+        // Live drag (`set_active_color_live`) over selected range updates the range.
         {
             let tab = st.tab_mut().unwrap();
             let session = tab.tools.get_mut(&ToolKind::Type).unwrap().edit_session_mut().unwrap();
@@ -6058,7 +6099,7 @@ mod stroke_panel_field_scope_tests {
         st.set_active_color_live(cyan);
         assert_eq!(st.active_fill_summary(), FillSummary::Uniform(Some(Fill::new(cyan))));
 
-        // Color panel menu Invert over selected range acts ONLY on that range.
+        // Color panel menu Invert over selected range acts ONLY on that range AND pushes recent colour (LOW 1).
         let addr = crate::workspace::workspace::PanelAddr {
             group: crate::workspace::workspace::GroupAddr {
                 dock_id: crate::workspace::workspace::DockId(0),
@@ -6071,6 +6112,11 @@ mod stroke_panel_field_scope_tests {
             st.active_fill_summary(),
             FillSummary::Uniform(Some(Fill::new(Color::rgb(1.0, 0.0, 0.0)))),
             "cyan inverts to red on the selected letter alone"
+        );
+        assert_eq!(
+            st.tab().unwrap().model.recent_colors.first().map(|s| s.as_str()),
+            Some("#ff0000"),
+            "inverting selected letters must push the inverted colour to recent_colors"
         );
 
         // With fill_on_top == false, stroke writes still act on the element's stroke (not tspan fill).
@@ -6087,5 +6133,68 @@ mod stroke_panel_field_scope_tests {
                 "stroke write must leave tspan fill untouched"
             );
         }
+    }
+
+    #[test]
+    fn row623_caret_fill_and_bold_survive_both_orders() {
+        use crate::geometry::tspan::TspanFill;
+        use crate::tools::tool::ToolKind;
+
+        for color_first in [true, false] {
+            let mut st = state_with_colored_text();
+            st.set_tool(ToolKind::Type);
+            {
+                let tab = st.tab_mut().unwrap();
+                tab.model.zoom_level = 1.0;
+                tab.model.view_offset_x = 0.0;
+                tab.model.view_offset_y = 0.0;
+                let tool = tab.tools.get_mut(&ToolKind::Type).unwrap();
+                tool.on_press(&mut tab.model, 105.0, 105.0, false, false);
+                tool.on_release(&mut tab.model, 105.0, 105.0, false, false);
+                let session = tool.edit_session_mut().unwrap();
+                session.set_insertion(0, false);
+            }
+            if color_first {
+                st.set_active_color(BLUE);
+                st.character_panel.style_name = "Bold".into();
+                st.apply_character_panel_to_selection("style_name");
+            } else {
+                st.character_panel.style_name = "Bold".into();
+                st.apply_character_panel_to_selection("style_name");
+                st.set_active_color(BLUE);
+            }
+            {
+                let tab = st.tab_mut().unwrap();
+                let tool = tab.tools.get_mut(&ToolKind::Type).unwrap();
+                tool.on_key_event(&mut tab.model, "Z", crate::tools::tool::KeyMods::default());
+            }
+            let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
+                panic!("expected Text");
+            };
+            assert_eq!(te.tspans[0].content, "Z", "color_first={color_first}");
+            assert_eq!(
+                te.tspans[0].fill,
+                Some(TspanFill::Paint(Fill::new(BLUE))),
+                "typed letter must keep pending blue fill (color_first={color_first})"
+            );
+            assert_eq!(
+                te.tspans[0].font_weight.as_deref(),
+                Some("bold"),
+                "typed letter must keep pending bold weight (color_first={color_first})"
+            );
+        }
+    }
+
+    #[test]
+    fn row623_range_fill_summary_skips_empty_tspans() {
+        use crate::document::controller::{element_range_fill_summary, FillSummary};
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 256 128"><g><text fill="rgb(0,0,0)" stroke="none" font-family="sans-serif" font-size="16" x="0" y="20" xml:space="preserve"><tspan jas:role="paragraph"></tspan><tspan fill="rgb(0,0,255)">First</tspan><tspan jas:role="paragraph"></tspan><tspan fill="rgb(0,0,255)">Second</tspan></text></g></svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let elem = doc.get_element(&vec![0, 0]).expect("text");
+        assert_eq!(
+            element_range_fill_summary(elem, 0, 11),
+            FillSummary::Uniform(Some(Fill::new(BLUE))),
+            "empty paragraph tspan between two blue runs must not make range summary Mixed"
+        );
     }
 }

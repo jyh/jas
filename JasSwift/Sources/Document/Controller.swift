@@ -2582,6 +2582,36 @@ public class Controller {
         return doc
     }
 
+    /// Apply a colour edit (`"invert"`, `"complement"`, or `"grayscale"`) to a single `Color`.
+    /// Returns `color` unchanged when the edit name is unknown or leaves RGB equal.
+    public static func transformColorEdit(_ edit: String, _ color: Color) -> Color {
+        func u8(_ v: Double) -> UInt8 {
+            let scaled = (v * 255.0).rounded()
+            return UInt8(min(255.0, max(0.0, scaled)))
+        }
+        let (rf, gf, bf, a) = color.toRgba()
+        let r = u8(rf), g = u8(gf), b = u8(bf)
+        let nr: UInt8, ng: UInt8, nb: UInt8
+        switch edit {
+        case "invert":
+            nr = 255 - r; ng = 255 - g; nb = 255 - b
+        case "complement":
+            let sum = UInt16(max(r, g, b)) + UInt16(min(r, g, b))
+            nr = UInt8(sum - UInt16(r))
+            ng = UInt8(sum - UInt16(g))
+            nb = UInt8(sum - UInt16(b))
+        case "grayscale":
+            let lumD = 0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)
+            let clamped = min(255.0, max(0.0, lumD.rounded()))
+            let lum = UInt8(clamped)
+            nr = lum; ng = lum; nb = lum
+        default:
+            return color
+        }
+        if nr == r && ng == g && nb == b { return color }
+        return Color.rgb(r: Double(nr) / 255.0, g: Double(ng) / 255.0, b: Double(nb) / 255.0, a: a)
+    }
+
     /// Apply a per-range colour or fill-opacity edit (`invert`, `complement`,
     /// `grayscale`, or `fill_opacity`) to every selected paintable leaf
     /// (TSPAN.md, Row 623). For Text / TextPath on the fill side, transforms
@@ -2591,31 +2621,6 @@ public class Controller {
     public func editSelectionColor(
         edit: String, fillOnTop: Bool, opacity: Double? = nil
     ) -> Bool {
-        func u8(_ v: Double) -> UInt8 {
-            UInt8(min(255.0, max(0.0, (v * 255.0).rounded())))
-        }
-        func transformColor(_ color: Color) -> Color {
-            let (rf, gf, bf, a) = color.toRgba()
-            let r = u8(rf), g = u8(gf), b = u8(bf)
-            let nr: UInt8, ng: UInt8, nb: UInt8
-            switch edit {
-            case "invert":
-                nr = 255 - r; ng = 255 - g; nb = 255 - b
-            case "complement":
-                let sum = UInt16(max(r, g, b)) + UInt16(min(r, g, b))
-                nr = UInt8(sum - UInt16(r))
-                ng = UInt8(sum - UInt16(g))
-                nb = UInt8(sum - UInt16(b))
-            case "grayscale":
-                let lum = UInt8(min(255.0, max(0.0, (0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)).rounded())))
-                nr = lum; ng = lum; nb = lum
-            default:
-                return color
-            }
-            if nr == r && ng == g && nb == b { return color }
-            return Color.rgb(r: Double(nr) / 255.0, g: Double(ng) / 255.0, b: Double(nb) / 255.0, a: a)
-        }
-
         let clampedOpacity: Double?
         switch edit {
         case "fill_opacity":
@@ -2639,14 +2644,14 @@ public class Controller {
                         if let op = clampedOpacity {
                             return Fill(color: fill.color, opacity: op)
                         }
-                        let nc = transformColor(fill.color)
+                        let nc = Controller.transformColorEdit(edit, fill.color)
                         return nc == fill.color ? fill : Fill(color: nc, opacity: fill.opacity)
                     }
                 }
             } else {
                 newElem = elem.mapPaintable { leaf in
                     guard let st = leaf.stroke else { return leaf }
-                    let newColor = clampedOpacity == nil ? transformColor(st.color) : st.color
+                    let newColor = clampedOpacity == nil ? Controller.transformColorEdit(edit, st.color) : st.color
                     let newOp = clampedOpacity ?? st.opacity
                     if newColor == st.color && newOp == st.opacity { return leaf }
                     return withStroke(leaf, stroke: Stroke(
@@ -3155,28 +3160,35 @@ public func selectionFillSummary(_ doc: Document) -> FillSummary {
             isMixed = true
         }
     }
-    for es in sel {
-        doc.getElement(es.path).forEachPaintable { leaf in
-            if isMixed { return }
-            switch leaf {
-            case .text(let t):
-                var sawNonEmpty = false
-                for ts in t.tspans where !ts.content.isEmpty {
-                    sawNonEmpty = true
-                    fold(ts.effectiveFill(t.fill))
-                }
-                if !sawNonEmpty { fold(t.fill) }
-            case .textPath(let tp):
-                var sawNonEmpty = false
-                for ts in tp.tspans where !ts.content.isEmpty {
-                    sawNonEmpty = true
-                    fold(ts.effectiveFill(tp.fill))
-                }
-                if !sawNonEmpty { fold(tp.fill) }
-            default:
-                fold(leaf.fill)
+    func foldLeaf(_ leaf: Element) {
+        if isMixed { return }
+        switch leaf {
+        case .group(let g):
+            g.children.forEach { foldLeaf($0) }
+        case .layer(let l):
+            l.children.forEach { foldLeaf($0) }
+        case .text(let t):
+            var sawNonEmpty = false
+            for ts in t.tspans where !ts.content.isEmpty {
+                sawNonEmpty = true
+                fold(ts.effectiveFill(t.fill))
             }
+            if !sawNonEmpty { fold(t.fill) }
+        case .textPath(let tp):
+            var sawNonEmpty = false
+            for ts in tp.tspans where !ts.content.isEmpty {
+                sawNonEmpty = true
+                fold(ts.effectiveFill(tp.fill))
+            }
+            if !sawNonEmpty { fold(tp.fill) }
+        case .live(.transformed(let tr)):
+            foldLeaf(tr.child)
+        case .rect, .ellipse, .line, .polyline, .polygon, .path, .live:
+            fold(leaf.fill)
         }
+    }
+    for es in sel {
+        foldLeaf(doc.getElement(es.path))
         if isMixed { return .mixed }
     }
     // `first` still true means the selection reached no paintable leaf at all
@@ -3207,6 +3219,7 @@ public func elementRangeFillSummary(
     var pos = 0
     for ts in tspans {
         let len = ts.content.unicodeScalars.count
+        if len == 0 { continue }
         let end = pos + len
         if end > charStart && pos < charEnd {
             let eff = ts.effectiveFill(parentFill)
@@ -3278,7 +3291,9 @@ public func applyFillToTspanRange(
     guard charStart < charEnd, charEnd <= total else { return tspans }
     var (split, first, last) = splitTspanRange(tspans, charStart: charStart, charEnd: charEnd)
     if let f = first, let l = last {
+        // Not a paragraph's marker inside the range: it is empty.
         for i in f...l {
+            if split[i].content.isEmpty { continue }
             let tf: TspanFill
             if let c = color {
                 let op = split[i].effectiveFill(parentFill)?.opacity ?? 1.0
@@ -3305,7 +3320,9 @@ public func transformFillInTspanRange(
     guard charStart < charEnd, charEnd <= total else { return tspans }
     var (split, first, last) = splitTspanRange(tspans, charStart: charStart, charEnd: charEnd)
     if let fi = first, let li = last {
+        // Not a paragraph's marker inside the range: it is empty.
         for i in fi...li {
+            if split[i].content.isEmpty { continue }
             if let ef = split[i].effectiveFill(parentFill) {
                 let nf = f(ef)
                 if nf == parentFill {
@@ -3379,28 +3396,9 @@ public func editFillInEditSession(model: Model, edit: String) -> Bool {
     case .text, .textPath: break
     default: return false
     }
-    func u8(_ v: Double) -> UInt8 {
-        UInt8(min(255.0, max(0.0, (v * 255.0).rounded())))
-    }
     func xform(_ fill: Fill) -> Fill {
-        let (rf, gf, bf, a) = fill.color.toRgba()
-        let r = u8(rf), g = u8(gf), b = u8(bf)
-        let nr: UInt8, ng: UInt8, nb: UInt8
-        switch edit {
-        case "invert":
-            nr = 255 - r; ng = 255 - g; nb = 255 - b
-        case "complement":
-            let sum = UInt16(max(r, g, b)) + UInt16(min(r, g, b))
-            nr = UInt8(sum - UInt16(r))
-            ng = UInt8(sum - UInt16(g))
-            nb = UInt8(sum - UInt16(b))
-        default:
-            return fill
-        }
-        if nr == r && ng == g && nb == b { return fill }
-        return Fill(
-            color: Color.rgb(r: Double(nr) / 255.0, g: Double(ng) / 255.0, b: Double(nb) / 255.0, a: a),
-            opacity: fill.opacity)
+        let nc = Controller.transformColorEdit(edit, fill.color)
+        return nc == fill.color ? fill : Fill(color: nc, opacity: fill.opacity)
     }
     if !session.hasSelection {
         let cur: Fill?
@@ -3435,9 +3433,18 @@ public func editFillInEditSession(model: Model, edit: String) -> Bool {
     default:
         return false
     }
+    let pushedHex: String?
+    if case .uniform(let nf?) = elementRangeFillSummary(newElem, charStart: lo, charEnd: hi) {
+        pushedHex = nf.color.toHex()
+    } else {
+        pushedHex = nil
+    }
     let newDoc = doc.replaceElement(session.path, with: newElem)
     if newDoc.layers != doc.layers {
         model.editDocument(newDoc)
+        if let hex = pushedHex {
+            ColorPanel.pushRecentColor(hex, model: model)
+        }
     }
     return true
 }
