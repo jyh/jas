@@ -534,8 +534,9 @@ private func tspanSvg(_ t: Tspan, around body: String) -> String {
     if let v = t.fontStyle {
         attrs += " font-style=\"\(escapeXml(v))\""
     }
-    if let members = t.textDecoration, !members.isEmpty {
-        attrs += " text-decoration=\"\(escapeXml(members.joined(separator: " ")))\""
+    if let members = t.textDecoration {
+        let joined = members.isEmpty ? "none" : members.joined(separator: " ")
+        attrs += " text-decoration=\"\(escapeXml(joined))\""
     }
     // Per-tspan rotation. Our model stores a single Double per tspan,
     // so per-glyph varying rotations require each glyph to live in

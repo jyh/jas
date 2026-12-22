@@ -217,8 +217,8 @@ def _tspan_svg(t) -> str:
         attrs += f' font-weight="{escape(t.font_weight)}"'
     if t.font_style is not None:
         attrs += f' font-style="{escape(t.font_style)}"'
-    if t.text_decoration is not None and t.text_decoration:
-        joined = " ".join(t.text_decoration)
+    if t.text_decoration is not None:
+        joined = " ".join(t.text_decoration) if t.text_decoration else "none"
         attrs += f' text-decoration="{escape(joined)}"'
     # Per-tspan rotation. Our model stores a single float per tspan,
     # so per-glyph varying rotations require each glyph to live in
