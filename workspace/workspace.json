@@ -750,7 +750,7 @@
       ]
     },
     "invert_active_color": {
-      "description": "Invert the active color (fill or stroke, per fill_on_top) by computing (255 \u2212 R, 255 \u2212 G, 255 \u2212 B) in RGB. The result is committed the way set_active_color commits a color: it becomes the active attribute's color (and the selection's, when there is one) and moves to the front of the document's recent colors. The color inverted is the one the Color panel shows: the selection's when there is one, otherwise the default paint. The current color mode is unchanged. Disabled when the active attribute is none. Enabled only when the active color is non-null.\n",
+      "description": "Invert the active color (fill or stroke, per fill_on_top) by computing (255 \u2212 R, 255 \u2212 G, 255 \u2212 B) in RGB. When elements are selected, each selected paintable element (and each tspan's own fill on a Text or TextPath, per TSPAN.md) is inverted independently via edit_selection_color; with nothing selected, the active default paint is inverted. The active color's inverted result moves to the front of the document's recent colors. The current color mode is unchanged. Disabled when the active attribute is none. Enabled only when the active color is non-null.\n",
       "category": "fill_stroke",
       "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null",
       "effects": [
@@ -766,52 +766,17 @@
         },
         {
           "if": {
-            "condition": "state.fill_on_top",
+            "condition": "active_document.has_selection",
             "then": [
               {
-                "set": {
-                  "fill_color": "new_color"
+                "doc.op": {
+                  "op": "edit_selection_color",
+                  "edit": "'invert'",
+                  "fill_on_top": "state.fill_on_top"
                 }
               }
             ],
             "else": [
-              {
-                "set": {
-                  "stroke_color": "new_color"
-                }
-              }
-            ]
-          }
-        },
-        {
-          "list_push": {
-            "target": "active_document.recent_colors",
-            "value": "new_color",
-            "unique": true,
-            "max_length": 10
-          }
-        }
-      ]
-    },
-    "complement_active_color": {
-      "description": "Compute the complementary color of the active color (fill or stroke, per fill_on_top) by rotating the hue by 180\u00b0 in HSB: result is ((H + 180) mod 360, S, B). The result is committed the way set_active_color commits a color: it becomes the active attribute's color (and the selection's, when there is one) and moves to the front of the document's recent colors. The color complemented is the one the Color panel shows: the selection's when there is one, otherwise the default paint. The current color mode is unchanged. When saturation is exactly 0 (max equals min: a gray), hue is undefined and the operation is a silent no-op: the color is unchanged and nothing is added to recent colors. A near-gray (#fffefe) is not a gray: it complements. Disabled when the active attribute is none.\n",
-      "category": "fill_stroke",
-      "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null",
-      "effects": [
-        {
-          "let": {
-            "old_color": "if state.fill_on_top then state.fill_color else state.stroke_color"
-          }
-        },
-        {
-          "let": {
-            "new_color": "complement(old_color)"
-          }
-        },
-        {
-          "if": {
-            "condition": "new_color != old_color",
-            "then": [
               {
                 "if": {
                   "condition": "state.fill_on_top",
@@ -830,13 +795,95 @@
                     }
                   ]
                 }
+              }
+            ]
+          }
+        },
+        {
+          "list_push": {
+            "target": "active_document.recent_colors",
+            "value": "new_color",
+            "unique": true,
+            "max_length": 10
+          }
+        }
+      ]
+    },
+    "complement_active_color": {
+      "description": "Compute the complementary color of the active color (fill or stroke, per fill_on_top) by rotating the hue by 180\u00b0 in HSB: result is ((H + 180) mod 360, S, B). When elements are selected, each selected paintable element (and each tspan's own fill on a Text or TextPath, per TSPAN.md) is complemented independently via edit_selection_color; with nothing selected, the active default paint is complemented. When saturation is exactly 0 (max equals min: a gray), hue is undefined and the operation is a silent no-op: the color is unchanged and nothing is added to recent colors. A near-gray (#fffefe) is not a gray: it complements. Disabled when the active attribute is none.\n",
+      "category": "fill_stroke",
+      "enabled_when": "if state.fill_on_top then state.fill_color != null else state.stroke_color != null",
+      "effects": [
+        {
+          "let": {
+            "old_color": "if state.fill_on_top then state.fill_color else state.stroke_color"
+          }
+        },
+        {
+          "let": {
+            "new_color": "complement(old_color)"
+          }
+        },
+        {
+          "if": {
+            "condition": "active_document.has_selection",
+            "then": [
+              {
+                "doc.op": {
+                  "op": "edit_selection_color",
+                  "edit": "'complement'",
+                  "fill_on_top": "state.fill_on_top"
+                }
               },
               {
-                "list_push": {
-                  "target": "active_document.recent_colors",
-                  "value": "new_color",
-                  "unique": true,
-                  "max_length": 10
+                "if": {
+                  "condition": "new_color != old_color",
+                  "then": [
+                    {
+                      "list_push": {
+                        "target": "active_document.recent_colors",
+                        "value": "new_color",
+                        "unique": true,
+                        "max_length": 10
+                      }
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": [
+              {
+                "if": {
+                  "condition": "new_color != old_color",
+                  "then": [
+                    {
+                      "if": {
+                        "condition": "state.fill_on_top",
+                        "then": [
+                          {
+                            "set": {
+                              "fill_color": "new_color"
+                            }
+                          }
+                        ],
+                        "else": [
+                          {
+                            "set": {
+                              "stroke_color": "new_color"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "list_push": {
+                        "target": "active_document.recent_colors",
+                        "value": "new_color",
+                        "unique": true,
+                        "max_length": 10
+                      }
+                    }
+                  ]
                 }
               }
             ]
@@ -17090,32 +17137,7 @@
                   "effects": [
                     {
                       "set": {
-                        "gradient_type": "g.type"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_angle": "g.angle"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_aspect_ratio": "g.aspect_ratio"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_method": "g.method"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_dither": "g.dither"
-                      }
-                    },
-                    {
-                      "set": {
-                        "gradient_stroke_sub_mode": "g.stroke_sub_mode"
+                        "gradient_value": "g"
                       }
                     }
                   ]

@@ -4296,6 +4296,54 @@ mod tests {
         }
     }
 
+    /// A tap on a tile of a gradient library gives the selection that gradient, the
+    /// whole of it: its colours, and where a radial of it stands (GRADIENT.md,
+    /// GRADIENT_TILE), as one step back. Every tile of every library that ships.
+    #[test]
+    fn a_tapped_gradient_tile_gives_the_selection_the_whole_gradient() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        const P: &str = "gradient_panel_content";
+        let libraries = ["neutrals", "simple_radial", "spectrums"].map(|id| {
+            let file = format!("{}/../workspace/gradients/{id}.json", env!("CARGO_MANIFEST_DIR"));
+            (id, serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(file).unwrap()).unwrap())
+        });
+        let mut wrong = vec![];
+        let mut read = 0;
+        for (id, library) in &libraries {
+            for (k, gradient) in library["gradients"].as_array().unwrap().iter().enumerate() {
+                let e = engine_on("rect_with_stroke.svg");
+                let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+                engine_of(e).store.borrow_mut().set_panel(P, "active_library_id", serde_json::json!(id));
+                let plan: serde_json::Value = serde_json::from_str(&plan_of(e, P, 228, 600)).unwrap();
+                let tiles: Vec<serde_json::Value> = ["chrome", "containers", "leaves"].iter()
+                    .filter_map(|r| plan[*r].as_array()).flatten().filter(|r| r["type"] == "gradient_tile").cloned().collect();
+                assert_eq!(tiles.len(), library["gradients"].as_array().unwrap().len(), "{id}: the tiles");
+                let (reply, err) = behave(e, P, &format!(r#"{{"widget":"","path":{},"event":"click"}}"#, tiles[k]["path"]));
+                assert!(!reply.is_empty(), "{id} {k}: the tap was refused: {err}");
+                let held = |e| engine_of(e).model.borrow().document().layers[0].children().unwrap()[0].fill_gradient().cloned();
+                // In the words of the library's file.
+                let said = held(e).map(|g| {
+                    let (gtype, radius) = (serde_json::to_value(g.gtype).unwrap(), g.radius);
+                    let stops: Vec<_> = g.stops.iter().map(|s| (format!("#{}", s.color.to_hex()), s.opacity, s.location, s.midpoint_to_next)).collect();
+                    (gtype, g.angle, g.aspect_ratio, radius, stops)
+                });
+                let stops: Vec<_> = gradient["stops"].as_array().unwrap().iter().map(|s| {
+                    (s["color"].as_str().unwrap().to_string(), s["opacity"].as_f64().unwrap(), s["location"].as_f64().unwrap(), s["midpoint_to_next"].as_f64().unwrap_or(50.0))
+                }).collect();
+                let want = (gradient["type"].clone(), gradient["angle"].as_f64().unwrap(), gradient["aspect_ratio"].as_f64().unwrap(), 100.0, stops);
+                if said.as_ref() != Some(&want) { wrong.push(format!("{id}, {}: {said:?}", gradient["name"])); }
+                let shown = engine_of(e).store.borrow().get_panel(P, "stops").as_array().map(Vec::len);
+                if shown != Some(want.4.len()) { wrong.push(format!("{id}, {}: the panel shows {shown:?} stops", gradient["name"])); }
+                undo(e);
+                if held(e).is_some() { wrong.push(format!("{id}, {}: more than one step back", gradient["name"])); }
+                read += 1;
+                unsafe { jas_engine_free(e) };
+            }
+        }
+        assert!(read >= 12, "the libraries shrank: {read}");
+        assert!(wrong.is_empty(), "{} wrong of {read}:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     /// **A library swatch is tapped by its plan path** (STATUS-flask §114: 216
     /// of 228 tiles drew and sent nothing, because the library template has no
     /// id). The door ran the tile's `select` and refused it `UnknownEffect`;

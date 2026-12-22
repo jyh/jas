@@ -2796,13 +2796,80 @@ public func withFill(_ element: Element, fill: Fill?) -> Element {
     case .polygon(var v): v.fill = fill; v.fillGradient = nil; return .polygon(v)
     case .path(var v): v.fill = fill; v.fillGradient = nil; return .path(v)
     // Text and TextPath carry no gradient in this port, so the fill family is
-    // `fill` alone there.
-    case .text(var v): v.fill = fill; return .text(v)
-    case .textPath(var v): v.fill = fill; return .textPath(v)
+    // `fill` alone there. Per TSPAN.md (Row 623), a fill chosen for a whole
+    // text applies to every letter, so per-tspan fill overrides are cleared to
+    // inherit (`nil`) and adjacent equal tspans are merged.
+    case .text(var v):
+        v.fill = fill
+        if v.tspans.contains(where: { $0.fill != nil }) {
+            v.tspans = mergeTspans(v.tspans.map { mergeFields($0, fill: nil) })
+        }
+        return .text(v)
+    case .textPath(var v):
+        v.fill = fill
+        if v.tspans.contains(where: { $0.fill != nil }) {
+            v.tspans = mergeTspans(v.tspans.map { mergeFields($0, fill: nil) })
+        }
+        return .textPath(v)
     case .group, .layer:
         return element
     case .live(let v):
         return .live(v.withFill(fill))
+    }
+}
+
+/// Transform every solid fill carried by `element` through `f`.
+///
+/// For Text and TextPath (TSPAN.md, Row 623): colour edits (invert, complement,
+/// grayscale) and fill-opacity edits act on each range's own effective fill.
+/// The parent fill (when present) and every explicit paint override on a tspan
+/// are transformed independently, explicit `.none` overrides stay `.none`
+/// (unless the transformed parent is also `nil`), overrides that now equal the
+/// transformed parent are omitted, and adjacent equal tspans merge.
+public func mapElementFills(_ element: Element, _ f: (Fill) -> Fill) -> Element {
+    func mapTspans(_ tspans: [Tspan], newParent: Fill?) -> [Tspan] {
+        let mapped: [Tspan] = tspans.map { t in
+            switch t.fill {
+            case nil:
+                return t
+            case .some(.noFill):
+                if newParent == nil {
+                    return mergeFields(t, fill: nil)
+                }
+                return t
+            case .some(.paint(let pf)):
+                let nf = f(pf)
+                if nf == newParent {
+                    return mergeFields(t, fill: nil)
+                }
+                let tf: TspanFill = .paint(nf)
+                return mergeFields(t, fill: tf)
+            }
+        }
+        return mergeTspans(mapped)
+    }
+    switch element {
+    case .line:
+        return element
+    case .rect(var v): v.fill = v.fill.map(f); return .rect(v)
+    case .ellipse(var v): v.fill = v.fill.map(f); return .ellipse(v)
+    case .polyline(var v): v.fill = v.fill.map(f); return .polyline(v)
+    case .polygon(var v): v.fill = v.fill.map(f); return .polygon(v)
+    case .path(var v): v.fill = v.fill.map(f); return .path(v)
+    case .text(var v):
+        let newParent = v.fill.map(f)
+        v.fill = newParent
+        v.tspans = mapTspans(v.tspans, newParent: newParent)
+        return .text(v)
+    case .textPath(var v):
+        let newParent = v.fill.map(f)
+        v.fill = newParent
+        v.tspans = mapTspans(v.tspans, newParent: newParent)
+        return .textPath(v)
+    case .group, .layer:
+        return element
+    case .live(let v):
+        return .live(v.mapFills(f))
     }
 }
 

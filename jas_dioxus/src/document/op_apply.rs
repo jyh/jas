@@ -2529,6 +2529,43 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             };
             Controller::demote_selection_to_solid(model, fill_on_top);
         }
+        "set_selection_fill" => {
+            let Some(raw_color) = op.get("color") else {
+                return Err(req_err(op, "color"));
+            };
+            if raw_color.is_null() {
+                Controller::set_selection_fill(model, None);
+            } else if let Some(s) = raw_color.as_str() {
+                if let Some(color) = crate::geometry::element::Color::from_hex(s.trim()) {
+                    if let Some(opacity) = op.get("opacity").and_then(serde_json::Value::as_f64) {
+                        Controller::set_selection_fill(
+                            model,
+                            Some(crate::geometry::element::Fill {
+                                color,
+                                opacity: opacity.clamp(0.0, 1.0),
+                            }),
+                        );
+                    } else {
+                        Controller::map_selection_fill(model, |f| {
+                            Some(crate::interpreter::colour_host::recolor_fill(f, color))
+                        });
+                    }
+                }
+            }
+        }
+        "edit_selection_color" => {
+            let Some(edit) = str_field(op, "edit") else {
+                return Err(req_err(op, "edit"));
+            };
+            let Some(fill_on_top) = op.get("fill_on_top").and_then(serde_json::Value::as_bool) else {
+                return Err(req_err(op, "fill_on_top"));
+            };
+            let opacity = op.get("opacity").and_then(serde_json::Value::as_f64);
+            if edit == "fill_opacity" && opacity.is_none() {
+                return Err(req_err(op, "opacity"));
+            }
+            Controller::edit_selection_color(model, edit, fill_on_top, opacity);
+        }
         "detach" => {
             let Some(path) = parse_path(op.get("path")) else {
                 return Err(req_err(op, "path"));

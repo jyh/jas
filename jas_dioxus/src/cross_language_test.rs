@@ -1393,6 +1393,13 @@ pub(crate) mod tests {
                     }
                 }
             }
+        } else if tc.get("unbracketed").and_then(|v| v.as_bool()) == Some(true) {
+            for op in tc["ops"].as_array().unwrap() {
+                apply_op(&mut model, op);
+                if model.in_txn() {
+                    model.commit_txn();
+                }
+            }
         } else {
             // Flat-`ops` form: one implicit outer transaction. The per-op
             // dispatch + serialize goes through the unified `run_ops_test`
@@ -1457,6 +1464,35 @@ pub(crate) mod tests {
             eprintln!("=== ACTUAL ({}) ===", name);
             eprintln!("{}", actual);
             panic!("Operation test '{}' failed: canonical JSON mismatch", name);
+        }
+
+        if let Some(want_undo) = tc.get("expected_can_undo").and_then(|v| v.as_bool()) {
+            assert_eq!(
+                model.can_undo(),
+                want_undo,
+                "Operation test '{name}': can_undo is {}, expected {want_undo}",
+                model.can_undo()
+            );
+        }
+
+        if let Some(want_summary) = tc.get("expected_fill_summary").and_then(|v| v.as_str()) {
+            use crate::document::controller::{selection_fill_summary, FillSummary};
+            let got = match selection_fill_summary(model.document()) {
+                FillSummary::NoSelection => "no_selection".to_string(),
+                FillSummary::Mixed => "mixed".to_string(),
+                FillSummary::Uniform(None) => "uniform:none".to_string(),
+                FillSummary::Uniform(Some(f)) => {
+                    if (f.opacity - 1.0).abs() < 1e-6 {
+                        format!("uniform:#{}", f.color.to_hex())
+                    } else {
+                        format!("uniform:#{}@{:.2}", f.color.to_hex(), f.opacity)
+                    }
+                }
+            };
+            assert_eq!(
+                got, want_summary,
+                "Operation test '{name}': fill summary is '{got}', expected '{want_summary}'"
+            );
         }
 
         // checkpoint_equivalence gate (OP_LOG.md §6): the journal must replay to
@@ -2648,6 +2684,16 @@ pub(crate) mod tests {
         let (Some((width, a)), Some((_, b))) = (ramps(true), ramps(false)) else { return };
         let (red, off) = (b.chunks(3).filter(|p| p[0] > 200 && p[1] < 60).count(), apart(width, 3, &a, &b));
         if red < 200 || off > 0 { wrong.push(format!("gradients on a page that knocks out: {off} pixels differ, {red} are red where it does not")); }
+        compared += 1;
+        // A drawing made in small units, under the small scale that brings it to the
+        // page, is where the same one in the page's units is.
+        let square = |body: &str| printed_page(&open("", body));
+        let (Some((width, a)), Some((_, b))) = (
+            square("<g transform=\"scale(.0012345)\"><rect x=\"81004.4552\" y=\"202511.1381\" width=\"97205.3463\" height=\"64803.5642\"/></g>"),
+            square("<g><rect x=\"100\" y=\"250\" width=\"120\" height=\"80\"/></g>"),
+        ) else { return };
+        let (black, off) = (b.chunks(3).filter(|p| p[0] < 60).count(), apart(width, 3, &a, &b));
+        if black < 5000 || off > 0 { wrong.push(format!("under a small scale: {off} pixels differ of {black} black")); }
         compared += 1;
         // The drawing stops at the bleed: the marks have the rest of the page.
         let mut doc = open("", "<rect x=\"-400\" y=\"-400\" width=\"1200\" height=\"1200\" fill=\"rgb(220,20,60)\" stroke=\"none\"/>");
@@ -6394,6 +6440,11 @@ pub(crate) mod tests {
     #[test]
     fn operation_tspan_ops() {
         run_operation_fixture("operations/tspan_ops.json");
+    }
+
+    #[test]
+    fn operation_tspan_fill_ops() {
+        run_operation_fixture("operations/tspan_fill_ops.json");
     }
 
     /// Symbols P2 operation fixtures (SYMBOLS.md §7): make_symbol, place_instance,

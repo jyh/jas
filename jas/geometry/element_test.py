@@ -726,6 +726,67 @@ class WithFillStrokeTest(absltest.TestCase):
         g2 = with_fill(g, Fill(RgbColor(1, 0, 0)))
         self.assertEqual(g2, g)
 
+    def test_with_fill_on_text_clears_tspan_fills_and_merges(self):
+        from geometry.element import Text, with_fill
+        from geometry.tspan import Tspan, TSPAN_FILL_NONE
+        red = Fill(RgbColor(1, 0, 0))
+        green = Fill(RgbColor(0, 1, 0))
+        t = Text(
+            x=0, y=0, content="a red!", fill=Fill(RgbColor(0, 0, 0)),
+            tspans=(
+                Tspan(id=0, content="a "),
+                Tspan(id=1, content="red", fill=red),
+                Tspan(id=2, content="!", fill=TSPAN_FILL_NONE),
+            ),
+        )
+        t2 = with_fill(t, green)
+        self.assertEqual(t2.fill, green)
+        self.assertEqual(len(t2.tspans), 1)
+        self.assertEqual(t2.tspans[0].content, "a red!")
+        self.assertIsNone(t2.tspans[0].fill)
+
+    def test_with_fill_on_text_preserves_non_fill_tspan_overrides(self):
+        from geometry.element import Text, with_fill
+        from geometry.tspan import Tspan
+        red = Fill(RgbColor(1, 0, 0))
+        blue = Fill(RgbColor(0, 0, 1))
+        t = Text(
+            x=0, y=0, content="AB", fill=Fill(RgbColor(0, 0, 0)),
+            tspans=(
+                Tspan(id=0, content="A"),
+                Tspan(id=1, content="B", font_weight="bold", fill=red),
+            ),
+        )
+        t2 = with_fill(t, blue)
+        self.assertEqual(t2.fill, blue)
+        self.assertEqual([ts.content for ts in t2.tspans], ["A", "B"])
+        self.assertIsNone(t2.tspans[1].fill)
+        self.assertEqual(t2.tspans[1].font_weight, "bold")
+
+    def test_map_element_fills_transforms_each_range_independently(self):
+        from geometry.element import Text, map_element_fills
+        from geometry.tspan import Tspan, TSPAN_FILL_NONE
+        black = Fill(RgbColor(0, 0, 0))
+        red = Fill(RgbColor(1, 0, 0))
+        t = Text(
+            x=0, y=0, content="Hello", fill=black,
+            tspans=(
+                Tspan(id=0, content="H"),
+                Tspan(id=1, content="el", fill=red),
+                Tspan(id=2, content="l", fill=TSPAN_FILL_NONE),
+                Tspan(id=3, content="o"),
+            ),
+        )
+        def inv(f: Fill) -> Fill:
+            r, g, b, a = f.color.to_rgba()
+            return Fill(RgbColor(1.0 - r, 1.0 - g, 1.0 - b, a), f.opacity)
+        t2 = map_element_fills(t, inv)
+        self.assertEqual(t2.fill, Fill(RgbColor(1, 1, 1)))
+        self.assertIsNone(t2.tspans[0].fill)
+        self.assertEqual(t2.tspans[1].fill, Fill(RgbColor(0, 1, 1)))
+        self.assertEqual(t2.tspans[2].fill, TSPAN_FILL_NONE)
+        self.assertIsNone(t2.tspans[3].fill)
+
 
 class ColorHexTest(absltest.TestCase):
     """Tests for Color.to_hex and Color.from_hex."""

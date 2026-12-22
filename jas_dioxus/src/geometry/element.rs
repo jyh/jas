@@ -4069,6 +4069,10 @@ pub fn with_stroke_gradient(elem: &Element, gradient: Option<Box<Gradient>>) -> 
 
 /// Return a copy of the element with its fill replaced.
 /// Elements that do not support fill (Line, Group, Layer) are returned unchanged.
+///
+/// For Text and TextPath (TSPAN.md, Row 623): a fill chosen for a whole text
+/// applies to every letter, so per-tspan fill overrides are cleared to inherit
+/// (`None`) and adjacent equal tspans are merged.
 pub fn with_fill(elem: &Element, fill: Option<Fill>) -> Element {
     match elem {
         Element::Rect(e) => Element::Rect(RectElem { fill, ..e.clone() }),
@@ -4076,8 +4080,40 @@ pub fn with_fill(elem: &Element, fill: Option<Fill>) -> Element {
         Element::Polyline(e) => Element::Polyline(PolylineElem { fill, ..e.clone() }),
         Element::Polygon(e) => Element::Polygon(PolygonElem { fill, ..e.clone() }),
         Element::Path(e) => Element::Path(PathElem { fill, ..e.clone() }),
-        Element::Text(e) => Element::Text(TextElem { fill, ..e.clone() }),
-        Element::TextPath(e) => Element::TextPath(TextPathElem { fill, ..e.clone() }),
+        Element::Text(e) => {
+            let tspans = if e.tspans.iter().any(|t| t.fill.is_some()) {
+                let cleared: Vec<_> = e.tspans.iter().map(|t| {
+                    let mut nt = t.clone();
+                    nt.fill = None;
+                    nt
+                }).collect();
+                crate::geometry::tspan::merge(&cleared)
+            } else {
+                e.tspans.clone()
+            };
+            Element::Text(TextElem {
+                fill,
+                tspans,
+                ..e.clone()
+            })
+        }
+        Element::TextPath(e) => {
+            let tspans = if e.tspans.iter().any(|t| t.fill.is_some()) {
+                let cleared: Vec<_> = e.tspans.iter().map(|t| {
+                    let mut nt = t.clone();
+                    nt.fill = None;
+                    nt
+                }).collect();
+                crate::geometry::tspan::merge(&cleared)
+            } else {
+                e.tspans.clone()
+            };
+            Element::TextPath(TextPathElem {
+                fill,
+                tspans,
+                ..e.clone()
+            })
+        }
         Element::Line(_) | Element::Group(_) | Element::Layer(_) => elem.clone(),
         Element::Live(v) => match v {
             super::live::LiveVariant::CompoundShape(cs) => Element::Live(
@@ -4109,6 +4145,91 @@ pub fn with_fill(elem: &Element, fill: Option<Fill>) -> Element {
             super::live::LiveVariant::Transformed(t) => Element::Live(
                 super::live::LiveVariant::Transformed(super::live::TransformedElem {
                     child: Rc::new(with_fill(&t.child, fill)),
+                    ..t.clone()
+                }),
+            ),
+        },
+    }
+}
+
+/// Transform every solid fill carried by `elem` through `f`.
+///
+/// For Text and TextPath (TSPAN.md, Row 623): colour edits (invert, complement,
+/// grayscale) and fill-opacity edits act on each range's own effective fill.
+/// The parent fill (when present) and every explicit paint override on a tspan
+/// are transformed independently, explicit `TspanFill::None` overrides stay
+/// `None` (unless the transformed parent is also `None`), overrides that now
+/// equal the transformed parent are omitted, and adjacent equal tspans merge.
+pub fn map_element_fills(elem: &Element, f: &dyn Fn(Fill) -> Fill) -> Element {
+    use crate::geometry::tspan::{TspanFill, merge};
+    let map_tspans = |tspans: &[crate::geometry::tspan::Tspan], new_parent: Option<Fill>| {
+        let mapped: Vec<_> = tspans.iter().map(|t| {
+            let mut nt = t.clone();
+            nt.fill = match t.fill {
+                None => None,
+                Some(TspanFill::None) => {
+                    if new_parent.is_none() { None } else { Some(TspanFill::None) }
+                }
+                Some(TspanFill::Paint(pf)) => {
+                    let nf = f(pf);
+                    if Some(nf) == new_parent { None } else { Some(TspanFill::Paint(nf)) }
+                }
+            };
+            nt
+        }).collect();
+        merge(&mapped)
+    };
+    match elem {
+        Element::Rect(e) => Element::Rect(RectElem { fill: e.fill.map(f), ..e.clone() }),
+        Element::Ellipse(e) => Element::Ellipse(EllipseElem { fill: e.fill.map(f), ..e.clone() }),
+        Element::Polyline(e) => Element::Polyline(PolylineElem { fill: e.fill.map(f), ..e.clone() }),
+        Element::Polygon(e) => Element::Polygon(PolygonElem { fill: e.fill.map(f), ..e.clone() }),
+        Element::Path(e) => Element::Path(PathElem { fill: e.fill.map(f), ..e.clone() }),
+        Element::Text(e) => {
+            let new_parent = e.fill.map(f);
+            Element::Text(TextElem {
+                fill: new_parent,
+                tspans: map_tspans(&e.tspans, new_parent),
+                ..e.clone()
+            })
+        }
+        Element::TextPath(e) => {
+            let new_parent = e.fill.map(f);
+            Element::TextPath(TextPathElem {
+                fill: new_parent,
+                tspans: map_tspans(&e.tspans, new_parent),
+                ..e.clone()
+            })
+        }
+        Element::Line(_) | Element::Group(_) | Element::Layer(_) => elem.clone(),
+        Element::Live(v) => match v {
+            super::live::LiveVariant::CompoundShape(cs) => Element::Live(
+                super::live::LiveVariant::CompoundShape(super::live::CompoundShape {
+                    fill: cs.fill.map(f),
+                    ..cs.clone()
+                }),
+            ),
+            super::live::LiveVariant::Reference(r) => Element::Live(
+                super::live::LiveVariant::Reference(super::live::ReferenceElem {
+                    fill: r.fill.map(f),
+                    ..r.clone()
+                }),
+            ),
+            super::live::LiveVariant::Recorded(rec) => Element::Live(
+                super::live::LiveVariant::Recorded(super::live::RecordedElem {
+                    fill: rec.fill.map(f),
+                    ..rec.clone()
+                }),
+            ),
+            super::live::LiveVariant::Generated(ge) => Element::Live(
+                super::live::LiveVariant::Generated(super::live::GeneratedElem {
+                    fill: ge.fill.map(f),
+                    ..ge.clone()
+                }),
+            ),
+            super::live::LiveVariant::Transformed(t) => Element::Live(
+                super::live::LiveVariant::Transformed(super::live::TransformedElem {
+                    child: Rc::new(map_element_fills(&t.child, f)),
                     ..t.clone()
                 }),
             ),

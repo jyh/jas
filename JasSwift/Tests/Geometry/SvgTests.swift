@@ -2870,6 +2870,7 @@ private func visName(_ v: Visibility) -> String {
     }
 
     func assertWhiteOpaqueFillOnly(_ e: Element, _ label: String) {
+        #expect(e.id == nil, "\(label): clip subtree element must have id=nil, got \(String(describing: e.id))")
         if case .group(let g) = e {
             for c in g.children { assertWhiteOpaqueFillOnly(c, label) }
             return
