@@ -8481,9 +8481,7 @@ fn render_panel_absolute(
         let (x, y, w, h) = (leaf.x, leaf.y, leaf.w, leaf.h);
         // Render the leaf node with ITS scope (the child/per-row ctx).
         let inner = render_el(&leaf.node, &leaf.ctx, rctx);
-        let st = format!(
-            "position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;overflow:hidden;"
-        );
+        let st = planned_leaf_style(&leaf.node, (x, y, w, h));
         placed.push(Some(rsx! { div { style: "{st}", {inner} } }));
     }
     let chains: Vec<Vec<String>> = plan.leaves.iter()
@@ -8504,6 +8502,14 @@ fn render_panel_absolute(
             }
         }
     }
+}
+
+/// The box of a planned leaf. A `text` stands in the middle of its place's
+/// height, beside the middle of its field, as Windows draws it (row 656): at the
+/// top of the place, where a block puts it, each label stood above its field.
+fn planned_leaf_style(node: &serde_json::Value, (x, y, w, h): (i64, i64, i64, i64)) -> String {
+    let middle = if node.get("type").and_then(|t| t.as_str()) == Some("text") { "display:flex;align-items:center;" } else { "" };
+    format!("position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;overflow:hidden;{middle}")
 }
 
 /// Row 290: the placed Path B leaves (each taken once, by its plan index)
@@ -19470,7 +19476,20 @@ mod tile_and_cell_tests {
 /// the dock scrolled sideways by 6 px on any classic-scrollbar platform.
 #[cfg(test)]
 mod path_b_scrollbar_tests {
-    use super::{path_b_avail_w, PATH_B_DOCK_W};
+    use super::{path_b_avail_w, planned_leaf_style, PATH_B_DOCK_W};
+
+    /// Row 656: a label's words stand in the middle of its place; a widget that
+    /// fills its place is put there as it was.
+    #[test]
+    fn a_planned_label_stands_in_the_middle_of_its_place() {
+        let at = (4, 30, 40, 20);
+        let place = "position:absolute;left:4px;top:30px;width:40px;height:20px;overflow:hidden;";
+        let text = planned_leaf_style(&serde_json::json!({"type": "text", "content": "Cap"}), at);
+        assert_eq!(text, format!("{place}display:flex;align-items:center;"));
+        for kind in ["select", "number_input", "icon_button", "checkbox"] {
+            assert_eq!(planned_leaf_style(&serde_json::json!({"type": kind}), at), place, "{kind}");
+        }
+    }
 
     #[test]
     fn with_no_scrollbar_the_width_is_the_canonical_228() {

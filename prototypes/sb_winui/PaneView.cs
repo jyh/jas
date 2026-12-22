@@ -2899,6 +2899,14 @@ public sealed partial class MainWindow
             // (lightweight styling), so a narrow cell is honoured; MinWidth = 0
             // above does not reach the template's Background border.
             foreach (var (key, value) in PanelWire.ChoiceThemeOverrides) { combo.Resources[key] = value; }
+            // Row 656: the template's arrow column, which no resource reaches.
+            combo.Loaded += (_, _) =>
+            {
+                if (TemplatePart<FrameworkElement>(combo, "DropDownGlyph") is not { } arrow) { return; }
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(arrow) is not Grid { ColumnDefinitions.Count: 2 } grid) { return; }
+                grid.ColumnDefinitions[1].Width = new GridLength(PanelWire.ChoiceArrow.Column);
+                arrow.Margin = new Thickness(0, 0, PanelWire.ChoiceArrow.Right, 0);
+            };
             foreach (var row in items)
             {
                 if (combo.IsEditable) { combo.Items.Add(PanelWire.ChoiceText(row)); continue; }
@@ -3119,14 +3127,20 @@ public sealed partial class MainWindow
         /// An editable combo's own text box (the template part `EditableText`),
         /// or null when the template has none (or is not yet applied).
         /// </summary>
-        private static TextBox? EditableTextBox(ComboBox combo)
+        private static TextBox? EditableTextBox(ComboBox combo) => TemplatePart<TextBox>(combo, "EditableText");
+
+        /// <summary>
+        /// The part of a control's template with this name, or null when the
+        /// template has none (or is not yet applied).
+        /// </summary>
+        private static T? TemplatePart<T>(Control control, string name) where T : FrameworkElement
         {
             var pending = new Stack<DependencyObject>();
-            pending.Push(combo);
+            pending.Push(control);
             while (pending.Count > 0)
             {
                 var node = pending.Pop();
-                if (node is TextBox box && box.Name == "EditableText") { return box; }
+                if (node is T part && part.Name == name) { return part; }
                 var n = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
                 for (var i = 0; i < n; i++) { pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i)); }
             }

@@ -3114,6 +3114,11 @@ struct YamlElementView: View {
             }
         }
         .labelsHidden()
+        // Row 656: a panel's menu is the small one, 20 points high with words of
+        // 11. That is the height the shared plan gives a menu, and the size of
+        // the web's and Windows' words; the regular one is 24 and 13, and cut
+        // "None" in the Stroke panel's row. A dialog keeps the regular one.
+        .controlSize(panelId == nil ? .regular : .small)
         if fillsParent {
             picker.frame(maxWidth: .infinity).padding(.trailing, columnGap)
         } else {
@@ -5058,7 +5063,10 @@ struct YamlPanelBodyView: View {
                     onStoreDialogClosed: onStoreDialogClosed
                 )
                 .environment(\.plannedWidth, CGFloat(leaf.w))
-                .frame(width: CGFloat(leaf.w), height: CGFloat(leaf.h), alignment: .topLeading)
+                // Row 656: a label stands beside the middle of its field, as
+                // Windows draws it, not at the top of its place, above it.
+                .frame(width: CGFloat(leaf.w), height: CGFloat(leaf.h),
+                       alignment: leaf.node["type"] as? String == "text" ? .leading : .topLeading)
                 .offset(x: CGFloat(leaf.x), y: CGFloat(leaf.y))
             }
             ForEach(order, id: \.self) { key in

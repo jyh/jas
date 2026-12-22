@@ -649,7 +649,9 @@ content:
       children:
         - type: text
           content: "Arrowheads"
-          style: { width: 64, font_size: 10, color: "{{theme.colors.text}}" }
+          # A floor: the plan's stand-in for text makes this row too wide, and
+          # without one it took 8 of the label's 64 and cut "Arrowheads".
+          style: { width: 64, min_width: 64, font_size: 10, color: "{{theme.colors.text}}" }
         - id: stk_start_arrowhead
           type: select
           summary: "Start arrowhead"
@@ -707,7 +709,7 @@ content:
           description: >
             Swap start and end arrowhead selections, including both
             the shape and the scale values.
-          style: { size: 16 }
+          style: { size: 16, min_width: 16 }
           behavior:
             - event: click
               action: swap_arrowheads
@@ -719,7 +721,7 @@ content:
       children:
         - type: text
           content: "Scale"
-          style: { width: 64, font_size: 10, color: "{{theme.colors.text}}" }
+          style: { width: 64, min_width: 64, font_size: 10, color: "{{theme.colors.text}}" }
         - id: stk_start_arrowhead_scale
           type: combo_box
           summary: "Start arrowhead scale"
@@ -802,7 +804,7 @@ content:
           description: >
             Toggle linked arrowhead scales. When linked (active),
             changing either scale updates both to the same value.
-          style: { size: 16 }
+          style: { size: 16, min_width: 16 }
           bind:
             checked: "panel.link_arrowhead_scale"
           behavior:

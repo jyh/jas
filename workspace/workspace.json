@@ -19313,7 +19313,7 @@
       "id": "opacity_panel_content",
       "type": "panel",
       "summary": "Opacity",
-      "description": "Opacity panel \u2014 sets opacity and blend mode on the current selection, and manages opacity masks on selected elements. See transcripts/OPACITY.md for the full specification.\nFlask's phase-1 scope is yaml wiring only \u2014 the document model for per-element opacity / blend mode / opacity masks lands in later phases in the native apps. Phase-1 behavior in Flask:\n\n  - MODE_DROPDOWN and OPACITY_INPUT are functional; they bind to panel-\n    local `mode` and `opacity` working values.\n  - OPACITY_PREVIEW, LINK_INDICATOR, MASK_PREVIEW render as placeholder\n    boxes.\n  - MAKE_MASK_BUTTON, CLIP_CHECKBOX, INVERT_MASK_CHECKBOX are present but\n    disabled until the document model carries element.mask.\n  - Mask-lifecycle menu items use enabled_when: \"false\" until their\n    phase lands (pending_model for disable_mask / unlink_mask). The two\n    page-level items, page_isolated_blending and page_knockout_group, are\n    built in every active renderer and carry a check mark read from the\n    document.\n\n=== Layout ===\nRow 1 \u2014 MODE_DROPDOWN (4 cols), \"Opacity:\" label (3 cols), OPACITY_INPUT (4 cols), OPACITY_DISCLOSURE chevron (1 col).\nRow 2 \u2014 OPACITY_PREVIEW (3 cols), LINK_INDICATOR (1 col), MASK_PREVIEW (3 cols), and a buttons column (5 cols) containing MAKE_MASK_BUTTON, CLIP_CHECKBOX, INVERT_MASK_CHECKBOX. The entire row is hidden when panel.thumbnails_hidden is true.\n=== Mode values ===\nThe 16 blend modes are grouped into six sections by dividers in the dropdown, matching the groups in transcripts/OPACITY.md:\n\n  - [normal]\n  - [darken, multiply, color_burn]\n  - [lighten, screen, color_dodge]\n  - [overlay, soft_light, hard_light]\n  - [difference, exclusion]\n  - [hue, saturation, color, luminosity]\n\n=== Panel menu ===\nTen entries across four groups. Phase-1 actionable: Hide Thumbnails, Show Options, New Opacity Masks Are Clipping, New Opacity Masks Are Inverted (panel-local toggles). Phase-1 deferred: all mask-lifecycle items and the page-level blending toggles.\n",
+      "description": "Opacity panel \u2014 sets opacity and blend mode on the current selection, and manages opacity masks on selected elements. See transcripts/OPACITY.md for the full specification.\nFlask's phase-1 scope is yaml wiring only \u2014 the document model for per-element opacity / blend mode / opacity masks lands in later phases in the native apps. Phase-1 behavior in Flask:\n\n  - MODE_DROPDOWN and OPACITY_INPUT are functional; they bind to panel-\n    local `mode` and `opacity` working values.\n  - OPACITY_PREVIEW, LINK_INDICATOR, MASK_PREVIEW render as placeholder\n    boxes.\n  - MAKE_MASK_BUTTON, CLIP_CHECKBOX, INVERT_MASK_CHECKBOX are present but\n    disabled until the document model carries element.mask.\n  - Mask-lifecycle menu items use enabled_when: \"false\" until their\n    phase lands (pending_model for disable_mask / unlink_mask). The two\n    page-level items, page_isolated_blending and page_knockout_group, are\n    built in every active renderer and carry a check mark read from the\n    document.\n\n=== Layout ===\nRow 1 \u2014 MODE_DROPDOWN (5 cols), \"Opacity:\" label (3 cols), OPACITY_INPUT (3 cols), OPACITY_DISCLOSURE chevron (1 col). The menu is wide enough for its longest mode, \"Color Dodge\"; the label and the field keep what they use.\nRow 2 \u2014 OPACITY_PREVIEW (3 cols), LINK_INDICATOR (1 col), MASK_PREVIEW (3 cols), and a buttons column (5 cols) containing MAKE_MASK_BUTTON, CLIP_CHECKBOX, INVERT_MASK_CHECKBOX. The entire row is hidden when panel.thumbnails_hidden is true.\n=== Mode values ===\nThe 16 blend modes are grouped into six sections by dividers in the dropdown, matching the groups in transcripts/OPACITY.md:\n\n  - [normal]\n  - [darken, multiply, color_burn]\n  - [lighten, screen, color_dodge]\n  - [overlay, soft_light, hard_light]\n  - [difference, exclusion]\n  - [hue, saturation, color, luminosity]\n\n=== Panel menu ===\nTen entries across four groups. Phase-1 actionable: Hide Thumbnails, Show Options, New Opacity Masks Are Clipping, New Opacity Masks Are Inverted (panel-local toggles). Phase-1 deferred: all mask-lifecycle items and the page-level blending toggles.\n",
       "state": {
         "blend_mode": {
           "type": "enum",
@@ -19454,6 +19454,9 @@
                 "id": "op_mode",
                 "type": "select",
                 "col": 5,
+                "style": {
+                  "min_width": 100
+                },
                 "summary": "Blend mode",
                 "description": "Blend mode for the selection. Sixteen modes grouped into six sections by separator.\n",
                 "bind": {
@@ -19537,13 +19540,17 @@
                 "content": "Opacity:",
                 "style": {
                   "color": "{{theme.colors.text}}",
-                  "font_size": 12
+                  "font_size": 12,
+                  "min_width": 49
                 }
               },
               {
                 "id": "op_opacity",
                 "type": "number_input",
                 "col": 3,
+                "style": {
+                  "min_width": 45
+                },
                 "summary": "Opacity",
                 "description": "Numeric opacity for the selection, 0-100%.",
                 "min": 0,
@@ -19557,6 +19564,9 @@
                 "id": "op_disclosure",
                 "type": "icon_button",
                 "col": 1,
+                "style": {
+                  "min_width": 24
+                },
                 "icon": "disclosure_right",
                 "summary": "Opacity slider",
                 "description": "Shows or hides the opacity slider row under this row (an inline row rather than a popover, so every app draws it with the kinds it already has).\n",
@@ -21795,6 +21805,7 @@
                 "content": "Arrowheads",
                 "style": {
                   "width": 64,
+                  "min_width": 64,
                   "font_size": 10,
                   "color": "{{theme.colors.text}}"
                 }
@@ -21954,7 +21965,8 @@
                 "summary": "Swap arrowheads",
                 "description": "Swap start and end arrowhead selections, including both the shape and the scale values.\n",
                 "style": {
-                  "size": 16
+                  "size": 16,
+                  "min_width": 16
                 },
                 "behavior": [
                   {
@@ -21978,6 +21990,7 @@
                 "content": "Scale",
                 "style": {
                   "width": 64,
+                  "min_width": 64,
                   "font_size": 10,
                   "color": "{{theme.colors.text}}"
                 }
@@ -22125,7 +22138,8 @@
                 "summary": "Link arrowhead scales",
                 "description": "Toggle linked arrowhead scales. When linked (active), changing either scale updates both to the same value.\n",
                 "style": {
-                  "size": 16
+                  "size": 16,
+                  "min_width": 16
                 },
                 "bind": {
                   "checked": "panel.link_arrowhead_scale"

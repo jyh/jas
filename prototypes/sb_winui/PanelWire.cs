@@ -1359,6 +1359,16 @@ internal static class PanelWire
         new[] { ("ComboBoxThemeMinWidth", 0.0) };
 
     /// <summary>
+    /// Row 656: what a choice control's arrow takes of its cell. WinUI 1.8's
+    /// ComboBox template gives the arrow a column of 38 DIP, as a number and not
+    /// as a resource, and stands the 12 DIP arrow 14 from its right edge. The
+    /// panels' menus are narrow: Opacity's mode menu had 39 DIP left for its words
+    /// and read `Norma`. The arrow keeps its size, 4 DIP from the edge as the
+    /// words are from theirs.
+    /// </summary>
+    internal static (double Column, double Right) ChoiceArrow { get; } = (20.0, 4.0);
+
+    /// <summary>
     /// jas §612: the plan's layout containers (`chrome` and `containers`, in plan
     /// order) whose `events` is non-empty, with any under a `hidden` path
     /// skipped. Leaves are their own controls and never surfaces. Null when the

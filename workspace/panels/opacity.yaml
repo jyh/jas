@@ -24,8 +24,9 @@ description: >
 
   === Layout ===
 
-  Row 1 — MODE_DROPDOWN (4 cols), "Opacity:" label (3 cols), OPACITY_INPUT
-  (4 cols), OPACITY_DISCLOSURE chevron (1 col).
+  Row 1 — MODE_DROPDOWN (5 cols), "Opacity:" label (3 cols), OPACITY_INPUT
+  (3 cols), OPACITY_DISCLOSURE chevron (1 col). The menu is wide enough for
+  its longest mode, "Color Dodge"; the label and the field keep what they use.
 
   Row 2 — OPACITY_PREVIEW (3 cols), LINK_INDICATOR (1 col), MASK_PREVIEW
   (3 cols), and a buttons column (5 cols) containing MAKE_MASK_BUTTON,
@@ -188,10 +189,13 @@ content:
       id: op_controls_row
       children:
 
-        # 5 of 12 columns, so that "Normal" stands whole in the dock.
+        # 5 of 12 columns and a floor, so that "Color Dodge", the longest mode,
+        # stands whole in the dock. The label, the field and the chevron declare
+        # what they use too, and the row takes its shortage from none of them.
         - id: op_mode
           type: select
           col: 5
+          style: { min_width: 100 }
           summary: "Blend mode"
           description: >
             Blend mode for the selection. Sixteen modes grouped into six
@@ -224,11 +228,12 @@ content:
         - type: text
           col: 3
           content: "Opacity:"
-          style: { color: "{{theme.colors.text}}", font_size: 12 }
+          style: { color: "{{theme.colors.text}}", font_size: 12, min_width: 49 }
 
         - id: op_opacity
           type: number_input
           col: 3
+          style: { min_width: 45 }
           summary: "Opacity"
           description: "Numeric opacity for the selection, 0-100%."
           min: 0
@@ -240,6 +245,7 @@ content:
         - id: op_disclosure
           type: icon_button
           col: 1
+          style: { min_width: 24 }
           icon: disclosure_right
           summary: "Opacity slider"
           description: >

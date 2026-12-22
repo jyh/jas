@@ -2249,6 +2249,13 @@ static class Program
             "ComboBoxThemeMinWidth=0", string.Join(",", PanelWire.ChoiceThemeOverrides.Select(o =>
                 o.Key + "=" + o.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))));
 
+        // Row 656: beside its words a choice control draws 4 DIP at each edge and
+        // its arrow, 12 wide and 4 from the edge, in a column of its own. What is
+        // left of the narrowest shipped cells must hold what they show first.
+        Eq("choice arrow: a column of 20, the arrow 4 from its edge, so a cell of 100 leaves 72 for words",
+            "20|4|72", PanelWire.ChoiceArrow.Column + "|" + PanelWire.ChoiceArrow.Right + "|"
+            + (100 - 4 - 4 - PanelWire.ChoiceArrow.Column));
+
         // jas STATUS-flask 1045 (RULED: below): an open_menu popup opens BELOW the
         // button that asked, for parity with the Mac (#1141) and the web. Measured
         // on Windows in 1044 at WinUI's default, above it. WinUI still flips it
