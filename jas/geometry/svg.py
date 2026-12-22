@@ -4436,10 +4436,504 @@ def _apply_css_only(root: ET.Element) -> None:
                 stack.append((child, True))
 
 
+_USE_SHAPES = frozenset({"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"})
+_USE_READABLE = _USE_SHAPES | frozenset({"g", "a", "switch", "svg", "use", "text"})
+_USE_FOUR = ("fill", "stroke", "font-family", "font-size")
+_USE_DEEPEST = 100
+_USE_LIVE_LIMIT = 32
+_USE_OPENED_ATTR = "data-jas-opened"
+_USE_TAKES = frozenset({"inherit", "unset", "revert"})
+_USE_INHERITED_PROPS = frozenset({
+    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
+    "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+    "stroke-dashoffset", "font-family", "font-size", "font-weight", "font-style",
+    "font-variant", "text-transform", "text-anchor", "text-decoration",
+    "letter-spacing", "line-height", "dominant-baseline", "color", "visibility",
+})
+
+
+def _use_href_id(node: ET.Element) -> str | None:
+    href = (
+        node.attrib.get("href")
+        or node.attrib.get(f"{{{_XLINK_NS}}}href")
+        or node.attrib.get("xlink:href")
+    )
+    if not href:
+        return None
+    s = href.strip()
+    return s[1:] if s.startswith("#") else None
+
+
+def _use_inkscape_groupmode(node: ET.Element) -> str | None:
+    return node.attrib.get(f"{{{_INKSCAPE_NS}}}groupmode") or node.attrib.get("inkscape:groupmode")
+
+
+def _move_to_place(node: ET.Element, vp_w: float, vp_h: float, font: float = 16.0) -> None:
+    """Fold a `<use>` (or opened `<use>`) `x`/`y` attributes into its innermost transform."""
+    x_raw = node.attrib.pop("x", None)
+    y_raw = node.attrib.pop("y", None)
+    x = _flatten_svg_length_px(x_raw, vp_w, font) if x_raw is not None else 0.0
+    y = _flatten_svg_length_px(y_raw, vp_h, font) if y_raw is not None else 0.0
+    x = x if x is not None else 0.0
+    y = y if y is not None else 0.0
+    if x != 0.0 or y != 0.0:
+        outer = (node.attrib.get("transform") or "").strip()
+        step = f"translate({x!r},{y!r})"
+        node.attrib["transform"] = f"{outer} {step}" if outer else step
+
+
+def _use_font_size(val: str, parent: float) -> float | None:
+    s = val.strip()
+    if s == "xx-small":
+        return 9.0
+    if s == "x-small":
+        return 10.0
+    if s == "small":
+        return 13.0
+    if s in ("medium", "initial"):
+        return 16.0
+    if s == "large":
+        return 18.0
+    if s == "x-large":
+        return 24.0
+    if s == "xx-large":
+        return 32.0
+    if s == "smaller":
+        return parent / 1.2
+    if s == "larger":
+        return parent * 1.2
+    return _flatten_svg_length_px(s, parent, parent)
+
+
+def _use_open_font(node: ET.Element) -> None:
+    font = node.attrib.pop("font", None)
+    if font is None:
+        return
+    parts: dict[str, str] = {
+        "font-style": "normal",
+        "font-weight": "normal",
+        "font-variant": "",
+        "line-height": "",
+    }
+    rest = font.strip()
+    size_tok = ""
+    while True:
+        if not rest:
+            return
+        m = re.match(r"(\S+)\s*(.*)", rest, re.S)
+        if not m:
+            return
+        word, rest = m.group(1), m.group(2)
+        if word == "normal":
+            continue
+        if word in ("italic", "oblique"):
+            parts["font-style"] = word
+        elif word == "small-caps":
+            parts["font-variant"] = word
+        elif word in ("bold", "bolder", "lighter"):
+            parts["font-weight"] = word
+        else:
+            try:
+                float(word)
+                parts["font-weight"] = word
+                continue
+            except ValueError:
+                pass
+            if word.endswith("condensed") or word.endswith("expanded"):
+                continue
+            size_tok = word
+            break
+    if "/" in size_tok:
+        size_s, line_s = size_tok.split("/", 1)
+    else:
+        size_s, line_s = size_tok, ""
+    if not rest or _use_font_size(size_s, 16.0) is None:
+        return
+    parts["font-size"] = size_s
+    parts["line-height"] = line_s
+    parts["font-family"] = rest
+    for p, v in parts.items():
+        if p not in node.attrib:
+            node.attrib[p] = v
+
+
+def _use_plain_size(node: ET.Element, parent: float) -> float | None:
+    raw = node.attrib.pop("font-size", None)
+    if raw is None:
+        return None
+    s = raw.strip()
+    v = _use_font_size(s, parent)
+    if v is None:
+        return None
+    try:
+        float(s)
+        node.attrib["font-size"] = s
+    except ValueError:
+        node.attrib["font-size"] = repr(v)
+    return v
+
+
+def _fold_into_only_child(node: ET.Element, font: float = 16.0) -> bool:
+    """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
+    (mirroring Rust `foreign::fold_into_only_child`). Mutates `node` in place."""
+    if _strip_ns(node.tag) != "g" or len(node) != 1:
+        return False
+    only = node[0]
+    only_tag = _strip_ns(only.tag)
+    if (
+        only_tag not in _USE_READABLE
+        or "data-jas-live" in only.attrib
+        or ("opacity" in node.attrib and "mix-blend-mode" in only.attrib)
+        or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "display", "clip-path", "mask"))
+        or (only_tag == "svg" and ("clip-path" in node.attrib or "mask" in node.attrib))
+    ):
+        return False
+    _use_open_font(only)
+    for p in list(only.attrib.keys()):
+        if p in _USE_INHERITED_PROPS and only.attrib[p].strip() in _USE_TAKES:
+            del only.attrib[p]
+    _use_plain_size(only, font)
+    outer_tf = node.attrib.pop("transform", None)
+    inner_tf = only.attrib.pop("transform", None)
+    if outer_tf and inner_tf:
+        only.attrib["transform"] = f"{outer_tf} {inner_tf}"
+    elif outer_tf:
+        only.attrib["transform"] = outer_tf
+    elif inner_tf:
+        only.attrib["transform"] = inner_tf
+    for k, v in node.attrib.items():
+        if k not in only.attrib:
+            only.attrib[k] = v
+    node.tag = only.tag
+    node.attrib.clear()
+    node.attrib.update(only.attrib)
+    node.text = only.text
+    node[:] = list(only)
+    return True
+
+
+def _open_uses(root: ET.Element) -> bool:
+    """Open `<use>` elements whose target cannot stay a live reference
+    (mirroring Rust `foreign::open_uses`, Row 639). Returns True if any `<use>`
+    was expanded."""
+    import copy as _copy
+
+    has_use_or_tp = False
+    scan = list(root)
+    while scan:
+        n = scan.pop()
+        if _strip_ns(n.tag) in ("use", "textPath"):
+            has_use_or_tp = True
+            break
+        scan.extend(n)
+    if not has_use_or_tp:
+        return False
+
+    ns_prefix = f"{{{_SVG_NS}}}" if root.tag.startswith(f"{{{_SVG_NS}}}") else ""
+    g_tag = f"{ns_prefix}g"
+    svg_tag = f"{ns_prefix}svg"
+
+    source = _copy.deepcopy(root)
+    named: dict[str, list] = {}  # id -> [source_node, held_bool]
+    masters: list[ET.Element] = []
+
+    def name_all(start_node: ET.Element, root_held: bool) -> None:
+        st: list[tuple[ET.Element, bool]] = [(start_node, root_held)]
+        while st:
+            nd, held = st.pop()
+            held = held and (_strip_ns(nd.tag) in _USE_READABLE)
+            nid = nd.attrib.get("id")
+            if nid is not None and nid not in named:
+                named[nid] = [nd, held]
+            kids = list(nd)
+            if _strip_ns(nd.tag) == "switch":
+                chosen = _flatten_first_drawn(kids)
+                for c in reversed(kids):
+                    st.append((c, held and (c is chosen)))
+            else:
+                for c in reversed(kids):
+                    st.append((c, held))
+
+    for child in source:
+        if _strip_ns(child.tag) == "defs":
+            for m in child:
+                name_all(m, True)
+                if _strip_ns(m.tag) in _USE_READABLE:
+                    masters.append(m)
+        else:
+            name_all(child, True)
+            ctag = _strip_ns(child.tag)
+            becomes_layer = (
+                ctag not in _USE_SHAPES
+                and ctag not in ("use", "text")
+                and _use_inkscape_groupmode(child) != "layer"
+            )
+            cid = child.attrib.get("id")
+            if cid is not None and becomes_layer and cid in named and named[cid][0] is child:
+                named[cid][1] = False
+
+    painted_cache: dict[int, tuple[int, int] | None] = {}
+    inside: list[str] = []
+    room = [_FLATTEN_USE_CLONE_LIMIT]
+    opened_any = [False]
+
+    def lookup_target(nd: ET.Element) -> tuple[ET.Element, bool] | None:
+        tid = _use_href_id(nd)
+        if tid is None:
+            return None
+        entry = named.get(tid)
+        return (entry[0], entry[1]) if entry is not None else None
+
+    def let_go(start_node: ET.Element) -> None:
+        st = [start_node]
+        while st:
+            nd = st.pop()
+            nid = nd.attrib.get("id")
+            if nid is not None and nid in named and named[nid][0] is nd:
+                named[nid][1] = False
+            st.extend(nd)
+
+    def target_painted(nd: ET.Element, depth: int) -> tuple[int, int] | None:
+        key = id(nd)
+        if key in painted_cache:
+            return painted_cache[key]
+        painted_cache[key] = None
+        res = all_painted(nd, 0, depth)
+        painted_cache[key] = res
+        return res
+
+    def all_painted(start_node: ET.Element, init_above: int, depth: int) -> tuple[int, int] | None:
+        st: list[tuple[ET.Element, int, int]] = [(start_node, init_above, 0)]
+        max_hops = 0
+        max_groups = 0
+        while st:
+            nd, above, rel_groups = st.pop()
+            vis = nd.attrib.get("visibility")
+            if vis is not None and vis.strip() not in _USE_TAKES:
+                return None
+            said = above
+            for bit_idx, prop in enumerate(_USE_FOUR):
+                val = nd.attrib.get(prop)
+                if val is not None:
+                    v_s = val.strip()
+                    if (
+                        v_s not in _USE_TAKES
+                        and v_s.lower() != "currentcolor"
+                        and (prop not in ("fill", "stroke") or _is_valid_paint_value(val))
+                    ):
+                        said |= 1 << bit_idx
+            tag = _strip_ns(nd.tag)
+            g = rel_groups + (1 if tag in ("g", "a", "switch", "svg") else 0)
+            if g > _MAX_GROUP_DEPTH:
+                return None
+            if tag == "line":
+                if (said & 0b10) == 0:
+                    return None
+                if g > max_groups:
+                    max_groups = g
+            elif tag == "text":
+                if said != 0b1111:
+                    return None
+                if g > max_groups:
+                    max_groups = g
+            elif tag in _USE_SHAPES:
+                if (said & 0b11) != 0b11:
+                    return None
+                if g > max_groups:
+                    max_groups = g
+            elif tag == "use":
+                tgt = lookup_target(nd)
+                if tgt is None:
+                    if g > max_groups:
+                        max_groups = g
+                else:
+                    t_node, t_held = tgt
+                    if t_held and depth < _USE_LIVE_LIMIT:
+                        sub = target_painted(t_node, depth + 1)
+                        if sub is None:
+                            return None
+                        total_hops = sub[0] + 1
+                        total_g = g + sub[1]
+                        if total_hops > _USE_LIVE_LIMIT or total_g > _MAX_GROUP_DEPTH:
+                            return None
+                        if total_hops > max_hops:
+                            max_hops = total_hops
+                        if total_g > max_groups:
+                            max_groups = total_g
+                    else:
+                        return None
+            else:
+                if g > max_groups:
+                    max_groups = g
+                for c in reversed(list(nd)):
+                    st.append((c, said, g))
+        return (max_hops, max_groups)
+
+    # Prune <defs> masters that do not paint themselves (fixed-point loop).
+    round_num = 0
+    while True:
+        kept: list[ET.Element] = []
+        gone: list[ET.Element] = []
+        for m in masters:
+            if round_num < _USE_LIVE_LIMIT and "id" in m.attrib and target_painted(m, 0) is not None:
+                kept.append(m)
+            else:
+                gone.append(m)
+        masters = kept
+        if not gone:
+            break
+        for m in gone:
+            let_go(m)
+        painted_cache.clear()
+        round_num += 1
+
+    kept_master_ids = {id(m) for m in masters}
+    for r_child, s_child in zip(list(root), list(source)):
+        if _strip_ns(r_child.tag) == "defs":
+            new_defs: list[ET.Element] = []
+            for rm, sm in zip(list(r_child), list(s_child)):
+                if _strip_ns(rm.tag) not in _USE_READABLE or id(sm) in kept_master_ids:
+                    new_defs.append(rm)
+            r_child[:] = new_defs
+
+    def clone_without_ids(src_node: ET.Element) -> ET.Element | None:
+        if room[0] <= 0:
+            return None
+        room[0] -= 1
+        root_attrs = {k: v for k, v in src_node.attrib.items() if k != "id"}
+        root_copy = ET.Element(src_node.tag, root_attrs)
+        root_copy.text = src_node.text
+        st: list[tuple[ET.Element, ET.Element]] = [(src_node, root_copy)]
+        while st:
+            orig, dst = st.pop()
+            for c in orig:
+                if room[0] <= 0:
+                    return None
+                room[0] -= 1
+                c_attrs = {k: v for k, v in c.attrib.items() if k != "id"}
+                c_copy = ET.Element(c.tag, c_attrs)
+                c_copy.text = c.text
+                c_copy.tail = c.tail
+                dst.append(c_copy)
+                st.append((c, c_copy))
+        return root_copy
+
+    def finalize_use(use_node: ET.Element, copy_node: ET.Element) -> ET.Element | None:
+        ctag = _strip_ns(copy_node.tag)
+        has_content = len(copy_node) > 0 or (ctag == "text" and bool(copy_node.text))
+        if not has_content and ctag not in _USE_SHAPES and ctag != "use":
+            return None
+        sized = any("width" in n.attrib or "height" in n.attrib for n in (use_node, copy_node))
+        style_map = _flatten_parse_style_map(copy_node.attrib["style"]) if "style" in copy_node.attrib else None
+        boxed = ctag == "svg" or (
+            ctag == "symbol"
+            and ("viewBox" in copy_node.attrib or (sized and _flatten_nested_svg_clips(copy_node.attrib, style_map)))
+        )
+        if boxed or ctag == "symbol":
+            copy_node.tag = svg_tag if boxed else g_tag
+        for p in ("href", f"{{{_XLINK_NS}}}href", "xlink:href"):
+            use_node.attrib.pop(p, None)
+        for p in ("width", "height"):
+            v = use_node.attrib.pop(p, None)
+            if v is not None and boxed:
+                copy_node.attrib[p] = v
+        use_node.tag = g_tag
+        use_node.text = ""
+        use_node[:] = [copy_node]
+        use_node.attrib[_USE_OPENED_ATTR] = ""
+        return use_node
+
+    def bring_path(tp_node: ET.Element) -> None:
+        if "path" in tp_node.attrib or "d" in tp_node.attrib:
+            return
+        tgt = lookup_target(tp_node)
+        if tgt is not None and "d" in tgt[0].attrib:
+            tp_node.attrib["path"] = tgt[0].attrib["d"]
+
+    # Iterative tree walk matching Rust Opening::walk.
+    # Frame forms: ("children", elem_or_None, iter_kids, done_list, groups)
+    #              ("finalize", use_node)
+    wstack: list = [("children", None, iter(list(root)), [], 0)]
+
+    def finish_node(finished: ET.Element | None) -> None:
+        cur = finished
+        while wstack:
+            top = wstack[-1]
+            if top[0] == "children":
+                if cur is not None:
+                    top[3].append(cur)
+                break
+            else:
+                wstack.pop()
+                inside.pop()
+                use_node = top[1]
+                cur = finalize_use(use_node, cur) if cur is not None else None
+
+    while wstack:
+        top = wstack[-1]
+        assert top[0] == "children"
+        parent_groups = top[4]
+        try:
+            child = next(top[2])
+        except StopIteration:
+            wstack.pop()
+            elem, done = top[1], top[3]
+            if elem is not None:
+                elem[:] = done
+                finish_node(elem)
+            else:
+                root[:] = done
+            continue
+
+        cur_groups = parent_groups
+        while True:
+            tag = _strip_ns(child.tag)
+            if tag == "use":
+                tgt = lookup_target(child)
+                if tgt is None:
+                    finish_node(child)
+                    break
+                t_node, t_held = tgt
+                if t_node.attrib.get("display", "").strip() == "none":
+                    child.attrib["display"] = "none"
+                tp_res = target_painted(t_node, 0) if t_held else None
+                if t_held and tp_res is not None and cur_groups + tp_res[1] <= _MAX_GROUP_DEPTH:
+                    finish_node(child)
+                    break
+                tid = t_node.attrib.get("id", "")
+                if len(inside) >= _USE_DEEPEST or tid in inside:
+                    finish_node(None)
+                    break
+                cloned = clone_without_ids(t_node)
+                if cloned is None:
+                    finish_node(None)
+                    break
+                opened_any[0] = True
+                inside.append(tid)
+                wstack.append(("finalize", child))
+                cur_groups += 1
+                child = cloned
+                if _strip_ns(child.tag) == "use":
+                    continue
+                c_is_container = _strip_ns(child.tag) in ("g", "a", "switch", "svg")
+                wstack.append(("children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0)))
+                break
+            elif tag == "textPath":
+                bring_path(child)
+                finish_node(child)
+                break
+            else:
+                c_is_container = tag in ("g", "a", "switch", "svg")
+                wstack.append(("children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0)))
+                break
+
+    return opened_any[0]
+
+
 def _settle_containers(root: ET.Element) -> None:
-    """Settle kept `<a>`, `<switch>`, and nested `<svg>` elements to `<g>`
-    (mirroring Rust `foreign::settle` / Swift `settleForeignSvg`) so kept
-    containers below the 64-level cap open identically across all three ports."""
+    """Settle kept `<a>`, `<switch>`, `<use>` placements/wrappers, and nested `<svg>`
+    elements to `<g>` (mirroring Rust `foreign::settle` / Swift `settleForeignSvg`) so
+    kept containers below the 64-level cap open identically across all three ports."""
     vb = _flatten_view_box(root.attrib)
     if vb is not None:
         root_w, root_h = vb[2], vb[3]
@@ -4449,11 +4943,28 @@ def _settle_containers(root: ET.Element) -> None:
         root_w = rw if rw is not None else 300.0
         root_h = rh if rh is not None else 150.0
     g_tag = f"{{{_SVG_NS}}}g" if root.tag.startswith(f"{{{_SVG_NS}}}") else "g"
-    stack: list[tuple[ET.Element, int, bool, float, float]] = [(root, 0, False, root_w, root_h)]
+    stack: list[tuple[ET.Element, int, bool, float, float, float]] = [(root, 0, False, root_w, root_h, 16.0)]
     while stack:
-        node, depth, in_text, vp_w, vp_h = stack.pop()
-        local = _strip_ns(node.tag)
+        node, depth, in_text, vp_w, vp_h, parent_font = stack.pop()
         child_w, child_h = vp_w, vp_h
+        while True:
+            here_font = parent_font
+            _use_open_font(node)
+            fs_raw = node.attrib.get("font-size")
+            if fs_raw is not None and fs_raw.strip() not in _USE_TAKES:
+                fs_val = _use_font_size(fs_raw, parent_font)
+                if fs_val is not None:
+                    here_font = fs_val
+            local = _strip_ns(node.tag)
+            opened = node.attrib.pop(_USE_OPENED_ATTR, None)
+            if local == "use" or opened == "":
+                _move_to_place(node, vp_w, vp_h, here_font)
+            if opened is not None:
+                node.attrib[_USE_OPENED_ATTR] = "placed"
+                if _fold_into_only_child(node, here_font):
+                    continue
+                node.attrib.pop(_USE_OPENED_ATTR, None)
+            break
         if depth > 0:
             if local == "a" and not in_text:
                 node.tag = g_tag
@@ -4462,7 +4973,7 @@ def _settle_containers(root: ET.Element) -> None:
                 chosen = _flatten_first_drawn(list(node))
                 node[:] = [chosen] if chosen is not None else []
             elif local == "svg":
-                vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+                vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, here_font)
                 style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
                 clips = _flatten_nested_svg_clips(node.attrib, style_map)
                 node.tag = g_tag
@@ -4478,7 +4989,7 @@ def _settle_containers(root: ET.Element) -> None:
                     node.attrib.pop(_VP_CLIP_ATTR, None)
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):
-            stack.append((child, depth + 1, child_in_text, child_w, child_h))
+            stack.append((child, depth + 1, child_in_text, child_w, child_h, here_font))
 
 
 def _has_deep_group(root: ET.Element) -> bool:
@@ -4905,7 +5416,10 @@ def svg_to_document(svg: str) -> Document:
         return Document(layers=(Layer(children=()),))
     _apply_css_only(root)
     _flatten_deep_groups(root)
+    _opened_uses = _open_uses(root)
     _settle_containers(root)
+    if _opened_uses:
+        _flatten_deep_groups(root)
     global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
     global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
     prev_grads = _ACTIVE_STD_GRADIENTS

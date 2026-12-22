@@ -1631,5 +1631,94 @@ class Row579InstanceTransformSvgTest(absltest.TestCase):
         self.assertAlmostEqual(r.transform.e, 225.0, places=6)
 
 
+class Row639OpenUsesTest(absltest.TestCase):
+    def test_symbol_glyph_use_opens_and_folds_into_path(self):
+        from geometry.element import Path, ReferenceElem
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+            '<defs><g><symbol overflow="visible" id="glyph0-1">'
+            '<path d="M 0 0 L 8 0 L 8 8 Z"/>'
+            '</symbol></g></defs>'
+            '<g fill="rgb(0,0,0)" stroke="none">'
+            '<use href="#glyph0-1" x="100" y="40"/>'
+            '</g></svg>'
+        )
+        doc = svg_to_document(svg)
+        self.assertEqual(len(doc.symbols), 0)
+        child = doc.layers[0].children[0]
+        self.assertNotIsInstance(child, ReferenceElem)
+        self.assertIsInstance(child, Path)
+        self.assertIsNotNone(child.transform)
+        self.assertAlmostEqual(child.transform.e, 75.0, places=6)
+        self.assertAlmostEqual(child.transform.f, 30.0, places=6)
+
+    def test_unpainted_defs_master_opens_while_self_painted_stays_live(self):
+        from geometry.element import Rect, ReferenceElem
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+            '<defs>'
+            '<rect id="unpainted" x="0" y="0" width="20" height="10"/>'
+            '<rect id="painted" x="0" y="0" width="20" height="10" fill="rgb(255,0,0)" stroke="none"/>'
+            '</defs>'
+            '<g fill="rgb(0,0,255)" stroke="none">'
+            '<use href="#unpainted" x="20" y="0"/>'
+            '<use href="#painted" x="60" y="0"/>'
+            '</g></svg>'
+        )
+        doc = svg_to_document(svg)
+        # Only the self-painted master stays in doc.symbols.
+        self.assertEqual([s.id for s in doc.symbols], ["painted"])
+        c0, c1 = doc.layers[0].children
+        self.assertIsInstance(c0, Rect)
+        self.assertIsNotNone(c0.transform)
+        self.assertAlmostEqual(c0.transform.e, 15.0, places=6)
+        self.assertIsInstance(c1, ReferenceElem)
+        self.assertEqual(c1.target, "painted")
+        self.assertIsNotNone(c1.transform)
+        self.assertAlmostEqual(c1.transform.e, 45.0, places=6)
+
+    def test_boxed_symbol_and_cyclic_use_and_textpath_href(self):
+        from geometry.element import Layer, Rect, ReferenceElem, Text, TextPath
+
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">'
+            '<defs>'
+            '<symbol id="box" viewBox="0 0 40 40">'
+            '<rect x="0" y="0" width="40" height="40" fill="rgb(220,40,40)" stroke="none"/>'
+            '</symbol>'
+            '<text id="larger" font-size="1.5em">hi</text>'
+            '<g id="cycA"><use href="#cycB"/></g>'
+            '<g id="cycB"><use href="#cycA"/></g>'
+            '<path id="curve" d="M 0 0 L 100 0"/>'
+            '</defs>'
+            '<use href="#box" x="40" y="40" width="80" height="80"/>'
+            '<use href="#larger" x="30" y="30" font-size="20"/>'
+            '<use href="#cycA"/>'
+            '<text><textPath href="#curve">hi</textPath></text>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        all_kids = [k for layer in doc.layers for k in layer.children]
+        self.assertFalse(any(isinstance(k, ReferenceElem) for k in all_kids))
+        # Top-level boxed symbol opens to <svg> -> <g>, promoted to Layer 0
+        # matching Rust: scale(2) + translate(40,40) = (30,30) pt, with clip mask.
+        self.assertIsInstance(doc.layers[0], Layer)
+        self.assertIsNotNone(doc.layers[0].transform)
+        self.assertAlmostEqual(doc.layers[0].transform.a, 2.0, places=6)
+        self.assertAlmostEqual(doc.layers[0].transform.e, 30.0, places=6)
+        self.assertIsNotNone(doc.layers[0].mask)
+        self.assertEqual(len(doc.layers[0].children), 1)
+        self.assertIsInstance(doc.layers[0].children[0], Rect)
+        # Opened <text> keeps its text content and resolves 1.5em against font-size 20 -> 30px (22.5pt).
+        texts = [k for k in all_kids if isinstance(k, Text)]
+        self.assertEqual(len(texts), 1)
+        self.assertAlmostEqual(texts[0].font_size, 22.5, places=6)
+        tps = [k for k in all_kids if isinstance(k, TextPath)]
+        self.assertEqual(len(tps), 1)
+        self.assertGreater(len(tps[0].d), 0)
+
+
 if __name__ == "__main__":
     absltest.main()
