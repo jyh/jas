@@ -192,19 +192,6 @@ struct SvgNumbers {
     }
     private func at(_ j: Int) -> UInt8 { j < b.count ? b[j] : 0 }
 
-    private mutating func skipSeparators() {
-        while i < b.count, Self.isSpace(b[i]) || b[i] == 44 { i += 1 }
-    }
-
-    /// What is left after the separators.
-    var rest: String {
-        mutating get { skipSeparators(); return String(decoding: b[i...], as: UTF8.self) }
-    }
-    /// The next byte after the separators; `nil` at the end.
-    var peek: UInt8? {
-        mutating get { skipSeparators(); return i < b.count ? b[i] : nil }
-    }
-
     /// Past the white space here, with at most one comma in it.
     mutating func oneComma() {
         while Self.isSpace(at(i)) { i += 1 }
@@ -214,13 +201,8 @@ struct SvgNumbers {
     /// Whether nothing is left, not even a separator.
     var isDone: Bool { i >= b.count }
 
-    /// The next number; `nil`, with nothing taken, when there is none.
-    mutating func next() -> Double? {
-        skipSeparators()
-        return nextHere()
-    }
-
-    /// The number that starts right here, with no separator before it.
+    /// The number that starts right here, with no separator before it; `nil`,
+    /// with nothing taken, when there is none.
     mutating func nextHere() -> Double? {
         let start = i + (at(i) == 45 || at(i) == 43 ? 1 : 0)
         var end = digits(start)
@@ -239,13 +221,6 @@ struct SvgNumbers {
         guard let v = parseSvgNumberStrict(String(decoding: b[i..<end], as: UTF8.self)) else { return nil }
         i = end
         return v
-    }
-
-    /// Every number up to the first thing that is not one.
-    func list() -> [Double] {
-        var me = self, out: [Double] = []
-        while let v = me.next() { out.append(v) }
-        return out
     }
 
     /// Every number with at most one comma between numbers (no leading or
@@ -1141,7 +1116,7 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
         let x1 = get("x1"), y1 = get("y1"), x2 = get("x2"), y2 = get("y2")
         b = (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
     case "polyline", "polygon":
-        let nums = SvgNumbers(node.said("points") ?? "").list()
+        let nums = SvgNumbers(node.said("points") ?? "").pointsList()
         if nums.count < 2 { return nil }
         var minX = Double.infinity, maxX = -Double.infinity
         var minY = Double.infinity, maxY = -Double.infinity

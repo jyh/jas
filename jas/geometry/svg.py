@@ -2039,7 +2039,6 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
 
 
 _TF_NUM_RE = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-_TF_SEP_RE = re.compile(r"[ \t\n\f\r,]*")
 _ONE_COMMA_RE = re.compile(r"[ \t\n\f\r]*,?[ \t\n\f\r]*")
 
 
@@ -2719,12 +2718,11 @@ def _parse_opacity(node: ET.Element) -> float:
     return _safe_float(node.get("opacity"), 1.0)
 
 
-def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
-    """Parse an SVG `points` attribute into `(x, y)` pairs in points.
+def _points_numbers(s: str) -> list[float]:
+    """The numbers of an SVG `points` attribute, for the shape and for its box.
 
     Matches Chrome: any unreadable token, leading comma, or doubled comma drops
-    the entire list; an odd trailing valid number or one trailing comma keeps
-    every complete pair."""
+    the entire list; one trailing comma does not."""
     t = _trim_svg_ws(s)
     nums: list[float] = []
     pos = 0
@@ -2732,12 +2730,18 @@ def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
     while pos < n:
         m = _TF_NUM_RE.match(t, pos)
         if not m:
-            return ()
+            return []
         v = _parse_svg_number_strict(m.group(0))
         if v is None:
-            return ()
+            return []
         nums.append(v)
         pos = _ONE_COMMA_RE.match(t, m.end()).end()
+    return nums
+
+
+def _parse_points(s: str) -> tuple[tuple[float, float], ...]:
+    """The complete `(x, y)` pairs of a `points` attribute, in points."""
+    nums = _points_numbers(s)
     return tuple((_pt(nums[i]), _pt(nums[i + 1])) for i in range(0, len(nums) - 1, 2))
 
 
@@ -5068,8 +5072,8 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
             y2 = _parse_svg_number(node.attrib.get("y2")) or 0.0
             b = (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
         elif tag in ("polyline", "polygon"):
-            nums = _parse_svg_numbers_all(node.attrib.get("points") or "")
-            if not nums or len(nums) < 2:
+            nums = _points_numbers(node.attrib.get("points") or "")
+            if len(nums) < 2:
                 return None
             xs = nums[0::2]
             ys = nums[1::2]

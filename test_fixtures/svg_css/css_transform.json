@@ -315,6 +315,26 @@
       "name": "utf8_and_unclosed_paren_safe",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"a\" x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#c00\" style=\"transform:日本語\"/><rect id=\"b\" x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#00c\" style=\"transform:rotate(日本語)\"/><rect id=\"c\" x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#0c0\" style=\"transform-origin:日本語\"/><rect id=\"d\" x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#cc0\" transform=\"matrix(1,0,0,1,0,10\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect id=\"a\" x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#c00\"/><rect id=\"b\" x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#00c\"/><rect id=\"c\" x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#0c0\"/><rect id=\"d\" x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#cc0\"/></svg>"
+    },
+    {
+      "name": "fill_box_of_a_group_leaves_out_a_broken_points_list",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g style=\"transform:rotate(30deg);transform-box:fill-box;transform-origin:center\"><rect x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#c00\"/><polyline points=\"0,0 100,0 100,90 x\" fill=\"#00c\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g transform=\"rotate(30 40 35)\"><rect x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#c00\"/><polyline points=\"\" fill=\"#00c\"/></g></svg>"
+    },
+    {
+      "name": "fill_box_of_a_group_leaves_out_a_points_list_with_a_leading_comma",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g style=\"transform:rotate(30deg);transform-box:fill-box;transform-origin:center\"><rect x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#c00\"/><polyline points=\",0,0 100,0 100,90\" fill=\"#00c\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g transform=\"rotate(30 40 35)\"><rect x=\"20\" y=\"20\" width=\"40\" height=\"30\" fill=\"#c00\"/><polyline points=\"\" fill=\"#00c\"/></g></svg>"
+    },
+    {
+      "name": "fill_box_of_points_with_one_comma_after_the_last",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><polyline points=\"20,20 60,20 60,50,\" fill=\"#c00\" style=\"transform:rotate(30deg);transform-box:fill-box;transform-origin:center\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><polyline points=\"20,20 60,20 60,50\" fill=\"#c00\" transform=\"rotate(30 40 35)\"/></svg>"
+    },
+    {
+      "name": "fill_box_of_points_with_a_number_left_over",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><polyline points=\"20,20 60,20 60,50 95\" fill=\"#c00\" style=\"transform:rotate(30deg);transform-box:fill-box;transform-origin:center\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><polyline points=\"20,20 60,20 60,50\" fill=\"#c00\" transform=\"rotate(30 40 35)\"/></svg>"
     }
   ]
 }
