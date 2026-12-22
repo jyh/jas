@@ -2062,31 +2062,6 @@ public func opApply(
     case "demote_to_solid":
         guard let fillOnTop = requiredBool(op, "fill_on_top") else { return reqErr(op, "fill_on_top") }
         controller.demoteSelectionToSolid(fillOnTop: fillOnTop)
-    case "set_selection_fill":
-        guard let rawColor = op["color"] else { return reqErr(op, "color") }
-        if rawColor is NSNull {
-            controller.setSelectionFill(nil)
-        } else if let s = rawColor as? String,
-                  let color = Color.fromHex(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            if let rawOp = op["opacity"], !(rawOp is Bool),
-               let opacity = (rawOp as? Double) ?? (rawOp as? Int).map(Double.init) {
-                let clamped = min(1.0, max(0.0, opacity))
-                controller.setSelectionFill(Fill(color: color, opacity: clamped))
-            } else {
-                controller.mapSelectionFill { ColorPanel.recolorFill($0, color) }
-            }
-        }
-    case "edit_selection_color":
-        guard let edit = strField(op, "edit") else { return reqErr(op, "edit") }
-        guard let fillOnTop = requiredBool(op, "fill_on_top") else { return reqErr(op, "fill_on_top") }
-        let opacity: Double? = {
-            guard let raw = op["opacity"], !(raw is Bool) else { return nil }
-            return (raw as? Double) ?? (raw as? Int).map(Double.init)
-        }()
-        if edit == "fill_opacity" && opacity == nil {
-            return reqErr(op, "opacity")
-        }
-        _ = controller.editSelectionColor(edit: edit, fillOnTop: fillOnTop, opacity: opacity)
     case "detach":
         guard let path = parsePath(op["path"]) else { return reqErr(op, "path") }
         controller.detach(path)
@@ -2490,6 +2465,31 @@ public func opApply(
             return .missingTarget(id: sourceId)
         }
         targets = [newId]
+    case "set_selection_fill":
+        guard let rawColor = op["color"] else { return reqErr(op, "color") }
+        if rawColor is NSNull {
+            controller.setSelectionFill(nil)
+        } else if let s = rawColor as? String,
+                  let color = Color.fromHex(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            if let rawOp = op["opacity"], !(rawOp is Bool),
+               let opacity = (rawOp as? Double) ?? (rawOp as? Int).map(Double.init) {
+                let clamped = min(1.0, max(0.0, opacity))
+                controller.setSelectionFill(Fill(color: color, opacity: clamped))
+            } else {
+                controller.mapSelectionFill { ColorPanel.recolorFill($0, color) }
+            }
+        }
+    case "edit_selection_color":
+        guard let edit = strField(op, "edit") else { return reqErr(op, "edit") }
+        guard let fillOnTop = requiredBool(op, "fill_on_top") else { return reqErr(op, "fill_on_top") }
+        let opacity: Double? = {
+            guard let raw = op["opacity"], !(raw is Bool) else { return nil }
+            return (raw as? Double) ?? (raw as? Int).map(Double.init)
+        }()
+        if edit == "fill_opacity" && opacity == nil {
+            return reqErr(op, "opacity")
+        }
+        _ = controller.editSelectionColor(edit: edit, fillOnTop: fillOnTop, opacity: opacity)
     // Unknown verb: a malformed/unsupported production payload is skipped rather
     // than crashing. (The harness corpus only carries known verbs, so this never
     // fires under test — the byte-gate would catch a typo.)
