@@ -32,6 +32,47 @@ fn event_targets_input(evt: &Event<KeyboardData>) -> bool {
     false
 }
 
+/// Whether an element holds text that a person edits, by its tag and its
+/// `type`. A checkbox, a slider and a menu take the focus too, and an undo
+/// typed there is the drawing's.
+fn holds_text(tag: &str, input_type: &str) -> bool {
+    match tag {
+        "TEXTAREA" => true,
+        "INPUT" => !matches!(
+            input_type,
+            "checkbox" | "radio" | "range" | "color" | "button" | "submit" | "reset" | "file" | "image"
+        ),
+        _ => false,
+    }
+}
+
+/// Whether a Cmd/Ctrl chord edits the text of the box that has the focus:
+/// select all, copy, cut, paste, undo and redo, and the keys that move or
+/// delete by a word or a line. Every other chord (Save, Open, Group) stays the
+/// app's, and so does Shift+Cmd+A, which deselects the drawing.
+fn chord_edits_text(key: &Key, shift: bool, alt: bool) -> bool {
+    match key {
+        Key::Character(c) if !alt => match c.to_ascii_lowercase().as_str() {
+            "a" | "c" | "x" => !shift,
+            "v" | "z" => true,
+            _ => false,
+        },
+        Key::Backspace | Key::Delete | Key::Home | Key::End
+        | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => true,
+        _ => false,
+    }
+}
+
+/// Whether the focused element holds text ([`holds_text`]).
+fn focus_holds_text() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(el) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element()) {
+        let kind = el.get_attribute("type").unwrap_or_default().to_ascii_lowercase();
+        return holds_text(&el.tag_name().to_uppercase(), &kind);
+    }
+    false
+}
+
 /// The DOM id of the root wrapper div that carries `onkeydown` / `onkeyup`
 /// (see `app.rs`). It is the app's primary keyboard surface: it holds
 /// `tabindex="0"`, and clicking the canvas — or any non-focusable chrome —
@@ -114,9 +155,12 @@ pub(crate) fn make_keydown_handler(
         // handle non-modifier keys before any in-canvas tool session
         // claims them. Otherwise clicking a panel field while a Type
         // Tool session is open would route the keystroke into the
-        // canvas instead of the panel input. Cmd/Ctrl shortcuts
-        // (Cmd+Z, Cmd+C, …) still pass through to the app handler.
-        if event_targets_input(&evt) && !cmd {
+        // canvas instead of the panel input. A Cmd/Ctrl chord that edits
+        // text is the text box's as well: Cmd+X in a hex box cuts the word
+        // and not the drawing (row 694). The other chords pass through.
+        let is_the_boxes = !cmd
+            || (chord_edits_text(&key, mods.shift(), mods.alt()) && focus_holds_text());
+        if event_targets_input(&evt) && is_the_boxes {
             return;
         }
 
@@ -765,6 +809,37 @@ fn escape_or_enter(st: &mut AppState, escape: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 694: Cmd+X with the caret in a hex box deleted the selected shapes.
+    #[test]
+    fn a_chord_that_edits_text_is_the_text_boxes_and_the_rest_stay_the_apps() {
+        let ch = |c: &str, shift, alt| chord_edits_text(&Key::Character(c.into()), shift, alt);
+        for c in ["a", "c", "x", "v", "z", "A", "C", "X", "V", "Z"] {
+            assert!(ch(c, false, false), "Cmd+{c}");
+            assert!(!ch(c, false, true), "Cmd+Alt+{c}");
+        }
+        assert!(ch("Z", true, false), "redo");
+        assert!(ch("V", true, false), "paste as plain text");
+        for c in ["A", "C", "X"] { assert!(!ch(c, true, false), "Shift+Cmd+{c}"); }
+        for c in ["s", "o", "n", "g", "p", "y", "0", "="] { assert!(!ch(c, false, false), "Cmd+{c}"); }
+        for k in [Key::Backspace, Key::Delete, Key::Home, Key::End,
+                  Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown] {
+            assert!(chord_edits_text(&k, false, false), "{k:?}");
+            assert!(chord_edits_text(&k, true, true), "{k:?}");
+        }
+        for k in [Key::Enter, Key::Escape, Key::Tab] { assert!(!chord_edits_text(&k, false, false), "{k:?}"); }
+    }
+
+    /// An undo after a click on a checkbox is the drawing's.
+    #[test]
+    fn a_checkbox_a_slider_and_a_menu_hold_no_text() {
+        for t in ["", "text", "number", "search", "password"] { assert!(holds_text("INPUT", t), "{t}"); }
+        assert!(holds_text("TEXTAREA", ""));
+        for t in ["checkbox", "radio", "range", "color", "button", "submit", "reset", "file", "image"] {
+            assert!(!holds_text("INPUT", t), "{t}");
+        }
+        for t in ["SELECT", "BUTTON", "DIV"] { assert!(!holds_text(t, ""), "{t}"); }
+    }
 
     /// Row 187: only ESCAPE runs the mask law. OPACITY.md §Preview
     /// interactions names Escape alone, and the Mac and the engine's key door

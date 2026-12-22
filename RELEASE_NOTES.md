@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a cut, a copy or an undo typed in a text box acts on the text (web)
+
+**Affects:** The web app, with the caret in a panel's or a dialog's text box.
+
+**What changed.** Cmd+X (Ctrl+X) in a text box deleted the selected shapes, and Cmd+A, C, V and Z acted on the drawing too. They act on the text of the box now, as do the keys that move or delete by a word or a line. Save, Open and the other shortcuts stay the app's, and so do all of them when the focus is on a checkbox, a slider or a menu.
+
+**Pinned by:** `a_chord_that_edits_text_is_the_text_boxes_and_the_rest_stay_the_apps` and `a_checkbox_a_slider_and_a_menu_hold_no_text` (Rust).
+
 ## 2026-12-22 — SVG transform lists, `points` lists, `data-jas-instance-transform`, and `inline-size` follow browser grammar (every app)
 
 **Affects:** SVG files with stray commas or non-breaking spaces in `transform="..."`, unreadable tokens or stray commas in `<polygon>`/`<polyline>` `points`, malformed `data-jas-instance-transform`, or unitless `inline-size` in `style="..."`.
