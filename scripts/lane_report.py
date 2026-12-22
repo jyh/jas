@@ -61,6 +61,7 @@ Usage:
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -151,6 +152,28 @@ def swift_tool(product: str, package: str, run=subprocess.run) -> str:
             raise RuntimeError(f"swift build left no {product} at {binary!r}: {where.stderr}")
         _SWIFT_TOOLS[product] = binary
     return _SWIFT_TOOLS[product]
+
+
+_RUST_TOOLS: dict = {}
+
+
+def rust_tool(name: str, crate: str, *features: str, run=subprocess.run) -> str:
+    """The debug binary of a Rust tool, built once in a run of a driver, as
+    `swift_tool` is: `cargo run` built it inside the first case's 30 s, and in a
+    tree with nothing built that case was read as an error of the port (74 s,
+    measured). The place is the one cargo's own message names."""
+    key = (name, *features)
+    if key not in _RUST_TOOLS:
+        built = run(["cargo", "build", "--bin", name, *features, "--message-format=json"], cwd=crate,
+                    capture_output=True, text=True, encoding="utf-8", timeout=1800)
+        if built.returncode != 0:
+            raise RuntimeError(f"cargo build --bin {name} failed: {built.stderr}")
+        said = [json.loads(line) for line in built.stdout.splitlines() if line.startswith("{")]
+        made = [m["executable"] for m in said if m.get("executable") and m["target"]["name"] == name]
+        if not made or not os.path.isfile(made[-1]):
+            raise RuntimeError(f"cargo build left no {name}: {made!r}")
+        _RUST_TOOLS[key] = made[-1]
+    return _RUST_TOOLS[key]
 
 
 def unexercised_active_ports(lanes: Lanes, which=shutil.which):
@@ -746,13 +769,42 @@ def self_test() -> int:
             check(words in str(e), f"(S) {label} must say why, said {e}")
     _SWIFT_TOOLS.clear()
 
+    # --- the Rust tool, the same way; its place is read from cargo's message ---
+    builds: list = []
+
+    def cargo(rc, executable):
+        def run(cmd, **_kw):
+            builds.append(cmd)
+            out = "\n".join(json.dumps(m) for m in (
+                {"reason": "compiler-artifact", "target": {"name": "another"}, "executable": "/no/such/file"},
+                {"reason": "compiler-artifact", "target": {"name": "tool"}, "executable": executable},
+                {"reason": "build-finished", "success": rc == 0}))
+            return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="no such crate")
+        return run
+
+    whole = os.path.join(here, me)
+    got = [rust_tool("tool", here, "--no-default-features", run=cargo(0, whole)) for _ in range(3)]
+    check(got == [whole] * 3, f"(R) the tool is the file cargo names for it: {got!r}")
+    check(len(builds) == 1 and "--no-default-features" in builds[0], f"(R) three uses must build ONCE, with the features: {builds!r}")
+    rust_tool("tool", here, run=cargo(0, whole))
+    check(len(builds) == 2, "(R) another feature set is another build")
+    _RUST_TOOLS.clear()
+    for label, runner, words in (("a build that fails", cargo(101, whole), "no such crate"),
+                                 ("a build that names no file", cargo(0, None), "left no")):
+        try:
+            rust_tool("tool", here, run=runner)
+            check(False, f"(R) {label} must raise")
+        except RuntimeError as e:
+            check(words in str(e), f"(R) {label} must say why, said {e}")
+    _RUST_TOOLS.clear()
+
     if bad:
         print("lane-report SELF-TEST: FAILED")
         for msg in bad:
             print(f"  {msg}")
         return 1
     print("lane-report SELF-TEST: OK (8 report cases, 13 lane-arithmetic cases, "
-          "4 of the Swift tool built once; "
+          "4 of the Swift tool and 5 of the Rust tool built once; "
           "oracle/comparison/relational split, zero-comparison banner, "
           "silent-lane warning, impossible-count invariant, headline-sum "
           "invariant, verdict line and all four exit paths proven)")

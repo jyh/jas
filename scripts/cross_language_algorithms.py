@@ -238,11 +238,13 @@ KNOWN_GAP_KEYS_KEY = "_known_gap_keys"
 # rather than deferred again.
 # ---------------------------------------------------------------
 
+CRATE = os.path.join(REPO_ROOT, "jas_dioxus")
+
+
 def run_rust(algo, fixture_path):
     result = subprocess.run(
-        ["cargo", "run", "--bin", "algorithm_roundtrip",
-         "--no-default-features", "--", algo, fixture_path],
-        cwd=os.path.join(REPO_ROOT, "jas_dioxus"),
+        [lane_report.rust_tool("algorithm_roundtrip", CRATE, "--no-default-features"), algo, fixture_path],
+        cwd=CRATE,
         capture_output=True, text=True, encoding="utf-8", timeout=30,
     )
     if result.returncode != 0:

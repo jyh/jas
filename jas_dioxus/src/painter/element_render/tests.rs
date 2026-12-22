@@ -4848,3 +4848,33 @@ fn every_stroked_text_case_strokes_its_letters_on_the_seam() {
         }
     }));
 }
+
+/// A word is drawn in its own colour, and one that says `none` is not drawn, at every
+/// place that draws letters: a word turned or not, in a frame, on a line of its own, and
+/// nudged. The pixel corpus asks the web's canvas and the Mac; Windows and the printed
+/// page draw through these.
+#[test]
+fn a_word_is_drawn_in_its_own_colour_wherever_letters_are_drawn() {
+    use crate::{geometry::element::Color, painter::{Brush, TextRun}};
+    let framed = r#"style="inline-size: 200px; white-space: pre-wrap;" jas:box-height="160""#;
+    for (place, on_text, on_word) in [
+        ("on a line", "", ""), ("turned on a line", "", r#"rotate="30""#),
+        ("nudged", "", r#"dx="0.5em""#), ("nudged and turned", "", r#"dx="0.5em" rotate="30""#),
+        ("in a frame", framed, ""), ("turned in a frame", framed, r#"rotate="30""#),
+    ] {
+        for (text_fill, word_fill) in [("rgb(0,0,0)", "rgb(255,0,0)"), ("rgb(0,0,0)", "none"), ("none", "rgb(255,0,0)")] {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 240 200"><text x="20" y="60" {on_text} font-family="Arial" font-size="40" fill="{text_fill}" stroke="none">aa<tspan {on_word} fill="{word_fill}">bb</tspan></text></svg>"#);
+            let mut rec = RecordingPainter::new();
+            crate::text_measure::on_a_page(crate::text_measure::page_measurer, || for layer in &crate::geometry::svg::svg_to_document(&svg).layers {
+                emit_element(&mut rec, layer, 1.0);
+            });
+            let drawn = |of: Color| rec.commands().iter().filter_map(|c| match c {
+                Command::DrawTextRun { run: TextRun::FastRun { text, .. }, brush: Brush::Solid(c), .. } if *c == of => Some(text.as_str()),
+                _ => None,
+            }).collect::<String>();
+            let want = |fill: &str, letters: &'static str| if fill == "none" { "" } else { letters };
+            assert_eq!((drawn(Color::BLACK).as_str(), drawn(Color::rgb(1.0, 0.0, 0.0)).as_str()), (want(text_fill, "aa"), want(word_fill, "bb")),
+                "{place}, the text {text_fill}, the word {word_fill}: {:?}", rec.commands());
+        }
+    }
+}
