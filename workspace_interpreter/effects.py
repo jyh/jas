@@ -2646,6 +2646,16 @@ def subscribe_stroke_panel(store: StateStore, controller_getter) -> None:
     store.subscribe(STROKE_RENDER_KEYS, _on_change)
 
 
+#: The Stroke panel's fields that show the panel's own state and not the
+#: selection's, each with the global its ``init:`` binds it to. Only a text of
+#: two strokes writes them (:func:`sync_stroke_panel_from_selection`).
+_STROKE_PANEL_OWN_FIELDS = {
+    "miter_limit": "stroke_miter_limit",
+    "align_stroke": "stroke_align",
+    "dashed": "stroke_dashed",
+}
+
+
 def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     """Mirror the SELECTED element's stroke WEIGHT into the Stroke panel's
     ``weight`` field so it shows the selection's effective (baked) stroke width
@@ -2711,6 +2721,13 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
                 elem = None
             if elem is not None:
                 stroke = getattr(elem, "stroke", None)
+    # A text of two strokes, selected before, left these as ITS ranges have
+    # them. This store lasts from one selection to the next (the ports build
+    # the panel anew each time), so the panel's own values are put back.
+    for field, bound in _STROKE_PANEL_OWN_FIELDS.items():
+        own = store.get(bound)
+        if own is not None:
+            store.set_panel("stroke_panel_content", field, own)
     if stroke is None:
         stroke = getattr(model, "default_stroke", None)
     width = stroke.width if stroke is not None else 1.0
