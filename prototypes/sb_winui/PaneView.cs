@@ -1274,6 +1274,7 @@ public sealed partial class MainWindow
         /// <summary>What holds a tile's picture: centred, and no press is its own.</summary>
         private static ContentControl PictureHost() => new()
         {
+            IsTabStop = false,   // WinUI's own is true: a picture stopped Tab (row 746)
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
