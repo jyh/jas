@@ -169,11 +169,9 @@ struct AppearanceThemeTests {
         #expect(lightColors["button_checked"] as? String != darkColors["button_checked"] as? String)
     }
 
-    /// How many square points of the top left `corner` of `view` are painted in `hex`, to within 0.03 a channel.
+    /// The picture this host paints of `view`.
     @MainActor
-    private func painted(_ hex: String, corner: NSSize, of view: some View, size: NSSize) throws -> Int {
-        let value = try #require(UInt32(hex.dropFirst(), radix: 16))
-        let want = [16, 8, 0].map { CGFloat((value >> UInt32($0)) & 0xff) / 255 }
+    private func picture(of view: some View, size: NSSize) throws -> NSBitmapImageRep {
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         host.frame = NSRect(origin: .zero, size: size)
         let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -185,12 +183,29 @@ struct AppearanceThemeTests {
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         win.contentView = nil
+        return rep
+    }
+
+    private func channels(_ rep: NSBitmapImageRep, _ x: Int, _ y: Int) -> [CGFloat]? {
+        rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB).map { [$0.redComponent, $0.greenComponent, $0.blueComponent] }
+    }
+
+    /// How many square points of the top left `corner` of `view` are painted in `hex`, to within 0.03 a channel.
+    /// The colour looked for is the one this host paints a plain field of `hex` in: a screen's own profile moves
+    /// every colour of a picture, and on GitHub's Mac by more than that (12-23).
+    @MainActor
+    private func painted(_ hex: String, corner: NSSize, of view: some View, size: NSSize) throws -> Int {
+        let value = try #require(UInt32(hex.dropFirst(), radix: 16))
+        let c = [16, 8, 0].map { Double((value >> UInt32($0)) & 0xff) / 255 }
+        let field = try picture(of: SwiftUI.Color(.sRGB, red: c[0], green: c[1], blue: c[2], opacity: 1), size: size)
+        let want = try #require(channels(field, field.pixelsWide / 2, field.pixelsHigh / 2))
+        let rep = try picture(of: view, size: size)
         let scale = max(1, rep.pixelsWide / Int(size.width))
         var n = 0
         for y in 0..<min(rep.pixelsHigh, Int(corner.height) * scale) {
             for x in 0..<min(rep.pixelsWide, Int(corner.width) * scale) {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                if zip([c.redComponent, c.greenComponent, c.blueComponent], want).allSatisfy({ abs($0 - $1) < 0.03 }) { n += 1 }
+                guard let got = channels(rep, x, y) else { continue }
+                if zip(got, want).allSatisfy({ abs($0 - $1) < 0.03 }) { n += 1 }
             }
         }
         return n / (scale * scale)
