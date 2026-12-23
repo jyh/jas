@@ -4210,7 +4210,7 @@ extension View {
     /// no key and no tap, and looks the same: a shape is not dimmed.
     @ViewBuilder
     func swatchButton(_ button: Bool, dead: Bool, press: @escaping () -> Void) -> some View {
-        if button {
+        if button, !mutOn("Z") {
             self.buttonKeyPress(press)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { press() }
