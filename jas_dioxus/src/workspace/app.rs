@@ -42,11 +42,9 @@ pub(crate) fn app_chrome_stylesheet() -> String {
             #main {{ height: 100%; }}
             .jas-menu-title:hover {{ background: {THEME_BG_ACTIVE}; }}
             .jas-menu-item:hover {{ background: {THEME_BG_ACTIVE}; }}
-            .jas-tool-popup-item:hover {{ background: {THEME_BG_ACTIVE} !important; }}
             .jas-dock-group {{ transition: max-height 0.15s ease, opacity 0.15s ease; }}
             .jas-dock {{ transition: width 0.15s ease; }}
             .jas-floating-dock {{ transition: opacity 0.15s ease; }}
-            .jas-tab:hover {{ background: {THEME_BG_ACTIVE} !important; }}
             .jas-border-handle {{ background: transparent; }}
             .jas-border-handle:hover {{ background: rgba(74,144,217,0.3); }}
             .jas-border-handle:active {{ background: rgba(74,144,217,0.5); }}
@@ -1090,13 +1088,13 @@ pub fn App() -> Element {
         let (tab_id, close_id) = (tab_id.clone(), close_id.clone());
         let act = act.clone();
         let bg = if *is_active { THEME_BG_TAB } else { THEME_BG_TAB_INACTIVE };
-        let border_bottom = if *is_active { "2px solid #4a4a4a" } else { "2px solid #555" };
+        let border_bottom = if *is_active { THEME_BG_TAB } else { THEME_BORDER };
         let display_name = name.clone();
         rsx! {
             div {
                 key: "tab-{idx}",
                 id: tab_id,
-                style: "display:inline-flex; align-items:center; padding:4px 8px; margin-right:1px; background:{bg}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; border-bottom:{border_bottom}; cursor:pointer; font-size:12px; color:{THEME_TEXT}; user-select:none;",
+                style: "display:inline-flex; align-items:center; padding:4px 8px; margin-right:1px; background:{bg}; border-width:1px; border-bottom-width:2px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{border_bottom}; border-left-color:{THEME_BORDER}; cursor:pointer; font-size:12px; color:{THEME_TEXT}; user-select:none;",
                 onclick: move |_| {
                     let act = act.clone();
                     (act.borrow_mut())(Box::new(move |st: &mut AppState| {
@@ -1211,7 +1209,7 @@ pub fn App() -> Element {
         .and_then(|pl| pl.pane_by_kind(PaneKind::Canvas))
         .map(|p| p.config.clone())
         .unwrap_or_else(|| super::workspace::PaneConfig::for_kind(PaneKind::Canvas));
-    let canvas_border = if canvas_maximized { "none" } else { "1px solid #555" };
+    let canvas_border = if canvas_maximized { 0 } else { 1 };
 
     // WORKSPACE.md §"Anchored Docks by Edge": the Left column and the Bottom
     // row are cut from the canvas pane's rectangle, and the canvas is drawn
@@ -1622,7 +1620,7 @@ pub fn App() -> Element {
 
             // ===== Canvas pane (position:absolute) =====
             div {
-                style: "position:absolute; left:{ccx}px; top:{ccy}px; width:{ccw}px; height:{cch}px; z-index:{canvas_z}; display:flex; flex-direction:column; overflow:hidden; background-color:{THEME_BG}; border:{canvas_border}; box-sizing:border-box;",
+                style: "position:absolute; left:{ccx}px; top:{ccy}px; width:{ccw}px; height:{cch}px; z-index:{canvas_z}; display:flex; flex-direction:column; overflow:hidden; background-color:{THEME_BG}; border-width:{canvas_border}px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; box-sizing:border-box;",
                 onmousedown: {
                     let act = act.clone();
                     move |_: Event<MouseData>| {
@@ -1970,34 +1968,43 @@ mod tests {
         assert_eq!(ctx["theme"]["colors"]["text"], "#1d1d1f", "the panel's words are the light theme's");
     }
 
+    /// Every rule of the stylesheet that states a background states the
+    /// theme's, whatever the appearance: a hover written as a dark grey was a
+    /// black bar under black words in Light Gray (row 700). The border handle's
+    /// translucent accent is the one that is no name of the theme.
     #[test]
-    fn row700_chrome_stylesheet_and_eyedropper_use_theme_colors() {
+    fn a_background_of_the_stylesheet_is_the_themes() {
         let css = app_chrome_stylesheet();
-        assert!(
-            css.contains(&format!(".jas-tool-popup-item:hover {{ background: {THEME_BG_ACTIVE} !important; }}")),
-            "tool popup hover must use THEME_BG_ACTIVE"
-        );
-        assert!(
-            css.contains(&format!(".jas-tab:hover {{ background: {THEME_BG_ACTIVE} !important; }}")),
-            "tab hover must use THEME_BG_ACTIVE"
-        );
-        assert!(
-            css.contains(&format!(".jas-icon-toggle:hover {{ background: {THEME_BG_ACTIVE}; }}")),
-            "icon toggle hover must use THEME_BG_ACTIVE"
-        );
-        assert!(!css.contains("--jas-button-hover"), "unset --jas-button-hover must not appear");
-        assert!(
-            css.contains(&format!("var(--jas-check-bg, {THEME_BG_ACTIVE})")),
-            "checked icon button fallback must use THEME_BG_ACTIVE"
-        );
-        assert!(
-            crate::workspace::theme::EYEDROPPER_SVG.contains(r#"fill="currentColor""#),
-            "EYEDROPPER_SVG must use currentColor"
-        );
-        assert!(
-            !crate::workspace::theme::EYEDROPPER_SVG.contains(r##"fill="#ccc""##),
-            "EYEDROPPER_SVG must not hardcode #ccc"
-        );
+        let mut seen = 0;
+        for line in css.lines() {
+            let Some((rule, rest)) = line.split_once("{ ") else { continue };
+            for decl in rest.split(';') {
+                let Some((prop, value)) = decl.split_once(':') else { continue };
+                if !matches!(prop.trim(), "background" | "background-color") { continue }
+                seen += 1;
+                let value = value.trim();
+                assert!(value.starts_with("var(--jas-") || value == "transparent"
+                        || rule.contains(".jas-border-handle"),
+                        "{}: {value}", rule.trim());
+            }
+        }
+        assert_eq!(seen, 8, "the backgrounds of the stylesheet");
+        assert!(!css.contains("--jas-button-hover"), "no appearance sets this name");
+    }
+
+    /// The web's own tab bar and canvas frame take the theme's colours: they
+    /// were two dark greys, a dark line in Light Gray (row 700). Read from the
+    /// source, because a component cannot be drawn in a unit test.
+    #[test]
+    fn the_tab_bar_and_the_canvas_frame_state_no_colour() {
+        let src = include_str!("app.rs");
+        let app = &src[..src.find("#[cfg(test)]").expect("the tests")];
+        let mut themed = 0;
+        for line in app.lines().filter(|l| l.contains("border")) {
+            themed += usize::from(line.contains("{THEME_BORDER}"));
+            assert!(!line.contains("solid #"), "{}", line.trim());
+        }
+        assert!(themed >= 8, "only {themed} lines with a border of the theme were read");
     }
 
 

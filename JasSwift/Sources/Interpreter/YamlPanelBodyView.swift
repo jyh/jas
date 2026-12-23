@@ -2853,7 +2853,7 @@ struct YamlElementView: View {
     // a bogus `Binding` overload a dozen lines from the cause. `if`/`else` in a
     // ViewBuilder needs no wrapper.
 
-        /// `icon_button_group` — a segmented row of icon buttons, exactly one active,
+    /// `icon_button_group` — a segmented row of icon buttons, exactly one active,
     /// dispatching `change` with the chosen option's `value`.
     ///
     /// Declared at `workspace/dialogs/artboard_options.yaml` (portrait /
@@ -5537,6 +5537,13 @@ func hueBarValue(y: Double, height: Double, max: Double) -> Double {
 }
 
 
+/// The background of the chosen option of an `icon_button_group`: the
+/// appearance's `button_checked`, which its picture is legible on in all three
+/// (row 700).
+func iconButtonGroupActiveColor(_ theme: Theme?) -> SwiftUI.Color {
+    theme.map { SwiftUI.Color(nsColor: $0.buttonChecked) } ?? SwiftUI.Color.gray.opacity(0.3)
+}
+
 // MARK: - Repeat iteration identity (row 281)
 
 /// The accessibility identifier of one foreach iteration: `<foreach id>#<index>`,
@@ -5545,13 +5552,6 @@ func hueBarValue(y: Double, height: Double, max: Double) -> Double {
 /// level-2 driver addresses by `at` (the Artboards list: `ap_list#1`, then the
 /// one `ap_name` inside it). Ordering by frame was rejected: it is a guess
 /// about layout.
-/// Active background color for one option in an `icon_button_group` (Row 700).
-/// Uses the active appearance's `buttonChecked` token rather than hardcoding
-/// a dark-only gray so Light Gray and Medium Gray keep readable contrast.
-func iconButtonGroupActiveColor(_ theme: Theme?) -> SwiftUI.Color {
-    theme.map { SwiftUI.Color(nsColor: $0.buttonChecked) } ?? SwiftUI.Color.gray.opacity(0.3)
-}
-
 func repeatIterationAxId(foreachId: String?, index: Int) -> String? {
     guard let id = foreachId, !id.isEmpty else { return nil }
     return "\(id)#\(index)"

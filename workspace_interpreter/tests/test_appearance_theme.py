@@ -72,3 +72,37 @@ def test_row700_spec_uses_theme_tokens_not_hardcoded_colors():
     assert tab["style"]["border"] == "1px solid {{theme.colors.border}}", (
         f"got {tab['style']['border']!r}"
     )
+
+
+def test_no_style_of_the_spec_names_a_css_variable():
+    """A colour of the theme is written `{{theme.colors.<name>}}`, which every
+    app reads. A `var(--...)` is a word of one renderer: the web's variables
+    begin with `--jas-` and the Flask app's with `--app-`, and the Mac and
+    Windows apps read neither, so a note in the Print dialog was as bright as
+    its labels there (row 700)."""
+    ws = load_workspace(os.path.join(REPO_ROOT, "workspace"))
+    styles, bad = 0, []
+
+    def walk(node, path):
+        nonlocal styles
+        if isinstance(node, dict):
+            for key, val in node.items():
+                if key == "style" and isinstance(val, dict):
+                    styles += 1
+                    bad.extend(f"{path}/{key}/{k}: {v}" for k, v in _leaves(val)
+                               if isinstance(v, str) and "var(--" in v)
+                walk(val, f"{path}/{key}")
+        elif isinstance(node, list):
+            for i, val in enumerate(node):
+                walk(val, f"{path}/{i}")
+
+    def _leaves(node, path=""):
+        if isinstance(node, dict):
+            for key, val in node.items():
+                yield from _leaves(val, f"{path}.{key}" if path else key)
+        else:
+            yield path, node
+
+    walk(ws, "")
+    assert styles > 500, f"only {styles} styles were read"
+    assert bad == []

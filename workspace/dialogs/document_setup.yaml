@@ -282,7 +282,7 @@ document_setup:
           checked: "dialog.discard_white_overprint"
       - type: text
         content: "The paper, flattener and overprint settings are saved with the document. They do not change the drawing or the PDF yet."
-        style: { font_size: 10, color: "var(--jas-text-dim,#888)" }
+        style: { font_size: 10, color: "{{theme.colors.text_dim}}" }
 
       # Footer: Cancel / OK
       - type: container

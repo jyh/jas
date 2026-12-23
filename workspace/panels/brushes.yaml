@@ -294,7 +294,7 @@ content:
               style:
                 width: "{{if panel.thumbnail_size == 'large' then 96 else if panel.thumbnail_size == 'medium' then 72 else 48}}"
                 height: "{{if panel.thumbnail_size == 'large' then 32 else if panel.thumbnail_size == 'medium' then 24 else 16}}"
-                border: "1px solid var(--app-border,#555)"
+                border: "1px solid {{theme.colors.border}}"
               bind:
                 selected_in: "panel.selected_brushes"
               children:
