@@ -1115,7 +1115,7 @@ def _artboard_fill(page, case="fill"):
     if case == "control":
         w = page.locator("#ao_width input, input#ao_width").first
         try:
-            w.fill("300", timeout=5000); w.press("Enter", timeout=5000)
+            w.fill("300", timeout=5000); w.press("Tab", timeout=5000)   # Enter would press OK itself (row 733)
         except Exception as e:
             raise _plan.Refused(f"type 300 into Width: {type(e).__name__}")
         want, what, widget = 300.0, "width", "the typed Width"
