@@ -3,6 +3,7 @@
 //! Internal coordinates are in points (pt). SVG coordinates are in pixels (px).
 //! Conversion factor: 96/72 (CSS px per pt at 96 DPI).
 
+mod color4;
 mod foreign;
 mod kept;
 mod lines;
@@ -4201,127 +4202,8 @@ fn parse_svg_number_list(raw: &str) -> Option<Vec<f64>> {
     Some(out)
 }
 
-/// Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`): either all
-/// comma-separated (3 or 4 parts, no `/`) or all space-separated (3 parts, or
-/// 3 parts + `/` + 1 alpha part). Rejects extra `)` or mixed separators.
-fn parse_css_color_args(inner: &str) -> Option<Vec<&str>> {
-    let body = inner.strip_suffix(')').unwrap_or(inner);
-    if body.contains(')') {
-        return None;
-    }
-    let body = trim_svg_ws(body);
-    if body.is_empty() {
-        return None;
-    }
-    if body.contains(',') {
-        if body.contains('/') {
-            return None;
-        }
-        let parts: Vec<&str> = body.split(',').map(trim_svg_ws).collect();
-        if (parts.len() != 3 && parts.len() != 4)
-            || parts.iter().any(|p| p.is_empty() || p.chars().any(char::is_whitespace))
-        {
-            return None;
-        }
-        Some(parts)
-    } else if body.contains('/') {
-        let halves: Vec<&str> = body.split('/').collect();
-        if halves.len() != 2 {
-            return None;
-        }
-        let lhs: Vec<&str> = halves[0].split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
-        let rhs: Vec<&str> = halves[1].split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
-        if lhs.len() != 3 || rhs.len() != 1 {
-            return None;
-        }
-        Some(vec![lhs[0], lhs[1], lhs[2], rhs[0]])
-    } else {
-        let parts: Vec<&str> = body.split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
-        if parts.len() != 3 {
-            return None;
-        }
-        Some(parts)
-    }
-}
-
 fn parse_color(s: &str) -> Option<Color> {
-    let s = trim_svg_ws(s);
-    if s.eq_ignore_ascii_case("none") {
-        return None;
-    }
-    // Named colors (CSS Color 4)
-    if let Some((r, g, b)) = lookup_named_color(&s.to_ascii_lowercase()) {
-        return Some(Color::Rgb { r: r as f64 / 255.0, g: g as f64 / 255.0, b: b as f64 / 255.0, a: 1.0 });
-    }
-    // Hex: ASCII hex digits only (reject `+`, whitespace, etc.)
-    if let Some(h) = s.strip_prefix('#') {
-        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        if h.len() == 3 {
-            let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()? as f64 / 255.0;
-            let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()? as f64 / 255.0;
-            let b = u8::from_str_radix(&h[2..3].repeat(2), 16).ok()? as f64 / 255.0;
-            return Some(Color::Rgb { r, g, b, a: 1.0 });
-        }
-        if h.len() == 4 {
-            let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()? as f64 / 255.0;
-            let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()? as f64 / 255.0;
-            let b = u8::from_str_radix(&h[2..3].repeat(2), 16).ok()? as f64 / 255.0;
-            let a = u8::from_str_radix(&h[3..4].repeat(2), 16).ok()? as f64 / 255.0;
-            return Some(Color::Rgb { r, g, b, a });
-        }
-        if h.len() == 6 {
-            let r = u8::from_str_radix(&h[0..2], 16).ok()? as f64 / 255.0;
-            let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
-            let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
-            return Some(Color::Rgb { r, g, b, a: 1.0 });
-        }
-        if h.len() == 8 {
-            let r = u8::from_str_radix(&h[0..2], 16).ok()? as f64 / 255.0;
-            let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
-            let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
-            let a = u8::from_str_radix(&h[6..8], 16).ok()? as f64 / 255.0;
-            return Some(Color::Rgb { r, g, b, a });
-        }
-        return None;
-    }
-    // rgb(), rgba(), hsl(), hsla(): no space before `(`; strict comma or space syntax.
-    let (kind, inner) = s.split_once('(')?;
-    let kind_low = kind.to_ascii_lowercase();
-    if !matches!(kind_low.as_str(), "rgb" | "rgba" | "hsl" | "hsla") {
-        return None;
-    }
-    let parts = parse_css_color_args(inner)?;
-    // Rust reads `nan` and `inf` as numbers; a colour has none of them.
-    let number = |s: &str| parse_svg_number_strict(s);
-    let part = |i: usize, whole: f64| -> Option<f64> {
-        match parts[i].strip_suffix('%') {
-            Some(p) => Some(number(p)? / 100.0),
-            None => Some(number(parts[i])? / whole),
-        }
-    };
-    let a = if parts.len() > 3 { part(3, 1.0)? } else { 1.0 };
-    match kind_low.as_str() {
-        "rgb" | "rgba" => Some(Color::Rgb { r: part(0, 255.0)?, g: part(1, 255.0)?, b: part(2, 255.0)?, a }),
-        "hsl" | "hsla" => {
-            let hb = parts[0].as_bytes();
-            let hue_s = if hb.len() >= 3 && hb[hb.len() - 3..].eq_ignore_ascii_case(b"deg") {
-                &parts[0][..hb.len() - 3]
-            } else {
-                parts[0]
-            };
-            let hue = number(hue_s)?.rem_euclid(360.0);
-            let (sat, light) = (part(1, 100.0)?.clamp(0.0, 1.0), part(2, 100.0)?.clamp(0.0, 1.0));
-            // CSS Color 4, 7.1.
-            let at = |n: f64| {
-                let k = (n + hue / 30.0) % 12.0;
-                light - sat * light.min(1.0 - light) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
-            };
-            Some(Color::Rgb { r: at(0.0), g: at(8.0), b: at(4.0), a })
-        }
-        _ => None,
-    }
+    color4::parse_css_color4(s)
 }
 
 fn is_css_wide_keyword(s: &str) -> bool {
@@ -13086,7 +12968,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 286);
+        assert!(cases.len() >= 294);
         each_twin(cases);
     }
 

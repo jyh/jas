@@ -2436,114 +2436,13 @@ private func parseSvgNumberList(_ raw: String) -> [Double]? {
     return out
 }
 
-/// Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`).
-/// Mirrors Rust `parse_css_color_args`.
-private func parseCssColorArgs(_ inner: Substring) -> [String]? {
-    let rawBody = inner.hasSuffix(")") ? inner.dropLast() : inner
-    if rawBody.contains(")") { return nil }
-    let body = trimSvgWs(String(rawBody))
-    if body.isEmpty { return nil }
-    if body.contains(",") {
-        if body.contains("/") { return nil }
-        let parts = body.split(separator: ",", omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
-        if (parts.count != 3 && parts.count != 4)
-            || parts.contains(where: { $0.isEmpty || $0.contains(where: \.isWhitespace) }) {
-            return nil
-        }
-        return parts
-    } else if body.contains("/") {
-        let halves = body.split(separator: "/", omittingEmptySubsequences: false)
-        guard halves.count == 2 else { return nil }
-        let lhs = splitSvgTokens(String(halves[0]))
-        let rhs = splitSvgTokens(String(halves[1]))
-        guard lhs.count == 3 && rhs.count == 1 else { return nil }
-        return [lhs[0], lhs[1], lhs[2], rhs[0]]
-    } else {
-        let parts = splitSvgTokens(body)
-        guard parts.count == 3 else { return nil }
-        return parts
-    }
+func lookupSvgNamedColor(_ low: String) -> (Int, Int, Int)? {
+    namedColors[low]
 }
 
-/// rgb(), rgba(), hsl(), hsla(): commas or spaces, and any part by percent.
-private func colorFunction(_ s: String) -> Color? {
-    guard let open = s.firstIndex(of: "(") else { return nil }
-    let kind = String(s[..<open]).lowercased()
-    guard kind == "rgb" || kind == "rgba" || kind == "hsl" || kind == "hsla" else { return nil }
-    guard let parts = parseCssColorArgs(s[s.index(after: open)...]) else { return nil }
-    /// Swift reads `nan` and `inf` as numbers; a colour has none of them.
-    func number(_ s: String) -> Double? { parseSvgNumberStrict(s) }
-    func part(_ i: Int, _ whole: Double) -> Double? {
-        parts[i].hasSuffix("%") ? number(String(parts[i].dropLast())).map { $0 / 100 } : number(parts[i]).map { $0 / whole }
-    }
-    guard let a = parts.count > 3 ? part(3, 1) : 1 else { return nil }
-    switch kind {
-    case "rgb", "rgba":
-        guard let r = part(0, 255), let g = part(1, 255), let b = part(2, 255) else { return nil }
-        return Color(r: r, g: g, b: b, a: a)
-    case "hsl", "hsla":
-        let hueStr = parts[0].lowercased().hasSuffix("deg") ? String(parts[0].dropLast(3)) : parts[0]
-        guard let turn = number(hueStr),
-              let sat = part(1, 100).map({ min(max($0, 0), 1) }), let light = part(2, 100).map({ min(max($0, 0), 1) })
-        else { return nil }
-        let rest = turn.truncatingRemainder(dividingBy: 360)
-        let hue = rest < 0 ? rest + 360 : rest
-        // CSS Color 4, 7.1.
-        func at(_ n: Double) -> Double {
-            let k = (n + hue / 30).truncatingRemainder(dividingBy: 12)
-            return light - sat * min(light, 1 - light) * min(max(min(k - 3, 9 - k), -1), 1)
-        }
-        return Color(r: at(0), g: at(8), b: at(4), a: a)
-    default: return nil
-    }
-}
-
+/// Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`) -> delegated to `SvgColor4.swift`.
 private func parseColorOpt(_ s: String) -> Color? {
-    let s = trimSvgWs(s)
-    let low = s.lowercased()
-    if low == "none" { return nil }
-    // Named SVG/CSS Color 4 colors
-    if let (r, g, b) = namedColors[low] {
-        return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
-    }
-    // Hex colors: #RGB, #RGBA, #RRGGBB, #RRGGBBAA (ASCII hex digits only)
-    if s.hasPrefix("#") {
-        let hex = String(s.dropFirst())
-        let isHex = hex.utf8.allSatisfy {
-            ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 70) || ($0 >= 97 && $0 <= 102)
-        }
-        guard isHex else { return nil }
-        if hex.count == 3 {
-            let chars = Array(hex)
-            guard let r = UInt8(String(repeating: chars[0], count: 2), radix: 16),
-                  let g = UInt8(String(repeating: chars[1], count: 2), radix: 16),
-                  let b = UInt8(String(repeating: chars[2], count: 2), radix: 16) else { return nil }
-            return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
-        }
-        if hex.count == 4 {
-            let chars = Array(hex)
-            guard let r = UInt8(String(repeating: chars[0], count: 2), radix: 16),
-                  let g = UInt8(String(repeating: chars[1], count: 2), radix: 16),
-                  let b = UInt8(String(repeating: chars[2], count: 2), radix: 16),
-                  let a = UInt8(String(repeating: chars[3], count: 2), radix: 16) else { return nil }
-            return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0, a: Double(a) / 255.0)
-        }
-        if hex.count == 6 {
-            guard let val = UInt32(hex, radix: 16) else { return nil }
-            return Color(r: Double((val >> 16) & 0xFF) / 255.0,
-                         g: Double((val >> 8) & 0xFF) / 255.0,
-                         b: Double(val & 0xFF) / 255.0)
-        }
-        if hex.count == 8 {
-            guard let val = UInt64(hex, radix: 16) else { return nil }
-            return Color(r: Double((val >> 24) & 0xFF) / 255.0,
-                         g: Double((val >> 16) & 0xFF) / 255.0,
-                         b: Double((val >> 8) & 0xFF) / 255.0,
-                         a: Double(val & 0xFF) / 255.0)
-        }
-        return nil
-    }
-    return colorFunction(s)
+    parseCssColor4(s)
 }
 
 private func parseColor(_ s: String) -> Color? {

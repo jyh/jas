@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS Color 4 and Color 5 syntax in SVG import (every app)
+
+**Affects:** Saved SVG drawings using CSS Color 4/5 colors in `fill`, `stroke`, `color`, `stop-color`, or `<style>` declarations: `hsl()`/`hsla()` with `rad`/`grad`/`turn` angles or `none`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color(...)` (`srgb`, `srgb-linear`, `display-p3`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `xyz`, `xyz-d65`, `xyz-d50`), `color-mix()` (all rectangular and polar spaces with `shorter`/`longer`/`increasing`/`decreasing hue`), `light-dark()`, relative color syntax (`rgb(from ...)`, `hsl(from ...)`, `hwb(from ...)`, `lab(from ...)`, `lch(from ...)`, `oklab(from ...)`, `oklch(from ...)`, `color(from ...)`), `calc()`/`none` channel components, and CSS Color 4 system colors (`CanvasText`, `Canvas`, `ButtonFace`, etc.).
+
+**What changed.** Those color expressions were previously unrecognized and fell back to black or ignored declarations. All three ports now parse and convert CSS Color 4 and Color 5 values to sRGB matching Chrome 159 (with `[0, 1]` sRGB channel clamping, premultiplied-alpha and powerless-hue `color-mix()`, light-scheme `light-dark()` and system colors, and legacy comma-syntax validation).
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`color4_hsl_angle_units_and_none`, `color4_hwb_and_invalid_comma`, `color4_lab_and_lch`, `color4_oklab_and_oklch`, `color4_color_function_spaces`, `color5_color_mix_spaces_and_hue_modes`, `color5_light_dark_and_system_colors`, `color5_relative_colors_and_calc_channels`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — Degenerate SVG gradients: 1-stop, zero-vector/zero-radius (`pad`/`repeat`/`reflect`), and empty `objectBoundingBox` (every app)
 
 **Affects:** Saved SVG drawings filled or stroked with a standard `<linearGradient>` or `<radialGradient>` that has 0 stops, 1 stop, a zero-length vector (`x1 == x2 && y1 == y2`), a non-positive radius (`r <= 0`), a singular `gradientTransform`, or `objectBoundingBox` units on a flat shape (zero width or zero height).
