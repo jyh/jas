@@ -57,6 +57,7 @@ class TextLayout:
     lines: list[LineInfo] = field(default_factory=list)
     font_size: float = 0.0
     char_count: int = 0
+    cluster_ends: list[int] = field(default_factory=list)
 
     def cursor_xy(self, cursor: int) -> tuple[float, float, float]:
         cursor = min(cursor, self.char_count)
@@ -87,6 +88,29 @@ class TextLayout:
                 return i + 1
         return len(self.lines) - 1
 
+    def _cluster_hit_on_line(self, glyphs_on_line: list[Glyph], target_x: float) -> int | None:
+        ce = self.cluster_ends
+        ci = 0
+        gi = 0
+        n_g = len(glyphs_on_line)
+        while gi < n_g:
+            g_first = glyphs_on_line[gi]
+            if ce:
+                while ci < len(ce) and ce[ci] <= g_first.idx:
+                    ci += 1
+                c_end = ce[ci] if ci < len(ce) else g_first.idx + 1
+            else:
+                c_end = g_first.idx + 1
+            gj = gi + 1
+            while gj < n_g and glyphs_on_line[gj].idx < c_end:
+                gj += 1
+            g_last = glyphs_on_line[gj - 1]
+            mid = (g_first.x + g_last.right) / 2.0
+            if target_x < mid:
+                return g_first.idx
+            gi = gj
+        return None
+
     def hit_test(self, x: float, y: float) -> int:
         if not self.lines:
             return 0
@@ -102,10 +126,9 @@ class TextLayout:
             return line.start
         if x <= glyphs_on_line[0].x:
             return line.start
-        for g in glyphs_on_line:
-            mid = (g.x + g.right) / 2.0
-            if x < mid:
-                return g.idx
+        hit = self._cluster_hit_on_line(glyphs_on_line, x)
+        if hit is not None:
+            return hit
         last_visible = glyphs_on_line[-1].idx + 1
         if line.hard_break:
             return line.end
@@ -133,10 +156,9 @@ class TextLayout:
             return line.start
         if target_x <= glyphs_on_line[0].x:
             return line.start
-        for g in glyphs_on_line:
-            mid = (g.x + g.right) / 2.0
-            if target_x < mid:
-                return g.idx
+        hit = self._cluster_hit_on_line(glyphs_on_line, target_x)
+        if hit is not None:
+            return hit
         return line.end
 
 
@@ -636,7 +658,13 @@ def _layout_inner(content: str, max_width: float, font_size: float,
             gi += 1
         line.glyph_end = gi
 
-    return TextLayout(glyphs=glyphs, lines=lines, font_size=font_size, char_count=n)
+    return TextLayout(
+        glyphs=glyphs,
+        lines=lines,
+        font_size=font_size,
+        char_count=n,
+        cluster_ends=[e + 1 for e in grapheme_end_indices(content)],
+    )
 
 
 def ordered_range(a: int, b: int) -> tuple[int, int]:
@@ -975,8 +1003,13 @@ def layout_with_paragraphs(
             start=0, end=0, hard_break=False,
             top=0.0, baseline_y=ascent, height=line_height, width=0.0))
 
-    return TextLayout(glyphs=all_glyphs, lines=all_lines,
-                      font_size=font_size, char_count=n)
+    return TextLayout(
+        glyphs=all_glyphs,
+        lines=all_lines,
+        font_size=font_size,
+        char_count=n,
+        cluster_ends=[e + 1 for e in grapheme_end_indices(content)],
+    )
 
 
 def build_paragraph_segments(
@@ -1510,8 +1543,13 @@ def _justify_layout_segment(
             top=0.0, baseline_y=ascent, height=line_height,
             width=0.0, glyph_start=0, glyph_end=0))
 
-    return TextLayout(glyphs=all_glyphs, lines=all_lines,
-                      font_size=font_size, char_count=n)
+    return TextLayout(
+        glyphs=all_glyphs,
+        lines=all_lines,
+        font_size=font_size,
+        char_count=n,
+        cluster_ends=[e + 1 for e in grapheme_end_indices(content)],
+    )
 
 
 @dataclass(frozen=True)
@@ -1525,6 +1563,7 @@ class MovedRange:
     size: float
     transform: object
     edges: tuple[float, ...]
+    cluster_ends: tuple[int, ...] = ()
 
 
 def is_nudged(elem) -> bool:
@@ -1576,7 +1615,8 @@ def moved_ranges(elem, measure_face: Callable[[str, str, str, float], Callable[[
         for w in ws:
             acc += w
             edges.append(acc)
-        out.append(MovedRange(start=start, end=end, size=size, transform=tr, edges=tuple(edges)))
+        c_ends = tuple(e + 1 for e in grapheme_end_indices(t.content))
+        out.append(MovedRange(start=start, end=end, size=size, transform=tr, edges=tuple(edges), cluster_ends=c_ends))
         pen_x += width
     return out
 
@@ -1741,20 +1781,24 @@ def moved_hit_test(elem, ranges: list[MovedRange], x: float, y: float) -> int:
     for r in ranges:
         y0, y1 = -0.8 * r.size, 0.2 * r.size
         inv = r.transform.inverse()
-        for k in range(r.end - r.start):
-            x0, x1 = r.edges[k], r.edges[k + 1]
+        c_ends = r.cluster_ends if r.cluster_ends else tuple(range(1, r.end - r.start + 1))
+        cs = 0
+        for ce in c_ends:
+            x0, x1 = r.edges[cs], r.edges[ce]
+            lo_x, hi_x = (x0, x1) if x0 <= x1 else (x1, x0)
             if inv is not None:
                 lx, ly = inv.apply_point(px, py)
-                cx = max(x0, min(x1, lx))
+                cx = max(lo_x, min(hi_x, lx))
                 cy = max(y0, min(y1, ly))
                 wx, wy = r.transform.apply_point(cx, cy)
                 dist = math.hypot(px - wx, py - wy)
-                idx = r.start + k if lx < (x0 + x1) * 0.5 else r.start + k + 1
+                idx = r.start + cs if lx < (x0 + x1) * 0.5 else r.start + ce
             else:
                 wx, wy = r.transform.apply_point((x0 + x1) * 0.5, (y0 + y1) * 0.5)
                 dist = math.hypot(px - wx, py - wy)
-                idx = r.start + k
+                idx = r.start + cs
             if dist < best_dist or (dist == 0.0 and best_dist == 0.0):
                 best_dist = dist
                 best_idx = idx
+            cs = ce
     return best_idx

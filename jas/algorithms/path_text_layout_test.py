@@ -81,3 +81,23 @@ def test_empty_path_has_zero_total_length():
 def test_glyphs_overflow_when_path_too_short():
     l = layout_path_text(straight(), "abcdefghijkl", 0.0, 16.0, fixed(10.0))
     assert any(g.overflow for g in l.glyphs)
+
+
+def test_path_hit_test_never_lands_inside_grapheme_cluster():
+    """Row 708: pressing along type-on-a-path never puts the caret inside a cluster."""
+    from algorithms.text_layout import grapheme_end_indices
+
+    def cluster_measure(s: str) -> float:
+        return 12.0 * len(grapheme_end_indices(s))
+
+    for text in ("e\u0301a", "👨\u200d👩\u200d👧a", "क्षिa"):
+        boundaries = {0, *(e + 1 for e in grapheme_end_indices(text))}
+        first_end = min(b for b in boundaries if b > 0)
+        lay = layout_path_text(straight(), text, 0.0, 16.0, cluster_measure)
+        x = -2.0
+        while x <= 30.0:
+            idx = lay.hit_test(x, 0.0)
+            assert idx in boundaries, (text, x, idx, boundaries)
+            x += 0.5
+        assert lay.hit_test(3.0, 0.0) == 0, text
+        assert lay.hit_test(9.0, 0.0) == first_end, text
