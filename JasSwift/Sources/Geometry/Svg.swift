@@ -5024,6 +5024,7 @@ public func svgToDocument(_ svg: String) -> Document {
     }
 
     applyCssOnly(root)
+    pruneUnrenderedElements(root)
     flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
     let unit = rootUserUnitPt(root)
@@ -5091,6 +5092,7 @@ private let presentationProperties: Set<String> = [
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
+    "text-decoration-line",
     "text-rendering", "unicode-bidi", "visibility", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
@@ -5098,6 +5100,7 @@ private let presentationProperties: Set<String> = [
     // CSS alone has it, so only a `style` or a sheet can say it.
     "mix-blend-mode",
     "transform", "transform-origin", "transform-box",
+    "translate", "rotate", "scale",
 ]
 
 /// SVG 2 geometry properties (§4.2). Mirrors Rust `GEOMETRY_PROPERTIES`.
@@ -6913,7 +6916,7 @@ func isSvgWsScalar(_ c: Unicode.Scalar) -> Bool {
     c == " " || c == "\t" || c == "\n" || c == "\u{0C}" || c == "\r"
 }
 
-private func splitSvgWs(_ s: String) -> [String] {
+func splitSvgWs(_ s: String) -> [String] {
     var out: [String] = []
     var cur = String.UnicodeScalarView()
     for c in s.unicodeScalars {
@@ -7044,6 +7047,29 @@ private func parseCssTextDecoration(_ raw: String, isCss: Bool) -> String? {
         }
     }
     return lines.isEmpty ? "none" : lines.joined(separator: " ")
+}
+
+/// Parse CSS `text-decoration-line` (`none | [ underline || overline || line-through || blink ]`).
+private func parseCssTextDecorationLine(_ raw: String) -> String? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    let toks = splitCssWsTokens(s)
+    if toks.isEmpty { return nil }
+    if toks.count == 1 && toks[0].lowercased() == "none" {
+        return "none"
+    }
+    var lines: [String] = []
+    for tok in toks {
+        let low = tok.lowercased()
+        switch low {
+        case "underline", "overline", "line-through", "blink":
+            if lines.contains(low) { return nil }
+            lines.append(low)
+        default:
+            return nil
+        }
+    }
+    return lines.isEmpty ? nil : lines.joined(separator: " ")
 }
 
 private func isCssIdentStart(_ c: Unicode.Scalar) -> Bool {
@@ -7237,6 +7263,9 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
     case "transform": return isValidCssTransform(s) ? s : nil
     case "transform-origin": return isValidCssTransformOrigin(s) ? s : nil
     case "transform-box": return isValidCssTransformBox(s) ? low : nil
+    case "translate": return isValidCssTranslate(s) ? s : nil
+    case "rotate": return isValidCssRotate(s) ? s : nil
+    case "scale": return isValidCssScale(s) ? s : nil
     case "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity":
         guard let v = parseCssAlpha(s) else { return nil }
         let clamped = min(max(v, 0.0), 1.0)
@@ -7268,6 +7297,7 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
     case "text-anchor": return (low == "start" || low == "middle" || low == "end") ? low : nil
     case "text-decoration": return parseCssTextDecoration(s, isCss: isCss)
+    case "text-decoration-line": return parseCssTextDecorationLine(s)
     case "font-variant":
         switch low {
         case "normal", "none", "small-caps", "all-small-caps",
@@ -7312,16 +7342,56 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
     }
 }
 
+private let svgNs = "http://www.w3.org/2000/svg"
+
 private func collectStyleSheets(_ root: XMLElement, into out: inout [String]) {
+    // A page's own `<style>` counts in a drawing too, as in a browser.
+    let read = [root.uri ?? "", svgNs, xhtmlNs]
     var stack: [XMLElement] = [root]
     while let node = stack.popLast() {
-        if node.localName == "style" {
+        if node.localName == "style", read.contains(where: { cssSame(node.uri ?? "", $0) }) {
             out.append(node.stringValue ?? "")
         }
         if let kids = node.children {
             for child in kids.reversed() {
                 if let e = child as? XMLElement { stack.append(e) }
             }
+        }
+    }
+}
+
+/// Iteratively remove foreign-namespace elements (outside SVG/jas/sodipodi/inkscape)
+/// and drawn elements whose conditions are not met.
+private func pruneUnrenderedElements(_ root: XMLElement) {
+    let rootNs = root.uri ?? ""
+    let allowedUris = [
+        rootNs,
+        svgNs,
+        "urn:jas:1",
+        "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd",
+        "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd",
+        "http://www.inkscape.org/namespaces/inkscape",
+    ]
+    func isAllowedNs(_ ns: String) -> Bool {
+        allowedUris.contains { cssSame(ns, $0) }
+    }
+    var stack: [XMLElement] = [root]
+    while let parent = stack.popLast() {
+        guard let kids = parent.children else { continue }
+        var kept: [XMLElement] = []
+        for child in kids {
+            guard let el = child as? XMLElement else { continue }
+            let local = el.localName ?? el.name ?? ""
+            if cssSame(local, "namedview") { continue }
+            let ns = el.uri ?? ""
+            if !isAllowedNs(ns) || !conditionsMet(el) {
+                el.detach()
+            } else {
+                kept.append(el)
+            }
+        }
+        for el in kept.reversed() {
+            stack.append(el)
         }
     }
 }
@@ -7369,6 +7439,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                     winners[prop] = (key, norm)
                     return
                 }
+                var winnerProp = prop
                 let norm: String
                 if prop == "transform" {
                     guard isValidCssTransform(value) else { return }
@@ -7379,12 +7450,25 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                 } else if prop == "transform-box" {
                     guard isValidCssTransformBox(value) else { return }
                     norm = trimSvgWs(value).lowercased()
+                } else if prop == "translate" {
+                    guard isValidCssTranslate(value) else { return }
+                    norm = value
+                } else if prop == "rotate" {
+                    guard isValidCssRotate(value) else { return }
+                    norm = value
+                } else if prop == "scale" {
+                    guard isValidCssScale(value) else { return }
+                    norm = value
+                } else if prop == "text-decoration-line" {
+                    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return }
+                    winnerProp = "text-decoration"
+                    norm = n
                 } else {
                     guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return }
                     norm = n
                 }
-                if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
-                winners[prop] = (key, norm)
+                if let (k, _) = winners[winnerProp], !cssKeyGreater(key, k) { return }
+                winners[winnerProp] = (key, norm)
             }
             if !rules.isEmpty {
                 for rule in rules where cssSelectsDom(rule.steps, dom, nid, nil, cssCache) {
@@ -7444,6 +7528,9 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                     case "transform": dest = cssTransformAttr
                     case "transform-origin": dest = cssTransformOriginAttr
                     case "transform-box": dest = cssTransformBoxAttr
+                    case "translate": dest = cssTranslateAttr
+                    case "rotate": dest = cssRotateAttr
+                    case "scale": dest = cssScaleAttr
                     default: dest = prop
                     }
                     node.removeAttribute(forName: dest)

@@ -3187,6 +3187,7 @@ def _read_path_d(d: str) -> tuple[tuple[PathCommand, ...], bool]:
 
 
 _SVG_NS = "http://www.w3.org/2000/svg"
+_XHTML_NS = "http://www.w3.org/1999/xhtml"
 _INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
 _DEFAULT_MITER_LIMIT = 4.0
 
@@ -5268,15 +5269,60 @@ def _flatten_inner_svg_viewport(
     return (tf, cw, ch, clip)
 
 
+def _system_language_ok(node: ET.Element) -> bool:
+    """SVG `systemLanguage` conditional processing attribute (matches English locale `en` / `en-*`)."""
+    raw = node.attrib.get("systemLanguage")
+    if raw is None:
+        return True
+    for part in raw.split(","):
+        tag = _trim_svg_ws(part).lower()
+        if tag == "en" or tag.startswith("en-"):
+            return True
+    return False
+
+
+# What a browser asks of an element before it draws it: a language it reads and an
+# extension it knows. Asked of what is drawn alone: a clip, a mask, a gradient, a
+# marker, a pattern and `<defs>` work whatever they say.
+_CONDITIONAL_TAGS: frozenset[str] = frozenset({
+    "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "image",
+    "g", "a", "switch", "svg", "symbol", "use", "foreignObject",
+    "text", "tspan", "textPath",
+})
+_KNOWN_EXTENSIONS: frozenset[str] = frozenset({
+    _XHTML_NS, "http://www.w3.org/1998/Math/MathML",
+})
+
+
+def _conditions_met(node: ET.Element) -> bool:
+    if _strip_ns(node.tag) not in _CONDITIONAL_TAGS:
+        return True
+    raw = node.attrib.get("requiredExtensions")
+    if raw is not None:
+        names = _split_svg_ws(raw)
+        if not names or any(n not in _KNOWN_EXTENSIONS for n in names):
+            return False
+    return _system_language_ok(node)
+
+
+def _element_ns_uri(tag: str) -> str:
+    """Extract the Clark-notation namespace URI from an ElementTree tag, or `""`."""
+    if tag.startswith("{"):
+        end = tag.find("}")
+        if end > 0:
+            return tag[1:end]
+    return ""
+
+
 def _flatten_first_drawn(children: list[ET.Element]) -> ET.Element | None:
-    can = [
-        c for c in children
-        if _strip_ns(c.tag) in _FLATTEN_DRAWABLE_TAGS and "requiredExtensions" not in c.attrib
-    ]
-    for c in can:
-        if "systemLanguage" not in c.attrib:
+    for c in children:
+        if (
+            _strip_ns(c.tag) in _FLATTEN_DRAWABLE_TAGS
+            and "requiredExtensions" not in c.attrib
+            and _system_language_ok(c)
+        ):
             return c
-    return can[0] if can else None
+    return None
 
 
 # SVG 1.1 presentation attributes (§M.2), plus the CSS text properties this
@@ -5297,22 +5343,30 @@ _CSS_PRESENTATION_PROPERTIES: frozenset[str] = frozenset({
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
+    "text-decoration-line",
     "text-rendering", "unicode-bidi", "visibility", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
     "text-transform",
     "mix-blend-mode",
     "transform", "transform-origin", "transform-box",
+    "translate", "rotate", "scale",
 })
 
 _CSS_WIDE_KEYWORDS: frozenset[str] = frozenset({"inherit", "initial", "unset", "revert"})
 _CSS_TRANSFORM_ATTR = "_css_transform"
 _CSS_TRANSFORM_ORIGIN_ATTR = "_css_transform_origin"
 _CSS_TRANSFORM_BOX_ATTR = "_css_transform_box"
+_CSS_TRANSLATE_ATTR = "_css_translate"
+_CSS_ROTATE_ATTR = "_css_rotate"
+_CSS_SCALE_ATTR = "_css_scale"
 _CSS_TRANSFORM_PENDING_ATTRS = (
     _CSS_TRANSFORM_ATTR,
     _CSS_TRANSFORM_ORIGIN_ATTR,
     _CSS_TRANSFORM_BOX_ATTR,
+    _CSS_TRANSLATE_ATTR,
+    _CSS_ROTATE_ATTR,
+    _CSS_SCALE_ATTR,
     "transform-origin",
 )
 
@@ -5867,6 +5921,117 @@ def _is_valid_css_transform_box(val: str) -> bool:
     return _parse_css_transform_box(val) is not None
 
 
+def _parse_css_translate_prop(
+    val: str,
+    ref_w: float,
+    ref_h: float,
+    font: float,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
+) -> tuple[bool, list[float] | None]:
+    """Parse CSS Transforms 2 `translate` property into a 4x4 column-major matrix."""
+    s = _trim_svg_ws(val)
+    if not s:
+        return (False, None)
+    low = s.lower() if s.isascii() else ""
+    if low in ("none", "initial", "unset", "revert", "inherit"):
+        return (True, None)
+    toks = _split_top_level_ws(s)
+    if not toks or len(toks) > 3:
+        return (False, None)
+    tx = _parse_css_length_or_pct(toks[0], ref_w, font, False, root_font, root_vw, root_vh)
+    ty = _parse_css_length_or_pct(toks[1], ref_h, font, False, root_font, root_vw, root_vh) if len(toks) >= 2 else 0.0
+    tz = _parse_css_length_only(toks[2], font, False, root_font, root_vw, root_vh) if len(toks) == 3 else 0.0
+    if tx is None or ty is None or tz is None:
+        return (False, None)
+    if not (math.isfinite(tx) and math.isfinite(ty) and math.isfinite(tz)):
+        return (False, None)
+    return (True, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0])
+
+
+def _parse_css_rotate_prop(val: str) -> tuple[bool, list[float] | None]:
+    """Parse CSS Transforms 2 `rotate` property into a 4x4 column-major matrix."""
+    s = _trim_svg_ws(val)
+    if not s:
+        return (False, None)
+    low = s.lower() if s.isascii() else ""
+    if low in ("none", "initial", "unset", "revert", "inherit"):
+        return (True, None)
+    toks = _split_top_level_ws(s)
+    if len(toks) == 1:
+        deg = _parse_css_angle_deg(toks[0])
+        if deg is None:
+            return (False, None)
+        return (True, _m4_rotate3d(0.0, 0.0, 1.0, deg))
+    if len(toks) == 2:
+        axes = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+        t0, t1 = toks[0].lower(), toks[1].lower()
+        if t0 in axes:
+            deg = _parse_css_angle_deg(toks[1])
+            if deg is None:
+                return (False, None)
+            ax, ay, az = axes[t0]
+            return (True, _m4_rotate3d(ax, ay, az, deg))
+        if t1 in axes:
+            deg = _parse_css_angle_deg(toks[0])
+            if deg is None:
+                return (False, None)
+            ax, ay, az = axes[t1]
+            return (True, _m4_rotate3d(ax, ay, az, deg))
+        return (False, None)
+    if len(toks) == 4:
+        deg = _parse_css_angle_deg(toks[3])
+        if deg is not None:
+            rx = _parse_css_number_arg(toks[0])
+            ry = _parse_css_number_arg(toks[1])
+            rz = _parse_css_number_arg(toks[2])
+            if rx is not None and ry is not None and rz is not None:
+                return (True, _m4_rotate3d(rx, ry, rz, deg))
+        deg = _parse_css_angle_deg(toks[0])
+        if deg is not None:
+            rx = _parse_css_number_arg(toks[1])
+            ry = _parse_css_number_arg(toks[2])
+            rz = _parse_css_number_arg(toks[3])
+            if rx is not None and ry is not None and rz is not None:
+                return (True, _m4_rotate3d(rx, ry, rz, deg))
+        return (False, None)
+    return (False, None)
+
+
+def _parse_css_scale_prop(val: str) -> tuple[bool, list[float] | None]:
+    """Parse CSS Transforms 2 `scale` property into a 4x4 column-major matrix."""
+    s = _trim_svg_ws(val)
+    if not s:
+        return (False, None)
+    low = s.lower() if s.isascii() else ""
+    if low in ("none", "initial", "unset", "revert", "inherit"):
+        return (True, None)
+    toks = _split_top_level_ws(s)
+    if not toks or len(toks) > 3:
+        return (False, None)
+    sx = _parse_css_scale_arg(toks[0])
+    sy = _parse_css_scale_arg(toks[1]) if len(toks) >= 2 else sx
+    sz = _parse_css_scale_arg(toks[2]) if len(toks) == 3 else 1.0
+    if sx is None or sy is None or sz is None:
+        return (False, None)
+    if not (math.isfinite(sx) and math.isfinite(sy) and math.isfinite(sz)):
+        return (False, None)
+    return (True, [sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, sz, 0.0, 0.0, 0.0, 0.0, 1.0])
+
+
+def _is_valid_css_translate(val: str) -> bool:
+    return _parse_css_translate_prop(val, 100.0, 100.0, 16.0)[0]
+
+
+def _is_valid_css_rotate(val: str) -> bool:
+    return _parse_css_rotate_prop(val)[0]
+
+
+def _is_valid_css_scale(val: str) -> bool:
+    return _parse_css_scale_prop(val)[0]
+
+
 def _stroke_unit_vec(dx: float, dy: float) -> tuple[float, float] | None:
     length = math.hypot(dx, dy)
     if length <= 1e-12:
@@ -6386,12 +6551,16 @@ def _settle_transform(
     root_vw: float = 300.0,
     root_vh: float = 150.0,
 ) -> None:
-    """Resolve CSS `transform`, `transform-origin`, and `transform-box` into a plain SVG `transform` attribute."""
+    """Resolve CSS `translate`, `rotate`, `scale`, `transform`, `transform-origin`,
+    and `transform-box` into a plain SVG `transform` attribute."""
     if not any(k in node.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS):
         return
     css_tf = node.attrib.pop(_CSS_TRANSFORM_ATTR, None)
     css_origin = node.attrib.pop(_CSS_TRANSFORM_ORIGIN_ATTR, None)
     css_box = node.attrib.pop(_CSS_TRANSFORM_BOX_ATTR, None)
+    css_tr = node.attrib.pop(_CSS_TRANSLATE_ATTR, None)
+    css_rot = node.attrib.pop(_CSS_ROTATE_ATTR, None)
+    css_sc = node.attrib.pop(_CSS_SCALE_ATTR, None)
     attr_origin = node.attrib.pop("transform-origin", None)
 
     tbox = _parse_css_transform_box(css_box) if css_box is not None else "view-box"
@@ -6423,7 +6592,30 @@ def _settle_transform(
         raw_attr = node.attrib.get("transform")
         tf = _parse_transform_str(raw_attr, scale_lengths=False) if raw_attr is not None else None
 
-    if tf is None:
+    # CSS Transforms 2 §4: compose translate * rotate * scale * transform in 4x4.
+    acc: list[float] | None = None
+    if css_tr is not None:
+        ok, m = _parse_css_translate_prop(css_tr, rw, rh, font, root_font, root_vw, root_vh)
+        if ok and m is not None:
+            acc = m if acc is None else _m4_mul(acc, m)
+    if css_rot is not None:
+        ok, m = _parse_css_rotate_prop(css_rot)
+        if ok and m is not None:
+            acc = m if acc is None else _m4_mul(acc, m)
+    if css_sc is not None:
+        ok, m = _parse_css_scale_prop(css_sc)
+        if ok and m is not None:
+            acc = m if acc is None else _m4_mul(acc, m)
+    if tf is not None:
+        m_tf = [tf.a, tf.b, 0.0, 0.0, tf.c, tf.d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tf.e, tf.f, 0.0, 1.0]
+        acc = m_tf if acc is None else _m4_mul(acc, m_tf)
+
+    if acc is None:
+        node.attrib.pop("transform", None)
+        return
+
+    tf = Transform(a=acc[0], b=acc[1], c=acc[4], d=acc[5], e=acc[12], f=acc[13])
+    if not all(math.isfinite(x) for x in (tf.a, tf.b, tf.c, tf.d, tf.e, tf.f)):
         node.attrib.pop("transform", None)
         return
 
@@ -8288,6 +8480,26 @@ def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
     return " ".join(lines) if lines else "none"
 
 
+def _parse_css_text_decoration_line(raw: str) -> str | None:
+    """Parse CSS `text-decoration-line` (`none | [ underline || overline || line-through || blink ]`)."""
+    s = _trim_svg_ws(raw)
+    if not s:
+        return None
+    toks = _split_css_ws_tokens(s)
+    if not toks:
+        return None
+    if len(toks) == 1 and toks[0].lower() == "none":
+        return "none"
+    lines: list[str] = []
+    for tok in toks:
+        low = tok.lower()
+        if low in _CSS_TEXT_DECORATION_WORDS and low not in lines:
+            lines.append(low)
+        else:
+            return None
+    return " ".join(lines) if lines else None
+
+
 def _is_css_ident_start(c: str) -> bool:
     o = ord(c)
     return (65 <= o <= 90) or (97 <= o <= 122) or c == "_" or o >= 0x80
@@ -8472,6 +8684,12 @@ def _normalize_css_presentation_value(
         return s if _is_valid_css_transform_origin(s) else None
     if prop == "transform-box":
         return low if _is_valid_css_transform_box(s) else None
+    if prop == "translate":
+        return s if _is_valid_css_translate(s) else None
+    if prop == "rotate":
+        return s if _is_valid_css_rotate(s) else None
+    if prop == "scale":
+        return s if _is_valid_css_scale(s) else None
     if prop in ("opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity"):
         v = _parse_css_alpha(s)
         if v is None:
@@ -8513,6 +8731,8 @@ def _normalize_css_presentation_value(
         return low if low in ("start", "middle", "end") else None
     if prop == "text-decoration":
         return _parse_css_text_decoration(s, is_css)
+    if prop == "text-decoration-line":
+        return _parse_css_text_decoration_line(s)
     if prop == "font-variant":
         return low if low in _CSS_FONT_VARIANT_WORDS else None
     if prop == "baseline-shift":
@@ -8537,11 +8757,13 @@ def _normalize_css_presentation_value(
 
 
 def _collect_css_style_sheets(root: ET.Element) -> list[str]:
+    root_ns = _element_ns_uri(root.tag)
     sheets: list[str] = []
     stack: list[ET.Element] = [root]
     while stack:
         node = stack.pop()
-        if _strip_ns(node.tag) == "style":
+        # A page's own `<style>` counts in a drawing too, as in a browser.
+        if _strip_ns(node.tag) == "style" and _element_ns_uri(node.tag) in (root_ns, _SVG_NS, _XHTML_NS):
             sheets.append("".join(node.itertext()))
         for child in reversed(list(node)):
             stack.append(child)
@@ -8605,6 +8827,23 @@ def _apply_css_only(root: ET.Element) -> None:
                 if not _is_valid_css_transform_box(value):
                     return
                 norm = _trim_svg_ws(value).lower()
+            elif prop == "translate":
+                if not _is_valid_css_translate(value):
+                    return
+                norm = value
+            elif prop == "rotate":
+                if not _is_valid_css_rotate(value):
+                    return
+                norm = value
+            elif prop == "scale":
+                if not _is_valid_css_scale(value):
+                    return
+                norm = value
+            elif prop == "text-decoration-line":
+                norm = _normalize_css_presentation_value(prop, value, allow_css_wide=True, is_css=True)
+                if norm is None:
+                    return
+                prop = "text-decoration"
             else:
                 norm = _normalize_css_presentation_value(prop, value, allow_css_wide=True, is_css=True)
                 if norm is None:
@@ -8628,7 +8867,9 @@ def _apply_css_only(root: ET.Element) -> None:
                 tier = 4 if important else 2
                 offer(prop, (tier, 0, 0, idx), val)
             rem = _strip_presentation_from_style(raw_style)
-            if rem:
+            # A tspan that CSS hides keeps its `style`, empty: with `display` alone it
+            # would read as the line end this app writes.
+            if rem or tag == "tspan":
                 node.attrib["style"] = rem
             else:
                 node.attrib.pop("style", None)
@@ -8671,6 +8912,12 @@ def _apply_css_only(root: ET.Element) -> None:
                 node.attrib[_CSS_TRANSFORM_ORIGIN_ATTR] = val
             elif prop == "transform-box":
                 node.attrib[_CSS_TRANSFORM_BOX_ATTR] = val
+            elif prop == "translate":
+                node.attrib[_CSS_TRANSLATE_ATTR] = val
+            elif prop == "rotate":
+                node.attrib[_CSS_ROTATE_ATTR] = val
+            elif prop == "scale":
+                node.attrib[_CSS_SCALE_ATTR] = val
             elif prop in _CSS_GEOMETRY_PROPERTIES:
                 my_geom[prop] = handed_down(prop, val)
                 if _css_geometry_applies(tag, prop, is_root_node):
@@ -9905,6 +10152,18 @@ def _settle_gather_runs(
                 ))
             else:
                 child = val  # type: ignore[assignment]
+                if _trim_svg_ws(child.attrib.get("display", "")).lower() == "none":
+                    # Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
+                    # when an external editor stripped `jas:lines="placed"`.
+                    is_line_end_mark = (
+                        _strip_ns(child.tag) == "tspan"
+                        and len(child.attrib) == 1
+                        and len(child) == 0
+                        and bool(child.text)
+                        and all(ch == "\n" for ch in child.text)
+                    )
+                    if not is_line_end_mark:
+                        continue
                 ctag = _strip_ns(child.tag)
                 if ctag in ("tspan", "a"):
                     link = ctag == "a"
@@ -10350,6 +10609,7 @@ def _settle_node(
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
+                _settle_path_length(node, local, here.unit)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
                 continue
 
@@ -10364,6 +10624,171 @@ def _settle_node(
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):
             stack.append((False, child, False, child_in_text, here))
+
+
+def _ellipse_perimeter(rx: float, ry: float) -> float:
+    if rx <= 0.0 or ry <= 0.0:
+        return 0.0
+    if abs(rx - ry) <= 1e-12:
+        return 2.0 * math.pi * rx
+    n = 64
+    dt = (math.pi * 0.5) / n
+    total = 0.0
+    for i in range(n):
+        t = (i + 0.5) * dt
+        total += math.hypot(rx * math.sin(t), ry * math.cos(t))
+    return 4.0 * total * dt
+
+
+def _cubic_arc_length(
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    p3: tuple[float, float],
+) -> float:
+    n = 32
+    dt = 1.0 / n
+    total = 0.0
+    for i in range(n):
+        t = (i + 0.5) * dt
+        mt = 1.0 - t
+        dx = 3.0 * mt * mt * (p1[0] - p0[0]) + 6.0 * mt * t * (p2[0] - p1[0]) + 3.0 * t * t * (p3[0] - p2[0])
+        dy = 3.0 * mt * mt * (p1[1] - p0[1]) + 6.0 * mt * t * (p2[1] - p1[1]) + 3.0 * t * t * (p3[1] - p2[1])
+        total += math.hypot(dx, dy)
+    return total * dt
+
+
+def _shape_path_length_user_units(node: ET.Element, tag: str, unit: float) -> float | None:
+    if tag == "line":
+        x1 = _parse_svg_number(node.attrib.get("x1")) or 0.0
+        y1 = _parse_svg_number(node.attrib.get("y1")) or 0.0
+        x2 = _parse_svg_number(node.attrib.get("x2")) or 0.0
+        y2 = _parse_svg_number(node.attrib.get("y2")) or 0.0
+        return math.hypot(x2 - x1, y2 - y1)
+    if tag == "rect":
+        w = max(0.0, _parse_svg_number(node.attrib.get("width")) or 0.0)
+        h = max(0.0, _parse_svg_number(node.attrib.get("height")) or 0.0)
+        if w <= 0.0 or h <= 0.0:
+            return 0.0
+        rx = min(max(0.0, _parse_svg_number(node.attrib.get("rx")) or 0.0), w * 0.5)
+        ry = min(max(0.0, _parse_svg_number(node.attrib.get("ry")) or 0.0), h * 0.5)
+        if rx <= 0.0 or ry <= 0.0:
+            return 2.0 * (w + h)
+        return 2.0 * (w - 2.0 * rx) + 2.0 * (h - 2.0 * ry) + _ellipse_perimeter(rx, ry)
+    if tag == "circle":
+        r = max(0.0, _parse_svg_number(node.attrib.get("r")) or 0.0)
+        return 2.0 * math.pi * r
+    if tag == "ellipse":
+        rx = max(0.0, _parse_svg_number(node.attrib.get("rx")) or 0.0)
+        ry = max(0.0, _parse_svg_number(node.attrib.get("ry")) or 0.0)
+        return _ellipse_perimeter(rx, ry)
+    if tag in ("polyline", "polygon"):
+        nums = _points_numbers(node.attrib.get("points") or "")
+        n_pts = len(nums) // 2
+        if n_pts < 2:
+            return 0.0
+        total = 0.0
+        for i in range(n_pts - 1):
+            total += math.hypot(nums[2 * (i + 1)] - nums[2 * i], nums[2 * (i + 1) + 1] - nums[2 * i + 1])
+        if tag == "polygon":
+            total += math.hypot(nums[0] - nums[2 * (n_pts - 1)], nums[1] - nums[2 * (n_pts - 1) + 1])
+        return total
+    if tag == "path":
+        d_str = node.attrib.get("d") or ""
+        cmds = _parse_path_d(d_str)
+        if not cmds:
+            return 0.0
+        inv = (1.0 / unit) if unit > 0.0 else 1.0
+        _, subpaths = _path_fill_and_subpaths(cmds, inv)
+        total = 0.0
+        for sgs, _, _, _ in subpaths:
+            for seg in sgs:
+                if seg[0] == "L":
+                    total += math.hypot(seg[2][0] - seg[1][0], seg[2][1] - seg[1][1])
+                else:
+                    total += _cubic_arc_length(seg[1], seg[2], seg[3], seg[4])
+        return total
+    return None
+
+
+def _settle_path_length(node: ET.Element, local: str, unit: float) -> None:
+    """Scale `stroke-dasharray` and `stroke-dashoffset` by `actual_length / pathLength`.
+    A length of nothing, which is also what one that is no number says, makes the first
+    dash endless: the line is solid. One below nothing counts as not said."""
+    raw_pl = node.attrib.get("pathLength")
+    if raw_pl is None:
+        return
+    raw_da = node.attrib.get("stroke-dasharray")
+    if raw_da is None or _trim_svg_ws(raw_da).lower() in ("", "none"):
+        return
+    pl = _parse_svg_number_strict(_trim_svg_ws(raw_pl))
+    if pl is None or not math.isfinite(pl) or pl == 0.0:
+        node.attrib["stroke-dasharray"] = "none"
+        return
+    if pl < 0.0:
+        return
+    actual = _shape_path_length_user_units(node, local, unit)
+    if actual is None or not math.isfinite(actual) or actual <= 0.0:
+        return
+    scale = actual / pl
+    if not math.isfinite(scale) or scale <= 0.0:
+        return
+    toks = _split_comma_wsp(raw_da)
+    if toks:
+        scaled_da: list[str] = []
+        ok = True
+        for t in toks:
+            v = _parse_svg_number_strict(t)
+            if v is None:
+                ok = False
+                break
+            scaled_da.append(repr(v * scale))
+        if ok and scaled_da:
+            node.attrib["stroke-dasharray"] = " ".join(scaled_da)
+    raw_do = node.attrib.get("stroke-dashoffset")
+    if raw_do is not None:
+        v = _parse_svg_number_strict(_trim_svg_ws(raw_do))
+        if v is not None:
+            node.attrib["stroke-dashoffset"] = repr(v * scale)
+
+
+def _prune_unrendered_elements(root: ET.Element) -> None:
+    """Iteratively remove foreign-namespace elements (outside SVG/jas/sodipodi/inkscape)
+    and drawn elements whose conditions are not met, preserving tail text."""
+    root_ns = _element_ns_uri(root.tag)
+    allowed_ns = {
+        root_ns,
+        _SVG_NS,
+        _JAS_NS,
+        _SODIPODI_NS,
+        "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd",
+        _INKSCAPE_NS,
+    }
+    stack: list[ET.Element] = [root]
+    while stack:
+        parent = stack.pop()
+        children = list(parent)
+        i = 0
+        while i < len(children):
+            ch = children[i]
+            if _strip_ns(ch.tag) == "namedview":
+                i += 1
+                continue
+            ns = _element_ns_uri(ch.tag)
+            if ns not in allowed_ns or not _conditions_met(ch):
+                tail = ch.tail
+                parent.remove(ch)
+                children.pop(i)
+                if tail:
+                    if i > 0:
+                        children[i - 1].tail = (children[i - 1].tail or "") + tail
+                    else:
+                        parent.text = (parent.text or "") + tail
+            else:
+                i += 1
+        for ch in reversed(children):
+            if _strip_ns(ch.tag) != "namedview":
+                stack.append(ch)
 
 
 def _settle_containers(root: ET.Element) -> None:
@@ -10883,6 +11308,7 @@ def svg_to_document(svg: str) -> Document:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(name="Layer", children=()),))
     _apply_css_only(root)
+    _prune_unrendered_elements(root)
     _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
     global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT

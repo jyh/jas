@@ -1200,10 +1200,16 @@ func viewBox(_ node: XMLElement) -> [Double]? {
 let cssTransformAttr = "_css_transform"
 let cssTransformOriginAttr = "_css_transform_origin"
 let cssTransformBoxAttr = "_css_transform_box"
+let cssTranslateAttr = "_css_translate"
+let cssRotateAttr = "_css_rotate"
+let cssScaleAttr = "_css_scale"
 private let cssTransformPendingAttrs = [
     cssTransformAttr,
     cssTransformOriginAttr,
     cssTransformBoxAttr,
+    cssTranslateAttr,
+    cssRotateAttr,
+    cssScaleAttr,
     "transform-origin",
 ]
 
@@ -1691,6 +1697,131 @@ func isValidCssTransformOrigin(_ val: String) -> Bool {
 
 func isValidCssTransformBox(_ val: String) -> Bool {
     parseCssTransformBox(val) != nil
+}
+
+private enum CssPropMatrix {
+    case clear
+    case matrix([Double])
+}
+
+private func parseCssTranslateProp(_ val: String, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ rootVw: Double, _ rootVh: Double) -> CssPropMatrix? {
+    let s = trimSvgWs(val)
+    if s.isEmpty { return nil }
+    if isAsciiOnly(s) {
+        let low = s.lowercased()
+        if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
+            return .clear
+        }
+    }
+    guard let toks = splitTopLevelWs(s), !toks.isEmpty, toks.count <= 3 else { return nil }
+    guard let tx = parseCssLengthOrPct(toks[0], refW, font, rootFont, rootVw, rootVh, allowUnitless: false) else { return nil }
+    let ty: Double
+    if toks.count >= 2 {
+        guard let v = parseCssLengthOrPct(toks[1], refH, font, rootFont, rootVw, rootVh, allowUnitless: false) else { return nil }
+        ty = v
+    } else {
+        ty = 0.0
+    }
+    let tz: Double
+    if toks.count == 3 {
+        guard let v = parseCssLengthOnly(toks[2], font, rootFont, rootVw, rootVh, allowUnitless: false) else { return nil }
+        tz = v
+    } else {
+        tz = 0.0
+    }
+    guard tx.isFinite && ty.isFinite && tz.isFinite else { return nil }
+    return .matrix([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0])
+}
+
+private func parseCssRotateProp(_ val: String) -> CssPropMatrix? {
+    let s = trimSvgWs(val)
+    if s.isEmpty { return nil }
+    if isAsciiOnly(s) {
+        let low = s.lowercased()
+        if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
+            return .clear
+        }
+    }
+    guard let toks = splitTopLevelWs(s) else { return nil }
+    switch toks.count {
+    case 1:
+        guard let deg = parseCssAngleDeg(toks[0]) else { return nil }
+        return .matrix(m4Rotate3d(0.0, 0.0, 1.0, deg))
+    case 2:
+        func axis(_ t: String) -> (Double, Double, Double)? {
+            guard isAsciiOnly(t) else { return nil }
+            switch t.lowercased() {
+            case "x": return (1.0, 0.0, 0.0)
+            case "y": return (0.0, 1.0, 0.0)
+            case "z": return (0.0, 0.0, 1.0)
+            default: return nil
+            }
+        }
+        if let (ax, ay, az) = axis(toks[0]), let deg = parseCssAngleDeg(toks[1]) {
+            return .matrix(m4Rotate3d(ax, ay, az, deg))
+        }
+        if let (ax, ay, az) = axis(toks[1]), let deg = parseCssAngleDeg(toks[0]) {
+            return .matrix(m4Rotate3d(ax, ay, az, deg))
+        }
+        return nil
+    case 4:
+        if let deg = parseCssAngleDeg(toks[3]),
+           let rx = parseCssNumberArg(toks[0]),
+           let ry = parseCssNumberArg(toks[1]),
+           let rz = parseCssNumberArg(toks[2]) {
+            return .matrix(m4Rotate3d(rx, ry, rz, deg))
+        }
+        if let deg = parseCssAngleDeg(toks[0]),
+           let rx = parseCssNumberArg(toks[1]),
+           let ry = parseCssNumberArg(toks[2]),
+           let rz = parseCssNumberArg(toks[3]) {
+            return .matrix(m4Rotate3d(rx, ry, rz, deg))
+        }
+        return nil
+    default:
+        return nil
+    }
+}
+
+private func parseCssScaleProp(_ val: String) -> CssPropMatrix? {
+    let s = trimSvgWs(val)
+    if s.isEmpty { return nil }
+    if isAsciiOnly(s) {
+        let low = s.lowercased()
+        if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
+            return .clear
+        }
+    }
+    guard let toks = splitTopLevelWs(s), !toks.isEmpty, toks.count <= 3 else { return nil }
+    guard let sx = parseCssScaleArg(toks[0]) else { return nil }
+    let sy: Double
+    if toks.count >= 2 {
+        guard let v = parseCssScaleArg(toks[1]) else { return nil }
+        sy = v
+    } else {
+        sy = sx
+    }
+    let sz: Double
+    if toks.count == 3 {
+        guard let v = parseCssScaleArg(toks[2]) else { return nil }
+        sz = v
+    } else {
+        sz = 1.0
+    }
+    guard sx.isFinite && sy.isFinite && sz.isFinite else { return nil }
+    return .matrix([sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, sz, 0.0, 0.0, 0.0, 0.0, 1.0])
+}
+
+func isValidCssTranslate(_ val: String) -> Bool {
+    parseCssTranslateProp(val, 100.0, 100.0, 16.0, 16.0, 100.0, 100.0) != nil
+}
+
+func isValidCssRotate(_ val: String) -> Bool {
+    parseCssRotateProp(val) != nil
+}
+
+func isValidCssScale(_ val: String) -> Bool {
+    parseCssScaleProp(val) != nil
 }
 
 private func nodeNeedsBBoxTransform(_ node: XMLElement) -> Bool {
@@ -2224,6 +2355,9 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     let cssTf = node.said(cssTransformAttr); node.say(cssTransformAttr, nil)
     let cssOrigin = node.said(cssTransformOriginAttr); node.say(cssTransformOriginAttr, nil)
     let cssBox = node.said(cssTransformBoxAttr); node.say(cssTransformBoxAttr, nil)
+    let cssTr = node.said(cssTranslateAttr); node.say(cssTranslateAttr, nil)
+    let cssRot = node.said(cssRotateAttr); node.say(cssRotateAttr, nil)
+    let cssSc = node.said(cssScaleAttr); node.say(cssScaleAttr, nil)
     let attrOrigin = node.said("transform-origin"); node.say("transform-origin", nil)
 
     let tbox = cssBox.flatMap(parseCssTransformBox) ?? .viewBox
@@ -2259,7 +2393,34 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
         tfOpt = node.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
     }
 
-    guard var tf = tfOpt else {
+    // CSS Transforms 2 §4: compose translate * rotate * scale * transform in 4x4.
+    var acc: [Double]? = nil
+    func mulInto(_ m: [Double]) {
+        if let prev = acc {
+            acc = m4Mul(prev, m)
+        } else {
+            acc = m
+        }
+    }
+    if let s = cssTr, case .some(.matrix(let m)) = parseCssTranslateProp(s, rw, rh, font, rootFont, rootVw, rootVh) {
+        mulInto(m)
+    }
+    if let s = cssRot, case .some(.matrix(let m)) = parseCssRotateProp(s) {
+        mulInto(m)
+    }
+    if let s = cssSc, case .some(.matrix(let m)) = parseCssScaleProp(s) {
+        mulInto(m)
+    }
+    if let t = tfOpt {
+        mulInto([t.a, t.b, 0.0, 0.0, t.c, t.d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, t.e, t.f, 0.0, 1.0])
+    }
+
+    guard let mAcc = acc else {
+        node.say("transform", nil)
+        return
+    }
+    var tf = Transform(a: mAcc[0], b: mAcc[1], c: mAcc[4], d: mAcc[5], e: mAcc[12], f: mAcc[13])
+    guard tf.a.isFinite && tf.b.isFinite && tf.c.isFinite && tf.d.isFinite && tf.e.isFinite && tf.f.isFinite else {
         node.say("transform", nil)
         return
     }
@@ -2354,6 +2515,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     if tag == "rect" || tag == "ellipse" { bothCorners(node) }
                     if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
                     writeNamed(node, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+                    settlePathLength(node, tag, here.unit)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
                     settledLeaf = true
                 default: break
@@ -2725,14 +2887,166 @@ private func writeNamed(_ node: XMLElement, _ named: [String: String], _ which: 
     }
 }
 
+private func ellipsePerimeter(_ rx: Double, _ ry: Double) -> Double {
+    if rx <= 0.0 || ry <= 0.0 { return 0.0 }
+    if abs(rx - ry) <= 1e-12 { return 2.0 * Double.pi * rx }
+    let n = 64
+    let dt = (Double.pi * 0.5) / Double(n)
+    var total = 0.0
+    for i in 0..<n {
+        let t = (Double(i) + 0.5) * dt
+        total += hypot(rx * sin(t), ry * cos(t))
+    }
+    return 4.0 * total * dt
+}
+
+private func cubicArcLength(_ p0: (Double, Double), _ p1: (Double, Double), _ p2: (Double, Double), _ p3: (Double, Double)) -> Double {
+    let n = 32
+    let dt = 1.0 / Double(n)
+    var total = 0.0
+    for i in 0..<n {
+        let t = (Double(i) + 0.5) * dt
+        let mt = 1.0 - t
+        let dx = 3.0 * mt * mt * (p1.0 - p0.0) + 6.0 * mt * t * (p2.0 - p1.0) + 3.0 * t * t * (p3.0 - p2.0)
+        let dy = 3.0 * mt * mt * (p1.1 - p0.1) + 6.0 * mt * t * (p2.1 - p1.1) + 3.0 * t * t * (p3.1 - p2.1)
+        total += hypot(dx, dy)
+    }
+    return total * dt
+}
+
+private func shapePathLengthUserUnits(_ node: XMLElement, _ tag: String, _ unit: Double) -> Double? {
+    func get(_ k: String) -> Double {
+        guard let s = node.said(k) else { return 0.0 }
+        var nums = SvgNumbers(s)
+        return nums.nextHere() ?? 0.0
+    }
+    switch tag {
+    case "line":
+        return hypot(get("x2") - get("x1"), get("y2") - get("y1"))
+    case "rect":
+        let w = max(0.0, get("width")), h = max(0.0, get("height"))
+        if w <= 0.0 || h <= 0.0 { return 0.0 }
+        let rx = min(max(0.0, get("rx")), w * 0.5)
+        let ry = min(max(0.0, get("ry")), h * 0.5)
+        if rx <= 0.0 || ry <= 0.0 { return 2.0 * (w + h) }
+        return 2.0 * (w - 2.0 * rx) + 2.0 * (h - 2.0 * ry) + ellipsePerimeter(rx, ry)
+    case "circle":
+        return 2.0 * Double.pi * max(0.0, get("r"))
+    case "ellipse":
+        return ellipsePerimeter(max(0.0, get("rx")), max(0.0, get("ry")))
+    case "polyline", "polygon":
+        let nums = SvgNumbers(node.said("points") ?? "").pointsList()
+        let nPts = nums.count / 2
+        if nPts < 2 { return 0.0 }
+        var total = 0.0
+        for i in 0..<(nPts - 1) {
+            total += hypot(nums[2 * (i + 1)] - nums[2 * i], nums[2 * (i + 1) + 1] - nums[2 * i + 1])
+        }
+        if tag == "polygon" {
+            total += hypot(nums[0] - nums[2 * (nPts - 1)], nums[1] - nums[2 * (nPts - 1) + 1])
+        }
+        return total
+    case "path":
+        let cmds = parsePathD(node.said("d") ?? "")
+        if cmds.isEmpty { return 0.0 }
+        let inv = unit > 0.0 ? (1.0 / unit) : 1.0
+        let (_, subpaths) = pathFillAndSubpaths(cmds, inv: inv)
+        var total = 0.0
+        for (segs, _, _, _) in subpaths {
+            for seg in segs {
+                switch seg {
+                case .line(let a, let b):
+                    total += hypot(b.0 - a.0, b.1 - a.1)
+                case .cubic(let p0, let p1, let p2, let p3):
+                    total += cubicArcLength(p0, p1, p2, p3)
+                }
+            }
+        }
+        return total
+    default:
+        return nil
+    }
+}
+
+/// Scale the dashes by `actualLength / pathLength`. A length of nothing, which is also
+/// what one that is no number says, makes the first dash endless: the line is solid.
+/// One below nothing counts as not said.
+private func settlePathLength(_ node: XMLElement, _ tag: String, _ unit: Double) {
+    guard let rawPl = node.said("pathLength") else { return }
+    guard let rawDa = node.said("stroke-dasharray") else { return }
+    let daTrim = trimSvgWs(rawDa)
+    if daTrim.isEmpty || (isAsciiOnly(daTrim) && daTrim.lowercased() == "none") { return }
+    let pl = parseSvgNumberStrict(trimSvgWs(rawPl)) ?? 0.0
+    if pl == 0.0 {
+        node.say("stroke-dasharray", "none")
+        return
+    }
+    if pl < 0.0 { return }
+    guard let actual = shapePathLengthUserUnits(node, tag, unit), actual.isFinite, actual > 0.0 else { return }
+    let scale = actual / pl
+    guard scale.isFinite, scale > 0.0 else { return }
+    if let toks = splitCommaWsp(rawDa), !toks.isEmpty {
+        var scaled: [String] = []
+        scaled.reserveCapacity(toks.count)
+        var ok = true
+        for t in toks {
+            if let v = parseSvgNumberStrict(t) {
+                scaled.append(fmtFull(v * scale))
+            } else {
+                ok = false
+                break
+            }
+        }
+        if ok && !scaled.isEmpty {
+            node.say("stroke-dasharray", scaled.joined(separator: " "))
+        }
+    }
+    if let rawDo = node.said("stroke-dashoffset"),
+       let v = parseSvgNumberStrict(trimSvgWs(rawDo)) {
+        node.say("stroke-dashoffset", fmtFull(v * scale))
+    }
+}
+
+/// SVG `systemLanguage` conditional processing attribute (matches English locale `en` / `en-*`).
+func systemLanguageOk(_ node: XMLElement) -> Bool {
+    guard let raw = node.said("systemLanguage") else { return true }
+    for part in raw.split(separator: ",", omittingEmptySubsequences: false) {
+        let tag = trimSvgWs(String(part)).lowercased()
+        if tag == "en" || tag.utf8.starts(with: "en-".utf8) {
+            return true
+        }
+    }
+    return false
+}
+
+let xhtmlNs = "http://www.w3.org/1999/xhtml"
+private let conditionalTags: Set<String> = shapeTags.union([
+    "image", "g", "a", "switch", "svg", "symbol", "use", "foreignObject", "text", "tspan", "textPath",
+])
+
+/// What a browser asks of an element before it draws it: a language it reads and an
+/// extension it knows. Asked of what is drawn alone: a clip, a mask, a gradient, a
+/// marker, a pattern and `<defs>` work whatever they say.
+func conditionsMet(_ node: XMLElement) -> Bool {
+    guard conditionalTags.contains(node.tag) else { return true }
+    if let raw = node.said("requiredExtensions") {
+        let known = [xhtmlNs, "http://www.w3.org/1998/Math/MathML"]
+        let names = splitSvgWs(raw)
+        if names.isEmpty || !names.allSatisfy({ n in known.contains { n.utf8.elementsEqual($0.utf8) } }) {
+            return false
+        }
+    }
+    return systemLanguageOk(node)
+}
+
 /// The child a `<switch>` draws: the first this app can read that asks for no
-/// private extension and no language, else the first that asks for no extension.
+/// private extension and whose `systemLanguage` matches.
 func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
-    let can = children.filter {
+    return children.first {
         (shapeTags.contains($0.tag) || ["g", "a", "switch", "svg", "use", "text"].contains($0.tag))
             && $0.said("requiredExtensions") == nil
+            && systemLanguageOk($0)
     }
-    return can.first { $0.said("systemLanguage") == nil } ?? can.first
 }
 
 let svgVpClipAttr = "data-jas-vp-clip"
@@ -3145,6 +3459,21 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
                            at: letters ? next : Place()))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
+            if let disp = e.said("display"), isAsciiOnly(disp) && trimSvgWs(disp).lowercased() == "none" {
+                // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
+                // (SvgLines.swift) when an external editor stripped `jas:lines="placed"`.
+                let txt = e.stringValue ?? ""
+                let hasElemChild = (e.children ?? []).contains { $0 is XMLElement }
+                let isLineEndMark = e.tag == "tspan"
+                    && (e.attributes?.count ?? 0) == 1
+                    && !hasElemChild
+                    && !txt.isEmpty
+                    && txt.utf8.allSatisfy { $0 == 10 }
+                if !isLineEndMark {
+                    e.detach()
+                    continue
+                }
+            }
             let link = e.tag == "a"
             guard link || e.tag == "tspan" else { continue }
             e.detach()
