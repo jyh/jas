@@ -1024,10 +1024,15 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
             GradientStop(color: $0.color, opacity: $0.opacity, location: ($0.location * 1e9).rounded() / 1e9,
                          midpointToNext: $0.midpointToNext)
         }
+        // Snapped to 1e-9 percent above: the remap's arithmetic depends on where the
+        // shape sits, and one gradient on same-sized shapes otherwise came back
+        // differing in the last bits (flask STATUS §530). As Rust.
         var g = Gradient(type: .linear, angle: angle, stops: stops)
         g.spreadMethod = placed.1
         return .gradient(g)
     }
+    // The file's circle; `m` below lays it on the page: a gradient's own
+    // transform, and the shape's box where the circle is said in parts of it.
     let c: (Double, Double), f: (Double, Double), r: Double
     if def.userSpace {
         c = (lenUsu("cx", 0.5, vpW), lenUsu("cy", 0.5, vpH))

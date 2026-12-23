@@ -26,7 +26,7 @@ def test_svg_css_geometry_corpus():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 280)
+    _each_twin(SPELLINGS_PATH, 281)
 
 
 def test_color_from_hex_rejects_short_and_multi_hash():

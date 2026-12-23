@@ -1127,9 +1127,15 @@ fn resolve_std_gradient(
             .into_iter()
             .map(|s| GradientStop { location: (s.location * 1e9).round() / 1e9, ..s })
             .collect();
+        // The remap's arithmetic depends on where the shape sits, so one
+        // gradient on same-sized shapes came back with locations differing in
+        // the last bits (flask STATUS §530) and read as a mixed selection.
+        // Snapped to 1e-9 percent, far below anything a painter resolves.
         return StdGradientPaint::Gradient(Gradient { gtype: GradientType::Linear, angle, stops, spread_method, ..Gradient::default() });
     }
     let said = |k: &str| def.attrs.contains_key(k);
+    // The file's circle; `m` below lays it on the page: a gradient's own
+    // transform, and the shape's box where the circle is said in parts of it.
     let (cx, cy, r, fx, fy) = if def.user_space {
         let c = (len_usu("cx", 0.5, vp_w), len_usu("cy", 0.5, vp_h));
         let r = len_usu("r", 0.5, vp_w.hypot(vp_h) / std::f64::consts::SQRT_2);
@@ -13080,7 +13086,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 280);
+        assert!(cases.len() >= 281);
         each_twin(cases);
     }
 

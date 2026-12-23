@@ -2670,6 +2670,8 @@ def _resolve_std_gradient(
         ) for s in placed]
         return ("gradient", Gradient(type=GradientType.LINEAR, angle=angle, stops=tuple(placed), spread_method=spread))
 
+    # The file's circle; `m` below lays it on the page: a gradient's own
+    # transform, and the shape's box where the circle is said in parts of it.
     if user_space:
         c = (_len_usu("cx", 0.5, vp_w), _len_usu("cy", 0.5, vp_h))
         r = _len_usu("r", 0.5, math.hypot(vp_w, vp_h) / math.sqrt(2.0))
@@ -2751,7 +2753,10 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
     """Attach `jas:fill-gradient` / `jas:stroke-gradient` (lossless record wins)
     or fall back to standard SVG `url(#id)` gradients (mirroring Rust
     `svg::apply_gradient_attrs`)."""
-    if not hasattr(elem, "fill_gradient") and not hasattr(elem, "stroke_gradient"):
+    # A text has a stroke and no slot for a ramp: it takes a gradient that comes
+    # to one colour, or to nothing, as Rust and Swift do.
+    is_text = isinstance(elem, (Text, TextPath))
+    if not is_text and not hasattr(elem, "fill_gradient") and not hasattr(elem, "stroke_gradient"):
         return elem
     bbox: tuple[float, float, float, float] | None = None
     empty_obb: bool | None = None
@@ -2788,8 +2793,8 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
                     elem = dataclasses.replace(elem, fill=Fill(c, opacity))
                 elif kind == "empty":
                     elem = dataclasses.replace(elem, fill=None)
-    if hasattr(elem, "stroke_gradient"):
-        sg = _parse_jas_gradient_attr(node, "stroke-gradient")
+    if is_text or hasattr(elem, "stroke_gradient"):
+        sg = None if is_text else _parse_jas_gradient_attr(node, "stroke-gradient")
         if sg is not None:
             elem = with_stroke_gradient(elem, sg)
         else:
@@ -2797,7 +2802,8 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
             if res is not None:
                 kind, payload, raw = res
                 if kind == "gradient":
-                    elem = with_stroke_gradient(elem, payload)
+                    if not is_text:
+                        elem = with_stroke_gradient(elem, payload)
                 elif kind == "solid" and payload is not None:
                     c, stop_alpha = payload
                     st = getattr(elem, "stroke", None)
