@@ -842,6 +842,11 @@ fn open_uses_in(root: &mut XmlNode, root_above: &Above) {
     opening.walk(root);
 }
 
+/// Where a path can stand and still be laid out, which is when its own transform counts
+/// for a text along it. Not in a `<title>`, a `<foreignObject>` or what no browser knows.
+const PATH_STANDS_IN: &[&str] =
+    &["path", "g", "a", "switch", "svg", "defs", "symbol", "clipPath", "mask", "pattern", "marker"];
+
 /// Whether a reader makes an element of this one.
 fn is_read(n: &XmlNode) -> bool {
     let t = strip_ns(&n.tag);
@@ -1072,6 +1077,17 @@ impl<'a> Opening<'a> {
         while let Some(a) = cur {
             ancestors.push(a);
             cur = self.parent_of.get(&std::ptr::from_ref(a)).copied();
+        }
+        let mut child = target;
+        for node in std::iter::once(target).chain(ancestors.iter().copied()) {
+            let tag = strip_ns(&node.tag);
+            if !PATH_STANDS_IN.contains(&tag) {
+                return None;
+            }
+            if tag == "switch" && !first_drawn(&node.children).is_some_and(|i| std::ptr::eq(&node.children[i], child)) {
+                return None;
+            }
+            child = node;
         }
         ancestors.reverse();
         let mut here = self.root_above.clone();

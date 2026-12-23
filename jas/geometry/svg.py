@@ -1868,7 +1868,9 @@ def _is_valid_color_value(s: str) -> bool:
 
 def _split_paint_url(v: str) -> tuple[str, str, str] | None:
     """Parse a leading CSS `url(...)` token (case-insensitive, quoted or unquoted).
-    Returns `(url_head, raw_url, fallback_rest)` or `None` when not a valid `url(...)`."""
+    Returns `(url_head, url, fallback_rest)`, the address with its escapes read and the
+    spaces round it gone, or `None` when it is not a valid `url(...)`. The end of the
+    value closes what is still open, as in CSS."""
     t = _trim_svg_ws(v)
     n = len(t)
     if n < 5 or not (t[:4].isascii() and t[:4].lower() == "url("):
@@ -1876,59 +1878,47 @@ def _split_paint_url(v: str) -> tuple[str, str, str] | None:
     i = 4
     while i < n and t[i] in _SVG_WS:
         i += 1
-    if i >= n:
-        return None
-    if t[i] in ("'", '"'):
+    buf: list[str] = []
+    if i < n and t[i] in ("'", '"'):
         q = t[i]
         i += 1
-        buf: list[str] = []
-        closed = False
         while i < n:
             ch = t[i]
             if ch == q:
                 i += 1
-                closed = True
                 break
             if ch == "\\":
+                esc = _css_decode_escape(t, i)
                 if i + 1 >= n:
-                    return None
-                nxt = t[i + 1]
-                if nxt == "\r" and i + 2 < n and t[i + 2] == "\n":
-                    i += 3
-                elif nxt in ("\n", "\r", "\x0c"):
-                    i += 2
+                    i = n
+                elif esc is None:  # a line end behind a backslash is not in the string
+                    i = _skip_css_escape(t, i)
                 else:
-                    buf.append(nxt)
-                    i += 2
+                    buf.append(esc[0])
+                    i = esc[1]
             elif ch in ("\n", "\r", "\x0c"):
                 return None
             else:
                 buf.append(ch)
                 i += 1
-        if not closed:
-            return None
-        while i < n and t[i] in _SVG_WS:
-            i += 1
-        if i >= n or t[i] != ")":
-            return None
-        raw_url = "".join(buf)
-        close_idx = i
     else:
-        start = i
         while i < n and t[i] != ")" and t[i] not in _SVG_WS:
             if t[i] in ("'", '"', "("):
                 return None
-            if t[i] == "\\" and i + 1 < n:
-                i += 2
+            if t[i] == "\\":
+                esc = _css_decode_escape(t, i)
+                if esc is None:
+                    return None
+                buf.append(esc[0])
+                i = esc[1]
             else:
+                buf.append(t[i])
                 i += 1
-        raw_url = t[start:i]
-        while i < n and t[i] in _SVG_WS:
-            i += 1
-        if i >= n or t[i] != ")":
-            return None
-        close_idx = i
-    return (t[:close_idx + 1], raw_url, _trim_svg_ws(t[close_idx + 1:]))
+    while i < n and t[i] in _SVG_WS:
+        i += 1
+    if i < n and t[i] != ")":
+        return None
+    return (t[:i + 1], _trim_svg_ws("".join(buf)), _trim_svg_ws(t[i + 1:]))
 
 
 def _is_valid_paint_value(s: str) -> bool:
@@ -2361,9 +2351,10 @@ def _node_stop_opacity(node: ET.Element, parent_so: float) -> float:
 
 def _node_stop_color(
     node: ET.Element,
-    parent_sc: tuple[RgbColor, float],
-    current: tuple[RgbColor, float] | None,
-) -> tuple[RgbColor, float]:
+    parent_sc: tuple[RgbColor, float] | None,
+) -> tuple[RgbColor, float] | None:
+    """The computed ``stop-color``; ``None`` is the word ``currentColor``, which goes down
+    to what inherits it as the word: the stop's own ``color`` answers it."""
     styles = _inline_style_map(node)
     for raw in (styles.get("stop-color"), node.get("stop-color")):
         if raw is None:
@@ -2377,7 +2368,7 @@ def _node_stop_color(
         if low == "transparent":
             return (RgbColor(0.0, 0.0, 0.0), 0.0)
         if low == "currentcolor":
-            return current if current is not None else (RgbColor(0.0, 0.0, 0.0), 1.0)
+            return None
         c = _parse_color_opt(t)
         if c is not None:
             r, g, b, a = c.to_rgba()
@@ -2391,14 +2382,14 @@ def _collect_std_gradients(
     out: dict[str, dict],
 ) -> None:
     black_stop = (RgbColor(0.0, 0.0, 0.0), 1.0)
-    stack: list[tuple[ET.Element, tuple[RgbColor, float] | None, float, tuple[RgbColor, float]]] = [
+    stack: list[tuple[ET.Element, tuple[RgbColor, float] | None, float, tuple[RgbColor, float] | None]] = [
         (root, init_color, 1.0, black_stop)
     ]
     while stack:
         node, inherited_color, parent_so, parent_sc = stack.pop()
         here_color = _node_current_color_rgb(node, inherited_color)
         here_so = _node_stop_opacity(node, parent_so)
-        here_sc = _node_stop_color(node, parent_sc, here_color)
+        here_sc = _node_stop_color(node, parent_sc)
         tag = _strip_ns(node.tag)
         if tag in ("linearGradient", "radialGradient"):
             gid = node.get("id")
@@ -2413,7 +2404,7 @@ def _collect_std_gradients(
                     off = max(min(max(off if off is not None else 0.0, 0.0), 1.0), prev_off)
                     prev_off = off
                     stop_cur = _node_current_color_rgb(c, here_color)
-                    col, col_alpha = _node_stop_color(c, here_sc, stop_cur)
+                    col, col_alpha = _node_stop_color(c, here_sc) or stop_cur or black_stop
                     so = _node_stop_opacity(c, here_so)
                     r, g, b, _ = col.to_rgba()
                     op = so * col_alpha
@@ -5654,6 +5645,11 @@ _CSS_TRANSFORM_PENDING_ATTRS = (
     "transform-origin",
 )
 _TEXTPATH_TRANSFORM_ATTR = "_jas_path_tf"
+# Where a path can stand and still be laid out, which is when its own transform counts
+# for a text along it. Not in a `<title>`, a `<foreignObject>` or what no browser knows.
+_TEXTPATH_PATH_STANDS_IN = frozenset({
+    "path", "g", "a", "switch", "svg", "defs", "symbol", "clipPath", "mask", "pattern", "marker",
+})
 
 
 def _split_css_number_and_unit(raw: str) -> tuple[float, str] | None:
@@ -9886,6 +9882,14 @@ def _open_uses(root: ET.Element) -> bool:
         while cur is not None:
             ancestors.append(cur)
             cur = parent_of.get(id(cur))
+        child = target_node
+        for node in (target_node, *ancestors):
+            tag = _strip_ns(node.tag)
+            if tag not in _TEXTPATH_PATH_STANDS_IN:
+                return None
+            if tag == "switch" and _flatten_first_drawn(list(node)) is not child:
+                return None
+            child = node
         ancestors.reverse()
         here = _SettleAbove(
             {}, root_w, root_h, root_font, False, False, _USER_UNIT_SCALE,

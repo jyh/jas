@@ -840,13 +840,11 @@ fn node_stop_opacity(node: &XmlNode, parent_so: f64) -> f64 {
     parse_css_alpha(t).map(|v| v.clamp(0.0, 1.0)).unwrap_or(1.0)
 }
 
-fn node_stop_color(
-    node: &XmlNode,
-    parent_sc: (Color, f64),
-    current: Option<(Color, f64)>,
-) -> (Color, f64) {
+/// The computed `stop-color`; `None` is the word `currentColor`, which goes down to what
+/// inherits it as the word: the stop's own `color` answers it.
+fn node_stop_color(node: &XmlNode, parent_sc: Option<(Color, f64)>) -> Option<(Color, f64)> {
     let Some(raw) = node.attrs.get("stop-color") else {
-        return (Color::BLACK, 1.0);
+        return Some((Color::BLACK, 1.0));
     };
     let s = trim_svg_ws(raw);
     if s.eq_ignore_ascii_case("inherit") {
@@ -856,15 +854,15 @@ fn node_stop_color(
         || s.eq_ignore_ascii_case("unset")
         || s.eq_ignore_ascii_case("revert")
     {
-        return (Color::BLACK, 1.0);
+        return Some((Color::BLACK, 1.0));
     }
     if s.eq_ignore_ascii_case("transparent") {
-        return (Color::BLACK, 0.0);
+        return Some((Color::BLACK, 0.0));
     }
     if s.eq_ignore_ascii_case("currentcolor") {
-        return current.unwrap_or((Color::BLACK, 1.0));
+        return None;
     }
-    parse_color(s).map(color_rgb_alpha).unwrap_or((Color::BLACK, 1.0))
+    Some(parse_color(s).map(color_rgb_alpha).unwrap_or((Color::BLACK, 1.0)))
 }
 
 fn collect_std_gradients(
@@ -873,12 +871,12 @@ fn collect_std_gradients(
     out: &mut HashMap<String, StdGradientDef>,
 ) {
     let black_stop = (Color::BLACK, 1.0);
-    let mut stack: Vec<(&XmlNode, Option<(Color, f64)>, f64, (Color, f64))> =
-        vec![(root, init_color, 1.0, black_stop)];
+    let mut stack: Vec<(&XmlNode, Option<(Color, f64)>, f64, Option<(Color, f64)>)> =
+        vec![(root, init_color, 1.0, Some(black_stop))];
     while let Some((node, inherited_color, parent_so, parent_sc)) = stack.pop() {
         let here_color = node_current_color(node, inherited_color);
         let here_so = node_stop_opacity(node, parent_so);
-        let here_sc = node_stop_color(node, parent_sc, here_color);
+        let here_sc = node_stop_color(node, parent_sc);
         let tag = strip_ns(&node.tag);
         if tag == "linearGradient" || tag == "radialGradient" {
             if let Some(id) = node.attrs.get("id") {
@@ -890,7 +888,7 @@ fn collect_std_gradients(
                         let offset = parse_svg_number_or_pct(raw).unwrap_or(0.0).clamp(0.0, 1.0).max(prev_off);
                         prev_off = offset;
                         let stop_cur = node_current_color(c, here_color);
-                        let (color, color_alpha) = node_stop_color(c, here_sc, stop_cur);
+                        let (color, color_alpha) = node_stop_color(c, here_sc).or(stop_cur).unwrap_or(black_stop);
                         let opacity = node_stop_opacity(c, here_so) * color_alpha;
                         GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
                                        midpoint_to_next: 50.0 }
@@ -911,7 +909,9 @@ fn collect_std_gradients(
 }
 
 /// Parse a leading CSS `url(...)` token (case-insensitive, quoted or unquoted).
-/// Returns `(url_head, raw_url, fallback_rest)` or `None`.
+/// Returns `(url_head, url, fallback_rest)`, the address with its escapes read and the
+/// spaces round it gone, or `None`. The end of the value closes what is still open, as in
+/// CSS.
 pub(super) fn split_paint_url(v: &str) -> Option<(&str, String, &str)> {
     let t = trim_svg_ws(v);
     let b = t.as_bytes();
@@ -923,34 +923,25 @@ pub(super) fn split_paint_url(v: &str) -> Option<(&str, String, &str)> {
     while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
         i += 1;
     }
-    if i >= n {
-        return None;
-    }
-    let (raw_url, close_idx) = if matches!(b[i], b'\'' | b'"') {
+    let mut buf = String::new();
+    if i < n && matches!(b[i], b'\'' | b'"') {
         let q = b[i];
         i += 1;
-        let mut buf = String::new();
-        let mut closed = false;
         while i < n {
             let byte = b[i];
             if byte == q {
                 i += 1;
-                closed = true;
                 break;
             }
             if byte == b'\\' {
                 if i + 1 >= n {
-                    return None;
-                }
-                let nxt = b[i + 1];
-                if nxt == b'\r' && i + 2 < n && b[i + 2] == b'\n' {
-                    i += 3;
-                } else if matches!(nxt, b'\n' | b'\r' | 0x0C) {
-                    i += 2;
-                } else {
-                    let ch = t[i + 1..].chars().next()?;
+                    i = n;
+                } else if let Some((ch, next)) = css_decode_escape(t, i) {
                     buf.push(ch);
-                    i += 1 + ch.len_utf8();
+                    i = next;
+                } else {
+                    // A line end behind a backslash is not in the string.
+                    i = skip_css_escape(t, i);
                 }
             } else if matches!(byte, b'\n' | b'\r' | 0x0C) {
                 return None;
@@ -960,40 +951,30 @@ pub(super) fn split_paint_url(v: &str) -> Option<(&str, String, &str)> {
                 i += ch.len_utf8();
             }
         }
-        if !closed {
-            return None;
-        }
-        while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
-            i += 1;
-        }
-        if i >= n || b[i] != b')' {
-            return None;
-        }
-        (buf, i)
     } else {
-        let start = i;
         while i < n && b[i] != b')' && !matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
             if matches!(b[i], b'\'' | b'"' | b'(') {
                 return None;
             }
-            if b[i] == b'\\' && i + 1 < n {
-                let ch = t[i + 1..].chars().next()?;
-                i += 1 + ch.len_utf8();
+            if b[i] == b'\\' {
+                let (ch, next) = css_decode_escape(t, i)?;
+                buf.push(ch);
+                i = next;
             } else {
                 let ch = t[i..].chars().next()?;
+                buf.push(ch);
                 i += ch.len_utf8();
             }
         }
-        let raw = t[start..i].to_string();
-        while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
-            i += 1;
-        }
-        if i >= n || b[i] != b')' {
-            return None;
-        }
-        (raw, i)
-    };
-    Some((&t[..=close_idx], raw_url, trim_svg_ws(&t[close_idx + 1..])))
+    }
+    while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+        i += 1;
+    }
+    if i < n && b[i] != b')' {
+        return None;
+    }
+    let end = (i + 1).min(n);
+    Some((&t[..end], trim_svg_ws(&buf).to_string(), trim_svg_ws(&t[end..])))
 }
 
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
@@ -4162,7 +4143,7 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
     }
     let mut stop_alpha = 1.0f64;
     let color = if let Some(gid) = paint_url_id(val) {
-        if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid).cloned()) {
+        if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
             match resolve_std_gradient(&def, None, false) {
                 StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                     stop_alpha = sa;
@@ -4210,7 +4191,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
             return Some(crate::geometry::tspan::TspanStroke::None);
         }
         if let Some(gid) = paint_url_id(val) {
-            if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid).cloned()) {
+            if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
                 match resolve_std_gradient(&def, None, false) {
                     StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                         stop_alpha = sa;
@@ -15004,7 +14985,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 349);
+        assert!(cases.len() >= 354);
         each_twin(cases);
     }
 

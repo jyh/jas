@@ -726,6 +726,10 @@ private let openedMark = "data-jas-opened"
 
 private func elements(_ e: XMLElement) -> [XMLElement] { (e.children ?? []).compactMap { $0 as? XMLElement } }
 
+/// Where a path can stand and still be laid out, which is when its own transform counts
+/// for a text along it. Not in a `<title>`, a `<foreignObject>` or what no browser knows.
+private let pathStandsIn: Set<String> = ["path", "g", "a", "switch", "svg", "defs", "symbol", "clipPath", "mask", "pattern", "marker"]
+
 /// Whether a reader makes an element of this one.
 private func isRead(_ n: XMLElement) -> Bool {
     shapeTags.contains(n.tag) || ["g", "a", "switch", "svg", "use", "text"].contains(n.tag)
@@ -1018,6 +1022,12 @@ private final class Opening {
         while let a = cur {
             ancestors.append(a)
             cur = parentOf[ObjectIdentifier(a)]
+        }
+        var child = target
+        for node in [target] + ancestors {
+            if !pathStandsIn.contains(node.tag) { return nil }
+            if node.tag == "switch" && firstDrawn(elements(node)) !== child { return nil }
+            child = node
         }
         ancestors.reverse()
         var here = rootAbove

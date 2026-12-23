@@ -804,7 +804,9 @@ private func nodeStopOpacity(_ node: XMLElement, _ parentSo: Double) -> Double {
     return 1.0
 }
 
-private func nodeStopColor(_ node: XMLElement, _ parentSc: (Color, Double), _ current: (Color, Double)?) -> (Color, Double) {
+/// The computed `stop-color`; `nil` is the word `currentColor`, which goes down to what
+/// inherits it as the word: the stop's own `color` answers it.
+private func nodeStopColor(_ node: XMLElement, _ parentSc: (Color, Double)?) -> (Color, Double)? {
     guard let raw = node.attribute(forName: "stop-color")?.stringValue else { return (.black, 1) }
     let t = trimSvgWs(raw)
     if t.utf8.allSatisfy({ $0 < 128 }) {
@@ -812,7 +814,7 @@ private func nodeStopColor(_ node: XMLElement, _ parentSc: (Color, Double), _ cu
         if low == "inherit" { return parentSc }
         if low == "initial" || low == "unset" || low == "revert" { return (.black, 1) }
         if low == "transparent" { return (.black, 0) }
-        if low == "currentcolor" { return current ?? (.black, 1) }
+        if low == "currentcolor" { return nil }
     }
     if let c = parseColorOpt(t) {
         let (r, g, b, a) = c.toRgba()
@@ -827,11 +829,11 @@ func collectStdGradients(
     into out: inout [String: StdGradientDef]
 ) {
     let blackStop: (Color, Double) = (.black, 1)
-    var stack: [(XMLElement, (Color, Double)?, Double, (Color, Double))] = [(root, inheritedColor, 1.0, blackStop)]
+    var stack: [(XMLElement, (Color, Double)?, Double, (Color, Double)?)] = [(root, inheritedColor, 1.0, blackStop)]
     while let (node, parentColor, parentSo, parentSc) = stack.popLast() {
         let hereColor = nodeCurrentColor(node, parentColor)
         let hereSo = nodeStopOpacity(node, parentSo)
-        let hereSc = nodeStopColor(node, parentSc, hereColor)
+        let hereSc = nodeStopColor(node, parentSc)
         let tag = node.localName ?? ""
         if tag == "linearGradient" || tag == "radialGradient",
            let id = node.said("id") {
@@ -843,7 +845,7 @@ func collectStdGradients(
                 let off = max(min(max(parseSvgNumberOrPct(raw) ?? 0, 0), 1), prevOff)
                 prevOff = off
                 let stopCur = nodeCurrentColor(c, hereColor)
-                let (color, colorAlpha) = nodeStopColor(c, hereSc, stopCur)
+                let (color, colorAlpha) = nodeStopColor(c, hereSc) ?? stopCur ?? blackStop
                 let so = nodeStopOpacity(c, hereSo)
                 let opacity = so * colorAlpha
                 rawColors.append(color)
@@ -910,85 +912,66 @@ func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     found = resolved
 }
 
-/// Parse a leading CSS `url(...)` token (case-insensitive, quoted or unquoted)
-/// over UTF-8 bytes. Returns `(urlHead, rawUrl, fallbackRest)` or `nil`.
+/// Parse a leading CSS `url(...)` token (case-insensitive, quoted or unquoted).
+/// Returns `(urlHead, url, fallbackRest)`, the address with its escapes read and the
+/// spaces round it gone, or `nil`. The end of the value closes what is still open, as in
+/// CSS. It goes by scalars: a letter and its accent are two.
 func splitPaintUrl(_ v: String) -> (head: String, rawUrl: String, rest: String)? {
-    let t = trimSvgWs(v)
-    let b = Array(t.utf8)
-    let n = b.count
-    guard n >= 5,
-          (b[0] | 0x20) == UInt8(ascii: "u"),
-          (b[1] | 0x20) == UInt8(ascii: "r"),
-          (b[2] | 0x20) == UInt8(ascii: "l"),
-          b[3] == UInt8(ascii: "(") else { return nil }
-    func isWs(_ c: UInt8) -> Bool {
-        c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C
+    let t = Array(trimSvgWs(v).unicodeScalars)
+    let n = t.count
+    guard n >= 5, t[0] == "u" || t[0] == "U", t[1] == "r" || t[1] == "R",
+          t[2] == "l" || t[2] == "L", t[3] == "(" else { return nil }
+    func text(_ part: ArraySlice<Unicode.Scalar>) -> String {
+        var u = String.UnicodeScalarView()
+        u.append(contentsOf: part)
+        return String(u)
     }
     var i = 4
-    while i < n && isWs(b[i]) { i += 1 }
-    guard i < n else { return nil }
-    let rawUrl: String
-    let closeIdx: Int
-    if b[i] == UInt8(ascii: "'") || b[i] == UInt8(ascii: "\"") {
-        let q = b[i]
+    while i < n && isSvgWsScalar(t[i]) { i += 1 }
+    var out: [Unicode.Scalar] = []
+    if i < n && (t[i] == "'" || t[i] == "\"") {
+        let q = t[i]
         i += 1
-        var outBytes: [UInt8] = []
-        var closed = false
         while i < n {
-            let byte = b[i]
-            if byte == q {
+            let c = t[i]
+            if c == q {
                 i += 1
-                closed = true
                 break
             }
-            if byte == UInt8(ascii: "\\") {
-                if i + 1 >= n { return nil }
-                let nxt = b[i + 1]
-                if nxt == 0x0D && i + 2 < n && b[i + 2] == 0x0A {
-                    i += 3
-                } else if nxt == 0x0A || nxt == 0x0D || nxt == 0x0C {
-                    i += 2
+            if c == "\\" {
+                if i + 1 >= n {
+                    i = n
+                } else if let (ch, next) = cssDecodeEscape(t, i) {
+                    out.append(ch)
+                    i = next
                 } else {
-                    outBytes.append(nxt)
-                    i += 2
-                    while i < n && (b[i] & 0xC0) == 0x80 {
-                        outBytes.append(b[i])
-                        i += 1
-                    }
+                    // A line end behind a backslash is not in the string.
+                    i = skipCssEscapeScalars(t, i)
                 }
-            } else if byte == 0x0A || byte == 0x0D || byte == 0x0C {
+            } else if c == "\n" || c == "\r" || c == "\u{0C}" {
                 return nil
             } else {
-                outBytes.append(byte)
+                out.append(c)
                 i += 1
             }
         }
-        guard closed else { return nil }
-        while i < n && isWs(b[i]) { i += 1 }
-        guard i < n && b[i] == UInt8(ascii: ")") else { return nil }
-        rawUrl = String(decoding: outBytes, as: UTF8.self)
-        closeIdx = i
     } else {
-        let start = i
-        while i < n && b[i] != UInt8(ascii: ")") && !isWs(b[i]) {
-            if b[i] == UInt8(ascii: "'") || b[i] == UInt8(ascii: "\"") || b[i] == UInt8(ascii: "(") {
-                return nil
-            }
-            if b[i] == UInt8(ascii: "\\") && i + 1 < n {
-                i += 2
-                while i < n && (b[i] & 0xC0) == 0x80 { i += 1 }
+        while i < n && t[i] != ")" && !isSvgWsScalar(t[i]) {
+            if t[i] == "'" || t[i] == "\"" || t[i] == "(" { return nil }
+            if t[i] == "\\" {
+                guard let (ch, next) = cssDecodeEscape(t, i) else { return nil }
+                out.append(ch)
+                i = next
             } else {
+                out.append(t[i])
                 i += 1
             }
         }
-        rawUrl = String(decoding: b[start..<i], as: UTF8.self)
-        while i < n && isWs(b[i]) { i += 1 }
-        guard i < n && b[i] == UInt8(ascii: ")") else { return nil }
-        closeIdx = i
     }
-    let head = String(decoding: b[...closeIdx], as: UTF8.self)
-    let rest = trimSvgWs(String(decoding: b[(closeIdx + 1)...], as: UTF8.self))
-    return (head, rawUrl, rest)
+    while i < n && isSvgWsScalar(t[i]) { i += 1 }
+    if i < n && t[i] != ")" { return nil }
+    let end = min(i + 1, n)
+    return (text(t[..<end]), trimSvgWs(text(out[...])), trimSvgWs(text(t[end...])))
 }
 
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
