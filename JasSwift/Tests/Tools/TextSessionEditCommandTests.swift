@@ -1379,3 +1379,55 @@ private func pathLetters() -> Double {
     #expect(abs(line2Decos[0].x0 - hiStart) < 1e-4 && abs(line2Decos[0].x1 - hiEnd) < 1e-4,
             "underline must span both 'h' and 'i' (\(hiStart)...\(hiEnd)), got \(line2Decos[0].x0)...\(line2Decos[0].x1)")
 }
+
+/// Row 719, every way at once: cut between any of its scalars into ranges that
+/// alternate regular and bold, a text keeps the letters, the places and the drawn
+/// words of the uncut one, and each scalar the face of its own range.
+@Test func row719EveryCutOfATextKeepsItsLetters() throws {
+    let words = ["xe\u{0301}a b", "\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}a", "\u{1F469}\u{200D}\u{1F467} x",
+                 "\u{05E9}\u{05B8}\u{05DC} \u{00DF}", "a\u{0301}\u{0302}\u{0303}b", "\u{0633}\u{0644}\u{064E}a"]
+    var cuts = 0, wrong: [String] = []
+    for word in words {
+        let scalars = Array(word.unicodeScalars), n = scalars.count
+        func text(_ parts: [String]) -> Text {
+            Text(x: 0, y: 0, tspans: parts.enumerated().map { Tspan(id: UInt32($0), content: $1, fontWeight: $0 % 2 == 1 ? "bold" : nil) },
+                 fontFamily: "Arial", fontSize: 20, textTransform: "uppercase", letterSpacing: "0.5em", fill: Fill(color: Color.black, opacity: 1))
+        }
+        let whole = text([word]), wholeMap = CaseMap(text: whole), wholeDrawn = textAsDrawn(whole).content
+        let letterStarts = wholeLetterScalarStarts(word).dropLast()
+        for mask in 0..<(1 << (n - 1)) {
+            var parts = [String()]
+            for (i, sc) in scalars.enumerated() {
+                parts[parts.count - 1].unicodeScalars.append(sc)
+                if i < n - 1, mask >> i & 1 == 1 { parts.append("") }
+            }
+            cuts += 1
+            func want(_ ok: Bool, _ what: String) { if !ok { wrong.append("\(parts): \(what)") } }
+            var at = 0, edges: [Int] = []
+            for p in parts { edges.append(letterStarts.filter { $0 < at }.count); at += p.unicodeScalars.count }
+            want(wholeRangeEdges(parts) == edges + [word.count], "edges")
+            let v = text(parts), map = CaseMap(text: v), drawn = textAsDrawn(v)
+            want((0...n).allSatisfy { map.toDrawn($0) == wholeMap.toDrawn($0) }, "toDrawn")
+            want((0...wholeDrawn.count).allSatisfy { map.toSource($0) == wholeMap.toSource($0) }, "toSource")
+            want(drawn.content == wholeDrawn && drawn.layout.charCount == wholeDrawn.count && drawn.widths.count == wholeDrawn.count, "drawn")
+            guard parts.count > 1 else { continue }
+            let line = styledLineAttributedString(v, shown: drawn.shown, lineScalarRange: 0..<wholeDrawn.unicodeScalars.count,
+                                                  effectiveFs: 20, parentItalicFlag: false, kernPx: 10)
+            want(line.string == wholeDrawn, "the drawn line's words")
+            var faces: [Set<String>] = [[], []], spaced = 0.0, u = 0
+            for (i, p) in drawn.shown.enumerated() {
+                for _ in 0..<p.utf16.count {
+                    let a = line.attributes(at: u, effectiveRange: nil)
+                    faces[i % 2].insert((a[.font] as? NSFont)?.fontName ?? "none")
+                    u += 1
+                }
+            }
+            want(faces[0].isDisjoint(with: faces[1]) && faces.allSatisfy { $0.count == 1 }, "faces \(faces)")
+            for ch in wholeDrawn where characterGetsLetterSpacing(ch) { spaced += 10 }
+            let sums = [0.0, 10.0].map { textPerCharWidths(v.tspans, element: v, spacing: $0).reduce(0, +) }
+            want(abs(sums[1] - sums[0] - spaced) < 1, "spacings \(sums[1] - sums[0]) want \(spaced)")
+        }
+    }
+    #expect(cuts == words.map { 1 << ($0.unicodeScalars.count - 1) }.reduce(0, +) && cuts > 100, "every cut was driven: \(cuts)")
+    #expect(wrong.isEmpty, "\(wrong.count) wrong: \(wrong.prefix(8))")
+}
