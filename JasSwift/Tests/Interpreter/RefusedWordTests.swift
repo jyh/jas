@@ -101,7 +101,7 @@ private func fillHex(_ model: Model) -> String? { model.document.getElement([0, 
     #expect(vectors.count >= 22)
 
     let ws = try #require(WorkspaceData.load())
-    let dialogs = ws.dialogs
+    let dialogs = ws.dialogs()
 
     // Expression builtin `typed_hex(text, web_safe)` matches every vector.
     for v in vectors {
