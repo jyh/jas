@@ -1076,6 +1076,24 @@ enum InheritedTransform {
     Css { val: String, font: f64 },
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum LetterSpacing {
+    Normal,
+    Px(f64),
+    Pct(f64),
+}
+
+fn ls_to_em(ls: LetterSpacing, font: f64) -> String {
+    if font <= 0.0 {
+        return String::new();
+    }
+    match ls {
+        LetterSpacing::Normal => String::new(),
+        LetterSpacing::Px(px) => format!("{}em", fmt(px / font)),
+        LetterSpacing::Pct(pct) => format!("{}em", fmt(pct / 100.0)),
+    }
+}
+
 /// What a node takes from the ones above it.
 #[derive(Clone)]
 struct Above {
@@ -1097,6 +1115,8 @@ struct Above {
     unit: f64,
     /// Parent element's un-origined transform value (for CSS `transform: inherit`).
     parent_tf: Option<InheritedTransform>,
+    /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
+    ls: LetterSpacing,
 }
 
 /// Settle a whole file, its style sheet already applied.
@@ -1132,6 +1152,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
             hidden: false,
             unit,
             parent_tf: None,
+            ls: LetterSpacing::Normal,
         },
         true,
         0,
@@ -2563,6 +2584,23 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             }
         }
     }
+    if let Some(raw_ls) = node.attrs.get("letter-spacing") {
+        let t = super::trim_svg_ws(raw_ls);
+        let low = t.to_ascii_lowercase();
+        match low.as_str() {
+            "inherit" | "unset" | "revert" => {}
+            "normal" | "initial" => { here.ls = LetterSpacing::Normal; }
+            _ => {
+                if let Some(num) = t.strip_suffix('%') {
+                    if let Some(pct) = super::parse_svg_number_strict(num) {
+                        here.ls = if pct != 0.0 { LetterSpacing::Pct(pct) } else { LetterSpacing::Normal };
+                    }
+                } else if let Some(px) = length_vp(t, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false) {
+                    here.ls = if px != 0.0 { LetterSpacing::Px(px) } else { LetterSpacing::Normal };
+                }
+            }
+        }
+    }
 }
 
 /// The size of a node's letters inside `parent`'s, whose own size may not be known (NaN).
@@ -2947,18 +2985,8 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     let mut start = Place::default();
     if !ours {
         start = take_place(node, &here, start);
-        if let Some(v) = here.named.get("letter-spacing") {
-            let t = super::trim_svg_ws(v);
-            if t.ends_with('%') {
-                if !length_vp(t, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false).is_some_and(|v| v != 0.0 && here.font > 0.0) {
-                    here.named.insert("letter-spacing", String::new());
-                }
-            } else {
-                let em = length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false)
-                    .filter(|v| *v != 0.0 && here.font > 0.0)
-                    .map(|v| format!("{}em", fmt(v / here.font)));
-                here.named.insert("letter-spacing", em.unwrap_or_default());
-            }
+        if here.ls != LetterSpacing::Normal || here.named.contains_key("letter-spacing") {
+            here.named.insert("letter-spacing", ls_to_em(here.ls, here.font));
         }
         if let Some(v) = here.named.get("line-height") {
             let px = super::parse_svg_number(v).map(|n| n * here.font).or_else(|| length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false));
@@ -2970,33 +2998,14 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     let path = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath");
     if let Some(i) = path {
         let tp_prev_font = here.font;
-        let tp_prev_ls = here.named.get("letter-spacing").cloned();
         let tp_own_ls = node.children[i].attrs.get("letter-spacing").is_some_and(|v| !takes(v));
         let tp_own_lh = node.children[i].attrs.get("line-height").is_some_and(|v| !takes(v));
         open_font(&mut node.children[i]);
         take_named(&mut node.children[i], &mut here);
-        if tp_own_ls {
-            if let Some(v) = here.named.get("letter-spacing") {
-                let t = super::trim_svg_ws(v);
-                if t.ends_with('%') {
-                    if !length_vp(t, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false).is_some_and(|v| v != 0.0 && here.font > 0.0) {
-                        here.named.insert("letter-spacing", String::new());
-                    }
-                } else {
-                    let em = length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false)
-                        .filter(|v| *v != 0.0 && here.font > 0.0)
-                        .map(|v| format!("{}em", fmt(v / here.font)));
-                    here.named.insert("letter-spacing", em.unwrap_or_default());
-                }
-            }
-        } else if let Some(prev_ls) = tp_prev_ls.as_deref()
-            && let Some(num_s) = prev_ls.strip_suffix("em")
-            && here.font != tp_prev_font
-            && here.font > 0.0
-            && let Some(prev_em) = super::parse_svg_number_strict(num_s)
-            && prev_em != 0.0
+        if (!ours || tp_own_ls || here.font != tp_prev_font)
+            && (here.ls != LetterSpacing::Normal || here.named.contains_key("letter-spacing"))
         {
-            here.named.insert("letter-spacing", format!("{}em", fmt(prev_em * tp_prev_font / here.font)));
+            here.named.insert("letter-spacing", ls_to_em(here.ls, here.font));
         }
         if tp_own_lh {
             if let Some(v) = here.named.get("line-height") {
@@ -3148,14 +3157,6 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
 fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let mut named = here.named.clone();
-    if let Some(v) = named.get("letter-spacing")
-        && super::trim_svg_ws(v).ends_with('%')
-    {
-        let em = length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false)
-            .filter(|v| *v != 0.0 && here.font > 0.0)
-            .map(|v| format!("{}em", fmt(v / here.font)));
-        named.insert("letter-spacing", em.unwrap_or_default());
-    }
     // For foreign files: where every letter wears the same paint, lift it to
     // the text element; where runs differ in fill, keep each differing run's
     // fill (and fill-opacity) on its tspan. For our own saved files (`ours`),
@@ -3285,18 +3286,37 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                             &inner,
                             top.here.font,
                             text_font,
-                            top.here.named.get("letter-spacing").map(String::as_str),
+                            top.here.ls,
                         );
-                        *next = take_place(&mut child, &inner, *next);
+                        if !link {
+                            *next = take_place(&mut child, &inner, *next);
+                        }
                     }
-                    let mut says = if link { HashMap::new() } else { child.attrs.clone() };
+                    const LINK_LOOKS: &[&str] = &[
+                        "font-family", "font-size", "font-weight", "font-style",
+                        "font-variant", "letter-spacing", "line-height",
+                        "baseline-shift", "text-decoration", "text-transform",
+                        "text-rendering", "xml:lang",
+                    ];
+                    let mut says: HashMap<String, String> = if link {
+                        child.attrs.iter()
+                            .filter(|(k, v)| {
+                                LINK_LOOKS.contains(&k.as_str())
+                                    && !takes(super::trim_svg_ws(v))
+                            })
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    } else {
+                        child.attrs.clone()
+                    };
+                    let link_has_looks = link && !says.is_empty();
                     if let Some(parent_outer) = &top.outer {
                         for (p, v) in parent_outer {
                             says.entry(p.clone()).or_insert_with(|| v.clone());
                         }
                     }
                     let parent_outer_none = top.outer.is_none();
-                    let next_outer = (!link || !parent_outer_none).then(|| says.clone());
+                    let next_outer = (!link || link_has_looks || !parent_outer_none).then(|| says.clone());
                     let emit_empty = parent_outer_none && !link;
                     let kids = std::mem::take(&mut child.children);
                     stack.push(GFrame {
@@ -3335,26 +3355,27 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
 /// A tspan's letter spacing is in em here, its line height a multiple of its
 /// size and its shift a number (TSPAN.md); a file may say each in any unit, and
 /// a shift in a word.
-fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64, text_font: f64, around_ls: Option<&str>) {
+fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64, text_font: f64, around_ls: LetterSpacing) {
     if let Some(v) = node.attrs.remove("letter-spacing") {
         let low = super::trim_svg_ws(&v).to_ascii_lowercase();
         if matches!(low.as_str(), "normal" | "initial") {
-            if around_ls.is_some_and(|p| !p.is_empty() && !p.eq_ignore_ascii_case("normal")) {
+            if around_ls != LetterSpacing::Normal {
                 node.attrs.insert("letter-spacing".into(), "0em".into());
             }
         } else if let Some(v) = length_vp(&v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false).filter(|_| here.font > 0.0) {
             node.attrs.insert("letter-spacing".into(), format!("{}em", fmt(v / here.font)));
         }
     }
-    if !node.attrs.contains_key("letter-spacing")
-        && here.font != text_font
-        && here.font > 0.0
-        && let Some(inh_ls) = here.named.get("letter-spacing")
-        && super::trim_svg_ws(inh_ls).ends_with('%')
-        && let Some(v) = length_vp(inh_ls, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false)
-        && v != 0.0
-    {
-        node.attrs.insert("letter-spacing".into(), format!("{}em", fmt(v / here.font)));
+    if !node.attrs.contains_key("letter-spacing") && here.font > 0.0 {
+        match here.ls {
+            LetterSpacing::Px(px) if here.font != text_font || here.font != around => {
+                node.attrs.insert("letter-spacing".into(), format!("{}em", fmt(px / here.font)));
+            }
+            LetterSpacing::Pct(pct) if here.font != text_font => {
+                node.attrs.insert("letter-spacing".into(), format!("{}em", fmt(pct / 100.0)));
+            }
+            _ => {}
+        }
     }
     remake(node, "line-height", |s| length_vp(s, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false).filter(|_| here.font > 0.0).map(|v| v / here.font));
     remake(node, "baseline-shift", |s| match s {
