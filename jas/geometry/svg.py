@@ -7082,8 +7082,6 @@ def _parse_css_selector(
                 tag, i = pt
                 weight += 1
         elif i < n and s[i] == "*":
-            if "" in ns_map:
-                ns_kind, ns_uri = "uri", ns_map[""]
             i += 1
         else:
             pt = _css_parse_ident_at(s, i)
@@ -7103,18 +7101,14 @@ def _parse_css_selector(
                         tag, i = pt2
                         weight += 1
                 else:
-                    if "" in ns_map:
-                        ns_kind, ns_uri = "uri", ns_map[""]
                     tag, i = ident, next_i
                     weight += 1
 
         saw_pseudo_elem = False
         while i < n:
-            c = s[i]
             if saw_pseudo_elem:
-                if c in _SVG_WS or c in (">", "+", "~"):
-                    return None
                 return None
+            c = s[i]
             if c == ".":
                 pc = _css_parse_ident_at(s, i + 1)
                 if pc is None:
@@ -7175,8 +7169,6 @@ def _parse_css_selector(
                             parsed_arms.append(p_arm[0])
                             if p_arm[1] > max_w:
                                 max_w = p_arm[1]
-                        if not parsed_arms:
-                            return None
                         pseudos.append(("not", parsed_arms))
                         weight += max_w
                     elif plow in ("is", "where"):
@@ -7200,8 +7192,6 @@ def _parse_css_selector(
                             if p_arm is None or len(p_arm[0]) != 1:
                                 return None
                             parsed_arms.append(p_arm[0])
-                        if not parsed_arms:
-                            return None
                         pseudos.append(("is", parsed_arms))
                         weight += 1_000
                     elif plow == "has":
@@ -7217,8 +7207,6 @@ def _parse_css_selector(
                             parsed_rel.append((p_arm[2], p_arm[0]))
                             if p_arm[1] > max_w:
                                 max_w = p_arm[1]
-                        if not parsed_rel:
-                            return None
                         pseudos.append(("has", parsed_rel))
                         weight += max_w
                     elif plow in ("nth-child", "nth-last-child"):
@@ -7237,8 +7225,6 @@ def _parse_css_selector(
                                 of_sels.append(p_arm[0])
                                 if p_arm[1] > of_w:
                                     of_w = p_arm[1]
-                            if not of_sels:
-                                return None
                         pseudos.append((plow, ab[0], ab[1], of_sels))
                         weight += 1_000 + of_w
                     elif plow in ("nth-of-type", "nth-last-of-type"):
@@ -7518,15 +7504,11 @@ def _css_selects_dom(steps: list[dict], dom: list[dict], nid: int, anchor: tuple
             return False
         return False
 
-    if not steps:
-        return True
     return match_at(len(steps) - 1, nid)
 
 
 def _css_has_matches_dom(rel_list: list[tuple[str, list[dict]]], dom: list[dict], anchor_nid: int) -> bool:
     for lead, steps in rel_list:
-        if not steps:
-            continue
         if lead in (" ", ">"):
             if lead == ">" and len(steps) == 1:
                 for c in dom[anchor_nid]["children"]:
