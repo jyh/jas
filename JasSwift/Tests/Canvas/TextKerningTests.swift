@@ -130,7 +130,8 @@ private func inkRight(_ elem: Element) -> Double {
 @Test func aMarkThatBeginsARangeIsSpacedWithItsLetter() {
     #expect(spacingAfter(["e", "\u{301}s", "x"], 3) == [[0], [3, 3], [3]])
     #expect(spacingAfter(["ab", "", "c"], 3) == [[3, 3], [], [3]])
-    #expect(spacingAfter(["\u{1F469}", "\u{200D}\u{1F4BB}!"], 3) == [[0], [3, 3]])
+    // Alone, the joiner that begins the range is a letter of its own: two letters in all, spaced twice.
+    #expect(spacingAfter(["\u{1F469}", "\u{200D}\u{1F4BB}!"], 3) == [[0], [0, 3, 3]])
     #expect(spacingAfter([], 3) == [])
 
     let one = [Tspan(id: 0, content: "e\u{301}s"), Tspan(id: 1, content: "x", fontWeight: "bold")]
