@@ -1369,11 +1369,12 @@ private func pathLetters() -> Double {
     #expect(drawn.paragraphs[1].textAlign == .right && drawn.paragraphs[1].leftIndent == 40)
 
     // Decorations (`textLines`) on line 2 (`"hi"`) must read tspan 4's blue underline for BOTH 'h' and 'i'.
-    #expect(drawn.layout.lines.count == 2)
-    let line2Decos = textLines(of: v, drawn.layout, drawn.layout.lines[1], size: 20, turn: 0, shown: drawn.shown)
+    // The newline that ends paragraph 1 opens an empty line, as in the reference.
+    #expect(drawn.layout.lines.count == 3)
+    let line2Decos = textLines(of: v, drawn.layout, drawn.layout.lines[2], size: 20, turn: 0, shown: drawn.shown)
     #expect(line2Decos.count == 1 && line2Decos[0].fill == blue,
             "line 2 ('hi') underline must carry tspan 4's blue fill with no +1 owner shift, got \(line2Decos)")
-    let line2Glyphs = drawn.layout.glyphs[drawn.layout.lines[1].glyphStart..<drawn.layout.lines[1].glyphEnd]
+    let line2Glyphs = drawn.layout.glyphs[drawn.layout.lines[2].glyphStart..<drawn.layout.lines[2].glyphEnd]
     let hiStart = try #require(line2Glyphs.first?.x)
     let hiEnd = try #require(line2Glyphs.last?.right)
     #expect(abs(line2Decos[0].x0 - hiStart) < 1e-4 && abs(line2Decos[0].x1 - hiEnd) < 1e-4,
