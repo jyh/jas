@@ -940,3 +940,46 @@ def test_add_grapheme_spacing_skips_invisible_format_characters():
     # 0-spacing control: returns list unchanged.
     base = [10.0, 0.0, 10.0]
     assert add_grapheme_spacing("a\u00adb", base, 0.0) == base
+
+
+def test_add_grapheme_spacing_skips_joined_scripts():
+    """Row 701 (b): Chrome 159 suppresses letter-spacing on the 7 cursive scripts
+    (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi Rohingya) and
+    their digits/punctuation, while spacing Latin, Hebrew, Adlam, and spaces."""
+    from algorithms.text_layout import add_grapheme_spacing
+
+    cases = [
+        ("سلام", 0),
+        ("مُحَمَّد", 0),
+        ("١٢٣", 0),
+        ("۱۲۳", 0),
+        ("،؛؟", 0),
+        ("ܫܠܡ", 0),
+        ("ܫܠܵܡܵܐ", 0),
+        ("ߒߞߏ", 0),
+        ("߁߂߃", 0),
+        ("ᠮᠣᠩ", 0),
+        ("᠑᠒᠓", 0),
+        ("ࡌࡀࡍ", 0),
+        ("ꡀꡁꡂ", 0),
+        ("𐴌𐴟𐴇", 0),
+        ("𐴱𐴲𐴳", 0),
+        ("𞤀𞤣𞤤", 3),
+        ("שלום", 4),
+        ("سلام abc", 4),
+        ("سلام عالم", 1),
+        ("a\u064eb\u064ec", 3),
+        ("\u0633\u0301\u0644\u0301", 0),
+        ("\u064e", 1),
+        ("\u0605", 1),
+        ("\u06001", 0),
+    ]
+    sp = 10.0
+    for text, want_count in cases:
+        zeros = [0.0] * len(text)
+        got = sum(add_grapheme_spacing(text, zeros, sp))
+        assert abs(got - want_count * sp) < 1e-9, (
+            f"text={text!r}: got spacing total {got}, expected {want_count * sp}"
+        )
+    base = [10.0, 10.0, 10.0, 10.0]
+    assert add_grapheme_spacing("سلام", base, 0.0) == base

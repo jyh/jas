@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — `letter-spacing` leaves joined cursive scripts connected (every app)
+
+**Affects:** Saved SVG drawings and text elements (point text, area text, and type on a path) that apply non-zero `letter-spacing` or tracking to Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, or Hanifi Rohingya text (including those scripts' digits and script-specific punctuation, and mixed lines such as `"سلام abc"`).
+
+**What changed.** `cluster_gets_letter_spacing` / `characterGetsLetterSpacing` previously added `letter-spacing` after every visible grapheme cluster regardless of script, pulling cursive letters apart on the Mac, Windows Direct2D, PDF export, and type on a path (and inflating layout/bounds widths on the web). Matching Chrome 159 (SVG, Canvas2D, and `<textPath>`), the seven cursive scripts above now receive zero letter-spacing (and Mac CoreText applies `.kern` / `.ligature = 0` selectively only to clusters that receive spacing), while Latin, Hebrew, Adlam, spaces, standalone Inherited combining marks (`U+064B..0655`, `U+0670`), and Common format marks (`U+0605`, `U+06DD`, `U+08E2`) continue to space as before.
+
+**Pinned by:** `test_fixtures/text_bounds/letter_spacing_graphemes.json` (40 cases across Python `test_letter_spacing_follows_grapheme_clusters`, Rust `letter_spacing_follows_grapheme_clusters` covering bounds, `text_runs::plan`, `path_letter_widths`, `along_path`, and area `painted_box`, and Swift `letterSpacingFollowsGraphemeClusters` plus `coreTextSelectiveKernSkipsJoinedScripts`), and unit tests `test_add_grapheme_spacing_skips_joined_scripts` (Python) and `add_grapheme_spacing_skips_joined_scripts` (Rust).
+
 ## 2026-12-22 — `letter-spacing` in percent is resolved against each run's own font size (every app)
 
 **Affects:** Imported SVG files with `letter-spacing` written as a percentage (positive, negative, or `0%`) on a `<g>`, `<text>`, `<tspan>`, `<textPath>`, or CSS style rule.

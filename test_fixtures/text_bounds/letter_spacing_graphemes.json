@@ -1,8 +1,9 @@
 {
   "_doc": [
     "Letter-spacing follows extended grapheme clusters (UAX #29), not Unicode scalars.",
-    "Measured in Chrome 159 (20px Arial, letterSpacing=10px): decomposed 'cafés' takes 5 spacings (same as precomposed 'cafés' and plain 'cafes'), Hebrew 'שָל' takes 2, family emoji + letter '👨‍👩‍👧a' takes 2, Devanagari 'क्षि' takes 1.",
-    "Each port tests every case unspaced, spaced (0.5em), 0em control (bit-for-bit equal to unspaced), and text-anchor=middle.",
+    "Measured in Chrome 159 (20px/30px Arial, letterSpacing=10px): decomposed 'cafés' takes 5 spacings (same as precomposed 'cafés' and plain 'cafes'), Hebrew 'שָל' takes 2, family emoji + letter '👨‍👩‍👧a' takes 2, Devanagari 'क्षि' takes 1.",
+    "Row 701 (b): Chrome 159 (SVG, canvas, and <textPath>) suppresses letter-spacing on the 7 cursive/joined scripts — Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, and Hanifi Rohingya — including their digits and script-specific punctuation, while spacing Latin, Hebrew, and Adlam. Phags-pa 'ꡏꡡꡃ' shows a constant +2 px jump for any non-zero letter-spacing (0.01..100 px) from ligature disabling rather than per-letter spacing; 'ꡀꡁꡂ' shows +0.00 px. Clusters inherit their base scalar's script (Arabic + Latin mark -> 0; Latin + Arabic mark -> 1; standalone Inherited marks U+064B..0655, U+0670 and Common format marks U+0605, U+06DD, U+08E2 -> 1; Arabic U+0600 + '1' -> 0).",
+    "Each port tests every case unspaced, spaced (0.5em), 0em control (bit-for-bit equal to unspaced), text-anchor=middle, and type on a path.",
     "cases_unicode_17: words whose letters are joined by rules that Unicode added after 15.1 (the stacks of Khmer, Myanmar, Balinese and Javanese). Rust and the reference read them, and Chrome 159 has the Khmer word and the Myanmar stack the same. Swift's own library does not know these rules yet, so Swift does not read this list."
   ],
   "spacing_em": 0.5,
@@ -85,7 +86,7 @@
     {
       "name": "arabic_number_sign",
       "text": "؀1",
-      "expected_spacings": 1,
+      "expected_spacings": 0,
       "scalar_count": 2
     },
     {
@@ -93,6 +94,144 @@
       "text": "🙂‍↔️a",
       "expected_spacings": 2,
       "scalar_count": 5
+    },
+    {
+      "name": "arabic_word",
+      "text": "سلام",
+      "expected_spacings": 0,
+      "scalar_count": 4
+    },
+    {
+      "name": "arabic_with_marks",
+      "text": "مُحَمَّد",
+      "expected_spacings": 0,
+      "scalar_count": 8
+    },
+    {
+      "name": "arabic_indic_digits",
+      "text": "١٢٣",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "extended_arabic_digits",
+      "text": "۱۲۳",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "arabic_punctuation",
+      "text": "،؛؟",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "syriac_word",
+      "text": "ܫܠܡ",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "syriac_with_marks",
+      "text": "ܫܠܵܡܵܐ",
+      "expected_spacings": 0,
+      "scalar_count": 6
+    },
+    {
+      "name": "nko_word",
+      "text": "ߒߞߏ",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "nko_digits",
+      "text": "߁߂߃",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "mongolian_word",
+      "text": "ᠮᠣᠩ",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "mongolian_digits",
+      "text": "᠑᠒᠓",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "mandaic_word",
+      "text": "ࡌࡀࡍ",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "phagspa_word",
+      "text": "ꡀꡁꡂ",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "hanifi_rohingya_word",
+      "text": "𐴌𐴟𐴇",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "hanifi_rohingya_digits",
+      "text": "𐴱𐴲𐴳",
+      "expected_spacings": 0,
+      "scalar_count": 3
+    },
+    {
+      "name": "adlam_word",
+      "text": "𞤀𞤣𞤤",
+      "expected_spacings": 3,
+      "scalar_count": 3
+    },
+    {
+      "name": "hebrew_word",
+      "text": "שלום",
+      "expected_spacings": 4,
+      "scalar_count": 4
+    },
+    {
+      "name": "arabic_space_latin",
+      "text": "سلام abc",
+      "expected_spacings": 4,
+      "scalar_count": 8
+    },
+    {
+      "name": "arabic_space_arabic",
+      "text": "سلام عالم",
+      "expected_spacings": 1,
+      "scalar_count": 9
+    },
+    {
+      "name": "latin_with_arabic_mark",
+      "text": "a\u064eb\u064ec",
+      "expected_spacings": 3,
+      "scalar_count": 5
+    },
+    {
+      "name": "arabic_with_latin_mark",
+      "text": "\u0633\u0301\u0644\u0301",
+      "expected_spacings": 0,
+      "scalar_count": 4
+    },
+    {
+      "name": "standalone_arabic_fatha",
+      "text": "\u064e",
+      "expected_spacings": 1,
+      "scalar_count": 1
+    },
+    {
+      "name": "arabic_number_mark_above",
+      "text": "\u0605",
+      "expected_spacings": 1,
+      "scalar_count": 1
     }
   ],
   "cases_unicode_17": [

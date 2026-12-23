@@ -312,12 +312,45 @@ fn is_no_letter_spacing_char(c: char) -> bool {
     )
 }
 
+fn is_joined_script_char(c: char) -> bool {
+    // Row 701 (b): the 7 cursive/joined scripts whose letter-spacing Chrome 159
+    // suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi
+    // Rohingya), including their digits and script-specific punctuation,
+    // excluding Inherited combining marks (U+064B..0655, U+0670) and Common
+    // format marks (U+0605, U+06DD, U+08E2) which Chrome spaces when standalone.
+    matches!(
+        c,
+        '\u{0600}'..='\u{0604}'
+            | '\u{0606}'..='\u{064A}'
+            | '\u{0656}'..='\u{066F}'
+            | '\u{0671}'..='\u{06DC}'
+            | '\u{06DE}'..='\u{06FF}'
+            | '\u{0700}'..='\u{077F}'
+            | '\u{07C0}'..='\u{07FF}'
+            | '\u{0840}'..='\u{08E1}'
+            | '\u{08E3}'..='\u{08FF}'
+            | '\u{1800}'..='\u{18AF}'
+            | '\u{A840}'..='\u{A87F}'
+            | '\u{FB50}'..='\u{FDCF}'
+            | '\u{FDF0}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFC}'
+            | '\u{10D00}'..='\u{10D3F}'
+            | '\u{10EC0}'..='\u{10EFF}'
+            | '\u{11660}'..='\u{1167F}'
+            | '\u{1EE00}'..='\u{1EEFF}'
+    )
+}
+
 /// Whether an extended grapheme cluster receives CSS letter-spacing: `false`
-/// when every scalar in the cluster is an invisible format character (soft
-/// hyphen, ZWSP, WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ), matching
-/// Chrome 159 (HTML, canvas, SVG) and CoreText.
+/// when every scalar in the cluster is an invisible format character (row 709)
+/// or when the cluster's base belongs to one of Chrome 159's seven
+/// cursive/joined scripts (row 701 (b): Arabic, Syriac, N'Ko, Mandaic,
+/// Mongolian, Phags-pa, Hanifi Rohingya).
 pub fn cluster_gets_letter_spacing(cluster: &str) -> bool {
-    !cluster.is_empty() && !cluster.chars().all(is_no_letter_spacing_char)
+    let Some(first) = cluster.chars().next() else {
+        return false;
+    };
+    !cluster.chars().all(is_no_letter_spacing_char) && !is_joined_script_char(first)
 }
 
 /// Add `spacing` once per visible extended grapheme cluster (UAX #29), on the
@@ -2948,5 +2981,55 @@ mod tests {
         // 0-spacing control: unchanged.
         assert_eq!(add_grapheme_spacing("a\u{00ad}b", vec![10.0, 0.0, 10.0], 0.0), vec![10.0, 0.0, 10.0]);
         assert_eq!(grapheme_spacing_total("a\u{00ad}b", 0.0), 0.0);
+    }
+
+    #[test]
+    fn add_grapheme_spacing_skips_joined_scripts() {
+        // Row 701 (b): Chrome 159 suppresses letter-spacing on the 7 cursive scripts
+        // (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi Rohingya) and
+        // their digits/punctuation, while spacing Latin, Hebrew, Adlam, and spaces.
+        let cases: &[(&str, usize)] = &[
+            ("سلام", 0),
+            ("مُحَمَّد", 0),
+            ("١٢٣", 0),
+            ("۱۲۳", 0),
+            ("،؛؟", 0),
+            ("ܫܠܡ", 0),
+            ("ܫܠܵܡܵܐ", 0),
+            ("ߒߞߏ", 0),
+            ("߁߂߃", 0),
+            ("ᠮᠣᠩ", 0),
+            ("᠑᠒᠓", 0),
+            ("ࡌࡀࡍ", 0),
+            ("ꡀꡁꡂ", 0),
+            ("𐴌𐴟𐴇", 0),
+            ("𐴱𐴲𐴳", 0),
+            ("𞤀𞤣𞤤", 3),
+            ("שלום", 4),
+            ("سلام abc", 4),
+            ("سلام عالم", 1),
+            ("a\u{064e}b\u{064e}c", 3),
+            ("\u{0633}\u{0301}\u{0644}\u{0301}", 0),
+            ("\u{064e}", 1),
+            ("\u{0605}", 1),
+            ("\u{0600}1", 0),
+        ];
+        let sp = 10.0;
+        for &(text, want_count) in cases {
+            let zeros = vec![0.0; text.chars().count()];
+            let got: f64 = add_grapheme_spacing(text, zeros, sp).into_iter().sum();
+            let want = want_count as f64 * sp;
+            assert!(
+                (got - want).abs() < 1e-9,
+                "add_grapheme_spacing({text:?}): got {got}, expected {want}"
+            );
+            let tot = grapheme_spacing_total(text, sp);
+            assert!(
+                (tot - want).abs() < 1e-9,
+                "grapheme_spacing_total({text:?}): got {tot}, expected {want}"
+            );
+        }
+        assert_eq!(add_grapheme_spacing("سلام", vec![10.0; 4], 0.0), vec![10.0; 4]);
+        assert_eq!(grapheme_spacing_total("سلام", 0.0), 0.0);
     }
 }

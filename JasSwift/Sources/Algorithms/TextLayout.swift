@@ -103,12 +103,42 @@ private func isNoLetterSpacingScalar(_ scalar: Unicode.Scalar) -> Bool {
         || v == 0x3164 || v == 0xFEFF || v == 0xFFA0 || v == 0xFFFC
 }
 
+private func isJoinedScriptScalar(_ scalar: Unicode.Scalar) -> Bool {
+    // Row 701 (b): the 7 cursive/joined scripts whose letter-spacing Chrome 159
+    // suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi
+    // Rohingya), including their digits and script-specific punctuation,
+    // excluding Inherited combining marks (U+064B..0655, U+0670) and Common
+    // format marks (U+0605, U+06DD, U+08E2) which Chrome spaces when standalone.
+    let v = scalar.value
+    return (0x0600...0x0604).contains(v)
+        || (0x0606...0x064A).contains(v)
+        || (0x0656...0x066F).contains(v)
+        || (0x0671...0x06DC).contains(v)
+        || (0x06DE...0x06FF).contains(v)
+        || (0x0700...0x077F).contains(v)
+        || (0x07C0...0x07FF).contains(v)
+        || (0x0840...0x08E1).contains(v)
+        || (0x08E3...0x08FF).contains(v)
+        || (0x1800...0x18AF).contains(v)
+        || (0xA840...0xA87F).contains(v)
+        || (0xFB50...0xFDCF).contains(v)
+        || (0xFDF0...0xFDFF).contains(v)
+        || (0xFE70...0xFEFC).contains(v)
+        || (0x10D00...0x10D3F).contains(v)
+        || (0x10EC0...0x10EFF).contains(v)
+        || (0x11660...0x1167F).contains(v)
+        || (0x1EE00...0x1EEFF).contains(v)
+}
+
 /// Whether a grapheme cluster receives CSS letter-spacing: `false` when every
-/// scalar in the cluster is an invisible format character (soft hyphen, ZWSP,
-/// WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ), matching Chrome 159
-/// (HTML, canvas, SVG) and CoreText. Mirrors Rust `cluster_gets_letter_spacing`.
+/// scalar in the cluster is an invisible format character (row 709) or when
+/// the cluster's base belongs to one of Chrome 159's seven cursive/joined
+/// scripts (row 701 (b): Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+/// Hanifi Rohingya). Mirrors Rust `cluster_gets_letter_spacing`.
 public func characterGetsLetterSpacing(_ ch: Character) -> Bool {
-    !ch.unicodeScalars.allSatisfy(isNoLetterSpacingScalar)
+    guard let first = ch.unicodeScalars.first else { return false }
+    return !ch.unicodeScalars.allSatisfy(isNoLetterSpacingScalar)
+        && !isJoinedScriptScalar(first)
 }
 
 /// Add `spacing` once per visible grapheme cluster in `text` (`widths.count == text.count`).

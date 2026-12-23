@@ -488,7 +488,11 @@ def test_letter_spacing_follows_grapheme_clusters():
     spacing_em = fx["spacing_em"]
     font_size_svg = fx["font_size_svg"]
     cases = fx["cases"] + fx["cases_unicode_17"]
-    assert len(cases) >= 16
+    assert len(cases) >= 39
+
+    from algorithms.text_layout import add_grapheme_spacing, letter_widths
+
+    unit_meas = lambda s: len(s) * 10.0
 
     def load_text(text: str, ls: str = "", anchor: str = ""):
         attrs = f'x="16" y="64" font-family="Arial" font-size="{font_size_svg}"'
@@ -527,5 +531,13 @@ def test_letter_spacing_follows_grapheme_clusters():
         got_shift = mid_spaced.bounds()[0] - mid_plain.bounds()[0]
         assert abs(got_shift - want_shift) < 1e-6, (
             f"{name}: middle anchor shift={got_shift}, want {want_shift}"
+        )
+
+        # Type on a path / letter widths: add_grapheme_spacing advance matches expected_spacings.
+        base_w = letter_widths(text, unit_meas)
+        spaced_w_vec = add_grapheme_spacing(text, base_w, spacing_px)
+        got_path_spacings = (sum(spaced_w_vec) - sum(base_w)) / spacing_px
+        assert abs(got_path_spacings - want_spacings) < 1e-6, (
+            f"{name}: add_grapheme_spacing spacings={got_path_spacings}, want {want_spacings}"
         )
 
