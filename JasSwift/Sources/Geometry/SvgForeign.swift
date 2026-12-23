@@ -38,7 +38,7 @@ extension XMLElement {
     var tag: String { localName ?? name ?? "" }
 }
 
-private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+private func trimmed(_ s: String) -> String { trimSvgWs(s) }
 
 // MARK: - The file, before its tree
 
@@ -67,7 +67,7 @@ func svgForParser(_ svg: String) -> String? {
 func beginsAnSvg(_ text: String) -> Bool {
     var entities: [(String, String)] = []
     guard let rest = afterProlog(text, &entities), rest.first == "<" else { return false }
-    let tag = rest.dropFirst().prefix { !$0.isWhitespace && $0 != "/" && $0 != ">" }
+    let tag = rest.dropFirst().prefix { !isSvgWsChar($0) && $0 != "/" && $0 != ">" }
     return tag.split(separator: ":").last == "svg"
 }
 
@@ -76,7 +76,7 @@ private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) ->
     var rest = Substring(svg)
     if rest.hasPrefix("\u{FEFF}") { rest = rest.dropFirst() }
     while true {
-        rest = rest.drop(while: \.isWhitespace)
+        rest = rest.drop(while: isSvgWsChar)
         if rest.hasPrefix("<!--") {
             guard let end = rest.range(of: "-->") else { return nil }
             rest = rest[end.upperBound...]
@@ -111,9 +111,9 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
             guard let end = here.range(of: "-->") else { return nil }
             rest = here[end.upperBound...]
         case "<" where here.hasPrefix("<!ENTITY"):
-            let after = here.dropFirst(8).drop(while: \.isWhitespace)
-            guard let end = after.firstIndex(where: \.isWhitespace) else { return nil }
-            let value = after[end...].drop(while: \.isWhitespace)
+            let after = here.dropFirst(8).drop(while: isSvgWsChar)
+            guard let end = after.firstIndex(where: isSvgWsChar) else { return nil }
+            let value = after[end...].drop(while: isSvgWsChar)
             // A parameter entity (`%`) and an external one (`SYSTEM`) put
             // nothing in the document.
             if let q = value.first, q == "\"" || q == "'" {
@@ -691,9 +691,9 @@ func openFont(_ node: XMLElement) {
     var rest = Substring(trimmed(font))
     var size = ""
     while size.isEmpty {
-        let word = String(rest.prefix(while: { !$0.isWhitespace }))
+        let word = String(rest.prefix(while: { !isSvgWsChar($0) }))
         if word.isEmpty { return }
-        rest = rest.dropFirst(word.count).drop(while: \.isWhitespace)
+        rest = rest.dropFirst(word.count).drop(while: isSvgWsChar)
         switch word {
         case "normal": break
         case "italic", "oblique": parts["font-style"] = word
@@ -3283,7 +3283,7 @@ private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place) -> Pl
         node.say(p, nil)
         // One for each letter: the first letter's is the run's.
         let first = splitCommaWsp(s)?.first
-            ?? s.split(whereSeparator: { $0 == "," || $0.isWhitespace }).first.map(String.init)
+            ?? s.split(whereSeparator: { $0 == "," || isSvgWsChar($0) }).first.map(String.init)
         return first.flatMap { lengthVp($0, whole, here.font, here.rootFont, here.rootVw, here.rootVh) }
     }
     return Place(x: read("x", here.wide) ?? before.x, y: read("y", here.tall) ?? before.y,

@@ -3,6 +3,7 @@
 //! Internal coordinates are in points (pt). SVG coordinates are in pixels (px).
 //! Conversion factor: 96/72 (CSS px per pt at 96 DPI).
 
+mod color4;
 mod foreign;
 mod kept;
 mod lines;
@@ -393,6 +394,10 @@ fn color_str(c: &Color) -> String {
     format!("rgb({},{},{})", r, g, b)
 }
 
+fn has_fill_opacity(fill: &Option<Fill>) -> bool {
+    matches!(fill, Some(f) if f.opacity < 1.0 && fmt(f.opacity) != "1")
+}
+
 fn fill_attrs(fill: &Option<Fill>) -> String {
     match fill {
         None => " fill=\"none\"".to_string(),
@@ -762,7 +767,7 @@ const STD_GRADIENT_INHERITED: &[&str] = &[
 fn resolve_std_gradient_hrefs(found: &mut HashMap<String, StdGradientDef>) {
     let href_of = |d: &StdGradientDef| -> Option<String> {
         d.attrs.get("href").or_else(|| d.attrs.get("xlink:href"))
-            .map(|h| h.trim().trim_start_matches('#').to_string())
+            .map(|h| trim_svg_ws(h).trim_start_matches('#').to_string())
     };
     let mut resolved: Vec<(String, StdGradientDef)> = Vec::new();
     for (id, own) in found.iter() {
@@ -799,7 +804,7 @@ fn color_rgb_alpha(c: Color) -> (Color, f64) {
 }
 
 fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option<(Color, f64)> {
-    let Some(raw) = node.attrs.get("color").map(|s| s.trim()) else {
+    let Some(raw) = node.attrs.get("color").map(|s| trim_svg_ws(s)) else {
         return inherited;
     };
     if raw.eq_ignore_ascii_case("initial") {
@@ -819,7 +824,7 @@ fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option
 }
 
 fn resolve_stop_color(raw: Option<&str>, current: Option<(Color, f64)>) -> (Color, f64) {
-    let s = raw.map(str::trim).unwrap_or("black");
+    let s = raw.map(trim_svg_ws).unwrap_or("black");
     if s.eq_ignore_ascii_case("transparent") {
         return (Color::BLACK, 0.0);
     }
@@ -876,9 +881,9 @@ fn collect_std_gradients(
 
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
 fn paint_url_id(v: &str) -> Option<&str> {
-    let rest = v.trim().strip_prefix("url(")?;
+    let rest = trim_svg_ws(v).strip_prefix("url(")?;
     let end = rest.find(')')?;
-    rest[..end].trim().strip_prefix('#')
+    trim_svg_ws(&rest[..end]).strip_prefix('#')
 }
 
 /// A standard gradient as the jas gradient that PAINTS THE SAME RAMP on
@@ -1720,7 +1725,7 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
                 elem = crate::geometry::element::with_stroke(&elem, None);
             }
             StdGradientPaint::Fallback => {
-                let fb = raw.find(')').map(|end| raw[end + 1..].trim()).unwrap_or("");
+                let fb = raw.find(')').map(|end| trim_svg_ws(&raw[end + 1..])).unwrap_or("");
                 let has_fb = !fb.is_empty() && !fb.eq_ignore_ascii_case("none") && parse_color(fb).is_some();
                 if !has_fb {
                     elem = crate::geometry::element::with_stroke(&elem, None);
@@ -1963,11 +1968,12 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let is_flat = e.tspans.len() == 1 && e.tspans[0].has_no_overrides();
             let mut placed = lines::place(e, svg_y);
             let mut words = |t: &crate::geometry::tspan::Tspan| placed.as_mut().map_or_else(|| escape_xml(&t.content), |p| p.write(&t.content));
+            let parent_translucent = has_fill_opacity(&e.fill);
             // A flat text has no tspan of its own (TSPAN.md SVG serialization).
             let body = if is_flat {
                 words(&e.tspans[0])
             } else {
-                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w) }).collect()
+                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w, parent_translucent) }).collect()
             };
             // Spaces a reader would fold are kept by saying so.
             let mut space_attr = String::new();
@@ -2033,13 +2039,14 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let kern_attr = if !e.kerning.is_empty() {
                 format!(" jas:kerning-mode=\"{}\"", escape_xml(&e.kerning))
             } else { String::new() };
+            let parent_translucent = has_fill_opacity(&e.fill);
             let is_flat = e.tspans.len() == 1 && e.tspans[0].has_no_overrides();
             let (space_attr, body) = if is_flat {
                 (String::new(), escape_xml(&e.content()))
             } else {
                 (
                     " xml:space=\"preserve\"".to_string(),
-                    e.tspans.iter().map(tspan_svg).collect::<String>(),
+                    e.tspans.iter().map(|t| tspan_svg_in(t, parent_translucent)).collect::<String>(),
                 )
             };
             format!(
@@ -2617,9 +2624,9 @@ fn parse_xml(input: &str) -> Option<XmlNode> {
 
 /// What follows the comments, instructions and DOCTYPE before a root.
 fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
-    let mut rest = input.trim_start_matches('\u{feff}').trim();
+    let mut rest = trim_svg_ws(input.trim_start_matches('\u{feff}'));
     loop {
-        rest = rest.trim_start();
+        rest = rest.trim_start_matches(SVG_WS);
         if let Some(after) = rest.strip_prefix("<!--") {
             rest = &after[after.find("-->")? + 3..];
         } else if let Some(after) = rest.strip_prefix("<?") {
@@ -2657,9 +2664,9 @@ fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Op
                 if let Some(after) = here.strip_prefix("<!--") {
                     rest = &after[after.find("-->")? + 3..];
                 } else if let Some(after) = here.strip_prefix("<!ENTITY") {
-                    let after = after.trim_start();
-                    let end = after.find(char::is_whitespace)?;
-                    let value = after[end..].trim_start();
+                    let after = after.trim_start_matches(SVG_WS);
+                    let end = after.find(|c: char| c.is_ascii_whitespace())?;
+                    let value = after[end..].trim_start_matches(SVG_WS);
                     // A parameter entity (`%`) and an external one (`SYSTEM`)
                     // put nothing in the document.
                     if let Some(q) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
@@ -2754,7 +2761,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         // here made a range-styled word lose the space before it. Inside a
         // text it is kept always: the space between two tspans, or all of one,
         // is the space between two words.
-        let trimmed = rest.trim_start();
+        let trimmed = rest.trim_start_matches(SVG_WS);
         if trimmed.is_empty() || (trimmed.starts_with('<') && !in_text) {
             rest = trimmed;
         }
@@ -2909,7 +2916,7 @@ fn has_non_none_prop(
     style_map: &Option<HashMap<String, String>>,
     name: &str,
 ) -> Option<String> {
-    let raw = attr_or_style_prop(attrs, style_map, name)?.trim();
+    let raw = trim_svg_ws(attr_or_style_prop(attrs, style_map, name)?);
     if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
         None
     } else {
@@ -2920,7 +2927,7 @@ fn has_non_none_prop(
 /// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
 /// or `auto`, which a browser draws whole too.
 fn nested_svg_clips(attrs: &HashMap<String, String>, style_map: &Option<HashMap<String, String>>) -> bool {
-    let ov = attr_or_style_prop(attrs, style_map, "overflow").map(|s| s.trim());
+    let ov = attr_or_style_prop(attrs, style_map, "overflow").map(trim_svg_ws);
     !ov.is_some_and(|v| v.eq_ignore_ascii_case("visible") || v.eq_ignore_ascii_case("auto"))
 }
 
@@ -2928,13 +2935,8 @@ fn parse_inline_style_map(style: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for item in split_css_declarations(style) {
         let Some((k, v)) = item.split_once(':') else { continue };
-        let k = k.trim().to_ascii_lowercase();
-        let mut v = v.trim();
-        if let Some(bang) = v.rfind('!') {
-            if v[bang + 1..].trim().eq_ignore_ascii_case("important") {
-                v = v[..bang].trim();
-            }
-        }
+        let k = trim_svg_ws(k).to_ascii_lowercase();
+        let (v, _) = strip_top_level_important(trim_svg_ws(v));
         if !k.is_empty() && !v.is_empty() {
             map.insert(k, v.to_string());
         }
@@ -2945,12 +2947,12 @@ fn parse_inline_style_map(style: &str) -> HashMap<String, String> {
 fn strip_style_prop(style: &str, prop: &str) -> String {
     let mut kept = Vec::new();
     for item in split_css_declarations(style) {
-        let trimmed = item.trim();
+        let trimmed = trim_svg_ws(&item);
         if trimmed.is_empty() {
             continue;
         }
         if let Some((k, _)) = trimmed.split_once(':') {
-            if k.trim().eq_ignore_ascii_case(prop) {
+            if trim_svg_ws(k).eq_ignore_ascii_case(prop) {
                 continue;
             }
         }
@@ -3061,7 +3063,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             let style_map = attrs.get("style").map(|s| parse_inline_style_map(s));
 
             let mut transform_count = 0usize;
-            if let Some(t) = attrs.get("transform").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            if let Some(t) = attrs.get("transform").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
                 self.transforms.push(t.to_string());
                 transform_count += 1;
             }
@@ -3073,7 +3075,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             let mut pushed_attrs = Vec::new();
             for &attr in FLATTEN_INHERITED_ATTRS {
                 if let Some(v) = attr_or_style_prop(attrs, &style_map, attr)
-                    .map(|s| s.trim())
+                    .map(trim_svg_ws)
                     .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
                 {
                     self.inherited.entry(attr).or_default().push(foreign::carried(attr, v, node.font, root_font, root_vw, root_vh));
@@ -3092,7 +3094,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
 
             let mut had_display_none = false;
             if attr_or_style_prop(attrs, &style_map, "display")
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
+                .is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none"))
             {
                 self.display_none_depth += 1;
                 had_display_none = true;
@@ -3138,7 +3140,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                     let lone_has_tf = lone
                         .attrs
                         .get("transform")
-                        .is_some_and(|s| !s.trim().is_empty())
+                        .is_some_and(|s| !trim_svg_ws(s).is_empty())
                         || lone.svg_vp_tf.is_some();
                     if lone_has_tf {
                         outcome.dropped_clip = true;
@@ -3184,10 +3186,10 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                     *own = foreign::carried("font-size", own, font, root_font, root_vw, root_vh);
                 }
             }
-            let had_own_tf = attrs.get("transform").is_some_and(|s| !s.trim().is_empty());
+            let had_own_tf = attrs.get("transform").is_some_and(|s| !trim_svg_ws(s).is_empty());
             if !self.transforms.is_empty() {
                 let mut combined = self.transforms.join(" ");
-                if let Some(own) = attrs.get("transform").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                if let Some(own) = attrs.get("transform").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
                     combined.push(' ');
                     combined.push_str(own);
                 }
@@ -3197,7 +3199,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 if let Some(val) = stack.last() {
                     let missing_or_inherit = match attrs.get(attr) {
                         None => true,
-                        Some(cur) => cur.trim().is_empty() || cur.trim().eq_ignore_ascii_case("inherit"),
+                        Some(cur) => trim_svg_ws(cur).is_empty() || trim_svg_ws(cur).eq_ignore_ascii_case("inherit"),
                     };
                     if missing_or_inherit {
                         attrs.insert(attr.to_string(), val.clone());
@@ -3302,7 +3304,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             && (has_non_none_prop(&node.attrs, &style_map, "clip-path").is_some()
                 || has_non_none_prop(&node.attrs, &style_map, "mask").is_some()
                 || has_non_none_prop(&node.attrs, &style_map, "filter").is_some()
-                || node.attrs.get("class").is_some_and(|s| !s.trim().is_empty())
+                || node.attrs.get("class").is_some_and(|s| !trim_svg_ws(s).is_empty())
                 || svg_clips
                 || svg_needs_use_font);
 
@@ -3311,7 +3313,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 .attrs
                 .get("href")
                 .or_else(|| node.attrs.get("xlink:href"))
-                .map(|s| s.trim())
+                .map(|s| trim_svg_ws(s))
                 .unwrap_or("");
             if let Some(tid) = href.strip_prefix('#') {
                 if !tid.is_empty() {
@@ -3564,7 +3566,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
 }
 
 fn parse_tag_name(input: &str) -> Option<(String, &str)> {
-    let end = input.find(|c: char| c.is_whitespace() || c == '/' || c == '>')?;
+    let end = input.find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')?;
     let tag = input[..end].to_string();
     Some((tag, &input[end..]))
 }
@@ -3572,7 +3574,7 @@ fn parse_tag_name(input: &str) -> Option<(String, &str)> {
 fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, bool)> {
     let mut attrs = HashMap::new();
     loop {
-        input = input.trim_start();
+        input = input.trim_start_matches(SVG_WS);
         if let Some(rest) = input.strip_prefix("/>") {
             return Some((attrs, rest, true));
         }
@@ -3581,8 +3583,8 @@ fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, b
         }
         // Parse attribute name
         let eq_pos = input.find('=')?;
-        let name = input[..eq_pos].trim().to_string();
-        input = input[eq_pos + 1..].trim_start();
+        let name = trim_svg_ws(&input[..eq_pos]).to_string();
+        input = input[eq_pos + 1..].trim_start_matches(SVG_WS);
         // Parse attribute value
         let quote = input.as_bytes().first()?;
         if *quote != b'"' && *quote != b'\'' {
@@ -3647,11 +3649,21 @@ fn folds(s: &str) -> bool {
 /// Emit a single Tspan as an SVG `<tspan ...>content</tspan>` element.
 /// Only overridden attributes are emitted (inherited values are absent).
 fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
-    tspan_svg_around(t, &escape_xml(&t.content))
+    tspan_svg_in(t, false)
+}
+
+/// [`tspan_svg`] with explicit knowledge of whether the parent `<text>` emits
+/// a non-1 `fill-opacity` (TSPAN.md SVG serialization).
+fn tspan_svg_in(t: &crate::geometry::tspan::Tspan, parent_translucent: bool) -> String {
+    tspan_svg_around(t, &escape_xml(&t.content), parent_translucent)
 }
 
 /// [`tspan_svg`] around its content already written as XML.
-fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
+fn tspan_svg_around(
+    t: &crate::geometry::tspan::Tspan,
+    body: &str,
+    parent_translucent: bool,
+) -> String {
     let mut attrs = String::new();
     match &t.fill {
         None => {}
@@ -3660,11 +3672,11 @@ fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
         }
         Some(crate::geometry::tspan::TspanFill::Paint(f)) => {
             attrs.push_str(&format!(" fill=\"{}\"", color_str(&f.color)));
-            if f.opacity < 1.0 {
-                let fo = fmt(f.opacity);
-                if fo != "1" {
-                    attrs.push_str(&format!(" fill-opacity=\"{}\"", fo));
-                }
+            let fo = if f.opacity < 1.0 { Some(fmt(f.opacity)) } else { None };
+            if let Some(fo) = fo.filter(|s| s != "1") {
+                attrs.push_str(&format!(" fill-opacity=\"{}\"", fo));
+            } else if parent_translucent {
+                attrs.push_str(" fill-opacity=\"1\"");
             }
         }
     }
@@ -3902,7 +3914,7 @@ fn em_value(s: &str) -> Option<f64> {
 
 fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill> {
     let val = node.attrs.get("fill")?;
-    if val.trim().eq_ignore_ascii_case("none") {
+    if trim_svg_ws(val).eq_ignore_ascii_case("none") {
         return Some(crate::geometry::tspan::TspanFill::None);
     }
     if let Some(fill) = parse_text_fill(node) {
@@ -3930,7 +3942,7 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
         font_style: node.attrs.get("font-style").cloned(),
         text_decoration: node.attrs.get("text-decoration").map(|s| {
             let mut parts: Vec<String> = s
-                .split_whitespace()
+                .split_ascii_whitespace()
                 .filter(|x| *x != "none" && !x.is_empty())
                 .map(String::from)
                 .collect();
@@ -4227,136 +4239,17 @@ fn parse_svg_number_list(raw: &str) -> Option<Vec<f64>> {
     Some(out)
 }
 
-/// Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`): either all
-/// comma-separated (3 or 4 parts, no `/`) or all space-separated (3 parts, or
-/// 3 parts + `/` + 1 alpha part). Rejects extra `)` or mixed separators.
-fn parse_css_color_args(inner: &str) -> Option<Vec<&str>> {
-    let body = inner.strip_suffix(')').unwrap_or(inner);
-    if body.contains(')') {
-        return None;
-    }
-    let body = trim_svg_ws(body);
-    if body.is_empty() {
-        return None;
-    }
-    if body.contains(',') {
-        if body.contains('/') {
-            return None;
-        }
-        let parts: Vec<&str> = body.split(',').map(trim_svg_ws).collect();
-        if (parts.len() != 3 && parts.len() != 4)
-            || parts.iter().any(|p| p.is_empty() || p.chars().any(char::is_whitespace))
-        {
-            return None;
-        }
-        Some(parts)
-    } else if body.contains('/') {
-        let halves: Vec<&str> = body.split('/').collect();
-        if halves.len() != 2 {
-            return None;
-        }
-        let lhs: Vec<&str> = halves[0].split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
-        let rhs: Vec<&str> = halves[1].split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
-        if lhs.len() != 3 || rhs.len() != 1 {
-            return None;
-        }
-        Some(vec![lhs[0], lhs[1], lhs[2], rhs[0]])
-    } else {
-        let parts: Vec<&str> = body.split([' ', '\t', '\n', '\x0C', '\r']).filter(|t| !t.is_empty()).collect();
-        if parts.len() != 3 {
-            return None;
-        }
-        Some(parts)
-    }
-}
-
 fn parse_color(s: &str) -> Option<Color> {
-    let s = trim_svg_ws(s);
-    if s.eq_ignore_ascii_case("none") {
-        return None;
-    }
-    // Named colors (CSS Color 4)
-    if let Some((r, g, b)) = lookup_named_color(&s.to_ascii_lowercase()) {
-        return Some(Color::Rgb { r: r as f64 / 255.0, g: g as f64 / 255.0, b: b as f64 / 255.0, a: 1.0 });
-    }
-    // Hex: ASCII hex digits only (reject `+`, whitespace, etc.)
-    if let Some(h) = s.strip_prefix('#') {
-        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        if h.len() == 3 {
-            let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()? as f64 / 255.0;
-            let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()? as f64 / 255.0;
-            let b = u8::from_str_radix(&h[2..3].repeat(2), 16).ok()? as f64 / 255.0;
-            return Some(Color::Rgb { r, g, b, a: 1.0 });
-        }
-        if h.len() == 4 {
-            let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()? as f64 / 255.0;
-            let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()? as f64 / 255.0;
-            let b = u8::from_str_radix(&h[2..3].repeat(2), 16).ok()? as f64 / 255.0;
-            let a = u8::from_str_radix(&h[3..4].repeat(2), 16).ok()? as f64 / 255.0;
-            return Some(Color::Rgb { r, g, b, a });
-        }
-        if h.len() == 6 {
-            let r = u8::from_str_radix(&h[0..2], 16).ok()? as f64 / 255.0;
-            let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
-            let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
-            return Some(Color::Rgb { r, g, b, a: 1.0 });
-        }
-        if h.len() == 8 {
-            let r = u8::from_str_radix(&h[0..2], 16).ok()? as f64 / 255.0;
-            let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
-            let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
-            let a = u8::from_str_radix(&h[6..8], 16).ok()? as f64 / 255.0;
-            return Some(Color::Rgb { r, g, b, a });
-        }
-        return None;
-    }
-    // rgb(), rgba(), hsl(), hsla(): no space before `(`; strict comma or space syntax.
-    let (kind, inner) = s.split_once('(')?;
-    let kind_low = kind.to_ascii_lowercase();
-    if !matches!(kind_low.as_str(), "rgb" | "rgba" | "hsl" | "hsla") {
-        return None;
-    }
-    let parts = parse_css_color_args(inner)?;
-    // Rust reads `nan` and `inf` as numbers; a colour has none of them.
-    let number = |s: &str| parse_svg_number_strict(s);
-    let part = |i: usize, whole: f64| -> Option<f64> {
-        match parts[i].strip_suffix('%') {
-            Some(p) => Some(number(p)? / 100.0),
-            None => Some(number(parts[i])? / whole),
-        }
-    };
-    let a = if parts.len() > 3 { part(3, 1.0)? } else { 1.0 };
-    match kind_low.as_str() {
-        "rgb" | "rgba" => Some(Color::Rgb { r: part(0, 255.0)?, g: part(1, 255.0)?, b: part(2, 255.0)?, a }),
-        "hsl" | "hsla" => {
-            let hb = parts[0].as_bytes();
-            let hue_s = if hb.len() >= 3 && hb[hb.len() - 3..].eq_ignore_ascii_case(b"deg") {
-                &parts[0][..hb.len() - 3]
-            } else {
-                parts[0]
-            };
-            let hue = number(hue_s)?.rem_euclid(360.0);
-            let (sat, light) = (part(1, 100.0)?.clamp(0.0, 1.0), part(2, 100.0)?.clamp(0.0, 1.0));
-            // CSS Color 4, 7.1.
-            let at = |n: f64| {
-                let k = (n + hue / 30.0) % 12.0;
-                light - sat * light.min(1.0 - light) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
-            };
-            Some(Color::Rgb { r: at(0.0), g: at(8.0), b: at(4.0), a })
-        }
-        _ => None,
-    }
+    color4::parse_css_color4(s)
 }
 
 fn is_css_wide_keyword(s: &str) -> bool {
-    matches!(s.trim().to_ascii_lowercase().as_str(), "inherit" | "initial" | "unset" | "revert")
+    matches!(trim_svg_ws(s).to_ascii_lowercase().as_str(), "inherit" | "initial" | "unset" | "revert")
 }
 
 /// Whether `s` is a valid CSS `color` value (not an unknown name).
 pub(super) fn is_valid_color_value(s: &str) -> bool {
-    let t = s.trim();
+    let t = trim_svg_ws(s);
     t.eq_ignore_ascii_case("transparent")
         || t.eq_ignore_ascii_case("currentcolor")
         || parse_color(t).is_some()
@@ -4364,7 +4257,7 @@ pub(super) fn is_valid_color_value(s: &str) -> bool {
 
 /// Whether `s` is a valid SVG `fill`/`stroke` paint value.
 pub(super) fn is_valid_paint_value(s: &str) -> bool {
-    let t = s.trim();
+    let t = trim_svg_ws(s);
     if t.eq_ignore_ascii_case("none")
         || t.eq_ignore_ascii_case("transparent")
         || t.eq_ignore_ascii_case("currentcolor")
@@ -4373,7 +4266,7 @@ pub(super) fn is_valid_paint_value(s: &str) -> bool {
     }
     if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
         let Some(close) = t.find(')') else { return false };
-        let rest = t[close + 1..].trim();
+        let rest = trim_svg_ws(&t[close + 1..]);
         return rest.is_empty()
             || rest.eq_ignore_ascii_case("none")
             || rest.eq_ignore_ascii_case("transparent")
@@ -4388,7 +4281,7 @@ pub(super) fn is_valid_paint_value(s: &str) -> bool {
 /// shapes so degenerate gradients resolve in one place (rows 677, 740).
 fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
     let val = node.attrs.get("fill")?;
-    if val.trim().eq_ignore_ascii_case("none") {
+    if trim_svg_ws(val).eq_ignore_ascii_case("none") {
         return None;
     }
     if let Some(gid) = paint_url_id(val)
@@ -4408,14 +4301,14 @@ fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
 
 fn parse_fill(node: &XmlNode) -> Option<Fill> {
     let val = node.attrs.get("fill")?;
-    if val.trim().eq_ignore_ascii_case("none") {
+    if trim_svg_ws(val).eq_ignore_ascii_case("none") {
         return None;
     }
     let opacity = get_f(node, "fill-opacity", 1.0);
     // `url(#g) <colour>`: the colour is SVG's fallback paint and is the
     // element's own fill; a bare `url(#g)` has none (I1b-2).
     let val = match paint_url_id(val) {
-        Some(_) => val[val.find(')')? + 1..].trim(),
+        Some(_) => trim_svg_ws(&val[val.find(')')? + 1..]),
         None => val.as_str(),
     };
     Some(Fill { color: parse_color(val)?, opacity })
@@ -4423,14 +4316,14 @@ fn parse_fill(node: &XmlNode) -> Option<Fill> {
 
 fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
     let val = node.attrs.get("stroke")?;
-    if val == "none" {
+    if trim_svg_ws(val).eq_ignore_ascii_case("none") {
         return None;
     }
     // `url(#g) <colour>` strokes with a gradient whose WIDTH, caps and joins
     // live on the Stroke, so a bare `url(#g)` still yields one: its colour is
     // the fallback when given, else black (I1b-2).
     let color = match paint_url_id(val) {
-        Some(_) => parse_color(val[val.find(')')? + 1..].trim()).unwrap_or(Color::BLACK),
+        Some(_) => parse_color(trim_svg_ws(&val[val.find(')')? + 1..])).unwrap_or(Color::BLACK),
         None => parse_color(val)?,
     };
     let width = pt(get_f(node, "stroke-width", 1.0));
@@ -4477,7 +4370,7 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
     };
     let miter_limit = get_f(node, "stroke-miterlimit", default_miter_limit());
     let dash_align_anchors = matches!(
-        get_s(node, "data-jas-dash-align-anchors", "").trim(),
+        trim_svg_ws(get_s(node, "data-jas-dash-align-anchors", "")),
         "true" | "1"
     );
     // Arrowheads — round-tripped from the `jas:` namespace (see stroke_attr).
@@ -4929,7 +4822,7 @@ fn read_path_d(d: &str) -> (Vec<PathCommand>, bool) {
 /// and `start`, an absent attribute or anything unknown is the empty default,
 /// so a file that says `start` reads exactly like one that says nothing.
 fn text_anchor_from_attr(v: &str) -> String {
-    match v.trim() {
+    match trim_svg_ws(v) {
         "middle" => "middle".to_string(),
         "end" => "end".to_string(),
         _ => String::new(),
@@ -5172,7 +5065,7 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     }
     let _pop = PopGuard;
 
-    let obb = cp_node.attrs.get("clipPathUnits").map(|s| s.trim()) == Some("objectBoundingBox");
+    let obb = cp_node.attrs.get("clipPathUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox");
     let cp_tf = parse_transform(&cp_node);
     let group_tf = if obb {
         let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
@@ -5202,25 +5095,25 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
         cp_tf
     };
 
-    let parent_clip_rule = cp_node.attrs.get("clip-rule").map(|s| s.trim()).unwrap_or("nonzero");
+    let parent_clip_rule = cp_node.attrs.get("clip-rule").map(|s| trim_svg_ws(s)).unwrap_or("nonzero");
     let shapes: Vec<Element> = {
         let _obb_unit = obb.then(|| UserUnitScope::enter(1.0));
         let mut out = Vec::new();
         for child in &cp_node.children {
-            if child.attrs.get("display").is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
+            if child.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
                 continue;
             }
             if child
                 .attrs
                 .get("visibility")
-                .is_some_and(|v| matches!(v.trim(), "hidden" | "collapse"))
+                .is_some_and(|v| matches!(trim_svg_ws(v), "hidden" | "collapse"))
             {
                 continue;
             }
             let c_rule = child
                 .attrs
                 .get("clip-rule")
-                .map(|s| s.trim())
+                .map(|s| trim_svg_ws(s))
                 .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
                 .unwrap_or(parent_clip_rule);
             let evenodd = c_rule.eq_ignore_ascii_case("evenodd");
@@ -5338,14 +5231,14 @@ fn recolor_alpha_mask_element(elem: Element) -> Element {
 }
 
 fn mask_has_alpha_type(node: &XmlNode) -> bool {
-    if node.attrs.get("mask-type").is_some_and(|v| v.trim().eq_ignore_ascii_case("alpha")) {
+    if node.attrs.get("mask-type").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("alpha")) {
         return true;
     }
     if let Some(style) = node.attrs.get("style") {
         for decl in split_css_declarations(style) {
             if let Some((k, v)) = decl.split_once(':') {
-                if k.trim().eq_ignore_ascii_case("mask-type")
-                    && v.trim().eq_ignore_ascii_case("alpha")
+                if trim_svg_ws(k).eq_ignore_ascii_case("mask-type")
+                    && trim_svg_ws(v).eq_ignore_ascii_case("alpha")
                 {
                     return true;
                 }
@@ -5360,7 +5253,7 @@ fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f6
     if !has_explicit {
         return None;
     }
-    let usu = m_node.attrs.get("maskUnits").map(|s| s.trim()) == Some("userSpaceOnUse");
+    let usu = m_node.attrs.get("maskUnits").map(|s| trim_svg_ws(s)) == Some("userSpaceOnUse");
     let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
     let num_frac = |k: &str, default: f64| -> f64 {
         m_node.attrs.get(k).and_then(|v| parse_svg_number_or_pct(v)).unwrap_or(default)
@@ -5429,16 +5322,16 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
     let _pop = PopGuard;
 
     if force_disabled || is_jas_saved_mask(&m_node) {
-        let clip = jas_attr(&m_node.attrs, "clip").map(|s| s.trim()) != Some("false");
-        let invert = jas_attr(&m_node.attrs, "invert").map(|s| s.trim()) == Some("true");
-        let disabled = force_disabled || jas_attr(&m_node.attrs, "disabled").map(|s| s.trim()) == Some("true");
-        let linked = jas_attr(&m_node.attrs, "linked").map(|s| s.trim()) != Some("false");
+        let clip = jas_attr(&m_node.attrs, "clip").map(|s| trim_svg_ws(s)) != Some("false");
+        let invert = jas_attr(&m_node.attrs, "invert").map(|s| trim_svg_ws(s)) == Some("true");
+        let disabled = force_disabled || jas_attr(&m_node.attrs, "disabled").map(|s| trim_svg_ws(s)) == Some("true");
+        let linked = jas_attr(&m_node.attrs, "linked").map(|s| trim_svg_ws(s)) != Some("false");
         let unlink_transform = parse_matrix_attr(&m_node, "jas:unlink-transform")
             .or_else(|| parse_matrix_attr(&m_node, "urn:jas:1:unlink-transform"));
 
         fn collect_jas_mask_children(node: &XmlNode, out: &mut Vec<Element>) {
             for child in &node.children {
-                match child.attrs.get("data-jas-mask-helper").map(|s| s.trim()) {
+                match child.attrs.get("data-jas-mask-helper").map(|s| trim_svg_ws(s)) {
                     Some("ground" | "bbox") => continue,
                     Some("subtree" | "unlink") => collect_jas_mask_children(child, out),
                     _ => {
@@ -5467,7 +5360,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
     // External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified in
     // Chrome), `<mask>` itself does not take a `transform` attribute; child
     // elements inside `<mask>` carry their own transforms.
-    let obb = m_node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox");
+    let obb = m_node.attrs.get("maskContentUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox");
     let group_tf = if obb {
         let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
         if !(bw > 0.0 && bh > 0.0) {
@@ -5491,10 +5384,10 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
         let _obb_unit = obb.then(|| UserUnitScope::enter(1.0));
         let mut out = Vec::new();
         for child in &m_node.children {
-            if child.attrs.get("display").is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
+            if child.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
                 continue;
             }
-            if child.attrs.get("visibility").is_some_and(|v| matches!(v.trim(), "hidden" | "collapse")) {
+            if child.attrs.get("visibility").is_some_and(|v| matches!(trim_svg_ws(v), "hidden" | "collapse")) {
                 continue;
             }
             if let Some(parsed) = parse_element(child) {
@@ -5611,7 +5504,7 @@ fn soft_symbol_crosses_viewport(node: &XmlNode, wide: f64, tall: f64) -> bool {
 }
 
 fn resolve_vp_clip(node: &XmlNode) -> Option<Mask> {
-    let raw = node.attrs.get(foreign::VP_CLIP).map(|s| s.trim())?;
+    let raw = node.attrs.get(foreign::VP_CLIP).map(|s| trim_svg_ws(s))?;
     if raw == "empty" {
         return Some(Mask {
             subtree: Box::new(Element::Group(GroupElem {
@@ -8028,7 +7921,7 @@ fn parse_stylesheet_into(text: &str, rules: &mut Vec<CssRule>, order: &mut usize
     let mut rest = text.as_str();
     loop {
         loop {
-            rest = rest.trim_start();
+            rest = rest.trim_start_matches(SVG_WS);
             if let Some(after) = rest.strip_prefix("<!--") {
                 rest = after;
             } else if let Some(after) = rest.strip_prefix("-->") {
@@ -8889,7 +8782,7 @@ fn apply_css_only(root: &mut XmlNode) {
         let mut sheets = Vec::new();
         collect_style_sheets(root, &mut sheets);
         for sheet in sheets {
-            if !sheet.trim().is_empty() {
+            if !trim_svg_ws(sheet).is_empty() {
                 parse_stylesheet_into(sheet, &mut rules, &mut order);
             }
         }
@@ -9090,7 +8983,7 @@ const UNREAD_ORDER: &[&str] = &[
 ];
 
 fn unread_extract_url_id(val: &str) -> Option<&str> {
-    let trimmed = val.trim();
+    let trimmed = trim_svg_ws(val);
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
         return None;
     }
@@ -9098,13 +8991,13 @@ fn unread_extract_url_id(val: &str) -> Option<&str> {
     let start = lower.find("url(")? + 4;
     let rest = &trimmed[start..];
     let end = rest.find(')')?;
-    let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    let inner = trim_svg_ws(trim_svg_ws(&rest[..end]).trim_matches(|c| c == '"' || c == '\''));
     inner.strip_prefix('#')
 }
 
 fn unread_has_url(val: Option<&str>) -> bool {
     let Some(v) = val else { return false };
-    let low = v.trim().to_ascii_lowercase();
+    let low = trim_svg_ws(v).to_ascii_lowercase();
     !low.is_empty() && low != "none" && low.contains("url(")
 }
 
@@ -9190,7 +9083,7 @@ fn unread_scan_iterative<'a>(
                 .attrs
                 .get("href")
                 .or_else(|| node.attrs.get("xlink:href"))
-                .map(|s| s.trim())
+                .map(|s| trim_svg_ws(s))
                 .unwrap_or("");
             if let Some(tid) = href.strip_prefix('#') {
                 if let Some(&target) = by_id.get(tid) {
@@ -13127,6 +13020,50 @@ mod tests {
             assert_eq!(saved1, saved2, "{name}: save2 != save1");
         }
     }
+
+    #[test]
+    fn multiline_placed_translucent_text_emits_opaque_tspan_fill_opacity() {
+        let mut te = TextElem::from_string(
+            10.0,
+            20.0,
+            "one\ntwo",
+            "sans-serif",
+            16.0,
+            "normal",
+            "normal",
+            "none",
+            0.0,
+            0.0,
+            Some(Fill { color: Color::rgb(1.0, 0.0, 0.0), opacity: 0.5 }),
+            None,
+            CommonProps::default(),
+        );
+        te.tspans = vec![
+            crate::geometry::tspan::Tspan { id: 0, content: "one\n".into(), ..Default::default() },
+            crate::geometry::tspan::Tspan {
+                id: 1,
+                content: "two".into(),
+                fill: Some(crate::geometry::tspan::TspanFill::Paint(Fill {
+                    color: Color::rgb(0.0, 0.8, 0.0),
+                    opacity: 1.0,
+                })),
+                ..Default::default()
+            },
+        ];
+        let doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![std::rc::Rc::new(Element::Text(te))],
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        let saved1 = document_to_svg(&doc);
+        let saved2 = document_to_svg(&svg_to_document(&saved1));
+        assert!(saved1.contains("jas:lines=\"placed\""), "expected placed lines:\n{saved1}");
+        assert!(saved1.contains("fill=\"rgb(255,0,0)\" fill-opacity=\"0.5\""), "saved1:\n{saved1}");
+        assert!(saved1.contains("<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">"), "saved1:\n{saved1}");
+        assert_eq!(saved1, saved2, "multiline placed translucent text must be save-idempotent");
+    }
 }
 
 /// Root-size units (SVG 1.1 §7.2 / §7.7): the outermost `<svg>`'s
@@ -14585,7 +14522,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 309);
+        assert!(cases.len() >= 321);
         each_twin(cases);
     }
 

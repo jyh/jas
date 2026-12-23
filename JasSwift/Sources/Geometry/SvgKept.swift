@@ -46,7 +46,7 @@ func sayBlend(_ elem: Element, _ out: String, nameEnd: String.Index) -> String {
 /// its wrapping, and a blend mode, and no more.
 func isOurTextStyle(_ style: String) -> Bool {
     style.split(separator: ";").allSatisfy { said in
-        let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
         switch halves[0] {
         case "", "inline-size", "mix-blend-mode": return true
         case "white-space": return halves.last == "pre-wrap"
@@ -57,9 +57,9 @@ func isOurTextStyle(_ style: String) -> Bool {
 
 /// `elem` blending and hidden as its node says.
 func wearKept(_ node: XMLElement, _ elem: Element) -> Element {
-    func says(_ p: String, _ v: String) -> Bool { node.said(p)?.trimmingCharacters(in: .whitespacesAndNewlines) == v }
+    func says(_ p: String, _ v: String) -> Bool { node.said(p).map(trimSvgWs) == v }
     var out = elem
-    if let said = node.said("mix-blend-mode")?.trimmingCharacters(in: .whitespacesAndNewlines),
+    if let said = node.said("mix-blend-mode").map(trimSvgWs),
        let mode = BlendMode(rawValue: said.replacingOccurrences(of: "-", with: "_")), mode != .normal {
         out = out.withCommon(blendMode: mode)
     }
