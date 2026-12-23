@@ -685,12 +685,12 @@ pub(super) fn open_font(node: &mut XmlNode) {
     let mut parts: HashMap<&str, String> = HashMap::from([
         ("font-style", "normal".into()), ("font-weight", "normal".into()), ("font-variant", "initial".into()), ("line-height", "".into()),
     ]);
-    let mut rest = font.trim();
+    let mut rest = trim_svg_ws(&font);
     let size = loop {
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let end = rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len());
         let word = &rest[..end];
         if word.is_empty() { return; }
-        rest = rest[end..].trim_start();
+        rest = rest[end..].trim_start_matches(super::SVG_WS);
         match word {
             "normal" => {}
             "italic" | "oblique" => { parts.insert("font-style", word.into()); }
@@ -837,7 +837,7 @@ struct Opening<'a> {
 impl<'a> Opening<'a> {
     fn target(&self, node: &XmlNode) -> Option<(&'a XmlNode, bool)> {
         let href = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
-        self.named.get(href.trim().strip_prefix('#')?).map(|n| (n.node, n.held))
+        self.named.get(trim_svg_ws(href).strip_prefix('#')?).map(|n| (n.node, n.held))
     }
 
     /// The document will not hold `node`, nor what is in it.
@@ -935,7 +935,7 @@ impl<'a> Opening<'a> {
                                 break;
                             };
                             // A use of a hidden element draws nothing; a live copy of one is drawn.
-                            if target.attrs.get("display").is_some_and(|d| d.trim() == "none") {
+                            if target.attrs.get("display").is_some_and(|d| trim_svg_ws(d) == "none") {
                                 child.attrs.insert("display".into(), "none".into());
                             }
                             if held
@@ -1154,11 +1154,11 @@ fn nothing() -> XmlNode {
 }
 
 /// A value that is no more than the one above it.
-fn takes(v: &str) -> bool { matches!(v.trim(), "inherit" | "unset" | "revert") }
+fn takes(v: &str) -> bool { matches!(trim_svg_ws(v), "inherit" | "unset" | "revert") }
 
 /// Whether `node` declares `transform: inherit`.
 fn inherits_transform(node: &XmlNode) -> bool {
-    node.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| v.trim().eq_ignore_ascii_case("inherit"))
+    node.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit"))
 }
 
 /// A group round one element is that element, wearing what the group wore: a
@@ -2514,7 +2514,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     node.children = chosen.into_iter().collect();
                 }
                 "svg" if !is_root => open_inner_drawing(node, &mut here),
-                "clipPath" if node.attrs.get("clipPathUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
+                "clipPath" if node.attrs.get("clipPathUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") => {
                     here.wide = 1.0;
                     here.tall = 1.0;
                 }
@@ -2523,7 +2523,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                 }
                 "mask" => {
                     settle_place(node, &["x", "y", "width", "height"], &here);
-                    if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") {
+                    if node.attrs.get("maskContentUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") {
                         here.wide = 1.0;
                         here.tall = 1.0;
                     }
@@ -2949,7 +2949,7 @@ fn both_corners(node: &mut XmlNode) {
 }
 
 fn paint_uses_current_color(val: &str) -> bool {
-    let t = val.trim();
+    let t = trim_svg_ws(val);
     if t.eq_ignore_ascii_case("currentcolor") {
         return true;
     }
@@ -2962,7 +2962,7 @@ fn paint_uses_current_color(val: &str) -> bool {
 }
 
 fn resolve_paint_current_color(val: &str, current: &str) -> String {
-    let t = val.trim();
+    let t = trim_svg_ws(val);
     if t.eq_ignore_ascii_case("currentcolor") {
         return current.to_string();
     }
@@ -3302,7 +3302,7 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
     let steps: Vec<f64> = lines.windows(2).map(|w| w[1].y - w[0].y).collect();
     let pitch = steps.iter().copied().fold(f64::INFINITY, f64::min);
     let even = |s: &f64| { let n = (s / pitch).round(); n <= FARTHEST && (s - n * pitch).abs() <= 0.02 * pitch + 0.01 };
-    let mut paints = lines.iter().flat_map(|l| &l.runs).filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named, f64::NAN, font, 16.0, 300.0, 150.0));
+    let mut paints = lines.iter().flat_map(|l| &l.runs).filter(|r| !trim_svg_ws(&r.text).is_empty()).map(|r| paint_of(&r.named, f64::NAN, font, 16.0, 300.0, 150.0));
     let first = paints.next();
     if steps.is_empty() || pitch <= 0.0 || pitch < CLOSEST * font || !steps.iter().all(even) || lines.windows(2).any(|w| (w[1].x - w[0].x).abs() > 0.5)
         || paints.any(|p| Some(&p) != first.as_ref()) { return None; }
@@ -3329,7 +3329,7 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     // keep the authored text and tspan paints verbatim so round-tripping never
     // drops or moves a tspan's explicit fill override.
     if !ours {
-        let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh));
+        let mut paints = runs.iter().filter(|r| !trim_svg_ws(&r.text).is_empty()).map(|r| paint_of(&r.named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh));
         if let Some(first) = paints.next() && paints.all(|p| p == first) {
             for p in PAINT.iter().copied().chain(["color"]) {
                 match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
@@ -3431,7 +3431,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                 TEXT => {
                     let text = std::mem::take(&mut child.text);
                     // The file's indentation is no letter, and takes no place.
-                    let letters = !text.trim().is_empty() || (top.here.keep_spaces && !text.contains('\n'));
+                    let letters = !trim_svg_ws(&text).is_empty() || (top.here.keep_spaces && !text.contains('\n'));
                     out.push(Run {
                         attrs: top.outer.clone().unwrap_or_default(),
                         named: top.here.named.clone(),
@@ -3561,7 +3561,7 @@ fn fold_spaces(runs: &mut [Run], placed: bool) {
     let alone = runs.len() == 1;
     for r in runs.iter_mut() {
         if r.keep_spaces {
-            if r.bare && !alone && !placed && r.text.contains('\n') && r.text.trim().is_empty() { r.text.clear(); }
+            if r.bare && !alone && !placed && r.text.contains('\n') && trim_svg_ws(&r.text).is_empty() { r.text.clear(); }
             if let Some(last) = r.text.chars().last() { after_space = last == ' '; }
             continue;
         }

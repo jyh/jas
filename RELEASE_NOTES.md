@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS/SVG ASCII whitespace trimming across all SVG readers (every app)
+
+**Affects:** Saved SVG drawings containing non-ASCII Unicode whitespace characters (such as U+00A0 NBSP, U+2003 em space, U+2028 line separator, U+0085 NEL, or U+3000 ideographic space) in `<style>` rules, inline `style` declarations, paint/color values, `url()` / `href` references, or SVG presentation and container attributes.
+
+**What changed.** Generic Unicode whitespace trim/split calls (`.strip()`, `.lstrip()`, `.trim()`, `.trimmingCharacters(in: .whitespacesAndNewlines)`) previously stripped non-ASCII Unicode whitespace in CSS rules, declaration values, `!important`, inline styles, paint/color/URL parsing, `display`, `visibility`, `overflow`, `class`, `href`, and clip/mask unit attributes. Chrome and CSS Syntax Level 3 treat only the five ASCII whitespace code points (`U+0020`, `U+0009`, `U+000A`, `U+000C`, `U+000D`) as whitespace and treat non-ASCII whitespace as identifier characters. All three SVG readers (Python, Rust, and Swift) now use ASCII SVG/CSS whitespace trimming throughout.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r756_css_unicode_ws_not_space_in_stylesheet`, `r756_css_unicode_ws_in_inline_style_and_paint_attrs`, `r756_svg_unicode_ws_in_display_overflow_href_and_units`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — Infinite `calc()` angles, finite `calc()` length clamping, and bracket-aware inline style splitting (every app)
 
 **Affects:** Saved SVG drawings using infinite `calc()` angles (such as `rotate(calc(infinity * 1deg))`, `rotate(calc(-infinity * 1deg))`, or `rotate(calc(1deg / 0))`), large finite `calc()` lengths above Blink's layout maximum (`33554428px`), or inline `style` attributes containing an unclosed function before a semicolon (such as `style="width:calc(10px; height:5px"`).

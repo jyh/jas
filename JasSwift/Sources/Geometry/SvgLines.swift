@@ -122,7 +122,7 @@ func takePlacesAway(_ node: XMLElement) {
         guard !isPlace(e) else { return }
         for c in e.children ?? [] where c.kind == .text {
             let words = (c.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
-            if words.contains("\n"), words.allSatisfy(\.isWhitespace) { c.detach() }
+            if words.contains("\n"), words.allSatisfy(isSvgWsChar) { c.detach() }
         }
     }
     stripIndent(node)
