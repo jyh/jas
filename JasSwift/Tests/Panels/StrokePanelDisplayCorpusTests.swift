@@ -19,7 +19,8 @@ private struct DisplayCorpusError: Error, CustomStringConvertible { let descript
 private func displayCorpus() throws -> [String: Any] {
     var dir = URL(fileURLWithPath: #filePath)
     for _ in 0..<4 { dir.deleteLastPathComponent() }
-    let url = dir.appendingPathComponent("test_fixtures/stroke_apply/panel_display.json")
+    let url = dir.appendingPathComponent("test_fixtures")
+        .appendingPathComponent("stroke_apply/panel_display.json")
     guard let dict = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
     else { throw DisplayCorpusError(description: "\(url.path) is no object") }
     return dict
@@ -221,4 +222,17 @@ func theStrokePanelShowsAndEditsTheSelectionsDashes(globals: Bool) throws {
         }
     }
     #expect(bad.isEmpty, "\(bad.count) differences:\n\(bad.joined(separator: "\n"))")
+}
+
+/// `reset_fill_stroke` writes the globals and no panel field: an apply after
+/// one of them must not put the panel's lengths back over it.
+@Test func theStrokePanelShowsAndEditsNothingOverAWriteToTheGlobalAlone() throws {
+    let rig = try DisplayRig(own: try map(displayCorpus()["own"]), strokes: [["dash": [3.0, 1.0]]], globals: true)
+    rig.select(0)
+    let store = rig.model.stateStore
+    for (key, value) in [("stroke_dash_1", 9.0), ("stroke_gap_1", 8.0)] {
+        store.set(key, value)
+        notifyPanelStateChanged(strokePanel, store: store, model: rig.model, edited: key)
+    }
+    #expect([said(store.get("stroke_dash_1")), said(store.get("stroke_gap_1"))] == ["9.0", "8.0"])
 }

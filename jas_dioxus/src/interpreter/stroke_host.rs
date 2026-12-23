@@ -694,9 +694,8 @@ pub(crate) mod display_corpus {
 
     /// Every case, edit and typed sequence; every difference in one message.
     pub(crate) fn run<P: Panel>() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"),
-                           "/../test_fixtures/stroke_apply/panel_display.json");
-        let corpus: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let raw = include_str!(concat!("../../../test_fixtures/", "stroke_apply/panel_display.json"));
+        let corpus: Value = serde_json::from_str(raw).unwrap();
         let part = |k: &str, floor: usize| {
             let rows = corpus[k].as_array().unwrap().clone();
             assert!(rows.len() >= floor, "{k}: {} rows", rows.len());
