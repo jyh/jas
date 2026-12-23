@@ -9862,17 +9862,44 @@ def _is_number_with_unit(node: ET.Element, prop: str, unit: str) -> bool:
     return _settle_is_plain_float(num)
 
 
+def _paints_as_we_do(node: ET.Element) -> bool:
+    """Whether a text or a tspan says its paint in the form our own writer
+    gives it: no `currentColor`, no word of CSS, no unit. Mirrors Rust
+    `foreign::paints_as_we_do`."""
+    def _our_paint(v: str) -> bool:
+        return v == "none" or v.startswith("url(#") or (v.startswith("rgb") and " " not in v and "%" not in v)
+
+    a = node.attrib
+    dashes = a.get("stroke-dasharray", "none")
+    return (
+        all(_our_paint(a.get(p, "none")) for p in ("fill", "stroke"))
+        and all(_is_number_with_unit(node, p, "") for p in (
+            "fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"))
+        and (dashes == "none" or all(_settle_is_plain_float(v) for v in dashes.split(",")))
+        and a.get("stroke-linecap", "butt") in ("butt", "round", "square")
+        and a.get("stroke-linejoin", "miter") in ("miter", "round", "bevel")
+    )
+
+
 def _our_tspans(root: ET.Element) -> bool:
-    stack = [c for c in root if _strip_ns(c.tag) == "tspan"]
-    while stack:
-        c = stack.pop()
+    """Whether the tspans, a text's own or those along its path, say what they
+    say as this app does (TSPAN.md): one beside the other and none in another,
+    with no `style`, and a stroke's properties only beside a stroke."""
+    held = [c for t in root if _strip_ns(t.tag) == "textPath" for c in t]
+    for c in (*root, *held):
+        if _strip_ns(c.tag) != "tspan":
+            continue
         if not (
             _is_number_with_unit(c, "letter-spacing", "em")
             and _is_number_with_unit(c, "line-height", "")
             and (_is_number_with_unit(c, "baseline-shift", "pt") or _is_number_with_unit(c, "baseline-shift", ""))
+            and _paints_as_we_do(c)
+            and "style" not in c.attrib
+            and "class" not in c.attrib
+            and ("stroke" in c.attrib or not any(p in c.attrib for p in _SETTLE_STROKE_PROPS))
+            and not any(_strip_ns(k.tag) == "tspan" for k in c)
         ):
             return False
-        stack.extend(k for k in c if _strip_ns(k.tag) == "tspan")
     return True
 
 
@@ -9893,12 +9920,9 @@ def _text_has_places(node: ET.Element) -> bool:
 
 def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str]) -> bool:
     """Mirror Rust `foreign::is_ours`: our own saved `<text>` keeps spaces."""
-    def _our_paint(v: str) -> bool:
-        return v == "none" or v.startswith("url(#") or (v.startswith("rgb") and " " not in v and "%" not in v)
-
     if not all(p in node.attrib for p in _SETTLE_FOUR):
         return False
-    if not all(_our_paint(node.attrib[p]) for p in ("fill", "stroke")):
+    if not _paints_as_we_do(node):
         return False
     if "class" in node.attrib or _FOREIGN_TEXT_STYLE_ATTR in node.attrib:
         return False

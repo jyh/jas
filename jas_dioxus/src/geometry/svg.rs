@@ -3646,8 +3646,8 @@ fn folds(s: &str) -> bool {
     s.starts_with(' ') || s.ends_with(' ') || s.contains("  ") || s.contains('\t')
 }
 
-/// Emit a single Tspan as an SVG `<tspan ...>content</tspan>` element.
-/// Only overridden attributes are emitted (inherited values are absent).
+/// A range's own stroke as attributes: its paint, and each property in which it
+/// differs from what it would inherit, even at SVG's initial value (TSPAN.md).
 fn tspan_stroke_attrs(
     stroke: &Option<crate::geometry::tspan::TspanStroke>,
     parent_stroke: Option<&Stroke>,
@@ -3746,6 +3746,8 @@ fn tspan_stroke_attrs(
     out
 }
 
+/// Emit a single Tspan as an SVG `<tspan ...>content</tspan>` element.
+/// Only overridden attributes are emitted (inherited values are absent).
 fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
     tspan_svg_in(t, false, None)
 }

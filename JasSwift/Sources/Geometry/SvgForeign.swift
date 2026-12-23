@@ -3152,11 +3152,8 @@ private struct PlacedRuns {
 /// are then taken as they are: the flat text of an old file does not say that
 /// its double spaces and its line ends are meant.
 private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
-    func ourPaint(_ v: String) -> Bool {
-        v == "none" || v.hasPrefix("url(#") || (v.hasPrefix("rgb") && !v.contains { $0 == " " || $0 == "%" })
-    }
-    return paintAndFont.allSatisfy { node.said($0) != nil }
-        && ["fill", "stroke"].allSatisfy { ourPaint(node.said($0) ?? "") }
+    paintAndFont.allSatisfy { node.said($0) != nil }
+        && paintsAsWeDo(node)
         && node.said("class") == nil
         && node.said("style").map(isOurTextStyle) ?? true
         && here.named["dominant-baseline"] == nil
@@ -3165,18 +3162,36 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
         && ourTspans(node)
 }
 
-/// Whether the tspans say their spacing as this app does (TSPAN.md).
-private func ourTspans(_ root: XMLElement) -> Bool {
-    var stack = elements(root).filter { $0.tag == "tspan" }
-    while let c = stack.popLast() {
-        guard isNumber(c, "letter-spacing", "em"),
-              isNumber(c, "line-height", ""),
-              isNumber(c, "baseline-shift", "pt") || isNumber(c, "baseline-shift", "") else {
-            return false
-        }
-        stack.append(contentsOf: elements(c).filter { $0.tag == "tspan" })
+/// Whether a text or a tspan says its paint in the form our own writer gives
+/// it: no `currentColor`, no word of CSS, no unit.
+private func paintsAsWeDo(_ node: XMLElement) -> Bool {
+    func ourPaint(_ v: String) -> Bool {
+        v == "none" || v.hasPrefix("url(#") || (v.hasPrefix("rgb") && !v.unicodeScalars.contains { $0 == " " || $0 == "%" })
     }
-    return true
+    func dashes(_ v: String) -> Bool {
+        v == "none" || v.split(separator: ",", omittingEmptySubsequences: false).allSatisfy { parseSvgNumberStrict(String($0)) != nil }
+    }
+    func oneOf(_ p: String, _ words: [String]) -> Bool { node.said(p).map { words.contains($0) } ?? true }
+    let numbers = ["fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"]
+    return ["fill", "stroke"].allSatisfy { node.said($0).map(ourPaint) ?? true }
+        && numbers.allSatisfy { isNumber(node, $0, "") }
+        && node.said("stroke-dasharray").map(dashes) ?? true
+        && oneOf("stroke-linecap", ["butt", "round", "square"])
+        && oneOf("stroke-linejoin", ["miter", "round", "bevel"])
+}
+
+/// Whether the tspans, a text's own or those along its path, say what they say
+/// as this app does (TSPAN.md): one beside the other and none in another, with
+/// no `style`, and a stroke's properties only beside a stroke.
+private func ourTspans(_ root: XMLElement) -> Bool {
+    let held = elements(root).filter { $0.tag == "textPath" }.flatMap { elements($0) }
+    return (elements(root) + held).filter { $0.tag == "tspan" }.allSatisfy { c in
+        guard isNumber(c, "letter-spacing", "em"), isNumber(c, "line-height", ""),
+              isNumber(c, "baseline-shift", "pt") || isNumber(c, "baseline-shift", ""),
+              paintsAsWeDo(c), c.said("style") == nil, c.said("class") == nil else { return false }
+        return (c.said("stroke") != nil || !strokePropNames.contains { c.said($0) != nil })
+            && !elements(c).contains { $0.tag == "tspan" }
+    }
 }
 
 /// Whether a node says nothing for `p`, or a number and then `unit`.

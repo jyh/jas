@@ -3444,9 +3444,8 @@ struct Line {
 /// words are then taken as they are: the flat text of an old file does not say
 /// that its double spaces and its line ends are meant.
 fn is_ours(node: &XmlNode, here: &Above) -> bool {
-    let our_paint = |v: &str| v == "none" || v.starts_with("url(#") || (v.starts_with("rgb") && !v.contains([' ', '%']));
     FOUR.iter().all(|p| node.attrs.contains_key(*p))
-        && ["fill", "stroke"].iter().all(|p| our_paint(&node.attrs[*p]))
+        && paints_as_we_do(node)
         && !node.attrs.contains_key("class")
         && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s))
         && !here.named.contains_key("dominant-baseline")
@@ -3455,19 +3454,33 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
         && our_tspans(node)
 }
 
-/// Whether the tspans say their spacing as this app does (TSPAN.md).
+/// Whether a text or a tspan says its paint in the form our own writer gives
+/// it: no `currentColor`, no word of CSS, no unit.
+fn paints_as_we_do(node: &XmlNode) -> bool {
+    let our_paint = |v: &str| v == "none" || v.starts_with("url(#") || (v.starts_with("rgb") && !v.contains([' ', '%']));
+    let one_of = |p: &str, words: &[&str]| node.attrs.get(p).is_none_or(|v| words.contains(&v.as_str()));
+    ["fill", "stroke"].iter().all(|p| node.attrs.get(*p).is_none_or(|v| our_paint(v)))
+        && ["fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"].iter().all(|p| is_number(node, p, ""))
+        && node.attrs.get("stroke-dasharray").is_none_or(|v| v == "none" || v.split(',').all(|n| super::parse_svg_number_strict(n).is_some()))
+        && one_of("stroke-linecap", &["butt", "round", "square"])
+        && one_of("stroke-linejoin", &["miter", "round", "bevel"])
+}
+
+/// Whether the tspans, a text's own or those along its path, say what they say
+/// as this app does (TSPAN.md): one beside the other and none in another, with
+/// no `style`, and a stroke's properties only beside a stroke.
 fn our_tspans(root: &XmlNode) -> bool {
-    let mut stack: Vec<&XmlNode> = root.children.iter().filter(|c| strip_ns(&c.tag) == "tspan").collect();
-    while let Some(c) = stack.pop() {
-        if !(is_number(c, "letter-spacing", "em")
+    let held = root.children.iter().filter(|t| strip_ns(&t.tag) == "textPath").flat_map(|t| t.children.iter());
+    root.children.iter().chain(held).filter(|c| strip_ns(&c.tag) == "tspan").all(|c| {
+        is_number(c, "letter-spacing", "em")
             && is_number(c, "line-height", "")
-            && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", "")))
-        {
-            return false;
-        }
-        stack.extend(c.children.iter().filter(|k| strip_ns(&k.tag) == "tspan"));
-    }
-    true
+            && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", ""))
+            && paints_as_we_do(c)
+            && !c.attrs.contains_key("style")
+            && !c.attrs.contains_key("class")
+            && (c.attrs.contains_key("stroke") || !STROKE_PROPS.iter().any(|p| c.attrs.contains_key(*p)))
+            && !c.children.iter().any(|k| strip_ns(&k.tag) == "tspan")
+    })
 }
 
 /// Whether a node says nothing for `p`, or a number and then `unit`.
