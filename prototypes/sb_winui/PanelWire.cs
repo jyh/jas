@@ -2280,8 +2280,10 @@ internal static class KeyWire
     /// `Backspace`, `Enter`, `Escape`, or one character), or null for no name.
     /// Every flag is written; `ctrl` is the command modifier. jas §644/#753: a
     /// key pressed in a focused panel also names that panel's content id, and
-    /// the engine resolves it against the panel's own `keyboard:` rows.</summary>
-    internal static string? Request(string name, bool shift, bool alt, bool ctrl, string? panel = null)
+    /// the engine resolves it against the panel's own `keyboard:` rows. `repeat`
+    /// is written for a key <paramref name="held"/> down, and only then.</summary>
+    internal static string? Request(string name, bool shift, bool alt, bool ctrl, string? panel = null,
+                                    bool held = false)
     {
         if (name.Length == 0) { return null; }
         using var buffer = new System.IO.MemoryStream();
@@ -2295,6 +2297,7 @@ internal static class KeyWire
             w.WriteBoolean("shift", shift);
             w.WriteBoolean("alt", alt);
             w.WriteBoolean("ctrl", ctrl);
+            if (held) { w.WriteBoolean("repeat", true); }
             w.WriteEndObject();
             w.WriteEndObject();
         }
