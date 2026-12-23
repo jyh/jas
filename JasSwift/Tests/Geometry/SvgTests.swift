@@ -3222,7 +3222,9 @@ private func visName(_ v: Visibility) -> String {
 }
 
 /// Rows 638 and 642: `svg_css/spellings.json`, two spellings of one drawing.
-@Test func svgSpellingsCorpus() throws {
+/// Runs `@MainActor`, on the 8 MB stack that File > Open has: some drawings
+/// nest 64 groups, and a thread of the test pool has 512 KB.
+@Test @MainActor func svgSpellingsCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
