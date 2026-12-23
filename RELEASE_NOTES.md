@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — Per-tspan stroke on Text and TextPath (every app)
+
+**Affects:** Saved SVG drawings with `stroke` or `stroke-*` attributes on `<tspan>` elements inside `<text>` or `<textPath>` (including `stroke="none"` inside stroked text, a stroked `<tspan>` inside unstroked text, inherited stroke properties, and explicit resets such as `stroke-dasharray="none"`, `stroke-linecap="butt"`, `stroke-linejoin="miter"`, `stroke-opacity="1"`, `stroke-dashoffset="0"`, or `stroke-miterlimit`), as well as stroked underlines and strike-throughs on text.
+
+**What changed.** `<tspan>` previously had no `stroke` field of its own, so per-range stroke attributes were ignored on open, dropped on save, and never painted. All three ports now store a three-state `Tspan.stroke` (`inherit` / explicit `"none"` / full `Stroke` without arrowheads), resolve SVG per-property inheritance and uniform stroke lifting across differing fills on import, emit every property differing from the parent `<text>` (including explicit SVG initial resets and `stroke-miterlimit`) on save, encode slot 52 in the binary format and additive `"stroke"` in canonical test JSON and clipboard JSON, paint each range's fill then stroke in turn (and fill + stroke underlines before letters and strike-throughs after letters using whoever declared `text-decoration`), and support object-selection Stroke summaries (property by property) and Stroke/Color panel edits per `TSPAN.md`.
+
+**Pinned by:** `test_fixtures/paint/stroked_text.json` (`tspan_own_stroke_in_unstroked_text`, `tspan_stroke_none_in_stroked_text`, `tspan_two_runs_distinct_strokes`, `tspan_stroke_only_hollow`, `tspan_two_runs_overlap_second_over_first`), `test_fixtures/svg_css/spellings.json` (`tspan_stroke_property_inheritance_and_resets`, `tspan_stroke_uniform_lifts_across_differing_fills`, `tspan_stroke_width_without_paint_is_unset_and_nested_inherits`), and `test_fixtures/svg_save/default_attrs_idempotence.json` (`tspan_stroke_*`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — CSS/SVG ASCII whitespace trimming across all SVG readers (every app)
 
 **Affects:** Saved SVG drawings containing non-ASCII Unicode whitespace characters (such as U+00A0 NBSP, U+2003 em space, U+2028 line separator, U+0085 NEL, or U+3000 ideographic space) in `<style>` rules, inline `style` declarations, paint/color values, `url()` / `href` references, or SVG presentation and container attributes.

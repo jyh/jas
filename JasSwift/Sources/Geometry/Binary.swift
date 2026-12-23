@@ -679,12 +679,23 @@ private func packTspan(_ t: Tspan) -> MsgValue {
         optF64(t.jasHyphenateBias),
         optBool(t.jasHyphenateCapitalized),
     ]
-    // Slot 51: three-state per-range fill override (omitted when nil/inherit
-    // so existing binary wire goldens stay byte-identical).
-    if let fill = t.fill {
-        switch fill {
-        case .noFill: arr.append(vstr("none"))
-        case .paint(let f): arr.append(packFill(f))
+    // Slot 51: three-state per-range fill override; Slot 52: three-state
+    // per-range stroke override. Both omitted when nil/inherit so existing
+    // binary wire goldens stay byte-identical.
+    if t.fill != nil || t.stroke != nil {
+        if let fill = t.fill {
+            switch fill {
+            case .noFill: arr.append(vstr("none"))
+            case .paint(let f): arr.append(packFill(f))
+            }
+        } else {
+            arr.append(.nil)
+        }
+    }
+    if let stroke = t.stroke {
+        switch stroke {
+        case .noStroke: arr.append(vstr("none"))
+        case .paint(let s): arr.append(packStroke(s))
         }
     }
     return .array(arr)
@@ -718,6 +729,12 @@ private func unpackTspan(_ v: MsgValue) throws -> Tspan {
     case .string(let s) where s == "none": fill = .noFill
     case let other: fill = try unpackFill(other).map { .paint($0) }
     }
+    let stroke: TspanStroke?
+    switch get(52) {
+    case .nil: stroke = nil
+    case .string(let s) where s == "none": stroke = .noStroke
+    case let other: stroke = try unpackStroke(other).map { .paint($0) }
+    }
     // NOTE: the argument order below must match `Tspan.init`'s declaration
     // order, not the WIRE order -- Swift enforces the former. The wire order is
     // the `get(n)` indices, which are Rust's slot numbers.
@@ -726,6 +743,7 @@ private func unpackTspan(_ v: MsgValue) throws -> Tspan {
         baselineShift: asOptF64(get(2)),
         dx: asOptF64(get(3)),
         fill: fill,
+        stroke: stroke,
         fontFamily: asOptStr(get(4)),
         fontSize: asOptF64(get(5)),
         fontStyle: asOptStr(get(6)),

@@ -27,9 +27,37 @@ pub const STROKE_PANEL: &str = "stroke_panel_content";
 /// do. The engine's scope (`panel_scope::engine_scope_open`) overlays it, so a
 /// `disabled` bind reads the selection's join and a display reads its weight.
 pub fn live_values(doc: &crate::document::document::Document) -> serde_json::Map<String, serde_json::Value> {
+    use crate::document::controller::{
+        StrokeSummary, selection_effective_strokes, selection_stroke_for_panel,
+        selection_stroke_panel_summary, selection_stroke_summary,
+    };
     use serde_json::{json, Value};
     let mut m = serde_json::Map::new();
-    let Some(s) = crate::document::controller::selection_stroke_for_panel(doc) else { return m };
+    let (_, has_text) = selection_effective_strokes(doc);
+    if has_text && matches!(selection_stroke_summary(doc), StrokeSummary::Mixed) {
+        let ps = selection_stroke_panel_summary(doc);
+        m.insert("weight".into(), ps.width.map_or(Value::Null, |w| json!(w)));
+        m.insert("cap".into(), Value::String(ps.linecap.map_or("", |c| match c {
+            LineCap::Butt => "butt", LineCap::Round => "round", LineCap::Square => "square",
+        }).into()));
+        m.insert("join".into(), Value::String(ps.linejoin.map_or("", |j| match j {
+            LineJoin::Miter => "miter", LineJoin::Round => "round", LineJoin::Bevel => "bevel",
+        }).into()));
+        m.insert("miter_limit".into(), ps.miter_limit.map_or(Value::Null, |v| json!(v)));
+        m.insert("align_stroke".into(), Value::String(ps.align.map_or("", |a| match a {
+            StrokeAlign::Center => "center", StrokeAlign::Inside => "inside", StrokeAlign::Outside => "outside",
+        }).into()));
+        m.insert("dashed".into(), ps.dashed.map_or(Value::Null, Value::Bool));
+        m.insert("start_arrowhead".into(), Value::String(ps.start_arrow.map_or("", |a| a.as_str()).into()));
+        m.insert("end_arrowhead".into(), Value::String(ps.end_arrow.map_or("", |a| a.as_str()).into()));
+        m.insert("start_arrowhead_scale".into(), ps.start_arrow_scale.map_or(Value::Null, |v| json!(v)));
+        m.insert("end_arrowhead_scale".into(), ps.end_arrow_scale.map_or(Value::Null, |v| json!(v)));
+        m.insert("arrow_align".into(), Value::String(ps.arrow_align.map_or("", |a| match a {
+            ArrowAlign::CenterAtEnd => "center_at_end", ArrowAlign::TipAtEnd => "tip_at_end",
+        }).into()));
+        return m;
+    }
+    let Some(s) = selection_stroke_for_panel(doc) else { return m };
     m.insert("weight".into(), json!(s.width));
     m.insert("cap".into(), Value::String(match s.linecap {
         LineCap::Butt => "butt", LineCap::Round => "round", LineCap::Square => "square",
@@ -407,6 +435,13 @@ pub fn apply_stroke_panel_to_selection(
         doc.selection.first()
             .and_then(|es| doc.get_element(&es.path))
             .and_then(|e| e.stroke().cloned())
+            .or_else(|| {
+                crate::document::controller::selection_effective_strokes(doc)
+                    .0
+                    .into_iter()
+                    .flatten()
+                    .next()
+            })
     };
     let default_stroke = model.default_stroke.or(app_default);
     // Nothing to build on: no selected stroke and no default.
@@ -622,5 +657,67 @@ mod tests {
         assert_eq!(StrokePanelState::from_store(&store).dash_2, None);
         store.set("stroke_dash_2", json!(4.0));
         assert_eq!(StrokePanelState::from_store(&store).dash_2, Some(4.0));
+    }
+
+    #[test]
+    fn tspan_stroke_live_values_and_panel_apply() {
+        use std::rc::Rc;
+        use crate::document::document::{Document, ElementSelection};
+        use crate::geometry::element::{Color, CommonProps, Element, Fill, LayerElem, TextElem};
+        use crate::geometry::tspan::{Tspan, TspanStroke};
+
+        let mut s_a = Stroke::new(Color::rgb(1.0, 0.0, 0.0), 6.0);
+        s_a.linecap = LineCap::Round;
+        let mut s_b = Stroke::new(Color::rgb(0.0, 0.0, 1.0), 6.0);
+        s_b.linecap = LineCap::Butt;
+
+        let txt = Element::Text(TextElem {
+            x: 10.0, y: 20.0, width: 0.0, height: 0.0,
+            font_size: 16.0, font_family: "Arial".into(),
+            font_weight: "normal".into(), font_style: "normal".into(),
+            text_anchor: String::new(),
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: Some(s_a),
+            common: CommonProps::default(),
+            line_height: String::new(), letter_spacing: String::new(),
+            kerning: String::new(), text_decoration: String::new(),
+            text_transform: String::new(), font_variant: String::new(),
+            baseline_shift: String::new(), vertical_scale: String::new(),
+            horizontal_scale: String::new(), rotate: String::new(),
+            xml_lang: String::new(), aa_mode: String::new(),
+            tspans: vec![
+                Tspan { id: 0, content: "A".into(), ..Tspan::default_tspan() },
+                Tspan { id: 1, content: "B".into(), stroke: Some(TspanStroke::Paint(s_b)), ..Tspan::default_tspan() },
+            ],
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(txt)],
+            isolated_blending: false, knockout_group: false,
+            common: CommonProps { name: Some("L".into()), ..Default::default() },
+            color: None,
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selected_layer: 0,
+            selection: vec![ElementSelection::all(vec![0, 0])],
+            ..Document::default()
+        };
+        let lv = live_values(&doc);
+        assert_eq!(lv.get("weight"), Some(&json!(6.0)), "common width shown");
+        assert_eq!(lv.get("cap"), Some(&json!("")), "differing cap shown empty");
+        assert_eq!(lv.get("join"), Some(&json!("miter")), "common join shown");
+
+        // Applying a cap change sets cap on both ranges while keeping their colours.
+        let mut model = Model::new(doc, None);
+        let mut sp = StrokePanelState::default();
+        sp.cap = "square".into();
+        apply_stroke_panel_to_selection(&mut model, &sp, "cap", None);
+        let Element::Text(after) = model.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        assert_eq!(after.stroke.unwrap().linecap, LineCap::Square);
+        let Some(TspanStroke::Paint(sb_after)) = after.tspans[1].stroke else { panic!() };
+        assert_eq!(sb_after.linecap, LineCap::Square);
+        assert_eq!(sb_after.color, Color::rgb(0.0, 0.0, 1.0));
+        let lv2 = live_values(model.document());
+        assert_eq!(lv2.get("cap"), Some(&json!("square")), "now both ranges agree on square cap");
     }
 }

@@ -65,6 +65,36 @@
    "_doc": "A moved tspan (range-by-range path) is filled and stroked.",
    "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\"><tspan dx=\"0.2em\">I</tspan></text></g>",
    "at": [[40, 100, [255, 255, 255]], [92, 100, [0, 70, 200]], [108, 100, [255, 210, 60]], [124, 100, [0, 70, 200]], [156, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "tspan_own_stroke_in_unstroked_text",
+   "_doc": "A tspan with its own stroke inside an unstroked text draws its stroke (row 754).",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"none\"><tspan stroke=\"rgb(0,170,0)\" stroke-width=\"16\">I</tspan></text></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 170, 0]], [68, 100, [255, 210, 60]], [84, 100, [0, 170, 0]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "tspan_stroke_none_in_stroked_text",
+   "_doc": "A tspan with stroke=none inside a stroked text suppresses the parent stroke (row 754).",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\"><tspan stroke=\"none\">I</tspan></text></g>",
+   "at": [[20, 100, [255, 255, 255]], [48, 100, [255, 255, 255]], [68, 100, [255, 210, 60]], [88, 100, [255, 255, 255]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "tspan_two_runs_distinct_strokes",
+   "_doc": "Two runs with distinct fills and strokes each paint with their own stroke (row 754).",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"20\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\">I<tspan fill=\"rgb(0,180,0)\" stroke=\"rgb(200,0,0)\" stroke-width=\"16\">I</tspan></text></g>",
+   "at": [[32, 100, [0, 70, 200]], [48, 100, [255, 210, 60]], [64, 100, [0, 70, 200]], [88, 100, [200, 0, 0]], [104, 100, [0, 180, 0]], [120, 100, [200, 0, 0]]]
+  },
+  {
+   "name": "tspan_stroke_only_hollow",
+   "_doc": "A tspan with fill=none and its own stroke in an unstroked text draws hollow letters (row 754).",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"none\"><tspan fill=\"none\" stroke=\"rgb(0,170,0)\" stroke-width=\"16\">I</tspan></text></g>",
+   "at": [[20, 100, [255, 255, 255]], [52, 100, [0, 170, 0]], [68, 100, [255, 255, 255]], [84, 100, [0, 170, 0]], [120, 100, [255, 255, 255]]]
+  },
+  {
+   "name": "tspan_two_runs_overlap_second_over_first",
+   "_doc": "Two overlapping runs paint range by range (fill then stroke), so the second run covers the first's wide stroke (row 754).",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" letter-spacing=\"-0.15em\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\">I<tspan fill=\"rgb(0,180,0)\" stroke=\"rgb(200,0,0)\" stroke-width=\"16\">I</tspan></text></g>",
+   "at": [[52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [76, 100, [200, 0, 0]], [92, 100, [0, 180, 0]], [108, 100, [200, 0, 0]]]
   }
  ]
 }

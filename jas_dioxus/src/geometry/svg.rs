@@ -1710,7 +1710,7 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
     }
     if let Some(g) = read("jas:stroke-gradient") {
         elem = crate::geometry::element::with_stroke_gradient(&elem, Some(g));
-    } else if let Some((paint, raw)) = standard("stroke", &elem, is_text) {
+    } else if !is_text && let Some((paint, raw)) = standard("stroke", &elem, false) {
         match paint {
             StdGradientPaint::Gradient(g) => {
                 elem = crate::geometry::element::with_stroke_gradient(&elem, Some(Box::new(g)));
@@ -1973,7 +1973,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let body = if is_flat {
                 words(&e.tspans[0])
             } else {
-                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w, parent_translucent) }).collect()
+                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w, parent_translucent, e.stroke.as_ref()) }).collect()
             };
             // Spaces a reader would fold are kept by saying so.
             let mut space_attr = String::new();
@@ -2046,7 +2046,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             } else {
                 (
                     " xml:space=\"preserve\"".to_string(),
-                    e.tspans.iter().map(|t| tspan_svg_in(t, parent_translucent)).collect::<String>(),
+                    e.tspans.iter().map(|t| tspan_svg_in(t, parent_translucent, e.stroke.as_ref())).collect::<String>(),
                 )
             };
             format!(
@@ -3648,14 +3648,117 @@ fn folds(s: &str) -> bool {
 
 /// Emit a single Tspan as an SVG `<tspan ...>content</tspan>` element.
 /// Only overridden attributes are emitted (inherited values are absent).
-fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
-    tspan_svg_in(t, false)
+fn tspan_stroke_attrs(
+    stroke: &Option<crate::geometry::tspan::TspanStroke>,
+    parent_stroke: Option<&Stroke>,
+) -> String {
+    let Some(st) = stroke else { return String::new() };
+    let s = match st {
+        crate::geometry::tspan::TspanStroke::None => return " stroke=\"none\"".to_string(),
+        crate::geometry::tspan::TspanStroke::Paint(s) => s,
+    };
+    let mut out = format!(" stroke=\"{}\"", color_str(&s.color));
+    let op_str = |op: f64| -> String {
+        if op < 1.0 {
+            let v = fmt(op);
+            if v != "1" {
+                return v;
+            }
+        }
+        "1".to_string()
+    };
+    let dash_str = |st: &Stroke| -> String {
+        if st.dash_len > 0 {
+            st.dash_array().iter().map(|v| fmt(px(*v))).collect::<Vec<_>>().join(",")
+        } else {
+            "none".to_string()
+        }
+    };
+    let doff_str = |v: f64| -> String {
+        if v != 0.0 && v.is_finite() {
+            let d = fmt(px(v));
+            if d != "0" && d != "-0" {
+                return d;
+            }
+        }
+        "0".to_string()
+    };
+    let sw = fmt(px(s.width));
+    let inh_sw = parent_stroke.map(|p| fmt(px(p.width))).unwrap_or_else(|| "1".to_string());
+    if sw != inh_sw {
+        out.push_str(&format!(" stroke-width=\"{sw}\""));
+    }
+    let inh_lc = parent_stroke.map(|p| p.linecap).unwrap_or(LineCap::Butt);
+    if s.linecap != inh_lc {
+        let lc_s = match s.linecap {
+            LineCap::Butt => "butt",
+            LineCap::Round => "round",
+            LineCap::Square => "square",
+        };
+        out.push_str(&format!(" stroke-linecap=\"{lc_s}\""));
+    }
+    let inh_lj = parent_stroke.map(|p| p.linejoin).unwrap_or(LineJoin::Miter);
+    if s.linejoin != inh_lj {
+        let lj_s = match s.linejoin {
+            LineJoin::Miter => "miter",
+            LineJoin::Round => "round",
+            LineJoin::Bevel => "bevel",
+        };
+        out.push_str(&format!(" stroke-linejoin=\"{lj_s}\""));
+    }
+    let so = op_str(s.opacity);
+    let inh_so = parent_stroke.map(|p| op_str(p.opacity)).unwrap_or_else(|| "1".to_string());
+    if so != inh_so {
+        out.push_str(&format!(" stroke-opacity=\"{so}\""));
+    }
+    let sd = dash_str(s);
+    let inh_sd = parent_stroke.map(dash_str).unwrap_or_else(|| "none".to_string());
+    if sd != inh_sd {
+        out.push_str(&format!(" stroke-dasharray=\"{sd}\""));
+    }
+    let sdo = doff_str(s.dash_offset);
+    let inh_sdo = parent_stroke.map(|p| doff_str(p.dash_offset)).unwrap_or_else(|| "0".to_string());
+    if sdo != inh_sdo {
+        out.push_str(&format!(" stroke-dashoffset=\"{sdo}\""));
+    }
+    let sm = fmt(s.miter_limit);
+    let inh_sm = parent_stroke.map(|p| fmt(p.miter_limit)).unwrap_or_else(|| "4".to_string());
+    if parent_stroke.is_none() || sm != inh_sm {
+        out.push_str(&format!(" stroke-miterlimit=\"{sm}\""));
+    }
+    let inh_daa = parent_stroke.map(|p| p.dash_align_anchors).unwrap_or(false);
+    if s.dash_align_anchors != inh_daa {
+        out.push_str(if s.dash_align_anchors {
+            " data-jas-dash-align-anchors=\"true\""
+        } else {
+            " data-jas-dash-align-anchors=\"false\""
+        });
+    }
+    let inh_al = parent_stroke.map(|p| p.align).unwrap_or(StrokeAlign::Center);
+    if s.align != inh_al {
+        let al_s = match s.align {
+            StrokeAlign::Center => "center",
+            StrokeAlign::Inside => "inside",
+            StrokeAlign::Outside => "outside",
+        };
+        out.push_str(&format!(" jas:stroke-align=\"{al_s}\""));
+    }
+    out
 }
 
-/// [`tspan_svg`] with explicit knowledge of whether the parent `<text>` emits
-/// a non-1 `fill-opacity` (TSPAN.md SVG serialization).
-fn tspan_svg_in(t: &crate::geometry::tspan::Tspan, parent_translucent: bool) -> String {
-    tspan_svg_around(t, &escape_xml(&t.content), parent_translucent)
+fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
+    tspan_svg_in(t, false, None)
+}
+
+/// [`tspan_svg`] inside its text: whether the parent `<text>` emits a non-1
+/// `fill-opacity`, and the stroke the range would inherit from it (TSPAN.md
+/// SVG serialization).
+fn tspan_svg_in(
+    t: &crate::geometry::tspan::Tspan,
+    parent_translucent: bool,
+    parent_stroke: Option<&Stroke>,
+) -> String {
+    tspan_svg_around(t, &escape_xml(&t.content), parent_translucent, parent_stroke)
 }
 
 /// [`tspan_svg`] around its content already written as XML.
@@ -3663,6 +3766,7 @@ fn tspan_svg_around(
     t: &crate::geometry::tspan::Tspan,
     body: &str,
     parent_translucent: bool,
+    parent_stroke: Option<&Stroke>,
 ) -> String {
     let mut attrs = String::new();
     match &t.fill {
@@ -3679,6 +3783,9 @@ fn tspan_svg_around(
                 attrs.push_str(" fill-opacity=\"1\"");
             }
         }
+    }
+    if t.stroke.is_some() {
+        attrs.push_str(&tspan_stroke_attrs(&t.stroke, parent_stroke));
     }
     if let Some(v) = &t.font_family {
         attrs.push_str(&format!(" font-family=\"{}\"", escape_xml(&family_to_css(v))));
@@ -3872,7 +3979,7 @@ pub fn tspans_from_svg_fragment(svg: &str) -> Option<Vec<crate::geometry::tspan:
         .children
         .iter()
         .filter(|c| strip_ns(&c.tag) == "tspan")
-        .flat_map(parse_tspan)
+        .flat_map(|c| parse_tspan(c, None))
         .enumerate()
         .map(|(idx, mut t)| { t.id = idx as u32; t })
         .collect();
@@ -3926,12 +4033,210 @@ fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill>
     None
 }
 
-fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
+fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
+    let val = node.attrs.get("stroke")?;
+    if trim_svg_ws(val).eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let mut stop_alpha = 1.0f64;
+    let color = if let Some(gid) = paint_url_id(val) {
+        if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid).cloned()) {
+            match resolve_std_gradient(&def, None, false) {
+                StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
+                    stop_alpha = sa;
+                    c
+                }
+                StdGradientPaint::Empty => return None,
+                StdGradientPaint::Fallback | StdGradientPaint::Gradient(_) => {
+                    let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                    if fb.is_empty() || fb.eq_ignore_ascii_case("none") {
+                        return None;
+                    }
+                    parse_color(fb)?
+                }
+            }
+        } else {
+            let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+            if fb.is_empty() || fb.eq_ignore_ascii_case("none") {
+                return None;
+            }
+            parse_color(fb)?
+        }
+    } else {
+        parse_color(val)?
+    };
+    let mut st = parse_stroke(node)?;
+    st.color = color;
+    st.opacity *= stop_alpha;
+    Some(st)
+}
+
+fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<crate::geometry::tspan::TspanStroke> {
+    const ATTRS: &[&str] = &[
+        "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+        "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+        "stroke-dashoffset", "data-jas-dash-align-anchors",
+    ];
+    let has_any = ATTRS.iter().any(|k| node.attrs.contains_key(*k))
+        || jas_attr(&node.attrs, "stroke-align").is_some();
+    if !has_any {
+        return None;
+    }
+    let mut stop_alpha = 1.0f64;
+    let color = if let Some(val) = node.attrs.get("stroke") {
+        if trim_svg_ws(val).eq_ignore_ascii_case("none") {
+            return Some(crate::geometry::tspan::TspanStroke::None);
+        }
+        if let Some(gid) = paint_url_id(val) {
+            if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid).cloned()) {
+                match resolve_std_gradient(&def, None, false) {
+                    StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
+                        stop_alpha = sa;
+                        c
+                    }
+                    StdGradientPaint::Empty => {
+                        return parent_stroke.map(|_| crate::geometry::tspan::TspanStroke::None);
+                    }
+                    StdGradientPaint::Fallback | StdGradientPaint::Gradient(_) => {
+                        let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                        match (!fb.is_empty() && !fb.eq_ignore_ascii_case("none")).then(|| parse_color(fb)).flatten() {
+                            Some(c) => c,
+                            None => return parent_stroke.map(|_| crate::geometry::tspan::TspanStroke::None),
+                        }
+                    }
+                }
+            } else {
+                let fb = val.find(')').map(|end| trim_svg_ws(&val[end + 1..])).unwrap_or("");
+                match (!fb.is_empty() && !fb.eq_ignore_ascii_case("none")).then(|| parse_color(fb)).flatten() {
+                    Some(c) => c,
+                    None => {
+                        if is_valid_paint_value(val) {
+                            return parent_stroke.map(|_| crate::geometry::tspan::TspanStroke::None);
+                        }
+                        parent_stroke?.color
+                    }
+                }
+            }
+        } else {
+            match parse_color(val) {
+                Some(c) => c,
+                None => parent_stroke?.color,
+            }
+        }
+    } else {
+        parent_stroke?.color
+    };
+
+    let width = if node.attrs.contains_key("stroke-width") {
+        pt(get_f(node, "stroke-width", 1.0))
+    } else {
+        parent_stroke.map(|p| p.width).unwrap_or_else(|| pt(1.0))
+    };
+    let linecap = if let Some(v) = node.attrs.get("stroke-linecap") {
+        match v.as_str() {
+            "round" => LineCap::Round,
+            "square" => LineCap::Square,
+            _ => LineCap::Butt,
+        }
+    } else {
+        parent_stroke.map(|p| p.linecap).unwrap_or(LineCap::Butt)
+    };
+    let linejoin = if let Some(v) = node.attrs.get("stroke-linejoin") {
+        match v.as_str() {
+            "round" => LineJoin::Round,
+            "bevel" => LineJoin::Bevel,
+            _ => LineJoin::Miter,
+        }
+    } else {
+        parent_stroke.map(|p| p.linejoin).unwrap_or(LineJoin::Miter)
+    };
+    let base_op = if node.attrs.contains_key("stroke-opacity") {
+        get_f(node, "stroke-opacity", 1.0)
+    } else {
+        parent_stroke.map(|p| p.opacity).unwrap_or(1.0)
+    };
+    let opacity = base_op * stop_alpha;
+    let (dash_pattern, dash_len) = if let Some(raw) = node.attrs.get("stroke-dasharray") {
+        let mut arr = [0.0f64; 6];
+        let mut n = 0usize;
+        if !trim_svg_ws(raw).eq_ignore_ascii_case("none")
+            && let Some(toks) = split_comma_wsp(raw)
+        {
+            for tok in toks {
+                match parse_svg_number_strict(tok) {
+                    Some(v) => {
+                        if n < 6 {
+                            arr[n] = pt(v);
+                            n += 1;
+                        }
+                    }
+                    None => { n = 0; break; }
+                }
+            }
+        }
+        (arr, n as u8)
+    } else if let Some(p) = parent_stroke {
+        (p.dash_pattern, p.dash_len)
+    } else {
+        ([0.0; 6], 0)
+    };
+    let dash_offset = if node.attrs.contains_key("stroke-dashoffset") {
+        let raw = get_f(node, "stroke-dashoffset", 0.0);
+        if raw.is_finite() && raw != 0.0 { pt(raw) } else { 0.0 }
+    } else {
+        parent_stroke.map(|p| p.dash_offset).unwrap_or(0.0)
+    };
+    let miter_limit = if node.attrs.contains_key("stroke-miterlimit") {
+        get_f(node, "stroke-miterlimit", default_miter_limit())
+    } else {
+        parent_stroke.map(|p| p.miter_limit).unwrap_or_else(default_miter_limit)
+    };
+    let dash_align_anchors = if let Some(v) = node.attrs.get("data-jas-dash-align-anchors") {
+        let s = trim_svg_ws(v);
+        s == "true" || s == "1"
+    } else {
+        parent_stroke.map(|p| p.dash_align_anchors).unwrap_or(false)
+    };
+    let align = if let Some(v) = jas_attr(&node.attrs, "stroke-align") {
+        match v.as_str() {
+            "inside" => StrokeAlign::Inside,
+            "outside" => StrokeAlign::Outside,
+            _ => StrokeAlign::Center,
+        }
+    } else {
+        parent_stroke.map(|p| p.align).unwrap_or(StrokeAlign::Center)
+    };
+    let resolved = Stroke {
+        color,
+        width,
+        linecap,
+        linejoin,
+        miter_limit,
+        align,
+        dash_pattern,
+        dash_len,
+        dash_offset,
+        dash_align_anchors,
+        start_arrow: Arrowhead::None,
+        end_arrow: Arrowhead::None,
+        start_arrow_scale: 100.0,
+        end_arrow_scale: 100.0,
+        arrow_align: ArrowAlign::TipAtEnd,
+        opacity,
+    };
+    if parent_stroke == Some(&resolved) {
+        return None;
+    }
+    Some(crate::geometry::tspan::TspanStroke::Paint(resolved))
+}
+
+fn parse_tspan(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Vec<crate::geometry::tspan::Tspan> {
     use crate::geometry::tspan::Tspan;
     let base = Tspan {
         id: 0,
         content: node.text.clone(),
         fill: parse_tspan_fill(node),
+        stroke: parse_tspan_stroke(node, parent_stroke),
         font_family: node.attrs.get("font-family").map(|v| family_from_css(v)),
         font_size: node
             .attrs
@@ -5023,12 +5328,20 @@ fn normalize_clip_element(elem: Element, clip_rule_evenodd: bool) -> Element {
         Element::Text(mut t) => {
             t.fill = white_fill;
             t.stroke = None;
+            for ts in &mut t.tspans {
+                ts.fill = None;
+                ts.stroke = None;
+            }
             t.common = clean_common(t.common);
             Element::Text(t)
         }
         Element::TextPath(mut tp) => {
             tp.fill = white_fill;
             tp.stroke = None;
+            for ts in &mut tp.tspans {
+                ts.fill = None;
+                ts.stroke = None;
+            }
             tp.common = clean_common(tp.common);
             Element::TextPath(tp)
         }
@@ -5219,11 +5532,27 @@ fn recolor_alpha_mask_element(elem: Element) -> Element {
         Element::Text(mut t) => {
             t.fill = t.fill.map(whiten_fill);
             t.stroke = t.stroke.map(whiten_stroke);
+            for ts in &mut t.tspans {
+                if let Some(crate::geometry::tspan::TspanFill::Paint(f)) = ts.fill {
+                    ts.fill = Some(crate::geometry::tspan::TspanFill::Paint(whiten_fill(f)));
+                }
+                if let Some(crate::geometry::tspan::TspanStroke::Paint(s)) = ts.stroke {
+                    ts.stroke = Some(crate::geometry::tspan::TspanStroke::Paint(whiten_stroke(s)));
+                }
+            }
             Element::Text(t)
         }
         Element::TextPath(mut tp) => {
             tp.fill = tp.fill.map(whiten_fill);
             tp.stroke = tp.stroke.map(whiten_stroke);
+            for ts in &mut tp.tspans {
+                if let Some(crate::geometry::tspan::TspanFill::Paint(f)) = ts.fill {
+                    ts.fill = Some(crate::geometry::tspan::TspanFill::Paint(whiten_fill(f)));
+                }
+                if let Some(crate::geometry::tspan::TspanStroke::Paint(s)) = ts.stroke {
+                    ts.stroke = Some(crate::geometry::tspan::TspanStroke::Paint(whiten_stroke(s)));
+                }
+            }
             Element::TextPath(tp)
         }
         Element::Live(lv) => Element::Live(lv),
@@ -5992,6 +6321,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         .iter()
                         .filter(|c| strip_ns(&c.tag) == "tspan")
                         .collect();
+                    let tp_stroke = parse_text_stroke(node);
                     let tspans = if tp_tspan_children.is_empty() {
                         vec![crate::geometry::tspan::Tspan {
                             content: child.text.clone(),
@@ -6001,7 +6331,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         tp_tspan_children
                             .iter()
                             .enumerate()
-                            .flat_map(|(_, c)| parse_tspan(c))
+                            .flat_map(|(_, c)| parse_tspan(c, tp_stroke.as_ref()))
                             .enumerate()
                             .map(|(idx, mut t)| { t.id = idx as u32; t })
                             .collect()
@@ -6027,7 +6357,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         vertical_scale: v_scale.clone(),
                         kerning: kerning.clone(),
                         fill: parse_text_fill(node),
-                        stroke: parse_stroke(node),
+                        stroke: tp_stroke,
                         common,
                     }));
                 }
@@ -6036,6 +6366,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             // Tspan children of a <text> element — if present, they are the
             // authoritative content; node.text (the inter-tspan whitespace
             // that XML collected into one field) is discarded.
+            let text_stroke = parse_text_stroke(node);
             let text_tspan_children: Vec<&XmlNode> = node
                 .children
                 .iter()
@@ -6049,7 +6380,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             } else {
                 text_tspan_children
                     .iter()
-                    .flat_map(|c| parse_tspan(c))
+                    .flat_map(|c| parse_tspan(c, text_stroke.as_ref()))
                     .enumerate()
                     .map(|(idx, mut t)| { t.id = idx as u32; t })
                     .collect()
@@ -6100,7 +6431,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                 width: tw,
                 height: th,
                 fill: parse_text_fill(node),
-                stroke: parse_stroke(node),
+                stroke: text_stroke,
                 common,
             }))
         }
@@ -11578,6 +11909,24 @@ mod tests {
                 color: Color::rgb(1.0, 0.0, 0.0),
                 opacity: 0.5,
             })),
+            stroke: Some(crate::geometry::tspan::TspanStroke::Paint(Stroke {
+                color: Color::rgb(0.0, 0.0, 1.0),
+                width: 3.0,
+                linecap: LineCap::Round,
+                linejoin: LineJoin::Bevel,
+                miter_limit: 6.0,
+                align: StrokeAlign::Inside,
+                dash_pattern: [6.0, 3.0, 0.0, 0.0, 0.0, 0.0],
+                dash_len: 2,
+                dash_offset: 1.5,
+                dash_align_anchors: true,
+                start_arrow: Arrowhead::None,
+                end_arrow: Arrowhead::None,
+                start_arrow_scale: 100.0,
+                end_arrow_scale: 100.0,
+                arrow_align: ArrowAlign::TipAtEnd,
+                opacity: 0.75,
+            })),
             font_family: Some("Helvetica".into()),
             font_size: Some(12.0),
             font_style: Some("italic".into()),
@@ -11644,12 +11993,14 @@ mod tests {
         assert_eq!(Tspan { id: t.id, ..saved.tspans[0].clone() }, t, "saved: {}", document_to_svg(&doc));
         // And ONE field alone on a text's only tspan, which the writer could
         // otherwise take for an override-free flat text: each survives.
-        let alone: [(&str, Tspan); 5] = [
+        let alone: [(&str, Tspan); 7] = [
             ("baseline shift", Tspan { content: "W".into(), baseline_shift: Some(-2.0), ..Tspan::default_tspan() }),
             ("all caps", Tspan { content: "W".into(), text_transform: Some("uppercase".into()), ..Tspan::default_tspan() }),
             ("language", Tspan { content: "W".into(), xml_lang: Some("de".into()), ..Tspan::default_tspan() }),
             ("fill paint", Tspan { content: "W".into(), fill: Some(crate::geometry::tspan::TspanFill::Paint(Fill::new(Color::rgb(1.0, 0.0, 0.0)))), ..Tspan::default_tspan() }),
             ("fill none", Tspan { content: "W".into(), fill: Some(crate::geometry::tspan::TspanFill::None), ..Tspan::default_tspan() }),
+            ("stroke paint", Tspan { content: "W".into(), stroke: Some(crate::geometry::tspan::TspanStroke::Paint(Stroke::new(Color::rgb(0.0, 1.0, 0.0), 3.0))), ..Tspan::default_tspan() }),
+            ("stroke none", Tspan { content: "W".into(), stroke: Some(crate::geometry::tspan::TspanStroke::None), ..Tspan::default_tspan() }),
         ];
         for (name, one) in alone {
             let d = svg_to_document(&tspan_svg_doc(&tspan_svg(&one)));

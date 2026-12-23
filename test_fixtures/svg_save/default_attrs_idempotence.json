@@ -216,6 +216,44 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.5\">H<tspan fill=\"none\">N</tspan></text></svg>",
       "forbid": ["fill-opacity=\"1\""],
       "require": ["<tspan fill=\"none\">N</tspan>"]
+    },
+    {
+      "name": "tspan_stroke_in_unstroked_text_saves_and_reopens",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"70\"><text x=\"10\" y=\"50\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\">H<tspan fill=\"none\" stroke=\"#00aa00\" stroke-width=\"6\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["<tspan fill=\"none\" stroke=\"rgb(0,170,0)\" stroke-width=\"6\" stroke-miterlimit=\"4\">N</tspan>"]
+    },
+    {
+      "name": "tspan_stroke_none_in_stroked_text_saves_and_reopens",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"70\"><text x=\"10\" y=\"50\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\" stroke=\"#0000ff\" stroke-width=\"4\">H<tspan stroke=\"none\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["<tspan stroke=\"none\">N</tspan>"]
+    },
+    {
+      "name": "tspan_stroke_resets_inherited_dashes_cap_join_opacity_offset_miter",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"70\"><text x=\"10\" y=\"50\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\" stroke=\"#0000ff\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-opacity=\"0.5\" stroke-dasharray=\"6 3\" stroke-dashoffset=\"2\" stroke-miterlimit=\"10\">H<tspan stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-opacity=\"1\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" stroke-miterlimit=\"4\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": [
+        "stroke=\"rgb(0,0,255)\"",
+        "stroke-linecap=\"butt\"",
+        "stroke-linejoin=\"miter\"",
+        "stroke-opacity=\"1\"",
+        "stroke-dasharray=\"none\"",
+        "stroke-dashoffset=\"0\"",
+        "stroke-miterlimit=\"4\""
+      ]
+    },
+    {
+      "name": "tspan_stroke_inherits_parent_width_without_repeating_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"70\"><text x=\"10\" y=\"50\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\" stroke=\"#000000\" stroke-width=\"6\">H<tspan stroke=\"#ff0000\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["<tspan stroke=\"rgb(255,0,0)\">N</tspan>"]
+    },
+    {
+      "name": "tspan_stroke_in_text_path_saves_and_reopens",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"80\"><defs><path id=\"p\" d=\"M10,50 L220,50\"/></defs><text font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\" stroke=\"#0000ff\" stroke-width=\"4\" stroke-dasharray=\"4 2\"><textPath href=\"#p\" path=\"M10,50 L220,50\">H<tspan stroke=\"#ff0000\" stroke-dasharray=\"none\">N</tspan></textPath></text></svg>",
+      "forbid": [],
+      "require": ["<tspan stroke=\"rgb(255,0,0)\" stroke-dasharray=\"none\">N</tspan>"]
     }
   ]
 }

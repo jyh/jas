@@ -3785,3 +3785,50 @@ private func visName(_ v: Visibility) -> String {
     #expect(saved1.contains("<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">"))
     #expect(saved1 == saved2)
 }
+
+@Test func tspanStrokeThreeStateRoundTripAndMerge() throws {
+    let red = Stroke(color: Color(r: 1, g: 0, b: 0, a: 1), width: 6.0,
+                     linecap: .round, linejoin: .bevel, miterLimit: 6.0,
+                     dashPattern: [6.0, 3.0], dashOffset: 3.0, opacity: 0.5)
+    let blue = Stroke(color: Color(r: 0, g: 0, b: 1, a: 1), width: 3.0)
+    let parent = Stroke(color: Color(r: 0, g: 0, b: 0, a: 1), width: 3.0)
+    let a = Tspan(id: 0, content: "a", stroke: nil)
+    let b = Tspan(id: 1, content: "b", stroke: .noStroke)
+    let c = Tspan(id: 2, content: "c", stroke: .paint(red))
+    let d = Tspan(id: 3, content: "d", stroke: .paint(blue))
+    let e = Tspan(id: 4, content: "e", stroke: .paint(blue))
+    #expect(a.effectiveStroke(parent) == parent)
+    #expect(b.effectiveStroke(parent) == nil)
+    #expect(c.effectiveStroke(parent) == red)
+    #expect(!b.hasNoOverrides)
+    #expect(!c.hasNoOverrides)
+    let merged = mergeTspans([a, b, c, d, e])
+    #expect(merged.count == 4)
+    #expect(merged[1].stroke == .noStroke)
+    #expect(merged[3].content == "de" && merged[3].stroke == .paint(blue))
+
+    let clip = tspansToJsonClipboard([a, b, c])
+    let clipBack = tspansFromJsonClipboard(clip)
+    #expect(clipBack?.map(\.stroke) == [nil, .noStroke, .paint(red)])
+
+    let txt = Text(x: 10, y: 20, tspans: [a, b, c],
+                   fill: Fill(color: .black), stroke: parent)
+    let doc = Document(layers: [Layer(children: [.text(txt)])])
+    let svgBack = svgToDocument(documentToSvg(doc))
+    guard case .text(let st) = svgBack.layers[0].children[0] else {
+        Issue.record("expected Text after SVG round-trip"); return
+    }
+    #expect(st.tspans.map(\.stroke) == [nil, .noStroke, .paint(red)])
+
+    let jsonBack = testJsonToDocument(documentToTestJson(doc))
+    guard case .text(let jt) = jsonBack.layers[0].children[0] else {
+        Issue.record("expected Text after JSON round-trip"); return
+    }
+    #expect(jt.tspans.map(\.stroke) == [nil, .noStroke, .paint(red)])
+
+    let binBack = try binaryToDocument(documentToBinary(doc))
+    guard case .text(let bt) = binBack.layers[0].children[0] else {
+        Issue.record("expected Text after binary round-trip"); return
+    }
+    #expect(bt.tspans.map(\.stroke) == [nil, .noStroke, .paint(red)])
+}

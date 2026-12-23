@@ -5032,9 +5032,15 @@ fn every_stroked_text_case_strokes_its_letters_on_the_seam() {
             let fills = count(|c| matches!(c, Command::FillPath { .. }));
             let strokes = count(|c| matches!(c, Command::StrokePath { .. }));
             let runs = count(|c| matches!(c, Command::DrawTextRun { .. }));
-            let has_fill = name.as_str() != "stroke_only";
-            assert!(strokes >= 1 && runs == 0 && (fills >= 1) == has_fill,
-                "{name}: fills {fills}, strokes {strokes}, runs {runs}: {:?}", rec.commands());
+            let has_fill = !matches!(name.as_str(), "stroke_only" | "tspan_stroke_only_hollow");
+            let has_stroke = name.as_str() != "tspan_stroke_none_in_stroked_text";
+            if has_stroke {
+                assert!(strokes >= 1 && runs == 0 && (fills >= 1) == has_fill,
+                    "{name}: fills {fills}, strokes {strokes}, runs {runs}: {:?}", rec.commands());
+            } else {
+                assert!(strokes == 0 && (fills >= 1 || runs >= 1),
+                    "{name}: expected unstroked fill, got fills {fills}, strokes {strokes}, runs {runs}: {:?}", rec.commands());
+            }
         }
     }));
 }
@@ -5098,4 +5104,66 @@ fn a_flat_turned_letter_of_several_characters_is_drawn_whole() {
         _ => None,
     }).collect();
     assert_eq!((drawn, at), (vec!["e\u{301}", "क्षि", "x"], vec![0.0, after.0, after.1]), "{:?}", rec.commands());
+}
+
+/// Row 754 (TSPAN.md): per-tspan strokes paint fill-then-stroke per range,
+/// underlines paint (fill + stroke) before letters, and strike-throughs paint
+/// (fill + stroke) after letters using whoever declared `text-decoration`.
+#[test]
+fn tspan_stroke_paints_per_range_and_strokes_decorations_in_order() {
+    use crate::text_measure::{on_a_page, page_measurer, with_test_outliner};
+    use crate::{geometry::element::Color, painter::Brush};
+    let red = Color::rgb(1.0, 0.0, 0.0);
+    let green = Color::rgb(0.0, 1.0, 0.0);
+    let blue = Color::rgb(0.0, 0.0, 1.0);
+    let yellow = Color::rgb(1.0, 1.0, 0.0);
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120">
+        <text x="10" y="60" font-family="Arial" font-size="40" fill="rgb(255,255,0)" stroke="rgb(0,0,255)" stroke-width="4" text-decoration="underline">A<tspan fill="rgb(0,255,0)" stroke="rgb(255,0,0)" stroke-width="6" text-decoration="line-through">B</tspan></text>
+    </svg>"#;
+    let doc = crate::geometry::svg::svg_to_document(svg);
+    let mut rec = RecordingPainter::new();
+    with_test_outliner(fake_outline, || on_a_page(page_measurer, || {
+        for layer in &doc.layers {
+            emit_element(&mut rec, layer, 1.0);
+        }
+    }));
+    // Collect (kind, color) sequence of FillPath / StrokePath commands.
+    let seq: Vec<(&str, Color)> = rec.commands().iter().filter_map(|c| match c {
+        Command::FillPath { brush: Brush::Solid(col), .. } => Some(("fill", *col)),
+        Command::StrokePath { brush: Brush::Solid(col), .. } => Some(("stroke", *col)),
+        _ => None,
+    }).collect();
+    // Order must be:
+    // 1) Underline bar for A (parent declared text-decoration="underline" -> yellow fill + blue stroke)
+    // 2) Range A letters (yellow fill + blue stroke)
+    // 3) Range B letters (green fill + red stroke)
+    // 4) Strike-through bar for B (tspan declared text-decoration="line-through" -> green fill + red stroke)
+    assert_eq!(
+        seq,
+        vec![
+            ("fill", yellow), ("stroke", blue),
+            ("fill", yellow), ("stroke", blue),
+            ("fill", green), ("stroke", red),
+            ("fill", green), ("stroke", red),
+        ],
+        "unexpected paint order: {seq:?}"
+    );
+
+    // TextPath per-tspan stroke: parent has blue stroke, second tspan has red stroke, third has none.
+    let tp_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120">
+        <defs><path id="p" d="M10,60 L280,60"/></defs>
+        <text font-family="Arial" font-size="30" fill="rgb(255,255,0)" stroke="rgb(0,0,255)" stroke-width="4"><textPath href="#p">A<tspan stroke="rgb(255,0,0)">B</tspan><tspan stroke="none">C</tspan></textPath></text>
+    </svg>"##;
+    let tp_doc = crate::geometry::svg::svg_to_document(tp_svg);
+    let mut tp_rec = RecordingPainter::new();
+    with_test_outliner(fake_outline, || on_a_page(page_measurer, || {
+        for layer in &tp_doc.layers {
+            emit_element(&mut tp_rec, layer, 1.0);
+        }
+    }));
+    let tp_strokes: Vec<Color> = tp_rec.commands().iter().filter_map(|c| match c {
+        Command::StrokePath { brush: Brush::Solid(col), .. } => Some(*col),
+        _ => None,
+    }).collect();
+    assert_eq!(tp_strokes, vec![blue, red], "TextPath per-tspan strokes: {tp_strokes:?}");
 }

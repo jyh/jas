@@ -697,3 +697,52 @@ class TestTspanFillThreeStates:
         assert [t.fill for t in svg_back.layers[0].children[0].tspans] == [None, TSPAN_FILL_NONE, red]
         json_back = test_json_to_document(document_to_test_json(doc))
         assert [t.fill for t in json_back.layers[0].children[0].tspans] == [None, TSPAN_FILL_NONE, red]
+
+    def test_tspan_stroke_three_state_merge_clipboard_binary_svg_and_json(self):
+        from dataclasses import replace
+        from geometry.binary import binary_to_document, document_to_binary
+        from geometry.element import Fill, LineCap, LineJoin, RgbColor, Stroke, Text
+        from geometry.svg import document_to_svg, svg_to_document
+        from geometry.test_json import document_to_test_json, test_json_to_document
+        from geometry.tspan import (
+            TSPAN_STROKE_NONE, default_tspan, merge, merge_tspan_overrides,
+            tspans_from_json_clipboard, tspans_to_json_clipboard,
+        )
+        from document.document import Document, Layer
+
+        red = Stroke(RgbColor(1.0, 0.0, 0.0, 1.0), width=6.0, linecap=LineCap.ROUND,
+                     linejoin=LineJoin.BEVEL, miter_limit=6.0, dash_pattern=(6.0, 3.0),
+                     dash_offset=3.0, opacity=0.5)
+        blue = Stroke(RgbColor(0.0, 0.0, 1.0, 1.0), width=3.0)
+        parent = Stroke(RgbColor(0.0, 0.0, 0.0, 1.0), width=3.0)
+        a = replace(default_tspan(), id=0, content="a", stroke=None)
+        b = replace(default_tspan(), id=1, content="b", stroke=TSPAN_STROKE_NONE)
+        c = replace(default_tspan(), id=2, content="c", stroke=red)
+        d = replace(default_tspan(), id=3, content="d", stroke=blue)
+        e = replace(default_tspan(), id=4, content="e", stroke=blue)
+        assert a.effective_stroke(parent) == parent
+        assert b.effective_stroke(parent) is None
+        assert c.effective_stroke(parent) == red
+        assert not b.has_no_overrides()
+        assert not c.has_no_overrides()
+        merged = merge([a, b, c, d, e])
+        assert len(merged) == 4
+        assert merged[0].stroke is None
+        assert merged[1].stroke == TSPAN_STROKE_NONE
+        assert merged[2].stroke == red
+        assert merged[3].content == "de" and merged[3].stroke == blue
+        assert merge_tspan_overrides(a, c).stroke == red
+        clip = tspans_to_json_clipboard([a, b, c])
+        back_clip = tspans_from_json_clipboard(clip)
+        assert back_clip is not None
+        assert [t.stroke for t in back_clip] == [None, TSPAN_STROKE_NONE, red]
+
+        txt = Text(x=10, y=20, content="abc", tspans=(a, b, c),
+                   fill=Fill(RgbColor(0.0, 0.0, 0.0, 1.0), 1.0), stroke=parent)
+        doc = Document(layers=(Layer(children=(txt,)),))
+        svg_back = svg_to_document(document_to_svg(doc))
+        assert [t.stroke for t in svg_back.layers[0].children[0].tspans] == [None, TSPAN_STROKE_NONE, red]
+        json_back = test_json_to_document(document_to_test_json(doc))
+        assert [t.stroke for t in json_back.layers[0].children[0].tspans] == [None, TSPAN_STROKE_NONE, red]
+        bin_back = binary_to_document(document_to_binary(doc))
+        assert [t.stroke for t in bin_back.layers[0].children[0].tspans] == [None, TSPAN_STROKE_NONE, red]

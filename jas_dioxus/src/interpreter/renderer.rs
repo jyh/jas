@@ -1013,7 +1013,7 @@ fn set_app_state_field(
                     tab.model.default_stroke = Some(recolor_stroke(tab.model.default_stroke, color));
                     if !tab.model.document().selection.is_empty() {
                         tab.model.with_txn(|m| {
-                            crate::document::controller::Controller::map_selection_stroke(
+                            crate::document::controller::Controller::map_selection_stroke_color(
                                 m, |s| Some(recolor_stroke(s, color)));
                         });
                     }

@@ -446,12 +446,20 @@ fn pack_tspan(t: &crate::geometry::tspan::Tspan) -> Value {
         opt_f64(t.jas_hyphenate_bias),
         opt_bool(t.jas_hyphenate_capitalized),
     ];
-    // Slot 51: three-state per-range fill override (omitted when None/inherit
-    // so existing binary wire goldens stay byte-identical).
-    if let Some(fill) = &t.fill {
-        arr.push(match fill {
-            crate::geometry::tspan::TspanFill::None => vstr("none"),
-            crate::geometry::tspan::TspanFill::Paint(f) => pack_fill(&Some(*f)),
+    // Slot 51: three-state per-range fill override; Slot 52: three-state
+    // per-range stroke override. Both omitted when None/inherit so existing
+    // binary wire goldens stay byte-identical.
+    if t.fill.is_some() || t.stroke.is_some() {
+        arr.push(match &t.fill {
+            None => Value::Nil,
+            Some(crate::geometry::tspan::TspanFill::None) => vstr("none"),
+            Some(crate::geometry::tspan::TspanFill::Paint(f)) => pack_fill(&Some(*f)),
+        });
+    }
+    if let Some(stroke) = &t.stroke {
+        arr.push(match stroke {
+            crate::geometry::tspan::TspanStroke::None => vstr("none"),
+            crate::geometry::tspan::TspanStroke::Paint(s) => pack_stroke(&Some(*s)),
         });
     }
     Value::Array(arr)
@@ -487,12 +495,20 @@ fn unpack_tspan(v: &Value) -> Result<crate::geometry::tspan::Tspan, String> {
         }
         other => unpack_fill(other)?.map(crate::geometry::tspan::TspanFill::Paint),
     };
+    let stroke = match get(52) {
+        Value::Nil => None,
+        Value::String(s) if s.as_str() == Some("none") => {
+            Some(crate::geometry::tspan::TspanStroke::None)
+        }
+        other => unpack_stroke(other)?.map(crate::geometry::tspan::TspanStroke::Paint),
+    };
     Ok(Tspan {
         id,
         content,
         baseline_shift: as_opt_f64(get(2))?,
         dx: as_opt_f64(get(3))?,
         fill,
+        stroke,
         font_family: as_opt_str(get(4))?,
         font_size: as_opt_f64(get(5))?,
         font_style: as_opt_str(get(6))?,
@@ -2407,6 +2423,24 @@ mod tests {
             fill: Some(crate::geometry::tspan::TspanFill::Paint(Fill {
                 color: Color::rgb(1.0, 0.0, 0.0),
                 opacity: 0.75,
+            })),
+            stroke: Some(crate::geometry::tspan::TspanStroke::Paint(Stroke {
+                color: Color::rgb(0.0, 0.5, 1.0),
+                width: 3.5,
+                linecap: LineCap::Round,
+                linejoin: LineJoin::Bevel,
+                miter_limit: 6.0,
+                align: StrokeAlign::Center,
+                dash_pattern: [4.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+                dash_len: 2,
+                dash_offset: 1.0,
+                dash_align_anchors: true,
+                start_arrow: Arrowhead::None,
+                end_arrow: Arrowhead::None,
+                start_arrow_scale: 100.0,
+                end_arrow_scale: 100.0,
+                arrow_align: ArrowAlign::TipAtEnd,
+                opacity: 0.5,
             })),
             font_family: Some("Georgia".to_string()), font_size: Some(13.5),
             font_style: Some("italic".to_string()),

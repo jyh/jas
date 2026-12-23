@@ -311,8 +311,10 @@ def _pack_tspan(t) -> list:
         t.jas_hyphenate_bias,
         t.jas_hyphenate_capitalized,
     ]
-    if t.fill is not None:
-        arr.append("none" if t.fill == "none" else _pack_fill(t.fill))
+    if t.fill is not None or t.stroke is not None:
+        arr.append(None if t.fill is None else ("none" if t.fill == "none" else _pack_fill(t.fill)))
+    if t.stroke is not None:
+        arr.append("none" if t.stroke == "none" else _pack_stroke(t.stroke))
     return arr
 
 
@@ -338,12 +340,20 @@ def _unpack_tspan(v):
         fill = "none"
     else:
         fill = _unpack_fill(fill_raw)
+    stroke_raw = get(52)
+    if stroke_raw is None:
+        stroke = None
+    elif stroke_raw == "none":
+        stroke = "none"
+    else:
+        stroke = _unpack_stroke(stroke_raw)
     return Tspan(
         id=int(get(0) or 0),
         content=get(1) or "",
         baseline_shift=get(2),
         dx=get(3),
         fill=fill,
+        stroke=stroke,
         font_family=get(4),
         font_size=get(5),
         font_style=get(6),

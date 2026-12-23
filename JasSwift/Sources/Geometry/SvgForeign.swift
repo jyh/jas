@@ -3129,6 +3129,7 @@ private struct Run {
     var bare: Bool
     var keepSpaces: Bool
     var at = Place()
+    var font: Double = 16.0
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -3353,22 +3354,64 @@ private func joinLines(_ lines: inout [PlacedRuns], _ font: Double) -> Double? {
     return pitch
 }
 
+private let strokePropNames = [
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+]
+
+private let strokeInitialValues: [String: String] = [
+    "stroke-width": "1",
+    "stroke-opacity": "1",
+    "stroke-linecap": "butt",
+    "stroke-linejoin": "miter",
+    "stroke-miterlimit": "4",
+    "stroke-dasharray": "none",
+    "stroke-dashoffset": "0",
+]
+
+private func strokeKey(_ paint: [String: String]) -> [String?]? {
+    guard let st = paint["stroke"], trimSvgWs(st).lowercased() != "none" else { return nil }
+    return strokePropNames.map { paint[$0] }
+}
+
 /// Write the runs and everything they take from above as this app writes a text.
 private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run], _ ours: Bool) {
     let diagonal = here.diagonal
     var named = here.named
     var runs = runs
     if !ours {
-        let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh) }
-        if let first = paints.first, paints.allSatisfy({ $0 == first }) {
-            for p in paintNames + ["color"] { named[p] = first[p] }
+        let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named, diagonal, $0.font, here.rootFont, here.rootVw, here.rootVh) }
+        if let first = paints.first {
+            if paints.dropFirst().allSatisfy({ $0 == first }) {
+                for p in paintNames + ["color"] { named[p] = first[p] }
+            } else {
+                func fillKey(_ p: [String: String]) -> [String?] {
+                    let f = p["fill"]
+                    let op = (f?.lowercased() == "none") ? nil : p["fill-opacity"]
+                    return [f, op]
+                }
+                let fk0 = fillKey(first)
+                if paints.dropFirst().allSatisfy({ fillKey($0) == fk0 }) {
+                    for p in ["fill", "fill-opacity", "fill-rule"] { named[p] = first[p] }
+                }
+                let sk0 = strokeKey(first)
+                if paints.dropFirst().allSatisfy({ strokeKey($0) == sk0 }) {
+                    if sk0 == nil {
+                        for p in strokePropNames { named.removeValue(forKey: p) }
+                        if here.named["stroke"] != nil { named["stroke"] = "none" }
+                    } else {
+                        for p in strokePropNames { named[p] = first[p] }
+                    }
+                }
+            }
         }
     }
     if named["fill"] == nil { named["fill"] = black }
     if !ours {
         let textPaint = paintOf(named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+        let textSk = strokeKey(textPaint)
         for i in runs.indices {
-            let rp = paintOf(runs[i].named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+            let rp = paintOf(runs[i].named, diagonal, runs[i].font, here.rootFont, here.rootVw, here.rootVh)
             let sameFill = rp["fill"] == textPaint["fill"] && rp["fill-opacity"] == textPaint["fill-opacity"]
             if sameFill {
                 runs[i].attrs.removeValue(forKey: "fill")
@@ -3381,6 +3424,25 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
                     runs[i].attrs["fill-opacity"] = op
                 } else {
                     runs[i].attrs.removeValue(forKey: "fill-opacity")
+                }
+                runs[i].bare = false
+            }
+            let rSk = strokeKey(rp)
+            if rSk == textSk {
+                for p in strokePropNames { runs[i].attrs.removeValue(forKey: p) }
+            } else if rSk == nil {
+                for p in strokePropNames { runs[i].attrs.removeValue(forKey: p) }
+                runs[i].attrs["stroke"] = "none"
+                runs[i].bare = false
+            } else {
+                for p in strokePropNames {
+                    if let v = rp[p] {
+                        runs[i].attrs[p] = v
+                    } else if textPaint[p] != nil, let initVal = strokeInitialValues[p] {
+                        runs[i].attrs[p] = initVal
+                    } else {
+                        runs[i].attrs.removeValue(forKey: p)
+                    }
                 }
                 runs[i].bare = false
             }
@@ -3454,7 +3516,7 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
             let done = stack.removeLast()
             // An empty tspan of the text's own: a paragraph mark.
             if done.emitEmpty && out.count == done.beforeLen {
-                out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces))
+                out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces, font: done.here.font))
             }
             continue
         }
@@ -3468,7 +3530,7 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
             // The file's indentation is no letter, and takes no place.
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
-                           at: letters ? next : Place()))
+                           at: letters ? next : Place(), font: here.font))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && trimSvgWs(disp).lowercased() == "none" {

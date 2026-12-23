@@ -155,52 +155,19 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     }
 
     // ── Stroke panel overrides ──────────────────────────────
-    // Read cap/join/width from the selected element; fall back to panel state.
-    let sel_stroke = st.tab().and_then(|tab| {
-        crate::document::controller::selection_stroke_for_panel(tab.model.document())
-    });
+    // Seed from panel defaults, then overlay the shared `stroke_host::live_values`
+    // derivation so the web dock and engine always agree key-for-key (including
+    // property-by-property empty fields on mixed per-tspan text strokes).
     let sp = &st.stroke_panel;
-    if let Some(ref s) = sel_stroke {
-        m.insert("weight".into(), serde_json::json!(s.width));
-        m.insert("cap".into(), J::String(match s.linecap {
-            crate::geometry::element::LineCap::Butt => "butt",
-            crate::geometry::element::LineCap::Round => "round",
-            crate::geometry::element::LineCap::Square => "square",
-        }.into()));
-        m.insert("join".into(), J::String(match s.linejoin {
-            crate::geometry::element::LineJoin::Miter => "miter",
-            crate::geometry::element::LineJoin::Round => "round",
-            crate::geometry::element::LineJoin::Bevel => "bevel",
-        }.into()));
-        // Arrowheads reflect the selection too — the shape, the scale and the
-        // alignment are rendered geometry the user reads off the canvas,
-        // exactly like weight/cap/join. Without this the Scale field showed
-        // its own default (100) while the element carried another value, so
-        // the head rendered a size the panel never displayed and committing
-        // the shown value silently JUMPED it (ARROWSCALE; JYH 2026-07-25). The
-        // field-scoped APPLY is unchanged: an edit still writes only its own
-        // group, so a truthful display cannot leak the other arrow attrs.
-        m.insert("start_arrowhead".into(), J::String(s.start_arrow.as_str().into()));
-        m.insert("end_arrowhead".into(), J::String(s.end_arrow.as_str().into()));
-        m.insert("start_arrowhead_scale".into(), serde_json::json!(s.start_arrow_scale));
-        m.insert("end_arrowhead_scale".into(), serde_json::json!(s.end_arrow_scale));
-        m.insert("arrow_align".into(), J::String(match s.arrow_align {
-            crate::geometry::element::ArrowAlign::CenterAtEnd => "center_at_end",
-            crate::geometry::element::ArrowAlign::TipAtEnd => "tip_at_end",
-        }.into()));
-    } else {
-        m.insert("weight".into(), serde_json::json!(
-            st.app_default_stroke.map(|s| s.width).unwrap_or(1.0)));
-        m.insert("cap".into(), J::String(sp.cap.clone()));
-        m.insert("join".into(), J::String(sp.join.clone()));
-        // Nothing selected: the panel shows its own arrowhead defaults (the
-        // new-element settings), the same fallback weight/cap/join use.
-        m.insert("start_arrowhead".into(), J::String(sp.start_arrowhead.clone()));
-        m.insert("end_arrowhead".into(), J::String(sp.end_arrowhead.clone()));
-        m.insert("start_arrowhead_scale".into(), serde_json::json!(sp.start_arrowhead_scale));
-        m.insert("end_arrowhead_scale".into(), serde_json::json!(sp.end_arrowhead_scale));
-        m.insert("arrow_align".into(), J::String(sp.arrow_align.clone()));
-    }
+    m.insert("weight".into(), serde_json::json!(
+        st.app_default_stroke.map(|s| s.width).unwrap_or(1.0)));
+    m.insert("cap".into(), J::String(sp.cap.clone()));
+    m.insert("join".into(), J::String(sp.join.clone()));
+    m.insert("start_arrowhead".into(), J::String(sp.start_arrowhead.clone()));
+    m.insert("end_arrowhead".into(), J::String(sp.end_arrowhead.clone()));
+    m.insert("start_arrowhead_scale".into(), serde_json::json!(sp.start_arrowhead_scale));
+    m.insert("end_arrowhead_scale".into(), serde_json::json!(sp.end_arrowhead_scale));
+    m.insert("arrow_align".into(), J::String(sp.arrow_align.clone()));
     m.insert("miter_limit".into(), serde_json::json!(sp.miter_limit));
     m.insert("align_stroke".into(), J::String(sp.align.clone()));
     m.insert("dashed".into(), J::Bool(sp.dashed));
@@ -210,6 +177,9 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     m.insert("gap_2".into(), sp.gap_2.map_or(J::Null, |v| serde_json::json!(v)));
     m.insert("dash_3".into(), sp.dash_3.map_or(J::Null, |v| serde_json::json!(v)));
     m.insert("gap_3".into(), sp.gap_3.map_or(J::Null, |v| serde_json::json!(v)));
+    if let Some(tab) = st.tab() {
+        m.extend(crate::interpreter::stroke_host::live_values(tab.model.document()));
+    }
     // link_arrowhead_scale is a UI-only flag (not an element attribute), so it
     // stays panel-state even under a selection.
     m.insert("link_arrowhead_scale".into(), J::Bool(sp.link_arrowhead_scale));
