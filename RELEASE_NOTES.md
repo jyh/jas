@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — SVG stylesheets: `@media`, `@supports`, `@layer`, `@scope`, CSS Nesting, and `<style media/type>` (every app)
+
+**Affects:** Saved SVG drawings using `<style media="...">`, `<style type="...">`, `@media`, `@supports`, `@layer` (with sublayers, reversed `!important` layer ordering, and `revert-layer`), `@scope` (explicit, donut `to (...)`, implicit, and scope proximity), or CSS Nesting (including `&`, implicit descendant/leading combinators, mixed declaration/rule ordering, and nested at-rules).
+
+**What changed.** Previously, `@media`, `@supports`, `@layer`, `@scope`, and nested CSS rules were skipped whole, and `<style media="print">` or non-CSS `<style type="text/x">` sheets were applied unconditionally. All three SVG readers (Python, Rust, and Swift) now filter `<style>` by exact ASCII `type` (`""`/`text/css`) and `media` query list, evaluate `@media` (types, Kleene 3-valued logic, range and plain features against the SVG viewport with 16 px initial `em`/`rem`), `@supports` (declarations, custom properties, `and`/`or`/`not`, and `selector()`), `@layer` (document-wide layer order, sublayers, reversed `!important` precedence, and `revert-layer`), `@scope` (start/limit matching, `:scope`/`&`, implicit parent scope, and cascade proximity), and CSS Nesting matching Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r742_style_media_and_type_attrs`, `r742_at_media_types_features_ranges_logic`, `r742_at_media_viewport_vs_viewbox`, `r742_at_supports_decls_logic_and_selector`, `r742_at_layer_ordering_sublayers_important_and_revert`, `r742_css_nesting_selectors_specificity_and_order`, `r742_css_nesting_with_at_rules`, `r742_at_scope_donut_implicit_and_proximity`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — CSS/SVG ASCII whitespace trimming across all SVG readers (every app)
 
 **Affects:** Saved SVG drawings containing non-ASCII Unicode whitespace characters (such as U+00A0 NBSP, U+2003 em space, U+2028 line separator, U+0085 NEL, or U+3000 ideographic space) in `<style>` rules, inline `style` declarations, paint/color values, `url()` / `href` references, or SVG presentation and container attributes.
