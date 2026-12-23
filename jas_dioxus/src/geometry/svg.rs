@@ -1788,7 +1788,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 "{}<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}>{}</text>\n",
                 indent,
                 fmt(px(e.x)), fmt(px(svg_y)),
-                escape_xml(&e.font_family), fmt(px(e.font_size)),
+                escape_xml(&family_to_css(&e.font_family)), fmt(px(e.font_size)),
                 fw_attr, fst_attr, td_attr, tt_attr, fv_attr, bs_attr,
                 lh_attr, ls_attr, lang_attr, aa_attr,
                 rotate_attr, hs_attr, vs_attr, kern_attr,
@@ -1857,7 +1857,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 "{}<text{}{} font-family=\"{}\" font-size=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}><textPath path=\"{}\"{}{}>{}</textPath></text>\n",
                 indent,
                 fill_attrs(&e.fill), stroke_attrs(&e.stroke),
-                escape_xml(&e.font_family), fmt(px(e.font_size)),
+                escape_xml(&family_to_css(&e.font_family)), fmt(px(e.font_size)),
                 fw_attr, fst_attr, td_attr, tt_attr, fv_attr, bs_attr,
                 lh_attr, ls_attr, lang_attr, aa_attr,
                 rotate_attr, hs_attr, vs_attr, kern_attr,
@@ -3445,7 +3445,7 @@ fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
         }
     }
     if let Some(v) = &t.font_family {
-        attrs.push_str(&format!(" font-family=\"{}\"", escape_xml(v)));
+        attrs.push_str(&format!(" font-family=\"{}\"", escape_xml(&family_to_css(v))));
     }
     if let Some(v) = t.font_size {
         attrs.push_str(&format!(" font-size=\"{}\"", fmt(px(v))));
@@ -3690,7 +3690,7 @@ fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
         id: 0,
         content: node.text.clone(),
         fill: parse_tspan_fill(node),
-        font_family: node.attrs.get("font-family").cloned(),
+        font_family: node.attrs.get("font-family").map(|v| family_from_css(v)),
         font_size: node
             .attrs
             .get("font-size")
@@ -5806,7 +5806,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             }))
         }
         "text" => {
-            let ff = get_s(node, "font-family", "sans-serif").to_string();
+            let ff = family_from_css(get_s(node, "font-family", "sans-serif"));
             // A CSS px is one user unit, so `16px` and `12pt` read as `16`
             // does; a relative size (`em`, `%`) keeps the default.
             let fs = pt(node.attrs.get("font-size").and_then(|s| absolute_length_px(s)).unwrap_or(16.0));
@@ -6652,6 +6652,69 @@ fn is_valid_css_ident(tok: &str) -> bool {
         }
     }
     true
+}
+
+/// The names of a family's list, each with the spaces around it. A comma inside a
+/// name in quotes parts nothing, and a quote opens a string only where a name begins:
+/// the apostrophe of a name saved bare is a letter of it.
+fn family_items(families: &str) -> Vec<&str> {
+    let b = families.as_bytes();
+    let (mut items, mut start, mut i, mut fresh) = (vec![], 0, 0, true);
+    while i < b.len() {
+        match b[i] {
+            b'\'' | b'"' if fresh => {
+                i = css_string_end(families, i);
+                fresh = false;
+                continue;
+            }
+            b',' => {
+                items.push(&families[start..i]);
+                start = i + 1;
+                fresh = true;
+            }
+            c if !is_svg_ws_char(c as char) => fresh = false,
+            _ => {}
+        }
+        i += 1;
+    }
+    items.push(&families[start..]);
+    items
+}
+
+/// A family as a file says it (row 707): a name that CSS cannot take bare
+/// (`Source Sans 3`, `.SF NS`, `inherit`) stands in quotes, for a browser refuses the
+/// whole list otherwise and draws its default face. The others stand as they are.
+fn family_to_css(families: &str) -> String {
+    let said = |item: &str| {
+        let name = trim_svg_ws(item);
+        if name.is_empty() || is_valid_css_font_family(name) { return item.to_string(); }
+        let quote = if name.contains('\'') && !name.contains('"') { "\"" } else { "'" };
+        let inside = name.replace('\\', "\\\\").replace(quote, &format!("\\{quote}"));
+        item.replacen(name, &format!("{quote}{inside}{quote}"), 1)
+    };
+    family_items(families).into_iter().map(said).collect::<Vec<_>>().join(",")
+}
+
+/// The family that [`family_to_css`] said: quotes come off a name that could not stand
+/// without them. They stay on any other (`'Arial'` is the file's own choice, `'serif'`
+/// a face of that name), and round a comma, which would make it two.
+fn family_from_css(families: &str) -> String {
+    let bare = |said: &str| -> Option<String> {
+        let quote = said.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+        let mut inside = said.strip_prefix(quote)?.strip_suffix(quote)?.chars();
+        let mut name = String::new();
+        while let Some(c) = inside.next() {
+            if c == quote { return None; }
+            name.push(if c == '\\' { inside.next().filter(|c| matches!(c, '\\' | '\'' | '"'))? } else { c });
+        }
+        let two = name.contains(',') || name != trim_svg_ws(&name) || name.is_empty() || name.starts_with(['\'', '"']);
+        (!two && !is_valid_css_font_family(&name)).then_some(name)
+    };
+    let read = |item: &str| {
+        let said = trim_svg_ws(item);
+        bare(said).map_or_else(|| item.to_string(), |name| item.replacen(said, &name, 1))
+    };
+    family_items(families).into_iter().map(read).collect::<Vec<_>>().join(",")
 }
 
 fn is_valid_css_font_family(raw: &str) -> bool {
@@ -12640,6 +12703,40 @@ mod clip_path_and_mask_save_tests {
         let cases = data["cases"].as_array().expect("cases array");
         assert!(cases.len() >= 153);
         each_twin(cases);
+    }
+
+    /// Row 707: a name CSS cannot take bare is saved in quotes, and read without them,
+    /// in a text, a range of a text and a type on a path.
+    #[test]
+    fn family_names_corpus() {
+        use crate::geometry::test_json::{document_to_test_json, test_json_to_document};
+        use serde_json::Value;
+        let data: Value = serde_json::from_str(include_str!(concat!("../../../test_fixtures/", "svg_css/family_names.json"))).unwrap();
+        let (saved, read) = (data["saved"].as_array().unwrap(), data["read"].as_array().unwrap());
+        assert!(saved.len() >= 23 && read.len() >= 10);
+        let in_family = |attribute: &str| {
+            let f = escape_xml(attribute);
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text x="1" y="20" font-size="12" font-family="{f}">Hi</text><text x="1" y="40" font-size="12" font-family="Courier">a<tspan font-family="{f}">b</tspan></text><text font-size="12" font-family="{f}"><textPath path="M0,60 L90,60">Hi</textPath></text></svg>"#)
+        };
+        let plain = document_to_test_json(&svg_to_document(&in_family("Zzz")));
+        assert_eq!(plain.matches("\"Zzz\"").count(), 3);
+        let wearing = |family: &Value| plain.replace("\"Zzz\"", &family.to_string());
+        let same = |svg: &str, family: &Value| {
+            let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+            parse(&document_to_test_json(&svg_to_document(svg))) == parse(&wearing(family))
+        };
+        let mut wrong = vec![];
+        for c in read {
+            if !same(&in_family(c["attribute"].as_str().unwrap()), &c["family"]) { wrong.push(format!("read {c}")); }
+        }
+        for c in saved {
+            let svg = document_to_svg(&test_json_to_document(&wearing(&c["family"])));
+            let said: Vec<String> = svg.split(" font-family=\"").skip(1).map(|s| s[..s.find('"').unwrap()]
+                .replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")).filter(|v| v != "Courier").collect();
+            if said != vec![c["attribute"].as_str().unwrap(); 3] { wrong.push(format!("saved {c}: {said:?}")); }
+            if !same(&svg, &c["family"]) { wrong.push(format!("saved and opened {c}")); }
+        }
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]

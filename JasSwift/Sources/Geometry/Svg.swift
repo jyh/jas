@@ -543,7 +543,7 @@ private func tspanSvg(_ t: Tspan, around body: String) -> String {
         }
     }
     if let v = t.fontFamily {
-        attrs += " font-family=\"\(escapeXml(v))\""
+        attrs += " font-family=\"\(escapeXml(familyToCss(v)))\""
     }
     if let v = t.fontSize {
         attrs += " font-size=\"\(fmt(px(v)))\""
@@ -1464,7 +1464,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let spaceAttr = (!isFlat || placed != nil || folds(v.content) ? " xml:space=\"preserve\"" : "")
             + (placed != nil ? " \(svgLinesMark)=\"placed\"" : "")
         return "\(indent)<text x=\"\(fmt(px(v.x)))\" y=\"\(fmt(px(svgY)))\"" +
-            " font-family=\"\(escapeXml(v.fontFamily))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
+            " font-family=\"\(escapeXml(familyToCss(v.fontFamily)))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
             "\(areaAttrs)" +
             "\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
@@ -1495,7 +1495,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             tpSpaceAttr = " xml:space=\"preserve\""
         }
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
-            " font-family=\"\(escapeXml(v.fontFamily))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
+            " font-family=\"\(escapeXml(familyToCss(v.fontFamily)))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
             "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))>" +
             "<textPath path=\"\(d)\"" +
@@ -2484,7 +2484,7 @@ private func parseTspan(_ node: XMLElement) -> [Tspan] {
 
 private func parseTspanLayout(_ node: XMLElement) -> [Tspan] {
     let content = svgOwnText(node)
-    let fontFamily = node.attribute(forName: "font-family")?.stringValue
+    let fontFamily = node.attribute(forName: "font-family")?.stringValue.map(familyFromCss)
     let fontSize = (node.attribute(forName: "font-size")?.stringValue)
         .flatMap(absoluteLengthPx).map(toPt)
     let fontWeight = node.attribute(forName: "font-weight")?.stringValue
@@ -4013,7 +4013,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
 
     case "text":
         let textFill = parseTextFill(elem)
-        let ff = elem.attribute(forName: "font-family")?.stringValue ?? "sans-serif"
+        let ff = familyFromCss(elem.attribute(forName: "font-family")?.stringValue ?? "sans-serif")
         // A CSS px is one user unit, so `16px` and `12pt` read as `16` does;
         // a relative size (`em`, `%`) keeps the default. Mirrors Rust.
         let fs = toPt((elem.attribute(forName: "font-size")?.stringValue).flatMap(absoluteLengthPx) ?? 16.0)
@@ -5502,6 +5502,80 @@ private func isValidCssIdent(_ tok: String) -> Bool {
         }
     }
     return true
+}
+
+/// The names of a family's list, each with the spaces around it. A comma inside a
+/// name in quotes parts nothing, and a quote opens a string only where a name begins:
+/// the apostrophe of a name saved bare is a letter of it.
+private func familyItems(_ families: String) -> [String] {
+    let s = Array(families.unicodeScalars)
+    var items: [String] = [], start = 0, i = 0, fresh = true
+    func item(_ end: Int) -> String { String(String.UnicodeScalarView(s[start..<end])) }
+    while i < s.count {
+        if fresh, s[i] == "'" || s[i] == "\"" {
+            i = cssStringEnd(s, i)
+            fresh = false
+            continue
+        }
+        if s[i] == "," {
+            items.append(item(i))
+            start = i + 1
+            fresh = true
+        } else if !trimSvgWs(String(s[i])).isEmpty {
+            fresh = false
+        }
+        i += 1
+    }
+    return items + [item(s.count)]
+}
+
+/// `item` with the name it holds in place of `name`, its spaces as they were.
+private func renamed(_ item: String, _ name: String, _ new: String) -> String {
+    guard let at = item.range(of: name, options: .literal) else { return item }
+    return item.replacingCharacters(in: at, with: new)
+}
+
+/// A family as a file says it (row 707): a name that CSS cannot take bare
+/// (`Source Sans 3`, `.SF NS`, `inherit`) stands in quotes, for a browser refuses the
+/// whole list otherwise and draws its default face. The others stand as they are.
+func familyToCss(_ families: String) -> String {
+    familyItems(families).map { item in
+        let name = trimSvgWs(item)
+        if name.isEmpty || isValidCssFontFamily(name) { return item }
+        let marks = name.unicodeScalars
+        let quote: Unicode.Scalar = marks.contains("'") && !marks.contains("\"") ? "\"" : "'"
+        var said = String.UnicodeScalarView([quote])
+        for c in marks {
+            if c == "\\" || c == quote { said.append("\\") }
+            said.append(c)
+        }
+        said.append(quote)
+        return renamed(item, name, String(said))
+    }.joined(separator: ",")
+}
+
+/// The family that ``familyToCss(_:)`` said: quotes come off a name that could not
+/// stand without them. They stay on any other (`'Arial'` is the file's own choice,
+/// `'serif'` a face of that name), and round a comma, which would make it two.
+func familyFromCss(_ families: String) -> String {
+    func bare(_ said: String) -> String? {
+        let s = Array(said.unicodeScalars)
+        guard s.count > 1, let quote = s.first, quote == "'" || quote == "\"", s.last == quote else { return nil }
+        var name = String.UnicodeScalarView(), inside = s[1..<(s.count - 1)].makeIterator()
+        while let c = inside.next() {
+            if c == quote { return nil }
+            guard c == "\\" else { name.append(c); continue }
+            guard let kept = inside.next(), kept == "\\" || kept == "'" || kept == "\"" else { return nil }
+            name.append(kept)
+        }
+        guard let first = name.first, first != "'", first != "\"", !name.contains(",") else { return nil }
+        let word = String(name)
+        return word != trimSvgWs(word) || isValidCssFontFamily(word) ? nil : word
+    }
+    return familyItems(families).map { item in
+        let said = trimSvgWs(item)
+        return bare(said).map { renamed(item, said, $0) } ?? item
+    }.joined(separator: ",")
 }
 
 private func isValidCssFontFamily(_ raw: String) -> Bool {

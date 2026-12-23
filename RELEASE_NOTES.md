@@ -22,6 +22,22 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a font whose name CSS cannot take bare is saved in quotes (all apps)
+
+**Affects:** Saved drawings with a text whose font has a digit, a point, a bracket or a sign at the wrong place in its name (`Source Sans 3`, `Exo 2`, `.SF NS`, `AT&T Sans`), opened in a browser or another program.
+
+**What changed.** Such a name was written bare, a browser refused the whole attribute, and the text was drawn in the browser's default face. It is written in quotes now, in a text, a range of a text and a type on a path, and read back without them. Every other name is written as it was, and drawings saved before open as they did. A drawing opened from another program loses the quotes around such a name in the font menu, and keeps them around any other.
+
+**Pinned by:** `test_fixtures/svg_css/family_names.json`, read by `test_family_names_corpus` (Python), `family_names_corpus` (Rust) and `svgFamilyNamesCorpus` (Swift).
+
+## 2026-12-22 — a mark set apart from its letter is spaced with it (Windows and Mac)
+
+**Affects:** Letter-spaced text in which a mark is of another font or script than the letter it stands on (Windows), or begins a range of its own (Mac): `x⃗`, a keycap, a picture of two people joined, an accent in bold after a plain letter.
+
+**What changed.** The letter and its mark were given a spacing each, so what follows stood too far on, and the caret on the Mac with it. The two are one letter and are spaced once, as in the web app and in the reference.
+
+**Pinned by:** `a_loose_accent_is_spaced_with_its_letter` and `a_character_that_draws_nothing_can_be_spaced` (Rust, on Windows), `aMarkThatBeginsARangeIsSpacedWithItsLetter` (Swift).
+
 ## 2026-12-22 — a cut, a copy or an undo typed in a text box acts on the text (Mac)
 
 **Affects:** The Mac app, with the caret in a panel's or a dialog's text box.

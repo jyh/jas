@@ -6,12 +6,13 @@ import sys
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO_ROOT, "jas"))
 
-from geometry.svg import svg_to_document
-from geometry.test_json import document_to_test_json
+from geometry.svg import document_to_svg, svg_to_document
+from geometry.test_json import document_to_test_json, test_json_to_document
 
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_cascade.json")
 GEOMETRY_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_geometry.json")
 SPELLINGS_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "spellings.json")
+NAMES_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "family_names.json")
 TRANSFORM_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_transform.json")
 
 
@@ -36,6 +37,44 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 def test_svg_css_transform_corpus():
     _each_twin(TRANSFORM_PATH, 67)
+
+
+def _in_family(attribute):
+    """A text, a range of a text and a type on a path in the family `attribute`."""
+    from xml.sax.saxutils import quoteattr
+    f = quoteattr(attribute)
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            f'<text x="1" y="20" font-size="12" font-family={f}>Hi</text>'
+            f'<text x="1" y="40" font-size="12" font-family="Courier">a<tspan font-family={f}>b</tspan></text>'
+            f'<text font-size="12" font-family={f}><textPath path="M0,60 L90,60">Hi</textPath></text></svg>')
+
+
+def test_family_names_corpus():
+    """Row 707: a name CSS cannot take bare is saved in quotes, and read without them."""
+    import re
+    from xml.sax.saxutils import unescape
+
+    with open(NAMES_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    assert len(data["saved"]) >= 23 and len(data["read"]) >= 10
+    plain = document_to_test_json(svg_to_document(_in_family("Zzz")))
+    assert plain.count('"Zzz"') == 3
+    wrong = []
+
+    def reads_as(svg, family, what):
+        got = json.loads(document_to_test_json(svg_to_document(svg)))
+        if got != json.loads(plain.replace('"Zzz"', json.dumps(family))):
+            wrong.append(f"{what}: {re.findall('font_family.{,60}', json.dumps(got, ensure_ascii=False))}")
+
+    for c in data["read"]:
+        reads_as(_in_family(c["attribute"]), c["family"], f"read {c['attribute']}")
+    for c in data["saved"]:
+        saved = document_to_svg(test_json_to_document(plain.replace('"Zzz"', json.dumps(c["family"]))))
+        said = [unescape(v, {"&quot;": '"', "&apos;": "'"}) for v in re.findall(r' font-family="([^"]*)"', saved)]
+        if [v for v in said if v != "Courier"] != [c["attribute"]] * 3:
+            wrong.append(f"saved {c['family']}: {said}, want {c['attribute']}")
+        reads_as(saved, c["family"], f"saved and opened {c['family']}")
+    assert not wrong, f"{len(wrong)} wrong:\n" + "\n".join(wrong)
 
 
 def _each_twin(path, floor):

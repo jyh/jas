@@ -258,7 +258,7 @@ def _tspan_svg(t) -> str:
         else:
             attrs += _fill_attrs(t.fill)
     if t.font_family is not None:
-        attrs += f' font-family="{_escape_xml(t.font_family)}"'
+        attrs += f' font-family="{_escape_xml(_family_to_css(t.font_family))}"'
     if t.font_size is not None:
         attrs += f' font-size="{_fmt(_px(t.font_size))}"'
     if t.font_weight is not None:
@@ -935,7 +935,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 tp_space = ' xml:space="preserve"'
             return (f'{indent}<text'
                     f'{_fill_attrs(elem_tp.fill)}{_stroke_attrs(elem_tp.stroke)}'
-                    f' font-family="{_escape_xml(elem_tp.font_family)}"'
+                    f' font-family="{_escape_xml(_family_to_css(elem_tp.font_family))}"'
                     f' font-size="{_fmt(_px(elem_tp.font_size))}"'
                     f'{fw_attr}{fst_attr}{td_attr}{extra}'
                     f'{_opacity_attr(elem_tp.opacity)}{_transform_attr(elem_tp.transform)}'
@@ -972,7 +972,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 body = "".join(_tspan_svg(t) for t in elem_t.tspans)
                 space_attr = ' xml:space="preserve"'
             return (f'{indent}<text x="{_fmt(_px(elem_t.x))}" y="{_fmt(_px(svg_y))}"'
-                    f' font-family="{_escape_xml(elem_t.font_family)}"'
+                    f' font-family="{_escape_xml(_family_to_css(elem_t.font_family))}"'
                     f' font-size="{_fmt(_px(elem_t.font_size))}"'
                     f'{fw_attr}{fst_attr}{td_attr}{extra}{anchor_attr}'
                     f'{area_attrs}'
@@ -3094,6 +3094,8 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
     else:
         tspan_fill = _parse_text_fill(node)
     font_family = node.get("font-family")
+    if font_family is not None:
+        font_family = _family_from_css(font_family)
     fs_px = _parse_svg_font_size(node.get("font-size"), parent_px)
     font_size = _pt(fs_px) if fs_px is not None else None
     font_weight = node.get("font-weight")
@@ -3889,7 +3891,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     name=name, id=eid, locked=locked)
 
     if tag == "text":
-        ff = node.get("font-family", "sans-serif")
+        ff = _family_from_css(node.get("font-family", "sans-serif"))
         fs_px = _parse_svg_font_size(node.get("font-size"), 16.0)
         if fs_px is None:
             fs_px = 16.0
@@ -5853,6 +5855,69 @@ def _is_valid_css_font_family(raw: str) -> bool:
             if not all(_is_valid_css_ident(tok) for tok in toks):
                 return False
     return True
+
+
+def _family_items(families: str) -> list[str]:
+    """The names of a family's list, each with the spaces around it. A comma inside a
+    name in quotes parts nothing, and a quote opens a string only where a name begins:
+    the apostrophe of a name saved bare is a letter of it."""
+    items: list[str] = []
+    start = i = 0
+    fresh = True
+    while i < len(families):
+        c = families[i]
+        if fresh and c in ("'", '"'):
+            i = _css_string_end(families, i)
+            fresh = False
+            continue
+        if c == ",":
+            items.append(families[start:i])
+            start = i + 1
+            fresh = True
+        elif _trim_svg_ws(c):
+            fresh = False
+        i += 1
+    items.append(families[start:])
+    return items
+
+
+def _family_to_css(families: str) -> str:
+    """A family as a file says it (row 707): a name that CSS cannot take bare
+    (`Source Sans 3`, `.SF NS`, `inherit`) stands in quotes, for a browser refuses the
+    whole list otherwise and draws its default face. The others stand as they are."""
+    def said(item: str) -> str:
+        name = _trim_svg_ws(item)
+        if not name or _is_valid_css_font_family(name):
+            return item
+        quote = '"' if "'" in name and '"' not in name else "'"
+        inside = name.replace("\\", "\\\\").replace(quote, "\\" + quote)
+        return item.replace(name, quote + inside + quote, 1)
+    return ",".join(said(item) for item in _family_items(families))
+
+
+def _family_from_css(families: str) -> str:
+    """The family that `_family_to_css` said: quotes come off a name that could not
+    stand without them. They stay on any other (`'Arial'` is the file's own choice,
+    `'serif'` a face of that name), and round a comma, which would make it two."""
+    def read(item: str) -> str:
+        said = _trim_svg_ws(item)
+        if len(said) < 2 or said[0] not in ("'", '"') or said[-1] != said[0]:
+            return item
+        name, i, inside = "", 0, said[1:-1]
+        while i < len(inside):
+            if inside[i] == "\\":
+                i += 1
+                if inside[i:i + 1] not in ("\\", "'", '"'):
+                    return item
+            elif inside[i] == said[0]:
+                return item
+            name += inside[i]
+            i += 1
+        if ("," in name or name != _trim_svg_ws(name) or name[:1] in ("", "'", '"')
+                or _is_valid_css_font_family(name)):
+            return item
+        return item.replace(said, name, 1)
+    return ",".join(read(item) for item in _family_items(families))
 
 
 def _normalize_css_presentation_value(
