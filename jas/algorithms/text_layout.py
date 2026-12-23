@@ -1563,7 +1563,9 @@ class MovedRange:
     size: float
     transform: object
     edges: tuple[float, ...]
-    cluster_ends: tuple[int, ...] = ()
+    # Where each letter that has a part in this range begins and ends in the whole
+    # text: one that begins or ends in a neighbour range reaches outside it.
+    letters: tuple[tuple[int, int], ...]
 
 
 def is_nudged(elem) -> bool:
@@ -1602,6 +1604,8 @@ def moved_ranges(elem, measure_face: Callable[[str, str, str, float], Callable[[
     total = sum(dx_px + width for _, _, _, _, dx_px, _, width in parts)
     pen_x = elem.anchor_shift(total)
     out: list[MovedRange] = []
+    ends = [e + 1 for e in grapheme_end_indices("".join(t.content for t in elem.tspans))]
+    whole = list(zip([0, *ends], ends))
     for t, start, end, size, dx_px, ws, width in parts:
         pen_x += dx_px
         baseline_y = 0.8 * elem.font_size - (t.baseline_shift or 0.0)
@@ -1615,8 +1619,8 @@ def moved_ranges(elem, measure_face: Callable[[str, str, str, float], Callable[[
         for w in ws:
             acc += w
             edges.append(acc)
-        c_ends = tuple(e + 1 for e in grapheme_end_indices(t.content))
-        out.append(MovedRange(start=start, end=end, size=size, transform=tr, edges=tuple(edges), cluster_ends=c_ends))
+        letters = tuple((a, b) for a, b in whole if a < end and b > start)
+        out.append(MovedRange(start=start, end=end, size=size, transform=tr, edges=tuple(edges), letters=letters))
         pen_x += width
     return out
 
@@ -1781,10 +1785,10 @@ def moved_hit_test(elem, ranges: list[MovedRange], x: float, y: float) -> int:
     for r in ranges:
         y0, y1 = -0.8 * r.size, 0.2 * r.size
         inv = r.transform.inverse()
-        c_ends = r.cluster_ends if r.cluster_ends else tuple(range(1, r.end - r.start + 1))
-        cs = 0
-        for ce in c_ends:
-            x0, x1 = r.edges[cs], r.edges[ce]
+        for a, b in r.letters:
+            x0, x1 = r.edges[max(a, r.start) - r.start], r.edges[min(b, r.end) - r.start]
+            # A part that goes on with a letter of the range before is after it.
+            before = b if a < r.start else a
             lo_x, hi_x = (x0, x1) if x0 <= x1 else (x1, x0)
             if inv is not None:
                 lx, ly = inv.apply_point(px, py)
@@ -1792,13 +1796,12 @@ def moved_hit_test(elem, ranges: list[MovedRange], x: float, y: float) -> int:
                 cy = max(y0, min(y1, ly))
                 wx, wy = r.transform.apply_point(cx, cy)
                 dist = math.hypot(px - wx, py - wy)
-                idx = r.start + cs if lx < (x0 + x1) * 0.5 else r.start + ce
+                idx = before if lx < (x0 + x1) * 0.5 else b
             else:
                 wx, wy = r.transform.apply_point((x0 + x1) * 0.5, (y0 + y1) * 0.5)
                 dist = math.hypot(px - wx, py - wy)
-                idx = r.start + cs
+                idx = before
             if dist < best_dist or (dist == 0.0 and best_dist == 0.0):
                 best_dist = dist
                 best_idx = idx
-            cs = ce
     return best_idx

@@ -201,13 +201,13 @@ fn path_spacing(e: &crate::geometry::element::TextPathElem) -> f64 {
     (em(&e.letter_spacing) + em(&e.kerning)) * e.font_size / 1000.0
 }
 
-/// How far along its path each letter of `e` stands from the one before it, as
-/// [`along_path`] draws them.
-/// Drawn (case-transformed) string corresponding to [`path_letter_widths`].
+/// The words of `e` as they are drawn: one width of [`path_letter_widths`] for each character.
 pub fn path_shown_content(e: &crate::geometry::element::TextPathElem) -> String {
     e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect()
 }
 
+/// How far along its path each letter of `e` stands from the one before it, as
+/// [`along_path`] draws them.
 pub fn path_letter_widths(
     e: &crate::geometry::element::TextPathElem,
     measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
@@ -577,8 +577,9 @@ pub struct MovedRange {
     /// Cumulative character edges in range-local x: `edges[0] == 0.0`,
     /// `edges[k + 1] - edges[k]` is character `start + k`'s advance.
     pub edges: Vec<f64>,
-    /// Range-local exclusive char end index of each extended grapheme cluster (UAX #29).
-    pub cluster_ends: Vec<usize>,
+    /// Where each letter that has a part in this range begins and ends in the whole
+    /// text: one that begins or ends in a neighbour range reaches outside `start..end`.
+    pub letters: Vec<(usize, usize)>,
 }
 
 /// Each non-empty range of a nudged single-line point text, in the frame the
@@ -590,23 +591,26 @@ pub fn moved_ranges(
     use crate::geometry::element::Transform;
     let mut parts = Vec::new();
     let mut at = 0usize;
+    let mut whole = String::new();
     for t in &e.tspans {
         if t.content.is_empty() { continue; }
         let face = tspan_face(e, t);
         let m = measurer(&face);
         let shown = cased(e, t);
         let ws = letter_widths(&shown, &*m);
-        let c_ends = crate::algorithms::text_layout::cluster_end_indices(&shown);
+        whole.push_str(&shown);
         let width: f64 = ws.iter().sum();
         let dx_px = t.dx.unwrap_or(0.0) * face.size;
         let end = at + ws.len();
-        parts.push((t, at, end, face.size, dx_px, ws, width, c_ends));
+        parts.push((t, at, end, face.size, dx_px, ws, width));
         at = end;
     }
-    let total: f64 = parts.iter().map(|(_, _, _, _, dx_px, _, width, _)| dx_px + width).sum();
+    let total: f64 = parts.iter().map(|(_, _, _, _, dx_px, _, width)| dx_px + width).sum();
+    let ends = crate::algorithms::text_layout::cluster_end_indices(&whole);
+    let all: Vec<(usize, usize)> = std::iter::once(0).chain(ends.iter().copied()).zip(ends.iter().copied()).collect();
     let mut pen_x = e.anchor_shift(total);
     let mut out = Vec::with_capacity(parts.len());
-    for (t, start, end, size, dx_px, ws, width, cluster_ends) in parts {
+    for (t, start, end, size, dx_px, ws, width) in parts {
         pen_x += dx_px;
         let baseline_y = 0.8 * e.font_size - t.baseline_shift.unwrap_or(0.0);
         let turn = t.rotate.unwrap_or(0.0).to_radians();
@@ -618,7 +622,8 @@ pub fn moved_ranges(
         edges.push(0.0);
         let mut acc = 0.0;
         for w in ws { acc += w; edges.push(acc); }
-        out.push(MovedRange { start, end, size, transform, edges, cluster_ends });
+        let letters = all.iter().copied().filter(|&(from, to)| from < end && to > start).collect();
+        out.push(MovedRange { start, end, size, transform, edges, letters });
         pen_x += width;
     }
     out
@@ -656,33 +661,24 @@ pub fn moved_hit_test(
     for r in ranges {
         let (y0, y1) = (-0.8 * r.size, 0.2 * r.size);
         let inv = r.transform.inverse();
-        let mut consider = |cs: usize, ce: usize| {
-            let (x0, x1) = (r.edges[cs], r.edges[ce]);
+        for &(from, to) in &r.letters {
+            let (x0, x1) = (r.edges[from.max(r.start) - r.start], r.edges[to.min(r.end) - r.start]);
+            // A part that goes on with a letter of the range before is after it.
+            let before = if from < r.start { to } else { from };
             let (lo_x, hi_x) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
             let (dist, idx) = if let Some(inv) = inv {
                 let (lx, ly) = inv.apply_point(px, py);
                 let (cx, cy) = (lx.clamp(lo_x, hi_x), ly.clamp(y0, y1));
                 let (wx, wy) = r.transform.apply_point(cx, cy);
-                let idx = if lx < (x0 + x1) * 0.5 { r.start + cs } else { r.start + ce };
+                let idx = if lx < (x0 + x1) * 0.5 { before } else { to };
                 ((px - wx).hypot(py - wy), idx)
             } else {
                 let (wx, wy) = r.transform.apply_point((x0 + x1) * 0.5, (y0 + y1) * 0.5);
-                ((px - wx).hypot(py - wy), r.start + cs)
+                ((px - wx).hypot(py - wy), before)
             };
             if dist < best_dist || (dist == 0.0 && best_dist == 0.0) {
                 best_dist = dist;
                 best_idx = idx;
-            }
-        };
-        if r.cluster_ends.is_empty() {
-            for k in 0..(r.end - r.start) {
-                consider(k, k + 1);
-            }
-        } else {
-            let mut cs = 0usize;
-            for &ce in &r.cluster_ends {
-                consider(cs, ce);
-                cs = ce;
             }
         }
     }
@@ -1873,5 +1869,16 @@ mod tests {
         }
         assert_eq!(moved_hit_test(&e, &ranges, 13.0, 10.0), 0);
         assert_eq!(moved_hit_test(&e, &ranges, 19.0, 10.0), 5);
+
+        // A letter set in two ranges, `xe` and its accent with `a`: no place between
+        // the two parts. The accent's part, wide here, is wholly after the letter.
+        let mut first = tspan("xe", None);
+        first.dx = Some(0.5);
+        e.tspans = vec![first, tspan("\u{0301}a", None)];
+        let ranges = moved_ranges(&e, &measurer);
+        // x [10, 22], e [22, 34], the accent [34, 46], a [46, 58].
+        for (x, want) in [(13.0, 0), (19.0, 1), (25.0, 1), (31.0, 3), (37.0, 3), (43.0, 3), (49.0, 3), (55.0, 4)] {
+            assert_eq!(moved_hit_test(&e, &ranges, x, 10.0), want, "a letter in two ranges, x={x}");
+        }
     }
 }

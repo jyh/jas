@@ -887,3 +887,12 @@ def test_hit_test_and_vertical_cursor_never_land_inside_grapheme_cluster():
         x += 0.5
     assert moved_hit_test(t, ranges, 13.0, 10.0) == 0
     assert moved_hit_test(t, ranges, 19.0, 10.0) == 5
+
+    # A letter set in two ranges, `xe` and its accent with `a`: no place between
+    # the two parts. The accent's part, wide here, is wholly after the letter.
+    # x [10, 22], e [22, 34], the accent [34, 46], a [46, 58].
+    t = Text(x=0.0, y=0.0, content="", font_size=20.0,
+             tspans=(Tspan(content="xe", dx=0.5), Tspan(content="\u0301a")))
+    ranges = moved_ranges(t, lambda _f, _w, _s, _sz: cluster_measure)
+    for x, want in ((13, 0), (19, 1), (25, 1), (31, 3), (37, 3), (43, 3), (49, 3), (55, 4)):
+        assert moved_hit_test(t, ranges, float(x), 10.0) == want, ("a letter in two ranges", x)
