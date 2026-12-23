@@ -1,0 +1,43 @@
+# A measurement on a branch of its own: it is never merged.
+name: Measure
+on:
+  push:
+    branches: ['jas/measure-**']
+jobs:
+  swift:
+    name: The new Swift tests, then each fault
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - run: cd JasSwift && swift build --build-tests
+      - shell: bash
+        run: |
+          set +e
+          cd JasSwift
+          for m in - a b c d -; do
+            echo "=== MUTANT $m"
+            JAS_MUTANT="$m" swift test --skip-build --filter 'testAlgorithmSwatchPress|svgSpellingsCorpus' > out.txt 2>&1; rc=$?
+            grep -E 'recorded an issue|failed after|Test run with|error:|Fatal' out.txt | cut -c1-420 | head -24
+            echo "=== rc=$rc"
+          done
+          true
+  app:
+    name: The app and its swatches
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - run: cd JasSwift && swift build --product Jas
+      - shell: bash
+        run: |
+          set +e
+          for m in - Z; do
+            mkdir -p out/$m; echo "=== ARM $m (Z = as main)"
+            JAS_MUTANT="$m" python3 measure/ghswatch.py "$PWD/JasSwift/.build/debug/Jas" "$PWD" "$PWD/out/$m" 2>&1 | tail -70
+          done
+          true
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: out }
