@@ -79,7 +79,7 @@ def test_family_names_corpus():
 
 
 def test_svg_css_stroke_box_corpus():
-    _each_twin(STROKE_BOX_PATH, 57)
+    _each_twin(STROKE_BOX_PATH, 77)
 
 
 def _each_twin(path, floor):

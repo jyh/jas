@@ -1527,10 +1527,10 @@ private func pathFillAndSubpaths(
         anyF = true
     }
 
-    let lastIdx = subpaths.count - 1
-    for (idx, (sgs, closed, anc, hd)) in subpaths.enumerated() {
-        let isTrailingLoneM = idx == lastIdx && !closed && !hd
-        if isTrailingLoneM && hasLine && !hasCurve {
+    for (sgs, closed, anc, hd) in subpaths {
+        // Two moveTo in a row are one, so only the last can stand alone.
+        let isLoneM = !closed && !hd
+        if isLoneM && hasLine && !hasCurve {
             continue
         }
         addF(anc.0, anc.1)
@@ -1617,7 +1617,7 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
     case "line":
         let x1 = get("x1"), y1 = get("y1"), x2 = get("x2"), y2 = get("y2")
         if activeStroke {
-            return strokeSubpathsBBox([([.line((x1, y1), (x2, y2))], false, (x1, y1), true)], sw: sw, cap: cap, join: join, ml: ml)
+            return strokeSubpathsBBox([([.line((x1, y1), (x2, y2))], false, (x1, y1), true)], sw: sw, cap: cap, join: join, ml: ml) ?? nothingDrawn
         }
         return (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
     case "polyline", "polygon":
@@ -1636,7 +1636,7 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
             return (minX, minY, maxX - minX, maxY - minY)
         }
         let closed = node.tag == "polygon"
-        if !closed && nPts < 2 { return nil }
+        if !closed && nPts < 2 { return nothingDrawn }
         var pts: [(Double, Double)] = []
         pts.reserveCapacity(nPts)
         for i in 0..<nPts { pts.append((nums[2 * i], nums[2 * i + 1])) }
@@ -1647,7 +1647,7 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
                 segs.append(.line(pts[nPts - 1], pts[0]))
             }
         }
-        return strokeSubpathsBBox([(segs, closed, pts[0], true)], sw: sw, cap: cap, join: join, ml: ml)
+        return strokeSubpathsBBox([(segs, closed, pts[0], true)], sw: sw, cap: cap, join: join, ml: ml) ?? nothingDrawn
     case "path":
         let cmds = parsePathD(node.said("d") ?? "")
         if cmds.isEmpty { return nil }
@@ -1662,45 +1662,55 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
         if let fb = fillBox, fb.2 > 0.0 || fb.3 > 0.0 {
             return fb
         }
-        return nil
+        return nothingDrawn
     default:
         return nil
     }
 }
 
+/// The outline of a stroke that draws nothing: at 0,0 and of no size.
+private let nothingDrawn = (0.0, 0.0, 0.0, 0.0)
+
+/// The box of a node; a group's is that of its children, each level's boxed in turn, as Chrome has it.
 private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
     if shapeTags.contains(root.tag) {
         return leafRefBBox(root, includeStroke: includeStroke, unit: unit)
     }
-    var nonEmpty: (Double, Double, Double, Double)? = nil
-    var fallback: (Double, Double, Double, Double)? = nil
-    var stack: [(XMLElement, Transform?)] = elements(root).reversed().map { ($0, nil) }
-    while let (nd, accTf) = stack.popLast() {
-        if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
-        let ownTf = nd.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
-        let curTf: Transform?
-        if let a = accTf, let b = ownTf { curTf = a.multiply(b) }
-        else { curTf = accTf ?? ownTf }
-        if shapeTags.contains(nd.tag) {
-            if let lb = leafRefBBox(nd, includeStroke: includeStroke, unit: unit) {
-                let tb = transformAABB(lb, curTf)
-                if includeStroke {
-                    if tb.2 > 0.0 && tb.3 > 0.0 {
-                        nonEmpty = unionBBox(nonEmpty, tb)
-                    } else if tb.2 > 0.0 || tb.3 > 0.0 {
-                        fallback = unionBBox(fallback, tb)
-                    }
-                } else {
-                    nonEmpty = unionBBox(nonEmpty, tb)
-                }
+    func flat(_ b: (Double, Double, Double, Double)) -> Bool { b.2 <= 0.0 || b.3 <= 0.0 }
+    // One frame a group: its children still to come, last first, its transform, its box so far.
+    typealias Frame = (left: [XMLElement], tf: Transform?, box: (Double, Double, Double, Double)?)
+    var frames: [Frame] = [(elements(root).reversed(), nil, nil)]
+    while true {
+        let tf: Transform?
+        let found: (Double, Double, Double, Double)?
+        if let nd = frames[frames.count - 1].left.popLast() {
+            if flattenNonVisualTags.contains(nd.tag) || nd.tag == "symbol" { continue }
+            if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
+            tf = nd.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
+            if !shapeTags.contains(nd.tag) {
+                frames.append((elements(nd).reversed(), tf, nil))
+                continue
             }
+            let area = nd.tag == "rect" || nd.tag == "circle" || nd.tag == "ellipse"
+            let box = leafRefBBox(nd, includeStroke: includeStroke, unit: unit)
+            if area, let box, flat(box) { continue }
+            found = box
         } else {
-            for c in elements(nd).reversed() {
-                stack.append((c, curTf))
-            }
+            let done = frames.removeLast()
+            if frames.isEmpty { return done.box }
+            tf = done.tf
+            found = done.box
+        }
+        guard let found else { continue }
+        let box = transformAABB(found, tf)
+        let at = frames.count - 1
+        // A stroke box with no area gives way to the next one, whatever that is.
+        if let soFar = frames[at].box, !(includeStroke && flat(soFar)) {
+            if !(includeStroke && flat(box)) { frames[at].box = unionBBox(soFar, box) }
+        } else {
+            frames[at].box = box
         }
     }
-    return nonEmpty ?? fallback
 }
 
 private func nodeInheritedTransformValue(

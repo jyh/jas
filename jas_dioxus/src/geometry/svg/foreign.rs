@@ -1523,10 +1523,10 @@ fn path_fill_and_subpaths(cmds: &[PathCommand], inv: f64) -> (Option<(f64, f64, 
         any_f = true;
     };
 
-    let last_idx = subpaths.len().saturating_sub(1);
-    for (idx, (sgs, closed, anc, hd)) in subpaths.iter().enumerate() {
-        let is_trailing_lone_m = idx == last_idx && !*closed && !*hd;
-        if is_trailing_lone_m && has_line && !has_curve {
+    for (sgs, closed, anc, hd) in &subpaths {
+        // Two MoveTo in a row are one, so only the last can stand alone.
+        let is_lone_m = !*closed && !*hd;
+        if is_lone_m && has_line && !has_curve {
             continue;
         }
         add_f(anc.0, anc.1);
@@ -1623,7 +1623,7 @@ fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
             let (x1, y1, x2, y2) = (get("x1"), get("y1"), get("x2"), get("y2"));
             if active_stroke {
                 let sp = vec![(vec![StrokeSeg::Line((x1, y1), (x2, y2))], false, (x1, y1), true)];
-                stroke_subpaths_bbox(&sp, sw, cap, join, ml)
+                stroke_subpaths_bbox(&sp, sw, cap, join, ml).or(NOTHING)
             } else {
                 Some((x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs()))
             }
@@ -1644,14 +1644,14 @@ fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
                 return Some((min_x, min_y, max_x - min_x, max_y - min_y));
             }
             let closed = strip_ns(&node.tag) == "polygon";
-            if !closed && n_pts < 2 { return None; }
+            if !closed && n_pts < 2 { return NOTHING; }
             let pts: Vec<(f64, f64)> = nums.chunks_exact(2).map(|p| (p[0], p[1])).collect();
             let mut segs: Vec<StrokeSeg> = pts.windows(2).map(|w| StrokeSeg::Line(w[0], w[1])).collect();
             if closed && n_pts >= 2 && pts[pts.len() - 1] != pts[0] {
                 segs.push(StrokeSeg::Line(pts[pts.len() - 1], pts[0]));
             }
             let sp = vec![(segs, closed, pts[0], true)];
-            stroke_subpaths_bbox(&sp, sw, cap, join, ml)
+            stroke_subpaths_bbox(&sp, sw, cap, join, ml).or(NOTHING)
         }
         "path" => {
             let cmds = parse_path_d(node.attrs.get("d").map(String::as_str).unwrap_or(""));
@@ -1664,48 +1664,57 @@ fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
             if let Some(sb) = stroke_subpaths_bbox(&subpaths, sw, cap, join, ml) {
                 return union_bbox(Some(sb), fill_box);
             }
-            fill_box.filter(|b| b.2 > 0.0 || b.3 > 0.0)
+            fill_box.filter(|b| b.2 > 0.0 || b.3 > 0.0).or(NOTHING)
         }
         _ => None,
     }
 }
 
+/// The outline of a stroke that draws nothing: at 0,0 and of no size.
+const NOTHING: Option<(f64, f64, f64, f64)> = Some((0.0, 0.0, 0.0, 0.0));
+
+/// The box of a node; a group's is that of its children, each level's boxed in turn, as Chrome has it.
 fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64, f64, f64, f64)> {
     if SHAPES.contains(&strip_ns(&root.tag)) {
         return leaf_ref_bbox(root, include_stroke, unit);
     }
-    let mut non_empty: Option<(f64, f64, f64, f64)> = None;
-    let mut fallback: Option<(f64, f64, f64, f64)> = None;
-    let mut stack: Vec<(&XmlNode, Option<Transform>)> = root.children.iter().rev().map(|c| (c, None)).collect();
-    while let Some((nd, acc_tf)) = stack.pop() {
-        if nd.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
-            continue;
-        }
-        let own_tf = nd.attrs.get("transform").and_then(|v| parse_transform_str(v, false));
-        let cur_tf = match (acc_tf, own_tf) {
-            (Some(a), Some(b)) => Some(a.multiply(&b)),
-            (a, b) => a.or(b),
-        };
-        if SHAPES.contains(&strip_ns(&nd.tag)) {
-            if let Some(lb) = leaf_ref_bbox(nd, include_stroke, unit) {
-                let tb = transform_aabb(lb, cur_tf.as_ref());
-                if include_stroke {
-                    if tb.2 > 0.0 && tb.3 > 0.0 {
-                        non_empty = union_bbox(non_empty, Some(tb));
-                    } else if tb.2 > 0.0 || tb.3 > 0.0 {
-                        fallback = union_bbox(fallback, Some(tb));
-                    }
-                } else {
-                    non_empty = union_bbox(non_empty, Some(tb));
+    let flat = |b: &(f64, f64, f64, f64)| b.2 <= 0.0 || b.3 <= 0.0;
+    // One frame a group: its children still to come, its transform, its box so far.
+    let mut frames = vec![(root.children.iter(), None::<Transform>, None)];
+    loop {
+        let (tf, found) = match frames.last_mut()?.0.next() {
+            None => {
+                let (_, tf, found) = frames.pop()?;
+                if frames.is_empty() { return found; }
+                (tf, found)
+            }
+            Some(nd) => {
+                let tag = strip_ns(&nd.tag);
+                if super::is_non_visual_tag(tag) || tag == "symbol"
+                    || nd.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none"))
+                {
+                    continue;
                 }
+                let tf = nd.attrs.get("transform").and_then(|v| parse_transform_str(v, false));
+                if !SHAPES.contains(&tag) {
+                    frames.push((nd.children.iter(), tf, None));
+                    continue;
+                }
+                let area = matches!(tag, "rect" | "circle" | "ellipse");
+                (tf, leaf_ref_bbox(nd, include_stroke, unit).filter(|b| !(area && flat(b))))
             }
-        } else {
-            for c in nd.children.iter().rev() {
-                stack.push((c, cur_tf));
+        };
+        let Some(found) = found else { continue };
+        let found = transform_aabb(found, tf.as_ref());
+        let so_far = &mut frames.last_mut()?.2;
+        // A stroke box with no area gives way to the next one, whatever that is.
+        match so_far {
+            Some(b) if !(include_stroke && flat(b)) => {
+                if !(include_stroke && flat(&found)) { *so_far = union_bbox(Some(*b), Some(found)); }
             }
+            _ => *so_far = Some(found),
         }
     }
-    non_empty.or(fallback)
 }
 
 fn node_inherited_transform_value(

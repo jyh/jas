@@ -4208,7 +4208,7 @@ private let flattenInheritedAttrs: [String] = [
     "dominant-baseline",
     "visibility",
 ]
-private let flattenNonVisualTags: Set<String> = [
+let flattenNonVisualTags: Set<String> = [
     "defs", "style", "title", "desc", "metadata", "script", "namedview",
     "linearGradient", "radialGradient", "stop",
     "clipPath", "mask", "filter", "pattern", "marker",

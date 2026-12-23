@@ -5479,10 +5479,10 @@ def _path_fill_and_subpaths(
             max_y = y
         any_f = True
 
-    last_idx = len(subpaths) - 1
-    for idx, (sgs, closed, anc, hd) in enumerate(subpaths):
-        is_trailing_lone_m = (idx == last_idx) and (not closed) and (not hd)
-        if is_trailing_lone_m and has_line and not has_curve:
+    for sgs, closed, anc, hd in subpaths:
+        # Two MoveTo in a row are one, so only the last can stand alone.
+        is_lone_m = (not closed) and (not hd)
+        if is_lone_m and has_line and not has_curve:
             continue
         add_f(anc[0], anc[1])
         for seg in sgs:
@@ -5505,7 +5505,10 @@ def _path_fill_and_subpaths(
 
 
 def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple[float, float, float, float] | None:
-    """Iterative user-unit bounding box of a settled XML node (for `transform-box: fill-box|stroke-box`)."""
+    """Iterative user-unit bounding box of a settled XML node (for `transform-box: fill-box|stroke-box`).
+    A group's box is that of its children, each level's boxed in turn, as Chrome has it."""
+    # The outline of a stroke that draws nothing is at 0,0 and has no size.
+    nothing = (0.0, 0.0, 0.0, 0.0)
 
     def leaf_box(node: ET.Element) -> tuple[float, float, float, float] | None:
         tag = _strip_ns(node.tag)
@@ -5565,7 +5568,7 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
             x2 = _parse_svg_number(node.attrib.get("x2")) or 0.0
             y2 = _parse_svg_number(node.attrib.get("y2")) or 0.0
             if active_stroke:
-                return _stroke_subpaths_bbox([([("L", (x1, y1), (x2, y2))], False, (x1, y1), True)], sw, cap, join, ml)
+                return _stroke_subpaths_bbox([([("L", (x1, y1), (x2, y2))], False, (x1, y1), True)], sw, cap, join, ml) or nothing
             return (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
         if tag in ("polyline", "polygon"):
             nums = _points_numbers(node.attrib.get("points") or "")
@@ -5580,12 +5583,12 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
                 return (min_x, min_y, max_x - min_x, max_y - min_y)
             closed = tag == "polygon"
             if not closed and n_pts < 2:
-                return None
+                return nothing
             pts = [(nums[2 * i], nums[2 * i + 1]) for i in range(n_pts)]
             segs: list[tuple] = [("L", pts[i], pts[i + 1]) for i in range(n_pts - 1)]
             if closed and n_pts >= 2 and pts[-1] != pts[0]:
                 segs.append(("L", pts[-1], pts[0]))
-            return _stroke_subpaths_bbox([(segs, closed, pts[0], True)], sw, cap, join, ml)
+            return _stroke_subpaths_bbox([(segs, closed, pts[0], True)], sw, cap, join, ml) or nothing
         if tag == "path":
             d_str = node.attrib.get("d") or ""
             cmds = _parse_path_d(d_str)
@@ -5600,44 +5603,48 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
                 return _union_bbox(sb, fill_box)
             if fill_box is not None and (fill_box[2] > 0.0 or fill_box[3] > 0.0):
                 return fill_box
-            return None
+            return nothing
         return None
 
     root_tag = _strip_ns(root.tag)
     if root_tag in _SETTLE_SHAPES:
         return leaf_box(root)
 
-    # Iterative DFS for containers (`<g>`, etc.), composing child transforms.
-    # For stroke-box, children whose transformed box has zero width or zero height
-    # are passed over when any non-empty sibling exists (matching Chrome/Blink).
-    non_empty: tuple[float, float, float, float] | None = None
-    fallback: tuple[float, float, float, float] | None = None
-    stack: list[tuple[ET.Element, Transform | None]] = [(c, None) for c in reversed(list(root))]
-    while stack:
-        nd, acc_tf = stack.pop()
-        if (_trim_svg_ws(nd.attrib.get("display") or "")).lower() == "none":
+    def flat(b: tuple[float, float, float, float]) -> bool:
+        return b[2] <= 0.0 or b[3] <= 0.0
+
+    # One frame a group: its children still to come, its transform, its box so far.
+    frames: list[list] = [[iter(root), None, None]]
+    while True:
+        nd = next(frames[-1][0], None)
+        if nd is None:
+            _, tf, box = frames.pop()
+            if not frames:
+                return box
+        else:
+            tag = _strip_ns(nd.tag)
+            if (
+                tag in _FLATTEN_NON_VISUAL_TAGS
+                or tag == "symbol"
+                or _trim_svg_ws(nd.attrib.get("display") or "").lower() == "none"
+            ):
+                continue
+            tf = _parse_transform_str(nd.attrib["transform"], scale_lengths=False) if "transform" in nd.attrib else None
+            if tag not in _SETTLE_SHAPES:
+                frames.append([iter(nd), tf, None])
+                continue
+            box = leaf_box(nd)
+            if box is not None and tag in ("rect", "circle", "ellipse") and flat(box):
+                continue
+        if box is None:
             continue
-        own_tf = _parse_transform_str(nd.attrib["transform"], scale_lengths=False) if "transform" in nd.attrib else None
-        if acc_tf is not None and own_tf is not None:
-            cur_tf = acc_tf.multiply(own_tf)
-        else:
-            cur_tf = acc_tf if acc_tf is not None else own_tf
-        tag = _strip_ns(nd.tag)
-        if tag in _SETTLE_SHAPES:
-            lb = leaf_box(nd)
-            if lb is not None:
-                tb = _transform_aabb(lb, cur_tf)
-                if include_stroke:
-                    if tb[2] > 0.0 and tb[3] > 0.0:
-                        non_empty = _union_bbox(non_empty, tb)
-                    elif tb[2] > 0.0 or tb[3] > 0.0:
-                        fallback = _union_bbox(fallback, tb)
-                else:
-                    non_empty = _union_bbox(non_empty, tb)
-        else:
-            for c in reversed(list(nd)):
-                stack.append((c, cur_tf))
-    return non_empty if non_empty is not None else fallback
+        box = _transform_aabb(box, tf)
+        so_far = frames[-1][2]
+        # A stroke box with no area gives way to the next one, whatever that is.
+        if so_far is None or (include_stroke and flat(so_far)):
+            frames[-1][2] = box
+        elif not (include_stroke and flat(box)):
+            frames[-1][2] = _union_bbox(so_far, box)
 
 
 def _node_needs_bbox_transform(node: ET.Element) -> bool:
