@@ -6727,9 +6727,14 @@ fn family_to_css(families: &str) -> String {
     let said = |item: &str| {
         let name = trim_svg_ws(item);
         if name.is_empty() || is_valid_css_font_family(name) { return item.to_string(); }
-        let quote = if name.contains('\'') && !name.contains('"') { "\"" } else { "'" };
-        let inside = name.replace('\\', "\\\\").replace(quote, &format!("\\{quote}"));
-        item.replacen(name, &format!("{quote}{inside}{quote}"), 1)
+        let quote = if name.contains('\'') && !name.contains('"') { '"' } else { '\'' };
+        let mut quoted = String::from(quote);
+        for c in name.chars() {
+            if c == '\\' || c == quote { quoted.push('\\'); }
+            quoted.push(c);
+        }
+        quoted.push(quote);
+        item.replacen(name, &quoted, 1)
     };
     family_items(families).into_iter().map(said).collect::<Vec<_>>().join(",")
 }
