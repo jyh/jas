@@ -36,7 +36,6 @@ variation_widget:
         min: "${base_min}"
         max: "${base_max}"
         step: "${base_step}"
-        suffix: "${base_unit}"
         style: { width: 60 }
         bind:
           value: "${base_path}"
@@ -45,6 +44,10 @@ variation_widget:
             or ${mode_path} == "tilt"
             or ${mode_path} == "bearing"
             or ${mode_path} == "rotation"
+
+      - type: text
+        content: "${base_unit}"
+        style: { width: 14, font_size: 10 }
 
       - id: "${id_prefix}_mode"
         type: select
@@ -67,10 +70,15 @@ variation_widget:
         min: 0
         max: 1000
         step: 1
-        suffix: "%"
         style: { width: 50 }
         bind:
           value: "${min_path}"
+          visible: '${mode_path} == "random"'
+
+      - type: text
+        content: "%"
+        style: { width: 12, font_size: 10 }
+        bind:
           visible: '${mode_path} == "random"'
 
       - id: "${id_prefix}_max"
@@ -79,8 +87,13 @@ variation_widget:
         min: 0
         max: 1000
         step: 1
-        suffix: "%"
         style: { width: 50 }
         bind:
           value: "${max_path}"
+          visible: '${mode_path} == "random"'
+
+      - type: text
+        content: "%"
+        style: { width: 12, font_size: 10 }
+        bind:
           visible: '${mode_path} == "random"'

@@ -19313,7 +19313,7 @@
       "id": "opacity_panel_content",
       "type": "panel",
       "summary": "Opacity",
-      "description": "Opacity panel \u2014 sets opacity and blend mode on the current selection, and manages opacity masks on selected elements. See transcripts/OPACITY.md for the full specification.\nFlask's phase-1 scope is yaml wiring only \u2014 the document model for per-element opacity / blend mode / opacity masks lands in later phases in the native apps. Phase-1 behavior in Flask:\n\n  - MODE_DROPDOWN and OPACITY_INPUT are functional; they bind to panel-\n    local `mode` and `opacity` working values.\n  - OPACITY_PREVIEW, LINK_INDICATOR, MASK_PREVIEW render as placeholder\n    boxes.\n  - MAKE_MASK_BUTTON, CLIP_CHECKBOX, INVERT_MASK_CHECKBOX are present but\n    disabled until the document model carries element.mask.\n  - Mask-lifecycle menu items use enabled_when: \"false\" until their\n    phase lands (pending_model for disable_mask / unlink_mask). The two\n    page-level items, page_isolated_blending and page_knockout_group, are\n    built in every active renderer and carry a check mark read from the\n    document.\n\n=== Layout ===\nRow 1 \u2014 MODE_DROPDOWN (5 cols), \"Opacity:\" label (3 cols), OPACITY_INPUT (3 cols), OPACITY_DISCLOSURE chevron (1 col). The menu is wide enough for its longest mode, \"Color Dodge\"; the label and the field keep what they use.\nRow 2 \u2014 OPACITY_PREVIEW (3 cols), LINK_INDICATOR (1 col), MASK_PREVIEW (3 cols), and a buttons column (5 cols) containing MAKE_MASK_BUTTON, CLIP_CHECKBOX, INVERT_MASK_CHECKBOX. The entire row is hidden when panel.thumbnails_hidden is true.\n=== Mode values ===\nThe 16 blend modes are grouped into six sections by dividers in the dropdown, matching the groups in transcripts/OPACITY.md:\n\n  - [normal]\n  - [darken, multiply, color_burn]\n  - [lighten, screen, color_dodge]\n  - [overlay, soft_light, hard_light]\n  - [difference, exclusion]\n  - [hue, saturation, color, luminosity]\n\n=== Panel menu ===\nTen entries across four groups. Phase-1 actionable: Hide Thumbnails, Show Options, New Opacity Masks Are Clipping, New Opacity Masks Are Inverted (panel-local toggles). Phase-1 deferred: all mask-lifecycle items and the page-level blending toggles.\n",
+      "description": "Opacity panel \u2014 sets opacity and blend mode on the current selection, and manages opacity masks on selected elements. See transcripts/OPACITY.md for the full specification.\nFlask's phase-1 scope is yaml wiring only \u2014 the document model for per-element opacity / blend mode / opacity masks lands in later phases in the native apps. Phase-1 behavior in Flask:\n\n  - MODE_DROPDOWN and OPACITY_INPUT are functional; they bind to panel-\n    local `mode` and `opacity` working values.\n  - OPACITY_PREVIEW, LINK_INDICATOR, MASK_PREVIEW render as placeholder\n    boxes.\n  - MAKE_MASK_BUTTON, CLIP_CHECKBOX, INVERT_MASK_CHECKBOX are present but\n    disabled until the document model carries element.mask.\n  - Mask-lifecycle menu items use enabled_when: \"false\" until their\n    phase lands (pending_model for disable_mask / unlink_mask). The two\n    page-level items, page_isolated_blending and page_knockout_group, are\n    built in every active renderer and carry a check mark read from the\n    document.\n\n=== Layout ===\nRow 1 \u2014 MODE_DROPDOWN (full width) above an opacity row holding \"Opacity:\" label, OPACITY_INPUT, \"%\" unit text, and OPACITY_DISCLOSURE chevron. Splitting the mode dropdown from the opacity field gives both \"Color Dodge\" and the \"%\" unit text room at the 228 px dock width.\nRow 2 \u2014 OPACITY_PREVIEW (3 cols), LINK_INDICATOR (1 col), MASK_PREVIEW (3 cols), and a buttons column (5 cols) containing MAKE_MASK_BUTTON, CLIP_CHECKBOX, INVERT_MASK_CHECKBOX. The entire row is hidden when panel.thumbnails_hidden is true.\n=== Mode values ===\nThe 16 blend modes are grouped into six sections by dividers in the dropdown, matching the groups in transcripts/OPACITY.md:\n\n  - [normal]\n  - [darken, multiply, color_burn]\n  - [lighten, screen, color_dodge]\n  - [overlay, soft_light, hard_light]\n  - [difference, exclusion]\n  - [hue, saturation, color, luminosity]\n\n=== Panel menu ===\nTen entries across four groups. Phase-1 actionable: Hide Thumbnails, Show Options, New Opacity Masks Are Clipping, New Opacity Masks Are Inverted (panel-local toggles). Phase-1 deferred: all mask-lifecycle items and the page-level blending toggles.\n",
       "state": {
         "blend_mode": {
           "type": "enum",
@@ -19447,14 +19447,18 @@
         },
         "children": [
           {
-            "type": "row",
+            "type": "container",
             "id": "op_controls_row",
+            "layout": "column",
+            "style": {
+              "gap": 4
+            },
             "children": [
               {
                 "id": "op_mode",
                 "type": "select",
-                "col": 5,
                 "style": {
+                  "width": "100%",
                   "min_width": 100
                 },
                 "summary": "Blend mode",
@@ -19535,45 +19539,63 @@
                 ]
               },
               {
-                "type": "text",
-                "col": 3,
-                "content": "Opacity:",
+                "type": "container",
+                "id": "op_opacity_row",
+                "layout": "row",
                 "style": {
-                  "color": "{{theme.colors.text}}",
-                  "font_size": 12,
-                  "min_width": 49
-                }
-              },
-              {
-                "id": "op_opacity",
-                "type": "number_input",
-                "col": 3,
-                "style": {
-                  "min_width": 45
+                  "gap": 4,
+                  "alignment": "center"
                 },
-                "summary": "Opacity",
-                "description": "Numeric opacity for the selection, 0-100%.",
-                "min": 0,
-                "max": 100,
-                "suffix": "%",
-                "bind": {
-                  "value": "panel.opacity"
-                }
-              },
-              {
-                "id": "op_disclosure",
-                "type": "icon_button",
-                "col": 1,
-                "style": {
-                  "min_width": 24
-                },
-                "icon": "disclosure_right",
-                "summary": "Opacity slider",
-                "description": "Shows or hides the opacity slider row under this row (an inline row rather than a popover, so every app draws it with the kinds it already has).\n",
-                "behavior": [
+                "children": [
                   {
-                    "event": "click",
-                    "action": "toggle_opacity_slider"
+                    "type": "text",
+                    "content": "Opacity:",
+                    "style": {
+                      "color": "{{theme.colors.text}}",
+                      "font_size": 12,
+                      "width": 52,
+                      "min_width": 49
+                    }
+                  },
+                  {
+                    "id": "op_opacity",
+                    "type": "number_input",
+                    "style": {
+                      "flex": 1,
+                      "min_width": 45
+                    },
+                    "summary": "Opacity",
+                    "description": "Numeric opacity for the selection, 0-100%.",
+                    "min": 0,
+                    "max": 100,
+                    "bind": {
+                      "value": "panel.opacity"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "%",
+                    "style": {
+                      "color": "{{theme.colors.text}}",
+                      "font_size": 12,
+                      "width": 12
+                    }
+                  },
+                  {
+                    "id": "op_disclosure",
+                    "type": "icon_button",
+                    "style": {
+                      "min_width": 24
+                    },
+                    "icon": "disclosure_right",
+                    "summary": "Opacity slider",
+                    "description": "Shows or hides the opacity slider row under this row (an inline row rather than a popover, so every app draws it with the kinds it already has).\n",
+                    "behavior": [
+                      {
+                        "event": "click",
+                        "action": "toggle_opacity_slider"
+                      }
+                    ]
                   }
                 ]
               }
@@ -20630,7 +20652,6 @@
               {
                 "id": "prop_rotation_input",
                 "type": "number_input",
-                "suffix": "\u00b0",
                 "summary": "Selection rotation",
                 "description": "Rotation angle of the first selected element, in degrees. Editing rotates about the bbox center; a multi-selection rotates rigidly as a group by the delta.",
                 "style": {
@@ -20639,6 +20660,15 @@
                 "bind": {
                   "disabled": "active_document.selection_count == 0",
                   "value": "panel.prop_rotation"
+                }
+              },
+              {
+                "type": "text",
+                "content": "\u00b0",
+                "style": {
+                  "width": 12,
+                  "font_size": 10,
+                  "color": "{{theme.colors.text}}"
                 }
               }
             ]
@@ -20663,7 +20693,6 @@
               {
                 "id": "prop_shear_input",
                 "type": "number_input",
-                "suffix": "\u00b0",
                 "summary": "Selection shear",
                 "description": "Horizontal shear (skew) angle of the first selected element, in degrees. Editing shears about the bbox center; a multi-selection shears as a group by the delta.",
                 "style": {
@@ -20672,6 +20701,15 @@
                 "bind": {
                   "disabled": "active_document.selection_count == 0",
                   "value": "panel.prop_shear"
+                }
+              },
+              {
+                "type": "text",
+                "content": "\u00b0",
+                "style": {
+                  "width": 12,
+                  "font_size": 10,
+                  "color": "{{theme.colors.text}}"
                 }
               }
             ]
@@ -20698,7 +20736,6 @@
                 "type": "number_input",
                 "min": 0,
                 "max": 100,
-                "suffix": "%",
                 "summary": "Selection opacity",
                 "description": "Opacity of the first selected element, 0-100 percent. Editing sets opacity on every selected element.",
                 "style": {
@@ -20707,6 +20744,15 @@
                 "bind": {
                   "disabled": "active_document.selection_count == 0",
                   "value": "panel.prop_opacity"
+                }
+              },
+              {
+                "type": "text",
+                "content": "%",
+                "style": {
+                  "width": 12,
+                  "font_size": 10,
+                  "color": "{{theme.colors.text}}"
                 }
               }
             ]
@@ -30368,13 +30414,20 @@
                             "min": 0.5,
                             "max": 500,
                             "step": 0.1,
-                            "suffix": "pt",
                             "style": {
                               "width": 60
                             },
                             "bind": {
                               "value": "dialog.size",
                               "disabled": "dialog.size_variation_mode == \"pressure\"\nor dialog.size_variation_mode == \"tilt\"\nor dialog.size_variation_mode == \"bearing\"\nor dialog.size_variation_mode == \"rotation\"\n"
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "pt",
+                            "style": {
+                              "width": 14,
+                              "font_size": 10
                             }
                           },
                           {
@@ -30425,12 +30478,22 @@
                             "min": 0,
                             "max": 1000,
                             "step": 1,
-                            "suffix": "%",
                             "style": {
                               "width": 50
                             },
                             "bind": {
                               "value": "dialog.size_variation_min",
+                              "visible": "dialog.size_variation_mode == \"random\""
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "width": 12,
+                              "font_size": 10
+                            },
+                            "bind": {
                               "visible": "dialog.size_variation_mode == \"random\""
                             }
                           },
@@ -30441,12 +30504,22 @@
                             "min": 0,
                             "max": 1000,
                             "step": 1,
-                            "suffix": "%",
                             "style": {
                               "width": 50
                             },
                             "bind": {
                               "value": "dialog.size_variation_max",
+                              "visible": "dialog.size_variation_mode == \"random\""
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "width": 12,
+                              "font_size": 10
+                            },
+                            "bind": {
                               "visible": "dialog.size_variation_mode == \"random\""
                             }
                           }
@@ -30490,13 +30563,20 @@
                             "min": -180,
                             "max": 180,
                             "step": 1,
-                            "suffix": "\u00b0",
                             "style": {
                               "width": 60
                             },
                             "bind": {
                               "value": "dialog.angle",
                               "disabled": "dialog.angle_variation_mode == \"pressure\"\nor dialog.angle_variation_mode == \"tilt\"\nor dialog.angle_variation_mode == \"bearing\"\nor dialog.angle_variation_mode == \"rotation\"\n"
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "\u00b0",
+                            "style": {
+                              "width": 14,
+                              "font_size": 10
                             }
                           },
                           {
@@ -30547,12 +30627,22 @@
                             "min": 0,
                             "max": 1000,
                             "step": 1,
-                            "suffix": "%",
                             "style": {
                               "width": 50
                             },
                             "bind": {
                               "value": "dialog.angle_variation_min",
+                              "visible": "dialog.angle_variation_mode == \"random\""
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "width": 12,
+                              "font_size": 10
+                            },
+                            "bind": {
                               "visible": "dialog.angle_variation_mode == \"random\""
                             }
                           },
@@ -30563,12 +30653,22 @@
                             "min": 0,
                             "max": 1000,
                             "step": 1,
-                            "suffix": "%",
                             "style": {
                               "width": 50
                             },
                             "bind": {
                               "value": "dialog.angle_variation_max",
+                              "visible": "dialog.angle_variation_mode == \"random\""
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "width": 12,
+                              "font_size": 10
+                            },
+                            "bind": {
                               "visible": "dialog.angle_variation_mode == \"random\""
                             }
                           }
@@ -30612,13 +30712,20 @@
                             "min": 0,
                             "max": 100,
                             "step": 1,
-                            "suffix": "%",
                             "style": {
                               "width": 60
                             },
                             "bind": {
                               "value": "dialog.roundness",
                               "disabled": "dialog.roundness_variation_mode == \"pressure\"\nor dialog.roundness_variation_mode == \"tilt\"\nor dialog.roundness_variation_mode == \"bearing\"\nor dialog.roundness_variation_mode == \"rotation\"\n"
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "width": 14,
+                              "font_size": 10
                             }
                           },
                           {
@@ -30669,12 +30776,22 @@
                             "min": 0,
                             "max": 1000,
                             "step": 1,
-                            "suffix": "%",
                             "style": {
                               "width": 50
                             },
                             "bind": {
                               "value": "dialog.roundness_variation_min",
+                              "visible": "dialog.roundness_variation_mode == \"random\""
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "width": 12,
+                              "font_size": 10
+                            },
+                            "bind": {
                               "visible": "dialog.roundness_variation_mode == \"random\""
                             }
                           },
@@ -30685,12 +30802,22 @@
                             "min": 0,
                             "max": 1000,
                             "step": 1,
-                            "suffix": "%",
                             "style": {
                               "width": 50
                             },
                             "bind": {
                               "value": "dialog.roundness_variation_max",
+                              "visible": "dialog.roundness_variation_mode == \"random\""
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "content": "%",
+                            "style": {
+                              "width": 12,
+                              "font_size": 10
+                            },
+                            "bind": {
                               "visible": "dialog.roundness_variation_mode == \"random\""
                             }
                           }
@@ -31106,7 +31233,7 @@
       "summary": "Brush Options",
       "description": "Modal dialog for creating, editing, or per-instance overriding a brush. Three modes selected by param.mode:\ncreate \u2014 opened by NEW_BRUSH_BUTTON or the New Brush menu item. BRUSH_TYPE_RADIO is enabled; the user picks a type and configures the per-type body. OK appends a new brush to the selected library in panel.selected_library.\nlibrary_edit \u2014 opened by double-click on a brush tile or the Brush Options... menu item. BRUSH_TYPE_RADIO is disabled; the body shows the selected brush's parameters seeded from data.brush_libraries[param.library].brushes[param.index]. OK mutates the master brush in place and prompts the Apply to Strokes confirm sub-dialog.\ninstance_edit \u2014 opened by BRUSH_OPTIONS_FOR_SELECTION_BUTTON. BRUSH_TYPE_RADIO is disabled; the body is seeded from the selected element's stroke_brush_overrides layered over the master brush. OK writes stroke_brush_overrides on the selected element. No Apply to Strokes prompt.\nPhase 1 ships the Calligraphic body only. Scatter, Art, Pattern, and Bristle bodies follow as their data models and renderers land. See transcripts/BRUSH_OPTIONS_DIALOG.md.\n",
       "modal": true,
-      "width": 360,
+      "width": 440,
       "params": {
         "mode": {
           "type": "enum",
@@ -31439,13 +31566,20 @@
                     "min": -180,
                     "max": 180,
                     "step": 1,
-                    "suffix": "\u00b0",
                     "style": {
                       "width": 60
                     },
                     "bind": {
                       "value": "dialog.angle",
                       "disabled": "dialog.angle_variation_mode == \"pressure\"\nor dialog.angle_variation_mode == \"tilt\"\nor dialog.angle_variation_mode == \"bearing\"\nor dialog.angle_variation_mode == \"rotation\"\n"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "\u00b0",
+                    "style": {
+                      "width": 14,
+                      "font_size": 10
                     }
                   },
                   {
@@ -31496,12 +31630,22 @@
                     "min": 0,
                     "max": 1000,
                     "step": 1,
-                    "suffix": "%",
                     "style": {
                       "width": 50
                     },
                     "bind": {
                       "value": "dialog.angle_variation_min",
+                      "visible": "dialog.angle_variation_mode == \"random\""
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "%",
+                    "style": {
+                      "width": 12,
+                      "font_size": 10
+                    },
+                    "bind": {
                       "visible": "dialog.angle_variation_mode == \"random\""
                     }
                   },
@@ -31512,12 +31656,22 @@
                     "min": 0,
                     "max": 1000,
                     "step": 1,
-                    "suffix": "%",
                     "style": {
                       "width": 50
                     },
                     "bind": {
                       "value": "dialog.angle_variation_max",
+                      "visible": "dialog.angle_variation_mode == \"random\""
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "%",
+                    "style": {
+                      "width": 12,
+                      "font_size": 10
+                    },
+                    "bind": {
                       "visible": "dialog.angle_variation_mode == \"random\""
                     }
                   }
@@ -31547,13 +31701,20 @@
                     "min": 0,
                     "max": 100,
                     "step": 1,
-                    "suffix": "%",
                     "style": {
                       "width": 60
                     },
                     "bind": {
                       "value": "dialog.roundness",
                       "disabled": "dialog.roundness_variation_mode == \"pressure\"\nor dialog.roundness_variation_mode == \"tilt\"\nor dialog.roundness_variation_mode == \"bearing\"\nor dialog.roundness_variation_mode == \"rotation\"\n"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "%",
+                    "style": {
+                      "width": 14,
+                      "font_size": 10
                     }
                   },
                   {
@@ -31604,12 +31765,22 @@
                     "min": 0,
                     "max": 1000,
                     "step": 1,
-                    "suffix": "%",
                     "style": {
                       "width": 50
                     },
                     "bind": {
                       "value": "dialog.roundness_variation_min",
+                      "visible": "dialog.roundness_variation_mode == \"random\""
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "%",
+                    "style": {
+                      "width": 12,
+                      "font_size": 10
+                    },
+                    "bind": {
                       "visible": "dialog.roundness_variation_mode == \"random\""
                     }
                   },
@@ -31620,12 +31791,22 @@
                     "min": 0,
                     "max": 1000,
                     "step": 1,
-                    "suffix": "%",
                     "style": {
                       "width": 50
                     },
                     "bind": {
                       "value": "dialog.roundness_variation_max",
+                      "visible": "dialog.roundness_variation_mode == \"random\""
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "%",
+                    "style": {
+                      "width": 12,
+                      "font_size": 10
+                    },
+                    "bind": {
                       "visible": "dialog.roundness_variation_mode == \"random\""
                     }
                   }
@@ -31655,13 +31836,20 @@
                     "min": 0,
                     "max": 1000,
                     "step": 0.5,
-                    "suffix": "pt",
                     "style": {
                       "width": 60
                     },
                     "bind": {
                       "value": "dialog.size",
                       "disabled": "dialog.size_variation_mode == \"pressure\"\nor dialog.size_variation_mode == \"tilt\"\nor dialog.size_variation_mode == \"bearing\"\nor dialog.size_variation_mode == \"rotation\"\n"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "pt",
+                    "style": {
+                      "width": 14,
+                      "font_size": 10
                     }
                   },
                   {
@@ -31712,12 +31900,22 @@
                     "min": 0,
                     "max": 1000,
                     "step": 1,
-                    "suffix": "%",
                     "style": {
                       "width": 50
                     },
                     "bind": {
                       "value": "dialog.size_variation_min",
+                      "visible": "dialog.size_variation_mode == \"random\""
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "%",
+                    "style": {
+                      "width": 12,
+                      "font_size": 10
+                    },
+                    "bind": {
                       "visible": "dialog.size_variation_mode == \"random\""
                     }
                   },
@@ -31728,12 +31926,22 @@
                     "min": 0,
                     "max": 1000,
                     "step": 1,
-                    "suffix": "%",
                     "style": {
                       "width": 50
                     },
                     "bind": {
                       "value": "dialog.size_variation_max",
+                      "visible": "dialog.size_variation_mode == \"random\""
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "content": "%",
+                    "style": {
+                      "width": 12,
+                      "font_size": 10
+                    },
+                    "bind": {
                       "visible": "dialog.size_variation_mode == \"random\""
                     }
                   }
@@ -42594,13 +42802,20 @@
             "min": "${base_min}",
             "max": "${base_max}",
             "step": "${base_step}",
-            "suffix": "${base_unit}",
             "style": {
               "width": 60
             },
             "bind": {
               "value": "${base_path}",
               "disabled": "${mode_path} == \"pressure\"\nor ${mode_path} == \"tilt\"\nor ${mode_path} == \"bearing\"\nor ${mode_path} == \"rotation\"\n"
+            }
+          },
+          {
+            "type": "text",
+            "content": "${base_unit}",
+            "style": {
+              "width": 14,
+              "font_size": 10
             }
           },
           {
@@ -42651,12 +42866,22 @@
             "min": 0,
             "max": 1000,
             "step": 1,
-            "suffix": "%",
             "style": {
               "width": 50
             },
             "bind": {
               "value": "${min_path}",
+              "visible": "${mode_path} == \"random\""
+            }
+          },
+          {
+            "type": "text",
+            "content": "%",
+            "style": {
+              "width": 12,
+              "font_size": 10
+            },
+            "bind": {
               "visible": "${mode_path} == \"random\""
             }
           },
@@ -42667,12 +42892,22 @@
             "min": 0,
             "max": 1000,
             "step": 1,
-            "suffix": "%",
             "style": {
               "width": 50
             },
             "bind": {
               "value": "${max_path}",
+              "visible": "${mode_path} == \"random\""
+            }
+          },
+          {
+            "type": "text",
+            "content": "%",
+            "style": {
+              "width": 12,
+              "font_size": 10
+            },
+            "bind": {
               "visible": "${mode_path} == \"random\""
             }
           }

@@ -16844,17 +16844,47 @@ mod tests {
         }
         let ws = crate::interpreter::workspace::Workspace::load().unwrap();
         let dialog = ws.dialog("brush_options").unwrap();
+        let nowhere = |el: &serde_json::Value, mode: &str| {
+            let mut state = serde_json::Map::new();
+            for k in dialog["state"].as_object().unwrap().keys().filter(|k| k.ends_with("variation_mode")) {
+                state.insert(k.clone(), serde_json::json!(mode));
+            }
+            super::drawn_nowhere(el, &serde_json::json!({ "dialog": state }))
+        };
         for (id, fixed) in [("bo_cal_size_min", true), ("bo_cal_size_max", true), ("bo_cal_size_base", false), ("bo_cal_size_mode", false)] {
             let el = find(dialog, id).unwrap_or_else(|| panic!("{id}"));
-            let nowhere = |mode: &str| {
-                let mut state = serde_json::Map::new();
-                for k in dialog["state"].as_object().unwrap().keys().filter(|k| k.ends_with("variation_mode")) {
-                    state.insert(k.clone(), serde_json::json!(mode));
+            assert_eq!(nowhere(el, "fixed"), fixed, "{id} with Fixed");
+            assert!(!nowhere(el, "random"), "{id} with Random");
+        }
+        // The "%" unit text beside each random min/max combo hides in Fixed and shows in Random
+        // (render_text applies display:none when is_visible is false).
+        let shown = |el: &serde_json::Value, mode: &str| {
+            let mut state = serde_json::Map::new();
+            for k in dialog["state"].as_object().unwrap().keys().filter(|k| k.ends_with("variation_mode")) {
+                state.insert(k.clone(), serde_json::json!(mode));
+            }
+            super::is_visible(el, &serde_json::json!({ "dialog": state }))
+        };
+        fn next_sibling<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            if let Some(arr) = v.get("children").and_then(|c| c.as_array()) {
+                for (i, c) in arr.iter().enumerate() {
+                    if c.get("id").and_then(|x| x.as_str()) == Some(id) {
+                        return arr.get(i + 1);
+                    }
+                    if let Some(found) = next_sibling(c, id) { return Some(found); }
                 }
-                super::drawn_nowhere(el, &serde_json::json!({ "dialog": state }))
-            };
-            assert_eq!(nowhere("fixed"), fixed, "{id} with Fixed");
-            assert!(!nowhere("random"), "{id} with Random");
+            }
+            None
+        }
+        for (id, want, shown_in_fixed) in [
+            ("bo_cal_size_base", "pt", true),
+            ("bo_cal_size_min", "%", false),
+            ("bo_cal_size_max", "%", false),
+        ] {
+            let unit = next_sibling(&dialog["content"], id).unwrap_or_else(|| panic!("unit after {id}"));
+            assert_eq!(unit["content"].as_str(), Some(want), "unit after {id}");
+            assert_eq!(shown(unit, "fixed"), shown_in_fixed, "unit after {id} with Fixed");
+            assert!(shown(unit, "random"), "unit after {id} with Random");
         }
         let hidden = |kind: &str| super::drawn_nowhere(&serde_json::json!({"type": kind, "bind": {"visible": "false"}}), &serde_json::json!({}));
         assert!(hidden("select") && hidden("separator") && hidden("icon_button"));
