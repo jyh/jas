@@ -174,9 +174,17 @@ private final class Box: NSTextView {
         settle()
     }
 
+    /// SwiftUI hears of the caret a moment later, long before a person types.
     @discardableResult func click() throws -> NSTextView {
         #expect(shell.makeFirstResponder(field), "the box takes the caret")
+        settle()
         return try editor()
+    }
+    /// The caret goes to another box of the panel.
+    func leave() throws {
+        let other = try #require(HexBox.boxes(host).first { $0 !== field && $0.isEnabled })
+        #expect(shell.makeFirstResponder(other), "another box takes the caret")
+        settle()
     }
     func editor() throws -> NSTextView { try #require(field.currentEditor() as? NSTextView) }
     func shows() throws -> String { try editor().string }

@@ -3716,9 +3716,25 @@ private struct BufferedTextField: View {
     @State private var written = Written()
     @FocusState private var focused: Bool
 
-    /// The words the app has given to the box and that have not reached it yet,
-    /// the oldest first. A class, for the view does not show it.
-    private final class Written { var words: [String] = [] }
+    /// What the app gives the box, as it is now: its value and what is told of a typed one.
+    private struct Given {
+        let value: String
+        let commit: (String) -> Void
+        let keydown: ((String, String) -> Void)?
+        let blur: ((String) -> Void)?
+    }
+
+    /// A class, for the view does not show it.
+    private final class Written {
+        /// The words the app has given to the box and that have not reached it yet, the oldest first.
+        var words: [String] = []
+        /// SwiftUI calls the `onSubmit` of an older body when the app's value changed
+        /// while a word was typed: Enter put the value of before into the box, and
+        /// leaving the box then wrote it over the typed one (row 720).
+        var given: Given?
+    }
+
+    private var given: Given { written.given ?? Given(value: externalValue, commit: commit, keydown: keydown, blur: blur) }
 
     /// With the caret elsewhere the box takes the last of them and tells nobody.
     private func show(_ value: String) {
@@ -3727,6 +3743,7 @@ private struct BufferedTextField: View {
     }
 
     var body: some View {
+        let _ = written.given = Given(value: externalValue, commit: commit, keydown: keydown, blur: blur)
         TextField(placeholder, text: $text)
             .focused($focused)
             // SwiftUI puts a new value into the box that has the caret as an edit
@@ -3746,10 +3763,10 @@ private struct BufferedTextField: View {
                 show(externalValue)
                 if autofocus { DispatchQueue.main.async { focused = true } }
             }
-            .onSubmit { keydown?(text, "Enter") }
-            .onExitCommand { keydown?(text, "Escape") }
+            .onSubmit { given.keydown?(text, "Enter") }
+            .onExitCommand { given.keydown?(text, "Escape") }
             .onChange(of: focused) { isFocused in
-                if !isFocused { blur?(text) }
+                if !isFocused { given.blur?(text) }
             }
             .onChange(of: externalValue) { [externalValue] newValue in
                 // A field that a person is typing in keeps their words; one that
@@ -3768,14 +3785,15 @@ private struct BufferedTextField: View {
     }
 
     private func commitIfChanged() {
-        guard text != externalValue else { return }
+        let now = given
+        guard text != now.value else { return }
         let typed = text
         // The commit ends the typing: the value as it is comes back, and what the
         // commit makes of it arrives as a change of it. A refused word, which
         // changes nothing, stayed in the box until row 692. A field with a
         // behavior of its own is read again by it, on Enter or `blur`.
-        if keydown == nil, blur == nil { show(externalValue) }
-        commit(typed)
+        if now.keydown == nil, now.blur == nil { show(now.value) }
+        now.commit(typed)
     }
 }
 

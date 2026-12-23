@@ -72,3 +72,19 @@ private func fillHex(_ model: Model) -> String? { model.document.getElement([0, 
     try box.enter()
     #expect(box.fill == "00ff00" && box.field.stringValue == "00ff00", "\(box.field.stringValue)")
 }
+
+/// Row 720: and a colour typed meanwhile is entered, shown, and stays when the box is left.
+@MainActor
+@Test func aColourTypedWhileTheColourChangedIsTheOneThatStays() throws {
+    let box = try HexBox()
+    defer { box.close() }
+    try box.click()
+    try box.type("12ab34")
+    box.paint(0, 1, 0)
+    #expect(box.fill == "00ff00" && box.field.stringValue == "12ab34", "fixture: \(box.field.stringValue)")
+    try box.enter()
+    #expect(box.fill == "12ab34" && box.field.stringValue == "12ab34", "\(box.field.stringValue)")
+    try box.leave()
+    #expect(box.fill == "12ab34" && box.field.stringValue == "12ab34", "left: \(box.fill ?? "none") \(box.field.stringValue)")
+    #expect(box.model.recentColors.first?.lowercased().hasSuffix("12ab34") == true, "\(box.model.recentColors)")
+}
