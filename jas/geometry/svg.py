@@ -5315,14 +5315,9 @@ def _element_ns_uri(tag: str) -> str:
 
 
 def _flatten_first_drawn(children: list[ET.Element]) -> ET.Element | None:
-    for c in children:
-        if (
-            _strip_ns(c.tag) in _FLATTEN_DRAWABLE_TAGS
-            and "requiredExtensions" not in c.attrib
-            and _system_language_ok(c)
-        ):
-            return c
-    return None
+    """The child a `<switch>` draws: the first this app can read. What asks for a language
+    or an extension that is not here has been set aside (`_set_aside_undrawn`)."""
+    return next((c for c in children if _strip_ns(c.tag) in _FLATTEN_DRAWABLE_TAGS), None)
 
 
 # SVG 1.1 presentation attributes (§M.2), plus the CSS text properties this

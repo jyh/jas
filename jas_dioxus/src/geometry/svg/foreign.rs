@@ -3303,7 +3303,7 @@ fn settle_path_length(node: &mut XmlNode, tag: &str, unit: f64) {
 }
 
 /// SVG `systemLanguage` conditional processing attribute (matches English locale `en` / `en-*`).
-pub(super) fn system_language_ok(node: &XmlNode) -> bool {
+fn system_language_ok(node: &XmlNode) -> bool {
     let Some(raw) = node.attrs.get("systemLanguage") else {
         return true;
     };
@@ -3334,14 +3334,12 @@ pub(super) fn conditions_met(node: &XmlNode) -> bool {
     system_language_ok(node)
 }
 
-/// The child a `<switch>` draws: the first this app can read that asks for no
-/// private extension and whose `systemLanguage` matches.
+/// The child a `<switch>` draws: the first this app can read. What asks for a language
+/// or an extension that is not here has been set aside (`set_aside_undrawn`).
 pub(super) fn first_drawn(children: &[XmlNode]) -> Option<usize> {
     children.iter().position(|c| {
         let t = strip_ns(&c.tag);
-        (SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t))
-            && !c.attrs.contains_key("requiredExtensions")
-            && system_language_ok(c)
+        SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t)
     })
 }
 

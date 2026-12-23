@@ -3049,13 +3049,11 @@ func conditionsMet(_ node: XMLElement) -> Bool {
     return systemLanguageOk(node)
 }
 
-/// The child a `<switch>` draws: the first this app can read that asks for no
-/// private extension and whose `systemLanguage` matches.
+/// The child a `<switch>` draws: the first this app can read. What asks for a language
+/// or an extension that is not here has been set aside (`setAsideUndrawn`).
 func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
     return children.first {
-        (shapeTags.contains($0.tag) || ["g", "a", "switch", "svg", "use", "text"].contains($0.tag))
-            && $0.said("requiredExtensions") == nil
-            && systemLanguageOk($0)
+        shapeTags.contains($0.tag) || ["g", "a", "switch", "svg", "use", "text"].contains($0.tag)
     }
 }
 
