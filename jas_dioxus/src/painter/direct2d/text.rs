@@ -336,6 +336,18 @@ impl Resolved {
         Ok(runs.into_iter().map(|(i, units)| (self.face(i), units)).collect())
     }
 
+    /// A text as it is set: each stretch of it in one face, placed, with the letter
+    /// spacing that falls to it of the whole text's ([`spacing_after`]).
+    fn set(&self, text: &str, size: f64, letter_spacing: f64) -> Result<Vec<(IDWriteFontFace, Placed)>> {
+        let after = spacing_after(text, letter_spacing);
+        let mut at = 0;
+        self.runs(text)?.into_iter().map(|(face, units)| {
+            let made = placed(&face, &units, size, &after[at..at + units.len()], &self.locale)?;
+            at += units.len();
+            Ok((face, made))
+        }).collect()
+    }
+
     #[cfg(test)]
     fn family_of(&self, c: char) -> Option<String> {
         let (i, g) = self.glyph(c);
@@ -489,8 +501,8 @@ struct Placed {
 
 /// **THE DIVERGENCE, in one function.** A run in one face, shaped as DirectWrite
 /// shapes a line (`IDWriteTextAnalyzer`: its scripts, then `GetGlyphs` and
-/// `GetGlyphPlacements` for each), with the contract's letter spacing after each letter
-/// (an extended grapheme cluster, as `add_grapheme_spacing` counts them).
+/// `GetGlyphPlacements` for each), with `after` each of its units the letter spacing
+/// that stands there ([`spacing_after`]).
 /// Row 609: the face's own tables now set its pairs (a `kern` feature in `GPOS`, which
 /// Segoe UI has and `GetKerningPairAdjustments` cannot read) and its default
 /// features, as a browser's shaper and Core Text do; before, each glyph took its own
@@ -505,7 +517,7 @@ struct Placed {
 /// and pins the layout algorithm GIVEN a measurer, never the measurer.
 ///
 /// 2a replaces this whole function with the core's shared measurer.
-fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, letter_spacing: f64, locale: &[u16]) -> Result<Placed> {
+fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale: &[u16]) -> Result<Placed> {
     let mut out = Placed { glyphs: vec![], advances: vec![], offsets: vec![] };
     if text.is_empty() {
         return Ok(out);
@@ -544,21 +556,30 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, letter_spacing: f64, 
                 PCWSTR(locale.as_ptr()), None, None, 0, advances.as_mut_ptr(), offsets.as_mut_ptr())?;
         }
         out.glyphs.extend(&glyphs[..count]);
-        if letter_spacing != 0.0 {
-            // Once after each letter a reader sees, on the last glyph of what the face made
-            // of it: an accent on its own is a glyph, and part of the letter before it.
-            let mut unit = 0;
-            for letter in String::from_utf16_lossy(part).graphemes(true) {
-                let first = cluster[unit];
-                unit += letter.encode_utf16().count();
-                let end = cluster[unit..].iter().find(|c| **c > first).map_or(count, |c| *c as usize);
-                advances[end - 1] = (advances[end - 1] as f64 + letter_spacing) as f32;
-            }
+        // On the last glyph of what the face made of the unit it stands after, for an
+        // accent on its own is a glyph. A face may make none at all of what draws nothing.
+        for (unit, more) in after[at as usize..][..n].iter().enumerate().filter(|(_, more)| **more != 0.0) {
+            let end = cluster[unit + 1..].iter().find(|c| **c > cluster[unit]).map_or(count, |c| *c as usize);
+            if let Some(last) = advances[..end].last_mut() { *last = (*last as f64 + more) as f32; }
         }
         out.advances.extend(advances);
         out.offsets.extend(offsets);
     }
     Ok(out)
+}
+
+/// The spacing that stands after each UTF-16 unit of a text: once after each letter a
+/// reader sees (an extended grapheme cluster, as `add_grapheme_spacing` counts them),
+/// over the whole text. A mark can be of another face, or of another script, than the
+/// letter it stands on, and is then shaped apart from it.
+fn spacing_after(text: &str, spacing: f64) -> Vec<f64> {
+    let mut after = vec![0.0; text.encode_utf16().count()];
+    let mut to = 0;
+    for letter in text.graphemes(true) {
+        to += letter.encode_utf16().count();
+        after[to - 1] = spacing;
+    }
+    after
 }
 
 /// What DirectWrite's script analysis says of a text: each stretch of one script.
@@ -596,14 +617,11 @@ pub fn draw_fast_run(
         return true;
     }
     let Ok(faces) = Resolved::new(&parse_font_spec(font)) else { return false };
-    let Ok(runs) = faces.runs(text) else { return false };
+    let Ok(runs) = faces.set(text, size, letter_spacing) else { return false };
     // One glyph run for each face, each where the one before it ends: the pen the
     // measurer ([`try_advance_of`]) gives the same text.
     let mut pen = x;
-    for (face, units) in runs {
-        let Ok(Placed { glyphs, advances: adv, offsets }) = placed(&face, &units, size, letter_spacing, &faces.locale) else {
-            return false;
-        };
+    for (face, Placed { glyphs, advances: adv, offsets }) in runs {
         let mut run = DWRITE_GLYPH_RUN {
             fontFace: std::mem::ManuallyDrop::new(Some(face)),
             fontEmSize: size as f32,
@@ -705,12 +723,10 @@ pub fn glyph_run_outline(
         return Some(Vec::new());
     }
     let faces = Resolved::new(&parse_font_spec(font)).ok()?;
-    let runs = faces.runs(text).ok()?;
+    let runs = faces.set(text, size, letter_spacing).ok()?;
     let cmds = Rc::new(RefCell::new(Vec::new()));
     let mut pen = x;
-    for (face, units) in runs {
-        let Placed { glyphs, advances: adv, offsets } =
-            placed(&face, &units, size, letter_spacing, &faces.locale).ok()?;
+    for (face, Placed { glyphs, advances: adv, offsets }) in runs {
         if !glyphs.is_empty() {
             let sink: ID2D1SimplifiedGeometrySink = OutlineSink {
                 cmds: cmds.clone(),
@@ -823,31 +839,54 @@ mod tests {
     fn advances_scale_with_size_and_letter_spacing() {
         let face = font_face(&parse_font_spec("Segoe UI")).expect("face");
         let (text, locale): (Vec<u16>, _) = ("AV".encode_utf16().collect(), user_locale());
-        let a16 = placed(&face, &text, 16.0, 0.0, &locale).unwrap().advances;
-        let a32 = placed(&face, &text, 32.0, 0.0, &locale).unwrap().advances;
+        let a16 = placed(&face, &text, 16.0, &[0.0; 2], &locale).unwrap().advances;
+        let a32 = placed(&face, &text, 32.0, &[0.0; 2], &locale).unwrap().advances;
         assert!(a16.len() == 2 && a16[0] > 0.0, "a glyph has a positive advance: {a16:?}");
         assert!((a32[0] / a16[0] - 2.0).abs() < 1e-3, "advance scales linearly with em size");
 
-        let spaced = placed(&face, &text, 16.0, 3.0, &locale).unwrap().advances;
+        let spaced = placed(&face, &text, 16.0, &spacing_after("AV", 3.0), &locale).unwrap().advances;
         assert!((spaced[0] - a16[0] - 3.0).abs() < 1e-3, "letter spacing adds per letter");
     }
 
     /// A loose accent is part of its letter: the spacing stands once after both, as the
     /// layout counts it (`add_grapheme_spacing`), and never between them. No face has an
-    /// `x` with an accent, so the two stay two glyphs.
+    /// `x` with an accent, so the two stay two glyphs. The mark may be of another script
+    /// than its letter, or come from another face: still one letter.
     #[test]
     fn a_loose_accent_is_spaced_with_its_letter() {
-        let locale = user_locale();
-        for family in ["Segoe UI", "Arial"] {
-            let face = font_face(&parse_font_spec(family)).expect("face");
-            for (text, letters) in [("x\u{301}s", 2), ("xs", 2), ("e\u{301}s", 2), ("ffi", 3), ("\u{5e9}\u{5b8}\u{5dc}", 2)] {
-                let units: Vec<u16> = text.encode_utf16().collect();
-                let (plain, spaced) = (placed(&face, &units, 16.0, 0.0, &locale).unwrap(), placed(&face, &units, 16.0, 3.0, &locale).unwrap());
-                assert_eq!(plain.glyphs, spaced.glyphs, "{family} {text}");
-                let more: Vec<f32> = spaced.advances.iter().zip(&plain.advances).map(|(a, b)| a - b).collect();
+        for family in ["Segoe UI", "Arial", "Georgia"] {
+            let faces = Resolved::new(&parse_font_spec(family)).expect("face");
+            for (text, letters) in [("x\u{301}s", 2), ("xs", 2), ("e\u{301}s", 2), ("ffi", 3), ("\u{5e9}\u{5b8}\u{5dc}", 2),
+                ("a\u{93e}s", 2), ("\u{5d0}\u{93e}\u{5d1}", 2), ("x\u{20d7}s", 2), ("1\u{fe0f}\u{20e3}2", 2),
+                ("\u{1f469}\u{200d}\u{1f4bb}!", 2), ("\u{1f469}\u{1f3fd}\u{200d}\u{2764}\u{fe0f}\u{200d}\u{1f468}", 1)] {
+                let set = |spacing: f64| -> (Vec<u16>, Vec<f32>) {
+                    let runs = faces.set(text, 16.0, spacing).unwrap();
+                    (runs.iter().flat_map(|(_, p)| p.glyphs.clone()).collect(), runs.iter().flat_map(|(_, p)| p.advances.clone()).collect())
+                };
+                let ((glyphs, plain), (same, spaced)) = (set(0.0), set(3.0));
+                assert_eq!(glyphs, same, "{family} {text}");
+                let more: Vec<f32> = spaced.iter().zip(&plain).map(|(a, b)| a - b).collect();
                 assert!((more.iter().sum::<f32>() - 3.0 * letters as f32).abs() < 1e-3, "{family} {text}: {more:?}");
                 if text.starts_with('x') && more.len() == 3 {
                     assert!(more[0].abs() < 1e-3 && (more[1] - 3.0).abs() < 1e-3, "{family}: the accent stands off its letter: {more:?}");
+                }
+            }
+        }
+    }
+
+    /// What draws nothing, alone and between two letters, spaced: no crash, whether the
+    /// face makes a glyph of it or none.
+    #[test]
+    fn a_character_that_draws_nothing_can_be_spaced() {
+        let quiet = (0..0x20).chain(0x7f..0xa0).chain([0xad, 0x34f, 0x61c, 0x180e]).chain(0x200b..=0x200f)
+            .chain(0x2028..=0x202e).chain(0x2060..=0x206f).chain(0xfe00..=0xfe0f).chain([0xfeff, 0xfffc]).chain(0xfff9..=0xfffb)
+            .chain([0xe0001, 0xe0020, 0xe0100]);
+        for family in ["Segoe UI", "Arial", "Segoe UI Emoji"] {
+            let faces = Resolved::new(&parse_font_spec(family)).expect("face");
+            for c in quiet.clone().filter_map(char::from_u32) {
+                for text in [c.to_string(), format!("a{c}b"), format!("{c}{c}")] {
+                    let set = faces.set(&text, 16.0, 3.0).unwrap_or_else(|e| panic!("{family} {text:?}: {e}"));
+                    assert!(set.iter().all(|(_, p)| p.glyphs.len() == p.advances.len()), "{family} {text:?}");
                 }
             }
         }
@@ -1071,15 +1110,11 @@ pub fn try_advance_of(font: &str, size: f64) -> Option<impl Fn(&str) -> f64 + 's
         if text.is_empty() {
             return 0.0;
         }
-        let Ok(runs) = faces.runs(text) else { return 0.0 };
         // letter_spacing 0.0: tracking is one of the four features row DA left
         // on legacy, so a measurer that added it would be answering about a
         // route nothing takes.
-        runs.iter()
-            .map(|(face, units)| placed(face, units, size, 0.0, &faces.locale)
-                .map(|p| p.advances.iter().map(|x| *x as f64).sum::<f64>())
-                .unwrap_or(0.0))
-            .sum()
+        let Ok(runs) = faces.set(text, size, 0.0) else { return 0.0 };
+        runs.iter().flat_map(|(_, p)| &p.advances).map(|x| *x as f64).sum()
     })
 }
 
