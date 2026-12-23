@@ -18,7 +18,7 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 60)
+    _each_twin(FIXTURE_PATH, 61)
 
 
 def test_css_selector_combinator_cost_and_depth_bounded():
