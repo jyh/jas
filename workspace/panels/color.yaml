@@ -227,6 +227,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.0"
+            disabled: "active_document.recent_colors.0 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.0 != null"
@@ -239,6 +240,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.1"
+            disabled: "active_document.recent_colors.1 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.1 != null"
@@ -251,6 +253,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.2"
+            disabled: "active_document.recent_colors.2 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.2 != null"
@@ -263,6 +266,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.3"
+            disabled: "active_document.recent_colors.3 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.3 != null"
@@ -275,6 +279,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.4"
+            disabled: "active_document.recent_colors.4 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.4 != null"
@@ -287,6 +292,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.5"
+            disabled: "active_document.recent_colors.5 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.5 != null"
@@ -299,6 +305,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.6"
+            disabled: "active_document.recent_colors.6 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.6 != null"
@@ -311,6 +318,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.7"
+            disabled: "active_document.recent_colors.7 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.7 != null"
@@ -323,6 +331,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.8"
+            disabled: "active_document.recent_colors.8 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.8 != null"
@@ -336,6 +345,7 @@ content:
           style: { size: 16 }
           bind:
             color: "active_document.recent_colors.9"
+            disabled: "active_document.recent_colors.9 == null"
           behavior:
             - event: click
               condition: "active_document.recent_colors.9 != null"

@@ -670,7 +670,7 @@ falls back knowingly instead of showing a raw template.
 | `text_input` | Text entry field | `placeholder`, `bind` |
 | `number_input` | Numeric entry | `min`, `max`, `step`, `bind` |
 | `length_input` | Unit-aware length entry (pt / px / mm / cm / in / pc) | `unit`, `min`, `max`, `precision`, `placeholder`, `nullable`, `bind`. See `UNIT_INPUTS.md`. |
-| `color_swatch` | Color display square | `bind.color`, `hollow`: bool |
+| `color_swatch` | Color display square. With a `click` in its `behavior` it is a button; see "A swatch that is pressed" below | `bind.color`, `bind.disabled`, `bind.selected_in`, `hollow`: bool |
 | `gradient_tile` | Gradient preview tile (applies on click) | `bind.gradient`, `size`: `small`/`medium`/`large` |
 | `gradient_slider` | 1-D color-stops editor (drag stops, add on bar-click, drag-off to delete, double-click opens color picker) | `bind.stops`, `bind.selected_stop_index`, `bind.selected_midpoint_index` |
 | `slider` | Range slider | `min`, `max`, `step`, `bind` |
@@ -685,6 +685,22 @@ falls back knowingly instead of showing a raw template.
 
 Any string not in this table is treated as an **opaque custom widget** —
 rendered as a labeled rectangle in wireframe mode.
+
+### A swatch that is pressed
+
+A `color_swatch` is a picture of a color until its `behavior` has a `click`.
+With one it is a button, in every app: Tab stops on it, Space does what a click
+does (so does Enter, except on the Mac, where a button's key is Space), a screen
+reader calls it a button, and its `summary` is its name. The swatch in Artboard
+Options, which opens the Color Picker, is one.
+
+Two kinds of swatch with a `click` are not Tab stops:
+
+- One whose `bind.disabled` is true. Nothing happens when it is pressed. It does
+  not look different: an empty slot of the recent colors already shows that it is
+  empty.
+- One with `bind.selected_in`, which is one item of a list that can be selected
+  (a swatch in a library). A stop for each would put hundreds in the round.
 
 ### `options` — the list a `select`, `combo_box` or `icon_select` offers
 
