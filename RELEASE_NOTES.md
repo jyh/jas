@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS custom properties (`--*`), `var()`, and `@property` in SVG `<style>` and attributes (every app)
+
+**Affects:** Saved SVG drawings using CSS custom properties (`--name: value`), `var(--name, fallback)` in `<style>` rules, inline `style`, or presentation/geometry attributes (including `<stop stop-color="var(...)">`), and `@property` registrations.
+
+**What changed.** Custom property declarations and `@property` rules were previously dropped during SVG import, and `var(...)` declarations failed validation and were ignored. All three SVG readers (Python, Rust, and Swift) now preserve case-sensitive custom properties (including empty values and CSS escapes), inherit them at computed-value time, resolve `var(...)` and nested fallbacks with cycle detection (marking all cycle participants guaranteed-invalid) and invalid-at-computed-value-time (`unset` / geometry initial) rollback, support partial value substitution across colors, lengths, geometry, transforms, and gradient stops, and honor `@property` `syntax`, `inherits`, and `initial-value` rules matching Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r743_css_var_basic_fallback_inheritance_and_inline`, `r743_css_var_cycles_iacvt_empty_and_keywords`, `r743_css_var_partial_values_geometry_transforms_and_stops`, `r743_css_at_property_registration_and_inheritance`, `r743_css_var_must_not_act_and_token_boundaries`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — CSS/SVG ASCII whitespace trimming across all SVG readers (every app)
 
 **Affects:** Saved SVG drawings containing non-ASCII Unicode whitespace characters (such as U+00A0 NBSP, U+2003 em space, U+2028 line separator, U+0085 NEL, or U+3000 ideographic space) in `<style>` rules, inline `style` declarations, paint/color values, `url()` / `href` references, or SVG presentation and container attributes.

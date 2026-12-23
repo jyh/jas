@@ -7151,13 +7151,53 @@ fn css_unescape_prop_name(raw: &str) -> String {
     s.to_ascii_lowercase()
 }
 
-/// `prop: value; ...` — the body of a rule, or an inline `style`. Keeps only
-/// presentation properties; property names are case-insensitive.
+fn css_custom_prop_value_valid(val: &str) -> bool {
+    let b = val.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut brace = 0usize;
+    while i < n {
+        match b[i] {
+            b'\\' => i = skip_css_escape(val, i),
+            b'\'' | b'"' => i = css_string_end(val, i),
+            b'(' => { paren += 1; i += 1; }
+            b')' => { if paren == 0 { return false; } paren -= 1; i += 1; }
+            b'[' => { bracket += 1; i += 1; }
+            b']' => { if bracket == 0 { return false; } bracket -= 1; i += 1; }
+            b'{' => { brace += 1; i += 1; }
+            b'}' => { if brace == 0 { return false; } brace -= 1; i += 1; }
+            b';' | b'!' if paren == 0 && bracket == 0 && brace == 0 => return false,
+            _ => i += 1,
+        }
+    }
+    paren == 0 && bracket == 0 && brace == 0
+}
+
+fn css_is_valid_custom_prop_name(raw: &str) -> Option<String> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    let (ident, end) = css_parse_ident_at(s, 0)?;
+    if end != s.len() { return None; }
+    if ident.starts_with("--") && ident.len() > 2 { Some(ident) } else { None }
+}
+
+/// `prop: value; ...` — the body of a rule, or an inline `style`. Keeps presentation,
+/// geometry, and custom (`--*`) properties.
 fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
     let mut out = Vec::new();
     for item in split_css_declarations(body) {
         let Some(colon) = item.find(':') else { continue };
-        let prop = css_unescape_prop_name(&item[..colon]);
+        let raw_prop = &item[..colon];
+        if let Some(cname) = css_is_valid_custom_prop_name(raw_prop) {
+            let (value, important) = strip_top_level_important(trim_svg_ws(&item[colon + 1..]));
+            if css_custom_prop_value_valid(value) {
+                out.push(CssDecl { prop: cname, value: value.to_string(), important });
+            }
+            continue;
+        }
+        let prop = css_unescape_prop_name(raw_prop);
         let (value, important) = strip_top_level_important(trim_svg_ws(&item[colon + 1..]));
         if value.is_empty()
             || (!PRESENTATION_PROPERTIES.contains(&prop.as_str())
@@ -7914,7 +7954,318 @@ fn is_block_at_rule_forbidding_late_ns(name: &str) -> bool {
     )
 }
 
-fn parse_stylesheet_into(text: &str, rules: &mut Vec<CssRule>, order: &mut usize) {
+struct CssPropertyDef {
+    syntax: String,
+    inherits: bool,
+    initial_value: Option<String>,
+}
+
+const CSS_VAR_MAX_BYTES: usize = 65536;
+
+fn css_has_relative_length_unit(s: &str) -> bool {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    while i < n {
+        if b[i].is_ascii_digit() || (b[i] == b'.' && i + 1 < n && b[i + 1].is_ascii_digit()) {
+            while i < n && (b[i].is_ascii_digit() || b[i] == b'.') { i += 1; }
+            if i < n && (b[i] == b'e' || b[i] == b'E') {
+                let mut j = i + 1;
+                if j < n && (b[j] == b'+' || b[j] == b'-') { j += 1; }
+                if j < n && b[j].is_ascii_digit() {
+                    i = j;
+                    while i < n && b[i].is_ascii_digit() { i += 1; }
+                }
+            }
+            let u_start = i;
+            while i < n && b[i].is_ascii_alphabetic() { i += 1; }
+            if i > u_start {
+                let u = s[u_start..i].to_ascii_lowercase();
+                if matches!(
+                    u.as_str(),
+                    "em" | "rem" | "ex" | "rex" | "cap" | "rcap" | "ch" | "rch" | "ic" | "ric" | "lh" | "rlh"
+                    | "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax"
+                    | "svw" | "svh" | "svi" | "svb" | "svmin" | "svmax"
+                    | "lvw" | "lvh" | "lvi" | "lvb" | "lvmin" | "lvmax"
+                    | "dvw" | "dvh" | "dvi" | "dvb" | "dvmin" | "dvmax"
+                    | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
+                ) {
+                    return true;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn css_token_glue_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '#' | '.' | '+' | '%') || !c.is_ascii()
+}
+
+fn css_find_var_open(s: &str, start: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = start;
+    while i < n {
+        match b[i] {
+            b'\\' => i = skip_css_escape(s, i),
+            b'\'' | b'"' => i = css_string_end(s, i),
+            b'u' | b'U' if i + 4 <= n && b[i..i + 4].eq_ignore_ascii_case(b"url(") => {
+                let prev_ok = i == 0 || s[..i].chars().next_back().is_none_or(|ch| !is_css_ident_char(ch) && !matches!(ch, '\\' | '#' | '@'));
+                if prev_ok {
+                    let mut j = i + 4;
+                    while j < n && matches!(b[j], b' ' | b'\t' | b'\n' | b'\x0C' | b'\r') { j += 1; }
+                    if j < n && b[j] != b'\'' && b[j] != b'"' {
+                        i = find_css_matching_paren(s, i + 3).map_or(n, |p| p + 1);
+                        continue;
+                    }
+                }
+                i += 4;
+            }
+            b'v' | b'V' if i + 4 <= n && b[i..i + 4].eq_ignore_ascii_case(b"var(") => {
+                let prev_ok = if i == 0 {
+                    true
+                } else {
+                    s[..i].chars().next_back().is_none_or(|ch| !is_css_ident_char(ch) && !matches!(ch, '\\' | '#' | '@'))
+                };
+                if prev_ok { return Some(i); }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn css_has_var(s: &str) -> bool {
+    css_find_var_open(s, 0).is_some()
+}
+
+fn css_split_var_args(inner: &str) -> (&str, Option<&str>) {
+    let b = inner.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut brace = 0usize;
+    while i < n {
+        match b[i] {
+            b'\\' => i = skip_css_escape(inner, i),
+            b'\'' | b'"' => i = css_string_end(inner, i),
+            b'(' => { paren += 1; i += 1; }
+            b')' => { paren = paren.saturating_sub(1); i += 1; }
+            b'[' => { bracket += 1; i += 1; }
+            b']' => { bracket = bracket.saturating_sub(1); i += 1; }
+            b'{' => { brace += 1; i += 1; }
+            b'}' => { brace = brace.saturating_sub(1); i += 1; }
+            b',' if paren == 0 && bracket == 0 && brace == 0 => {
+                return (&inner[..i], Some(&inner[i + 1..]));
+            }
+            _ => i += 1,
+        }
+    }
+    (inner, None)
+}
+
+fn css_validate_var_syntax(s: &str, depth: usize) -> bool {
+    if depth > 64 || !css_custom_prop_value_valid(s) { return false; }
+    let mut pos = 0usize;
+    let n = s.len();
+    while pos < n {
+        let Some(v_idx) = css_find_var_open(s, pos) else { return true; };
+        let Some(close_p) = find_css_matching_paren(s, v_idx + 3) else { return false; };
+        let inner = &s[v_idx + 4..close_p];
+        let (raw_name, fallback) = css_split_var_args(inner);
+        if css_is_valid_custom_prop_name(raw_name).is_none() { return false; }
+        if let Some(fb) = fallback && !css_validate_var_syntax(fb, depth + 1) { return false; }
+        pos = close_p + 1;
+    }
+    true
+}
+
+fn css_property_atom_matches(item: &str, comp: &str, initial: bool) -> bool {
+    let s = trim_svg_ws(item);
+    if s.is_empty() { return false; }
+    let low = s.to_ascii_lowercase();
+    if matches!(low.as_str(), "inherit" | "initial" | "unset" | "revert" | "revert-layer") {
+        return false;
+    }
+    match comp {
+        "<color>" => is_valid_color_value(s),
+        "<length>" => (!initial || !css_has_relative_length_unit(s)) && !s.contains('%') && is_valid_css_geometry_length(s, false, false),
+        "<length-percentage>" => (!initial || !css_has_relative_length_unit(s)) && is_valid_css_geometry_length(s, false, false),
+        "<percentage>" => s.strip_suffix('%').is_some_and(|p| parse_svg_number_strict(p).is_some()),
+        "<number>" => parse_svg_number_strict(s).is_some(),
+        "<integer>" => {
+            let t = s.strip_prefix('+').or_else(|| s.strip_prefix('-')).unwrap_or(s);
+            !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit())
+        }
+        "<angle>" => foreign::parse_css_angle_deg(s).is_some(),
+        "<string>" => s.len() >= 2 && matches!(s.as_bytes()[0], b'\'' | b'"') && css_string_end(s, 0) == s.len(),
+        "<url>" => s.len() >= 4 && s.as_bytes()[..4].eq_ignore_ascii_case(b"url(") && find_css_matching_paren(s, 3) == Some(s.len() - 1),
+        "<transform-function>" | "<transform-list>" => foreign::is_valid_css_transform(s),
+        "<custom-ident>" => css_parse_ident_at(s, 0).is_some_and(|(_, end)| end == s.len()) && low != "default",
+        _ => s == comp,
+    }
+}
+
+fn css_property_value_matches_syntax(val: &str, syntax: &str, initial: bool) -> bool {
+    let syn = trim_svg_ws(syntax);
+    if syn.is_empty() { return false; }
+    if syn == "*" { return true; }
+    let s = trim_svg_ws(val);
+    if s.is_empty() { return false; }
+    for alt_raw in syn.split('|') {
+        let alt = trim_svg_ws(alt_raw);
+        if alt.is_empty() { continue; }
+        if let Some(base) = alt.strip_suffix('+') {
+            let parts: Vec<&str> = s.split(is_svg_ws_char).filter(|p| !p.is_empty()).collect();
+            if !parts.is_empty() && parts.iter().all(|p| css_property_atom_matches(p, base, initial)) {
+                return true;
+            }
+        } else if let Some(base) = alt.strip_suffix('#') {
+            let parts = split_css_selector_list(s);
+            if !parts.is_empty() && parts.iter().all(|p| css_property_atom_matches(p, base, initial)) {
+                return true;
+            }
+        } else if css_property_atom_matches(s, alt, initial) {
+            return true;
+        }
+    }
+    false
+}
+
+fn parse_property_at_rule(rest: &str) -> (Option<(String, CssPropertyDef)>, &str, bool) {
+    let b = rest.as_bytes();
+    let n = b.len();
+    let is_ws = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\x0C' | b'\r');
+    let mut i = 9usize; // len("@property")
+    while i < n && is_ws(b[i]) { i += 1; }
+    let mut j = i;
+    let mut open = None;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    while j < n {
+        match b[j] {
+            b'\\' => j = skip_css_escape(rest, j),
+            b'\'' | b'"' => j = css_string_end(rest, j),
+            b'(' => { paren += 1; j += 1; }
+            b')' => { paren = paren.saturating_sub(1); j += 1; }
+            b'[' => { bracket += 1; j += 1; }
+            b']' => { bracket = bracket.saturating_sub(1); j += 1; }
+            b';' if paren == 0 && bracket == 0 => return (None, &rest[j + 1..], false),
+            b'{' if paren == 0 && bracket == 0 => { open = Some(j); break; }
+            _ => j += 1,
+        }
+    }
+    let Some(open_idx) = open else { return (None, "", false); };
+    let (close_idx, next_idx) = find_css_block_end(rest, open_idx);
+    let tail = &rest[next_idx..];
+    let Some(prop_name) = css_is_valid_custom_prop_name(&rest[i..open_idx]) else {
+        return (None, tail, true);
+    };
+    let body = &rest[open_idx + 1..close_idx];
+    let mut syntax: Option<String> = None;
+    let mut inherits: Option<bool> = None;
+    let mut initial_value: Option<String> = None;
+    for item in split_css_declarations(body) {
+        let Some(colon) = item.find(':') else { continue };
+        let dname = css_unescape_prop_name(&item[..colon]);
+        let (dval, imp) = strip_top_level_important(trim_svg_ws(&item[colon + 1..]));
+        if imp { continue; }
+        match dname.as_str() {
+            "syntax" => {
+                if !dval.is_empty() && matches!(dval.as_bytes()[0], b'\'' | b'"')
+                    && let Some((sv, end)) = css_parse_string_at(dval, 0)
+                    && end == dval.len()
+                {
+                    syntax = Some(trim_svg_ws(&sv).to_string());
+                }
+            }
+            "inherits" => {
+                if dval.eq_ignore_ascii_case("true") { inherits = Some(true); }
+                else if dval.eq_ignore_ascii_case("false") { inherits = Some(false); }
+            }
+            "initial-value" => {
+                if css_custom_prop_value_valid(dval) && !css_has_var(dval) {
+                    initial_value = Some(dval.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let (Some(syn), Some(inh)) = (syntax, inherits) else { return (None, tail, true); };
+    if syn.is_empty() { return (None, tail, true); }
+    if syn != "*" {
+        let Some(ref iv) = initial_value else { return (None, tail, true); };
+        if !css_property_value_matches_syntax(iv, &syn, true) { return (None, tail, true); }
+    }
+    (Some((prop_name, CssPropertyDef { syntax: syn, inherits: inh, initial_value })), tail, true)
+}
+
+fn css_substitute_vars<F>(
+    raw: &str,
+    lookup: &mut F,
+    depth: usize,
+    budget: &mut usize,
+) -> Option<String>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    if depth > 64 { return None; }
+    let mut out = String::new();
+    let mut after_var = false;
+    let append_piece = |out: &mut String, budget: &mut usize, piece: &str, separate: bool| -> bool {
+        if piece.is_empty() { return true; }
+        if separate
+            && let (Some(lc), Some(fc)) = (out.chars().next_back(), piece.chars().next())
+            && css_token_glue_char(lc)
+            && css_token_glue_char(fc)
+        {
+            if *budget == 0 { return false; }
+            *budget -= 1;
+            out.push(' ');
+        }
+        if piece.len() > *budget { return false; }
+        *budget -= piece.len();
+        out.push_str(piece);
+        true
+    };
+    let mut pos = 0usize;
+    let n = raw.len();
+    while pos < n {
+        let Some(v_idx) = css_find_var_open(raw, pos) else {
+            if !append_piece(&mut out, budget, &raw[pos..], after_var) { return None; }
+            break;
+        };
+        if v_idx > pos && !append_piece(&mut out, budget, &raw[pos..v_idx], after_var) {
+            return None;
+        }
+        let close_p = find_css_matching_paren(raw, v_idx + 3)?;
+        let inner = &raw[v_idx + 4..close_p];
+        let (raw_name, fallback) = css_split_var_args(inner);
+        let cname = css_is_valid_custom_prop_name(raw_name)?;
+        if let Some(val) = lookup(&cname) {
+            if !append_piece(&mut out, budget, &val, true) { return None; }
+        } else {
+            let fb = fallback?;
+            let sub = css_substitute_vars(fb, lookup, depth + 1, budget)?;
+            if !append_piece(&mut out, budget, &sub, true) { return None; }
+        }
+        after_var = true;
+        pos = close_p + 1;
+    }
+    Some(out)
+}
+
+fn parse_stylesheet_into(
+    text: &str,
+    rules: &mut Vec<CssRule>,
+    order: &mut usize,
+    prop_defs: &mut HashMap<String, CssPropertyDef>,
+) {
     let text = strip_css_comments(text);
     let mut namespaces: HashMap<String, String> = HashMap::new();
     let mut saw_valid_rule = false;
@@ -7944,6 +8295,17 @@ fn parse_stylesheet_into(text: &str, rules: &mut Vec<CssRule>, order: &mut usize
                 let (entry, tail) = parse_namespace_at_rule(rest);
                 if let Some((pfx, uri)) = entry && !saw_valid_rule {
                     namespaces.insert(pfx, uri);
+                }
+                rest = tail;
+            } else if at_name == "property"
+                && rb.len() >= 9
+                && rb[..9].eq_ignore_ascii_case(b"@property")
+                && (rb.len() == 9 || matches!(rb[9], b' ' | b'\t' | b'\n' | b'\x0C' | b'\r'))
+            {
+                let (entry, tail, had_block) = parse_property_at_rule(rest);
+                if had_block { saw_valid_rule = true; }
+                if let Some((pname, pdef)) = entry {
+                    prop_defs.insert(pname, pdef);
                 }
                 rest = tail;
             } else {
@@ -8553,63 +8915,174 @@ fn set_aside_undrawn(root: &mut XmlNode) {
     }
 }
 
+fn resolve_custom_prop_rec(
+    cname: &str,
+    custom_raw: &HashMap<String, ((u8, usize, usize, usize), String)>,
+    base_custom: &HashMap<String, String>,
+    parent_custom: &HashMap<String, String>,
+    prop_defs: &HashMap<String, CssPropertyDef>,
+    resolved: &mut HashMap<String, Option<String>>,
+    visiting: &mut Vec<String>,
+    cycle_nodes: &mut std::collections::HashSet<String>,
+) -> Option<String> {
+    if let Some(cached) = resolved.get(cname) {
+        return cached.clone();
+    }
+    let Some((_, raw_v)) = custom_raw.get(cname) else {
+        return base_custom.get(cname).cloned();
+    };
+    if let Some(c_idx) = visiting.iter().position(|v| v == cname) {
+        for cyc in &visiting[c_idx..] {
+            cycle_nodes.insert(cyc.clone());
+        }
+        return None;
+    }
+    visiting.push(cname.to_string());
+    let low_v = trim_svg_ws(raw_v).to_ascii_lowercase();
+    let pdef = prop_defs.get(cname);
+    let mut out_v: Option<String> = if low_v == "initial" {
+        pdef.and_then(|d| d.initial_value.clone())
+    } else if low_v == "inherit" {
+        parent_custom.get(cname).cloned().or_else(|| pdef.and_then(|d| d.initial_value.clone()))
+    } else if low_v == "unset" || low_v == "revert" {
+        if let Some(d) = pdef && !d.inherits {
+            d.initial_value.clone()
+        } else {
+            parent_custom.get(cname).cloned().or_else(|| pdef.and_then(|d| d.initial_value.clone()))
+        }
+    } else if css_has_var(raw_v) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(
+            raw_v,
+            &mut |dep| resolve_custom_prop_rec(dep, custom_raw, base_custom, parent_custom, prop_defs, resolved, visiting, cycle_nodes),
+            0,
+            &mut budget,
+        );
+        if cycle_nodes.contains(cname) {
+            None
+        } else if let Some(sv) = sub {
+            if let Some(d) = pdef && !css_property_value_matches_syntax(&sv, &d.syntax, false) {
+                base_custom.get(cname).cloned()
+            } else {
+                Some(sv)
+            }
+        } else {
+            None
+        }
+    } else if let Some(d) = pdef && !css_property_value_matches_syntax(raw_v, &d.syntax, false) {
+        base_custom.get(cname).cloned()
+    } else {
+        Some(raw_v.clone())
+    };
+    visiting.pop();
+    if cycle_nodes.contains(cname) {
+        out_v = None;
+    }
+    resolved.insert(cname.to_string(), out_v.clone());
+    out_v
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_css_node(
     node: &mut XmlNode,
     rules: &[CssRule],
+    prop_defs: &HashMap<String, CssPropertyDef>,
     dom: &[CssNode],
     nid: usize,
     css_cache: &mut CssMatchCache,
     outermost: bool,
     parent_geom: &HashMap<String, String>,
     parent_font: f64,
+    parent_custom: &HashMap<String, String>,
     root_font: &mut f64,
     root_vw: &mut f64,
     root_vh: &mut f64,
-) -> (HashMap<String, String>, f64) {
+) -> (HashMap<String, String>, f64, HashMap<String, String>) {
     let tag = strip_ns(&node.tag).to_string();
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
-    let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
+    let mut custom_raw: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
+    let mut pending_vars: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
+
+    let validate_std_prop = |prop: &str, value: &str| -> Option<(&'static str, String)> {
         if GEOMETRY_PROPERTIES.contains(&prop) {
-            let Some(norm) = resolve_css_geometry_value(prop, value, parent_geom) else {
-                return;
-            };
-            let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
+            let norm = resolve_css_geometry_value(prop, value, parent_geom)?;
+            let k = *GEOMETRY_PROPERTIES.iter().find(|&&p| p == prop)?;
+            return Some((k, norm));
+        }
+        let norm = if prop == "transform" {
+            if !foreign::is_valid_css_transform(value) { return None; }
+            value.to_string()
+        } else if prop == "transform-origin" {
+            if !foreign::is_valid_css_transform_origin(value) { return None; }
+            value.to_string()
+        } else if prop == "transform-box" {
+            if !foreign::is_valid_css_transform_box(value) { return None; }
+            trim_svg_ws(value).to_ascii_lowercase()
+        } else if prop == "translate" {
+            if !foreign::is_valid_css_translate(value) { return None; }
+            value.to_string()
+        } else if prop == "rotate" {
+            if !foreign::is_valid_css_rotate(value) { return None; }
+            value.to_string()
+        } else if prop == "scale" {
+            if !foreign::is_valid_css_scale(value) { return None; }
+            value.to_string()
+        } else if prop == "text-decoration-line" {
+            let n = normalize_css_presentation_value(prop, value, true, true)?;
+            return Some(("text-decoration", n));
+        } else {
+            normalize_css_presentation_value(prop, value, true, true)?
+        };
+        let k = *PRESENTATION_PROPERTIES.iter().find(|&&p| p == prop)?;
+        Some((k, norm))
+    };
+
+    let iacvt_value = |prop: &str| -> String {
+        if GEOMETRY_PROPERTIES.contains(&prop) {
+            return match prop { "d" => "", "x" | "y" | "cx" | "cy" | "r" => "0", _ => "auto" }.to_string();
+        }
+        match prop {
+            "transform" | "translate" | "rotate" | "scale" => "none".to_string(),
+            "transform-origin" => "0 0".to_string(),
+            "transform-box" => "view-box".to_string(),
+            _ => "unset".to_string(),
+        }
+    };
+
+    let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
+        if prop.starts_with("--") {
+            let better = custom_raw.get(prop).is_none_or(|(k, _)| key > *k);
             if better {
-                winners.insert(prop.to_string(), (key, norm));
+                custom_raw.insert(prop.to_string(), (key, value.to_string()));
             }
             return;
         }
-        let mut winner_prop = prop;
-        let norm = if prop == "transform" {
-            if !foreign::is_valid_css_transform(value) { return; }
-            value.to_string()
-        } else if prop == "transform-origin" {
-            if !foreign::is_valid_css_transform_origin(value) { return; }
-            value.to_string()
-        } else if prop == "transform-box" {
-            if !foreign::is_valid_css_transform_box(value) { return; }
-            trim_svg_ws(value).to_ascii_lowercase()
-        } else if prop == "translate" {
-            if !foreign::is_valid_css_translate(value) { return; }
-            value.to_string()
-        } else if prop == "rotate" {
-            if !foreign::is_valid_css_rotate(value) { return; }
-            value.to_string()
-        } else if prop == "scale" {
-            if !foreign::is_valid_css_scale(value) { return; }
-            value.to_string()
-        } else if prop == "text-decoration-line" {
-            let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return };
-            winner_prop = "text-decoration";
-            n
-        } else {
-            let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return };
-            n
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value, 0) { return; }
+            let dest = if prop == "text-decoration-line" { "text-decoration" } else { prop };
+            let best_w = winners.get(dest).map(|(k, _)| *k);
+            let best_v = pending_vars.get(dest).map(|(k, _)| *k);
+            let best = match (best_w, best_v) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            if best.is_none_or(|b| key > b) {
+                winners.remove(dest);
+                pending_vars.insert(dest.to_string(), (key, value.to_string()));
+            }
+            return;
+        }
+        let Some((dest, norm)) = validate_std_prop(prop, value) else { return; };
+        let best_w = winners.get(dest).map(|(k, _)| *k);
+        let best_v = pending_vars.get(dest).map(|(k, _)| *k);
+        let best = match (best_w, best_v) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
         };
-        let better = winners.get(winner_prop).is_none_or(|(k, _)| key > *k);
-        if better {
-            winners.insert(winner_prop.to_string(), (key, norm));
+        if best.is_none_or(|b| key > b) {
+            pending_vars.remove(dest);
+            winners.insert(dest.to_string(), (key, norm));
         }
     };
     if !rules.is_empty() {
@@ -8627,6 +9100,74 @@ fn apply_css_node(
             let tier = if d.important { 4 } else { 2 };
             offer(&d.prop, (tier, 0, 0, i), &d.value);
         }
+    }
+
+    // Compute this element's custom properties (inheritance, @property, cycles).
+    let my_custom: HashMap<String, String> = if parent_custom.is_empty() && prop_defs.is_empty() && custom_raw.is_empty() {
+        HashMap::new()
+    } else {
+        let mut base_custom: HashMap<String, String> = HashMap::new();
+        for (ck, cv) in parent_custom {
+            if prop_defs.get(ck).is_none_or(|d| d.inherits) {
+                base_custom.insert(ck.clone(), cv.clone());
+            }
+        }
+        for (pk, pdef) in prop_defs {
+            if !base_custom.contains_key(pk) && let Some(ref iv) = pdef.initial_value {
+                base_custom.insert(pk.clone(), iv.clone());
+            }
+        }
+        if custom_raw.is_empty() {
+            base_custom
+        } else {
+            let mut resolved_c: HashMap<String, Option<String>> = HashMap::new();
+            let mut visiting: Vec<String> = Vec::new();
+            let mut cycle_nodes: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut out_c = base_custom.clone();
+            for cname in custom_raw.keys() {
+                if let Some(rv) = resolve_custom_prop_rec(
+                    cname, &custom_raw, &base_custom, parent_custom, prop_defs,
+                    &mut resolved_c, &mut visiting, &mut cycle_nodes,
+                ) {
+                    out_c.insert(cname.clone(), rv);
+                } else {
+                    out_c.remove(cname);
+                }
+            }
+            out_c
+        }
+    };
+
+    if !pending_vars.is_empty() {
+        for (dest, (key, raw_v)) in pending_vars {
+            let mut budget = CSS_VAR_MAX_BYTES;
+            let sub = css_substitute_vars(&raw_v, &mut |name| my_custom.get(name).cloned(), 0, &mut budget);
+            let final_val = sub
+                .and_then(|sv| validate_std_prop(&dest, &sv).map(|(_, n)| n))
+                .unwrap_or_else(|| iacvt_value(&dest));
+            winners.insert(dest, (key, final_val));
+        }
+    }
+
+    let attr_keys: Vec<String> = node.attrs.keys().cloned().collect();
+    for attr_k in attr_keys {
+        if winners.contains_key(&attr_k)
+            || (!PRESENTATION_PROPERTIES.contains(&attr_k.as_str())
+                && !GEOMETRY_PROPERTIES.contains(&attr_k.as_str()))
+        {
+            continue;
+        }
+        let Some(raw_attr_v) = node.attrs.get(&attr_k).cloned() else { continue };
+        let attr_v = strip_css_comments(&raw_attr_v);
+        if !css_has_var(&attr_v) || !css_validate_var_syntax(&attr_v, 0) {
+            continue;
+        }
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(&attr_v, &mut |name| my_custom.get(name).cloned(), 0, &mut budget);
+        let final_val = sub
+            .and_then(|sv| validate_std_prop(&attr_k, &sv).map(|(_, n)| n))
+            .unwrap_or_else(|| iacvt_value(&attr_k));
+        node.attrs.insert(attr_k, final_val);
     }
 
     // Compute this element's font-size so font-relative geometry lengths
@@ -8701,10 +9242,10 @@ fn apply_css_node(
     for p in ["display", "visibility", "mix-blend-mode"] {
         if let Some(v) = node.attrs.get_mut(p) { v.make_ascii_lowercase(); }
     }
-    (my_geom, my_font)
+    (my_geom, my_font, my_custom)
 }
 
-fn apply_css(root: &mut XmlNode, rules: &[CssRule]) {
+fn apply_css(root: &mut XmlNode, rules: &[CssRule], prop_defs: &HashMap<String, CssPropertyDef>) {
     enum Step {
         Enter(XmlNode),
         Exit,
@@ -8716,8 +9257,10 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule]) {
     let (mut root_vw, mut root_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
     let mut root_font = 16.0;
     let empty_geom: HashMap<String, String> = HashMap::new();
+    let empty_custom: HashMap<String, String> = HashMap::new();
     let mut geom_stack: Vec<HashMap<String, String>> = Vec::new();
     let mut font_stack: Vec<f64> = Vec::new();
+    let mut custom_stack: Vec<HashMap<String, String>> = Vec::new();
 
     let owned = std::mem::replace(
         root,
@@ -8736,21 +9279,25 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule]) {
                 }
                 let parent_geom = geom_stack.last().unwrap_or(&empty_geom);
                 let parent_font = font_stack.last().copied().unwrap_or(16.0);
-                let (my_geom, my_font) = apply_css_node(
+                let parent_custom = custom_stack.last().unwrap_or(&empty_custom);
+                let (my_geom, my_font, my_custom) = apply_css_node(
                     &mut node,
                     rules,
+                    prop_defs,
                     &dom,
                     nid,
                     &mut css_cache,
                     outermost,
                     parent_geom,
                     parent_font,
+                    parent_custom,
                     &mut root_font,
                     &mut root_vw,
                     &mut root_vh,
                 );
                 geom_stack.push(my_geom);
                 font_stack.push(my_font);
+                custom_stack.push(my_custom);
                 let children = std::mem::take(&mut node.children);
                 out_stack.push(node);
                 work.push(Step::Exit);
@@ -8761,6 +9308,7 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule]) {
             Step::Exit => {
                 geom_stack.pop();
                 font_stack.pop();
+                custom_stack.pop();
                 let finished = out_stack.pop().unwrap();
                 if let Some(parent) = out_stack.last_mut() {
                     parent.children.push(finished);
@@ -8777,17 +9325,18 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule]) {
 /// `class` rules are materialized before any deep container is opened.
 fn apply_css_only(root: &mut XmlNode) {
     let mut rules = Vec::new();
+    let mut prop_defs: HashMap<String, CssPropertyDef> = HashMap::new();
     let mut order = 0usize;
     {
         let mut sheets = Vec::new();
         collect_style_sheets(root, &mut sheets);
         for sheet in sheets {
             if !trim_svg_ws(sheet).is_empty() {
-                parse_stylesheet_into(sheet, &mut rules, &mut order);
+                parse_stylesheet_into(sheet, &mut rules, &mut order, &mut prop_defs);
             }
         }
     }
-    apply_css(root, &rules);
+    apply_css(root, &rules, &prop_defs);
 }
 
 pub fn svg_to_document(svg: &str) -> Document {
@@ -14583,7 +15132,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 61);
+        assert!(cases.len() >= 69);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

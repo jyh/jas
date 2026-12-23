@@ -6008,14 +6008,69 @@ private func cssUnescapePropName(_ raw: String) -> String {
     return s.lowercased()
 }
 
-/// `prop: value; ...`: a rule body or an inline `style`. Presentation
-/// properties only; names are case-insensitive.
+private func cssCustomPropValueValid(_ val: String) -> Bool {
+    let scalars = Array(val.unicodeScalars)
+    let n = scalars.count
+    var i = 0
+    var paren = 0
+    var bracket = 0
+    var brace = 0
+    while i < n {
+        let c = scalars[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren == 0 { return false }
+            paren -= 1; i += 1
+        } else if c == "[" {
+            bracket += 1; i += 1
+        } else if c == "]" {
+            if bracket == 0 { return false }
+            bracket -= 1; i += 1
+        } else if c == "{" {
+            brace += 1; i += 1
+        } else if c == "}" {
+            if brace == 0 { return false }
+            brace -= 1; i += 1
+        } else if (c == ";" || c == "!") && paren == 0 && bracket == 0 && brace == 0 {
+            return false
+        } else {
+            i += 1
+        }
+    }
+    return paren == 0 && bracket == 0 && brace == 0
+}
+
+private func cssIsValidCustomPropName(_ raw: String) -> String? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    let sc = Array(s.unicodeScalars)
+    guard let (ident, end) = cssParseIdentAt(sc, 0), end == sc.count else { return nil }
+    if ident.utf8.count > 2 && ident.utf8.starts(with: "--".utf8) { return ident }
+    return nil
+}
+
+/// `prop: value; ...`: a rule body or an inline `style`. Presentation,
+/// geometry, and custom (`--*`) properties.
 private func parseCssDeclarations(_ body: String) -> [CssDecl] {
     var out: [CssDecl] = []
     for item in splitCssDeclarations(body) {
         guard let colon = item.firstIndex(of: ":") else { continue }
-        let prop = cssUnescapePropName(String(item[..<colon]))
-        let (value, important) = stripTopLevelImportant(trimSvgWs(String(item[item.index(after: colon)...])))
+        let rawProp = String(item[..<colon])
+        let rawVal = String(item[item.index(after: colon)...])
+        if let cname = cssIsValidCustomPropName(rawProp) {
+            let (value, important) = stripTopLevelImportant(trimSvgWs(rawVal))
+            if cssCustomPropValueValid(value) {
+                out.append(CssDecl(prop: cname, value: value, important: important))
+            }
+            continue
+        }
+        let prop = cssUnescapePropName(rawProp)
+        let (value, important) = stripTopLevelImportant(trimSvgWs(rawVal))
         if value.isEmpty || (!presentationProperties.contains(prop) && !geometryProperties.contains(prop)) { continue }
         out.append(CssDecl(prop: prop, value: value, important: important))
     }
@@ -6719,7 +6774,349 @@ private func isBlockAtRuleForbiddingLateNs(_ name: String) -> Bool {
     }
 }
 
-private func parseStyleSheetInto(_ text: String, rules: inout [CssRule], order: inout Int) {
+private struct CssPropertyDef {
+    let syntax: String
+    let inherits: Bool
+    let initialValue: String?
+}
+
+private let cssVarMaxBytes = 65536
+
+private let cssRelLenUnits: Set<String> = [
+    "em", "rem", "ex", "rex", "cap", "rcap", "ch", "rch", "ic", "ric", "lh", "rlh",
+    "vw", "vh", "vi", "vb", "vmin", "vmax",
+    "svw", "svh", "svi", "svb", "svmin", "svmax",
+    "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+    "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax",
+    "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+]
+
+private func cssHasRelativeLengthUnit(_ s: String) -> Bool {
+    let b = Array(s.utf8)
+    let n = b.count
+    var i = 0
+    while i < n {
+        if (b[i] >= 48 && b[i] <= 57) || (b[i] == 46 && i + 1 < n && b[i + 1] >= 48 && b[i + 1] <= 57) {
+            while i < n && ((b[i] >= 48 && b[i] <= 57) || b[i] == 46) { i += 1 }
+            if i < n && (b[i] == 101 || b[i] == 69) {
+                var j = i + 1
+                if j < n && (b[j] == 43 || b[j] == 45) { j += 1 }
+                if j < n && b[j] >= 48 && b[j] <= 57 {
+                    i = j
+                    while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+                }
+            }
+            let uStart = i
+            while i < n && ((b[i] >= 65 && b[i] <= 90) || (b[i] >= 97 && b[i] <= 122)) { i += 1 }
+            if i > uStart {
+                let u = String(decoding: b[uStart..<i], as: UTF8.self).lowercased()
+                if cssRelLenUnits.contains(u) { return true }
+            }
+        } else {
+            i += 1
+        }
+    }
+    return false
+}
+
+private func cssTokenGlueScalar(_ c: Unicode.Scalar) -> Bool {
+    let v = c.value
+    return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+        || c == "_" || c == "-" || c == "#" || c == "." || c == "+" || c == "%" || v >= 0x80
+}
+
+private func cssFindVarOpen(_ scalars: [Unicode.Scalar], _ start: Int) -> Int? {
+    let n = scalars.count
+    var i = start
+    while i < n {
+        let c = scalars[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if (c == "u" || c == "U") && i + 4 <= n
+            && (scalars[i + 1] == "r" || scalars[i + 1] == "R")
+            && (scalars[i + 2] == "l" || scalars[i + 2] == "L")
+            && scalars[i + 3] == "(" {
+            let prevOk = (i == 0) || (!cssIsIdentContScalar(scalars[i - 1]) && scalars[i - 1] != "\\" && scalars[i - 1] != "#" && scalars[i - 1] != "@")
+            if prevOk {
+                var j = i + 4
+                while j < n && isSvgWsScalar(scalars[j]) { j += 1 }
+                if j < n && scalars[j] != "'" && scalars[j] != "\"" {
+                    i = findCssMatchingParen(scalars, i + 3).map { $0 + 1 } ?? n
+                    continue
+                }
+            }
+            i += 4
+        } else if (c == "v" || c == "V") && i + 4 <= n
+            && (scalars[i + 1] == "a" || scalars[i + 1] == "A")
+            && (scalars[i + 2] == "r" || scalars[i + 2] == "R")
+            && scalars[i + 3] == "(" {
+            let prevOk = (i == 0) || (!cssIsIdentContScalar(scalars[i - 1]) && scalars[i - 1] != "\\" && scalars[i - 1] != "#" && scalars[i - 1] != "@")
+            if prevOk { return i }
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    return nil
+}
+
+private func cssHasVar(_ s: String) -> Bool {
+    cssFindVarOpen(Array(s.unicodeScalars), 0) != nil
+}
+
+private func cssSplitVarArgs(_ inner: String) -> (String, String?) {
+    let scalars = Array(inner.unicodeScalars)
+    let n = scalars.count
+    var i = 0
+    var paren = 0
+    var bracket = 0
+    var brace = 0
+    while i < n {
+        let c = scalars[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }; i += 1
+        } else if c == "[" {
+            bracket += 1; i += 1
+        } else if c == "]" {
+            if bracket > 0 { bracket -= 1 }; i += 1
+        } else if c == "{" {
+            brace += 1; i += 1
+        } else if c == "}" {
+            if brace > 0 { brace -= 1 }; i += 1
+        } else if c == "," && paren == 0 && bracket == 0 && brace == 0 {
+            let head = String(String.UnicodeScalarView(scalars[0..<i]))
+            let tail = String(String.UnicodeScalarView(scalars[(i + 1)..<n]))
+            return (head, tail)
+        } else {
+            i += 1
+        }
+    }
+    return (inner, nil)
+}
+
+private func cssValidateVarSyntax(_ s: String, _ depth: Int = 0) -> Bool {
+    if depth > 64 || !cssCustomPropValueValid(s) { return false }
+    let scalars = Array(s.unicodeScalars)
+    let n = scalars.count
+    var pos = 0
+    while pos < n {
+        guard let vIdx = cssFindVarOpen(scalars, pos) else { return true }
+        guard let closeP = findCssMatchingParen(scalars, vIdx + 3) else { return false }
+        let inner = String(String.UnicodeScalarView(scalars[(vIdx + 4)..<closeP]))
+        let (rawName, fallback) = cssSplitVarArgs(inner)
+        if cssIsValidCustomPropName(rawName) == nil { return false }
+        if let fb = fallback, !cssValidateVarSyntax(fb, depth + 1) { return false }
+        pos = closeP + 1
+    }
+    return true
+}
+
+private func cssPropertyAtomMatches(_ item: String, _ comp: String, initial: Bool = false) -> Bool {
+    let s = trimSvgWs(item)
+    if s.isEmpty { return false }
+    let low = cssAsciiLower(s)
+    if low == "inherit" || low == "initial" || low == "unset" || low == "revert" || low == "revert-layer" {
+        return false
+    }
+    switch comp {
+    case "<color>":
+        return isValidSvgColorValue(s)
+    case "<length>":
+        return (!initial || !cssHasRelativeLengthUnit(s)) && !s.utf8.contains(UInt8(ascii: "%")) && isValidCssGeometryLength(s, nonNegative: false, calcAllowUnitless: false)
+    case "<length-percentage>":
+        return (!initial || !cssHasRelativeLengthUnit(s)) && isValidCssGeometryLength(s, nonNegative: false, calcAllowUnitless: false)
+    case "<percentage>":
+        guard s.utf8.last == UInt8(ascii: "%") else { return false }
+        return parseSvgNumberStrict(String(s.dropLast())) != nil
+    case "<number>":
+        return parseSvgNumberStrict(s) != nil
+    case "<integer>":
+        let bytes = Array(s.utf8)
+        var start = 0
+        if !bytes.isEmpty && (bytes[0] == UInt8(ascii: "+") || bytes[0] == UInt8(ascii: "-")) { start = 1 }
+        return start < bytes.count && bytes[start...].allSatisfy { $0 >= 48 && $0 <= 57 }
+    case "<angle>":
+        return parseCssAngleDeg(s) != nil
+    case "<string>":
+        let sc = Array(s.unicodeScalars)
+        return sc.count >= 2 && (sc[0] == "'" || sc[0] == "\"") && cssStringEnd(sc, 0) == sc.count
+    case "<url>":
+        let sc = Array(s.unicodeScalars)
+        guard sc.count >= 4, cssAsciiLower(String(String.UnicodeScalarView(sc[0..<4]))) == "url(" else { return false }
+        return findCssMatchingParen(sc, 3) == sc.count - 1
+    case "<transform-function>", "<transform-list>":
+        return isValidCssTransform(s)
+    case "<custom-ident>":
+        let sc = Array(s.unicodeScalars)
+        guard let (_, end) = cssParseIdentAt(sc, 0), end == sc.count else { return false }
+        return low != "default"
+    default:
+        return cssSame(s, comp)
+    }
+}
+
+private func cssPropertyValueMatchesSyntax(_ val: String, _ syntax: String, initial: Bool = false) -> Bool {
+    let syn = trimSvgWs(syntax)
+    if syn.isEmpty { return false }
+    if syn == "*" { return true }
+    let s = trimSvgWs(val)
+    if s.isEmpty { return false }
+    for altRaw in syn.split(separator: "|", omittingEmptySubsequences: false) {
+        let alt = trimSvgWs(String(altRaw))
+        if alt.isEmpty { continue }
+        if alt.utf8.last == UInt8(ascii: "+") {
+            let base = String(alt.dropLast())
+            let parts = splitSvgWs(s)
+            if !parts.isEmpty && parts.allSatisfy({ cssPropertyAtomMatches($0, base, initial: initial) }) { return true }
+        } else if alt.utf8.last == UInt8(ascii: "#") {
+            let base = String(alt.dropLast())
+            let parts = splitCssSelectorList(s)
+            if !parts.isEmpty && parts.allSatisfy({ cssPropertyAtomMatches($0, base, initial: initial) }) { return true }
+        } else if cssPropertyAtomMatches(s, alt, initial: initial) {
+            return true
+        }
+    }
+    return false
+}
+
+private func parsePropertyAtRule(_ scalars: [Unicode.Scalar], _ pos: Int) -> ((CssWord, CssPropertyDef)?, Int, Bool) {
+    let n = scalars.count
+    var i = pos + 9 // len("@property")
+    while i < n && isSvgWsScalar(scalars[i]) { i += 1 }
+    var j = i
+    var open: Int? = nil
+    var paren = 0
+    var bracket = 0
+    while j < n {
+        let c = scalars[j]
+        if c == "\\" {
+            j = skipCssEscapeScalars(scalars, j)
+        } else if c == "'" || c == "\"" {
+            j = cssStringEnd(scalars, j)
+        } else if c == "(" {
+            paren += 1; j += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }; j += 1
+        } else if c == "[" {
+            bracket += 1; j += 1
+        } else if c == "]" {
+            if bracket > 0 { bracket -= 1 }; j += 1
+        } else if c == ";" && paren == 0 && bracket == 0 {
+            return (nil, j + 1, false)
+        } else if c == "{" && paren == 0 && bracket == 0 {
+            open = j; break
+        } else {
+            j += 1
+        }
+    }
+    guard let openIdx = open else { return (nil, n, false) }
+    let (closeIdx, nextPos) = findCssBlockEnd(scalars, openIdx)
+    let rawName = String(String.UnicodeScalarView(scalars[i..<openIdx]))
+    guard let propName = cssIsValidCustomPropName(rawName) else { return (nil, nextPos, true) }
+    let body = String(String.UnicodeScalarView(scalars[(openIdx + 1)..<closeIdx]))
+    var syntax: String? = nil
+    var inherits: Bool? = nil
+    var initialValue: String? = nil
+    for item in splitCssDeclarations(body) {
+        guard let colon = item.firstIndex(of: ":") else { continue }
+        let dname = cssUnescapePropName(String(item[..<colon]))
+        let (dval, imp) = stripTopLevelImportant(trimSvgWs(String(item[item.index(after: colon)...])))
+        if imp { continue }
+        switch dname {
+        case "syntax":
+            let sc = Array(dval.unicodeScalars)
+            if !sc.isEmpty && (sc[0] == "'" || sc[0] == "\""),
+               let (sv, end) = cssParseStringAt(sc, 0), end == sc.count {
+                syntax = trimSvgWs(sv)
+            }
+        case "inherits":
+            let low = cssAsciiLower(dval)
+            if low == "true" { inherits = true }
+            else if low == "false" { inherits = false }
+        case "initial-value":
+            if cssCustomPropValueValid(dval) && !cssHasVar(dval) {
+                initialValue = dval
+            }
+        default:
+            break
+        }
+    }
+    guard let syn = syntax, let inh = inherits, !syn.isEmpty else { return (nil, nextPos, true) }
+    if syn != "*" {
+        guard let iv = initialValue, cssPropertyValueMatchesSyntax(iv, syn, initial: true) else { return (nil, nextPos, true) }
+    }
+    return ((CssWord(text: propName), CssPropertyDef(syntax: syn, inherits: inh, initialValue: initialValue)), nextPos, true)
+}
+
+private func cssSubstituteVars(
+    _ raw: String,
+    lookup: (CssWord) -> String?,
+    depth: Int,
+    budget: inout Int
+) -> String? {
+    if depth > 64 { return nil }
+    let scalars = Array(raw.unicodeScalars)
+    let n = scalars.count
+    var out = ""
+    var afterVar = false
+    func appendPiece(_ piece: String, separate: Bool) -> Bool {
+        if piece.isEmpty { return true }
+        if separate,
+           let lc = out.unicodeScalars.last,
+           let fc = piece.unicodeScalars.first,
+           cssTokenGlueScalar(lc),
+           cssTokenGlueScalar(fc) {
+            if budget == 0 { return false }
+            budget -= 1
+            out += " "
+        }
+        if piece.utf8.count > budget { return false }
+        budget -= piece.utf8.count
+        out += piece
+        return true
+    }
+    var pos = 0
+    while pos < n {
+        guard let vIdx = cssFindVarOpen(scalars, pos) else {
+            let seg = String(String.UnicodeScalarView(scalars[pos..<n]))
+            if !appendPiece(seg, separate: afterVar) { return nil }
+            break
+        }
+        if vIdx > pos {
+            let seg = String(String.UnicodeScalarView(scalars[pos..<vIdx]))
+            if !appendPiece(seg, separate: afterVar) { return nil }
+        }
+        guard let closeP = findCssMatchingParen(scalars, vIdx + 3) else { return nil }
+        let inner = String(String.UnicodeScalarView(scalars[(vIdx + 4)..<closeP]))
+        let (rawName, fallback) = cssSplitVarArgs(inner)
+        guard let cname = cssIsValidCustomPropName(rawName) else { return nil }
+        if let val = lookup(CssWord(text: cname)) {
+            if !appendPiece(val, separate: true) { return nil }
+        } else {
+            guard let fb = fallback else { return nil }
+            guard let sub = cssSubstituteVars(fb, lookup: lookup, depth: depth + 1, budget: &budget) else { return nil }
+            if !appendPiece(sub, separate: true) { return nil }
+        }
+        afterVar = true
+        pos = closeP + 1
+    }
+    return out
+}
+
+private func parseStyleSheetInto(
+    _ text: String,
+    rules: inout [CssRule],
+    order: inout Int,
+    propDefs: inout [CssWord: CssPropertyDef]
+) {
     let stripped = stripCssComments(text)
     let scalars = Array(stripped.unicodeScalars)
     let n = scalars.count
@@ -6747,6 +7144,14 @@ private func parseStyleSheetInto(_ text: String, rules: inout [CssRule], order: 
                 && (pos + 10 == n || isSvgWsScalar(scalars[pos + 10]) || scalars[pos + 10] == "'" || scalars[pos + 10] == "\"") {
                 let (entry, nextPos) = parseNamespaceAtRule(scalars, pos)
                 if let (pfx, uri) = entry, !sawValidRule { namespaces[pfx] = uri }
+                pos = nextPos
+            } else if atName == "property"
+                && pos + 9 <= n
+                && cssAsciiLower(String(String.UnicodeScalarView(scalars[pos..<(pos + 9)]))) == "@property"
+                && (pos + 9 == n || isSvgWsScalar(scalars[pos + 9])) {
+                let (entry, nextPos, hadBlock) = parsePropertyAtRule(scalars, pos)
+                if hadBlock { sawValidRule = true }
+                if let (pname, pdef) = entry { propDefs[pname] = pdef }
                 pos = nextPos
             } else {
                 let (nextPos, hadBlock) = skipAtRule(scalars, pos)
@@ -7327,7 +7732,77 @@ private func cssKeyGreater(_ a: CssKey, _ b: CssKey) -> Bool {
     return a.3 > b.3
 }
 
-private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
+private func resolveCustomPropRec(
+    _ cname: CssWord,
+    customRaw: [CssWord: (CssKey, String)],
+    baseCustom: [CssWord: String],
+    parentCustom: [CssWord: String],
+    propDefs: [CssWord: CssPropertyDef],
+    resolved: inout [CssWord: String?],
+    visiting: inout [CssWord],
+    cycleNodes: inout Set<CssWord>
+) -> String? {
+    if let cached = resolved[cname] { return cached }
+    if let idx = visiting.firstIndex(of: cname) {
+        for k in visiting[idx...] { cycleNodes.insert(k) }
+        return nil
+    }
+    guard let (_, rawV) = customRaw[cname] else {
+        return baseCustom[cname]
+    }
+    visiting.append(cname)
+    let pdef = propDefs[cname]
+    let lowV = cssAsciiLower(trimSvgWs(rawV))
+    var outV: String?
+    if lowV == "initial" {
+        outV = pdef?.initialValue
+    } else if lowV == "inherit" {
+        outV = parentCustom[cname] ?? pdef?.initialValue
+    } else if lowV == "unset" || lowV == "revert" {
+        if let d = pdef, !d.inherits {
+            outV = d.initialValue
+        } else {
+            outV = parentCustom[cname] ?? pdef?.initialValue
+        }
+    } else if cssHasVar(rawV) {
+        var budget = cssVarMaxBytes
+        let sub = cssSubstituteVars(rawV, lookup: { dep in
+            resolveCustomPropRec(
+                dep,
+                customRaw: customRaw,
+                baseCustom: baseCustom,
+                parentCustom: parentCustom,
+                propDefs: propDefs,
+                resolved: &resolved,
+                visiting: &visiting,
+                cycleNodes: &cycleNodes
+            )
+        }, depth: 0, budget: &budget)
+        if cycleNodes.contains(cname) {
+            outV = nil
+        } else if let sv = sub {
+            if let d = pdef, !cssPropertyValueMatchesSyntax(sv, d.syntax) {
+                outV = baseCustom[cname]
+            } else {
+                outV = sv
+            }
+        } else {
+            outV = nil
+        }
+    } else if let d = pdef, !cssPropertyValueMatchesSyntax(rawV, d.syntax) {
+        outV = baseCustom[cname]
+    } else {
+        outV = rawV
+    }
+    _ = visiting.popLast()
+    if cycleNodes.contains(cname) {
+        outV = nil
+    }
+    resolved[cname] = outV
+    return outV
+}
+
+private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ propDefs: [CssWord: CssPropertyDef]) {
     enum Step {
         case enter(XMLElement)
         case exit
@@ -7339,12 +7814,14 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
     var rootFont = 16.0
     var geomStack: [[String: String]] = []
     var fontStack: [Double] = []
+    var customStack: [[CssWord: String]] = []
     var work: [Step] = [.enter(root)]
     while let step = work.popLast() {
         switch step {
         case .exit:
             _ = geomStack.popLast()
             _ = fontStack.popLast()
+            _ = customStack.popLast()
         case .enter(let node):
             let tag = node.localName ?? node.name ?? ""
             let nid = domCursor
@@ -7352,45 +7829,83 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
             let outermost = (node === root)
             let parentGeom = geomStack.last ?? [:]
             let parentFont = fontStack.last ?? 16.0
+            let parentCustom = customStack.last ?? [:]
             var winners: [String: (CssKey, String)] = [:]
-            func offer(_ prop: String, _ key: CssKey, _ value: String) {
+            var customRaw: [CssWord: (CssKey, String)] = [:]
+            var pendingVars: [String: (CssKey, String)] = [:]
+
+            func validateStdProp(_ prop: String, _ value: String) -> (String, String)? {
                 if geometryProperties.contains(prop) {
-                    guard let norm = resolveCssGeometryValue(prop, value, parentGeom) else { return }
-                    if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
-                    winners[prop] = (key, norm)
+                    guard let norm = resolveCssGeometryValue(prop, value, parentGeom) else { return nil }
+                    return (prop, norm)
+                }
+                if prop == "transform" {
+                    return isValidCssTransform(value) ? (prop, value) : nil
+                } else if prop == "transform-origin" {
+                    return isValidCssTransformOrigin(value) ? (prop, value) : nil
+                } else if prop == "transform-box" {
+                    return isValidCssTransformBox(value) ? (prop, trimSvgWs(value).lowercased()) : nil
+                } else if prop == "translate" {
+                    return isValidCssTranslate(value) ? (prop, value) : nil
+                } else if prop == "rotate" {
+                    return isValidCssRotate(value) ? (prop, value) : nil
+                } else if prop == "scale" {
+                    return isValidCssScale(value) ? (prop, value) : nil
+                } else if prop == "text-decoration-line" {
+                    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
+                    return ("text-decoration", n)
+                } else {
+                    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
+                    return (prop, n)
+                }
+            }
+
+            func iacvtValue(_ prop: String) -> String {
+                if geometryProperties.contains(prop) {
+                    switch prop {
+                    case "d": return ""
+                    case "x", "y", "cx", "cy", "r": return "0"
+                    default: return "auto"
+                    }
+                }
+                switch prop {
+                case "transform", "translate", "rotate", "scale": return "none"
+                case "transform-origin": return "0 0"
+                case "transform-box": return "view-box"
+                default: return "unset"
+                }
+            }
+
+            func bestKey(_ dest: String) -> CssKey? {
+                switch (winners[dest]?.0, pendingVars[dest]?.0) {
+                case (let a?, let b?): return cssKeyGreater(a, b) ? a : b
+                case (let a?, nil): return a
+                case (nil, let b?): return b
+                case (nil, nil): return nil
+                }
+            }
+
+            func offer(_ prop: String, _ key: CssKey, _ value: String) {
+                if prop.utf8.starts(with: "--".utf8) {
+                    let cw = CssWord(text: prop)
+                    if let (k, _) = customRaw[cw], !cssKeyGreater(key, k) { return }
+                    customRaw[cw] = (key, value)
                     return
                 }
-                var winnerProp = prop
-                let norm: String
-                if prop == "transform" {
-                    guard isValidCssTransform(value) else { return }
-                    norm = value
-                } else if prop == "transform-origin" {
-                    guard isValidCssTransformOrigin(value) else { return }
-                    norm = value
-                } else if prop == "transform-box" {
-                    guard isValidCssTransformBox(value) else { return }
-                    norm = trimSvgWs(value).lowercased()
-                } else if prop == "translate" {
-                    guard isValidCssTranslate(value) else { return }
-                    norm = value
-                } else if prop == "rotate" {
-                    guard isValidCssRotate(value) else { return }
-                    norm = value
-                } else if prop == "scale" {
-                    guard isValidCssScale(value) else { return }
-                    norm = value
-                } else if prop == "text-decoration-line" {
-                    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return }
-                    winnerProp = "text-decoration"
-                    norm = n
-                } else {
-                    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return }
-                    norm = n
+                if cssHasVar(value) {
+                    guard cssValidateVarSyntax(value, 0) else { return }
+                    let dest = (prop == "text-decoration-line") ? "text-decoration" : prop
+                    if let best = bestKey(dest), !cssKeyGreater(key, best) { return }
+                    winners.removeValue(forKey: dest)
+                    pendingVars[dest] = (key, value)
+                    return
                 }
-                if let (k, _) = winners[winnerProp], !cssKeyGreater(key, k) { return }
-                winners[winnerProp] = (key, norm)
+                guard let (dest, norm) = validateStdProp(prop, value) else { return }
+                if let best = bestKey(dest), !cssKeyGreater(key, best) { return }
+                pendingVars.removeValue(forKey: dest)
+                winners[dest] = (key, norm)
             }
+
             if !rules.isEmpty {
                 for rule in rules where cssSelectsDom(rule.steps, dom, nid, nil, cssCache) {
                     for (i, d) in rule.decls.enumerated() {
@@ -7403,6 +7918,78 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                     offer(d.prop, (d.important ? 4 : 2, 0, 0, i), d.value)
                 }
             }
+
+            // Compute this element's custom properties (inheritance, @property, cycles).
+            let myCustom: [CssWord: String]
+            if parentCustom.isEmpty && propDefs.isEmpty && customRaw.isEmpty {
+                myCustom = [:]
+            } else {
+                var baseCustom: [CssWord: String] = [:]
+                for (ck, cv) in parentCustom {
+                    if propDefs[ck]?.inherits ?? true {
+                        baseCustom[ck] = cv
+                    }
+                }
+                for (pk, pdef) in propDefs {
+                    if baseCustom[pk] == nil, let iv = pdef.initialValue {
+                        baseCustom[pk] = iv
+                    }
+                }
+                if customRaw.isEmpty {
+                    myCustom = baseCustom
+                } else {
+                    var resolvedC: [CssWord: String?] = [:]
+                    var visiting: [CssWord] = []
+                    var cycleNodes: Set<CssWord> = []
+                    var outC = baseCustom
+                    for cname in customRaw.keys {
+                        if let rv = resolveCustomPropRec(
+                            cname,
+                            customRaw: customRaw,
+                            baseCustom: baseCustom,
+                            parentCustom: parentCustom,
+                            propDefs: propDefs,
+                            resolved: &resolvedC,
+                            visiting: &visiting,
+                            cycleNodes: &cycleNodes
+                        ) {
+                            outC[cname] = rv
+                        } else {
+                            outC.removeValue(forKey: cname)
+                        }
+                    }
+                    myCustom = outC
+                }
+            }
+
+            if !pendingVars.isEmpty {
+                for (dest, (key, rawV)) in pendingVars {
+                    var budget = cssVarMaxBytes
+                    let sub = cssSubstituteVars(rawV, lookup: { myCustom[$0] }, depth: 0, budget: &budget)
+                    let finalVal = sub.flatMap { validateStdProp(dest, $0)?.1 } ?? iacvtValue(dest)
+                    winners[dest] = (key, finalVal)
+                }
+            }
+
+            if let attrs = node.attributes, !attrs.isEmpty {
+                var attrUpdates: [(String, String)] = []
+                for attr in attrs {
+                    guard let attrK = attr.name,
+                          winners[attrK] == nil,
+                          (presentationProperties.contains(attrK) || geometryProperties.contains(attrK)),
+                          let rawAttrV = attr.stringValue else { continue }
+                    let attrV = stripCssComments(rawAttrV)
+                    guard cssHasVar(attrV), cssValidateVarSyntax(attrV, 0) else { continue }
+                    var budget = cssVarMaxBytes
+                    let sub = cssSubstituteVars(attrV, lookup: { myCustom[$0] }, depth: 0, budget: &budget)
+                    let finalVal = sub.flatMap { validateStdProp(attrK, $0)?.1 } ?? iacvtValue(attrK)
+                    attrUpdates.append((attrK, finalVal))
+                }
+                for (k, v) in attrUpdates {
+                    node.say(k, v)
+                }
+            }
+
             // Compute this element's font-size so font-relative geometry lengths
             // inherited by children resolve against the parent's font-size (Chrome 159).
             let fsRaw = winners["font-size"]?.1 ?? node.said("font-size")
@@ -7467,6 +8054,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
             }
             geomStack.append(myGeom)
             fontStack.append(myFont)
+            customStack.append(myCustom)
             work.append(.exit)
             if let kids = node.children {
                 for child in kids.reversed() {
@@ -7483,11 +8071,12 @@ private func applyCssOnly(_ root: XMLElement) {
     var sheets: [String] = []
     collectStyleSheets(root, into: &sheets)
     var rules: [CssRule] = []
+    var propDefs: [CssWord: CssPropertyDef] = [:]
     var order = 0
     for sheet in sheets where !trimSvgWs(sheet).isEmpty {
-        parseStyleSheetInto(sheet, rules: &rules, order: &order)
+        parseStyleSheetInto(sheet, rules: &rules, order: &order, propDefs: &propDefs)
     }
-    applyCss(root, rules)
+    applyCss(root, rules, propDefs)
 }
 
 /// The import proper, run with the root's user unit bound (`svgToDocument`).
