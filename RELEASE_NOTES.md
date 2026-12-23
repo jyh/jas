@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — SVG case-insensitive `URL(...)`, quoted `)` in `url('#id')`, and `stop-opacity`/`stop-color="inherit"` (every app)
+
+**Affects:** Saved SVG drawings using uppercase or mixed-case `URL(#id)` references in `fill`, `stroke`, `clip-path`, or `mask`; quoted `url('#a)b')` / `url("#a)b")` fragment identifiers containing a closing parenthesis; or gradient `<stop>` elements with `stop-opacity="inherit"` / `stop-color="inherit"`.
+
+**What changed.** Previously, `url(...)` parsers matched lowercase `url(` only and split at the first `)` without respecting quotes (and style settling stripped quotes from `url(...)` values), causing uppercase `URL(#id)` and quoted `)` identifiers to fall back or drop; and `<stop stop-opacity="inherit">` / `stop-color="inherit"` ignored the parent gradient's `stop-opacity` / `stop-color` and fell back to `1.0` / black. All three ports now parse `url(...)` case-insensitively with quote-aware closing parenthesis handling across paint, clip-path, and mask references (while rejecting unquoted `)` tokens), preserve quotes through style settling, and inherit computed `stop-opacity` and `stop-color` from the immediate parent element on gradient stops.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`url_uppercase_and_mixed_case_paint_and_clip`, `url_quoted_id_with_close_paren_fill_stroke_clip_and_fallback`, `url_unquoted_close_paren_rejected_keeps_inherited_paint`, `stop_opacity_inherit_from_gradient_attr_style_and_chain`, `stop_color_inherit_from_gradient`; 314 cases), each verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift.
+
 ## 2026-12-23 — SVG `<textPath>` applies referenced `<path>` transforms (every app)
 
 **Affects:** Saved SVG drawings containing `<text><textPath href="#id">` where the referenced `<path>` carries its own `transform` attribute or CSS transform properties (`transform`, `translate`, `rotate`, `scale`, `transform-origin`, `transform-box`, including paths inside `<defs>` or styled via `<style>`).

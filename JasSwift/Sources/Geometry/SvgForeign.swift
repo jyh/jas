@@ -2751,14 +2751,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
             if p == "color" {
                 if low != "currentcolor", isValidSvgColorValue(v) { here.named[p] = v }
             } else if let norm = normalizeCssPresentationValue(p, v, allowCssWide: false, isCss: false) {
-                if p == "fill" || p == "stroke" {
-                    here.named[p] = norm.lowercased().hasPrefix("url(") ? norm.filter { $0 != "\"" && $0 != "'" } : norm
-                } else if norm.hasPrefix("url(") {
-                    // `url("#g")` is `url(#g)`.
-                    here.named[p] = norm.filter { $0 != "\"" && $0 != "'" }
-                } else {
-                    here.named[p] = norm
-                }
+                here.named[p] = norm
             }
         }
     }
@@ -2967,20 +2960,18 @@ private func bothCorners(_ node: XMLElement) {
 
 private func paintUsesCurrentColor(_ val: String) -> Bool {
     let t = trimSvgWs(val)
-    if t.lowercased() == "currentcolor" { return true }
-    if t.lowercased().hasPrefix("url("), let close = t.firstIndex(of: ")") {
-        return trimSvgWs(String(t[t.index(after: close)...])).lowercased() == "currentcolor"
+    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return true }
+    if let sp = splitPaintUrl(t) {
+        return isAsciiOnly(sp.rest) && sp.rest.lowercased() == "currentcolor"
     }
     return false
 }
 
 private func resolvePaintCurrentColor(_ val: String, _ current: String) -> String {
     let t = trimSvgWs(val)
-    if t.lowercased() == "currentcolor" { return current }
-    if t.lowercased().hasPrefix("url("), let close = t.firstIndex(of: ")") {
-        if trimSvgWs(String(t[t.index(after: close)...])).lowercased() == "currentcolor" {
-            return "\(t[...close]) \(current)"
-        }
+    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return current }
+    if let sp = splitPaintUrl(t), isAsciiOnly(sp.rest), sp.rest.lowercased() == "currentcolor" {
+        return "\(sp.head) \(current)"
     }
     return val
 }
