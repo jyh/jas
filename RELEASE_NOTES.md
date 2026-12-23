@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — Percentage strokes through inner `<svg>`, deep `<use>` target paint isolation, and deep `<defs>` inner `<svg>` in `em` (every app)
+
+**Affects:** Imported SVG files where a `<g>` hands a percentage `stroke-width`, `stroke-dasharray`, or `stroke-dashoffset` into a nested `<svg>` (shallow or more than 64 groups deep); files more than 64 groups deep where a `<use>` references a live shape or text inside opened groups; and files more than 64 groups deep with an `em`-sized nested `<svg>` inside `<defs>` or `<symbol>`.
+
+**What changed.** Percentage `stroke-width`, `stroke-dasharray`, and `stroke-dashoffset` were previously resolved against the declaring group's viewport diagonal instead of staying as percentages until each painted shape or text settles against its own inner `<svg>` viewport (while sibling non-percentage units such as `1em 20%` still resolve against the declaring group's font size). Deep-group flattening previously stashed only opened `<use>` containers in `<defs>`, so a kept `<use>` target inside opened groups had its ancestors' paint baked onto it before `<use>` expanded; kept `<use>` targets whose parent is opened are now stashed clean in `<defs>` at index 0 first. Finally, an inner `<svg>` inside `<defs>` or `<symbol>` with an unknown (`NaN`) font size is now protected from Tier-2 opening so its `em`/`ex` viewport dimensions resolve against the `<use>` site's font size instead of the root's.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (10 new Chrome-159-verified pairs, 222 total), run by `workspace_interpreter/tests/test_svg_css_cascade.py::test_svg_spellings_corpus`, `jas_dioxus::geometry::svg::tests::svg_spellings_corpus`, and `JasSwift/Tests/Geometry/SvgTests.swift::svgSpellingsCorpus`.
+
 ## 2026-12-22 — `:root` in a style sheet, any unit on a gradient, a mask or a text on a path, and a reused shape that inherits a transform (every app)
 
 **Affects:** Imported SVG files whose style sheet speaks of `:root` (also `svg:root`, `:root.big`, `:root > rect`); files with a unit (`em`, `rem`, `px`, `pt`, `cm`) in the places of a gradient, in the region of a `<mask>` or in the `startOffset` of a `<textPath>`; files with a `letter-spacing` on a `<textPath>`; files where what a `<use>` shows says `transform: inherit`.
