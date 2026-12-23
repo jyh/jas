@@ -1013,7 +1013,7 @@ struct BundleToolbarPane: View {
 
 /// Inner observer: holds the non-optional ``model`` as @ObservedObject so
 /// store-driven writes (panelStateVersion) re-render the grid.
-private struct BundleToolbarPaneBody: View {
+struct BundleToolbarPaneBody: View {
     @Binding var currentTool: Tool
     @ObservedObject var model: Model
     var theme: Theme
@@ -1154,7 +1154,7 @@ private struct BundleToolbarPaneBody: View {
     /// Build the eval context for the tool grid: live state with
     /// active_tool overridden to the current canvas tool, plus icons +
     /// theme colors so SVG glyphs and checked-bg resolve.
-    private func buildToolbarContext() -> [String: Any] {
+    func buildToolbarContext() -> [String: Any] {
         let ws = WorkspaceData.load()
         var stateMap = ws?.stateDefaults() ?? [:]
         stateMap["active_tool"] = yamlToolString(currentTool)

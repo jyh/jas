@@ -1221,9 +1221,19 @@ struct YamlElementView: View {
         // currently active option carries a highlight. Render the
         // checked state as a tinted rounded background — matches the
         // toolbar's selected-tool affordance.
-        let checkedBg: SwiftUI.Color = theme.map {
-            SwiftUI.Color(nsColor: $0.buttonChecked)
-        } ?? SwiftUI.Color.gray.opacity(0.3)
+        let checkedBg: SwiftUI.Color = {
+            if let raw = (element["style"] as? [String: Any])?["checked_bg"] as? String {
+                let resolved = raw.contains("{{")
+                    ? evaluateText(raw, context: context)
+                    : raw
+                if let nsc = parseHexColor(resolved) {
+                    return SwiftUI.Color(nsColor: nsc)
+                }
+            }
+            return theme.map {
+                SwiftUI.Color(nsColor: $0.buttonChecked)
+            } ?? SwiftUI.Color.gray.opacity(0.3)
+        }()
         // When a theme is in scope and the icon resolves through
         // WorkspaceIcon's parser (rect/line/circle/ellipse/poly/path
         // subset), render the SVG glyph; otherwise fall back to a

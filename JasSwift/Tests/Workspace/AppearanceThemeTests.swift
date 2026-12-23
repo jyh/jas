@@ -107,11 +107,21 @@ struct AppearanceThemeTests {
             // 3. Dialog body context
             let dlgCtx = dialogBodyContext(ds, model: nil, outer: [:], appearance: app)
             let dlgColors = try #require((dlgCtx["theme"] as? [String: Any])?["colors"] as? [String: Any])
+            // 4. Toolbar context (`ContentView.swift`: `ws?.themeColors(appearance: theme.name)`)
+            let toolbarPane = BundleToolbarPaneBody(
+                currentTool: .constant(.selection),
+                model: Model(),
+                theme: resolveAppearance(app),
+                yamlDialogState: .constant(nil)
+            )
+            let tbCtx = toolbarPane.buildToolbarContext()
+            let tbColors = try #require((tbCtx["theme"] as? [String: Any])?["colors"] as? [String: Any])
 
             for (k, expected) in want {
                 #expect(direct[k] as? String == expected, "\(name) direct.\(k)")
                 #expect(panelColors[k] as? String == expected, "\(name) panel.\(k)")
                 #expect(dlgColors[k] as? String == expected, "\(name) dialog.\(k)")
+                #expect(tbColors[k] as? String == expected, "\(name) toolbar.\(k)")
             }
         }
     }
@@ -128,5 +138,78 @@ struct AppearanceThemeTests {
             let want = SwiftUI.Color(nsColor: NSColor(hex: wantHex))
             #expect(got == want, "\(appName): expected buttonChecked \(wantHex)")
         }
+    }
+
+    /// Row 706 (mutant H): `BundleToolbarPane` draws its checked tool button through
+    /// `buildToolbarContext()` -> `ws?.themeColors(appearance: theme.name)`. In Light Gray,
+    /// `button_checked` resolves to `#d4d4d8` (bright light gray), whereas dropping the
+    /// `appearance:` argument falls back to base Dark Gray `#505050` (mid-dark gray ~0.31 lum).
+    @MainActor @Test func lightGrayToolbarDrawsThroughAppearanceThemeColors() throws {
+        let model = Model()
+        let lightTheme = resolveAppearance("light_gray")
+        let darkTheme = resolveAppearance("dark_gray")
+
+        // Direct context check on both appearances (preferences tested both ways).
+        let lightBody = BundleToolbarPaneBody(
+            currentTool: .constant(.selection),
+            model: model,
+            theme: lightTheme,
+            yamlDialogState: .constant(nil)
+        )
+        let darkBody = BundleToolbarPaneBody(
+            currentTool: .constant(.selection),
+            model: model,
+            theme: darkTheme,
+            yamlDialogState: .constant(nil)
+        )
+        let lightColors = try #require((lightBody.buildToolbarContext()["theme"] as? [String: Any])?["colors"] as? [String: Any])
+        let darkColors = try #require((darkBody.buildToolbarContext()["theme"] as? [String: Any])?["colors"] as? [String: Any])
+        #expect(lightColors["button_checked"] as? String == "#d4d4d8")
+        #expect(lightColors["pane_bg"] as? String == "#f0f0f0")
+        #expect(lightColors["text"] as? String == "#1d1d1f")
+        #expect(darkColors["button_checked"] as? String == "#505050")
+        #expect(lightColors["button_checked"] as? String != darkColors["button_checked"] as? String)
+
+        // Render the actual Mac toolbar pane in Light Gray and verify the active
+        // Selection slot at top-left does not paint a Dark Gray `#505050` background.
+        let view = BundleToolbarPane(
+            currentTool: .constant(.selection),
+            model: model,
+            theme: lightTheme,
+            yamlDialogState: .constant(nil)
+        )
+        .frame(width: 80, height: 320)
+
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 80, height: 320)
+        let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        host.layoutSubtreeIfNeeded()
+
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+
+        let w = rep.pixelsWide
+        let h = rep.pixelsHigh
+        let scale = max(1, w / 80)
+        let x1 = min(w, 42 * scale)
+        let y1 = min(h, 48 * scale)
+        var darkGrayFillPixels = 0
+        for y in 0..<y1 {
+            for x in 0..<x1 {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+                // `#505050` has sRGB channel 0.314 (lum ~0.314); Light Gray pane/button are >0.82
+                // and crisp vector icons are `#1d1d1f` (lum ~0.114).
+                if lum >= 0.25 && lum <= 0.42 {
+                    darkGrayFillPixels += 1
+                }
+            }
+        }
+        #expect(darkGrayFillPixels < 80 * scale * scale,
+                "Light Gray toolbar active button must not draw Dark Gray #505050 fill (got \(darkGrayFillPixels) mid-dark pixels at scale \(scale))")
     }
 }
