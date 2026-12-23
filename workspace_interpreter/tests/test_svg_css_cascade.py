@@ -40,7 +40,7 @@ def test_svg_css_transform_corpus():
 
 
 def test_svg_css_stroke_box_corpus():
-    _each_twin(STROKE_BOX_PATH, 42)
+    _each_twin(STROKE_BOX_PATH, 57)
 
 
 def _each_twin(path, floor):
