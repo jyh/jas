@@ -896,3 +896,47 @@ def test_hit_test_and_vertical_cursor_never_land_inside_grapheme_cluster():
     ranges = moved_ranges(t, lambda _f, _w, _s, _sz: cluster_measure)
     for x, want in ((13, 0), (19, 1), (25, 1), (31, 3), (37, 3), (43, 3), (49, 3), (55, 4)):
         assert moved_hit_test(t, ranges, float(x), 10.0) == want, ("a letter in two ranges", x)
+
+
+def test_add_grapheme_spacing_skips_invisible_format_characters():
+    """Row 709: invisible format characters (soft hyphen, ZWSP, WJ, BOM, bidi
+    marks/controls, leading standalone ZWNJ/ZWJ) receive 0 letter-spacing,
+    matching Chrome 159 (HTML, canvas, SVG) and CoreText; visible clusters,
+    spaces, NBSP, combining marks, and ZWJ emoji remain unchanged."""
+    from algorithms.text_layout import add_grapheme_spacing
+
+    cases = [
+        # (text, expected_spacing_count)
+        ("ab", 2),
+        ("e\u0301a", 2),
+        ("co\u00adop", 4),         # soft hyphen U+00AD
+        ("a\u200bb", 2),           # ZWSP U+200B
+        ("a\u2060b", 2),           # WJ U+2060
+        ("a\ufeffb", 2),           # BOM U+FEFF
+        ("\u200ea\u200f", 1),      # LRM U+200E, RLM U+200F
+        ("a\u202ab\u202c", 2),     # LRE U+202A, PDF U+202C
+        ("a\u202bb\u202dc\u202ed", 4),  # RLE, LRO, RLO
+        ("a\u2066b\u2067c\u2068d\u2069", 4),  # LRI, RLI, FSI, PDI
+        ("a\u061cb", 2),           # ALM U+061C
+        ("a\u180eb\u206ac\u206fd", 4),
+        ("a\u115fb\u3164c\uffa0d\ufffce", 5),
+        ("a\u2061b\u2062c\u2063d\u2064e", 5),  # invisible math operators
+        ("\u200ca", 1),            # leading standalone ZWNJ
+        ("\u200d\U0001f467", 1),   # leading standalone ZWJ before emoji
+        ("a\u200cb", 2),           # medial ZWNJ attached to 'a'
+        ("a\u200d b", 3),          # medial ZWJ attached to 'a', space, 'b'
+        ("a\u00a0b", 3),           # NBSP gets spacing
+        ("a b", 3),                # space gets spacing
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467a", 2),  # ZWJ family + 'a'
+        ("क्षि", 1),               # Indic conjunct
+    ]
+    sp = 6.0
+    for text, want_count in cases:
+        zeros = [0.0] * len(text)
+        got = sum(add_grapheme_spacing(text, zeros, sp))
+        assert abs(got - want_count * sp) < 1e-9, (
+            f"text={text!r}: got spacing total {got}, expected {want_count * sp}"
+        )
+    # 0-spacing control: returns list unchanged.
+    base = [10.0, 0.0, 10.0]
+    assert add_grapheme_spacing("a\u00adb", base, 0.0) == base

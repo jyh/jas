@@ -595,3 +595,43 @@ private func markerReadout(_ content: String, _ segs: [ParagraphSegment],
     let wNl = letterWidths("क्षि\nक्षि", join).map { ($0 * 10).rounded() / 10 }
     #expect(wNl == [30.7, 0.0, 30.7])
 }
+
+/// Row 709: invisible format characters receive 0 letter-spacing, matching Chrome 159
+/// (HTML, canvas, SVG) and CoreText; visible clusters, spaces, NBSP, combining marks,
+/// and ZWJ emoji remain unchanged.
+@Test func addGraphemeSpacingSkipsInvisibleFormatCharacters() {
+    let cases: [(String, Int)] = [
+        ("ab", 2),
+        ("e\u{0301}a", 2),
+        ("co\u{00AD}op", 4),
+        ("a\u{200B}b", 2),
+        ("a\u{2060}b", 2),
+        ("a\u{FEFF}b", 2),
+        ("\u{200E}a\u{200F}", 1),
+        ("a\u{202A}b\u{202C}", 2),
+        ("a\u{202B}b\u{202D}c\u{202E}d", 4),
+        ("a\u{2066}b\u{2067}c\u{2068}d\u{2069}", 4),
+        ("a\u{061C}b", 2),
+        ("a\u{2061}b\u{2062}c\u{2063}d\u{2064}e", 5),
+        ("a\u{180E}b\u{206A}c\u{206F}d", 4),
+        ("a\u{115F}b\u{3164}c\u{FFA0}d\u{FFFC}e", 5),
+        ("\u{200C}a", 1),
+        ("\u{200D}\u{1F467}", 1),
+        ("a\u{200C}b", 2),
+        ("a\u{200D} b", 3),
+        ("a\u{00A0}b", 3),
+        ("a b", 3),
+        ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}a", 2),
+        ("क्षि", 1),
+    ]
+    let sp = 6.0
+    for (text, wantCount) in cases {
+        let zeros = Array(repeating: 0.0, count: text.count)
+        let got = addGraphemeSpacing(text, widths: zeros, spacing: sp).reduce(0, +)
+        #expect(abs(got - Double(wantCount) * sp) < 1e-9, "text=\(text.debugDescription): got \(got), want \(Double(wantCount) * sp)")
+    }
+    #expect(addGraphemeSpacing("a\u{00AD}b", widths: [10.0, 0.0, 10.0], spacing: 0.0) == [10.0, 0.0, 10.0])
+    #expect(spacingAfter(["co\u{00AD}op"], sp) == [[sp, sp, 0.0, sp, sp]])
+    #expect(spacingAfter(["a", "\u{200B}b"], sp) == [[sp], [0.0, sp]])
+    #expect(spacingAfter(["\u{200E}a", "\u{200F}"], sp) == [[0.0, sp], [0.0]])
+}
