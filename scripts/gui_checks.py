@@ -76,6 +76,8 @@ EACH CHECK IS A DEFECT CLASS, NOT A WIDGET
   cold_start_tab           a Tab pressed at a cold start (focus on the page
                            body) is never kept with nothing done: its default
                            runs and focus walks into the app (row 370)
+  dialog_tab_round         Tab and Shift+Tab go round inside an open dialog:
+                           every control of it, and nothing behind it (row 738)
 
 FAULT INJECTION (`--regress MODE`)
 ----------------------------------
@@ -189,6 +191,9 @@ is a usage error (exit 2), never a fake red.
   root_tab_swallowed   cold_start_tab           keep a Tab while the app root
                                                 holds focus, as it does when the
                                                 page loads (row 370)
+  dialog_tab_unheard   dialog_tab_round         keep the app's key handler from
+                                                hearing Tab, so the browser's own
+                                                step leaves the dialog (row 738)
 
 SCORING (`--regress`). The verdict is INVERTED, but not blindly — a red for
 the wrong reason proves nothing:
@@ -610,6 +615,13 @@ FAULTS = {
                                     "e.preventDefault();},true);return true;})()"),
                                 "cold_start_tab",
                                 "a Tab as loaded walks focus on"),
+    # Row 738: owns dialog_tab_round. The app never hears a Tab, as before the
+    # rule: the browser's own step stands everywhere, the dialog's edges too.
+    "dialog_tab_unheard": Fault(lambda p: p.cdp.evaluate(
+                                    "(()=>{window.addEventListener('keydown',e=>{if(e.key==='Tab')"
+                                    "e.stopImmediatePropagation();},true);return true;})()"),
+                                "dialog_tab_round",
+                                "nothing behind the dialog is focused"),
 }
 
 
@@ -2264,9 +2276,9 @@ def button_enter_activates(ctx: Ctx):
     behavior so a red always names the behavior first.
 
     Coverage note: focus is placed with `el.focus()` rather than by walking Tab
-    into the modal. Tab order inside a freshly opened dialog is its own
-    question (and its own check, if it earns one); what this check pins is what
-    happens to Enter ONCE a native button holds focus.
+    into the modal. Tab order inside a freshly opened dialog is its own check
+    (`dialog_tab_round`); what this check pins is what happens to Enter ONCE a
+    native button holds focus.
     """
     p = ctx.p
 
@@ -2416,6 +2428,55 @@ def cold_start_tab(ctx: Ctx):
     ctx.want(seen == [False] and after[0] not in ("BODY", "HTML", None),
              f"a cold-start Tab is never kept with nothing done: its default ran and focus walked "
              f"into the app (prevented {seen!r}, focus on {after!r})")
+
+
+@check("dialog_tab_round",
+       "Tab and Shift+Tab go round inside an open dialog: every control of it, "
+       "and nothing behind it (row 738)")
+def dialog_tab_round(ctx: Ctx):
+    """Row 738. SCHEMA.md, "Keys While a Dialog Is Open": past a dialog's last
+    control comes its first, and with Shift before the first comes the last.
+
+    MEASURED BEFORE THE RULE (12-22): Tab walked from the last control to the
+    app's root and on through the toolbar and the panels, and Shift+Tab from a
+    dialog just opened went to the panels and never came to the dialog.
+
+    File > Document Setup, whose box has the focus when it opens. Trusted Tabs
+    until the first stop comes again, then from the box Shift+Tab the same way.
+    The expected number of stops is read from the dialog as it is drawn, not
+    typed. The browser tests of `keyboard.rs` hold the rule's edges (a disabled
+    control, a group of radio buttons); this holds that the app asks it.
+    """
+    p = ctx.p
+    _click_by_text(p, "css:.jas-menu-title", "File")
+    time.sleep(0.3)
+    ctx.want(_click_by_text(p, "css:.jas-menu-item", "Document Setup"),
+             "File > Document Setup is present in the File menu")
+    time.sleep(0.4)
+    box = "document.querySelector('[role=dialog]')"
+    at = (f"(()=>{{const d={box},a=document.activeElement;if(!window.__t738)window.__t738=[];"
+          "let i=window.__t738.indexOf(a);if(i<0)i=window.__t738.push(a)-1;"
+          "return [i,!!d&&d.contains(a),a===d,a.id||a.tagName];})()")
+    ctx.want(p.cdp.evaluate(at)[2], "CONTROL: the dialog's box has the focus when it opens")
+    stops = p.cdp.evaluate(
+        f"[...{box}.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')]"
+        ".filter(e=>e.tabIndex>=0&&!e.disabled&&e.offsetWidth>0).length")
+    ctx.want(stops >= 5, f"CONTROL: the dialog has controls to go round ({stops})")
+    ctx.inject("dialog_tab_unheard")
+    ways = []
+    for mods, name in ((0, "Tab"), (8, "Shift+Tab")):
+        p.cdp.evaluate(f"{box}.focus()")
+        way = []
+        for _ in range(stops + 1):
+            p.key("Tab", mods=mods)
+            way.append(p.cdp.evaluate(at))
+        out = [w[3] for w in way if not w[1]]
+        ctx.note(f"{name}: {[w[3] for w in way]}")
+        ctx.want(not out, f"{name}: nothing behind the dialog is focused ({out!r})")
+        ctx.want(len({w[0] for w in way}) == stops and way[0][0] == way[-1][0],
+                 f"{name}: all {stops} controls, and then the first of them again")
+        ways.append([w[0] for w in way[:-1]])
+    ctx.want(ways[1] == ways[0][::-1], "Shift+Tab goes the same way back")
 
 
 # ---------------------------------------------------------------------------

@@ -187,6 +187,17 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
         let id = open_id();
         if was_open.replace(id.is_some()) || id.is_some() {
             focus_follows_the_dialog(id.as_deref());
+            // The press that opened it (a menu acts when the button goes down)
+            // gives the focus to what it was made on, after every handler: so
+            // the dialog takes it once more with the next frame.
+            #[cfg(target_arch = "wasm32")]
+            {
+                use wasm_bindgen::{prelude::Closure, JsCast};
+                let again = Closure::once_into_js(move || focus_follows_the_dialog(id.as_deref()));
+                if let Some(win) = web_sys::window() {
+                    let _ = win.request_animation_frame(again.unchecked_ref());
+                }
+            }
         }
     });
     // The document follows the dialog (its live preview), whoever changed it.
