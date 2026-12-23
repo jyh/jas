@@ -3766,3 +3766,22 @@ private func visName(_ v: Visibility) -> String {
     #expect(rt.tspans[2].textDecoration == ["line-through"])
     #expect(documentToTestJson(reopened) == documentToTestJson(doc))
 }
+
+@Test func multilinePlacedTranslucentTextEmitsOpaqueTspanFillOpacity() {
+    let text = Text(
+        x: 10,
+        y: 20,
+        tspans: [
+            Tspan(id: 0, content: "one\n"),
+            Tspan(id: 1, content: "two", fill: .paint(Fill(color: Color(r: 0, g: 0.8, b: 0), opacity: 1.0))),
+        ],
+        fill: Fill(color: Color(r: 1, g: 0, b: 0), opacity: 0.5)
+    )
+    let doc = Document(layers: [Layer(children: [.text(text)])])
+    let saved1 = documentToSvg(doc)
+    let saved2 = documentToSvg(svgToDocument(saved1))
+    #expect(saved1.contains("jas:lines=\"placed\""))
+    #expect(saved1.contains("fill=\"rgb(255,0,0)\" fill-opacity=\"0.5\""))
+    #expect(saved1.contains("<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">"))
+    #expect(saved1 == saved2)
+}

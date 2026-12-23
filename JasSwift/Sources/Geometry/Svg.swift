@@ -264,6 +264,11 @@ func escapeXml(_ s: String) -> String {
      .replacingOccurrences(of: "\"", with: "&quot;")
 }
 
+private func hasFillOpacity(_ fill: Fill?) -> Bool {
+    guard let fill = fill, fill.opacity < 1.0 else { return false }
+    return fmt(fill.opacity) != "1"
+}
+
 func fillAttrs(_ fill: Fill?) -> String {
     guard let fill = fill else { return " fill=\"none\"" }
     var s = " fill=\"\(colorStr(fill.color))\""
@@ -526,7 +531,7 @@ func tspanSvg(_ t: Tspan) -> String { tspanSvg(t, around: escapeXml(t.content)) 
 private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") || s.contains("\t") }
 
 /// `tspanSvg` around its content already written as XML.
-private func tspanSvg(_ t: Tspan, around body: String) -> String {
+private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool = false) -> String {
     var attrs = ""
     if let fill = t.fill {
         switch fill {
@@ -534,11 +539,10 @@ private func tspanSvg(_ t: Tspan, around body: String) -> String {
             attrs += " fill=\"none\""
         case .paint(let f):
             attrs += " fill=\"\(colorStr(f.color))\""
-            if f.opacity < 1.0 {
-                let fo = fmt(f.opacity)
-                if fo != "1" {
-                    attrs += " fill-opacity=\"\(fo)\""
-                }
+            if f.opacity < 1.0, case let fo = fmt(f.opacity), fo != "1" {
+                attrs += " fill-opacity=\"\(fo)\""
+            } else if parentTranslucent {
+                attrs += " fill-opacity=\"1\""
             }
         }
     }
@@ -1617,7 +1621,8 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let isFlat = v.tspans.count == 1 && v.tspans[0].hasNoOverrides
         var placed = SvgPlacedLines(v, baseline: svgY)
         func words(_ t: Tspan) -> String { placed?.write(t.content) ?? escapeXml(t.content) }
-        let body = isFlat ? words(v.tspans[0]) : v.tspans.map { tspanSvg($0, around: words($0)) }.joined()
+        let parentTranslucent = hasFillOpacity(v.fill)
+        let body = isFlat ? words(v.tspans[0]) : v.tspans.map { tspanSvg($0, around: words($0), parentTranslucent: parentTranslucent) }.joined()
         // Spaces a reader would fold are kept by saying so.
         let spaceAttr = (!isFlat || placed != nil || folds(v.content) ? " xml:space=\"preserve\"" : "")
             + (placed != nil ? " \(svgLinesMark)=\"placed\"" : "")
@@ -1645,11 +1650,12 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let isFlat = v.tspans.count == 1 && v.tspans[0].hasNoOverrides
         let tpBody: String
         let tpSpaceAttr: String
+        let parentTranslucent = hasFillOpacity(v.fill)
         if isFlat {
             tpBody = escapeXml(v.content)
             tpSpaceAttr = ""
         } else {
-            tpBody = v.tspans.map(tspanSvg).joined()
+            tpBody = v.tspans.map { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent) }.joined()
             tpSpaceAttr = " xml:space=\"preserve\""
         }
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
