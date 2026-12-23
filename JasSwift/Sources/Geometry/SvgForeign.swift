@@ -2337,8 +2337,15 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     if !ours {
         start = takePlace(node, here, start)
         if let v = here.named["letter-spacing"] {
-            let em = length(v, 0, here.font, here.rootFont).flatMap { $0 != 0 && here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
-            here.named["letter-spacing"] = em ?? ""
+            let t = trimSvgWs(v)
+            if t.hasSuffix("%") {
+                if !(length(t, here.font, here.font, here.rootFont).map { $0 != 0 && here.font > 0 } ?? false) {
+                    here.named["letter-spacing"] = ""
+                }
+            } else {
+                let em = length(v, 0, here.font, here.rootFont).flatMap { $0 != 0 && here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
+                here.named["letter-spacing"] = em ?? ""
+            }
         }
         if let v = here.named["line-height"] {
             let px = parseSvgNumber(v).map { $0 * here.font } ?? length(v, here.font, here.font, here.rootFont)
@@ -2356,8 +2363,15 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         openFont(path)
         takeNamed(path, &here)
         if tpOwnLs, let v = here.named["letter-spacing"] {
-            let em = length(v, 0, here.font, here.rootFont).flatMap { $0 != 0 && here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
-            here.named["letter-spacing"] = em ?? ""
+            let t = trimSvgWs(v)
+            if t.hasSuffix("%") {
+                if !(length(t, here.font, here.font, here.rootFont).map { $0 != 0 && here.font > 0 } ?? false) {
+                    here.named["letter-spacing"] = ""
+                }
+            } else {
+                let em = length(v, 0, here.font, here.rootFont).flatMap { $0 != 0 && here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
+                here.named["letter-spacing"] = em ?? ""
+            }
         } else if let prevLs = tpPrevLs, prevLs.hasSuffix("em"),
                   here.font != tpPrevFont, here.font > 0,
                   let prevEm = parseSvgNumberStrict(String(prevLs.dropLast(2))), prevEm != 0 {
@@ -2502,6 +2516,10 @@ private func joinLines(_ lines: inout [PlacedRuns], _ font: Double) -> Double? {
 private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run], _ ours: Bool) {
     let diagonal = here.diagonal
     var named = here.named
+    if let v = named["letter-spacing"], trimSvgWs(v).hasSuffix("%") {
+        let em = length(v, here.font, here.font, here.rootFont).flatMap { $0 != 0 && here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
+        named["letter-spacing"] = em ?? ""
+    }
     var runs = runs
     if !ours {
         let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named, diagonal) }
@@ -2586,6 +2604,7 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
         }
         return pieces
     }
+    let textFont = rootHere.font
     var stack = [GFrame(
         pieces: takePieces(root), idx: 0, outer: rootOuter, here: rootHere,
         beforeLen: out.count, emitEmpty: false, saysIfEmpty: [:]
@@ -2620,7 +2639,7 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
             openFont(e)
             takeNamed(e, &inner)
             if !ours {
-                tspanSpacing(e, inner, here.font)
+                tspanSpacing(e, inner, here.font, textFont, here.named["letter-spacing"])
                 next = takePlace(e, inner, next)
             }
             var says: [String: String] = [:]
@@ -2639,10 +2658,26 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
 /// A tspan's letter spacing is in em here, its line height a multiple of its
 /// size and its shift a number (TSPAN.md); a file may say each in any unit, and
 /// a shift in a word.
-private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double) {
+private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _ textFont: Double, _ aroundLs: String?) {
     if let v = node.said("letter-spacing") {
-        let em = length(v, 0, here.font, here.rootFont).flatMap { here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
-        node.say("letter-spacing", em)
+        node.say("letter-spacing", nil)
+        let low = trimSvgWs(v).lowercased()
+        if low == "normal" || low == "initial" {
+            if let p = aroundLs, !p.isEmpty, p.lowercased() != "normal" {
+                node.say("letter-spacing", "0em")
+            }
+        } else if let px = length(v, here.font, here.font, here.rootFont), here.font > 0 {
+            node.say("letter-spacing", svgFmt(px / here.font) + "em")
+        }
+    }
+    if node.said("letter-spacing") == nil,
+       here.font != textFont,
+       here.font > 0,
+       let inhLs = here.named["letter-spacing"],
+       trimSvgWs(inhLs).hasSuffix("%"),
+       let px = length(inhLs, here.font, here.font, here.rootFont),
+       px != 0 {
+        node.say("letter-spacing", svgFmt(px / here.font) + "em")
     }
     remake(node, "line-height") { length($0, here.font, here.font, here.rootFont).flatMap { here.font > 0 ? $0 / here.font : nil } }
     remake(node, "baseline-shift") {
