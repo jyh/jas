@@ -305,6 +305,8 @@
           #783: the smoke is its own element under the frame, so a press on it
           is a press OUTSIDE the dialog. Dimmed for a modal dialog; clear but
           still hit-testable for a flyout, whose outside press dismisses it.
+          Tab goes round inside the frame (SCHEMA.md, "Keys While a Dialog Is
+          Open"), and not on to the toolbar behind it.
         -->
         <Grid
             x:Name="DialogLayer"
@@ -316,6 +318,7 @@
                 Background="#80000000" />
             <Border
                 x:Name="DialogFrame"
+                TabFocusNavigation="Cycle"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 Background="#FFF3F3F3"

@@ -261,9 +261,8 @@ struct YamlDialogOverlay: View {
         }
     }
 
-    /// Behind the dialog's box, so that it takes the box's size.
-    private func keys(_ ds: YamlDialogState) -> DialogKeys {
-        DialogKeys(acts: .init(dialogId: ds.id, dismiss: dismiss, pressTheDefault: pressTheDefault))
+    private func acts(_ ds: YamlDialogState) -> DialogKeys.Acts {
+        .init(dialogId: ds.id, dismiss: dismiss, pressTheDefault: pressTheDefault)
     }
 
     /// The X, a press outside the dialog and Escape: what Cancel does.
@@ -340,7 +339,7 @@ struct YamlDialogOverlay: View {
                 dialogBody(ds)
             }
             .background(SwiftUI.Color(nsColor: theme.paneBg))
-            .background(keys(ds))
+            .holdsTheKeys(acts(ds))
             .cornerRadius(8)
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
@@ -403,7 +402,7 @@ struct YamlDialogOverlay: View {
         }
         .frame(width: declared)
         .background(SwiftUI.Color(nsColor: theme.paneBg))
-        .background(keys(ds))
+        .holdsTheKeys(acts(ds))
         .cornerRadius(8)
         .overlay(
             RoundedRectangle(cornerRadius: 8)

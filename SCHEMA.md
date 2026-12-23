@@ -1475,7 +1475,11 @@ does not undo. Three things are left:
   that has a use of its own for Enter (another button, a menu, a text box of
   several lines) keeps it. A non-modal flyout has no default button.
 - **Every other key** goes to the focused control of the dialog: a word being
-  typed, Tab, the Edit chords inside a text box.
+  typed, the Edit chords inside a text box.
+- **Tab** goes round inside the dialog: past its last control comes its first,
+  and with Shift before the first comes the last. From the dialog's own box,
+  which has the focus when the dialog opens, Tab goes to the first control and
+  Shift+Tab to the last. Nothing behind the dialog is ever focused on the way.
 
 A key with a modifier is neither Escape nor Enter, a key repeated because it
 is held presses nothing (the Enter that opened the dialog must not also

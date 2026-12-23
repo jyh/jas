@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import JasLib
 
@@ -125,7 +126,14 @@ private final class WordBox: NSTextView {
     override func insertNewline(_ sender: Any?) { told?() }
 }
 
-/// The two tests with a window: one after the other, for they share the process's
+/// A control that counts how often it got the keys.
+private final class Stop: NSView {
+    var got = 0
+    override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool { got += 1; return true }
+}
+
+/// The tests with a window: one after the other, for they share the process's
 /// count of monitors.
 @Suite(.serialized) struct DialogKeyViewTests {
 
@@ -173,8 +181,68 @@ private final class WordBox: NSTextView {
     #expect(w.firstResponder === canvas, "and the canvas has the keys again")
 }
 
+/// Tab goes round inside the dialog, both ways, and nothing behind it has the keys
+/// on the way (row 738).
+@Test @MainActor func tabGoesRoundInsideADialog() async throws {
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false
+    w.autorecalculatesKeyViewLoop = false
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+    let v = DialogKeyView(frame: NSRect(x: 0, y: 0, width: 100, height: 60))
+    let end = DialogKeysEndView(frame: NSRect(x: 100, y: 0, width: 0, height: 0))
+    let before = Stop(frame: NSRect(x: 120, y: 0, width: 80, height: 40)), after = Stop(frame: NSRect(x: 120, y: 50, width: 80, height: 40))
+    let one = Stop(frame: NSRect(x: 5, y: 5, width: 20, height: 20)), two = Stop(frame: NSRect(x: 35, y: 5, width: 20, height: 20))
+    func ring(_ views: [NSView]) {
+        root.subviews = views
+        for (a, b) in zip(views, views.dropFirst() + views.prefix(1)) { a.nextKeyView = b }
+    }
+    ring([before, v, one, two, end, after])
+    w.contentView = root
+    defer { v.close(); w.contentView = nil }
+    /// A Tab in the window: the dialog's, or the window's own step.
+    func tabbed(back: Bool = false) async throws -> NSResponder? {
+        if !v.takes(try press(tab, back ? "\u{19}" : "\t", back ? .shift : [], in: w)) {
+            if back { w.selectPreviousKeyView(nil) } else { w.selectNextKeyView(nil) }
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        return w.firstResponder
+    }
+    v.open(.init(dialogId: "a", dismiss: {}, pressTheDefault: {}))
+    try await Task.sleep(nanoseconds: 20_000_000)
+    #expect(w.firstResponder === v, "control: the dialog has the keys")
+    for want in [one, two, one] { #expect(try await tabbed() === want, "on") }
+    for want in [two, one, two] { #expect(try await tabbed(back: true) === want, "back") }
+    #expect(w.makeFirstResponder(v))
+    #expect(try await tabbed(back: true) === two, "back from the start: the last control")
+    #expect(w.makeFirstResponder(end))
+    #expect(try await tabbed() === one, "a focus left on the mark at the end")
+    #expect(before.got == 0 && after.got == 0, "nothing behind the dialog had the keys")
+    #expect(!end.isHidden && end.acceptsFirstResponder && end.bounds.isEmpty, "the mark is in the ring, and draws nothing")
+    ring([before, v, end, after])
+    #expect(w.makeFirstResponder(v))
+    for back in [false, true, false] {
+        #expect(try await tabbed(back: back) === v, "with no control the dialog keeps the keys")
+    }
+    #expect(before.got == 0 && after.got == 0)
+}
+
+/// The dialog's own view stands before its controls and the mark after them: the
+/// ring goes by that order.
+@Test @MainActor func theMarksStandAroundTheDialogsControls() throws {
+    let acts = DialogKeys.Acts(dialogId: "a", dismiss: {}, pressTheDefault: {})
+    let host = NSHostingView(rootView: VStack { TextField("one", text: .constant("")); TextField("two", text: .constant("")) }
+        .holdsTheKeys(acts))
+    host.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
+    host.layoutSubtreeIfNeeded()
+    func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+    let order = all(host).compactMap { v -> String? in
+        v is DialogKeyView ? "start" : v is DialogKeysEndView ? "end" : (v as? NSTextField)?.placeholderString
+    }
+    #expect(order == ["start", "one", "two", "end"], "\(order)")
+}
+
 /// In a dialog's text box: the word goes in before the button is pressed, an Edit
-/// chord is the box's, and Tab goes round inside the dialog.
+/// chord is the box's, and a focus that went behind the dialog comes back.
 @Test @MainActor func aWordInADialogIsEnteredBeforeItsButtonIsPressed() async throws {
     let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
     w.isReleasedWhenClosed = false
@@ -182,7 +250,10 @@ private final class WordBox: NSTextView {
     let v = DialogKeyView(frame: NSRect(x: 0, y: 0, width: 100, height: 60))
     let box = WordBox(frame: NSRect(x: 10, y: 10, width: 50, height: 20))
     let behind = CanvasNSView(frame: NSRect(x: 120, y: 0, width: 80, height: 100))
-    for view in [behind, v, box] { root.addSubview(view) }
+    let end = DialogKeysEndView(frame: NSRect(x: 100, y: 0, width: 0, height: 0))
+    w.autorecalculatesKeyViewLoop = false
+    for view in [behind, v, box, end] { root.addSubview(view) }
+    for (a, b) in [(behind, v), (v, box), (box, end), (end, behind)] as [(NSView, NSView)] { a.nextKeyView = b }
     w.contentView = root
     defer { v.close(); w.contentView = nil }
     var told: [String] = []
@@ -203,8 +274,8 @@ private final class WordBox: NSTextView {
     #expect(w.firstResponder === box, "a focus inside the dialog stays")
     #expect(!v.takes(try press(tab, "\t", in: w)))
     #expect(w.makeFirstResponder(behind))
-    for _ in 0..<50 where w.firstResponder !== v { try await Task.sleep(nanoseconds: 1_000_000) }
-    #expect(w.firstResponder === v, "one that went behind the dialog comes back")
+    for _ in 0..<50 where w.firstResponder !== box { try await Task.sleep(nanoseconds: 1_000_000) }
+    #expect(w.firstResponder === box, "one that went behind the dialog comes back")
 }
 
 }

@@ -92,8 +92,27 @@ func dialogKeyStep(_ event: NSEvent, focus: NSResponder?) -> DialogKeyStep {
     return controls.contains(name) && !(focus is CanvasNSView) ? .pass : .stop
 }
 
-/// The open dialog's hold on the keys: a view with no picture behind the
-/// dialog's box, of the box's size.
+extension View {
+    /// The open dialog's hold on the keys: a view with no picture behind the
+    /// dialog's box and of its size, and a mark after its last control.
+    func holdsTheKeys(_ acts: DialogKeys.Acts) -> some View {
+        background(DialogKeys(acts: acts))
+            .overlay(alignment: .bottomTrailing) { DialogKeysEnd().frame(width: 0, height: 0) }
+    }
+}
+
+/// Where Tab comes to past the last control of a dialog: before anything behind it.
+struct DialogKeysEnd: NSViewRepresentable {
+    func makeNSView(context: Context) -> DialogKeysEndView { DialogKeysEndView() }
+    func updateNSView(_ view: DialogKeysEndView, context: Context) {}
+}
+
+@MainActor
+final class DialogKeysEndView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+}
+
+/// The view behind the dialog's box.
 struct DialogKeys: NSViewRepresentable {
     /// What the open dialog does, as it was drawn last.
     struct Acts {
@@ -142,7 +161,7 @@ final class DialogKeyView: NSView {
         // One turn later: the dialog's views leave the window first. A view that
         // took the focus since then keeps it.
         DispatchQueue.main.async { [weak home] in
-            guard let home, home.firstResponder === home, let canvas = Self.canvas(in: home.contentView) else { return }
+            guard let home, home.firstResponder === home, let canvas = Self.first(CanvasNSView.self, in: home.contentView) else { return }
             home.makeFirstResponder(canvas)
         }
     }
@@ -168,13 +187,17 @@ final class DialogKeyView: NSView {
         guard let acts, let window, event.window === window else { return false }
         switch dialogKeyStep(event, focus: window.firstResponder) {
         case .pass:
-            // Tab past the dialog's last control comes round to the dialog, and
-            // does not go on to the canvas or a panel's box.
-            if canonicalKeyName(event) == "Tab" {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.acts != nil, !self.holds(self.window?.firstResponder) else { return }
-                    self.window?.makeFirstResponder(self)
-                }
+            guard canonicalKeyName(event) == "Tab" else { return false }
+            let back = event.modifierFlags.contains(.shift)
+            guard holds(window.firstResponder) else {
+                goRound(back)
+                return true
+            }
+            // The step between two controls is the system's. One turn later the
+            // keys are with the next control, or past the dialog's edge.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.acts != nil, !self.holds(self.window?.firstResponder) else { return }
+                self.goRound(back)
             }
             return false
         case .stop: return true
@@ -191,23 +214,34 @@ final class DialogKeyView: NSView {
         return true
     }
 
-    /// Whether the view that has the keys is in the dialog: this view lies behind
-    /// the dialog's box and has its size, and SwiftUI puts the views of controls
-    /// in no tree of its own that could be asked. A box's keys are its editor's.
+    /// Tab goes round: past the dialog's last control comes its first, and with
+    /// `back` before the first its last. The keys go to the mark at the other end
+    /// and one step on from there; with no control to take them they are this
+    /// view's, which does nothing with them.
+    private func goRound(_ back: Bool) {
+        guard let window, let end = Self.first(DialogKeysEndView.self, in: window.contentView) else { return }
+        window.makeFirstResponder(back ? end : self)
+        if back { window.selectPreviousKeyView(end) } else { window.selectNextKeyView(self) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.acts != nil, !self.holds(self.window?.firstResponder) else { return }
+            self.window?.makeFirstResponder(self)
+        }
+    }
+
+    /// Whether a control of the dialog has the keys: this view lies behind the
+    /// dialog's box and has its size, and SwiftUI puts the views of controls in
+    /// no tree of its own that could be asked. A box's keys are its editor's.
     private func holds(_ focus: NSResponder?) -> Bool {
         let view = (focus as? NSTextView).flatMap { $0.isFieldEditor ? $0.delegate as? NSView : nil } ?? focus as? NSView
         guard let view, view.window === window else { return false }
-        return view === self || bounds.insetBy(dx: -1, dy: -1).contains(view.convert(view.bounds, to: self))
+        return view !== self && !(view is DialogKeysEndView) && bounds.insetBy(dx: -1, dy: -1).contains(view.convert(view.bounds, to: self))
     }
 
-    /// With no control of the dialog focused, Tab goes to its first one, and any
-    /// other key is nobody's.
-    override func keyDown(with event: NSEvent) {
-        if canonicalKeyName(event) == "Tab", !event.modifierFlags.contains(.shift) { window?.selectNextKeyView(self) }
-    }
+    /// With no control of the dialog focused a key is nobody's.
+    override func keyDown(with event: NSEvent) {}
 
-    private static func canvas(in view: NSView?) -> CanvasNSView? {
-        if let canvas = view as? CanvasNSView { return canvas }
-        return view?.subviews.lazy.compactMap { canvas(in: $0) }.first
+    private static func first<T: NSView>(_ kind: T.Type, in view: NSView?) -> T? {
+        if let found = view as? T { return found }
+        return view?.subviews.lazy.compactMap { first(kind, in: $0) }.first
     }
 }
