@@ -348,7 +348,7 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
     let fx = try readFixture("text_bounds/virama_joined_clusters.json")
     let spacingPx = try #require(fx["spacing_px"] as? Double)
     let cases = try #require(fx["cases"] as? [[String: Any]])
-    #expect(cases.count >= 23)
+    #expect(cases.count >= 24)
 
     for c in cases {
         let name = try #require(c["name"] as? String)

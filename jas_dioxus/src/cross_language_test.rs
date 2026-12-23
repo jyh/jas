@@ -11487,7 +11487,7 @@ pub(crate) mod tests {
         let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
         let spacing_px = fx["spacing_px"].as_f64().unwrap();
         let cases = fx["cases"].as_array().unwrap();
-        assert!(cases.len() >= 23);
+        assert!(cases.len() >= 24);
 
         for c in cases {
             let name = c["name"].as_str().unwrap();

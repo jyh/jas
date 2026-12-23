@@ -1395,7 +1395,6 @@ func movedRanges(
         var pieces: [(before: Int, after: Int, x0: Double, x1: Double)] = []
         pieces.reserveCapacity(part.ws.count)
         var letterStartX = Array(repeating: acc, count: max(0, end - start) + 1)
-        var filled = Array(repeating: false, count: max(0, end - start))
         var k = 0
         for ch in part.shown {
             let x0 = edges[k], x1 = edges[k + 1]
@@ -1406,10 +1405,7 @@ func movedRanges(
             // `text_runs::moved_hit_test`.
             let before = owner < start ? after : owner
             pieces.append((before: before, after: after, x0: x0, x1: x1))
-            if owner >= start && owner < end && !filled[owner - start] {
-                letterStartX[owner - start] = x0
-                filled[owner - start] = true
-            }
+            if owner >= start && owner < end { letterStartX[owner - start] = x0 }
             scalarPos += ch.unicodeScalars.count
             k += 1
         }
@@ -1533,6 +1529,13 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
         if let last = gs.last { layout.lines[0].width = layout.glyphs[last].right }
     }
     return TextAsDrawn(content: content, shown: shown, paragraphs: paragraphs, layout: layout, widths: widths, measure: measure)
+}
+
+/// The range that holds the last letter of a line whose letters end at `lineEnd`. A
+/// line may end just where a range does, and is still of that range. `edges` are
+/// `wholeRangeEdges`.
+func rangeOfLineEnd(_ edges: [Int], _ lineEnd: Int) -> Int? {
+    edges.dropFirst().firstIndex { lineEnd <= $0 }.map { $0 - 1 }
 }
 
 /// Row 719: build the per-line `NSAttributedString` for a multi-tspan / styled
@@ -2428,9 +2431,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 var hAngle = 0.0
                 if styled && lineStr.length > 0 {
                     hAttrs = lineStr.attributes(at: lineStr.length - 1, effectiveRange: nil)
-                    for (i, t) in v.tspans.enumerated() where line.end <= rangeEdges[i + 1] {
-                        hAngle = t.rotate.map { $0 * (Double.pi / 180) } ?? rotRad
-                        break
+                    if let i = rangeOfLineEnd(rangeEdges, line.end) {
+                        hAngle = v.tspans[i].rotate.map { $0 * (Double.pi / 180) } ?? rotRad
                     }
                 }
                 let str = NSAttributedString(string: "-", attributes: hAttrs)

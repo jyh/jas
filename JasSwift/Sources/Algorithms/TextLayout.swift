@@ -106,9 +106,11 @@ private func scriptJoins(_ first: String, _ second: String) -> Bool {
     guard isViramaScalar(sign) else { return false }
     let before: UInt32? = end >= 2 ? scalars[end - 2].value : nil
     switch sign.value {
-    case 0x0BCD: // Tamil: ksha, and shri with either letter
+    case 0x0BCD: // Tamil: ksha, and shri with either letter (by scalars: `hasPrefix` goes by
+        // whole characters, and a non-joiner after the vowel is part of its character)
         return (before == 0x0B95 && secondFirst.value == 0x0BB7)
-            || ((before == 0x0BB8 || before == 0x0BB6) && second.hasPrefix("\u{0BB0}\u{0BC0}"))
+            || ((before == 0x0BB8 || before == 0x0BB6)
+                && second.unicodeScalars.starts(with: "\u{0BB0}\u{0BC0}".unicodeScalars))
     case 0x0DCA: // Sinhala: only with a joiner
         return end != scalars.count
     case 0x0A4D: // Gurmukhi: only the 13 consonants that have a below-base form
