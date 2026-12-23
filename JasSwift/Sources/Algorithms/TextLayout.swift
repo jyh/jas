@@ -94,21 +94,26 @@ public func letterWidths(_ text: String, _ measure: (String) -> Double) -> [Doub
 private func isNoLetterSpacingScalar(_ scalar: Unicode.Scalar) -> Bool {
     let v = scalar.value
     return v == 0x00AD
+        || v == 0x034F
         || v == 0x061C
         || (0x115F...0x1160).contains(v)
+        || (0x17B4...0x17B5).contains(v)
         || v == 0x180E
         || (0x200B...0x200F).contains(v)
         || (0x202A...0x202E).contains(v)
         || (0x2060...0x206F).contains(v)
+        || (0xFE00...0xFE0F).contains(v)
         || v == 0x3164 || v == 0xFEFF || v == 0xFFA0 || v == 0xFFFC
 }
 
 private func isJoinedScriptScalar(_ scalar: Unicode.Scalar) -> Bool {
-    // Row 701 (b): the 7 cursive/joined scripts whose letter-spacing Chrome 159
-    // suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi
-    // Rohingya), including their digits and script-specific punctuation,
-    // excluding Inherited combining marks (U+064B..0655, U+0670) and Common
-    // format marks (U+0605, U+06DD, U+08E2) which Chrome spaces when standalone.
+    // Row 701 (b) & Row 739: the 7 cursive/joined scripts whose letter-spacing
+    // Chrome 159 suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+    // Hanifi Rohingya), including their digits, script-specific punctuation
+    // (U+204F, U+2E41), Coptic epact digits (U+102E1..102FB), Rumi numerals
+    // (U+10E60..10E7E), and Syriac U+1DFA, excluding Inherited combining marks
+    // (U+064B..0655, U+0670) and Common format marks (U+0605, U+06DD, U+08E2)
+    // which Chrome spaces when standalone.
     let v = scalar.value
     return (0x0600...0x0604).contains(v)
         || (0x0606...0x064A).contains(v)
@@ -120,34 +125,136 @@ private func isJoinedScriptScalar(_ scalar: Unicode.Scalar) -> Bool {
         || (0x0840...0x08E1).contains(v)
         || (0x08E3...0x08FF).contains(v)
         || (0x1800...0x18AF).contains(v)
+        || v == 0x1DFA
+        || v == 0x204F
+        || v == 0x2E41
         || (0xA840...0xA87F).contains(v)
         || (0xFB50...0xFDCF).contains(v)
         || (0xFDF0...0xFDFF).contains(v)
         || (0xFE70...0xFEFC).contains(v)
+        || (0x102E1...0x102FB).contains(v)
         || (0x10D00...0x10D3F).contains(v)
+        || (0x10E60...0x10E7E).contains(v)
         || (0x10EC0...0x10EFF).contains(v)
         || (0x11660...0x1167F).contains(v)
         || (0x1EE00...0x1EEFF).contains(v)
 }
 
-/// Whether a grapheme cluster receives CSS letter-spacing: `false` when every
-/// scalar in the cluster is an invisible format character (row 709) or when
-/// the cluster's base belongs to one of Chrome 159's seven cursive/joined
-/// scripts (row 701 (b): Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
-/// Hanifi Rohingya). Mirrors Rust `cluster_gets_letter_spacing`.
-public func characterGetsLetterSpacing(_ ch: Character) -> Bool {
-    guard let first = ch.unicodeScalars.first else { return false }
-    return !ch.unicodeScalars.allSatisfy(isNoLetterSpacingScalar)
-        && !isJoinedScriptScalar(first)
+private func isJoinedCombiningMark(_ scalar: Unicode.Scalar) -> Bool {
+    let v = scalar.value
+    return (0x064B...0x0655).contains(v) || v == 0x0670
 }
 
-/// Add `spacing` once per visible grapheme cluster in `text` (`widths.count == text.count`).
-/// Clusters made solely of invisible format characters receive no spacing.
-/// Mirrors Rust `add_grapheme_spacing` and Python `add_grapheme_spacing`.
+private func isExplicitOtherScalar(_ scalar: Unicode.Scalar) -> Bool {
+    !isJoinedScriptScalar(scalar) && !isJoinedCombiningMark(scalar) && scalar.properties.isAlphabetic
+}
+
+private func isCombiningDiacriticOrNonspacing(_ scalar: Unicode.Scalar) -> Bool {
+    let v = scalar.value
+    return (0x0300...0x036F).contains(v) || (0x064B...0x0655).contains(v) || v == 0x0670 || v == 0x1DFA
+}
+
+private func isInvisibleCluster(_ ch: Character) -> Bool {
+    guard let first = ch.unicodeScalars.first else { return true }
+    if ch.unicodeScalars.allSatisfy(isNoLetterSpacingScalar) { return true }
+    if (first.value == 0x200C || first.value == 0x200D)
+        && ch.unicodeScalars.dropFirst().allSatisfy({ isNoLetterSpacingScalar($0) || isCombiningDiacriticOrNonspacing($0) }) {
+        return true
+    }
+    return false
+}
+
+/// 0 = Common/Inherited, 1 = joined cursive script, 2 = explicit other script.
+private func clusterScriptClass(_ ch: Character) -> Int {
+    guard let base = ch.unicodeScalars.first else { return 0 }
+    if isJoinedScriptScalar(base) { return 1 }
+    if isExplicitOtherScalar(base) { return 2 }
+    if !isCombiningDiacriticOrNonspacing(base) {
+        for scalar in ch.unicodeScalars.dropFirst() {
+            if isJoinedCombiningMark(scalar) || isJoinedScriptScalar(scalar) { return 1 }
+            if (0x0300...0x036F).contains(scalar.value) || isExplicitOtherScalar(scalar) { return 2 }
+        }
+    }
+    return 0
+}
+
+/// Whether a standalone grapheme cluster receives CSS letter-spacing: `false`
+/// when invisible (row 709) or when its base belongs to one of Chrome 159's
+/// seven cursive/joined scripts (row 701 (b) / 739). Mirrors Rust
+/// `cluster_gets_letter_spacing`.
+public func characterGetsLetterSpacing(_ ch: Character) -> Bool {
+    guard let first = ch.unicodeScalars.first else { return false }
+    return !isInvisibleCluster(ch) && !isJoinedScriptScalar(first)
+}
+
+/// Row 739: per-`Character` letter-spacing mask matching Chrome 159's SVG and
+/// HTML run-level rule (UAX #24 script runs with paired brackets). Common
+/// punctuation, digits, and symbols inherit the surrounding run's script
+/// (preceding, or following at the start of text), while word separators
+/// (`" "`, `"\u{00A0}"`, `"\t"`) always receive spacing.
+/// Mirrors Rust `clusters_get_letter_spacing`.
+public func clustersGetLetterSpacing(_ text: String) -> [Bool] {
+    let chars = Array(text)
+    guard !chars.isEmpty else { return [] }
+    if !text.unicodeScalars.contains(where: { isJoinedScriptScalar($0) || isJoinedCombiningMark($0) }) {
+        return chars.map { !isInvisibleCluster($0) }
+    }
+
+    var resolved: [Bool?] = Array(repeating: nil, count: chars.count)
+    var cur: Bool? = nil
+    var stack: [(Character, Bool?, Int)] = []
+
+    for (i, ch) in chars.enumerated() {
+        switch clusterScriptClass(ch) {
+        case 1:
+            if cur == nil {
+                for j in 0..<i where resolved[j] == nil { resolved[j] = true }
+            }
+            cur = true
+            resolved[i] = true
+        case 2:
+            if cur == nil {
+                for j in 0..<i where resolved[j] == nil { resolved[j] = false }
+            }
+            cur = false
+            resolved[i] = false
+        default:
+            if ch == "(" || ch == "[" || ch == "{" {
+                stack.append((ch, cur, i))
+                resolved[i] = cur
+            } else if ch == ")" || ch == "]" || ch == "}" {
+                let want: Character = (ch == ")") ? "(" : (ch == "]") ? "[" : "{"
+                if let pos = stack.lastIndex(where: { $0.0 == want }) {
+                    let (_, saved, openI) = stack[pos]
+                    stack.removeSubrange(pos...)
+                    let sc = saved ?? resolved[openI]
+                    resolved[i] = sc
+                    if sc != nil { cur = sc }
+                } else {
+                    resolved[i] = cur
+                }
+            } else {
+                resolved[i] = cur
+            }
+        }
+    }
+
+    return zip(chars, resolved).map { ch, isJoin in
+        if isInvisibleCluster(ch) { return false }
+        if let first = ch.unicodeScalars.first,
+           first.value == 0x0020 || first.value == 0x00A0 || first.value == 0x0009 {
+            return true
+        }
+        return !(isJoin ?? false)
+    }
+}
+
+/// Add `spacing` once per spaced grapheme cluster in `text` (`widths.count == text.count`),
+/// using Chrome 159's run-level rule (row 739). Mirrors Rust `add_grapheme_spacing`.
 public func addGraphemeSpacing(_ text: String, widths: [Double], spacing: Double) -> [Double] {
     guard spacing != 0.0 else { return widths }
-    return zip(text, widths).map { ch, w in
-        characterGetsLetterSpacing(ch) ? w + spacing : w
+    return zip(clustersGetLetterSpacing(text), widths).map { keep, w in
+        keep ? w + spacing : w
     }
 }
 

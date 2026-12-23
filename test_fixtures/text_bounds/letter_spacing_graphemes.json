@@ -232,6 +232,102 @@
       "text": "\u0605",
       "expected_spacings": 1,
       "scalar_count": 1
+    },
+    {
+      "name": "arabic_trailing_excl",
+      "text": "سلام!",
+      "expected_spacings": 0,
+      "scalar_count": 5
+    },
+    {
+      "name": "arabic_in_parens",
+      "text": "(سلام)",
+      "expected_spacings": 0,
+      "scalar_count": 6
+    },
+    {
+      "name": "arabic_trailing_digits",
+      "text": "سلام123",
+      "expected_spacings": 0,
+      "scalar_count": 7
+    },
+    {
+      "name": "arabic_space_digits",
+      "text": "سلام 123",
+      "expected_spacings": 1,
+      "scalar_count": 8
+    },
+    {
+      "name": "digits_space_arabic",
+      "text": "123 سلام",
+      "expected_spacings": 1,
+      "scalar_count": 8
+    },
+    {
+      "name": "arabic_space_excl_space_latin",
+      "text": "سلام ! abc",
+      "expected_spacings": 5,
+      "scalar_count": 10
+    },
+    {
+      "name": "latin_space_excl_space_arabic",
+      "text": "abc ! سلام",
+      "expected_spacings": 6,
+      "scalar_count": 10
+    },
+    {
+      "name": "parens_arabic_then_parens_latin",
+      "text": "(سلام) (abc)",
+      "expected_spacings": 4,
+      "scalar_count": 12
+    },
+    {
+      "name": "parens_latin_then_parens_arabic",
+      "text": "(abc) (سلام)",
+      "expected_spacings": 8,
+      "scalar_count": 12
+    },
+    {
+      "name": "arabic_digits_latin",
+      "text": "سلام123abc",
+      "expected_spacings": 3,
+      "scalar_count": 10
+    },
+    {
+      "name": "latin_digits_arabic",
+      "text": "abc123سلام",
+      "expected_spacings": 6,
+      "scalar_count": 10
+    },
+    {
+      "name": "arabic_nbsp_digits",
+      "text": "سلام\u00a0123",
+      "expected_spacings": 1,
+      "scalar_count": 8
+    },
+    {
+      "name": "arabic_emoji",
+      "text": "سلام😀",
+      "expected_spacings": 0,
+      "scalar_count": 5
+    },
+    {
+      "name": "common_with_arabic_fatha",
+      "text": "a=\u064e123",
+      "expected_spacings": 1,
+      "scalar_count": 6
+    },
+    {
+      "name": "arabic_common_with_acute",
+      "text": "سلام/\u0301123",
+      "expected_spacings": 4,
+      "scalar_count": 9
+    },
+    {
+      "name": "reversed_punct_and_rumi_coptic",
+      "text": "\u204f\u2e41\ud800\udee1\ud803\ude60",
+      "expected_spacings": 0,
+      "scalar_count": 4
     }
   ],
   "cases_unicode_17": [

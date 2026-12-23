@@ -333,6 +333,14 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         ("adlam", "𞤀𞤣𞤤", 30.0),
         ("mixed", "سلام abc", 40.0),
         ("arabic_space_arabic", "سلام عالم", 10.0),
+        ("arabic_trailing_excl", "سلام!", 0.0),
+        ("arabic_in_parens", "(سلام)", 0.0),
+        ("arabic_trailing_digits", "سلام123", 0.0),
+        ("arabic_space_digits", "سلام 123", 10.0),
+        ("digits_space_arabic", "123 سلام", 10.0),
+        ("arabic_space_excl_space_latin", "سلام ! abc", 50.0),
+        ("parens_arabic_then_parens_latin", "(سلام) (abc)", 40.0),
+        ("parens_latin_then_parens_arabic", "(abc) (سلام)", 80.0),
     ]
     for (name, text, wantDelta) in cases {
         let delta = width(text, 10.0) - width(text, 0.0)

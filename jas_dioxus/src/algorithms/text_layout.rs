@@ -299,13 +299,16 @@ fn is_no_letter_spacing_char(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
+            | '\u{034F}'
             | '\u{061C}'
             | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
             | '\u{180E}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
             | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
             | '\u{FFA0}'
             | '\u{FFFC}'
@@ -313,11 +316,13 @@ fn is_no_letter_spacing_char(c: char) -> bool {
 }
 
 fn is_joined_script_char(c: char) -> bool {
-    // Row 701 (b): the 7 cursive/joined scripts whose letter-spacing Chrome 159
-    // suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi
-    // Rohingya), including their digits and script-specific punctuation,
-    // excluding Inherited combining marks (U+064B..0655, U+0670) and Common
-    // format marks (U+0605, U+06DD, U+08E2) which Chrome spaces when standalone.
+    // Row 701 (b) & Row 739: the 7 cursive/joined scripts whose letter-spacing
+    // Chrome 159 suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+    // Hanifi Rohingya), including their digits, script-specific punctuation
+    // (U+204F, U+2E41), Coptic epact digits (U+102E1..102FB), Rumi numerals
+    // (U+10E60..10E7E), and Syriac U+1DFA, excluding Inherited combining marks
+    // (U+064B..0655, U+0670) and Common format marks (U+0605, U+06DD, U+08E2)
+    // which Chrome spaces when standalone.
     matches!(
         c,
         '\u{0600}'..='\u{0604}'
@@ -330,43 +335,191 @@ fn is_joined_script_char(c: char) -> bool {
             | '\u{0840}'..='\u{08E1}'
             | '\u{08E3}'..='\u{08FF}'
             | '\u{1800}'..='\u{18AF}'
+            | '\u{1DFA}'
+            | '\u{204F}'
+            | '\u{2E41}'
             | '\u{A840}'..='\u{A87F}'
             | '\u{FB50}'..='\u{FDCF}'
             | '\u{FDF0}'..='\u{FDFF}'
             | '\u{FE70}'..='\u{FEFC}'
+            | '\u{102E1}'..='\u{102FB}'
             | '\u{10D00}'..='\u{10D3F}'
+            | '\u{10E60}'..='\u{10E7E}'
             | '\u{10EC0}'..='\u{10EFF}'
             | '\u{11660}'..='\u{1167F}'
             | '\u{1EE00}'..='\u{1EEFF}'
     )
 }
 
-/// Whether an extended grapheme cluster receives CSS letter-spacing: `false`
-/// when every scalar in the cluster is an invisible format character (row 709)
-/// or when the cluster's base belongs to one of Chrome 159's seven
-/// cursive/joined scripts (row 701 (b): Arabic, Syriac, N'Ko, Mandaic,
-/// Mongolian, Phags-pa, Hanifi Rohingya).
+fn is_joined_combining_mark(c: char) -> bool {
+    matches!(c, '\u{064B}'..='\u{0655}' | '\u{0670}')
+}
+
+fn is_explicit_other_char(c: char) -> bool {
+    !is_joined_script_char(c) && !is_joined_combining_mark(c) && c.is_alphabetic()
+}
+
+fn is_combining_diacritic_or_nonspacing(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036F}' | '\u{064B}'..='\u{0655}' | '\u{0670}' | '\u{1DFA}')
+}
+
+fn is_invisible_cluster(cluster: &str) -> bool {
+    let mut chars = cluster.chars();
+    let Some(first) = chars.next() else {
+        return true;
+    };
+    if cluster.chars().all(is_no_letter_spacing_char) {
+        return true;
+    }
+    if matches!(first, '\u{200C}' | '\u{200D}')
+        && chars.all(|c| is_no_letter_spacing_char(c) || is_combining_diacritic_or_nonspacing(c))
+    {
+        return true;
+    }
+    false
+}
+
+/// 0 = Common/Inherited, 1 = joined cursive script, 2 = explicit other script.
+fn cluster_script_class(cluster: &str) -> u8 {
+    let mut chars = cluster.chars();
+    let Some(base) = chars.next() else {
+        return 0;
+    };
+    if is_joined_script_char(base) {
+        return 1;
+    }
+    if is_explicit_other_char(base) {
+        return 2;
+    }
+    if !is_combining_diacritic_or_nonspacing(base) {
+        for ch in chars {
+            if is_joined_combining_mark(ch) || is_joined_script_char(ch) {
+                return 1;
+            }
+            if ('\u{0300}'..='\u{036F}').contains(&ch) || is_explicit_other_char(ch) {
+                return 2;
+            }
+        }
+    }
+    0
+}
+
+/// Whether a standalone extended grapheme cluster receives CSS letter-spacing:
+/// `false` when invisible (row 709) or when its base belongs to one of Chrome
+/// 159's seven cursive/joined scripts (row 701 (b) / 739).
 pub fn cluster_gets_letter_spacing(cluster: &str) -> bool {
     let Some(first) = cluster.chars().next() else {
         return false;
     };
-    !cluster.chars().all(is_no_letter_spacing_char) && !is_joined_script_char(first)
+    !is_invisible_cluster(cluster) && !is_joined_script_char(first)
 }
 
-/// Add `spacing` once per visible extended grapheme cluster (UAX #29), on the
-/// last Unicode scalar of each cluster, matching Chrome's CSS `letter-spacing`
-/// and CoreText's `.kern`. Clusters made solely of invisible format characters
-/// receive no spacing. When `spacing == 0.0`, returns `widths` unchanged
-/// (bit-for-bit identical).
+/// Row 739: per-UAX-#29-cluster letter-spacing mask matching Chrome 159's SVG
+/// and HTML run-level rule (UAX #24 script runs with paired brackets).
+/// Common punctuation, digits, and symbols inherit the surrounding run's script
+/// (preceding, or following at the start of text), while word separators
+/// (`' '`, `'\u{00A0}'`, `'\t'`) always receive spacing.
+pub fn clusters_get_letter_spacing(text: &str) -> Vec<bool> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let clusters: Vec<&str> = text.graphemes(true).collect();
+    if clusters.is_empty() {
+        return Vec::new();
+    }
+    if !text.chars().any(|c| is_joined_script_char(c) || is_joined_combining_mark(c)) {
+        return clusters.into_iter().map(|c| !is_invisible_cluster(c)).collect();
+    }
+
+    let n = clusters.len();
+    let mut resolved: Vec<Option<bool>> = vec![None; n];
+    let mut cur: Option<bool> = None;
+    let mut stack: Vec<(char, Option<bool>, usize)> = Vec::new();
+
+    for (i, &c) in clusters.iter().enumerate() {
+        match cluster_script_class(c) {
+            1 => {
+                if cur.is_none() {
+                    for slot in &mut resolved[..i] {
+                        if slot.is_none() {
+                            *slot = Some(true);
+                        }
+                    }
+                }
+                cur = Some(true);
+                resolved[i] = Some(true);
+            }
+            2 => {
+                if cur.is_none() {
+                    for slot in &mut resolved[..i] {
+                        if slot.is_none() {
+                            *slot = Some(false);
+                        }
+                    }
+                }
+                cur = Some(false);
+                resolved[i] = Some(false);
+            }
+            _ => {
+                let single = if c.chars().count() == 1 { c.chars().next() } else { None };
+                match single {
+                    Some(open @ ('(' | '[' | '{')) => {
+                        stack.push((open, cur, i));
+                        resolved[i] = cur;
+                    }
+                    Some(close @ (')' | ']' | '}')) => {
+                        let want = match close {
+                            ')' => '(',
+                            ']' => '[',
+                            _ => '{',
+                        };
+                        if let Some(pos) = stack.iter().rposition(|&(o, _, _)| o == want) {
+                            let (_, saved, open_i) = stack[pos];
+                            stack.truncate(pos);
+                            let sc = saved.or(resolved[open_i]);
+                            resolved[i] = sc;
+                            if sc.is_some() {
+                                cur = sc;
+                            }
+                        } else {
+                            resolved[i] = cur;
+                        }
+                    }
+                    _ => {
+                        resolved[i] = cur;
+                    }
+                }
+            }
+        }
+    }
+
+    clusters
+        .into_iter()
+        .zip(resolved)
+        .map(|(c, is_join)| {
+            if is_invisible_cluster(c) {
+                false
+            } else if matches!(c.chars().next(), Some(' ' | '\u{00A0}' | '\t')) {
+                true
+            } else {
+                !is_join.unwrap_or(false)
+            }
+        })
+        .collect()
+}
+
+/// Add `spacing` once per spaced extended grapheme cluster (UAX #29, with
+/// run-level joined-script suppression, Row 739), on the last Unicode scalar
+/// of each cluster, matching Chrome's CSS `letter-spacing` and CoreText's
+/// `.kern`. When `spacing == 0.0`, returns `widths` unchanged.
 pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> Vec<f64> {
     if spacing == 0.0 {
         return widths;
     }
     use unicode_segmentation::UnicodeSegmentation;
+    let mask = clusters_get_letter_spacing(text);
     let mut at = 0usize;
-    for g in text.graphemes(true) {
+    for (g, keep) in text.graphemes(true).zip(mask) {
         let n = g.chars().count();
-        if n > 0 && at + n <= widths.len() && cluster_gets_letter_spacing(g) {
+        if n > 0 && at + n <= widths.len() && keep {
             widths[at + n - 1] += spacing;
         }
         at += n;
@@ -374,18 +527,14 @@ pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> V
     widths
 }
 
-/// Total letter-spacing advance for `text`: `spacing` once per visible extended
-/// grapheme cluster (UAX #29). Returns `0.0` when `spacing == 0.0`.
+/// Total letter-spacing advance for `text`: `spacing` once per spaced extended
+/// grapheme cluster under Chrome 159's run-level rule (Row 739). Returns `0.0`
+/// when `spacing == 0.0`.
 pub fn grapheme_spacing_total(text: &str, spacing: f64) -> f64 {
     if spacing == 0.0 {
         return 0.0;
     }
-    use unicode_segmentation::UnicodeSegmentation;
-    spacing
-        * text
-            .graphemes(true)
-            .filter(|g| cluster_gets_letter_spacing(g))
-            .count() as f64
+    spacing * clusters_get_letter_spacing(text).into_iter().filter(|&k| k).count() as f64
 }
 
 /// Compute a wrapped layout for `content`.

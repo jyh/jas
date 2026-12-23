@@ -574,10 +574,14 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
 /// letter it stands on, and is then shaped apart from it.
 fn spacing_after(text: &str, spacing: f64) -> Vec<f64> {
     let mut after = vec![0.0; text.encode_utf16().count()];
+    if spacing == 0.0 || after.is_empty() {
+        return after;
+    }
+    let mask = crate::algorithms::text_layout::clusters_get_letter_spacing(text);
     let mut to = 0;
-    for letter in text.graphemes(true) {
+    for (letter, keep) in text.graphemes(true).zip(mask) {
         to += letter.encode_utf16().count();
-        if crate::algorithms::text_layout::cluster_gets_letter_spacing(letter) {
+        if keep {
             after[to - 1] = spacing;
         }
     }

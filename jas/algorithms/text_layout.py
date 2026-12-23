@@ -404,22 +404,27 @@ def _is_no_letter_spacing_char(ch: str) -> bool:
     cp = ord(ch)
     return (
         cp == 0x00AD
+        or cp == 0x034F
         or cp == 0x061C
         or 0x115F <= cp <= 0x1160
+        or 0x17B4 <= cp <= 0x17B5
         or cp == 0x180E
         or 0x200B <= cp <= 0x200F
         or 0x202A <= cp <= 0x202E
         or 0x2060 <= cp <= 0x206F
         or cp in (0x3164, 0xFEFF, 0xFFA0, 0xFFFC)
+        or 0xFE00 <= cp <= 0xFE0F
     )
 
 
 def _is_joined_script_char(ch: str) -> bool:
-    """Row 701 (b): the 7 cursive/joined scripts whose letter-spacing Chrome 159
-    suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi
-    Rohingya), including their digits and script-specific punctuation, excluding
-    Inherited combining marks (U+064B..0655, U+0670) and Common format marks
-    (U+0605, U+06DD, U+08E2) which Chrome spaces when standalone."""
+    """Row 701 (b) & Row 739: the 7 cursive/joined scripts whose letter-spacing
+    Chrome 159 suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+    Hanifi Rohingya), including their digits, script-specific punctuation
+    (U+204F, U+2E41), Coptic epact digits (U+102E1..102FB), Rumi numerals
+    (U+10E60..10E7E), and Syriac U+1DFA, excluding Inherited combining marks
+    (U+064B..0655, U+0670) and Common format marks (U+0605, U+06DD, U+08E2)
+    which Chrome spaces when standalone."""
     cp = ord(ch)
     return (
         0x0600 <= cp <= 0x0604
@@ -432,43 +437,165 @@ def _is_joined_script_char(ch: str) -> bool:
         or 0x0840 <= cp <= 0x08E1
         or 0x08E3 <= cp <= 0x08FF
         or 0x1800 <= cp <= 0x18AF
+        or cp == 0x1DFA
+        or cp == 0x204F
+        or cp == 0x2E41
         or 0xA840 <= cp <= 0xA87F
         or 0xFB50 <= cp <= 0xFDCF
         or 0xFDF0 <= cp <= 0xFDFF
         or 0xFE70 <= cp <= 0xFEFC
+        or 0x102E1 <= cp <= 0x102FB
         or 0x10D00 <= cp <= 0x10D3F
+        or 0x10E60 <= cp <= 0x10E7E
         or 0x10EC0 <= cp <= 0x10EFF
         or 0x11660 <= cp <= 0x1167F
         or 0x1EE00 <= cp <= 0x1EEFF
     )
 
 
-def cluster_gets_letter_spacing(cluster: str) -> bool:
-    """Whether an extended grapheme cluster receives CSS letter-spacing:
-    False when every scalar in the cluster is an invisible format character
-    (row 709) or when the cluster's base belongs to one of Chrome 159's seven
-    cursive/joined scripts (row 701 (b): Arabic, Syriac, N'Ko, Mandaic,
-    Mongolian, Phags-pa, Hanifi Rohingya)."""
+def _is_joined_combining_mark(ch: str) -> bool:
+    """Inherited combining marks whose ScriptExtensions are joined-only
+    (Arabic/Syriac diacritics): spaced when standalone, but pull a Common
+    base into a joined script run (e.g. ``a=\\u064e123``)."""
+    cp = ord(ch)
+    return 0x064B <= cp <= 0x0655 or cp == 0x0670
+
+
+def _is_explicit_other_char(ch: str) -> bool:
+    if _is_joined_script_char(ch) or _is_joined_combining_mark(ch):
+        return False
+    cat = unicodedata.category(ch)
+    return cat.startswith("L") or cat == "Nl"
+
+
+def _cluster_script_class(cluster: str) -> int:
+    """0 = Common/Inherited, 1 = joined cursive script, 2 = explicit other script."""
+    base = cluster[0]
+    if _is_joined_script_char(base):
+        return 1
+    if _is_explicit_other_char(base):
+        return 2
+    if len(cluster) > 1 and unicodedata.category(base) not in ("Mn", "Me"):
+        for ch in cluster[1:]:
+            cp = ord(ch)
+            if _is_joined_combining_mark(ch) or _is_joined_script_char(ch):
+                return 1
+            if 0x0300 <= cp <= 0x036F or _is_explicit_other_char(ch):
+                return 2
+    return 0
+
+
+_OPEN_BRACKETS = {"(": ")", "[": "]", "{": "}"}
+_CLOSE_BRACKETS = {")": "(", "]": "[", "}": "{"}
+
+
+def _is_invisible_cluster(cluster: str) -> bool:
     if not cluster or all(_is_no_letter_spacing_char(c) for c in cluster):
+        return True
+    if cluster[0] in ("\u200c", "\u200d") and all(
+        _is_no_letter_spacing_char(c) or unicodedata.category(c) in ("Mn", "Me")
+        for c in cluster[1:]
+    ):
+        return True
+    return False
+
+
+def cluster_gets_letter_spacing(cluster: str) -> bool:
+    """Whether a standalone extended grapheme cluster receives CSS
+    letter-spacing: False when invisible (row 709) or when its base belongs to
+    one of Chrome 159's seven cursive/joined scripts (row 701 (b) / 739)."""
+    if _is_invisible_cluster(cluster):
         return False
     return not _is_joined_script_char(cluster[0])
 
 
+def clusters_get_letter_spacing(text: str) -> list[bool]:
+    """Row 739: per-UAX-#29-cluster letter-spacing mask matching Chrome 159's
+    SVG and HTML run-level rule (UAX #24 script runs with paired brackets).
+    Common punctuation, digits, and symbols inherit the surrounding run's
+    script (preceding, or following at the start of text), while ASCII/NBSP
+    word separators (``' '``, ``'\\u00a0'``, ``'\\t'``) always receive spacing."""
+    ends = grapheme_end_indices(text)
+    if not ends:
+        return []
+    starts = [0, *(e + 1 for e in ends[:-1])]
+    clusters = [text[a:b + 1] for a, b in zip(starts, ends)]
+    if not any(_is_joined_script_char(c) or _is_joined_combining_mark(c) for c in text):
+        return [not _is_invisible_cluster(c) for c in clusters]
+
+    n = len(clusters)
+    resolved: list[bool | None] = [None] * n
+    cur: bool | None = None
+    stack: list[tuple[str, bool | None, int]] = []
+    for i, c in enumerate(clusters):
+        cls = _cluster_script_class(c)
+        if cls == 1:
+            if cur is None:
+                for j in range(i):
+                    if resolved[j] is None:
+                        resolved[j] = True
+            cur = True
+            resolved[i] = True
+        elif cls == 2:
+            if cur is None:
+                for j in range(i):
+                    if resolved[j] is None:
+                        resolved[j] = False
+            cur = False
+            resolved[i] = False
+        elif len(c) == 1 and c in _OPEN_BRACKETS:
+            stack.append((c, cur, i))
+            resolved[i] = cur
+        elif len(c) == 1 and c in _CLOSE_BRACKETS:
+            want = _CLOSE_BRACKETS[c]
+            found = None
+            for k in range(len(stack) - 1, -1, -1):
+                if stack[k][0] == want:
+                    found = k
+                    break
+            if found is not None:
+                _, saved, open_i = stack[found]
+                del stack[found:]
+                sc = saved if saved is not None else resolved[open_i]
+                resolved[i] = sc
+                if sc is not None:
+                    cur = sc
+            else:
+                resolved[i] = cur
+        else:
+            resolved[i] = cur
+
+    out: list[bool] = []
+    for c, is_join in zip(clusters, resolved):
+        if _is_invisible_cluster(c):
+            out.append(False)
+        elif c[0] in (" ", "\u00a0", "\t"):
+            out.append(True)
+        else:
+            out.append(not bool(is_join))
+    return out
+
+
+def grapheme_spacing_total(text: str, spacing: float) -> float:
+    """Total letter-spacing advance for ``text`` under Chrome 159's run-level
+    rule (Row 739). Returns ``0.0`` when ``spacing == 0.0``."""
+    if spacing == 0.0:
+        return 0.0
+    return spacing * sum(1 for keep in clusters_get_letter_spacing(text) if keep)
+
+
 def add_grapheme_spacing(text: str, widths: list[float], spacing: float) -> list[float]:
-    """Add ``spacing`` once per visible extended grapheme cluster (UAX #29), on
-    the last Unicode scalar of each cluster, matching Chrome's CSS
-    ``letter-spacing`` and CoreText's ``.kern``. Clusters made solely of
-    invisible format characters receive no spacing. When ``spacing == 0.0``,
-    returns ``widths`` unchanged (bit-for-bit identical)."""
+    """Add ``spacing`` once per spaced extended grapheme cluster (UAX #29, with
+    run-level joined-script suppression, Row 739), on the last Unicode scalar of
+    each cluster, matching Chrome's CSS ``letter-spacing`` and CoreText's
+    ``.kern``. When ``spacing == 0.0``, returns ``widths`` unchanged."""
     if spacing == 0.0:
         return widths
     out = list(widths)
     n = len(out)
-    start = 0
-    for idx in grapheme_end_indices(text):
-        if idx < n and cluster_gets_letter_spacing(text[start:idx + 1]):
+    for idx, keep in zip(grapheme_end_indices(text), clusters_get_letter_spacing(text)):
+        if idx < n and keep:
             out[idx] += spacing
-        start = idx + 1
     return out
 
 

@@ -1281,9 +1281,9 @@ func attributedWithSpacing(
     ]
     var utf16 = 0
     var runStart: Int? = nil
-    for ch in text {
+    for (ch, keep) in zip(text, clustersGetLetterSpacing(text)) {
         let len = ch.utf16.count
-        if characterGetsLetterSpacing(ch) {
+        if keep {
             if runStart == nil { runStart = utf16 }
         } else if let start = runStart {
             m.addAttributes(spacingAttrs, range: NSRange(location: start, length: utf16 - start))
@@ -1578,10 +1578,11 @@ func styledLineAttributedString(
         chunkEndsUtf16.append(mutable.length)
     }
     if kernPx != 0, mutable.length > 0 {
+        let lineText = mutable.string
         var utf16 = 0
-        for ch in mutable.string {
+        for (ch, keep) in zip(lineText, clustersGetLetterSpacing(lineText)) {
             let len = ch.utf16.count
-            if characterGetsLetterSpacing(ch) {
+            if keep {
                 let endUtf16 = utf16 + len
                 let splitAcrossTspan = chunkEndsUtf16.contains { $0 > utf16 && $0 < endUtf16 }
                 if splitAcrossTspan, let lastScalar = ch.unicodeScalars.last {
@@ -2365,8 +2366,11 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
             } else {
                 // Each letter turns about its own place on the line.
-                for (ch, g) in zip(segChars, lineGlyphs) {
-                    let chStr = attributedWithSpacing(String(ch), baseAttrs: attrs, kernPx: kernPx)
+                let segMask = clustersGetLetterSpacing(segStr)
+                for ((ch, g), keep) in zip(zip(segChars, lineGlyphs), segMask) {
+                    let chStr = keep
+                        ? attributedWithSpacing(String(ch), baseAttrs: attrs, kernPx: kernPx)
+                        : NSAttributedString(string: String(ch), attributes: attrs)
                     ctx.saveGState()
                     ctx.translateBy(x: v.x + anchorDx + g.x, y: baselineY)
                     ctx.rotate(by: rotRad)

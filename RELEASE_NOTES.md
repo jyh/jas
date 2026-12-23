@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — `letter-spacing` on joined cursive scripts follows script runs (every app)
+
+**Affects:** Saved SVG drawings and text elements (point text, area text, and type on a path) that apply non-zero `letter-spacing` or tracking to mixed lines containing joined cursive scripts (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, or Hanifi Rohingya) alongside script-neutral punctuation, ASCII digits, parentheses, or symbols — such as `"سلام!"`, `"(سلام)"`, `"سلام123"`, `"سلام 123"`, and `"(سلام) (abc)"` — plus reversed Arabic/Syriac punctuation (`U+204F`, `U+2E41`), Coptic epact digits (`U+102E1..102FB`), Rumi numerals (`U+10E60..10E7E`), and Syriac `U+1DFA`.
+
+**What changed.** Previously, joined-script letter-spacing suppression was decided cluster by cluster, so script-neutral signs and digits beside joined letters (`!`, `(`, `)`, `123`) still received letter-spacing. Spacing now follows UAX #24 script runs with paired brackets (`()`, `[]`, `{}`), matching Chrome 159's SVG and HTML rendering: Common signs, digits, and symbols inherit the preceding script run (or the following one at the start of text), while word separators (`' '`, NBSP `U+00A0`, `'\t'`) still receive spacing. Known limits relative to Chrome 159 SVG: an emoji followed by a Latin combining mark (`😀́`, split across font fallback in Chrome), `U+202F` standalone (1 of 84,034 code points), and bidi-isolated runs created by `U+200F` next to LTR joined scripts.
+
+**Pinned by:** `test_fixtures/text_bounds/letter_spacing_graphemes.json` (16 new run-level cases, 56 total, all matching Chrome 159 SVG, read across Python `test_letter_spacing_follows_grapheme_clusters`, Rust `letter_spacing_follows_grapheme_clusters`, and Swift `letterSpacingFollowsGraphemeClusters` + `coreTextSelectiveKernSkipsJoinedScripts`).
+
 ## 2026-12-22 — A letter that a change of style cuts in two is one letter on the Mac (Mac)
 
 **Affects:** Texts and type on a path in which a new style begins inside a letter: an accent of another weight than its letter (`xe` and a bold `\u0301a`), a flag or a joined picture cut in the middle.
