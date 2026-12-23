@@ -194,6 +194,9 @@ fn whole_panel_bytes(e: *mut JasEngine) -> usize {
 /// worse than no baseline. Ruled: re-run and report unchanged, or report the
 /// delta. **Measured, not assumed.**
 ///
+/// ⚠️ **RE-MEASURED 2026-12-23 (row 752): 22,947 -> 23,911**, the ten recent
+/// slots' `bind.disabled`: bind values +854 (6,945 -> 7,799), widget tree +110.
+///
 /// ⚠️ **RE-MEASURED 2026-10-26: 23,050 -> 22,947 (out 23,012 -> 22,909).** The
 /// colour panel's fill/stroke widget lost one bind: its Gradient button had
 /// `bind: disabled: "true"` while `set_fill_type_gradient` was a placeholder,
@@ -224,12 +227,14 @@ fn c1_is_unchanged_by_the_scope_growth() {
     assert_eq!(nodes, 106, "the C1 population");
     assert_eq!(n(&c, "crossings"), 4, "C1 crossings");
     assert_eq!(n(&c, "bytes_in"), 38, "C1 bytes in");
-    assert_eq!(n(&c, "bytes_out"), 22_909, "C1 bytes out");
-    assert_eq!(n(&c, "bytes_total"), 22_947, "the C1 figure as re-measured 2026-10-26 (published: 23,050)");
+    // Row 752 (2026-12-23): 964 bytes more, the `bind.disabled` of the ten
+    // recent slots, which says that an empty one is no Tab stop.
+    assert_eq!(n(&c, "bytes_out"), 23_873, "C1 bytes out");
+    assert_eq!(n(&c, "bytes_total"), 23_911, "the C1 figure as re-measured 2026-12-23 (published: 23,050)");
 
     // The BREAKDOWN, not just the total — the fork's answer lives there.
-    assert_eq!(per_fn(&c, "jas_widget_tree"), (1, 19, 15_964));
-    assert_eq!(per_fn(&c, "jas_bind_values"), (1, 19, 6_945));
+    assert_eq!(per_fn(&c, "jas_widget_tree"), (1, 19, 16_074));
+    assert_eq!(per_fn(&c, "jas_bind_values"), (1, 19, 7_799));
     assert_eq!(per_fn(&c, "jas_free"), (2, 0, 0), "two frees for two reads");
     assert_eq!(per_fn(&c, "jas_panel_event"), (0, 0, 0), "C1 does not tick");
     // C1 performs no tick, so no engine-side sync work may be attributed to it.
@@ -239,7 +244,7 @@ fn c1_is_unchanged_by_the_scope_growth() {
 }
 
 /// The other half of the same guard: with **200 artboards in the document**, C1
-/// on the colour panel is STILL 22,947 (23,050 before 2026-10-26; see
+/// on the colour panel is STILL 23,911 (22,947 before 2026-12-23, 23,050 before 2026-10-26; see
 /// above). If this ever moves, the colour panel has
 /// grown a document binding and C1's published figure is describing something
 /// else.
@@ -255,7 +260,7 @@ fn c1_does_not_move_when_the_document_is_large() {
         |e| open(*e, COLOUR),
     );
     assert_eq!(nodes, 106);
-    assert_eq!(n(&c, "bytes_total"), 22_947, "C1 is document-independent");
+    assert_eq!(n(&c, "bytes_total"), 23_911, "C1 is document-independent");
     serialised(|| unsafe { jas_engine_free(e) });
 }
 
@@ -464,9 +469,9 @@ fn the_naive_re_read_is_not_a_constant() {
         seed_report_colour(e);
         open(e, COLOUR);
 
-        // At the seed: 7,038 when gate ③ was derived from it, 6,945 since
+        // At the seed: 7,038 when gate ③ was derived from it, 7,799 since row 752, 6,945 from
         // 2026-10-26 (see above).
-        assert_eq!(whole_panel_bytes(e), 6_945, "the payload at the C1 seed");
+        assert_eq!(whole_panel_bytes(e), 7_799, "the payload at the C1 seed");
 
         let mut sizes = vec![];
         for h in [45.0, 120.0, 210.0, 300.0, 359.0] {
