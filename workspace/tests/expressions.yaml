@@ -1159,3 +1159,42 @@ tests:
     state: {m: {a: 1, b: 2}}
     expected: 2
     type: number
+
+  # trim(s) and lower(s): string normalization (row 729). Non-strings or wrong
+  # arity evaluate to the empty string.
+  - expr: 'trim("  Workspace  ")'
+    expected: "Workspace"
+    type: string
+
+  - expr: 'trim(state.s)'
+    state: {s: "\t\n Pale \r\n"}
+    expected: "Pale"
+    type: string
+
+  - expr: 'trim("   ")'
+    expected: ""
+    type: string
+
+  - expr: 'trim(state.missing)'
+    state: {}
+    expected: ""
+    type: string
+    note: "non-string evaluates to empty string"
+
+  - expr: 'lower("Workspace")'
+    expected: "workspace"
+    type: string
+
+  - expr: 'lower("  wOrKsPaCe  ")'
+    expected: "  workspace  "
+    type: string
+
+  - expr: 'lower(trim("  wOrKsPaCe  "))'
+    expected: "workspace"
+    type: string
+
+  - expr: 'lower(state.missing)'
+    state: {}
+    expected: ""
+    type: string
+    note: "non-string evaluates to empty string"

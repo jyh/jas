@@ -303,6 +303,7 @@ runtime_contexts:
     defaults:
       has_saved_layout: false
       active_layout_name: ""
+      saved_layouts: []
       open_documents: []
     properties:
       has_saved_layout:
@@ -311,6 +312,13 @@ runtime_contexts:
       active_layout_name:
         type: string
         description: "Name of the currently active layout (empty if none)"
+      saved_layouts:
+        type: list
+        item_type: string
+        description: >
+          Names of the user-saved workspace layouts currently stored
+          (excluding the reserved system "Workspace" layout; the same
+          names listed as entries in the Workspace submenu).
       open_documents:
         type: list
         item_type: object

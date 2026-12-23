@@ -927,6 +927,12 @@ impl AppState {
 
     /// Save the current workspace state as a named layout snapshot.
     pub(crate) fn save_layout_as(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case(super::workspace::WORKSPACE_LAYOUT_NAME)
+        {
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         {
             // Capture the active appearance from JS before serializing.
@@ -936,10 +942,10 @@ impl AppState {
                 .unwrap_or_else(|| "dark_gray".to_string());
             self.workspace_layout.appearance = active_appearance;
 
-            let key = super::workspace::WorkspaceLayout::storage_key_for(name);
+            let key = super::workspace::WorkspaceLayout::storage_key_for(trimmed);
             // Temporarily set name for serialization
             let saved_name = self.workspace_layout.name.clone();
-            self.workspace_layout.name = name.to_string();
+            self.workspace_layout.name = trimmed.to_string();
             if let Ok(json) = self.workspace_layout.to_json() {
                 if let Some(storage) = web_sys::window()
                     .and_then(|w| w.local_storage().ok()?)
@@ -949,8 +955,8 @@ impl AppState {
             }
             self.workspace_layout.name = saved_name;
         }
-        self.app_config.register_layout(name);
-        self.app_config.active_layout = name.to_string();
+        self.app_config.register_layout(trimmed);
+        self.app_config.active_layout = trimmed.to_string();
         self.save_app_config();
         self.save_workspace_layout();
     }

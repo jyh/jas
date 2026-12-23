@@ -2,8 +2,12 @@ workspace_save_as:
   summary: "Save Workspace As"
   description: >
     Text input dialog for naming a workspace layout. The Save button is
-    disabled when the name is empty or matches the reserved name
-    "Workspace". A warning message appears for the reserved name.
+    disabled when the trimmed name is empty or matches the reserved name
+    "Workspace" (in any case). A reserved-name warning appears for
+    "Workspace" (trimmed, case-insensitive). When the trimmed name matches
+    an existing saved workspace in `workspace.saved_layouts` (the Workspace
+    submenu's saved entries), an overwrite warning appears and the primary
+    button reads "Overwrite".
   modal: true
   state:
     name: { type: string, default: "", description: "User-entered workspace name" }
@@ -24,7 +28,13 @@ workspace_save_as:
         content: "\u201cWorkspace\u201d is reserved and cannot be used."
         style: { color: "#cc4444", font_size: 11 }
         bind:
-          visible: 'dialog.name == "Workspace"'
+          visible: 'lower(trim(dialog.name)) == "workspace"'
+      - id: ws_overwrite_warning
+        type: text
+        content: "A saved workspace with this name already exists. Saving will overwrite it."
+        style: { color: "#cc8800", font_size: 11 }
+        bind:
+          visible: 'lower(trim(dialog.name)) != "workspace" and mem(trim(dialog.name), workspace.saved_layouts)'
       - type: container
         layout: row
         style: { gap: 8, alignment: center }
@@ -37,4 +47,5 @@ workspace_save_as:
             action: save_workspace_confirm
             variant: primary
             bind:
-              disabled: 'dialog.name == "" or dialog.name == "Workspace"'
+              label: 'if lower(trim(dialog.name)) != "workspace" and mem(trim(dialog.name), workspace.saved_layouts) then "Overwrite" else "Save"'
+              disabled: 'trim(dialog.name) == "" or lower(trim(dialog.name)) == "workspace"'

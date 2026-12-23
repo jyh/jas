@@ -26,7 +26,7 @@
     can_undo: false, can_redo: false, zoom_level: 1.0
   };
   // workspace.* — properties of the workspace layout system
-  var workspaceCtx = { has_saved_layout: false, active_layout_name: "" };
+  var workspaceCtx = { has_saved_layout: false, active_layout_name: "", saved_layouts: [] };
   // Initialize from runtime_contexts defaults if provided
   (function () {
     var rc = typeof APP_RUNTIME_CONTEXTS !== "undefined" ? APP_RUNTIME_CONTEXTS : {};
@@ -506,6 +506,13 @@
     // true via its empty-string-is-no-condition fallback, leaving
     // every alternate-bearing slot button stuck with the `.active`
     // class.
+    if (fnMatch && (fnMatch[1] === "trim" || fnMatch[1] === "lower")) {
+      var strVal = resolve(fnMatch[2].trim(), ctx);
+      if (typeof strVal !== "string") return "";
+      return fnMatch[1] === "trim"
+        ? strVal.trim()
+        : strVal.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
+    }
     if (fnMatch && fnMatch[1] === "mem") {
       var memArgStr = fnMatch[2];
       var memDepth = 0, memSplit = -1;
@@ -521,12 +528,15 @@
       var needle = resolve(needleExpr, ctx);
       var needleStr = needle === null || needle === undefined
         ? "" : String(needle);
-      try {
-        var haystack = JSON.parse(haystackExpr.replace(/'/g, '"'));
-        if (Array.isArray(haystack)) {
-          return haystack.indexOf(needleStr) >= 0;
-        }
-      } catch (e) {}
+      var haystack = null;
+      if (haystackExpr.charAt(0) === "[") {
+        try { haystack = JSON.parse(haystackExpr.replace(/'/g, '"')); } catch (e) {}
+      } else {
+        haystack = resolve(haystackExpr, ctx);
+      }
+      if (Array.isArray(haystack)) {
+        return haystack.indexOf(needleStr) >= 0;
+      }
       return false;
     }
     var parts = expr.split(".");
@@ -1581,7 +1591,7 @@
       var nameInput = document.getElementById(resolve(effect.save_layout.name_input, ctx));
       if (container && nameInput) {
         var name = nameInput.value.trim();
-        if (!name) { console.warn("[save_layout] empty name"); return; }
+        if (!name || name.toLowerCase() === "workspace") { console.warn("[save_layout] invalid name"); return; }
         var configs = typeof APP_PANE_CONFIGS !== "undefined" ? APP_PANE_CONFIGS : {};
         var layoutData = { panes: {}, state: {}, dock: {}, floating: [], appearance: activeAppearanceName };
         container.querySelectorAll(".app-pane").forEach(function (p) {
@@ -2082,6 +2092,7 @@
     // Combine default + user layouts, defaults first
     var defaultNames = Object.keys(defaults).sort();
     var userNames = Object.keys(saved).sort();
+    workspaceCtx.saved_layouts = userNames.filter(function (n) { return n.toLowerCase() !== "workspace"; });
     // Remove any previously injected items
     menu.querySelectorAll(".app-ws-item").forEach(function (el) { el.remove(); });
     var firstItem = menu.firstElementChild;

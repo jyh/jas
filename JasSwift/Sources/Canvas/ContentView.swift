@@ -255,10 +255,15 @@ public class WorkspaceState: ObservableObject {
     }
 
     public func saveLayoutAs(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.caseInsensitiveCompare(workspaceLayoutName) != .orderedSame else {
+            return
+        }
         workspaceLayout.appearance = appConfig.activeAppearance
-        workspaceLayout.saveAs(name)
-        appConfig.registerLayout(name)
-        appConfig.activeLayout = name
+        workspaceLayout.saveAs(trimmed)
+        appConfig.registerLayout(trimmed)
+        appConfig.activeLayout = trimmed
         appConfig.save()
     }
 
@@ -749,7 +754,19 @@ public struct ContentView: View {
     ///   label at the dialog's bottom and the Delete button's
     ///   ``bind.disabled: active_document.artboards_count <= 1``.
     private func buildDialogOuterScope() -> [String: Any] {
-        guard let model = workspace.activeModel else { return [:] }
+        let savedNames = MenuState.workspaceEntries(
+            saved: workspace.appConfig.savedLayouts,
+            active: workspace.appConfig.activeLayout
+        ).map(\.name)
+        let hasSaved = workspace.appConfig.activeLayout != workspaceLayoutName
+        let wsFacts: [String: Any] = [
+            "has_saved_layout": hasSaved,
+            "active_layout_name": hasSaved ? workspace.appConfig.activeLayout : "",
+            "saved_layouts": savedNames,
+        ]
+        guard let model = workspace.activeModel else {
+            return ["workspace": wsFacts]
+        }
         let store = model.stateStore
         let abPanel = store.getPanelState("artboards")
         let abSel = (abPanel["artboards_panel_selection"] as? [Any])?
@@ -762,6 +779,7 @@ public struct ContentView: View {
         return [
             "active_document": activeDoc,
             "panel": abPanel,
+            "workspace": wsFacts,
         ]
     }
 

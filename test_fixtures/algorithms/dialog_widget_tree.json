@@ -14540,6 +14540,24 @@
         "path": [
           3
         ],
+        "type": "text",
+        "id": "ws_overwrite_warning",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": true,
+        "bind": [
+          "visible"
+        ],
+        "style": [
+          "color",
+          "font_size"
+        ]
+      },
+      {
+        "path": [
+          4
+        ],
         "type": "container",
         "id": "",
         "kind": "container",
@@ -14554,7 +14572,7 @@
       },
       {
         "path": [
-          3,
+          4,
           0
         ],
         "type": "spacer",
@@ -14570,7 +14588,7 @@
       },
       {
         "path": [
-          3,
+          4,
           1
         ],
         "type": "button",
@@ -14584,7 +14602,7 @@
       },
       {
         "path": [
-          3,
+          4,
           2
         ],
         "type": "button",
@@ -14594,7 +14612,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "disabled"
+          "disabled",
+          "label"
         ],
         "style": []
       }
