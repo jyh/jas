@@ -1235,10 +1235,11 @@ fn draw_element_body(
             // carries the advance `letterSpacing` draws with, so a tracked line
             // wraps and aligns at the width it is drawn at (the shared plan's
             // law, `text_runs::plan`).
-            let widths = crate::algorithms::text_layout::add_grapheme_spacing(
+            let widths = crate::algorithms::text_layout::add_shaped_spacing(
                 &content_str,
                 crate::algorithms::text_layout::letter_widths(&content_str, &*measure),
                 ls_px,
+                &*measure,
             );
             let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
                 &content_str,
@@ -1251,7 +1252,7 @@ fn draw_element_body(
             crate::algorithms::text_runs::settle(e, &mut layout, y_shift);
             // A line's drawn width: measured, plus the advance after each
             // character when tracked.
-            let natural = |s: &str| measure(s) + crate::algorithms::text_layout::grapheme_spacing_total(s, ls_px);
+            let natural = |s: &str| measure(s) + crate::algorithms::text_layout::shaped_spacing_total(s, ls_px, &*measure);
             let chars: Vec<char> = content_str.chars().collect();
             let has_underline = e.text_decoration.split_whitespace().any(|t| t == "underline");
             let has_strike = e.text_decoration.split_whitespace().any(|t| t == "line-through");
@@ -1327,7 +1328,7 @@ fn draw_element_body(
                     // Per-glyph rotation: each letter, its marks with it, turns
                     // about its own place on the line. fill_text takes only a
                     // whole string, so one letter at a time.
-                    for (begins, letter) in crate::algorithms::text_layout::letters(s) {
+                    for (begins, letter) in crate::algorithms::text_layout::shaped_letters(s, &*measure) {
                         let Some(g) = line_glyphs.get(begins) else { break };
                         let _ctx_guard = CtxSaveGuard::new(ctx);
                         ctx.translate(x0 + g.x, baseline).ok();

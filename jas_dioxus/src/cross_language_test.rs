@@ -11471,6 +11471,187 @@ pub(crate) mod tests {
         }
     }
 
+    // Runs test_fixtures/text_bounds/virama_joined_clusters.json (Row 710, including 701 (c)):
+    // Indic/Sinhala virama-joined clusters that the face shapes as one glyph are laid out,
+    // drawn on a path, turned, underlined, and spaced as one piece, while unjoined virama
+    // pairs (Tamil kka/tta/mpa, Sinhala ska/mpa) and ZWNJ pairs stay separate, and caret
+    // boundaries (Row 708) stay pure UAX #29.
+    #[test]
+    fn virama_joined_clusters_corpus() {
+        use crate::algorithms::text_layout::{cluster_end_indices, letter_widths};
+        use crate::algorithms::text_runs::{along_path, layout_as_drawn, path_letter_widths, plan, RunFace};
+        use crate::geometry::element::{Element, PathCommand, TextPathElem};
+        use crate::geometry::tspan::Tspan;
+
+        let raw = read_fixture("text_bounds/virama_joined_clusters.json");
+        let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let spacing_px = fx["spacing_px"].as_f64().unwrap();
+        let cases = fx["cases"].as_array().unwrap();
+        assert!(cases.len() >= 14);
+
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let text = c["text"].as_str().unwrap();
+            let uax: Vec<&str> = c["uax_clusters"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+            let want_shaped: Vec<&str> = c["expected_shaped"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+            let want_spacings = c["expected_spacings"].as_f64().unwrap();
+            let whole_w = c["whole_width"].as_f64().unwrap();
+            let table: std::collections::HashMap<String, f64> = c["widths"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_f64().unwrap()))
+                .collect();
+
+            let make_face_measurer = |t: std::collections::HashMap<String, f64>| -> Box<dyn Fn(&str) -> f64> {
+                Box::new(move |s: &str| {
+                    if let Some(&w) = t.get(s) {
+                        return w;
+                    }
+                    s.chars().map(|ch| *t.get(&ch.to_string()).unwrap_or(&10.0)).sum()
+                })
+            };
+            let face_m = make_face_measurer(table.clone());
+
+            // 1. letter_widths sums to whole_width (exact on 3-cluster conjuncts) with no negative width.
+            let ws = letter_widths(text, &*face_m);
+            let ws_sum: f64 = ws.iter().sum();
+            assert!(
+                (ws_sum - whole_w).abs() < 1e-3,
+                "{name}: sum(letter_widths)={ws_sum}, want {whole_w} (ws={ws:?})"
+            );
+            assert!(ws.iter().all(|&w| w >= -1e-6), "{name}: negative width in {ws:?}");
+
+            // 2. Type on a path: along_path draws one PathLetter per shaped piece, spaced once.
+            let make_tp = |ls: &str| TextPathElem {
+                d: vec![
+                    PathCommand::MoveTo { x: 0.0, y: 50.0 },
+                    PathCommand::LineTo { x: 2000.0, y: 50.0 },
+                ],
+                start_offset: 0.0,
+                tspans: vec![Tspan { content: text.to_string(), ..Default::default() }],
+                font_family: "Arial".into(),
+                font_size: 30.0,
+                font_weight: "normal".into(),
+                font_style: "normal".into(),
+                text_decoration: "underline".into(),
+                letter_spacing: ls.into(),
+                line_height: String::new(),
+                kerning: String::new(),
+                horizontal_scale: String::new(),
+                vertical_scale: String::new(),
+                baseline_shift: String::new(),
+                text_transform: String::new(),
+                font_variant: String::new(),
+                xml_lang: String::new(),
+                aa_mode: String::new(),
+                rotate: String::new(),
+                fill: None,
+                stroke: None,
+                common: Default::default(),
+            };
+            let ls_em = format!("{}em", spacing_px / 30.0);
+            let tp_plain = make_tp("");
+            let tp_spaced = make_tp(&ls_em);
+            let t_clone = table.clone();
+            let opt_m = move |_f: &RunFace| -> Option<Box<dyn Fn(&str) -> f64>> {
+                Some(make_face_measurer(t_clone.clone()))
+            };
+            let t_clone2 = table.clone();
+            let req_m = move |_f: &RunFace| -> Box<dyn Fn(&str) -> f64> {
+                make_face_measurer(t_clone2.clone())
+            };
+
+            let ap_plain = along_path(&tp_plain, &opt_m).unwrap();
+            let got_pieces: Vec<&str> = ap_plain.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(got_pieces, want_shaped, "{name}: along_path pieces");
+
+            let ap_spaced = along_path(&tp_spaced, &opt_m).unwrap();
+            let last_end = |ls: &[crate::algorithms::text_runs::PathLetter<'_>]| {
+                ls.last().map_or(0.0, |l| l.x + l.width / 2.0 + l.spacing)
+            };
+            let ap_spacings = (last_end(&ap_spaced) - last_end(&ap_plain)) / spacing_px;
+            assert!(
+                (ap_spacings - want_spacings).abs() < 1e-6,
+                "{name}: along_path spacings={ap_spacings}, want {want_spacings}"
+            );
+            let pw_plain: f64 = path_letter_widths(&tp_plain, &req_m).iter().sum();
+            let pw_spaced: f64 = path_letter_widths(&tp_spaced, &req_m).iter().sum();
+            let pw_spacings = (pw_spaced - pw_plain) / spacing_px;
+            assert!(
+                (pw_spacings - want_spacings).abs() < 1e-6,
+                "{name}: path_letter_widths spacings={pw_spacings}, want {want_spacings}"
+            );
+
+            // 3. Non-joining face control: with a linear measurer, along_path keeps all UAX #29 clusters.
+            let linear_m = |_f: &RunFace| -> Option<Box<dyn Fn(&str) -> f64>> {
+                Some(Box::new(|s: &str| s.chars().count() as f64 * 10.0))
+            };
+            let ap_linear = along_path(&tp_plain, &linear_m).unwrap();
+            let got_linear: Vec<&str> = ap_linear.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(got_linear, uax, "{name}: linear face must not join");
+
+            // 4. Rotated text plan: one turned run and one underline piece per shaped letter.
+            let rot_svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 400\"><text x=\"0\" y=\"0\" font-family=\"Arial\" font-size=\"40\" rotate=\"15\" text-decoration=\"underline\" letter-spacing=\"{ls_em}\">{text}</text></svg>"
+            );
+            let rot_doc = crate::geometry::svg::svg_to_document(&rot_svg);
+            let Some(Element::Text(rotated)) = rot_doc.get_element(&vec![0, 0]).cloned() else {
+                panic!("expected Text");
+            };
+            let rp = plan(&rotated, &opt_m).unwrap();
+            let rot_pieces: Vec<&str> = rp.lines[0].runs.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(rot_pieces, want_shaped, "{name}: rotated plan runs");
+            assert_eq!(rp.decorations.len(), want_shaped.len(), "{name}: rotated decorations");
+
+            // 5. Caret invariance (Row 708): layout_as_drawn keeps pure UAX #29 cluster_ends.
+            let uax_ends = cluster_end_indices(text);
+            assert_eq!(uax_ends.len(), uax.len(), "{name}: UAX cluster count");
+            let lay = layout_as_drawn(&rotated, &req_m);
+            assert_eq!(lay.cluster_ends, uax_ends, "{name}: caret cluster_ends moved");
+        }
+    }
+
+    /// Every cut of a word into styled ranges, under a face that joins nothing,
+    /// keeps the exact spacing count of the uncut whole text (including cut flags).
+    #[test]
+    fn shaped_spacing_after_runs_all_cuts_preserve_spacings() {
+        use crate::algorithms::text_layout::{add_grapheme_spacing, shaped_spacing_after_runs, Measurer};
+
+        let words = [
+            "xe\u{0301}a b",
+            "\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}a",
+            "\u{1F469}\u{200d}\u{1F467} x",
+            "a\u{0301}\u{0302}\u{0303}b",
+            "\u{0633}\u{0644}\u{064e}a",
+            "ab c",
+        ];
+        let non_joining = |s: &str| 10.0 * s.chars().count() as f64;
+        let m: &Measurer<'_> = &non_joining;
+        let mut total_cuts = 0usize;
+        for w in words {
+            let chars: Vec<char> = w.chars().collect();
+            let want: f64 = add_grapheme_spacing(w, vec![0.0; chars.len()], 1.0).into_iter().sum();
+            for mask in 0..(1usize << (chars.len() - 1)) {
+                let mut parts: Vec<String> = vec![String::new()];
+                for (i, &ch) in chars.iter().enumerate() {
+                    parts.last_mut().unwrap().push(ch);
+                    if i + 1 < chars.len() && ((mask >> i) & 1) != 0 {
+                        parts.push(String::new());
+                    }
+                }
+                let refs: Vec<(&str, &Measurer<'_>)> = parts.iter().map(|p| (p.as_str(), m)).collect();
+                let got: f64 = shaped_spacing_after_runs(&refs, 1.0).into_iter().sum();
+                assert!(
+                    (got - want).abs() < 1e-9,
+                    "cut {parts:?}: got {got}, want {want}"
+                );
+                total_cuts += 1;
+            }
+        }
+        assert_eq!(total_cuts, 96);
+    }
+
     // Runs test_fixtures/brush_overrides/effective_brush.json — the effective
     // brush a canvas draws a brushed path with (row 410): master brush with
     // the element's `stroke_brush_overrides` object layered over it, shallow.

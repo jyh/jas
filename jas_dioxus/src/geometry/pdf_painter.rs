@@ -504,7 +504,7 @@ impl PdfPainter<'_> {
         // Each letter where the drawing has it, and not where its face would.
         let widths = crate::algorithms::text_layout::letter_widths(text, &*measure);
         let widths = crate::algorithms::text_layout::character_widths(text, widths, &*measure);
-        let spaced = crate::algorithms::text_layout::add_grapheme_spacing(text, widths.clone(), *letter_spacing);
+        let spaced = crate::algorithms::text_layout::add_shaped_spacing(text, widths.clone(), *letter_spacing, &*measure);
         let (mut at, mut x) = (0, *x);
         let letters: Vec<_> = letters.into_iter().zip(drawn).collect();
         type Letter = ((char, Option<(usize, u16)>), bool);
@@ -516,7 +516,7 @@ impl PdfPainter<'_> {
                 if self.drawn(pictures, (font, *size, &part, *letter_spacing), (x, *y), how) {
                     // Several signs that are one picture are as wide as it is, and not as each.
                     x += measure(&part)
-                        + crate::algorithms::text_layout::grapheme_spacing_total(&part, *letter_spacing);
+                        + crate::algorithms::text_layout::shaped_spacing_total(&part, *letter_spacing, &*measure);
                     at += piece.len();
                     continue;
                 }
