@@ -42,10 +42,9 @@ def test_the_words_it_looks_for_are_found():
 
 
 def test_a_unit_is_a_text_beside_its_field():
-    """No app draws a field's `suffix`: Rotate's degrees and Scale's percent
-    were declared so, and nobody saw them. Every unit is a text of its own
-    beside its field, so no widget in dialogs, panels or layout declares
-    `suffix`."""
+    """No app drew a field's `suffix` (Windows had it as a tooltip): Rotate's
+    degrees and Scale's percent were declared so, and nobody saw them. Every
+    unit is a text of its own beside its field; the schema has no `suffix`."""
     with open(WORKSPACE, encoding="utf-8") as f:
         workspace = json.load(f)
 
