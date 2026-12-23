@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — A colour swatch is worked by the keyboard (every app)
+
+**Affects:** The Color panel, the recent colours of the Swatches panel, the fill and stroke squares of the toolbar, and the swatch in Artboard Options and in Layer Options, for a person who works by the keyboard or with a screen reader. No saved drawing changes.
+
+**What changed.** A colour swatch that does something when it is clicked is a button now: Tab stops on it, Space does what the click does (Enter too, on the web and on Windows), and a screen reader calls it a button by its name. Before, the Color Picker of Artboard Options could be opened by the mouse alone. An empty slot of the recent colours is no stop and does nothing. The swatches of a library, which are a list, are still chosen by the mouse alone.
+
+**Pinned by:** `test_fixtures/algorithms/swatch_press.json`, ten cases that the reference, Rust and Swift read, and the "row 752" cases of `prototypes/sb_winui_tests`. The keys were pressed in the web app; no test in CI presses them.
+
 ## 2026-12-23 — SVG gradient edge cases: `<tspan>` empty/singular gradient fill, percentage `stop-opacity`, `url(#id) currentColor` fallback, text stroke ramps, and `hsl()` stop precision (every app)
 
 **Affects:** Saved SVG drawings using a `<tspan>` filled with a 0-stop, singular, or missing `url(#id)` gradient without fallback; `<stop stop-opacity="50%">` presentation attributes; `url(#id) currentColor` fallbacks on shapes, strokes, or text; `<text>` / `<textPath>` stroked by a multi-stop gradient; or `hsl()` gradient stop colours.
