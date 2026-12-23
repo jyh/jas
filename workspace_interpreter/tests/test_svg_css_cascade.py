@@ -18,7 +18,40 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 28)
+    _each_twin(FIXTURE_PATH, 59)
+
+
+def test_css_selector_combinator_cost_and_depth_bounded():
+    """Row 741: long combinator chains and repeated ~ / descendant selectors
+    must stay O(N) per step without blowing the recursion stack."""
+    import time
+    t0 = time.monotonic()
+    deep_chain = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        + "+".join(["rect"] * 2000)
+        + "{fill:#ff0000}</style>"
+        + '<rect width="1" height="1"/>' * 2000
+        + "</svg>"
+    )
+    svg_to_document(deep_chain)
+    sib_stress = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        ".no~rect~rect~rect~rect{fill:#ff0000}</style>"
+        + '<rect width="1" height="1"/>' * 300
+        + "</svg>"
+    )
+    svg_to_document(sib_stress)
+    desc_stress = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        ".no g g g g rect{fill:#ff0000}</style>"
+        + "<g>" * 100
+        + '<rect width="1" height="1"/>'
+        + "</g>" * 100
+        + "</svg>"
+    )
+    svg_to_document(desc_stress)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 60.0, f"CSS combinator stress took {elapsed:.2f}s (limit 60.0s)"
 
 
 def test_svg_css_geometry_corpus():

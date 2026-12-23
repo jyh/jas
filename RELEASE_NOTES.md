@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS attribute, functional, structural, sibling, namespace, and escaped selectors (every app)
+
+**Affects:** Saved SVG drawings styled with `<style>` or inline `style` using attribute selectors (`[attr]`, `=`, `~=`, `|=`, `^=`, `$=`, `*=`, `i`), functional pseudo-classes (`:not()`, `:is()`, `:where()`, `:has()`, `:lang()`, `:dir()`, `:-webkit-any()`), structural pseudo-classes (`:first-child`, `:last-child`, `:only-child`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-child()` including `of S`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:empty`, `:root`, `:scope`, `:defined`), sibling combinators (`+`, `~`), `@namespace` and namespace-qualified type selectors (`svg|rect`, `*|rect`, `|rect`), or CSS backslash escapes in selector identifiers and property names.
+
+**What changed.** Those selectors and escaped property names were previously dropped, leaving elements unstyled. All three ports now decode CSS identifier/string escapes, parse `@namespace` declarations (respecting CDO/CDC `<!--`/`-->`, late-`@namespace` ordering after valid rules and block at-rules, and escapes in `url()`), snapshot the element tree iteratively with `(namespace, local_name)` attributes (unprefixed `id`/`class` only, `xmlns` excluded, ASCII-only class whitespace and `i` case folding), and evaluate CSS Selectors Level 4 matching iteratively per combinator step in O(N) with zero recursion (including `:where()` zero specificity, `:is()`/`:-webkit-any()` forgiving lists, unforgiving `:not()`/`:has()` and top-level lists, chained `:has(+ ...)` sibling combinators, default-namespace omission inside `:is()`/`:where()`/`:has()`, Chrome 159's extended pseudo-class/pseudo-element set, `An+B` escapes and 32-bit clamping, and `:nth-child(... of ...)` without a trailing space).
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` across Python (`test_svg_css_cascade_corpus`), Rust (`svg_css_cascade_corpus`), and Swift (`svgCssCascadeCorpus`).
+
 ## 2026-12-23 — A colour swatch is worked by the keyboard (every app)
 
 **Affects:** The Color panel, the recent colours of the Swatches panel, the fill and stroke squares of the toolbar, and the swatch in Artboard Options and in Layer Options, for a person who works by the keyboard or with a screen reader. No saved drawing changes.

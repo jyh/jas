@@ -6608,8 +6608,22 @@ def _css_string_end(s: str, start: int) -> int:
     return n
 
 
+_ASCII_LOWER_TRANS = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _ascii_lower(s: str) -> str:
+    return s.translate(_ASCII_LOWER_TRANS)
+
+
+def _is_ascii_alnum_or_us(c: str) -> bool:
+    o = ord(c)
+    return (48 <= o <= 57) or (65 <= o <= 90) or (97 <= o <= 122) or o == 95
+
+
 def _strip_css_comments(s: str) -> str:
-    """Strip CSS `/*...*/` comments outside quoted strings (CSS Syntax 3 §4.3.2)."""
+    """Strip CSS `/*...*/` comments outside quoted strings (CSS Syntax 3 §4.3.2),
+    preserving a non-whitespace token boundary where two ident/number chars would
+    otherwise merge (e.g. `2/**/n`)."""
     out: list[str] = []
     i = 0
     n = len(s)
@@ -6620,10 +6634,15 @@ def _strip_css_comments(s: str) -> str:
             out.append(s[i:end])
             i = end
         elif c == "/" and i + 1 < n and s[i + 1] == "*":
+            prev_ch = s[i - 1] if i > 0 else ""
             end = s.find("*/", i + 2)
             if end < 0:
                 break
-            i = end + 2
+            nxt_i = end + 2
+            nxt_ch = s[nxt_i] if nxt_i < n else ""
+            if prev_ch and nxt_ch and _is_ascii_alnum_or_us(prev_ch) and (_is_ascii_alnum_or_us(nxt_ch) or nxt_ch == "\\"):
+                out.append("\x01")
+            i = nxt_i
         else:
             out.append(c)
             i += 1
@@ -6699,6 +6718,126 @@ def _strip_top_level_important(value: str) -> tuple[str, bool]:
     return (value, False)
 
 
+def _css_decode_escape(s: str, pos: int) -> tuple[str, int] | None:
+    """Decode one CSS escape starting at `s[pos] == '\\'` (CSS Syntax 3 §4.3.7)."""
+    n = len(s)
+    i = pos + 1
+    if i >= n:
+        return ("\uFFFD", n)
+    c = s[i]
+    if c in ("\n", "\r", "\f"):
+        return None
+    if c in "0123456789abcdefABCDEF":
+        end = min(n, i + 6)
+        j = i
+        while j < end and s[j] in "0123456789abcdefABCDEF":
+            j += 1
+        code = int(s[i:j], 16)
+        if j < n:
+            if s[j] == "\r" and j + 1 < n and s[j + 1] == "\n":
+                j += 2
+            elif s[j] in (" ", "\t", "\n", "\r", "\f"):
+                j += 1
+        ch = "\uFFFD" if (code == 0 or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF) else chr(code)
+        return (ch, j)
+    return (c, i + 1)
+
+
+def _css_parse_ident_at(s: str, pos: int) -> tuple[str, int] | None:
+    """Parse one CSS identifier starting at `s[pos]`, decoding backslash escapes."""
+    n = len(s)
+    i = pos
+    if i >= n:
+        return None
+    out: list[str] = []
+    if s[i] == "-":
+        out.append("-")
+        i += 1
+        if i >= n:
+            return None
+        if s[i] == "-":
+            out.append("-")
+            i += 1
+        elif s[i] == "\\":
+            dec = _css_decode_escape(s, i)
+            if dec is None:
+                return None
+            out.append(dec[0])
+            i = dec[1]
+        elif _is_css_ident_start(s[i]):
+            out.append(s[i])
+            i += 1
+        else:
+            return None
+    elif s[i] == "\\":
+        dec = _css_decode_escape(s, i)
+        if dec is None:
+            return None
+        out.append(dec[0])
+        i = dec[1]
+    elif _is_css_ident_start(s[i]):
+        out.append(s[i])
+        i += 1
+    else:
+        return None
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            dec = _css_decode_escape(s, i)
+            if dec is None:
+                return None
+            out.append(dec[0])
+            i = dec[1]
+        elif _is_css_ident_char(c):
+            out.append(c)
+            i += 1
+        else:
+            break
+    return ("".join(out), i)
+
+
+def _css_parse_string_at(s: str, pos: int) -> tuple[str, int] | None:
+    """Parse one CSS quoted string starting at `s[pos]`, decoding escapes."""
+    n = len(s)
+    if pos >= n or s[pos] not in ("'", '"'):
+        return None
+    quote = s[pos]
+    i = pos + 1
+    out: list[str] = []
+    while i < n:
+        c = s[i]
+        if c == quote:
+            return ("".join(out), i + 1)
+        if c in ("\n", "\r", "\f"):
+            return None
+        if c == "\\":
+            if i + 1 < n and s[i + 1] in ("\n", "\r", "\f"):
+                if s[i + 1] == "\r" and i + 2 < n and s[i + 2] == "\n":
+                    i += 3
+                else:
+                    i += 2
+                continue
+            dec = _css_decode_escape(s, i)
+            if dec is None:
+                return None
+            out.append(dec[0])
+            i = dec[1]
+        else:
+            out.append(c)
+            i += 1
+    return ("".join(out), n)
+
+
+def _css_unescape_prop_name(raw: str) -> str:
+    s = _trim_svg_ws(raw)
+    if "\\" not in s:
+        return s.lower()
+    parsed = _css_parse_ident_at(s, 0)
+    if parsed is not None and parsed[1] == len(s):
+        return parsed[0].lower()
+    return s.lower()
+
+
 def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
     """Parse `prop: value [!important]; ...`, keeping only presentation properties."""
     out: list[tuple[str, str, bool]] = []
@@ -6706,7 +6845,7 @@ def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
         colon = item.find(":")
         if colon < 0:
             continue
-        prop = _trim_svg_ws(item[:colon]).lower()
+        prop = _css_unescape_prop_name(item[:colon])
         value, important = _strip_top_level_important(_trim_svg_ws(item[colon + 1:]))
         if not value or (prop not in _CSS_PRESENTATION_PROPERTIES and prop not in _CSS_GEOMETRY_PROPERTIES):
             continue
@@ -6723,127 +6862,1058 @@ def _strip_presentation_from_style(style: str) -> str:
         colon = s.find(":")
         if colon < 0:
             continue
-        prop = _trim_svg_ws(s[:colon]).lower()
+        prop = _css_unescape_prop_name(s[:colon])
         if prop in _CSS_PRESENTATION_PROPERTIES or prop in _CSS_GEOMETRY_PROPERTIES:
             continue
         kept.append(s)
     return "; ".join(kept)
 
 
-def _css_parse_ident(s: str) -> tuple[str, str] | None:
+def _split_css_selector_list(s: str) -> list[str]:
+    """Split a CSS selector list on `,` outside `(...)`, `[...]`, quotes, and escapes."""
+    out: list[str] = []
+    start = 0
     i = 0
     n = len(s)
-    while i < n and (s[i].isascii() and (s[i].isalnum() or s[i] in "-_")):
-        i += 1
-    if i == 0 or s[0].isdigit():
-        return None
-    return (s[:i], s[i:])
-
-
-def _parse_css_selector(sel: str) -> tuple[list[tuple[str | None, str | None, tuple[str, ...], bool, bool]], int] | None:
-    """Parse one CSS selector into (steps, specificity_weight) mirroring Rust `parse_selector`."""
-    steps: list[tuple[str | None, str | None, tuple[str, ...], bool, bool]] = []
-    weight = 0
-    rest = sel.strip()
-    if not rest:
-        return None
-    while True:
-        child = False
-        if steps and rest.startswith(">"):
-            child = True
-            rest = rest[1:].lstrip()
-        start_len = len(rest)
-        tag: str | None = None
-        elem_id: str | None = None
-        classes: list[str] = []
-        is_root = False
-        if rest.startswith("*"):
-            rest = rest[1:]
+    paren = 0
+    bracket = 0
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            i = _skip_css_escape(s, i)
+        elif c in ("'", '"'):
+            i = _css_string_end(s, i)
+        elif c == "(":
+            paren += 1
+            i += 1
+        elif c == ")":
+            if paren > 0:
+                paren -= 1
+            i += 1
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket > 0:
+                bracket -= 1
+            i += 1
+        elif c == "," and paren == 0 and bracket == 0:
+            out.append(s[start:i])
+            start = i + 1
+            i += 1
         else:
-            parsed = _css_parse_ident(rest)
-            if parsed is not None:
-                tag, rest = parsed
-                weight += 1
-        while True:
-            if rest.startswith("."):
-                parsed = _css_parse_ident(rest[1:])
-                if parsed is None:
+            i += 1
+    out.append(s[start:])
+    return out
+
+
+def _find_css_matching_paren(s: str, open_idx: int) -> int:
+    """Return index of matching `)` for `s[open_idx] == '('`, or -1."""
+    depth = 1
+    i = open_idx + 1
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            i = _skip_css_escape(s, i)
+        elif c in ("'", '"'):
+            i = _css_string_end(s, i)
+        elif c == "(":
+            depth += 1
+            i += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+            i += 1
+        else:
+            i += 1
+    return -1
+
+
+def _clamp_css_i32(val: int) -> int:
+    if val > 2147483647:
+        return 2147483647
+    if val < -2147483648:
+        return -2147483648
+    return val
+
+
+def _css_decode_escapes_in_text(s: str) -> str | None:
+    if "\\" not in s:
+        return s
+    out: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i] == "\\":
+            dec = _css_decode_escape(s, i)
+            if dec is None:
+                return None
+            out.append(dec[0])
+            i = dec[1]
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def _parse_an_plus_b(raw: str) -> tuple[int, int] | None:
+    dec = _css_decode_escapes_in_text(_trim_svg_ws(raw))
+    if dec is None:
+        return None
+    s = _ascii_lower(_trim_svg_ws(dec))
+    if not s:
+        return None
+    if s == "odd":
+        return (2, 1)
+    if s == "even":
+        return (2, 0)
+    ni = s.find("n")
+    if ni < 0:
+        if re.fullmatch(r"[+-]?[0-9]+", s):
+            return (0, _clamp_css_i32(int(s)))
+        return None
+    a_str = s[:ni]
+    if a_str in ("", "+"):
+        a = 1
+    elif a_str == "-":
+        a = -1
+    elif re.fullmatch(r"[+-]?[0-9]+", a_str):
+        a = _clamp_css_i32(int(a_str))
+    else:
+        return None
+    after_n = s[ni + 1:]
+    b_str = _trim_svg_ws(after_n)
+    if not b_str:
+        return (a, 0)
+    m = re.fullmatch(r"([+-])[ \t\n\f\r]*([0-9]+)", b_str)
+    if not m:
+        return None
+    b_raw = int(m.group(2))
+    # Chrome tokenizes `n-<digits>` (no spaces around `-`) as an <ident-token>
+    # whose integer part must fit signed 32-bit int; reject overflow there.
+    if m.group(1) == "-" and after_n.startswith("-") and not any(ch in _SVG_WS for ch in after_n):
+        if b_raw > 2147483647:
+            return None
+    b = _clamp_css_i32(-b_raw if m.group(1) == "-" else b_raw)
+    return (a, b)
+
+
+def _split_nth_of_clause(arg: str) -> tuple[str, str | None]:
+    """Split `<An+B> [of <selector-list>]` at top-level `of` keyword."""
+    n = len(arg)
+    i = 0
+    paren = 0
+    bracket = 0
+    while i < n:
+        c = arg[i]
+        if c == "\\":
+            i = _skip_css_escape(arg, i)
+        elif c in ("'", '"'):
+            i = _css_string_end(arg, i)
+        elif c == "(":
+            paren += 1
+            i += 1
+        elif c == ")":
+            if paren > 0:
+                paren -= 1
+            i += 1
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket > 0:
+                bracket -= 1
+            i += 1
+        elif (
+            paren == 0
+            and bracket == 0
+            and i > 0
+            and arg[i - 1] in _SVG_WS
+            and i + 2 < n
+            and arg[i:i + 2] == "of"
+            and not _is_css_ident_char(arg[i + 2])
+        ):
+            return (arg[:i], arg[i + 2:])
+        else:
+            i += 1
+    return (arg, None)
+
+
+def _parse_css_attr_matcher(
+    s: str,
+    pos: int,
+    ns_map: dict[str, str] | None = None,
+) -> tuple[tuple[str, str, str, str, str, bool], int] | None:
+    """Parse `[[ns|]attr [op val [i]]]` starting at `s[pos] == '['`.
+    Returns `((ns_kind, ns_uri, name, op, val, ci), next_pos)`."""
+    n = len(s)
+    i = pos + 1
+    while i < n and s[i] in _SVG_WS:
+        i += 1
+    ns_kind = "none"
+    ns_uri = ""
+    if i + 1 < n and s[i] == "*" and s[i + 1] == "|":
+        ns_kind = "any"
+        i += 2
+        parsed_name = _css_parse_ident_at(s, i)
+        if parsed_name is None:
+            return None
+        name, i = parsed_name
+    elif i < n and s[i] == "|":
+        ns_kind = "none"
+        i += 1
+        parsed_name = _css_parse_ident_at(s, i)
+        if parsed_name is None:
+            return None
+        name, i = parsed_name
+    else:
+        parsed_first = _css_parse_ident_at(s, i)
+        if parsed_first is None:
+            return None
+        first_ident, next_i = parsed_first
+        if next_i < n and s[next_i] == "|" and (next_i + 1 >= n or s[next_i + 1] != "="):
+            if ns_map is None or first_ident not in ns_map:
+                return None
+            ns_kind = "uri"
+            ns_uri = ns_map[first_ident]
+            parsed_name = _css_parse_ident_at(s, next_i + 1)
+            if parsed_name is None:
+                return None
+            name, i = parsed_name
+        else:
+            name, i = first_ident, next_i
+    while i < n and s[i] in _SVG_WS:
+        i += 1
+    if i < n and s[i] == "]":
+        return ((ns_kind, ns_uri, name, "", "", False), i + 1)
+    if i >= n:
+        return None
+    if s[i] == "=":
+        op = "="
+        i += 1
+    elif i + 1 < n and s[i] in "~|^$*" and s[i + 1] == "=":
+        op = s[i:i + 2]
+        i += 2
+    else:
+        return None
+    while i < n and s[i] in _SVG_WS:
+        i += 1
+    if i >= n:
+        return None
+    if s[i] in ("'", '"'):
+        parsed_val = _css_parse_string_at(s, i)
+    else:
+        parsed_val = _css_parse_ident_at(s, i)
+    if parsed_val is None:
+        return None
+    val, i = parsed_val
+    while i < n and s[i] in _SVG_WS:
+        i += 1
+    if i < n and s[i] in ("i", "I"):
+        j = i + 1
+        while j < n and s[j] in _SVG_WS:
+            j += 1
+        if j < n and s[j] == "]":
+            return ((ns_kind, ns_uri, name, op, val, True), j + 1)
+        return None
+    if i < n and s[i] == "]":
+        return ((ns_kind, ns_uri, name, op, val, False), i + 1)
+    return None
+
+
+_CSS_STD_PSEUDO_ELEMENTS: frozenset[str] = frozenset({
+    "before", "after", "first-line", "first-letter", "selection",
+    "marker", "placeholder", "backdrop", "file-selector-button",
+    "target-text", "spelling-error", "grammar-error",
+    "view-transition", "cue", "search-text", "scroll-marker",
+    "details-content", "picker-icon", "checkmark", "column",
+    "scroll-marker-group",
+})
+_CSS_FUNC_PSEUDO_ELEMENTS: frozenset[str] = frozenset({
+    "part", "slotted", "highlight", "view-transition-group",
+    "view-transition-old", "view-transition-new", "view-transition-image-pair",
+    "picker", "scroll-button", "cue",
+})
+_CSS_LEGACY_SINGLE_COLON_PSEUDO_ELEMENTS: frozenset[str] = frozenset({
+    "before", "after", "first-line", "first-letter",
+})
+_CSS_STATIC_FALSE_PSEUDO_CLASSES: frozenset[str] = frozenset({
+    "hover", "active", "focus", "focus-visible", "focus-within",
+    "visited", "target", "checked", "disabled", "enabled", "link",
+    "any-link", "indeterminate", "placeholder-shown", "default",
+    "valid", "invalid", "in-range", "out-of-range", "required",
+    "optional", "autofill", "fullscreen", "modal",
+    "read-only", "read-write", "target-current", "user-valid", "user-invalid",
+    "popover-open", "open", "playing", "paused", "muted", "seeking",
+    "buffering", "stalled", "volume-locked", "picture-in-picture",
+    "host", "past", "current", "future",
+    "-webkit-any-link", "-webkit-autofill", "-webkit-full-screen", "-webkit-drag",
+    "window-inactive", "horizontal", "vertical",
+    "active-view-transition", "corner-present",
+})
+
+
+def _parse_css_selector(
+    sel: str,
+    namespaces: dict[str, str] | None = None,
+    *,
+    allow_leading_combinator: bool = False,
+    depth: int = 0,
+    in_has: bool = False,
+    in_is_or_has: bool = False,
+    forbid_pseudo_elem: bool = False,
+) -> tuple[list[dict], int, str] | None:
+    """Parse one CSS selector into `(steps, specificity_weight, leading_combinator)`.
+    Mirrors Rust `parse_selector` and Swift `parseSelector`."""
+    if depth > 16:
+        return None
+    ns_map = namespaces or {}
+    s = _trim_svg_ws(sel)
+    if not s:
+        return None
+    n = len(s)
+    i = 0
+    lead_comb = " "
+    if allow_leading_combinator and s[i] in (">", "+", "~"):
+        lead_comb = s[i]
+        i += 1
+        while i < n and s[i] in _SVG_WS:
+            i += 1
+        if i >= n:
+            return None
+    steps: list[dict] = []
+    weight = 0
+    while True:
+        comb = " "
+        if steps:
+            if s[i] in (">", "+", "~"):
+                comb = s[i]
+                i += 1
+                while i < n and s[i] in _SVG_WS:
+                    i += 1
+                if i >= n:
                     return None
-                cls, rest = parsed
+        start_i = i
+        if not in_is_or_has and "" in ns_map:
+            ns_kind, ns_uri = "uri", ns_map[""]
+        else:
+            ns_kind, ns_uri = "any", ""
+        tag: str | None = None
+        ids: list[str] = []
+        classes: list[str] = []
+        attrs: list[tuple[str, str, str, str, str, bool]] = []
+        pseudos: list[tuple] = []
+
+        if i < n and s[i] == "|":
+            ns_kind = "none"
+            ns_uri = ""
+            i += 1
+            if i < n and s[i] == "*":
+                i += 1
+            else:
+                pt = _css_parse_ident_at(s, i)
+                if pt is None:
+                    return None
+                tag, i = pt
+                weight += 1
+        elif i + 1 < n and s[i] == "*" and s[i + 1] == "|":
+            ns_kind = "any"
+            ns_uri = ""
+            i += 2
+            if i < n and s[i] == "*":
+                i += 1
+            else:
+                pt = _css_parse_ident_at(s, i)
+                if pt is None:
+                    return None
+                tag, i = pt
+                weight += 1
+        elif i < n and s[i] == "*":
+            if "" in ns_map:
+                ns_kind, ns_uri = "uri", ns_map[""]
+            i += 1
+        else:
+            pt = _css_parse_ident_at(s, i)
+            if pt is not None:
+                ident, next_i = pt
+                if next_i < n and s[next_i] == "|":
+                    if ident not in ns_map:
+                        return None
+                    ns_kind, ns_uri = "uri", ns_map[ident]
+                    i = next_i + 1
+                    if i < n and s[i] == "*":
+                        i += 1
+                    else:
+                        pt2 = _css_parse_ident_at(s, i)
+                        if pt2 is None:
+                            return None
+                        tag, i = pt2
+                        weight += 1
+                else:
+                    if "" in ns_map:
+                        ns_kind, ns_uri = "uri", ns_map[""]
+                    tag, i = ident, next_i
+                    weight += 1
+
+        saw_pseudo_elem = False
+        while i < n:
+            c = s[i]
+            if saw_pseudo_elem:
+                # Chrome allows `::before::marker` and `::before:is(...)` / `:where(...)`
+                if c == ":" and i + 1 < n and s[i + 1] == ":":
+                    pp = _css_parse_ident_at(s, i + 2)
+                    if pp is not None and _ascii_lower(pp[0]) == "marker" and not (pp[1] < n and s[pp[1]] == "("):
+                        i = pp[1]
+                        weight += 1
+                        continue
+                elif c == ":":
+                    pp = _css_parse_ident_at(s, i + 1)
+                    if pp is not None and _ascii_lower(pp[0]) in ("is", "where") and pp[1] < n and s[pp[1]] == "(":
+                        close_p = _find_css_matching_paren(s, pp[1])
+                        if close_p < 0:
+                            return None
+                        i = close_p + 1
+                        continue
+                return None
+            if c == ".":
+                pc = _css_parse_ident_at(s, i + 1)
+                if pc is None:
+                    return None
+                cls, i = pc
                 classes.append(cls)
                 weight += 1_000
-            elif rest.startswith("#"):
-                parsed = _css_parse_ident(rest[1:])
-                if parsed is None:
+            elif c == "#":
+                pi = _css_parse_ident_at(s, i + 1)
+                if pi is None:
                     return None
-                nid, rest = parsed
-                if elem_id is not None and elem_id != nid:
-                    return None
-                elem_id = nid
+                nid, i = pi
+                ids.append(nid)
                 weight += 1_000_000
-            elif rest.startswith(":"):
-                parsed = _css_parse_ident(rest[1:])
-                if parsed is None:
+            elif c == "[":
+                pa = _parse_css_attr_matcher(s, i, ns_map)
+                if pa is None:
                     return None
-                pseudo, rest = parsed
-                if pseudo.lower() != "root":
-                    return None
-                is_root = True
+                attrs.append(pa[0])
+                i = pa[1]
                 weight += 1_000
+            elif c == ":":
+                if i + 1 < n and s[i + 1] == ":":
+                    if forbid_pseudo_elem:
+                        return None
+                    pp = _css_parse_ident_at(s, i + 2)
+                    if pp is None:
+                        return None
+                    pname, next_i = pp
+                    plow_pe = _ascii_lower(pname)
+                    if next_i < n and s[next_i] == "(":
+                        if plow_pe not in _CSS_FUNC_PSEUDO_ELEMENTS:
+                            return None
+                        close_p = _find_css_matching_paren(s, next_i)
+                        if close_p < 0 or not _trim_svg_ws(s[next_i + 1:close_p]):
+                            return None
+                        i = close_p + 1
+                    else:
+                        if plow_pe not in _CSS_STD_PSEUDO_ELEMENTS and not plow_pe.startswith("-webkit-"):
+                            return None
+                        i = next_i
+                    pseudos.append(("never",))
+                    weight += 1
+                    saw_pseudo_elem = True
+                    continue
+                pp = _css_parse_ident_at(s, i + 1)
+                if pp is None:
+                    return None
+                pname, next_i = pp
+                plow = _ascii_lower(pname)
+                if next_i < n and s[next_i] == "(":
+                    close_p = _find_css_matching_paren(s, next_i)
+                    if close_p < 0:
+                        return None
+                    arg = s[next_i + 1:close_p]
+                    i = close_p + 1
+                    if plow == "not":
+                        arms = _split_css_selector_list(arg)
+                        parsed_arms = []
+                        max_w = 0
+                        for arm in arms:
+                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=in_is_or_has, forbid_pseudo_elem=True)
+                            if p_arm is None:
+                                return None
+                            parsed_arms.append(p_arm[0])
+                            if p_arm[1] > max_w:
+                                max_w = p_arm[1]
+                        pseudos.append(("not", parsed_arms))
+                        weight += max_w
+                    elif plow in ("is", "where"):
+                        arms = _split_css_selector_list(arg)
+                        parsed_arms = []
+                        max_w = 0
+                        for arm in arms:
+                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=True, forbid_pseudo_elem=True)
+                            if p_arm is not None:
+                                parsed_arms.append(p_arm[0])
+                                if p_arm[1] > max_w:
+                                    max_w = p_arm[1]
+                        pseudos.append(("is", parsed_arms))
+                        if plow == "is":
+                            weight += max_w
+                    elif plow == "-webkit-any":
+                        arms = _split_css_selector_list(arg)
+                        parsed_arms = []
+                        for arm in arms:
+                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=True, in_is_or_has=in_is_or_has, forbid_pseudo_elem=True)
+                            if p_arm is None or len(p_arm[0]) != 1:
+                                return None
+                            parsed_arms.append(p_arm[0])
+                        pseudos.append(("is", parsed_arms))
+                        weight += 1_000
+                    elif plow == "has":
+                        if in_has:
+                            return None
+                        arms = _split_css_selector_list(arg)
+                        parsed_rel = []
+                        max_w = 0
+                        for arm in arms:
+                            p_arm = _parse_css_selector(arm, ns_map, allow_leading_combinator=True, depth=depth + 1, in_has=True, in_is_or_has=True, forbid_pseudo_elem=True)
+                            if p_arm is None:
+                                return None
+                            parsed_rel.append((p_arm[2], p_arm[0]))
+                            if p_arm[1] > max_w:
+                                max_w = p_arm[1]
+                        pseudos.append(("has", parsed_rel))
+                        weight += max_w
+                    elif plow in ("nth-child", "nth-last-child"):
+                        ab_raw, of_raw = _split_nth_of_clause(arg)
+                        ab = _parse_an_plus_b(ab_raw)
+                        if ab is None:
+                            return None
+                        of_sels = None
+                        of_w = 0
+                        if of_raw is not None:
+                            of_sels = []
+                            for arm in _split_css_selector_list(of_raw):
+                                p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=in_is_or_has, forbid_pseudo_elem=forbid_pseudo_elem)
+                                if p_arm is None:
+                                    return None
+                                of_sels.append(p_arm[0])
+                                if p_arm[1] > of_w:
+                                    of_w = p_arm[1]
+                        pseudos.append((plow, ab[0], ab[1], of_sels))
+                        weight += 1_000 + of_w
+                    elif plow in ("nth-of-type", "nth-last-of-type"):
+                        ab = _parse_an_plus_b(arg)
+                        if ab is None:
+                            return None
+                        pseudos.append((plow, ab[0], ab[1]))
+                        weight += 1_000
+                    elif plow == "lang":
+                        t = _trim_svg_ws(arg)
+                        if not t:
+                            return None
+                        pv = _css_parse_ident_at(t, 0)
+                        if pv is None or pv[1] != len(t):
+                            return None
+                        pseudos.append(("lang", [_ascii_lower(pv[0])]))
+                        weight += 1_000
+                    elif plow == "dir":
+                        t = _trim_svg_ws(arg)
+                        if not t:
+                            return None
+                        pv = _css_parse_ident_at(t, 0)
+                        if pv is None or pv[1] != len(t):
+                            return None
+                        if _ascii_lower(pv[0]) != "ltr":
+                            pseudos.append(("never",))
+                        weight += 1_000
+                    elif plow in ("host", "host-context"):
+                        p_arm = _parse_css_selector(arg, ns_map, depth=depth + 1, in_has=True, in_is_or_has=in_is_or_has, forbid_pseudo_elem=True)
+                        if p_arm is None or len(p_arm[0]) != 1:
+                            return None
+                        pseudos.append(("never",))
+                        weight += 1_000 + p_arm[1]
+                    elif plow in ("state", "active-view-transition-type"):
+                        t = _trim_svg_ws(arg)
+                        if not t:
+                            return None
+                        pv = _css_parse_ident_at(t, 0)
+                        if pv is None or pv[1] != len(t):
+                            return None
+                        pseudos.append(("never",))
+                        weight += 1_000
+                    else:
+                        return None
+                else:
+                    i = next_i
+                    if plow in (
+                        "root", "empty", "first-child", "last-child", "only-child",
+                        "first-of-type", "last-of-type", "only-of-type",
+                    ):
+                        pseudos.append((plow,))
+                        weight += 1_000
+                    elif plow == "scope":
+                        pseudos.append(("root",))
+                        weight += 1_000
+                    elif plow == "defined":
+                        weight += 1_000
+                    elif plow in _CSS_STATIC_FALSE_PSEUDO_CLASSES:
+                        pseudos.append(("never",))
+                        weight += 1_000
+                    elif plow in _CSS_LEGACY_SINGLE_COLON_PSEUDO_ELEMENTS and not forbid_pseudo_elem:
+                        pseudos.append(("never",))
+                        weight += 1
+                        saw_pseudo_elem = True
+                    else:
+                        return None
             else:
                 break
-        if len(rest) == start_len:
+
+        if i == start_i:
             return None
-        steps.append((tag, elem_id, tuple(classes), is_root, child))
-        gap = rest.lstrip()
-        if not gap:
-            return (steps, weight)
-        if len(gap) == len(rest) and not gap.startswith(">"):
+        steps.append({
+            "comb": comb,
+            "ns_kind": ns_kind,
+            "ns_uri": ns_uri,
+            "tag": tag,
+            "ids": tuple(ids),
+            "classes": tuple(classes),
+            "attrs": tuple(attrs),
+            "pseudos": tuple(pseudos),
+        })
+        ws_start = i
+        while i < n and s[i] in _SVG_WS:
+            i += 1
+        if i >= n:
+            return (steps, weight, lead_comb)
+        if saw_pseudo_elem:
             return None
-        rest = gap
+        if i == ws_start and s[i] not in (">", "+", "~"):
+            return None
 
 
-def _css_step_matches(
-    step: tuple[str | None, str | None, tuple[str, ...], bool, bool],
-    elem: tuple[str, str | None, frozenset[str]],
-    is_root_elem: bool,
-) -> bool:
-    s_tag, s_id, s_classes, s_is_root, _ = step
-    e_tag, e_id, e_classes = elem
-    if s_is_root and not is_root_elem:
+def _css_an_plus_b_matches(a: int, b: int, pos_1based: int) -> bool:
+    if a <= -1073741824 or a >= 1073741824 or b <= -1073741824 or b >= 1073741824:
         return False
-    if s_tag is not None and s_tag != e_tag:
-        return False
-    if s_id is not None and s_id != e_id:
-        return False
-    return all(c in e_classes for c in s_classes)
+    if a == 0:
+        return pos_1based == b
+    diff = pos_1based - b
+    return (diff % a == 0) and (diff >= 0 if a > 0 else diff <= 0)
 
 
-def _css_selects(
-    steps: list[tuple[str | None, str | None, tuple[str, ...], bool, bool]],
-    elem: tuple[str, str | None, frozenset[str]],
-    above: list[tuple[str, str | None, frozenset[str]]],
-) -> bool:
-    if not steps:
+def _css_attr_val_matches(got: str, op: str, want: str, ci: bool) -> bool:
+    if not op:
         return True
-    last = steps[-1]
-    if not _css_step_matches(last, elem, len(above) == 0):
-        return False
-    if len(steps) == 1:
-        return True
-    rest = steps[:-1]
-    nearest = max(0, len(above) - 1) if last[4] else 0
-    for i in range(len(above) - 1, nearest - 1, -1):
-        if _css_selects(rest, above[i], above[:i]):
+    if ci:
+        got = _ascii_lower(got)
+        want = _ascii_lower(want)
+    if op == "=":
+        return got == want
+    if op == "~=":
+        if not want or any(ch in _SVG_WS for ch in want):
+            return False
+        return want in _split_svg_ws(got)
+    if op == "|=":
+        return got == want or got.startswith(want + "-")
+    if op == "^=":
+        return bool(want) and got.startswith(want)
+    if op == "$=":
+        return bool(want) and got.endswith(want)
+    if op == "*=":
+        return bool(want) and (want in got)
+    return False
+
+
+def _css_attr_matches(attrs: dict[tuple[str, str], str], matcher: tuple[str, str, str, str, str, bool]) -> bool:
+    ns_kind, ns_uri, name, op, want, ci = matcher
+    if ns_kind == "none":
+        key = ("", name)
+        if key not in attrs:
+            return False
+        return _css_attr_val_matches(attrs[key], op, want, ci)
+    if ns_kind == "uri":
+        key = (ns_uri, name)
+        if key not in attrs:
+            return False
+        return _css_attr_val_matches(attrs[key], op, want, ci)
+    for (_, loc), got in attrs.items():
+        if loc == name and _css_attr_val_matches(got, op, want, ci):
             return True
     return False
 
 
+def _css_siblings_of(dom: list[dict], nid: int) -> tuple[list[int], int]:
+    p = dom[nid]["parent"]
+    if p is None:
+        return ([nid], 0)
+    return (dom[p]["children"], dom[nid]["child_index"])
+
+
+def _css_prev_sibling(dom: list[dict], nid: int) -> int | None:
+    p = dom[nid]["parent"]
+    if p is None:
+        return None
+    idx = dom[nid]["child_index"]
+    return dom[p]["children"][idx - 1] if idx > 0 else None
+
+
+def _css_step_matches_dom(step: dict, dom: list[dict], nid: int, cache: dict | None = None) -> bool:
+    node = dom[nid]
+    ns_kind = step["ns_kind"]
+    if ns_kind == "none":
+        if node["ns"] != "":
+            return False
+    elif ns_kind == "uri":
+        if node["ns"] != step["ns_uri"]:
+            return False
+    s_tag = step["tag"]
+    if s_tag is not None and s_tag != node["tag"]:
+        return False
+    for s_id in step["ids"]:
+        if s_id != node["id"]:
+            return False
+    e_classes = node["classes"]
+    for c in step["classes"]:
+        if c not in e_classes:
+            return False
+    e_attrs = node["attrs"]
+    for am in step["attrs"]:
+        if not _css_attr_matches(e_attrs, am):
+            return False
+    for ps in step["pseudos"]:
+        kind = ps[0]
+        if kind == "root":
+            if node["parent"] is not None:
+                return False
+        elif kind == "never":
+            return False
+        elif kind == "empty":
+            if node["children"] or node["has_non_empty_text"]:
+                return False
+        elif kind == "first-child":
+            _, idx = _css_siblings_of(dom, nid)
+            if idx != 0:
+                return False
+        elif kind == "last-child":
+            sibs, idx = _css_siblings_of(dom, nid)
+            if idx + 1 != len(sibs):
+                return False
+        elif kind == "only-child":
+            sibs, _ = _css_siblings_of(dom, nid)
+            if len(sibs) != 1:
+                return False
+        elif kind in ("first-of-type", "last-of-type", "only-of-type", "nth-of-type", "nth-last-of-type"):
+            pos = node["type_index"]
+            total = node["type_count"]
+            if kind == "first-of-type" and pos != 0:
+                return False
+            elif kind == "last-of-type" and pos + 1 != total:
+                return False
+            elif kind == "only-of-type" and total != 1:
+                return False
+            elif kind == "nth-of-type" and not _css_an_plus_b_matches(ps[1], ps[2], pos + 1):
+                return False
+            elif kind == "nth-last-of-type" and not _css_an_plus_b_matches(ps[1], ps[2], total - pos):
+                return False
+        elif kind in ("nth-child", "nth-last-child"):
+            a, b, of_sels = ps[1], ps[2], ps[3]
+            sibs, idx = _css_siblings_of(dom, nid)
+            if of_sels is None:
+                pos_1 = (idx + 1) if kind == "nth-child" else (len(sibs) - idx)
+                if not _css_an_plus_b_matches(a, b, pos_1):
+                    return False
+            else:
+                ck = ("of", node["parent"], id(of_sels)) if cache is not None else None
+                if ck is not None and ck in cache:
+                    of_map = cache[ck]
+                else:
+                    matched = [s for s in sibs if any(_css_selects_dom(sel_steps, dom, s, None, cache) for sel_steps in of_sels)]
+                    total_m = len(matched)
+                    of_map = {s: (i_m, total_m) for i_m, s in enumerate(matched)}
+                    if ck is not None:
+                        cache[ck] = of_map
+                entry = of_map.get(nid)
+                if entry is None:
+                    return False
+                pos, total_m = entry
+                pos_1 = (pos + 1) if kind == "nth-child" else (total_m - pos)
+                if not _css_an_plus_b_matches(a, b, pos_1):
+                    return False
+        elif kind == "not":
+            if any(_css_selects_dom(arm, dom, nid, None, cache) for arm in ps[1]):
+                return False
+        elif kind == "is":
+            if not any(_css_selects_dom(arm, dom, nid, None, cache) for arm in ps[1]):
+                return False
+        elif kind == "has":
+            if not _css_has_matches_dom(ps[1], dom, nid, cache):
+                return False
+        elif kind == "lang":
+            lang = node["lang"]
+            if not lang:
+                return False
+            ll = _ascii_lower(lang)
+            if not any(ll == rng or ll.startswith(rng + "-") for rng in ps[1]):
+                return False
+    return True
+
+
+def _css_selects_dom(
+    steps: list[dict],
+    dom: list[dict],
+    nid: int,
+    anchor: tuple[str, int] | None = None,
+    cache: dict | None = None,
+) -> bool:
+    """Iterative right-to-left frontier matcher over `steps` against `dom[nid]`.
+    Each combinator step visits every candidate ancestor/sibling at most once,
+    keeping matching O(N) per step with zero recursion (row 741)."""
+    last_idx = len(steps) - 1
+    if not _css_step_matches_dom(steps[last_idx], dom, nid, cache):
+        return False
+    cur_set: list[int] = [nid]
+    for step_idx in range(last_idx, 0, -1):
+        comb = steps[step_idx]["comb"]
+        prev_step = steps[step_idx - 1]
+        next_set: list[int] = []
+        visited: set[int] = set()
+        if comb == ">":
+            for cur in cur_set:
+                p = dom[cur]["parent"]
+                if p is not None and p not in visited:
+                    visited.add(p)
+                    if _css_step_matches_dom(prev_step, dom, p, cache):
+                        next_set.append(p)
+        elif comb == " ":
+            for cur in cur_set:
+                p = dom[cur]["parent"]
+                while p is not None and p not in visited:
+                    visited.add(p)
+                    if _css_step_matches_dom(prev_step, dom, p, cache):
+                        next_set.append(p)
+                    p = dom[p]["parent"]
+        elif comb == "+":
+            for cur in cur_set:
+                prev = _css_prev_sibling(dom, cur)
+                if prev is not None and prev not in visited:
+                    visited.add(prev)
+                    if _css_step_matches_dom(prev_step, dom, prev, cache):
+                        next_set.append(prev)
+        elif comb == "~":
+            for cur in cur_set:
+                prev = _css_prev_sibling(dom, cur)
+                while prev is not None and prev not in visited:
+                    visited.add(prev)
+                    if _css_step_matches_dom(prev_step, dom, prev, cache):
+                        next_set.append(prev)
+                    prev = _css_prev_sibling(dom, prev)
+        if not next_set:
+            return False
+        cur_set = next_set
+    if anchor is None:
+        return True
+    lead, a_nid = anchor
+    if lead == ">":
+        return any(dom[cur]["parent"] == a_nid for cur in cur_set)
+    if lead == " ":
+        visited = set()
+        for cur in cur_set:
+            p = dom[cur]["parent"]
+            while p is not None and p not in visited:
+                if p == a_nid:
+                    return True
+                visited.add(p)
+                p = dom[p]["parent"]
+        return False
+    if lead == "+":
+        return any(_css_prev_sibling(dom, cur) == a_nid for cur in cur_set)
+    if lead == "~":
+        visited = set()
+        for cur in cur_set:
+            prev = _css_prev_sibling(dom, cur)
+            while prev is not None and prev not in visited:
+                if prev == a_nid:
+                    return True
+                visited.add(prev)
+                prev = _css_prev_sibling(dom, prev)
+        return False
+    return False
+
+
+def _css_has_matches_dom(
+    rel_list: list[tuple[str, list[dict]]],
+    dom: list[dict],
+    anchor_nid: int,
+    cache: dict | None = None,
+) -> bool:
+    for arm_idx, (lead, steps) in enumerate(rel_list):
+        if lead in (" ", ">"):
+            if lead == ">" and len(steps) == 1:
+                for c in dom[anchor_nid]["children"]:
+                    if _css_selects_dom(steps, dom, c, (lead, anchor_nid), cache):
+                        return True
+            else:
+                stk = list(reversed(dom[anchor_nid]["children"]))
+                while stk:
+                    cand = stk.pop()
+                    if _css_selects_dom(steps, dom, cand, (lead, anchor_nid), cache):
+                        return True
+                    kids = dom[cand]["children"]
+                    if kids:
+                        stk.extend(reversed(kids))
+        elif lead in ("+", "~"):
+            p = dom[anchor_nid]["parent"]
+            if p is None:
+                continue
+            sibs = dom[p]["children"]
+            idx = dom[anchor_nid]["child_index"]
+            if idx + 1 >= len(sibs):
+                continue
+            if len(steps) == 1:
+                if lead == "+":
+                    if _css_selects_dom(steps, dom, sibs[idx + 1], (lead, anchor_nid), cache):
+                        return True
+                else:
+                    # O(N) across all siblings of parent p: find rightmost sibling matching steps[0].
+                    ck = ("has_tilde", p, id(rel_list), arm_idx) if cache is not None else None
+                    if ck is not None and ck in cache:
+                        max_idx = cache[ck]
+                    else:
+                        max_idx = -1
+                        for si in range(len(sibs) - 1, -1, -1):
+                            if _css_step_matches_dom(steps[0], dom, sibs[si], cache):
+                                max_idx = si
+                                break
+                        if ck is not None:
+                            cache[ck] = max_idx
+                    if idx < max_idx:
+                        return True
+            else:
+                # Chained relative selectors like `:has(+ rect + ellipse)` or
+                # `:has(+ rect ~ ellipse)` can end at any following sibling or
+                # descendant of one; anchor verification enforces `+` on steps[0].
+                stk = list(reversed(sibs[idx + 1:]))
+                while stk:
+                    cand = stk.pop()
+                    if _css_selects_dom(steps, dom, cand, (lead, anchor_nid), cache):
+                        return True
+                    kids = dom[cand]["children"]
+                    if kids:
+                        stk.extend(reversed(kids))
+    return False
+
+
+def _build_css_dom(root: ET.Element) -> list[dict]:
+    """Iteratively snapshot the XML tree in pre-order DFS for CSS selector matching."""
+    dom: list[dict] = []
+    stack: list[tuple[ET.Element, int | None, str | None]] = [(root, None, None)]
+    while stack:
+        node, parent_id, inh_lang = stack.pop()
+        raw_tag = node.tag
+        if raw_tag.startswith("{"):
+            end_ns = raw_tag.find("}")
+            ns = raw_tag[1:end_ns] if end_ns > 0 else ""
+            local = raw_tag[end_ns + 1:] if end_ns > 0 else raw_tag
+        else:
+            ns = ""
+            local = raw_tag
+        attrs: dict[tuple[str, str], str] = {}
+        own_lang: str | None = None
+        for k, v in node.attrib.items():
+            if k == "xmlns" or k.startswith("{http://www.w3.org/2000/xmlns/}"):
+                continue
+            if k.startswith("{"):
+                end_k = k.find("}")
+                a_ns = k[1:end_k] if end_k > 0 else ""
+                a_loc = k[end_k + 1:] if end_k > 0 else k
+                attrs[(a_ns, a_loc)] = v
+                if a_ns == "http://www.w3.org/XML/1998/namespace" and a_loc == "lang":
+                    own_lang = v
+            else:
+                attrs[("", k)] = v
+                if k == "lang" and own_lang is None:
+                    own_lang = v
+        lang = own_lang if own_lang is not None else inh_lang
+        has_text = bool(node.text) or any(bool(ch.tail) for ch in node)
+        nid = len(dom)
+        child_idx = 0
+        if parent_id is not None:
+            child_idx = len(dom[parent_id]["children"])
+            dom[parent_id]["children"].append(nid)
+        dom.append({
+            "tag": local,
+            "ns": ns,
+            "id": attrs.get(("", "id")),
+            "classes": frozenset(_split_svg_ws(attrs.get(("", "class")) or "")),
+            "attrs": attrs,
+            "parent": parent_id,
+            "children": [],
+            "child_index": child_idx,
+            "type_index": 0,
+            "type_count": 1,
+            "has_non_empty_text": has_text,
+            "lang": lang,
+        })
+        kids = list(node)
+        for ch in reversed(kids):
+            stack.append((ch, nid, lang))
+    for entry in dom:
+        kids_ids = entry["children"]
+        if kids_ids:
+            counts: dict[tuple[str, str], int] = {}
+            for cid in kids_ids:
+                key = (dom[cid]["ns"], dom[cid]["tag"])
+                idx_t = counts.get(key, 0)
+                dom[cid]["type_index"] = idx_t
+                counts[key] = idx_t + 1
+            for cid in kids_ids:
+                dom[cid]["type_count"] = counts[(dom[cid]["ns"], dom[cid]["tag"])]
+    return dom
+
+
+def _parse_css_namespace_rule(rest: str) -> tuple[tuple[str, str] | None, str]:
+    """Parse `@namespace [prefix] ("uri" | url(uri));` returning `((prefix, uri), tail)`."""
+    n = len(rest)
+    i = 10
+    while i < n and rest[i] in _SVG_WS:
+        i += 1
+    prefix = ""
+    if i < n and rest[i] not in ("'", '"') and not (_ascii_lower(rest[i:i + 4]) == "url("):
+        pi = _css_parse_ident_at(rest, i)
+        if pi is None:
+            return (None, _skip_css_at_rule(rest)[0])
+        prefix, i = pi
+        while i < n and rest[i] in _SVG_WS:
+            i += 1
+    uri: str | None = None
+    if i < n and rest[i] in ("'", '"'):
+        ps = _css_parse_string_at(rest, i)
+        if ps is not None:
+            uri, i = ps
+    elif i + 4 <= n and _ascii_lower(rest[i:i + 4]) == "url(":
+        close_p = _find_css_matching_paren(rest, i + 3)
+        if close_p >= 0:
+            inner = _trim_svg_ws(rest[i + 4:close_p])
+            if inner and inner[0] in ("'", '"'):
+                ps = _css_parse_string_at(inner, 0)
+                if ps is not None and ps[1] == len(inner):
+                    uri = ps[0]
+            else:
+                uri = _css_decode_escapes_in_text(inner)
+            i = close_p + 1
+    while i < n and rest[i] in _SVG_WS:
+        i += 1
+    if uri is not None and i < n and rest[i] == ";":
+        return ((prefix, uri), rest[i + 1:])
+    return (None, _skip_css_at_rule(rest)[0])
+
+
 def _find_css_block_end(s: str, open_idx: int) -> tuple[int, int]:
     """Find the matching `}` for `s[open_idx] == '{'`, skipping quoted strings,
-    escapes, and `(...)` blocks. Returns `(body_end, next_idx)`. Unclosed blocks auto-close at EOF."""
+    escapes, and `(...)` / `[...]` blocks. Returns `(body_end, next_idx)`. Unclosed blocks auto-close at EOF."""
     depth = 1
     paren = 0
+    bracket = 0
     i = open_idx + 1
     n = len(s)
     while i < n:
@@ -6859,10 +7929,17 @@ def _find_css_block_end(s: str, open_idx: int) -> tuple[int, int]:
             if paren > 0:
                 paren -= 1
             i += 1
-        elif c == "{" and paren == 0:
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket > 0:
+                bracket -= 1
+            i += 1
+        elif c == "{" and paren == 0 and bracket == 0:
             depth += 1
             i += 1
-        elif c == "}" and paren == 0:
+        elif c == "}" and paren == 0 and bracket == 0:
             depth -= 1
             if depth == 0:
                 return (i, i + 1)
@@ -6872,47 +7949,142 @@ def _find_css_block_end(s: str, open_idx: int) -> tuple[int, int]:
     return (n, n)
 
 
-def _skip_css_at_rule(s: str) -> str:
-    """Skip one at-rule starting at `s[0] == '@'`: through `;` or balanced `{...}`."""
+def _css_unquoted_url_end(s: str, i: int) -> int | None:
+    """If `s[i:]` starts an unquoted CSS `url(...)` token (not preceded by an
+    ident char and not immediately followed by a quote), consume through the
+    first unescaped `)` (or EOF) per CSS Syntax 3 `<url-token>`/`<bad-url-token>`."""
+    n = len(s)
+    if i + 4 > n or s[i:i + 4].lower() != "url(":
+        return None
+    if i > 0 and (_is_css_ident_char(s[i - 1]) or s[i - 1] == "\\"):
+        return None
+    j = i + 4
+    while j < n and s[j] in _SVG_WS:
+        j += 1
+    if j < n and s[j] in ("'", '"'):
+        return None
+    while j < n:
+        c = s[j]
+        if c == "\\":
+            j = _skip_css_escape(s, j)
+        elif c == ")":
+            return j + 1
+        else:
+            j += 1
+    return n
+
+
+def _skip_css_at_rule(s: str) -> tuple[str, bool]:
+    """Skip one at-rule starting at `s[0] == '@'`: through top-level `;` or balanced `{...}`.
+    Returns `(tail, had_block)`."""
     i = 1
     n = len(s)
+    paren = 0
+    bracket = 0
     while i < n:
+        u_end = _css_unquoted_url_end(s, i)
+        if u_end is not None:
+            i = u_end
+            continue
         c = s[i]
-        if c in ("'", '"'):
+        if c == "\\":
+            i = _skip_css_escape(s, i)
+        elif c in ("'", '"'):
             i = _css_string_end(s, i)
-        elif c == ";":
-            return s[i + 1:]
-        elif c == "{":
+        elif c == "(":
+            paren += 1
+            i += 1
+        elif c == ")":
+            if paren > 0:
+                paren -= 1
+            i += 1
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket > 0:
+                bracket -= 1
+            i += 1
+        elif c == ";" and paren == 0 and bracket == 0:
+            return (s[i + 1:], False)
+        elif c == "{" and paren == 0 and bracket == 0:
             _, nxt = _find_css_block_end(s, i)
-            return s[nxt:]
+            return (s[nxt:], True)
         else:
             i += 1
-    return ""
+    return ("", False)
+
+
+_CSS_BLOCK_AT_RULES_FORBIDDING_LATE_NS: frozenset[str] = frozenset({
+    "media", "supports", "font-face", "keyframes", "-webkit-keyframes",
+    "page", "container", "scope", "starting-style", "property",
+    "counter-style", "font-feature-values", "font-palette-values", "layer",
+})
 
 
 def _parse_css_stylesheet(
     text: str,
-) -> list[tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int, list[tuple[str, str, bool]], int]]:
+    order_start: int = 0,
+) -> tuple[list[tuple[list[dict], int, list[tuple[str, str, bool]], int]], int]:
     rest = _strip_css_comments(text)
-    rules: list[tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int, list[tuple[str, str, bool]], int]] = []
-    order = 0
+    rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int]] = []
+    namespaces: dict[str, str] = {}
+    saw_valid_rule = False
+    order = order_start
     while True:
-        rest = rest.lstrip()
+        while True:
+            rest = rest.lstrip()
+            if rest.startswith("<!--"):
+                rest = rest[4:]
+            elif rest.startswith("-->"):
+                rest = rest[3:]
+            else:
+                break
         if not rest:
             break
         if rest.startswith("@"):
-            rest = _skip_css_at_rule(rest)
-            continue
+            at_id = _css_parse_ident_at(rest, 1)
+            if at_id is not None:
+                at_name = _ascii_lower(at_id[0])
+                if at_name == "namespace" and len(rest) >= 10 and _ascii_lower(rest[:10]) == "@namespace" and (len(rest) == 10 or rest[10] in _SVG_WS or rest[10] in ("'", '"')):
+                    ns_entry, rest = _parse_css_namespace_rule(rest)
+                    if ns_entry is not None and not saw_valid_rule:
+                        namespaces[ns_entry[0]] = ns_entry[1]
+                else:
+                    rest, had_block = _skip_css_at_rule(rest)
+                    if had_block and at_name in _CSS_BLOCK_AT_RULES_FORBIDDING_LATE_NS:
+                        saw_valid_rule = True
+                continue
         open_idx = -1
         i = 0
         n = len(rest)
+        paren = 0
+        bracket = 0
         while i < n:
+            u_end = _css_unquoted_url_end(rest, i)
+            if u_end is not None:
+                i = u_end
+                continue
             c = rest[i]
             if c == "\\":
                 i = _skip_css_escape(rest, i)
             elif c in ("'", '"'):
                 i = _css_string_end(rest, i)
-            elif c == "{":
+            elif c == "(":
+                paren += 1
+                i += 1
+            elif c == ")":
+                if paren > 0:
+                    paren -= 1
+                i += 1
+            elif c == "[":
+                bracket += 1
+                i += 1
+            elif c == "]":
+                if bracket > 0:
+                    bracket -= 1
+                i += 1
+            elif c == "{" and paren == 0 and bracket == 0:
                 open_idx = i
                 break
             else:
@@ -6923,14 +8095,21 @@ def _parse_css_stylesheet(
         selectors = rest[:open_idx]
         body = rest[open_idx + 1:close_idx]
         decls = _parse_css_declarations(body)
-        for sel in selectors.split(","):
-            parsed = _parse_css_selector(sel)
-            if parsed is not None:
-                steps, weight = parsed
+        parsed_arms: list[tuple[list[dict], int]] = []
+        valid_list = True
+        for sel in _split_css_selector_list(selectors):
+            parsed = _parse_css_selector(sel, namespaces)
+            if parsed is None:
+                valid_list = False
+                break
+            parsed_arms.append((parsed[0], parsed[1]))
+        if valid_list:
+            for steps, weight in parsed_arms:
                 rules.append((steps, weight, decls, order))
+            saw_valid_rule = True
         order += 1
         rest = rest[next_idx:]
-    return rules
+    return rules, order
 
 
 _CSS_FONT_SIZE_WORDS: frozenset[str] = frozenset({
@@ -7345,44 +8524,50 @@ def _normalize_css_presentation_value(
     return s
 
 
-def _collect_css_style_text(root: ET.Element) -> str:
-    chunks: list[str] = []
+def _collect_css_style_sheets(root: ET.Element) -> list[str]:
+    sheets: list[str] = []
     stack: list[ET.Element] = [root]
     while stack:
         node = stack.pop()
         if _strip_ns(node.tag) == "style":
-            chunks.append("".join(node.itertext()))
-            chunks.append("\n")
+            sheets.append("".join(node.itertext()))
         for child in reversed(list(node)):
             stack.append(child)
-    return "".join(chunks)
+    return sheets
 
 
 def _apply_css_only(root: ET.Element) -> None:
     """Apply `<style>` rules and inline `style` attributes iteratively,
     matching Rust `apply_css_only` and Swift `applyCssOnly` (Row 619)."""
-    sheet = _collect_css_style_text(root)
-    rules = _parse_css_stylesheet(sheet) if sheet.strip() else []
+    rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int]] = []
+    order = 0
+    for sheet in _collect_css_style_sheets(root):
+        if sheet.strip():
+            sheet_rules, order = _parse_css_stylesheet(sheet, order)
+            rules.extend(sheet_rules)
 
     # Iterative DFS maintaining ancestor list `above` (outermost first),
     # computed geometry properties `geom_stack`, and `font_stack` so
     # arbitrarily deep SVG trees never overflow Python's recursion limit.
-    above: list[tuple[str, str | None, frozenset[str]]] = []
+    dom = _build_css_dom(root) if rules else []
+    css_cache: dict = {}
+    dom_cursor = [0]
     geom_stack: list[dict[str, str]] = []
     font_stack: list[float] = []
     root_font_ref: list[float] = [16.0]
     root_vp_ref: list[float] = list(_root_viewport_size(root.attrib, 16.0))
-    # Stack entries: (node, entering, pushed_above)
-    stack: list[tuple[ET.Element, bool, bool]] = [(root, True, False)]
+    # Stack entries: (node, entering)
+    stack: list[tuple[ET.Element, bool]] = [(root, True)]
     while stack:
-        node, entering, pushed_above = stack.pop()
+        node, entering = stack.pop()
         if not entering:
             geom_stack.pop()
             font_stack.pop()
-            if pushed_above:
-                above.pop()
             continue
         tag = _strip_ns(node.tag)
+        nid = dom_cursor[0]
+        if dom:
+            dom_cursor[0] += 1
         parent_geom = geom_stack[-1] if geom_stack else {}
         parent_font = font_stack[-1] if font_stack else 16.0
         winners: dict[str, tuple[tuple[int, int, int, int], str]] = {}
@@ -7416,15 +8601,9 @@ def _apply_css_only(root: ET.Element) -> None:
             if prev is None or key > prev[0]:
                 winners[prop] = (key, norm)
 
-        me: tuple[str, str | None, frozenset[str]] | None = None
         if rules:
-            me = (
-                tag,
-                node.attrib.get("id"),
-                frozenset((node.attrib.get("class") or "").split()),
-            )
             for steps, weight, decls, order in rules:
-                if _css_selects(steps, me, above):
+                if _css_selects_dom(steps, dom, nid, None, css_cache):
                     for idx, (prop, val, important) in enumerate(decls):
                         tier = 3 if important else 1
                         offer(prop, (tier, weight, order, idx), val)
@@ -7499,12 +8678,9 @@ def _apply_css_only(root: ET.Element) -> None:
         if kids:
             geom_stack.append(my_geom)
             font_stack.append(my_font)
-            did_push_above = me is not None
-            if did_push_above:
-                above.append(me)  # type: ignore[arg-type]
-            stack.append((node, False, did_push_above))
+            stack.append((node, False))
             for child in reversed(kids):
-                stack.append((child, True, False))
+                stack.append((child, True))
 
 
 _SETTLE_PAINT_PROPS = (
