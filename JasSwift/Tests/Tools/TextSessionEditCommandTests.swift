@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreText
 import Foundation
 import Testing
 @testable import JasLib
@@ -1156,4 +1157,225 @@ private func pathLetters() -> Double {
     let tpCaret = try #require(try drawnBox(tpTool, tpCtx, isCaret))
     #expect(abs(tpCaret.midX - tpEnd.0) <= 2.5,
             "TypeOnPathTool drawn caret at source 6 must sit at end of 'STRASSE' (\(tpEnd.0)), got \(tpCaret)")
+}
+
+// MARK: - Row 719: whole-text letter edges across split tspans
+
+/// Row 719: the eight presses of Rust's `moved_hit_test_never_lands_inside_grapheme_cluster`
+/// on nudged `xe` + `\u{0301}a`, returning whole-text letter places `0 1 1 2 2 2 2 3`
+/// (source scalar indices `0 1 1 3 3 3 3 4` via `CaseMap`), never landing between `e` and `\u{0301}`.
+@Test func row719MovedHitTestEightPressesNeverLandInsideCluster() {
+    let t = Text(
+        x: 0, y: 0,
+        tspans: [Tspan(id: 0, content: "xe", dx: 0.5), Tspan(id: 1, content: "\u{0301}a")],
+        fontFamily: "Arial", fontSize: 20
+    )
+    let fixed12: (String, String, String, Double) -> (String) -> Double = { _, _, _, _ in
+        { s in Double(s.count) * 12.0 }
+    }
+    let ranges = movedRanges(t, measurer: fixed12)
+    #expect(ranges.count == 2 && ranges[0].start == 0 && ranges[0].end == 2 && ranges[1].start == 2 && ranges[1].end == 3,
+            "whole-text letter edges for ['xe', '\\u{0301}a'] must be 0..<2 and 2..<3, got \(ranges.map { ($0.start, $0.end) })")
+    let cm = CaseMap(text: t)
+    // dx = 0.5 * 20 = 10px; x [10, 22], e [22, 34], accent [34, 46], a [46, 58].
+    let expected: [(Double, Int, Int)] = [
+        (13.0, 0, 0), (19.0, 1, 1), (25.0, 1, 1), (31.0, 2, 3),
+        (37.0, 2, 3), (43.0, 2, 3), (49.0, 2, 3), (55.0, 3, 4),
+    ]
+    for (x, wantLetter, wantSource) in expected {
+        let gotLetter = movedHitTest(t, ranges, x, 10.0)
+        #expect(gotLetter == wantLetter, "movedHitTest x=\(x): got \(gotLetter), want \(wantLetter)")
+        #expect(cm.toSource(gotLetter) == wantSource, "CaseMap.toSource(\(gotLetter)) at x=\(x): want \(wantSource)")
+    }
+    // Carets at whole-text letters 0, 1, 2, 3 stand at x = 10, 22, 46, 58.
+    let carets = (0...3).map { movedCaret(t, ranges, $0).top.0 }
+    #expect(carets == [10.0, 22.0, 46.0, 58.0], "movedCaret x positions: \(carets)")
+}
+
+/// Row 719: on unmoved `xe<tspan font-weight="bold" fill="#ff0000">\u{0301}a</tspan>`,
+/// `styledLineAttributedString` must hold every scalar (`"xe\u{0301}a"`, not dropping `'a'`)
+/// while keeping the combining accent in bold red; `textAsDrawn` has 3 widths/letters
+/// and `CaseMap` / `caretLine` reach the end of `'a'` (source 4) without landing at source 2.
+@Test func row719DrawnLineHoldsEveryScalarAndPreservesAccentStyle() throws {
+    let red = Fill(color: Color.rgb(r: 1, g: 0, b: 0, a: 1), opacity: 1)
+    let black = Fill(color: Color.black, opacity: 1)
+    let v = Text(
+        x: 20, y: 50,
+        tspans: [
+            Tspan(id: 0, content: "xe"),
+            Tspan(id: 1, content: "\u{0301}a", fill: .paint(red), fontWeight: "bold"),
+        ],
+        fontFamily: "Arial", fontSize: 30, fill: black
+    )
+    let drawn = textAsDrawn(v)
+    #expect(drawn.content == "xe\u{0301}a")
+    #expect(drawn.widths.count == 3, "one width per whole-text letter, not 4 per-tspan pieces")
+    #expect(drawn.layout.charCount == 3)
+
+    let starts = wholeLetterScalarStarts(drawn.content)
+    let line = try #require(drawn.layout.lines.first)
+    let lineStr = styledLineAttributedString(
+        v, shown: drawn.shown,
+        lineScalarRange: starts[line.start]..<starts[line.end],
+        effectiveFs: v.fontSize, parentItalicFlag: false, kernPx: 0
+    )
+    // Red before row 719: `lineStr.string` was `"xe\u{0301}"` (3 scalars, `'a'` dropped).
+    let gotStr = lineStr.string
+    #expect(gotStr == "xe\u{0301}a", "drawn line must hold every scalar including trailing 'a', got \(gotStr)")
+    #expect(gotStr.unicodeScalars.count == 4)
+
+    // 'e' (UTF-16 index 1) keeps parent black; '\u{0301}' (UTF-16 index 2) keeps tspan red.
+    let eColor = try #require(lineStr.attribute(.foregroundColor, at: 1, effectiveRange: nil) as? NSColor)
+    let markColor = try #require(lineStr.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? NSColor)
+    let eRgb = try #require(eColor.usingColorSpace(.sRGB))
+    let markRgb = try #require(markColor.usingColorSpace(.sRGB))
+    #expect(eRgb.redComponent < 0.1 && markRgb.redComponent > 0.9,
+            "accent must keep its own tspan's red color while 'e' stays black")
+
+    // CaseMap maps 0..=4 source scalars to 0..=3 whole-text letters; source 4 reaches end of 'a'.
+    let cm = CaseMap(text: v)
+    let toDrawnVals = (0...4).map { cm.toDrawn($0) }
+    let toSourceVals = (0...3).map { cm.toSource($0) }
+    #expect(toDrawnVals == [0, 1, 1, 2, 3])
+    #expect(toSourceVals == [0, 1, 3, 4])
+    let cAfterE = caretLine(v, drawn.layout, 3).top.0
+    let cAfterA = caretLine(v, drawn.layout, 4).top.0
+    #expect(cAfterA > cAfterE + 10.0,
+            "caret at source 4 must advance past 'a' (afterE=\(cAfterE), afterA=\(cAfterA))")
+}
+
+/// Row 719: regional-indicator flags cut between ranges change character counts by
+/// more than one when split; `wholeRangeEdges`, `styledLineAttributedString`,
+/// `CaseMap`, and `movedHitTest` must all count scalars over the whole text.
+@Test func row719FlagCutBetweenRanges() throws {
+    #expect(wholeRangeEdges(["\u{1F1FA}", "\u{1F1F8}a"]) == [0, 1, 2])
+    #expect(wholeRangeEdges(["\u{1F1FA}\u{1F1F8}\u{1F1E8}", "\u{1F1E6}a"]) == [0, 2, 3])
+    #expect(wholeRangeEdges(["\u{1F1FA}", "\u{1F1F8}\u{1F1E8}", "\u{1F1E6}a"]) == [0, 1, 2, 3])
+
+    let v = Text(
+        x: 0, y: 0,
+        tspans: [
+            Tspan(id: 0, content: "\u{1F1FA}", dx: 0.5),
+            Tspan(id: 1, content: "\u{1F1F8}\u{1F1E8}", fontWeight: "bold"),
+            Tspan(id: 2, content: "\u{1F1E6}a"),
+        ],
+        fontFamily: "Arial", fontSize: 20, fill: Fill(color: Color.black, opacity: 1)
+    )
+    let drawn = textAsDrawn(v)
+    #expect(drawn.content == "\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}a")
+    #expect(drawn.layout.charCount == 3)
+    #expect(drawn.widths.count == 3)
+
+    let starts = wholeLetterScalarStarts(drawn.content)
+    let line = try #require(drawn.layout.lines.first)
+    let lineStr = styledLineAttributedString(
+        v, shown: drawn.shown,
+        lineScalarRange: starts[line.start]..<starts[line.end],
+        effectiveFs: v.fontSize, parentItalicFlag: false, kernPx: 0
+    )
+    #expect(lineStr.string == "\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}a")
+
+    let cm = CaseMap(text: v)
+    let flagDrawn = (0...5).map { cm.toDrawn($0) }
+    let flagSource = (0...3).map { cm.toSource($0) }
+    #expect(flagDrawn == [0, 0, 1, 1, 2, 3])
+    #expect(flagSource == [0, 2, 4, 5])
+
+    let fixed12: (String, String, String, Double) -> (String) -> Double = { _, _, _, _ in
+        { s in Double(s.count) * 12.0 }
+    }
+    let ranges = movedRanges(v, measurer: fixed12)
+    #expect(ranges.map(\.start) == [0, 1, 2] && ranges.map(\.end) == [1, 2, 3])
+    let validSources = Set([0, 2, 4, 5])
+    for step in 0...80 {
+        let hit = movedHitTest(v, ranges, Double(step), 10.0)
+        #expect(validSources.contains(cm.toSource(hit)), "flag cut hit at x=\(step) landed inside a flag: \(cm.toSource(hit))")
+    }
+}
+
+/// Row 719: letter-spacing on `xe<tspan font-weight="bold">\u{0301}a</tspan>` adds
+/// spacing ONCE per whole-text letter (3 spacings, matching Rust `text_runs::plan` and
+/// the Python reference; documented difference from Chrome 159, which breaks shaping at
+/// the font-weight change and adds 4 spacings on `xe<tspan font-weight="bold">́a</tspan>`).
+@Test func row719CrossTspanSpacingOncePerWholeLetter() throws {
+    let black = Fill(color: Color.black, opacity: 1)
+    let tspans = [Tspan(id: 0, content: "xe"), Tspan(id: 1, content: "\u{0301}a", fontWeight: "bold")]
+    let plain = Text(x: 20, y: 50, tspans: tspans, fontFamily: "Arial", fontSize: 30, fill: black)
+    let spaced = Text(x: 20, y: 50, tspans: tspans, fontFamily: "Arial", fontSize: 30, letterSpacing: "0.5em", fill: black)
+    let spacingPx = 15.0
+    let wantDelta = 3.0 * spacingPx
+
+    let wPlain = textPerCharWidths(plain.tspans, element: plain, spacing: 0.0)
+    let wSpaced = textPerCharWidths(spaced.tspans, element: spaced, spacing: spacingPx)
+    #expect(wPlain.count == 3 && wSpaced.count == 3)
+    let delta = wSpaced.reduce(0, +) - wPlain.reduce(0, +)
+    #expect(abs(delta - wantDelta) < 1e-4, "expected 3 whole-letter spacings (\(wantDelta)), got \(delta)")
+
+    // Drawn CoreText line carries the same 3 whole-letter spacings (not 4).
+    let dPlain = textAsDrawn(plain), dSpaced = textAsDrawn(spaced)
+    let sPlain = wholeLetterScalarStarts(dPlain.content), sSpaced = wholeLetterScalarStarts(dSpaced.content)
+    let attrPlain = styledLineAttributedString(
+        plain, shown: dPlain.shown,
+        lineScalarRange: sPlain[0]..<sPlain[dPlain.layout.lines[0].end],
+        effectiveFs: 30, parentItalicFlag: false, kernPx: 0
+    )
+    let attrSpaced = styledLineAttributedString(
+        spaced, shown: dSpaced.shown,
+        lineScalarRange: sSpaced[0]..<sSpaced[dSpaced.layout.lines[0].end],
+        effectiveFs: 30, parentItalicFlag: false, kernPx: spacingPx
+    )
+    let ctPlain = Double(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attrPlain), nil, nil, nil))
+    let ctSpaced = Double(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attrSpaced), nil, nil, nil))
+    let ctDelta = ctSpaced - ctPlain
+    #expect(abs(ctDelta - wantDelta) < 0.05,
+            "CoreText styled line must add 3 spacings (\(wantDelta)), got \(ctDelta)")
+
+    // Same 3-letter count and 3 spacings on TextPath.
+    let lineD: [PathCommand] = [.moveTo(0, 0), .lineTo(2000, 0)]
+    let tpPlain = TextPath(d: lineD, tspans: tspans, startOffset: 0, fontFamily: "Arial", fontSize: 30, letterSpacing: "")
+    let tpSpaced = TextPath(d: lineD, tspans: tspans, startOffset: 0, fontFamily: "Arial", fontSize: 30, letterSpacing: "0.5em")
+    let tpW0 = textPerCharWidths(tpPlain.tspans, element: tpPlain)
+    let tpW1 = textPerCharWidths(tpSpaced.tspans, element: tpSpaced)
+    #expect(tpW0.count == 3 && tpW1.count == 3)
+    #expect(abs((tpW1.reduce(0, +) - tpW0.reduce(0, +)) - wantDelta) < 1e-4)
+}
+
+/// Row 719: a paragraph wrapper and a decorated tspan AFTER a cross-tspan cluster
+/// (`xe` + bold `\u{0301}a`) must land on exact whole-text `Character` boundaries
+/// (no +1 shift).
+@Test func row719ParagraphAndDecorationsAfterCrossTspanCluster() throws {
+    let black = Fill(color: Color.black, opacity: 1)
+    let blue = Fill(color: Color.rgb(r: 0, g: 0, b: 1, a: 1), opacity: 1)
+    let para1 = Tspan(id: 0, content: "", jasRole: "paragraph", textAlign: "left")
+    let para2 = Tspan(id: 3, content: "", jasRole: "paragraph", jasLeftIndent: 40, textAlign: "right")
+    let tspans = [
+        para1,
+        Tspan(id: 1, content: "xe"),
+        Tspan(id: 2, content: "\u{0301}a\n", fontWeight: "bold"),
+        para2,
+        Tspan(id: 4, content: "hi", fill: .paint(blue), textDecoration: ["underline"]),
+    ]
+    let v = Text(x: 0, y: 0, tspans: tspans, fontFamily: "Arial", fontSize: 20, width: 300, height: 100, fill: black)
+    let drawn = textAsDrawn(v)
+    #expect(drawn.content == "xe\u{0301}a\nhi")
+    #expect(drawn.content.count == 6)
+    #expect(drawn.paragraphs.count == 2)
+    let p0Start = drawn.paragraphs[0].charStart, p0End = drawn.paragraphs[0].charEnd
+    let p1Start = drawn.paragraphs[1].charStart, p1End = drawn.paragraphs[1].charEnd
+    #expect(p0Start == 0 && p0End == 4,
+            "paragraph 1 must end at whole-text index 4 (after '\\n'), got \(p0Start)..<\(p0End)")
+    #expect(p1Start == 4 && p1End == 6,
+            "paragraph 2 must start at whole-text index 4 (not shifted to 5), got \(p1Start)..<\(p1End)")
+    #expect(drawn.paragraphs[1].textAlign == .right && drawn.paragraphs[1].leftIndent == 40)
+
+    // Decorations (`textLines`) on line 2 (`"hi"`) must read tspan 4's blue underline for BOTH 'h' and 'i'.
+    #expect(drawn.layout.lines.count == 2)
+    let line2Decos = textLines(of: v, drawn.layout, drawn.layout.lines[1], size: 20, turn: 0, shown: drawn.shown)
+    #expect(line2Decos.count == 1 && line2Decos[0].fill == blue,
+            "line 2 ('hi') underline must carry tspan 4's blue fill with no +1 owner shift, got \(line2Decos)")
+    let line2Glyphs = drawn.layout.glyphs[drawn.layout.lines[1].glyphStart..<drawn.layout.lines[1].glyphEnd]
+    let hiStart = try #require(line2Glyphs.first?.x)
+    let hiEnd = try #require(line2Glyphs.last?.right)
+    #expect(abs(line2Decos[0].x0 - hiStart) < 1e-4 && abs(line2Decos[0].x1 - hiEnd) < 1e-4,
+            "underline must span both 'h' and 'i' (\(hiStart)...\(hiEnd)), got \(line2Decos[0].x0)...\(line2Decos[0].x1)")
 }

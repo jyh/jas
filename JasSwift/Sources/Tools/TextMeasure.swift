@@ -67,6 +67,30 @@ public func stubMeasurer(_ size: Double) -> (String) -> Double {
 /// takes the words as they are in the document.
 /// Two neighbouring ranges of one face are set as one line by this platform, so
 /// they are measured as one.
+/// Bucket per-range widths (plus per-range `spacingAfter`) into one advance per
+/// WHOLE-TEXT `Character` (row 719), so a cluster split across a style boundary
+/// (e.g. `"xe"` + bold `"\u{0301}a"`) combines into the owning letter's single
+/// slot instead of shifting every later glyph's width by one.
+private func bucketRangeWidths(
+    _ texts: [String],
+    widths: [[Double]],
+    after: [[Double]]
+) -> [Double] {
+    let whole = texts.joined()
+    let owners = wholeLetterOwners(whole)
+    var out = Array(repeating: 0.0, count: whole.count)
+    var scalarPos = 0
+    for (text, (ws, sp)) in zip(texts, zip(widths, after)) {
+        for (ch, (w, s)) in zip(text, zip(ws, sp)) {
+            if scalarPos < owners.count {
+                out[owners[scalarPos]] += w + s
+            }
+            scalarPos += ch.unicodeScalars.count
+        }
+    }
+    return out
+}
+
 public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Double = 1.0, cased: Bool = true, spacing: Double = 0.0) -> [Double] {
     var runs: [(face: RangeFace, text: String)] = []
     for t in tspans where !t.content.isEmpty {
@@ -74,9 +98,10 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Doubl
         let shown = cased ? applyTextTransform(t.textTransform ?? element.textTransform, t.fontVariant ?? element.fontVariant, t.content) : t.content
         if let last = runs.last, last.face == face { runs[runs.count - 1].text += shown } else { runs.append((face, shown)) }
     }
-    return zip(runs, spacingAfter(runs.map(\.text), spacing)).flatMap { run, after in
-        zip(letterWidths(run.text, run.face.measurer(ligatures: spacing == 0)), after).map(+)
-    }
+    let texts = runs.map(\.text)
+    let raw = runs.map { letterWidths($0.text, $0.face.measurer(ligatures: spacing == 0)) }
+    let after = spacingAfter(texts, spacing)
+    return bucketRangeWidths(texts, widths: raw, after: after)
 }
 
 /// How far on each letter of a type on a path stands from the one before it, as the
@@ -84,10 +109,12 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Doubl
 public func textPerCharWidths(_ tspans: [Tspan], element: TextPath) -> [Double] {
     let spacing = letterSpacingPx(element.letterSpacing, element.kerning, fontSize: element.fontSize)
     let shown = tspans.map { applyTextTransform($0.textTransform ?? element.textTransform, $0.fontVariant ?? element.fontVariant, $0.content) }
-    return zip(zip(tspans, shown), spacingAfter(shown, spacing)).flatMap { range, after in
-        let face = RangeFace(range.0, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle)
-        return zip(letterWidths(range.1, face.measurer()), after).map(+)
+    let raw = zip(tspans, shown).map { t, s in
+        let face = RangeFace(t, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle)
+        return letterWidths(s, face.measurer())
     }
+    let after = spacingAfter(shown, spacing)
+    return bucketRangeWidths(shown, widths: raw, after: after)
 }
 
 /// The face a range is drawn in: its own, over its element's.
@@ -158,18 +185,41 @@ public struct CaseMap {
     }
 
     public init(tspans: [Tspan], textTransform: String, fontVariant: String) {
-        var map: [(source: Int, drawn: Int)] = []
-        var source = 0, drawn = 0
+        // Row 719: map source scalar boundaries to WHOLE-TEXT drawn `Character`
+        // boundaries (never per-tspan `Character` counts), so a letter split
+        // across two tspans (e.g. `"xe"` + bold `"\u{0301}a"` or a cut flag)
+        // stays one drawn letter and never shifts later indices.
+        var wholeSource = ""
+        var wholeDrawn = ""
+        var drawnScalarAtSource: [Int] = []
+        var drawnScalar = 0
         for t in tspans {
             let tt = t.textTransform ?? textTransform
             let fv = t.fontVariant ?? fontVariant
-            for ch in t.content {
-                map.append((source, drawn))
-                source += ch.unicodeScalars.count
-                drawn += applyTextTransform(tt, fv, String(ch)).count
+            wholeSource += t.content
+            for sc in t.content.unicodeScalars {
+                drawnScalarAtSource.append(drawnScalar)
+                let transformed = applyTextTransform(tt, fv, String(sc))
+                wholeDrawn += transformed
+                drawnScalar += transformed.unicodeScalars.count
             }
         }
-        map.append((source, drawn))
+        drawnScalarAtSource.append(drawnScalar)
+
+        let drawnStarts = wholeLetterScalarStarts(wholeDrawn)
+        let totalDrawnLetters = drawnStarts.count - 1
+        var map: [(source: Int, drawn: Int)] = []
+        var srcScalar = 0
+        var dli = 0
+        for ch in wholeSource {
+            let ds = drawnScalarAtSource[srcScalar]
+            while dli < totalDrawnLetters && drawnStarts[dli] < ds {
+                dli += 1
+            }
+            map.append((srcScalar, dli))
+            srcScalar += ch.unicodeScalars.count
+        }
+        map.append((srcScalar, totalDrawnLetters))
         self.starts = map
     }
 
