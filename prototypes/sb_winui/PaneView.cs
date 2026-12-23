@@ -456,13 +456,14 @@ public sealed partial class MainWindow
             // row press focuses this one-pixel, invisible, unhittable control
             // inside the panel's host, so a key bubbles to the panel's door
             // (`PanelKeyTarget`) as from any control of the panel.
+            // A dialog has no rows, and Tab would stop here on every round.
             _paneFocus = new ContentControl
             {
                 Width = 1,
                 Height = 1,
                 Opacity = 0,
                 IsHitTestVisible = false,
-                IsTabStop = true,
+                IsTabStop = !_dialog,
                 UseSystemFocusVisuals = false,
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(
@@ -2625,6 +2626,9 @@ public sealed partial class MainWindow
                 if (PanelWire.CommitOnBlur(box.Text, box.Tag as string ?? "")) { CommitBox(box, id, leaf.Path); }
             }
             box.LostFocus += (_, _) => Blur();
+            // Tab into a box selects its text, as in a browser and on the Mac, so
+            // that typing replaces it; a press puts the caret where it lands.
+            box.GotFocus += (_, _) => { if (box.FocusState == FocusState.Keyboard) { box.SelectAll(); } };
             _blurCommits.AddOrUpdate(box, Blur);
             return box;
         }

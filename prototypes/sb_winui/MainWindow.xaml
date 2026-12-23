@@ -306,7 +306,10 @@
           is a press OUTSIDE the dialog. Dimmed for a modal dialog; clear but
           still hit-testable for a flyout, whose outside press dismisses it.
           Tab goes round inside the frame (SCHEMA.md, "Keys While a Dialog Is
-          Open"), and not on to the toolbar behind it.
+          Open"), and not on to the toolbar behind it. The scroller is the
+          dialog's own box: it has the focus when the dialog opens, and is no
+          stop of Tab once the focus has left it (`FocusDialogBox`). The close
+          box is no stop: what it does is Escape's and Cancel's.
         -->
         <Grid
             x:Name="DialogLayer"
@@ -347,11 +350,14 @@
                             Padding="6,0,6,0"
                             MinWidth="0"
                             MinHeight="0"
+                            IsTabStop="False"
                             Content="&#x2715;" />
                     </Grid>
                     <ScrollViewer
                         x:Name="DialogScroll"
                         Grid.Row="1"
+                        IsTabStop="False"
+                        UseSystemFocusVisuals="False"
                         HorizontalScrollBarVisibility="Disabled"
                         VerticalScrollBarVisibility="Auto" />
                 </Grid>

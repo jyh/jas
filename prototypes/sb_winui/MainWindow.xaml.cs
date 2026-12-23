@@ -1408,7 +1408,8 @@ public sealed partial class MainWindow : Window
         }
         // A view's width is fixed at build, so a new dialog OR a new width
         // (a pop to a parent that declares another) builds a new one.
-        if (_dialogView is null || _dialogViewId != r.Id || _dialogViewW != snap.AvailW)
+        var another = _dialogViewId != r.Id;
+        if (_dialogView is null || another || _dialogViewW != snap.AvailW)
         {
             _dialogViewW = snap.AvailW;
             _dialogView = new PaneView(this, DialogFrame, DialogScroll, snap.AvailW, r.Id, topAligned: true, dialog: true);
@@ -1442,13 +1443,27 @@ public sealed partial class MainWindow : Window
             Report($"RUSTFAIL DIALOG DRAW threw {ex.GetType().Name}: {ex.Message}");
             return;
         }
-        // Keyboard focus goes into the layer, so Escape and Tab start there. A
-        // flyout has no close box; Escape reaches the root's key handler.
-        if (first && look.TitleBar) { DialogClose.Focus(FocusState.Programmatic); }
+        // The focus follows the dialog: into one that opens, and back into the
+        // parent that a nested one leaves.
+        if (first || another) { FocusDialogBox(r.Summary); }
         var at = placed ? $"{look.Left:0.#},{look.Top:0.#}" : "centre";
         Report($"DIALOG SHOWN dialog={r.Id} depth={r.Depth} modal={(r.Modal ? "true" : "false")} avail-w={snap.AvailW} "
              + $"seq={snap.Seq} cause={snap.Cause} frame-dips={DialogFrame.ActualWidth:0}x{DialogFrame.ActualHeight:0} "
              + $"look={(look.Dim ? "modal" : "popover")} at-dips={at} opener={snap.Opener?.Widget ?? "-"}");
+    }
+
+    /// <summary>
+    /// The focus into the dialog's own box (SCHEMA.md, "Keys While a Dialog Is
+    /// Open"): Enter there is the default button's, Tab goes to the first control
+    /// and Shift+Tab to the last. It was the close box's, whose Enter is Cancel
+    /// (pressed on the Windows box, 2026-12-22). WinUI focuses only what Tab can
+    /// stop at, so the box is a stop until the focus leaves it.
+    /// </summary>
+    private void FocusDialogBox(string name)
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DialogScroll, name);
+        DialogScroll.IsTabStop = true;
+        if (!DialogScroll.Focus(FocusState.Programmatic)) { Report("RUSTFAIL DIALOG FOCUS refused by the dialog's box"); }
     }
 
     /// <summary>A registry pane's new plan was published. Draw it, on the UI thread.</summary>
@@ -1631,6 +1646,10 @@ public sealed partial class MainWindow : Window
             Close();
         };
         DialogClose.Click += (_, _) => _canvas.DialogDismiss("close-box");
+        DialogScroll.LostFocus += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, DialogScroll)) { DialogScroll.IsTabStop = false; }
+        };
         // #783: a press on a flyout's clear smoke is a press OUTSIDE it, and it
         // dismisses the flyout and does nothing else. The smoke keeps that press,
         // captured and handled, to its release, so neither half reaches beneath.
