@@ -1056,6 +1056,18 @@
       },
       "notes": "Row 328 (STATUS-flask 1116 ruling 2): the reference_point_widget kind's nine anchors, row by row, with the human label each cell is named by. Before it every port named a cell by its raw value (a screen reader heard top_left); the engine's plan now labels each cell from it, which is the Windows shell's Name."
     },
+    "workspace/tests/swatch_press.yaml": {
+      "kind": "source",
+      "required_consumers": [
+        "reference",
+        "rust",
+        "swift"
+      ],
+      "port_symmetry": true,
+      "checker": null,
+      "checker_gap": "when a swatch is a button is a shell's rule, which the bundle cannot know: each side's own arm asks the cases, and the reference's test asks the bundle's swatches under the same law",
+      "notes": "Row 752: SCHEMA.md's 'A swatch that is pressed'. Two answers a case, button and stop; the Windows shell reads the plan's row and has its own arm."
+    },
     "workspace/tests/leaf_name_kinds.yaml": {
       "kind": "source",
       "required_consumers": [
