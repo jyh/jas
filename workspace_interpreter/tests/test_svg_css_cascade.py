@@ -22,11 +22,11 @@ def test_svg_css_cascade_corpus():
 
 
 def test_svg_css_geometry_corpus():
-    _each_twin(GEOMETRY_PATH, 69)
+    _each_twin(GEOMETRY_PATH, 101)
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 234)
+    _each_twin(SPELLINGS_PATH, 242)
 
 
 def test_color_from_hex_rejects_short_and_multi_hash():
@@ -37,7 +37,7 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 
 def test_svg_css_transform_corpus():
-    _each_twin(TRANSFORM_PATH, 107)
+    _each_twin(TRANSFORM_PATH, 115)
 
 
 def _in_family(attribute):

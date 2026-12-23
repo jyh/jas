@@ -535,6 +535,46 @@
       "name": "use_group_second_child_transform_inherit",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><g id=\"sg\"><rect width=\"5\" height=\"20\"/><rect width=\"20\" height=\"20\" style=\"transform:inherit\"/></g></defs><use href=\"#sg\" transform=\"translate(10,0)\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs></defs><g transform=\"translate(10,0)\"><g><rect width=\"5\" height=\"20\"/><rect width=\"20\" height=\"20\"/></g></g></svg>"
+    },
+    {
+      "name": "transform_translate_vw_vh",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" style=\"transform:translate(10vw,10vh)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" transform=\"translate(20,10)\"/></svg>"
+    },
+    {
+      "name": "transform_translate_calc",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" style=\"transform:translate(calc(5px + 15px), calc(20px / 2))\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" transform=\"translate(20,10)\"/></svg>"
+    },
+    {
+      "name": "transform_translatex_calc_pct_fill_box",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" style=\"transform-box:fill-box;transform:translateX(calc(50% + 10px))\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" transform=\"translate(20,0)\"/></svg>"
+    },
+    {
+      "name": "transform_rotate_calc_mul",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"30\" y=\"30\" width=\"20\" height=\"20\" style=\"transform:rotate(calc(15deg * 2))\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"30\" y=\"30\" width=\"20\" height=\"20\" transform=\"rotate(30)\"/></svg>"
+    },
+    {
+      "name": "transform_rotate_calc_turn_sub_deg",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"30\" y=\"30\" width=\"20\" height=\"20\" style=\"transform:rotate(calc(0.25turn - 45deg))\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"30\" y=\"30\" width=\"20\" height=\"20\" transform=\"rotate(45)\"/></svg>"
+    },
+    {
+      "name": "transform_skewx_calc",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"30\" y=\"30\" width=\"20\" height=\"20\" style=\"transform:skewX(calc(10deg + 5deg))\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"30\" y=\"30\" width=\"20\" height=\"20\" transform=\"skewX(15)\"/></svg>"
+    },
+    {
+      "name": "transform_scale_calc",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" style=\"transform:scale(calc(1 + 0.5), calc(4 / 2))\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" transform=\"scale(1.5,2)\"/></svg>"
+    },
+    {
+      "name": "transform_origin_calc",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"20\" y=\"20\" width=\"20\" height=\"20\" style=\"transform-origin:calc(10px + 20px) calc(15px * 2);transform:rotate(90deg)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"20\" y=\"20\" width=\"20\" height=\"20\" transform=\"rotate(90,30,30)\"/></svg>"
     }
   ]
 }

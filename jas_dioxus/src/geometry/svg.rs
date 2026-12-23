@@ -2861,6 +2861,8 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             node: &FlatNode,
             nodes: &[FlatNode],
             root_font: f64,
+            root_vw: f64,
+            root_vh: f64,
             outcome: &mut FlattenOutcome,
         ) -> UndoOpened {
             let attrs = &node.attrs;
@@ -2882,7 +2884,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                     .map(|s| s.trim())
                     .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
                 {
-                    self.inherited.entry(attr).or_default().push(foreign::carried(attr, v, node.font, root_font));
+                    self.inherited.entry(attr).or_default().push(foreign::carried(attr, v, node.font, root_font, root_vw, root_vh));
                     pushed_attrs.push(attr);
                 }
             }
@@ -2981,13 +2983,13 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             self.clip_path = undo.prev_clip_path;
         }
 
-        fn apply_to(&self, attrs: &mut HashMap<String, String>, font: f64, root_font: f64, outcome: &mut FlattenOutcome) {
+        fn apply_to(&self, attrs: &mut HashMap<String, String>, font: f64, root_font: f64, root_vw: f64, root_vh: f64, outcome: &mut FlattenOutcome) {
             if self.is_empty() {
                 return;
             }
             if self.inherited.get("font-size").is_some_and(|s| !s.is_empty()) {
                 if let Some(own) = attrs.get_mut("font-size") {
-                    *own = foreign::carried("font-size", own, font, root_font);
+                    *own = foreign::carried("font-size", own, font, root_font, root_vw, root_vh);
                 }
             }
             let had_own_tf = attrs.get("transform").is_some_and(|s| !s.trim().is_empty());
@@ -3062,12 +3064,14 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
 
     // 1. Move XmlNode tree into flat pre-order arena (parent index < child index).
     foreign::open_font(root);
-    let root_font = foreign::own_size(&root.attrs, 16.0, 16.0);
+    let (init_vw, init_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
+    let root_font = foreign::own_size(&root.attrs, 16.0, 16.0, init_vw, init_vh);
+    let (root_vw, root_vh) = foreign::root_viewport_size(&root.attrs, root_font);
     let root_vp = match foreign::view_box(root) {
         Some([_, _, w, h]) => (w, h),
         None => (
-            root.attrs.get("width").and_then(|v| foreign::length(v, 300.0, root_font, root_font)).unwrap_or(300.0),
-            root.attrs.get("height").and_then(|v| foreign::length(v, 150.0, root_font, root_font)).unwrap_or(150.0),
+            root.attrs.get("width").and_then(|v| foreign::length_vp(v, 300.0, root_font, root_font, root_vw, root_vh, true)).unwrap_or(300.0),
+            root.attrs.get("height").and_then(|v| foreign::length_vp(v, 150.0, root_font, root_font, root_vw, root_vh, true)).unwrap_or(150.0),
         ),
     };
     let owned_root = std::mem::replace(
@@ -3090,11 +3094,11 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         if depth > 0 {
             foreign::open_font(&mut node);
             if matches!(local.as_str(), "defs" | "symbol") { font = f64::NAN; }
-            font = foreign::own_size(&node.attrs, font, root_font);
+            font = foreign::own_size(&node.attrs, font, root_font, root_vw, root_vh);
         }
         let (svg_vp_tf, child_vp_w, child_vp_h, svg_clips) = if local == "svg" && depth > 0 {
             let known = if font.is_finite() { font } else { root_font };
-            let (tf, cw, ch, _) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, known, root_font);
+            let (tf, cw, ch, _) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, known, root_font, root_vw, root_vh);
             (tf, cw, ch, nested_svg_clips(&node.attrs, &style_map))
         } else {
             (None, vp_w, vp_h, false)
@@ -3234,6 +3238,8 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     fn build_flattened_subtree(
         nodes: &[FlatNode],
         root_font: f64,
+        root_vw: f64,
+        root_vh: f64,
         start_idx: usize,
         strip_descendant_ids: bool,
         budget: &mut usize,
@@ -3254,7 +3260,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 Step::Enter(idx) => {
                     let is_root = idx == start_idx;
                     if !is_root && nodes[idx].open {
-                        let undo = carry.push_opened(&nodes[idx], nodes, root_font, outcome);
+                        let undo = carry.push_opened(&nodes[idx], nodes, root_font, root_vw, root_vh, outcome);
                         work.push(Step::ExitOpened { undo });
                         for &c in nodes[idx].children.iter().rev() {
                             work.push(Step::Enter(c));
@@ -3278,7 +3284,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                                 attrs.remove("id");
                             }
                             if !is_non_visual_tag(&nodes[idx].local) {
-                                carry.apply_to(&mut attrs, nodes[idx].font, root_font, outcome);
+                                carry.apply_to(&mut attrs, nodes[idx].font, root_font, root_vw, root_vh, outcome);
                             }
                         }
                         let prev_carry = std::mem::replace(&mut carry, Carry::new());
@@ -3323,7 +3329,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 if let Some(id) = nodes[i].attrs.get("id") {
                     if use_targets.contains(id) {
                         if let Some(cloned) =
-                            build_flattened_subtree(&nodes, root_font, i, true, &mut clone_budget, &mut dummy_outcome)
+                            build_flattened_subtree(&nodes, root_font, root_vw, root_vh, i, true, &mut clone_budget, &mut dummy_outcome)
                         {
                             stashed_defs.push(cloned);
                         }
@@ -3340,7 +3346,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     };
     let mut live_budget = usize::MAX;
     let mut rebuilt =
-        build_flattened_subtree(&nodes, root_font, 0, false, &mut live_budget, &mut outcome).unwrap();
+        build_flattened_subtree(&nodes, root_font, root_vw, root_vh, 0, false, &mut live_budget, &mut outcome).unwrap();
 
     // 7. Attach stashed <use> target groups to a <defs> at index 0 so
     //    `open_uses` resolves them before any mutated live element carrying
@@ -3927,7 +3933,8 @@ fn get_s<'a>(node: &'a XmlNode, name: &str, default: &'a str) -> &'a str {
 }
 
 /// Split an SVG comma-or-whitespace separated token list (`stroke-dasharray`),
-/// refusing leading, trailing, or consecutive commas (`10,,5`, `10,5,`, `,10,5`).
+/// refusing leading, trailing, or consecutive commas (`10,,5`, `10,5,`, `,10,5`),
+/// while keeping parenthesized expressions like `calc(10px + 5px)` intact.
 pub(super) fn split_comma_wsp(raw: &str) -> Option<Vec<&str>> {
     let mut s = trim_svg_ws(raw);
     if s.is_empty() {
@@ -3938,10 +3945,22 @@ pub(super) fn split_comma_wsp(raw: &str) -> Option<Vec<&str>> {
     }
     let mut out = Vec::new();
     while !s.is_empty() {
-        let end = s
-            .find(|c: char| c == ',' || matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r'))
-            .unwrap_or(s.len());
-        if end == 0 {
+        let mut depth = 0usize;
+        let mut end = s.len();
+        for (idx, b) in s.bytes().enumerate() {
+            if b == b'(' {
+                depth += 1;
+            } else if b == b')' {
+                if depth == 0 {
+                    return None;
+                }
+                depth -= 1;
+            } else if depth == 0 && (b == b',' || matches!(b, b' ' | b'\t' | b'\n' | 0x0C | b'\r')) {
+                end = idx;
+                break;
+            }
+        }
+        if depth != 0 || end == 0 {
             return None;
         }
         out.push(&s[..end]);
@@ -6169,11 +6188,26 @@ fn parse_css_path_d(raw: &str) -> Option<String> {
     read_path_d(&out).1.then_some(out)
 }
 
-/// Validate a CSS geometry length (number with optional unit directly attached;
-/// no whitespace between number and unit). Rejects negative values when
-/// `non_negative` is true.
-fn is_valid_css_geometry_length(raw: &str, non_negative: bool) -> bool {
+/// Validate a CSS geometry length (number with optional unit directly attached,
+/// or a valid `calc(...)` expression). Rejects bare negative values when
+/// `non_negative` is true; negative `calc(...)` results clamp to 0 at use time.
+fn is_valid_css_geometry_length(raw: &str, non_negative: bool, calc_allow_unitless: bool) -> bool {
     let s = trim_svg_ws(raw);
+    if foreign::is_css_calc(s) {
+        return foreign::eval_css_calc(
+            s,
+            foreign::CalcMode::Length,
+            100.0,
+            16.0,
+            16.0,
+            100.0,
+            100.0,
+            calc_allow_unitless,
+            true,
+            false,
+        )
+        .is_some();
+    }
     let b = s.as_bytes();
     let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
     let int_start = i;
@@ -6198,26 +6232,33 @@ fn is_valid_css_geometry_length(raw: &str, non_negative: bool) -> bool {
     let unit = &s[i..];
     matches!(
         unit.to_ascii_lowercase().as_str(),
-        "" | "px" | "in" | "cm" | "mm" | "q" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%"
+        "" | "px" | "in" | "cm" | "mm" | "q" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "vw" | "vh" | "vmin" | "vmax" | "%"
     )
 }
 
 /// Validate and normalize one CSS geometry property value for `node.attrs`.
-fn resolve_css_geometry_value(prop: &str, raw: &str) -> Option<String> {
+fn resolve_css_geometry_value(prop: &str, raw: &str, parent_geom: &HashMap<String, String>) -> Option<String> {
     let s = trim_svg_ws(raw);
-    // None of the ten is handed down, so `unset` and `revert` are the first value
-    // too. `inherit` asks for the parent's and is not read.
-    if matches!(s.to_ascii_lowercase().as_str(), "initial" | "unset" | "revert") {
+    let low = s.to_ascii_lowercase();
+    if low == "inherit" {
+        if let Some(inherited) = parent_geom.get(prop) {
+            return Some(inherited.clone());
+        }
+        return Some(match prop { "d" => "", "x" | "y" | "cx" | "cy" | "r" => "0", _ => "auto" }.to_string());
+    }
+    // None of the ten is handed down, so `unset` and `revert` are the initial value too.
+    if matches!(low.as_str(), "initial" | "unset" | "revert") {
         return Some(match prop { "d" => "", "x" | "y" | "cx" | "cy" | "r" => "0", _ => "auto" }.to_string());
     }
     if prop == "d" {
         return parse_css_path_d(s);
     }
-    if matches!(prop, "width" | "height" | "rx" | "ry") && s.eq_ignore_ascii_case("auto") {
+    if matches!(prop, "width" | "height" | "rx" | "ry") && low == "auto" {
         return Some("auto".to_string());
     }
     let non_negative = matches!(prop, "width" | "height" | "r" | "rx" | "ry");
-    if is_valid_css_geometry_length(s, non_negative) {
+    let calc_allow_unitless = !matches!(prop, "width" | "height");
+    if is_valid_css_geometry_length(s, non_negative, calc_allow_unitless) {
         Some(s.to_string())
     } else {
         None
@@ -6576,7 +6617,7 @@ fn is_valid_css_dasharray(raw: &str) -> bool {
     if s.is_empty() { return false; }
     if s.eq_ignore_ascii_case("none") { return true; }
     let Some(toks) = split_comma_wsp(s) else { return false };
-    !toks.is_empty() && toks.into_iter().all(|t| is_valid_css_geometry_length(t, true))
+    !toks.is_empty() && toks.into_iter().all(|t| is_valid_css_geometry_length(t, true, true))
 }
 
 fn is_valid_css_font_weight(raw: &str) -> bool {
@@ -6887,8 +6928,8 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
                 Some(s.to_string())
             }
         }
-        "stroke-width" => is_valid_css_geometry_length(s, true).then(|| s.to_string()),
-        "stroke-dashoffset" => is_valid_css_geometry_length(s, false).then(|| s.to_string()),
+        "stroke-width" => is_valid_css_geometry_length(s, true, true).then(|| s.to_string()),
+        "stroke-dashoffset" => is_valid_css_geometry_length(s, false, true).then(|| s.to_string()),
         "stroke-miterlimit" => parse_svg_number_strict(s).filter(|&v| v >= 0.0).map(|_| s.to_string()),
         "stroke-dasharray" => {
             if low == "none" { Some("none".to_string()) }
@@ -6905,14 +6946,14 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             ) {
                 Some(low)
             } else {
-                is_valid_css_geometry_length(s, true).then(|| s.to_string())
+                is_valid_css_geometry_length(s, true, true).then(|| s.to_string())
             }
         }
         "font-weight" => is_valid_css_font_weight(s).then_some(low),
         "font-style" => is_valid_css_font_style(s).then_some(low),
         "letter-spacing" | "word-spacing" => {
             if low == "normal" { Some("normal".to_string()) }
-            else { is_valid_css_geometry_length(s, false).then(|| s.to_string()) }
+            else { is_valid_css_geometry_length(s, false, true).then(|| s.to_string()) }
         }
         "text-anchor" => matches!(low.as_str(), "start" | "middle" | "end").then_some(low),
         "text-decoration" => parse_css_text_decoration(s, is_css),
@@ -6923,7 +6964,7 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
         ).then_some(low),
         "baseline-shift" => {
             if matches!(low.as_str(), "baseline" | "sub" | "super") { Some(low) }
-            else { is_valid_css_geometry_length(s, false).then(|| s.to_string()) }
+            else { is_valid_css_geometry_length(s, false, true).then(|| s.to_string()) }
         }
         "dominant-baseline" => matches!(
             low.as_str(),
@@ -6970,16 +7011,24 @@ fn collect_style_text(root: &XmlNode, out: &mut String) {
     }
 }
 
-fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement], outermost: bool) -> Option<CssElement> {
+#[allow(clippy::too_many_arguments)]
+fn apply_css_node(
+    node: &mut XmlNode,
+    rules: &[CssRule],
+    above: &[CssElement],
+    outermost: bool,
+    parent_geom: &HashMap<String, String>,
+    parent_font: f64,
+    root_font: &mut f64,
+    root_vw: &mut f64,
+    root_vh: &mut f64,
+) -> (Option<CssElement>, HashMap<String, String>, f64) {
     let tag = strip_ns(&node.tag).to_string();
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
         if GEOMETRY_PROPERTIES.contains(&prop) {
-            if !css_geometry_applies(&tag, prop, outermost) {
-                return;
-            }
-            let Some(norm) = resolve_css_geometry_value(prop, value) else {
+            let Some(norm) = resolve_css_geometry_value(prop, value, parent_geom) else {
                 return;
             };
             let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
@@ -7028,20 +7077,72 @@ fn apply_css_node(node: &mut XmlNode, rules: &[CssRule], above: &[CssElement], o
             offer(&d.prop, (tier, 0, 0, i), &d.value);
         }
     }
+
+    // Compute this element's font-size so font-relative geometry lengths
+    // inherited by children resolve against the parent's font-size (Chrome 159).
+    let fs_raw = winners
+        .get("font-size")
+        .map(|(_, v)| v.as_str())
+        .or_else(|| node.attrs.get("font-size").map(String::as_str));
+    let my_font = if let Some(raw) = fs_raw {
+        let low = trim_svg_ws(raw).to_ascii_lowercase();
+        if matches!(low.as_str(), "inherit" | "unset" | "revert") {
+            parent_font
+        } else {
+            foreign::font_size_vp(raw, parent_font, *root_font, *root_vw, *root_vh).unwrap_or(parent_font)
+        }
+    } else {
+        parent_font
+    };
+    if outermost {
+        *root_font = my_font;
+    }
+
+    let mut my_geom: HashMap<String, String> = HashMap::new();
+    for &gprop in GEOMETRY_PROPERTIES {
+        if css_geometry_applies(&tag, gprop, outermost) {
+            if let Some(v) = node.attrs.get(gprop) {
+                my_geom.insert(gprop.to_string(), v.clone());
+            }
+        }
+    }
+
     for (prop, (_, value)) in winners {
-        let dest = match prop.as_str() {
-            "transform" => foreign::CSS_TRANSFORM_ATTR.to_string(),
-            "transform-origin" => foreign::CSS_TRANSFORM_ORIGIN_ATTR.to_string(),
-            "transform-box" => foreign::CSS_TRANSFORM_BOX_ATTR.to_string(),
-            _ => prop,
-        };
-        node.attrs.insert(dest, value);
+        if GEOMETRY_PROPERTIES.contains(&prop.as_str()) {
+            let mut resolved_geom = value.clone();
+            if prop != "d" && value != "auto" {
+                let low = value.to_ascii_lowercase();
+                if low.contains("em") || low.contains("ex") || low.contains("ch") {
+                    let non_neg = matches!(prop.as_str(), "width" | "height" | "r" | "rx" | "ry");
+                    if let Some(px) = foreign::length_vp(&value, f64::NAN, my_font, *root_font, *root_vw, *root_vh, non_neg) {
+                        resolved_geom = px.to_string();
+                    }
+                }
+            }
+            my_geom.insert(prop.clone(), resolved_geom);
+            if css_geometry_applies(&tag, &prop, outermost) {
+                node.attrs.insert(prop, value);
+            }
+        } else {
+            let dest = match prop.as_str() {
+                "transform" => foreign::CSS_TRANSFORM_ATTR.to_string(),
+                "transform-origin" => foreign::CSS_TRANSFORM_ORIGIN_ATTR.to_string(),
+                "transform-box" => foreign::CSS_TRANSFORM_BOX_ATTR.to_string(),
+                _ => prop,
+            };
+            node.attrs.insert(dest, value);
+        }
+    }
+    if outermost {
+        let (vw, vh) = foreign::root_viewport_size(&node.attrs, *root_font);
+        *root_vw = vw;
+        *root_vh = vh;
     }
     // A word of CSS is the same word in capitals.
     for p in ["display", "visibility", "mix-blend-mode"] {
         if let Some(v) = node.attrs.get_mut(p) { v.make_ascii_lowercase(); }
     }
-    me
+    (me, my_geom, my_font)
 }
 
 fn apply_css(root: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>) {
@@ -7049,6 +7150,12 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
         Enter(XmlNode),
         Exit { pushed_above: bool },
     }
+
+    let (mut root_vw, mut root_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
+    let mut root_font = 16.0;
+    let empty_geom: HashMap<String, String> = HashMap::new();
+    let mut geom_stack: Vec<HashMap<String, String>> = Vec::new();
+    let mut font_stack: Vec<f64> = Vec::new();
 
     let owned = std::mem::replace(
         root,
@@ -7060,12 +7167,28 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
     while let Some(step) = work.pop() {
         match step {
             Step::Enter(mut node) => {
-                let pushed_above = if let Some(me) = apply_css_node(&mut node, rules, above, out_stack.is_empty()) {
-                    above.push(me);
+                let outermost = out_stack.is_empty();
+                let parent_geom = geom_stack.last().unwrap_or(&empty_geom);
+                let parent_font = font_stack.last().copied().unwrap_or(16.0);
+                let (me, my_geom, my_font) = apply_css_node(
+                    &mut node,
+                    rules,
+                    above,
+                    outermost,
+                    parent_geom,
+                    parent_font,
+                    &mut root_font,
+                    &mut root_vw,
+                    &mut root_vh,
+                );
+                let pushed_above = if let Some(m) = me {
+                    above.push(m);
                     true
                 } else {
                     false
                 };
+                geom_stack.push(my_geom);
+                font_stack.push(my_font);
                 let children = std::mem::take(&mut node.children);
                 out_stack.push(node);
                 work.push(Step::Exit { pushed_above });
@@ -7074,6 +7197,8 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], above: &mut Vec<CssElement>)
                 }
             }
             Step::Exit { pushed_above } => {
+                geom_stack.pop();
+                font_stack.pop();
                 if pushed_above {
                     above.pop();
                 }
@@ -12784,7 +12909,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 234);
+        assert!(cases.len() >= 242);
         each_twin(cases);
     }
 
@@ -12827,7 +12952,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 107);
+        assert!(cases.len() >= 115);
         each_twin(cases);
     }
 
@@ -12859,7 +12984,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_geometry.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_geometry.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 69);
+        assert!(cases.len() >= 101);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

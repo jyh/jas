@@ -1667,9 +1667,16 @@ def _split_comma_wsp(raw: str) -> list[str] | None:
     i = 0
     while i < n:
         start = i
-        while i < n and s[i] not in (",", " ", "\t", "\n", "\f", "\r"):
+        paren = 0
+        while i < n and (paren > 0 or s[i] not in (",", " ", "\t", "\n", "\f", "\r")):
+            if s[i] == "(":
+                paren += 1
+            elif s[i] == ")":
+                if paren == 0:
+                    return None
+                paren -= 1
             i += 1
-        if i == start:
+        if paren != 0 or i == start:
             return None
         out.append(s[start:i])
         while i < n and s[i] in (" ", "\t", "\n", "\f", "\r"):
@@ -4586,14 +4593,292 @@ def _flatten_nested_svg_clips(attrib: dict[str, str], style_map: dict[str, str] 
     return not (ov is not None and ov.strip().lower() in ("visible", "auto"))
 
 
+_CALC_DIM_NUM = 0
+_CALC_DIM_LEN = 1
+_CALC_DIM_ANG = 2
+
+
+def _eval_css_calc(
+    raw: str,
+    *,
+    mode: str,
+    whole: float = 0.0,
+    font: float = 16.0,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
+    allow_unitless: bool = False,
+    allow_pct: bool = True,
+    pct_as_number: bool = False,
+) -> float | None:
+    """Evaluate a CSS `calc(...)` expression (CSS Values & Units 4).
+    `mode` is `'length'`, `'angle'`, or `'number'`.
+    Mirrors Rust `eval_css_calc` and Swift `evalCssCalc`."""
+    s = _trim_svg_ws(raw)
+    if len(s) < 6 or s[:5].lower() != "calc(" or not s.endswith(")"):
+        return None
+    buf = s[5:-1]
+    n = len(buf)
+    pos = [0]
+
+    def skip_ws() -> bool:
+        start = pos[0]
+        while pos[0] < n and buf[pos[0]] in (" ", "\t", "\n", "\r", "\f"):
+            pos[0] += 1
+        return pos[0] > start
+
+    def resolve_unit(v: float, unit: str) -> tuple[float, int] | None:
+        if unit == "":
+            return (v, _CALC_DIM_NUM)
+        if mode == "length":
+            if unit == "%":
+                if not allow_pct or not math.isfinite(whole):
+                    return None
+                out = v * whole / 100.0
+                return (out, _CALC_DIM_LEN) if math.isfinite(out) else None
+            u = unit.lower()
+            if u == "px":
+                out = v
+            elif u == "in":
+                out = v * 96.0
+            elif u == "cm":
+                out = v * (96.0 / 2.54)
+            elif u == "mm":
+                out = v * (96.0 / 25.4)
+            elif u == "q":
+                out = v * (96.0 / 101.6)
+            elif u == "pt":
+                out = v * (96.0 / 72.0)
+            elif u == "pc":
+                out = v * 16.0
+            elif u == "em":
+                out = v * font
+            elif u == "rem":
+                out = v * root_font
+            elif u in ("ex", "ch"):
+                out = v * (font * 0.5)
+            elif u == "vw":
+                out = v * root_vw / 100.0
+            elif u == "vh":
+                out = v * root_vh / 100.0
+            elif u == "vmin":
+                out = v * min(root_vw, root_vh) / 100.0
+            elif u == "vmax":
+                out = v * max(root_vw, root_vh) / 100.0
+            else:
+                return None
+            return (out, _CALC_DIM_LEN) if math.isfinite(out) else None
+        if mode == "angle":
+            u = unit.lower()
+            if u == "deg":
+                out = v
+            elif u == "grad":
+                out = v * 0.9
+            elif u == "rad":
+                out = v * (180.0 / math.pi)
+            elif u == "turn":
+                out = v * 360.0
+            else:
+                return None
+            return (out, _CALC_DIM_ANG) if math.isfinite(out) else None
+        if mode == "number":
+            if unit == "%" and pct_as_number:
+                out = v / 100.0
+                return (out, _CALC_DIM_NUM) if math.isfinite(out) else None
+            return None
+        return None
+
+    def parse_factor(depth: int) -> tuple[float, int] | None:
+        if depth > 32:
+            return None
+        skip_ws()
+        i = pos[0]
+        if i >= n:
+            return None
+        if i + 5 <= n and buf[i:i + 5].lower() == "calc(":
+            pos[0] = i + 5
+            res = parse_expr(depth + 1)
+            skip_ws()
+            if res is None or pos[0] >= n or buf[pos[0]] != ")":
+                return None
+            pos[0] += 1
+            return res
+        if buf[i] == "(":
+            pos[0] = i + 1
+            res = parse_expr(depth + 1)
+            skip_ws()
+            if res is None or pos[0] >= n or buf[pos[0]] != ")":
+                return None
+            pos[0] += 1
+            return res
+        num_start = i
+        if i < n and buf[i] in "+-":
+            i += 1
+        int_start = i
+        while i < n and "0" <= buf[i] <= "9":
+            i += 1
+        has_digits = i > int_start
+        if i < n and buf[i] == ".":
+            i += 1
+            frac_start = i
+            while i < n and "0" <= buf[i] <= "9":
+                i += 1
+            has_digits = has_digits or (i > frac_start)
+        if not has_digits:
+            return None
+        if i < n and buf[i] in "eE":
+            j = i + 1
+            if j < n and buf[j] in "+-":
+                j += 1
+            exp_start = j
+            while j < n and "0" <= buf[j] <= "9":
+                j += 1
+            if j > exp_start:
+                i = j
+        v = _parse_svg_number_strict(buf[num_start:i])
+        if v is None:
+            return None
+        unit_start = i
+        if i < n and buf[i] == "%":
+            i += 1
+        else:
+            while i < n and buf[i].isascii() and buf[i].isalpha():
+                i += 1
+        unit = buf[unit_start:i]
+        pos[0] = i
+        return resolve_unit(v, unit)
+
+    def parse_term(depth: int) -> tuple[float, int] | None:
+        lhs = parse_factor(depth)
+        if lhs is None:
+            return None
+        while True:
+            saved = pos[0]
+            skip_ws()
+            if pos[0] < n and buf[pos[0]] in "*/":
+                op = buf[pos[0]]
+                pos[0] += 1
+                rhs = parse_factor(depth)
+                if rhs is None:
+                    return None
+                if op == "*":
+                    if lhs[1] == _CALC_DIM_NUM:
+                        val, dim = lhs[0] * rhs[0], rhs[1]
+                    elif rhs[1] == _CALC_DIM_NUM:
+                        val, dim = lhs[0] * rhs[0], lhs[1]
+                    else:
+                        return None
+                else:
+                    if rhs[0] == 0.0 or not math.isfinite(rhs[0]):
+                        return None
+                    if rhs[1] == _CALC_DIM_NUM:
+                        val, dim = lhs[0] / rhs[0], lhs[1]
+                    elif lhs[1] == rhs[1]:
+                        val, dim = lhs[0] / rhs[0], _CALC_DIM_NUM
+                    else:
+                        return None
+                if not math.isfinite(val):
+                    return None
+                lhs = (val, dim)
+            else:
+                pos[0] = saved
+                break
+        return lhs
+
+    def parse_expr(depth: int) -> tuple[float, int] | None:
+        lhs = parse_term(depth)
+        if lhs is None:
+            return None
+        while True:
+            saved = pos[0]
+            had_ws_before = skip_ws()
+            if pos[0] < n and buf[pos[0]] in "+-":
+                if not had_ws_before:
+                    return None
+                op = buf[pos[0]]
+                pos[0] += 1
+                if not skip_ws():
+                    return None
+                rhs = parse_term(depth)
+                if rhs is None or lhs[1] != rhs[1]:
+                    return None
+                val = (lhs[0] + rhs[0]) if op == "+" else (lhs[0] - rhs[0])
+                if not math.isfinite(val):
+                    return None
+                lhs = (val, lhs[1])
+            else:
+                pos[0] = saved
+                break
+        return lhs
+
+    res = parse_expr(0)
+    skip_ws()
+    if res is None or pos[0] != n:
+        return None
+    val, dim = res
+    if not math.isfinite(val):
+        return None
+    if mode == "length":
+        if dim == _CALC_DIM_LEN or (dim == _CALC_DIM_NUM and allow_unitless):
+            return val
+        return None
+    if mode == "angle":
+        return val if dim == _CALC_DIM_ANG else None
+    if mode == "number":
+        return val if dim == _CALC_DIM_NUM else None
+    return None
+
+
+def _is_css_calc(raw: str) -> bool:
+    s = _trim_svg_ws(raw)
+    return len(s) >= 6 and s[:5].lower() == "calc(" and s.endswith(")")
+
+
+def _root_viewport_size(root_attrib: dict[str, str], root_font: float) -> tuple[float, float]:
+    """Compute the document's CSS viewport `(vw*100, vh*100)` from the root `<svg>`:
+    explicit non-% `width`/`height` take precedence over `viewBox`, falling back to
+    `viewBox` dimensions, then `300x150` (matching Chrome 159)."""
+    vb = _flatten_view_box(root_attrib)
+    fb_w = vb[2] if vb is not None else 300.0
+    fb_h = vb[3] if vb is not None else 150.0
+    raw_w = root_attrib.get("width")
+    raw_h = root_attrib.get("height")
+    w = _flatten_svg_length_px(raw_w, math.nan, root_font, root_font, fb_w, fb_h) if raw_w is not None else None
+    h = _flatten_svg_length_px(raw_h, math.nan, root_font, root_font, fb_w, fb_h) if raw_h is not None else None
+    return (w if (w is not None and w > 0.0) else fb_w, h if (h is not None and h > 0.0) else fb_h)
+
+
 def _flatten_svg_length_px(
-    raw: str | None, whole: float, font: float = 16.0, root_font: float | None = None
+    raw: str | None,
+    whole: float,
+    font: float = 16.0,
+    root_font: float | None = None,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
+    *,
+    clamp_non_neg: bool = False,
 ) -> float | None:
     if raw is None:
         return None
     s = _trim_svg_ws(raw)
     if not s:
         return None
+    rf = font if root_font is None else root_font
+    if _is_css_calc(s):
+        out = _eval_css_calc(
+            s,
+            mode="length",
+            whole=whole,
+            font=font,
+            root_font=rf,
+            root_vw=root_vw,
+            root_vh=root_vh,
+            allow_unitless=True,
+            allow_pct=math.isfinite(whole),
+        )
+        if out is None:
+            return None
+        return max(0.0, out) if clamp_non_neg else out
     m = re.fullmatch(r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)([ \t\n\x0c\r]*)([a-zA-Z%]*)", s)
     if not m:
         return None
@@ -4604,7 +4889,6 @@ def _flatten_svg_length_px(
     unit = m.group(3).lower()
     if sep and unit:
         return None
-    rf = font if root_font is None else root_font
     if unit == "%":
         out = v * whole / 100.0
         return out if math.isfinite(out) else None
@@ -4616,6 +4900,18 @@ def _flatten_svg_length_px(
         return out if math.isfinite(out) else None
     if unit in ("ex", "ch"):
         out = v * font * 0.5
+        return out if math.isfinite(out) else None
+    if unit == "vw":
+        out = v * root_vw / 100.0
+        return out if math.isfinite(out) else None
+    if unit == "vh":
+        out = v * root_vh / 100.0
+        return out if math.isfinite(out) else None
+    if unit == "vmin":
+        out = v * min(root_vw, root_vh) / 100.0
+        return out if math.isfinite(out) else None
+    if unit == "vmax":
+        out = v * max(root_vw, root_vh) / 100.0
         return out if math.isfinite(out) else None
     per = {
         "": 1.0,
@@ -4638,10 +4934,16 @@ def _flatten_view_box(attrib: dict[str, str]) -> tuple[float, float, float, floa
 
 
 def _flatten_inner_svg_viewport(
-    attrib: dict[str, str], parent_w: float, parent_h: float, font: float = 16.0, root_font: float = 16.0
+    attrib: dict[str, str],
+    parent_w: float,
+    parent_h: float,
+    font: float = 16.0,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> tuple[str | None, float, float, tuple[float, float, float, float] | None]:
     def side(prop: str, whole: float, default: float) -> float:
-        val = _flatten_svg_length_px(attrib.get(prop), whole, font, root_font)
+        val = _flatten_svg_length_px(attrib.get(prop), whole, font, root_font, root_vw, root_vh)
         return val if val is not None else default
 
     x = side("x", parent_w, 0.0)
@@ -4769,8 +5071,26 @@ def _split_css_number_and_unit(raw: str) -> tuple[float, str] | None:
 
 
 def _parse_css_length_or_pct(
-    raw: str, whole: float, font: float, allow_unitless: bool, root_font: float = 16.0
+    raw: str,
+    whole: float,
+    font: float,
+    allow_unitless: bool,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> float | None:
+    if _is_css_calc(raw):
+        return _eval_css_calc(
+            raw,
+            mode="length",
+            whole=whole,
+            font=font,
+            root_font=root_font,
+            root_vw=root_vw,
+            root_vh=root_vh,
+            allow_unitless=allow_unitless,
+            allow_pct=True,
+        )
     parsed = _split_css_number_and_unit(raw)
     if parsed is None:
         return None
@@ -4803,21 +5123,48 @@ def _parse_css_length_or_pct(
         out = v * root_font
     elif u in ("ex", "ch"):
         out = v * (font / 2.0)
+    elif u == "vw":
+        out = v * root_vw / 100.0
+    elif u == "vh":
+        out = v * root_vh / 100.0
+    elif u == "vmin":
+        out = v * min(root_vw, root_vh) / 100.0
+    elif u == "vmax":
+        out = v * max(root_vw, root_vh) / 100.0
     else:
         return None
     return out if math.isfinite(out) else None
 
 
 def _parse_css_length_only(
-    raw: str, font: float, allow_unitless: bool, root_font: float = 16.0
+    raw: str,
+    font: float,
+    allow_unitless: bool,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> float | None:
+    if _is_css_calc(raw):
+        return _eval_css_calc(
+            raw,
+            mode="length",
+            whole=0.0,
+            font=font,
+            root_font=root_font,
+            root_vw=root_vw,
+            root_vh=root_vh,
+            allow_unitless=allow_unitless,
+            allow_pct=False,
+        )
     parsed = _split_css_number_and_unit(raw)
     if parsed is None or parsed[1] == "%":
         return None
-    return _parse_css_length_or_pct(raw, 0.0, font, allow_unitless, root_font)
+    return _parse_css_length_or_pct(raw, 0.0, font, allow_unitless, root_font, root_vw, root_vh)
 
 
 def _parse_css_angle_deg(raw: str) -> float | None:
+    if _is_css_calc(raw):
+        return _eval_css_calc(raw, mode="angle")
     parsed = _split_css_number_and_unit(raw)
     if parsed is None:
         return None
@@ -4839,6 +5186,8 @@ def _parse_css_angle_deg(raw: str) -> float | None:
 
 
 def _parse_css_scale_arg(raw: str) -> float | None:
+    if _is_css_calc(raw):
+        return _eval_css_calc(raw, mode="number", pct_as_number=True)
     parsed = _split_css_number_and_unit(raw)
     if parsed is None:
         return None
@@ -4849,6 +5198,54 @@ def _parse_css_scale_arg(raw: str) -> float | None:
         out = v / 100.0
         return out if math.isfinite(out) else None
     return None
+
+
+def _parse_css_number_arg(raw: str) -> float | None:
+    if _is_css_calc(raw):
+        return _eval_css_calc(raw, mode="number", pct_as_number=False)
+    return _parse_svg_number_strict(raw)
+
+
+def _split_top_level_commas(s: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    for i, ch in enumerate(s):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth > 0:
+                depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(_trim_svg_ws(s[start:i]))
+            start = i + 1
+    parts.append(_trim_svg_ws(s[start:]))
+    return parts
+
+
+def _split_top_level_ws(s: str) -> list[str] | None:
+    tokens: list[str] = []
+    n = len(s)
+    i = 0
+    while i < n:
+        while i < n and s[i] in (" ", "\t", "\n", "\r", "\f"):
+            i += 1
+        if i >= n:
+            break
+        start = i
+        depth = 0
+        while i < n and (depth > 0 or s[i] not in (" ", "\t", "\n", "\r", "\f")):
+            if s[i] == "(":
+                depth += 1
+            elif s[i] == ")":
+                if depth == 0:
+                    return None
+                depth -= 1
+            i += 1
+        if depth != 0:
+            return None
+        tokens.append(s[start:i])
+    return tokens
 
 
 def _m4_mul(a: list[float], b: list[float]) -> list[float]:
@@ -4899,7 +5296,13 @@ def _m4_rotate3d(rx_v: float, ry_v: float, rz_v: float, deg: float) -> list[floa
 
 
 def _parse_css_transform_list(
-    val: str, ref_w: float, ref_h: float, font: float, root_font: float = 16.0
+    val: str,
+    ref_w: float,
+    ref_h: float,
+    font: float,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> tuple[bool, Transform | None]:
     """Parse a CSS `transform` value in user units, composing a single 4x4 matrix
     and flattening to 2D once at the end (CSS Transforms 2).
@@ -4919,22 +5322,30 @@ def _parse_css_transform_list(
         name_raw = rest[:open_i]
         if not name_raw.isascii() or not name_raw[0].isalpha() or not name_raw.isalnum():
             return (False, None)
-        close_i = rest.find(")", open_i + 1)
+        depth = 1
+        close_i = -1
+        for k in range(open_i + 1, len(rest)):
+            ch = rest[k]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    close_i = k
+                    break
         if close_i < 0:
-            # CSS Syntax 3 §5.4.8: EOF closes an unclosed function at the end.
-            inner = rest[open_i + 1:]
+            # CSS Syntax 3 §5.4.8: EOF closes unclosed functions at the end.
+            inner = rest[open_i + 1:] + (")" * (depth - 1))
             next_rest = ""
         else:
             inner = rest[open_i + 1:close_i]
             next_rest = _trim_svg_ws(rest[close_i + 1:])
-        if "(" in inner:
-            return (False, None)
-        parts = [_trim_svg_ws(p) for p in inner.split(",")]
+        parts = _split_top_level_commas(inner)
         if not parts or any(not p for p in parts):
             return (False, None)
         name = name_raw.lower()
         if name == "matrix" and len(parts) == 6:
-            nums = [_parse_svg_number_strict(p) for p in parts]
+            nums = [_parse_css_number_arg(p) for p in parts]
             if any(x is None for x in nums):
                 return (False, None)
             m = [
@@ -4944,35 +5355,35 @@ def _parse_css_transform_list(
                 nums[4], nums[5], 0.0, 1.0,
             ]
         elif name == "matrix3d" and len(parts) == 16:
-            nums = [_parse_svg_number_strict(p) for p in parts]
+            nums = [_parse_css_number_arg(p) for p in parts]
             if any(x is None for x in nums):
                 return (False, None)
             m = list(nums)
         elif name == "translate" and len(parts) in (1, 2):
-            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font)
-            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False, root_font) if len(parts) == 2 else 0.0
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font, root_vw, root_vh)
+            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False, root_font, root_vw, root_vh) if len(parts) == 2 else 0.0
             if tx is None or ty is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 0.0, 1.0]
         elif name == "translate3d" and len(parts) == 3:
-            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font)
-            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False, root_font)
-            tz = _parse_css_length_only(parts[2], font, False, root_font)
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font, root_vw, root_vh)
+            ty = _parse_css_length_or_pct(parts[1], ref_h, font, False, root_font, root_vw, root_vh)
+            tz = _parse_css_length_only(parts[2], font, False, root_font, root_vw, root_vh)
             if tx is None or ty is None or tz is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0]
         elif name == "translatex" and len(parts) == 1:
-            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font)
+            tx = _parse_css_length_or_pct(parts[0], ref_w, font, False, root_font, root_vw, root_vh)
             if tx is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, 0.0, 0.0, 1.0]
         elif name == "translatey" and len(parts) == 1:
-            ty = _parse_css_length_or_pct(parts[0], ref_h, font, False, root_font)
+            ty = _parse_css_length_or_pct(parts[0], ref_h, font, False, root_font, root_vw, root_vh)
             if ty is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, ty, 0.0, 1.0]
         elif name == "translatez" and len(parts) == 1:
-            tz = _parse_css_length_only(parts[0], font, False, root_font)
+            tz = _parse_css_length_only(parts[0], font, False, root_font, root_vw, root_vh)
             if tz is None:
                 return (False, None)
             m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, tz, 1.0]
@@ -5022,9 +5433,9 @@ def _parse_css_transform_list(
                 return (False, None)
             m = _m4_rotate3d(0.0, 1.0, 0.0, deg)
         elif name == "rotate3d" and len(parts) == 4:
-            rx_v = _parse_svg_number_strict(parts[0])
-            ry_v = _parse_svg_number_strict(parts[1])
-            rz_v = _parse_svg_number_strict(parts[2])
+            rx_v = _parse_css_number_arg(parts[0])
+            ry_v = _parse_css_number_arg(parts[1])
+            rz_v = _parse_css_number_arg(parts[2])
             deg = _parse_css_angle_deg(parts[3])
             if rx_v is None or ry_v is None or rz_v is None or deg is None:
                 return (False, None)
@@ -5080,11 +5491,13 @@ def _parse_css_transform_origin(
     font: float,
     allow_unitless: bool,
     root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> tuple[float, float] | None:
     s = _trim_svg_ws(val)
     if not s:
         return None
-    tokens = [t for t in re.split(r"[ \t\n\r\f]+", s) if t]
+    tokens = _split_top_level_ws(s)
     if not tokens or len(tokens) > 3:
         return None
     if len(tokens) == 1 and tokens[0].isascii() and tokens[0].lower() in ("initial", "unset", "revert"):
@@ -5108,7 +5521,7 @@ def _parse_css_transform_origin(
             return 0.5 * ref_w
         if low == "right":
             return ref_w
-        return _parse_css_length_or_pct(tok, ref_w, font, allow_unitless, root_font)
+        return _parse_css_length_or_pct(tok, ref_w, font, allow_unitless, root_font, root_vw, root_vh)
 
     def eval_y(tok: str) -> float | None:
         low = tok.lower() if tok.isascii() else ""
@@ -5118,7 +5531,7 @@ def _parse_css_transform_origin(
             return 0.5 * ref_h
         if low == "bottom":
             return ref_h
-        return _parse_css_length_or_pct(tok, ref_h, font, allow_unitless, root_font)
+        return _parse_css_length_or_pct(tok, ref_h, font, allow_unitless, root_font, root_vw, root_vh)
 
     if len(tokens) == 1:
         k0 = kind_of(tokens[0])
@@ -5129,7 +5542,7 @@ def _parse_css_transform_origin(
         return (ref_x + dx, ref_y + 0.5 * ref_h) if dx is not None else None
 
     if len(tokens) == 3:
-        if _parse_css_length_only(tokens[2], font, allow_unitless, root_font) is None:
+        if _parse_css_length_only(tokens[2], font, allow_unitless, root_font, root_vw, root_vh) is None:
             return None
 
     k0, k1 = kind_of(tokens[0]), kind_of(tokens[1])
@@ -5686,6 +6099,8 @@ def _settle_transform(
     unit: float,
     root_font: float = 16.0,
     parent_tf=None,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> None:
     """Resolve CSS `transform`, `transform-origin`, and `transform-box` into a plain SVG `transform` attribute."""
     if not any(k in node.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS):
@@ -5711,10 +6126,10 @@ def _settle_transform(
             elif parent_tf[0] == "matrix":
                 tf = parent_tf[1]
             else:
-                ok, parsed = _parse_css_transform_list(parent_tf[1], rw, rh, parent_tf[2], root_font)
+                ok, parsed = _parse_css_transform_list(parent_tf[1], rw, rh, parent_tf[2], root_font, root_vw, root_vh)
                 tf = parsed if ok else None
         else:
-            ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font, root_font)
+            ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font, root_font, root_vw, root_vh)
             if ok:
                 tf = parsed
             else:
@@ -5729,9 +6144,9 @@ def _settle_transform(
         return
 
     if css_origin is not None:
-        origin = _parse_css_transform_origin(css_origin, rx, ry, rw, rh, font, False, root_font) or (rx, ry)
+        origin = _parse_css_transform_origin(css_origin, rx, ry, rw, rh, font, False, root_font, root_vw, root_vh) or (rx, ry)
     elif attr_origin is not None:
-        origin = _parse_css_transform_origin(attr_origin, rx, ry, rw, rh, font, True, root_font) or (rx, ry)
+        origin = _parse_css_transform_origin(attr_origin, rx, ry, rw, rh, font, True, root_font, root_vw, root_vh) or (rx, ry)
     else:
         origin = (rx, ry)
 
@@ -5746,6 +6161,7 @@ _CSS_GEOMETRY_PROPERTIES: frozenset[str] = frozenset({
 })
 _CSS_GEOMETRY_LENGTH_UNITS: frozenset[str] = frozenset({
     "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%",
+    "vw", "vh", "vmin", "vmax",
 })
 
 
@@ -5815,8 +6231,23 @@ def _parse_css_path_d(raw: str) -> str | None:
     return path if _read_path_d(path)[1] else None
 
 
-def _is_valid_css_geometry_length(raw: str, non_negative: bool) -> bool:
+def _is_valid_css_geometry_length(raw: str, non_negative: bool, calc_allow_unitless: bool = True) -> bool:
     s = _trim_svg_ws(raw)
+    if _is_css_calc(s):
+        return (
+            _eval_css_calc(
+                s,
+                mode="length",
+                whole=100.0,
+                font=16.0,
+                root_font=16.0,
+                root_vw=100.0,
+                root_vh=100.0,
+                allow_unitless=calc_allow_unitless,
+                allow_pct=True,
+            )
+            is not None
+        )
     n = len(s)
     i = 0
     if i < n and s[i] in "+-":
@@ -5850,18 +6281,29 @@ def _is_valid_css_geometry_length(raw: str, non_negative: bool) -> bool:
     return s[i:].lower() in _CSS_GEOMETRY_LENGTH_UNITS
 
 
-def _resolve_css_geometry_value(prop: str, raw: str) -> str | None:
+def _css_geometry_initial(prop: str) -> str:
+    return "" if prop == "d" else "0" if prop in ("x", "y", "cx", "cy", "r") else "auto"
+
+
+def _resolve_css_geometry_value(
+    prop: str, raw: str, parent_geom: dict[str, str] | None = None
+) -> str | None:
     s = _trim_svg_ws(raw)
-    # None of the ten is handed down, so `unset` and `revert` are the first value
-    # too. `inherit` asks for the parent's and is not read.
-    if s.lower() in ("initial", "unset", "revert"):
-        return "" if prop == "d" else "0" if prop in ("x", "y", "cx", "cy", "r") else "auto"
+    low = s.lower()
+    if low == "inherit":
+        if parent_geom is not None and prop in parent_geom:
+            return parent_geom[prop]
+        return _css_geometry_initial(prop)
+    # None of the ten is inherited by default, so `unset` and `revert` are the initial value too.
+    if low in ("initial", "unset", "revert"):
+        return _css_geometry_initial(prop)
     if prop == "d":
         return _parse_css_path_d(s)
-    if prop in ("width", "height", "rx", "ry") and s.lower() == "auto":
+    if prop in ("width", "height", "rx", "ry") and low == "auto":
         return "auto"
     non_negative = prop in ("width", "height", "r", "rx", "ry")
-    return s if _is_valid_css_geometry_length(s, non_negative) else None
+    calc_allow_unitless = prop not in ("width", "height")
+    return s if _is_valid_css_geometry_length(s, non_negative, calc_allow_unitless) else None
 
 
 def _css_string_end(s: str, start: int) -> int:
@@ -6647,25 +7089,32 @@ def _apply_css_only(root: ET.Element) -> None:
     sheet = _collect_css_style_text(root)
     rules = _parse_css_stylesheet(sheet) if sheet.strip() else []
 
-    # Iterative DFS maintaining ancestor list `above` (outermost first) so
+    # Iterative DFS maintaining ancestor list `above` (outermost first),
+    # computed geometry properties `geom_stack`, and `font_stack` so
     # arbitrarily deep SVG trees never overflow Python's recursion limit.
     above: list[tuple[str, str | None, frozenset[str]]] = []
-    # Stack entries: (node, entering) where entering=True processes node & pushes
-    # children, entering=False pops `above`.
-    stack: list[tuple[ET.Element, bool]] = [(root, True)]
+    geom_stack: list[dict[str, str]] = []
+    font_stack: list[float] = []
+    root_font_ref: list[float] = [16.0]
+    root_vp_ref: list[float] = list(_root_viewport_size(root.attrib, 16.0))
+    # Stack entries: (node, entering, pushed_above)
+    stack: list[tuple[ET.Element, bool, bool]] = [(root, True, False)]
     while stack:
-        node, entering = stack.pop()
+        node, entering, pushed_above = stack.pop()
         if not entering:
-            above.pop()
+            geom_stack.pop()
+            font_stack.pop()
+            if pushed_above:
+                above.pop()
             continue
         tag = _strip_ns(node.tag)
+        parent_geom = geom_stack[-1] if geom_stack else {}
+        parent_font = font_stack[-1] if font_stack else 16.0
         winners: dict[str, tuple[tuple[int, int, int, int], str]] = {}
 
         def offer(prop: str, key: tuple[int, int, int, int], value: str) -> None:
             if prop in _CSS_GEOMETRY_PROPERTIES:
-                if not _css_geometry_applies(tag, prop, node is root):
-                    return
-                norm = _resolve_css_geometry_value(prop, value)
+                norm = _resolve_css_geometry_value(prop, value, parent_geom)
                 if norm is None:
                     return
                 prev = winners.get(prop)
@@ -6718,6 +7167,24 @@ def _apply_css_only(root: ET.Element) -> None:
             else:
                 node.attrib.pop("style", None)
 
+        # Compute this element's font-size so font-relative geometry lengths
+        # inherited by children resolve against the parent's font-size (Chrome 159).
+        fs_raw = winners["font-size"][1] if "font-size" in winners else node.attrib.get("font-size")
+        if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
+            fs_val = _settle_font_size(fs_raw, parent_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
+            my_font = fs_val if fs_val is not None else parent_font
+        else:
+            my_font = parent_font
+        if node is root:
+            root_font_ref[0] = my_font
+
+        # Seed computed geometry properties from XML presentation attributes where they apply.
+        my_geom: dict[str, str] = {}
+        is_root_node = node is root
+        for gprop in _CSS_GEOMETRY_PROPERTIES:
+            if _css_geometry_applies(tag, gprop, is_root_node) and gprop in node.attrib:
+                my_geom[gprop] = node.attrib[gprop]
+
         for prop, (_, val) in winners.items():
             if prop == "transform":
                 node.attrib[_CSS_TRANSFORM_ATTR] = val
@@ -6725,8 +7192,24 @@ def _apply_css_only(root: ET.Element) -> None:
                 node.attrib[_CSS_TRANSFORM_ORIGIN_ATTR] = val
             elif prop == "transform-box":
                 node.attrib[_CSS_TRANSFORM_BOX_ATTR] = val
+            elif prop in _CSS_GEOMETRY_PROPERTIES:
+                resolved_geom = val
+                if prop != "d" and val != "auto" and any(u in val.lower() for u in ("em", "ex", "ch")):
+                    non_neg = prop in ("width", "height", "r", "rx", "ry")
+                    px = _flatten_svg_length_px(
+                        val, math.nan, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1], clamp_non_neg=non_neg
+                    )
+                    if px is not None:
+                        resolved_geom = repr(px)
+                my_geom[prop] = resolved_geom
+                if _css_geometry_applies(tag, prop, is_root_node):
+                    node.attrib[prop] = val
             else:
                 node.attrib[prop] = val
+        if is_root_node:
+            rvw, rvh = _root_viewport_size(node.attrib, root_font_ref[0])
+            root_vp_ref[0] = rvw
+            root_vp_ref[1] = rvh
 
         for prop in ("display", "visibility", "mix-blend-mode"):
             if prop in node.attrib:
@@ -6734,11 +7217,14 @@ def _apply_css_only(root: ET.Element) -> None:
 
         kids = list(node)
         if kids:
-            if me is not None:
-                above.append(me)
-                stack.append((node, False))
+            geom_stack.append(my_geom)
+            font_stack.append(my_font)
+            did_push_above = me is not None
+            if did_push_above:
+                above.append(me)  # type: ignore[arg-type]
+            stack.append((node, False, did_push_above))
             for child in reversed(kids):
-                stack.append((child, True))
+                stack.append((child, True, False))
 
 
 _SETTLE_PAINT_PROPS = (
@@ -6778,7 +7264,13 @@ def _settle_is_plain_float(s: str) -> bool:
     return _parse_svg_number_strict(s) is not None
 
 
-def _settle_font_size(raw: str, parent: float, root_font: float = 16.0) -> float | None:
+def _settle_font_size(
+    raw: str,
+    parent: float,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
+) -> float | None:
     s = _trim_svg_ws(raw)
     low = s.lower()
     if low in _SETTLE_FONT_SIZE_KEYWORDS:
@@ -6787,7 +7279,7 @@ def _settle_font_size(raw: str, parent: float, root_font: float = 16.0) -> float
         return parent / 1.2
     if low == "larger":
         return parent * 1.2
-    v = _flatten_svg_length_px(s, parent, parent, root_font)
+    v = _flatten_svg_length_px(s, parent, parent, root_font, root_vw, root_vh, clamp_non_neg=True)
     return v if (v is not None and v >= 0.0) else None
 
 
@@ -6808,13 +7300,19 @@ def _use_inkscape_groupmode(node: ET.Element) -> str | None:
 
 
 def _move_to_place(
-    node: ET.Element, vp_w: float, vp_h: float, font: float = 16.0, root_font: float = 16.0
+    node: ET.Element,
+    vp_w: float,
+    vp_h: float,
+    font: float = 16.0,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> None:
     """Fold a `<use>` (or opened `<use>`) `x`/`y` attributes into its innermost transform."""
     x_raw = node.attrib.pop("x", None)
     y_raw = node.attrib.pop("y", None)
-    x = _flatten_svg_length_px(x_raw, vp_w, font, root_font) if x_raw is not None else 0.0
-    y = _flatten_svg_length_px(y_raw, vp_h, font, root_font) if y_raw is not None else 0.0
+    x = _flatten_svg_length_px(x_raw, vp_w, font, root_font, root_vw, root_vh) if x_raw is not None else 0.0
+    y = _flatten_svg_length_px(y_raw, vp_h, font, root_font, root_vw, root_vh) if y_raw is not None else 0.0
     x = x if x is not None else 0.0
     y = y if y is not None else 0.0
     if x != 0.0 or y != 0.0:
@@ -6872,12 +7370,18 @@ def _settle_open_font(node: ET.Element) -> None:
             node.attrib[p] = v
 
 
-def _settle_plain_size(node: ET.Element, parent: float, root_font: float = 16.0) -> float | None:
+def _settle_plain_size(
+    node: ET.Element,
+    parent: float,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
+) -> float | None:
     raw = node.attrib.pop("font-size", None)
     if raw is None:
         return None
     s = _trim_svg_ws(raw)
-    v = _settle_font_size(s, parent, root_font)
+    v = _settle_font_size(s, parent, root_font, root_vw, root_vh)
     if v is None:
         return None
     node.attrib["font-size"] = s if _settle_is_plain_float(s) else repr(v)
@@ -6891,7 +7395,7 @@ def _settle_place(node: ET.Element, props: tuple[str, ...], here: "_SettleAbove"
     for p in props:
         raw = node.attrib.get(p)
         if raw is not None and not _trim_svg_ws(raw).endswith("%"):
-            v = _flatten_svg_length_px(raw, 0.0, here.font, here.root_font)
+            v = _flatten_svg_length_px(raw, 0.0, here.font, here.root_font, here.root_vw, here.root_vh)
             if v is not None:
                 node.attrib[p] = repr(v)
 
@@ -6929,27 +7433,36 @@ def _settle_remake(node: ET.Element, prop: str, read_fn, non_negative: bool = Fa
         node.attrib.pop(prop, None)
 
 
-def _resolve_stroke_pct(prop: str, val: str, diagonal: float) -> str:
+def _resolve_stroke_pct(
+    prop: str,
+    val: str,
+    diagonal: float,
+    font: float = 16.0,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
+) -> str:
     """Resolve viewport-% tokens on stroke-width / stroke-dashoffset /
     stroke-dasharray against the painted element's own viewport `diagonal`
     (Row 724). Non-% values pass through unchanged."""
     if "%" not in val or prop not in ("stroke-width", "stroke-dashoffset", "stroke-dasharray"):
         return val
+    non_neg = prop != "stroke-dashoffset"
     if prop == "stroke-dasharray":
         toks = _split_comma_wsp(val)
         if not toks:
             return val
         out: list[str] = []
         for t in toks:
-            if t.endswith("%"):
-                v = _flatten_svg_length_px(t, diagonal, 0.0, 0.0)
+            if "%" in t:
+                v = _flatten_svg_length_px(t, diagonal, font, root_font, root_vw, root_vh, clamp_non_neg=True)
                 if v is None:
                     return val
                 out.append(repr(v))
             else:
                 out.append(t)
         return " ".join(out)
-    v = _flatten_svg_length_px(val, diagonal, 0.0, 0.0)
+    v = _flatten_svg_length_px(val, diagonal, font, root_font, root_vw, root_vh, clamp_non_neg=non_neg)
     return repr(v) if v is not None else val
 
 
@@ -6958,6 +7471,10 @@ def _settle_write_named(
     named: dict[str, str],
     props: tuple[str, ...],
     diagonal: float = math.nan,
+    font: float = 16.0,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> None:
     current = named.get("color", "rgb(0,0,0)")
     for p in props:
@@ -6967,7 +7484,11 @@ def _settle_write_named(
         elif v.lower() == "currentcolor":
             node.attrib[p] = current
         else:
-            node.attrib[p] = _resolve_stroke_pct(p, v, diagonal) if math.isfinite(diagonal) else v
+            node.attrib[p] = (
+                _resolve_stroke_pct(p, v, diagonal, font, root_font, root_vw, root_vh)
+                if math.isfinite(diagonal)
+                else v
+            )
 
 
 def _max_transform_scale(tf: Transform | None) -> float:
@@ -7519,7 +8040,7 @@ def _round_half_away(v: float) -> float:
 
 
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "root_font", "keep_spaces", "hidden", "unit", "parent_tf")
+    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf")
 
     def __init__(
         self,
@@ -7532,12 +8053,16 @@ class _SettleAbove:
         unit: float,
         root_font: float = 16.0,
         parent_tf=None,
+        root_vw: float = 300.0,
+        root_vh: float = 150.0,
     ) -> None:
         self.named = named
         self.wide = wide
         self.tall = tall
         self.font = font
         self.root_font = root_font
+        self.root_vw = root_vw
+        self.root_vh = root_vh
         self.keep_spaces = keep_spaces
         self.hidden = hidden
         self.unit = unit
@@ -7547,6 +8072,7 @@ class _SettleAbove:
         return _SettleAbove(
             dict(self.named), self.wide, self.tall, self.font,
             self.keep_spaces, self.hidden, self.unit, self.root_font, self.parent_tf,
+            self.root_vw, self.root_vh,
         )
 
 
@@ -7595,6 +8121,8 @@ def _settle_remake_keep_pct(
     prop: str,
     font: float,
     root_font: float,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
     *,
     non_negative: bool,
 ) -> None:
@@ -7612,10 +8140,16 @@ def _settle_remake_keep_pct(
         if v is None or (non_negative and v < 0.0):
             node.attrib.pop(prop, None)
         return
+    if _is_css_calc(s) and "%" in s:
+        if _eval_css_calc(s, mode="length", whole=100.0, font=font, root_font=root_font, root_vw=root_vw, root_vh=root_vh, allow_unitless=True, allow_pct=True) is None:
+            node.attrib.pop(prop, None)
+        return
     _settle_remake(
         node,
         prop,
-        lambda t, f=font, rf=root_font: _flatten_svg_length_px(t, math.nan, f, rf),
+        lambda t, f=font, rf=root_font, rvw=root_vw, rvh=root_vh, nn=non_negative: _flatten_svg_length_px(
+            t, math.nan, f, rf, rvw, rvh, clamp_non_neg=nn
+        ),
         non_negative=non_negative,
     )
 
@@ -7623,7 +8157,7 @@ def _settle_remake_keep_pct(
 def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     """Mirror Rust `foreign::take_named`: update font, space preservation,
     visibility, length-valued paint/stroke attrs, and inherited named props."""
-    fs_v = _settle_plain_size(node, here.font, here.root_font)
+    fs_v = _settle_plain_size(node, here.font, here.root_font, here.root_vw, here.root_vh)
     if fs_v is not None:
         here.font = fs_v
     here.keep_spaces = _update_keep_spaces(node, here.keep_spaces)
@@ -7637,6 +8171,8 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     font = here.font
     root_font = here.root_font
+    root_vw = here.root_vw
+    root_vh = here.root_vh
     for p in ("opacity", "fill-opacity", "stroke-opacity"):
         raw_op = node.attrib.get(p)
         if raw_op is not None:
@@ -7649,9 +8185,9 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                     clamped = max(0.0, min(1.0, v))
                     if clamped != v or _parse_svg_number_strict(op_s) is None:
                         node.attrib[p] = repr(clamped)
-    _settle_remake_keep_pct(node, "stroke-width", font, root_font, non_negative=True)
+    _settle_remake_keep_pct(node, "stroke-width", font, root_font, root_vw, root_vh, non_negative=True)
     _settle_remake(node, "stroke-miterlimit", _parse_svg_number_strict, non_negative=True)
-    _settle_remake_keep_pct(node, "stroke-dashoffset", font, root_font, non_negative=False)
+    _settle_remake_keep_pct(node, "stroke-dashoffset", font, root_font, root_vw, root_vh, non_negative=False)
     raw_da = node.attrib.get("stroke-dasharray")
     if raw_da is not None:
         da_s = _trim_svg_ws(raw_da)
@@ -7671,8 +8207,13 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                             valid_da = False
                             break
                         resolved_da.append(t)
+                    elif _is_css_calc(t) and "%" in t:
+                        if _eval_css_calc(t, mode="length", whole=100.0, font=font, root_font=root_font, root_vw=root_vw, root_vh=root_vh, allow_unitless=True, allow_pct=True) is None:
+                            valid_da = False
+                            break
+                        resolved_da.append(t)
                     else:
-                        v = _flatten_svg_length_px(t, math.nan, font, root_font)
+                        v = _flatten_svg_length_px(t, math.nan, font, root_font, root_vw, root_vh, clamp_non_neg=True)
                         if v is None or v < 0.0:
                             valid_da = False
                             break
@@ -7742,10 +8283,10 @@ def _settle_take_place(node: ET.Element, here: _SettleAbove, before: _SettlePlac
         raw = node.attrib.pop(prop, None)
         if raw is None:
             return None
-        toks = [t for t in re.split(r"[,\s]+", raw) if t]
+        toks = _split_comma_wsp(raw)
         if not toks:
             return None
-        return _flatten_svg_length_px(toks[0], whole, here.font, here.root_font)
+        return _flatten_svg_length_px(toks[0], whole, here.font, here.root_font, here.root_vw, here.root_vh)
 
     rx = _read("x", here.wide)
     ry = _read("y", here.tall)
@@ -7774,20 +8315,20 @@ def _settle_tspan_spacing(
             if around_ls is not None and around_ls != "" and around_ls.lower() != "normal":
                 node.attrib["letter-spacing"] = "0em"
         elif here.font > 0.0:
-            ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
+            ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
             if ls_v is not None:
                 node.attrib["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
     if "letter-spacing" not in node.attrib and here.font != text_font and here.font > 0.0:
         inh_ls = here.named.get("letter-spacing")
         if inh_ls is not None and _trim_svg_ws(inh_ls).endswith("%"):
-            ls_v = _flatten_svg_length_px(inh_ls, here.font, here.font, here.root_font)
+            ls_v = _flatten_svg_length_px(inh_ls, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
             if ls_v is not None and ls_v != 0.0:
                 node.attrib["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
 
     def _read_lh(s: str) -> float | None:
         if here.font <= 0.0:
             return None
-        v = _flatten_svg_length_px(s, here.font, here.font, here.root_font)
+        v = _flatten_svg_length_px(s, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
         return (v / here.font) if v is not None else None
 
     def _read_bs(s: str) -> float | None:
@@ -7795,7 +8336,7 @@ def _settle_tspan_spacing(
             return around / 3.0
         if s == "sub":
             return -around / 5.0
-        v = _flatten_svg_length_px(s, around, here.font, here.root_font)
+        v = _flatten_svg_length_px(s, around, here.font, here.root_font, here.root_vw, here.root_vh)
         return v if (v is not None and v != 0.0) else None
 
     _settle_remake(node, "line-height", _read_lh)
@@ -8026,7 +8567,7 @@ def _settle_write_text(
     named = dict(here.named)
     ls_named = named.get("letter-spacing")
     if ls_named is not None and _trim_svg_ws(ls_named).endswith("%"):
-        ls_v = _flatten_svg_length_px(ls_named, here.font, here.font, here.root_font)
+        ls_v = _flatten_svg_length_px(ls_named, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
         if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
             named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
         else:
@@ -8075,7 +8616,7 @@ def _settle_write_text(
             holder.append(sp)
     else:
         holder.text = "".join(r.text for r in runs)
-    _settle_write_named(node, named, _SETTLE_PAINT_PROPS, diagonal)
+    _settle_write_named(node, named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
     _settle_write_named(node, named, _SETTLE_FONT_PROPS)
 
 
@@ -8094,11 +8635,11 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         if "letter-spacing" in here.named:
             ls_raw = here.named["letter-spacing"]
             if _trim_svg_ws(ls_raw).endswith("%"):
-                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
+                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
                 if not (ls_v is not None and ls_v != 0.0 and here.font > 0.0):
                     here.named["letter-spacing"] = ""
             else:
-                ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
+                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
                 if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
                     here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
                 else:
@@ -8109,7 +8650,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             if lh_num is not None:
                 lh_px: float | None = lh_num * here.font
             else:
-                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font)
+                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
             here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
         dom_b = here.named.pop("dominant-baseline", None)
         if dom_b is not None:
@@ -8131,11 +8672,11 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         if tp_own_ls and "letter-spacing" in here.named:
             ls_raw = here.named["letter-spacing"]
             if _trim_svg_ws(ls_raw).endswith("%"):
-                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
+                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
                 if not (ls_v is not None and ls_v != 0.0 and here.font > 0.0):
                     here.named["letter-spacing"] = ""
             else:
-                ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
+                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
                 if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
                     here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
                 else:
@@ -8150,7 +8691,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             if lh_num is not None:
                 lh_px = lh_num * here.font
             else:
-                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font)
+                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
             here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
         _settle_place(text_path, ("startOffset",), here)
     holder = text_path if text_path is not None else node
@@ -8204,6 +8745,8 @@ def _settle_node(
     init_keep_spaces: bool = False,
     root_font: float = 16.0,
     init_parent_tf=None,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
 ) -> None:
     """Iterative foreign-SVG settling walk matching Rust `foreign::settle_node`."""
     import copy as _copy
@@ -8217,12 +8760,12 @@ def _settle_node(
 
     # Stack items: (is_exit, node, is_node_root, in_text, above)
     stack: list[tuple[bool, ET.Element, bool, bool, _SettleAbove]] = [
-        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font, init_parent_tf))
+        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font, init_parent_tf, root_vw, root_vh))
     ]
     while stack:
         is_exit, node, is_node_root, in_text, above = stack.pop()
         if is_exit:
-            _settle_transform(node, above.wide, above.tall, above.font, above.unit, above.root_font, above.parent_tf)
+            _settle_transform(node, above.wide, above.tall, above.font, above.unit, above.root_font, above.parent_tf, above.root_vw, above.root_vh)
             continue
         while True:
             here = above.clone()
@@ -8242,13 +8785,14 @@ def _settle_node(
                     _settle_node(
                         probe, here.wide, here.tall, here.font, here.hidden, here.named,
                         False, soft_depth + 1, here.keep_spaces, here.root_font, next_parent_tf,
+                        here.root_vw, here.root_vh,
                     )
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
             if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
             if local == "use" or opened == "":
-                _move_to_place(node, here.wide, here.tall, here.font, here.root_font)
+                _move_to_place(node, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
             if opened is not None:
                 node.attrib[_USE_OPENED_ATTR] = "placed"
                 if _fold_into_only_child(node, here.font, here.root_font):
@@ -8268,7 +8812,7 @@ def _settle_node(
                 chosen = _flatten_first_drawn(list(node))
                 node[:] = [chosen] if chosen is not None else []
             elif local == "svg":
-                vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, here.wide, here.tall, here.font, here.root_font)
+                vp_tf, child_w, child_h, vp_clip = _flatten_inner_svg_viewport(node.attrib, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
                 style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
                 clips = _flatten_nested_svg_clips(node.attrib, style_map)
                 node.tag = g_tag
@@ -8291,17 +8835,26 @@ def _settle_node(
                 _settle_place(node, ("x", "y", "width", "height"), here)
                 if (node.attrib.get("maskContentUnits") or "").strip() == "objectBoundingBox":
                     here.wide, here.tall = 1.0, 1.0
+            elif local == "image":
+                _settle_remake(node, "x", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh))
+                _settle_remake(node, "width", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh, clamp_non_neg=True))
+                _settle_remake(node, "y", lambda s, h=here.tall, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, h, f, rf, rvw, rvh))
+                _settle_remake(node, "height", lambda s, h=here.tall, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, h, f, rf, rvw, rvh, clamp_non_neg=True))
             elif local == "text":
                 _settle_text(node, here, g_tag, text_tag, tspan_tag)
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
                 continue
             elif local in _SETTLE_SHAPES:
                 diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
-                for p in ("x", "width", "cx", "rx", "x1", "x2"):
-                    _settle_remake(node, p, lambda s, w=here.wide, f=here.font, rf=here.root_font: _flatten_svg_length_px(s, w, f, rf))
-                for p in ("y", "height", "cy", "ry", "y1", "y2"):
-                    _settle_remake(node, p, lambda s, h=here.tall, f=here.font, rf=here.root_font: _flatten_svg_length_px(s, h, f, rf))
-                _settle_remake(node, "r", lambda s, d=diagonal, f=here.font, rf=here.root_font: _flatten_svg_length_px(s, d, f, rf))
+                for p in ("x", "cx", "x1", "x2"):
+                    _settle_remake(node, p, lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh))
+                for p in ("width", "rx"):
+                    _settle_remake(node, p, lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh, clamp_non_neg=True))
+                for p in ("y", "cy", "y1", "y2"):
+                    _settle_remake(node, p, lambda s, h=here.tall, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, h, f, rf, rvw, rvh))
+                for p in ("height", "ry"):
+                    _settle_remake(node, p, lambda s, h=here.tall, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, h, f, rf, rvw, rvh, clamp_non_neg=True))
+                _settle_remake(node, "r", lambda s, d=diagonal, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, d, f, rf, rvw, rvh, clamp_non_neg=True))
                 if local in ("rect", "ellipse"):
                     for attr in ("rx", "ry"):
                         raw_r = node.attrib.get(attr)
@@ -8317,15 +8870,15 @@ def _settle_node(
                         node.attrib["rx"] = ry_v
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
-                _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal)
-                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
+                _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
+                _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
                 continue
 
         if "data-jas-live" in node.attrib:
             here.named.clear()
 
         if not is_node_root and _node_needs_bbox_transform(node):
-            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.root_font, here.parent_tf)))
+            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)))
 
         here.parent_tf = next_parent_tf
 
@@ -8342,16 +8895,17 @@ def _settle_containers(root: ET.Element) -> None:
     _settle_open_font(root)
     rf = _settle_plain_size(root, 16.0, 16.0)
     root_font = rf if rf is not None else 16.0
+    root_vw, root_vh = _root_viewport_size(root.attrib, root_font)
     vb = _flatten_view_box(root.attrib)
     if vb is not None:
         root_w, root_h = vb[2], vb[3]
     else:
-        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, root_font, root_font)
-        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, root_font, root_font)
+        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, root_font, root_font, root_vw, root_vh)
+        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, root_font, root_font, root_vw, root_vh)
         root_w = rw if rw is not None else 300.0
         root_h = rh if rh is not None else 150.0
     _settle_gradient_hrefs(root)
-    _settle_node(root, root_w, root_h, root_font, False, {}, True, 0, False, root_font)
+    _settle_node(root, root_w, root_h, root_font, False, {}, True, 0, False, root_font, None, root_vw, root_vh)
 
 
 def _has_deep_group(root: ET.Element) -> bool:
@@ -8367,7 +8921,14 @@ def _has_deep_group(root: ET.Element) -> bool:
     return False
 
 
-def _flatten_carried(attr: str, raw: str, font: float, root_font: float) -> str:
+def _flatten_carried(
+    attr: str,
+    raw: str,
+    font: float,
+    root_font: float,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
+) -> str:
     """What a container of deep groups hands down when it is opened: a length that
     goes by the size of its letters, `font`, is a number, for the child may have
     letters of another size. Where `font` is not known (NaN) the words stay.
@@ -8385,8 +8946,10 @@ def _flatten_carried(attr: str, raw: str, font: float, root_font: float) -> str:
                 if v is None or v < 0.0:
                     return raw
                 out.append(t)
+            elif _is_css_calc(t) and "%" in t:
+                out.append(t)
             else:
-                v = _flatten_svg_length_px(t, math.nan, font, root_font)
+                v = _flatten_svg_length_px(t, math.nan, font, root_font, root_vw, root_vh, clamp_non_neg=True)
                 if v is None:
                     return raw
                 out.append(repr(v))
@@ -8394,7 +8957,9 @@ def _flatten_carried(attr: str, raw: str, font: float, root_font: float) -> str:
     if attr == "font-size":
         got: list[float | None] = [font if math.isfinite(font) else None]
     elif attr in ("stroke-width", "stroke-dashoffset", "letter-spacing"):
-        got = [_flatten_svg_length_px(raw, math.nan, font, root_font)]
+        if _is_css_calc(raw) and "%" in raw:
+            return raw
+        got = [_flatten_svg_length_px(raw, math.nan, font, root_font, root_vw, root_vh, clamp_non_neg=(attr == "stroke-width"))]
     else:
         return raw
     if not got or None in got or all(_parse_svg_number_strict(t) is not None for t in _split_comma_wsp(raw) or []):
@@ -8420,12 +8985,13 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     root_font = _settle_font_size(root.attrib.get("font-size", ""), 16.0)
     if root_font is None:
         root_font = 16.0
+    root_vw, root_vh = _root_viewport_size(root.attrib, root_font)
     vb = _flatten_view_box(root.attrib)
     if vb is not None:
         root_w, root_h = vb[2], vb[3]
     else:
-        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, root_font)
-        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, root_font)
+        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, root_font, root_font, root_vw, root_vh)
+        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, root_font, root_font, root_vw, root_vh)
         root_w = rw if rw is not None else 300.0
         root_h = rh if rh is not None else 150.0
 
@@ -8459,12 +9025,12 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
             _settle_open_font(node)
             if local in ("defs", "symbol"):
                 font = math.nan
-            own_font = _settle_font_size(node.attrib.get("font-size", ""), font, root_font)
+            own_font = _settle_font_size(node.attrib.get("font-size", ""), font, root_font, root_vw, root_vh)
             if own_font is not None:
                 font = own_font
         if local == "svg" and depth > 0:
             vp_tf, child_w, child_h, _ = _flatten_inner_svg_viewport(
-                node.attrib, vp_w, vp_h, font if math.isfinite(font) else root_font, root_font)
+                node.attrib, vp_w, vp_h, font if math.isfinite(font) else root_font, root_font, root_vw, root_vh)
             svg_clips = _flatten_nested_svg_clips(node.attrib, style_map)
         else:
             vp_tf, child_w, child_h, svg_clips = None, vp_w, vp_h, False
@@ -8599,7 +9165,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                     vs = v.strip()
                     if vs and vs.lower() != "inherit":
                         self.inherited.setdefault(attr, []).append(
-                            _flatten_carried(attr, vs, fonts[idx], root_font))
+                            _flatten_carried(attr, vs, fonts[idx], root_font, root_vw, root_vh))
                         pushed_attrs.append(attr)
 
             prev_opacity = self.opacity
@@ -8666,7 +9232,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                 return
             own_size = attrib.get("font-size")
             if own_size is not None and self.inherited.get("font-size"):
-                attrib["font-size"] = _flatten_carried("font-size", own_size, font, root_font)
+                attrib["font-size"] = _flatten_carried("font-size", own_size, font, root_font, root_vw, root_vh)
             had_own_tf = bool((attrib.get("transform") or "").strip())
             if self.transforms:
                 combined = " ".join(self.transforms)
