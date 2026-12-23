@@ -232,6 +232,66 @@
       "text": "\u0605",
       "expected_spacings": 1,
       "scalar_count": 1
+    },
+    {
+      "name": "syriac_dot_below_joined",
+      "text": "\u1dfa",
+      "expected_spacings": 0,
+      "scalar_count": 1
+    },
+    {
+      "name": "reversed_semicolon_joined",
+      "text": "\u204f",
+      "expected_spacings": 0,
+      "scalar_count": 1
+    },
+    {
+      "name": "reversed_comma_joined",
+      "text": "\u2e41",
+      "expected_spacings": 0,
+      "scalar_count": 1
+    },
+    {
+      "name": "coptic_epact_digits_joined",
+      "text": "\ud800\udee1\ud800\udefb",
+      "expected_spacings": 0,
+      "scalar_count": 2
+    },
+    {
+      "name": "rumi_numerals_joined",
+      "text": "\ud803\ude60\ud803\ude7e",
+      "expected_spacings": 0,
+      "scalar_count": 2
+    },
+    {
+      "name": "cgj_invisible",
+      "text": "\u034f",
+      "expected_spacings": 0,
+      "scalar_count": 1
+    },
+    {
+      "name": "khmer_inherent_vowels_invisible",
+      "text": "\u17b4\u17b5",
+      "expected_spacings": 0,
+      "scalar_count": 2
+    },
+    {
+      "name": "variation_selectors_invisible",
+      "text": "\ufe00\ufe0f",
+      "expected_spacings": 0,
+      "scalar_count": 2
+    },
+    {
+      "name": "zwnj_with_combining_mark",
+      "text": "\u200c\u0301",
+      "expected_spacings": 0,
+      "scalar_count": 2
+    },
+    {
+      "name": "zwj_with_combining_mark",
+      "text": "\u200d\u0301",
+      "expected_spacings": 0,
+      "scalar_count": 2
     }
   ],
   "cases_unicode_17": [

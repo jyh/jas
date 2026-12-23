@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — `letter-spacing` completes joined-script and invisible-character tables (every app)
+
+**Affects:** Saved SVG drawings and text elements with non-zero `letter-spacing` or tracking containing Syriac `U+1DFA`, reversed Arabic/Syriac punctuation (`U+204F`, `U+2E41`), Coptic epact digits (`U+102E1..102FB`), Rumi numerals (`U+10E60..10E7E`), Combining Grapheme Joiner (`U+034F`), Khmer inherent vowels (`U+17B4..17B5`), variation selectors (`U+FE00..FE0F`), or a joiner (`U+200C`/`U+200D`) carrying combining marks.
+
+**What changed.** Those 80 code points and joiner-with-mark clusters still received `letter-spacing` where Chrome 159 (both SVG and Canvas) gives none. They now take no `letter-spacing` across the reference, Rust (including Direct2D), and Swift, reducing full-Unicode standalone mismatches against Chrome 159 from 81 to 1 (standalone `U+202F` NNBSP).
+
+**Pinned by:** `test_fixtures/text_bounds/letter_spacing_graphemes.json` (10 new Chrome-159-verified cases, 50 total, read across Python `test_letter_spacing_follows_grapheme_clusters`, Rust `letter_spacing_follows_grapheme_clusters`, and Swift `letterSpacingFollowsGraphemeClusters`).
+
 ## 2026-12-22 — Indic and Sinhala virama-joined conjuncts shape, space, turn, and follow paths as one piece (every app)
 
 **Affects:** Saved SVG drawings with Indic or Sinhala conjuncts that a font joins across a virama (`Canonical_Combining_Class == 9`, optionally followed by U+200D ZWJ) while UAX #29 counts them as multiple grapheme clusters — such as Kannada `ಕ್ಷ` / `ಸ್ತ್ರೀ` / `ಕನ್ನಡ`, Tamil `க்ஷ` / `ஸ்ரீ`, Gurmukhi `ਸ੍ਰੀ`, and Sinhala `ශ්‍රී` / `ක්‍ෂ` — when drawn on a `<textPath>`, rotated, underlined while rotated, or given `letter-spacing`.
