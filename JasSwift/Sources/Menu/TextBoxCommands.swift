@@ -8,6 +8,10 @@ import AppKit
 /// rule is `chord_edits_text` in keyboard.rs.
 @MainActor
 public enum TextBoxCommands {
+    /// The menu's commands that ``run(_:in:)`` can run on a text box.
+    static let actions: Set = ["undo", "redo", "cut", "copy", "paste", "paste_in_place", "paste_preserving_layers",
+                               "select_all"]
+
     /// Run the Edit command `action` on the text box that `responder` is.
     /// `false`, with nothing run, when it is no text box, when the command is not
     /// one that edits text (Save, Group), and for an undo or a redo with no typing
@@ -52,10 +56,43 @@ public enum TextBoxCommands {
         return run(command.action, in: box)
     }
 
-    /// The key-down monitor, installed once, at launch, for the life of the app.
+    /// The key-down monitor, installed once, at launch, for the life of the app,
+    /// and the menu's look at who has the caret.
     public static func install() {
+        TextBoxCaret.shared.watch()
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             MainActor.assumeIsolated { takes(event) } ? nil : event
         }
     }
+}
+
+/// Whether a text box has the caret, for the menu: its Edit commands are the box's
+/// then, and are on whatever the drawing's selection is.
+@MainActor
+final class TextBoxCaret: ObservableObject {
+    static let shared = TextBoxCaret()
+    @Published private(set) var isInABox = false
+
+    /// A window is updated after every event, and whoever has the keys then has
+    /// them when the menu is opened.
+    func watch() {
+        NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { TextBoxCaret.shared.look(at: NSApp.keyWindow?.firstResponder) }
+        }
+    }
+
+    func look(at focus: NSResponder?) {
+        let now = focus is NSTextView
+        if now != isInABox { isInABox = now }
+    }
+}
+
+/// Whether a command of the menu bar is on, `byItsRule` being its `enabled_when`.
+/// The Mac draws the menu outside the window, so an open dialog does not lie over
+/// it: the menu is behind the dialog all the same, and every command of the app is
+/// off (SCHEMA.md, "Keys While a Dialog Is Open"; row 735).
+@MainActor
+func menuItemIsOn(_ action: String, byItsRule: Bool, dialogOpen: Bool, boxHasTheCaret: Bool) -> Bool {
+    if boxHasTheCaret, TextBoxCommands.actions.contains(action) { return true }
+    return byItsRule && !dialogOpen
 }

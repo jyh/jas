@@ -1481,6 +1481,11 @@ does not undo. Three things are left:
   which has the focus when the dialog opens, Tab goes to the first control and
   Shift+Tab to the last. Nothing behind the dialog is ever focused on the way.
 
+The menu bar is behind the dialog too. On the web and on Windows the dialog's
+backdrop lies over it; macOS draws it outside the window, so there every
+command of the app is grey while a dialog is open. The Edit commands are on
+while a text box has the caret, in a dialog or in a panel, and act on its text.
+
 A key with a modifier is neither Escape nor Enter, a key repeated because it
 is held presses nothing (the Enter that opened the dialog must not also
 accept it), and a key that an input method is using to compose a letter is

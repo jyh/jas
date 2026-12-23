@@ -32,6 +32,11 @@ public struct FocusedActiveAppearanceKey: FocusedValueKey {
     public typealias Value = String
 }
 
+/// Whether a YAML dialog is open: the menu is behind it (``menuItemIsOn``).
+public struct FocusedDialogIsOpenKey: FocusedValueKey {
+    public typealias Value = Bool
+}
+
 /// Closure that opens a YAML dialog by id. Published from ContentView
 /// so JasCommands menu items can route to dialogs without owning the
 /// dialog-state binding directly.
@@ -74,6 +79,10 @@ public extension FocusedValues {
         get { self[FocusedActiveAppearanceKey.self] }
         set { self[FocusedActiveAppearanceKey.self] = newValue }
     }
+    var dialogIsOpen: Bool? {
+        get { self[FocusedDialogIsOpenKey.self] }
+        set { self[FocusedDialogIsOpenKey.self] = newValue }
+    }
     var openYamlDialog: ((String) -> Void)? {
         get { self[FocusedOpenYamlDialogKey.self] }
         set { self[FocusedOpenYamlDialogKey.self] = newValue }
@@ -93,6 +102,8 @@ public struct JasCommands: Commands {
     @FocusedValue(\.addCanvas) private var addCanvas
     @FocusedValue(\.workspace) private var workspace
     @FocusedValue(\.activeAppearance) private var activeAppearanceName
+    @FocusedValue(\.dialogIsOpen) private var dialogIsOpen
+    @ObservedObject private var caret = TextBoxCaret.shared
     @FocusedValue(\.openYamlDialog) private var openYamlDialog
     @FocusedValue(\.openYamlDialogWithParams) private var openYamlDialogWithParams
 
@@ -225,8 +236,8 @@ public struct JasCommands: Commands {
             Divider()
         case .dynamicSubmenu(_, let kind):
             switch kind {
-            case .workspace: workspaceSubmenu()
-            case .appearance: appearanceSubmenu()
+            case .workspace: workspaceSubmenu().disabled(dialogIsOpen ?? false)
+            case .appearance: appearanceSubmenu().disabled(dialogIsOpen ?? false)
             }
         case .action(let label, let action, let params, let shortcut,
                      let enabledWhen, let checkedWhen):
@@ -263,10 +274,12 @@ public struct JasCommands: Commands {
         let prefixed = prefix.map { $0 + display } ?? display
         // enabled_when present (non-empty) → evaluate it; absent → enabled
         // (matches MenuState's `enabled` default).
-        let enabled: Bool = {
+        let byItsRule: Bool = {
             guard let ew = enabledWhen, !ew.isEmpty else { return true }
             return evaluate(ew, context: ctx).toBool()
         }()
+        let enabled = menuItemIsOn(action, byItsRule: byItsRule, dialogOpen: dialogIsOpen ?? false,
+                                   boxHasTheCaret: caret.isInABox)
         let btn = Button(prefixed) {
             dispatchMenuAction(action, params: params)
         }
@@ -296,6 +309,8 @@ public struct JasCommands: Commands {
     private func dispatchMenuAction(_ action: String, params: [String: Any]) {
         // Row 694: with the caret in a panel's text box an Edit command is the box's.
         if TextBoxCommands.run(action, in: NSApp.keyWindow?.firstResponder) { return }
+        // Row 735: an Undo that the box had nothing for is not the drawing's behind a dialog.
+        if dialogIsOpen ?? false { return }
         // Row 532: while text is being typed an Edit command is the session's,
         // as its key is (TYPE_TOOL.md).
         if let model, MenuActions.runInTextSession(action, model: model) { return }
