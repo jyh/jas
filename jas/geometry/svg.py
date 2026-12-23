@@ -1928,7 +1928,7 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
             apply_prop(prop, val)
     style = node.get("style", "")
     if style:
-        for decl in style.split(";"):
+        for decl in _split_css_declarations(style):
             if ":" not in decl:
                 continue
             k, v = decl.split(":", 1)
@@ -2241,7 +2241,7 @@ def _inline_style_map(node: ET.Element) -> dict[str, str]:
     style = node.get("style", "")
     if not style:
         return out
-    for decl in style.split(";"):
+    for decl in _split_css_declarations(style):
         if ":" not in decl:
             continue
         k, v = decl.split(":", 1)
@@ -4679,7 +4679,7 @@ _FLATTEN_NON_VISUAL_TAGS = frozenset({
 
 def _flatten_parse_style_map(style: str) -> dict[str, str]:
     out: dict[str, str] = {}
-    for item in style.split(";"):
+    for item in _split_css_declarations(style):
         if ":" not in item:
             continue
         k, v = item.split(":", 1)
@@ -4697,7 +4697,7 @@ def _flatten_parse_style_map(style: str) -> dict[str, str]:
 def _flatten_strip_style_prop(style: str, prop: str) -> str:
     kept: list[str] = []
     prop_low = prop.lower()
-    for item in style.split(";"):
+    for item in _split_css_declarations(style):
         trimmed = item.strip()
         if not trimmed:
             continue
@@ -5096,6 +5096,18 @@ def _eval_css_calc(
         return None
     if math.isnan(val):
         return 0.0
+    if mode == "angle":
+        if math.isinf(val):
+            return 0.0
+        return val
+    if mode == "length":
+        if math.isinf(val):
+            return _CALC_MAX_FINITE if val > 0.0 else -_CALC_MAX_FINITE
+        if val > _CALC_MAX_FINITE:
+            return _CALC_MAX_FINITE
+        if val < -_CALC_MAX_FINITE:
+            return -_CALC_MAX_FINITE
+        return val
     if math.isinf(val):
         return _CALC_MAX_FINITE if val > 0.0 else -_CALC_MAX_FINITE
     return val
@@ -11008,7 +11020,7 @@ def _unread_has_url(val: str | None) -> bool:
 
 def _unread_parse_css_decls(text: str) -> dict[str, str]:
     decls: dict[str, str] = {}
-    for item in text.split(";"):
+    for item in _split_css_declarations(text):
         if ":" not in item:
             continue
         k, v = item.split(":", 1)

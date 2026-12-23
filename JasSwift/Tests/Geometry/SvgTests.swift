@@ -3382,13 +3382,22 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_geometry.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 134)
+    #expect(cases.count >= 137)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed CSS geometry differs from attribute-only twin")
     }
+}
+
+@Test func styleOpenFuncNotSplitInFlattenMap() {
+    let m = flattenParseStyleMap("width:calc(10px; height:5px")
+    #expect(m["width"] == "calc(10px; height:5px")
+    #expect(m["height"] == nil)
+    let m2 = flattenParseStyleMap("width:calc(10px; height:5px); fill:#0a0")
+    #expect(m2["width"] == "calc(10px; height:5px)")
+    #expect(m2["fill"] == "#0a0")
 }
 
 /// Row 591(b): `svg_radii/one_radius.json` — one-radius `<rect>`/`<ellipse>` and `currentColor`.

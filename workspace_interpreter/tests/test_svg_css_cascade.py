@@ -55,7 +55,17 @@ def test_css_selector_combinator_cost_and_depth_bounded():
 
 
 def test_svg_css_geometry_corpus():
-    _each_twin(GEOMETRY_PATH, 134)
+    _each_twin(GEOMETRY_PATH, 137)
+
+
+def test_style_open_func_not_split_in_flatten_and_unread():
+    from geometry.svg import _flatten_parse_style_map, _unread_parse_css_decls
+    s = "width:calc(10px; height:5px"
+    assert _flatten_parse_style_map(s) == {"width": "calc(10px; height:5px"}
+    assert _unread_parse_css_decls(s) == {"width": "calc(10px; height:5px"}
+    s2 = "width:calc(10px; height:5px); fill:#0a0"
+    assert _flatten_parse_style_map(s2) == {"width": "calc(10px; height:5px)", "fill": "#0a0"}
+    assert _unread_parse_css_decls(s2) == {"width": "calc(10px; height:5px)", "fill": "#0a0"}
 
 
 def test_svg_spellings_corpus():
