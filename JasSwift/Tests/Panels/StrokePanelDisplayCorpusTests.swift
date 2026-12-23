@@ -151,8 +151,17 @@ private struct DisplayRig {
     }
 }
 
-@Test(arguments: [false, true])
-func theStrokePanelShowsAndEditsTheSelectionsDashes(globals: Bool) throws {
+// Two declarations, not one with arguments: `check_swift_suite_ran.py` reads
+// each case back by its name, and one that expands has no single name.
+@Test func theStrokePanelShowsAndEditsTheSelectionsDashes() throws {
+    try everyCaseOfTheDisplayCorpus(globals: false)
+}
+
+@Test func theStrokePanelShowsAndEditsTheSelectionsDashesOverTheGlobals() throws {
+    try everyCaseOfTheDisplayCorpus(globals: true)
+}
+
+private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
     let corpus = try displayCorpus()
     let own = try map(corpus["own"])
     var bad: [String] = []
