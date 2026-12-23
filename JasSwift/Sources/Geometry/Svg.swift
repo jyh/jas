@@ -3671,7 +3671,7 @@ private func maskHasAlphaType(_ node: XMLElement) -> Bool {
         return true
     }
     if let style = node.attribute(forName: "style")?.stringValue {
-        for decl in style.split(separator: ";") {
+        for decl in splitCssDeclarations(style) {
             let parts = decl.split(separator: ":", maxSplits: 1)
             if parts.count == 2,
                parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "mask-type",
@@ -4375,7 +4375,7 @@ let flattenNonVisualTags: Set<String> = [
 
 func flattenParseStyleMap(_ style: String) -> [String: String] {
     var map: [String: String] = [:]
-    for item in style.split(separator: ";", omittingEmptySubsequences: false) {
+    for item in splitCssDeclarations(style) {
         guard let colon = item.firstIndex(of: ":") else { continue }
         let k = item[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var v = item[item.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4395,7 +4395,7 @@ func flattenParseStyleMap(_ style: String) -> [String: String] {
 private func flattenStripStyleProp(_ style: String, _ prop: String) -> String {
     let propLow = prop.lowercased()
     var kept: [String] = []
-    for item in style.split(separator: ";", omittingEmptySubsequences: false) {
+    for item in splitCssDeclarations(style) {
         let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { continue }
         if let colon = trimmed.firstIndex(of: ":") {

@@ -2906,7 +2906,7 @@ fn nested_svg_clips(attrs: &HashMap<String, String>, style_map: &Option<HashMap<
 
 fn parse_inline_style_map(style: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    for item in style.split(';') {
+    for item in split_css_declarations(style) {
         let Some((k, v)) = item.split_once(':') else { continue };
         let k = k.trim().to_ascii_lowercase();
         let mut v = v.trim();
@@ -2924,7 +2924,7 @@ fn parse_inline_style_map(style: &str) -> HashMap<String, String> {
 
 fn strip_style_prop(style: &str, prop: &str) -> String {
     let mut kept = Vec::new();
-    for item in style.split(';') {
+    for item in split_css_declarations(style) {
         let trimmed = item.trim();
         if trimmed.is_empty() {
             continue;
@@ -2934,7 +2934,7 @@ fn strip_style_prop(style: &str, prop: &str) -> String {
                 continue;
             }
         }
-        kept.push(trimmed);
+        kept.push(trimmed.to_string());
     }
     kept.join("; ")
 }
@@ -5316,7 +5316,7 @@ fn mask_has_alpha_type(node: &XmlNode) -> bool {
         return true;
     }
     if let Some(style) = node.attrs.get("style") {
-        for decl in style.split(';') {
+        for decl in split_css_declarations(style) {
             if let Some((k, v)) = decl.split_once(':') {
                 if k.trim().eq_ignore_ascii_case("mask-type")
                     && v.trim().eq_ignore_ascii_case("alpha")
@@ -13161,13 +13161,23 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_geometry.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_geometry.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 134);
+        assert!(cases.len() >= 137);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
             assert_eq!(got, want, "{name}: parsed CSS geometry differs from attribute-only twin");
         }
+    }
+
+    #[test]
+    fn style_open_func_not_split_in_flatten_map() {
+        let m = parse_inline_style_map("width:calc(10px; height:5px");
+        assert_eq!(m.get("width").map(String::as_str), Some("calc(10px; height:5px"));
+        assert!(!m.contains_key("height"));
+        let m2 = parse_inline_style_map("width:calc(10px; height:5px); fill:#0a0");
+        assert_eq!(m2.get("width").map(String::as_str), Some("calc(10px; height:5px)"));
+        assert_eq!(m2.get("fill").map(String::as_str), Some("#0a0"));
     }
 
     #[test]

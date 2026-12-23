@@ -536,6 +536,14 @@ pub(super) fn eval_css_calc(
     }
     let saturated = if val.is_nan() {
         0.0
+    } else if mode == CalcMode::Angle {
+        if val.is_infinite() { 0.0 } else { val }
+    } else if mode == CalcMode::Length {
+        if val.is_infinite() {
+            if val.is_sign_positive() { CALC_MAX_FINITE } else { -CALC_MAX_FINITE }
+        } else {
+            val.clamp(-CALC_MAX_FINITE, CALC_MAX_FINITE)
+        }
     } else if val.is_infinite() {
         if val.is_sign_positive() { CALC_MAX_FINITE } else { -CALC_MAX_FINITE }
     } else {

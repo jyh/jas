@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — Infinite `calc()` angles, finite `calc()` length clamping, and bracket-aware inline style splitting (every app)
+
+**Affects:** Saved SVG drawings using infinite `calc()` angles (such as `rotate(calc(infinity * 1deg))`, `rotate(calc(-infinity * 1deg))`, or `rotate(calc(1deg / 0))`), large finite `calc()` lengths above Blink's layout maximum (`33554428px`), or inline `style` attributes containing an unclosed function before a semicolon (such as `style="width:calc(10px; height:5px"`).
+
+**What changed.** Infinite `calc()` angles previously saturated to `±33554428` degrees (rotating shapes by 268°/92°), finite `calc()` lengths above `33554428` were left unclamped, and several inline-style helpers split on bare `;` without respecting open parentheses. All three ports now evaluate infinite `calc()` angles as `0` degrees, clamp finite `calc()` lengths to `[-33554428, 33554428]` matching Chrome 159, and split inline style declarations with the bracket-aware CSS splitter.
+
+**Pinned by:** `test_fixtures/svg_css/css_geometry.json` (`calc_infinite_angle_is_identity`, `style_open_func_before_semicolon_drops_decl`, `calc_huge_finite_length_clamps_to_layout_max`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — Degenerate SVG gradients: 1-stop, zero-vector/zero-radius (`pad`/`repeat`/`reflect`), and empty `objectBoundingBox` (every app)
 
 **Affects:** Saved SVG drawings filled or stroked with a standard `<linearGradient>` or `<radialGradient>` that has 0 stops, 1 stop, a zero-length vector (`x1 == x2 && y1 == y2`), a non-positive radius (`r <= 0`), a singular `gradientTransform`, or `objectBoundingBox` units on a flat shape (zero width or zero height).
