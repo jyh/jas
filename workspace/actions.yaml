@@ -1911,8 +1911,9 @@ actions:
       and global state.
     category: stroke
     effects:
-      - set_panel_state: { panel: stroke, key: dashed, value: "not panel.dashed" }
-      - set: { stroke_dashed: "not state.stroke_dashed" }
+      - let: { ticked: "not panel.dashed" }
+      - set_panel_state: { panel: stroke, key: dashed, value: "ticked" }
+      - set: { stroke_dashed: "ticked" }
 
   swap_arrowheads:
     description: >

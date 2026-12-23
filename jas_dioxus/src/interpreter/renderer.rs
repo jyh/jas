@@ -12528,8 +12528,8 @@ mod tests {
 
     // ── Stroke panel: Dashed-Line checkbox toggles both ways ──────────
     //
-    // Regression (DASHFIX). The checkbox fires the canonical paired
-    // toggle:
+    // Regression (DASHFIX). The checkbox fired a paired toggle (one `let`
+    // for both writes since row 766; other widgets still pair theirs):
     //   set_panel_state { dashed:        "not panel.dashed" }   (panel scope)
     //   set            { stroke_dashed:  "not state.stroke_dashed" } (global)
     // The `set` reads `state.stroke_dashed` from the panel eval-context.
@@ -12618,6 +12618,10 @@ mod tests {
                 let state = dock::build_panel_state_subset("stroke", &dock::build_live_state_map(&self.0));
                 let ctx = json!({"state": state, "panel": dock::build_live_panel_overrides(&self.0)});
                 run_yaml_effects(effects.as_array().unwrap(), &ctx, &mut self.0);
+                if field == "dashed" {
+                    assert_eq!(json!(self.0.stroke_panel.dashed), *value,
+                               "the panel's own box has the press's one answer");
+                }
             }
             fn stroke(&self, at: usize) -> crate::geometry::element::Stroke {
                 *self.0.tabs[0].model.document().get_element(&vec![0, at]).unwrap().stroke().unwrap()
@@ -19895,8 +19899,11 @@ mod layers_tree_key_tests {
         let ws = crate::interpreter::workspace::Workspace::load().expect("the bundle");
         let mut drivable: Vec<String> = Vec::new();
         for (name, a) in ws.actions().as_object().expect("actions") {
+            let mut lets = serde_json::Map::new();
             for e in a["effects"].as_array().into_iter().flatten() {
+                lets.extend(e["let"].as_object().cloned().unwrap_or_default());
                 let v = e["set_panel_state"]["value"].as_str().unwrap_or("");
+                let v = lets.get(v).and_then(|b| b.as_str()).unwrap_or(v);
                 if v.starts_with("param.") || v.starts_with("not panel.") {
                     drivable.push(name.clone());
                 }

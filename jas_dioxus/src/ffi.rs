@@ -11298,6 +11298,11 @@ mod tests {
                 };
                 let (reply, err) = behave(self.0, STROKE, &event.to_string());
                 assert!(!reply.is_empty(), "{event}: {err}");
+                let store = engine_of(self.0).store.borrow();
+                assert_eq!((store.get_panel(STROKE, field).as_f64(), store.get_panel(STROKE, field).as_bool()),
+                           (value.as_f64(), value.as_bool()), "{event}: the panel's own");
+                assert_eq!(store.get(&corpus::global_of(field)), store.get_panel(STROKE, field),
+                           "{event}: the global is the panel's own");
             }
             fn stroke(&self, at: usize) -> crate::geometry::element::Stroke {
                 *engine_of(self.0).model.borrow().document()
