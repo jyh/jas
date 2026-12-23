@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — `letter-spacing` in percent is resolved against each run's own font size (every app)
+
+**Affects:** Imported SVG files with `letter-spacing` written as a percentage (positive, negative, or `0%`) on a `<g>`, `<text>`, `<tspan>`, `<textPath>`, or CSS style rule.
+
+**What changed.** Percentage `letter-spacing` values were previously dropped (resolved against a zero percentage basis). They now resolve against the letters' own `font-size` and carry as percentages across inheritance so a `<text>`, `<tspan>`, or `<textPath>` at a different font size computes its spacing from its own font size, while `normal`, `initial`, and `0%` on a `<tspan>` reset inherited spacing to zero.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (12 new pairs, `letter_spacing_percent_*`, 234 total, pixel-identical in Chrome 159 at 1:1 scale, read in Python, Rust, and Swift).
+
 ## 2026-12-22 — Percentage strokes through inner `<svg>`, deep `<use>` target paint isolation, and deep `<defs>` inner `<svg>` in `em` (every app)
 
 **Affects:** Imported SVG files where a `<g>` hands a percentage `stroke-width`, `stroke-dasharray`, or `stroke-dashoffset` into a nested `<svg>` (shallow or more than 64 groups deep); files more than 64 groups deep where a `<use>` references a live shape or text inside opened groups; and files more than 64 groups deep with an `em`-sized nested `<svg>` inside `<defs>` or `<symbol>`.

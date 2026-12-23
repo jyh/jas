@@ -7759,13 +7759,30 @@ def _settle_take_place(node: ET.Element, here: _SettleAbove, before: _SettlePlac
     )
 
 
-def _settle_tspan_spacing(node: ET.Element, here: _SettleAbove, around: float) -> None:
+def _settle_tspan_spacing(
+    node: ET.Element,
+    here: _SettleAbove,
+    around: float,
+    text_font: float,
+    around_ls: str | None,
+) -> None:
     """Mirror Rust `foreign::tspan_spacing`."""
     ls_raw = node.attrib.pop("letter-spacing", None)
-    if ls_raw is not None and here.font > 0.0:
-        ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
-        if ls_v is not None:
-            node.attrib["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+    if ls_raw is not None:
+        ls_low = _trim_svg_ws(ls_raw).lower()
+        if ls_low in ("normal", "initial"):
+            if around_ls is not None and around_ls != "" and around_ls.lower() != "normal":
+                node.attrib["letter-spacing"] = "0em"
+        elif here.font > 0.0:
+            ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
+            if ls_v is not None:
+                node.attrib["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+    if "letter-spacing" not in node.attrib and here.font != text_font and here.font > 0.0:
+        inh_ls = here.named.get("letter-spacing")
+        if inh_ls is not None and _trim_svg_ws(inh_ls).endswith("%"):
+            ls_v = _flatten_svg_length_px(inh_ls, here.font, here.font, here.root_font)
+            if ls_v is not None and ls_v != 0.0:
+                node.attrib["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
 
     def _read_lh(s: str) -> float | None:
         if here.font <= 0.0:
@@ -7819,6 +7836,7 @@ def _settle_gather_runs(
                 items.append(("text", ch.tail))
         return items
 
+    text_font = here.font
     # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty]
     stack: list[list] = [[None, here.clone(), _stream(holder), 0, True, len(out), False, None]]
     while stack:
@@ -7858,7 +7876,13 @@ def _settle_gather_runs(
                     _settle_open_font(child)
                     _settle_take_named(child, inner)
                     if not ours:
-                        _settle_tspan_spacing(child, inner, top_here.font)
+                        _settle_tspan_spacing(
+                            child,
+                            inner,
+                            top_here.font,
+                            text_font,
+                            top_here.named.get("letter-spacing"),
+                        )
                         taken = _settle_take_place(child, inner, nxt)
                         nxt.x, nxt.y, nxt.dx, nxt.dy = taken.x, taken.y, taken.dx, taken.dy
                     says = {} if link else dict(child.attrib)
@@ -8000,6 +8024,13 @@ def _settle_write_text(
     """Mirror Rust `foreign::write_text`."""
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     named = dict(here.named)
+    ls_named = named.get("letter-spacing")
+    if ls_named is not None and _trim_svg_ws(ls_named).endswith("%"):
+        ls_v = _flatten_svg_length_px(ls_named, here.font, here.font, here.root_font)
+        if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
+            named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+        else:
+            named["letter-spacing"] = ""
     if not ours:
         non_blank = [_settle_paint_of(r.named, diagonal) for r in runs if r.text.strip()]
         if non_blank and all(p == non_blank[0] for p in non_blank[1:]):
@@ -8062,11 +8093,16 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         start = _settle_take_place(node, here, start)
         if "letter-spacing" in here.named:
             ls_raw = here.named["letter-spacing"]
-            ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
-            if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
-                here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+            if _trim_svg_ws(ls_raw).endswith("%"):
+                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
+                if not (ls_v is not None and ls_v != 0.0 and here.font > 0.0):
+                    here.named["letter-spacing"] = ""
             else:
-                here.named["letter-spacing"] = ""
+                ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
+                if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
+                    here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+                else:
+                    here.named["letter-spacing"] = ""
         if "line-height" in here.named:
             lh_raw = here.named["line-height"]
             lh_num = _parse_svg_number(lh_raw)
@@ -8094,11 +8130,16 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         _settle_take_named(text_path, here)
         if tp_own_ls and "letter-spacing" in here.named:
             ls_raw = here.named["letter-spacing"]
-            ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
-            if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
-                here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+            if _trim_svg_ws(ls_raw).endswith("%"):
+                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
+                if not (ls_v is not None and ls_v != 0.0 and here.font > 0.0):
+                    here.named["letter-spacing"] = ""
             else:
-                here.named["letter-spacing"] = ""
+                ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
+                if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
+                    here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+                else:
+                    here.named["letter-spacing"] = ""
         elif tp_prev_ls and tp_prev_ls.endswith("em") and here.font != tp_prev_font and here.font > 0.0:
             prev_em = _parse_svg_number_strict(tp_prev_ls[:-2])
             if prev_em is not None and prev_em != 0.0:

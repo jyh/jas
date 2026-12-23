@@ -1110,6 +1110,66 @@
       "name": "percent_stroke_width_on_text_through_inner_svg",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g stroke-width=\"10%\"><svg width=\"100\" height=\"100\" viewBox=\"0 0 10 10\"><text x=\"1\" y=\"7\" font-size=\"6\" fill=\"none\" stroke=\"#000\">A</text></svg></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><svg width=\"100\" height=\"100\" viewBox=\"0 0 10 10\"><text x=\"1\" y=\"7\" font-size=\"6\" fill=\"none\" stroke=\"#000\" stroke-width=\"1\">A</text></svg></g></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"20%\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">Hi</text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_negative",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"-10%\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"-2\">Hi</text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_zero",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"0%\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\">Hi</text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_group_other_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><g font-size=\"10\" letter-spacing=\"20%\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\">Hi</text></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><g font-size=\"10\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">Hi</text></g></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_deep_group_other_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g font-size=\"10\" letter-spacing=\"20%\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\">Hi</text></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g fill=\"#00f\"><g font-size=\"10\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">Hi</text></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_tspan_inherited_other_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"20%\">AA<tspan font-size=\"40\">BB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">AA<tspan font-size=\"40\" letter-spacing=\"8\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_tspan_own",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\">AA<tspan font-size=\"40\" letter-spacing=\"20%\">BB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\">AA<tspan font-size=\"40\" letter-spacing=\"8\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_tspan_nested_and_back",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"20%\">AA<tspan font-size=\"40\">BB<tspan font-size=\"60\">CC</tspan></tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">AA<tspan font-size=\"40\" letter-spacing=\"8\">BB</tspan><tspan font-size=\"60\" letter-spacing=\"12\">CC</tspan></text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_tspan_reset_normal_and_zero",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"20%\">AA<tspan font-size=\"40\" letter-spacing=\"normal\">BB</tspan><tspan font-size=\"40\" letter-spacing=\"0%\">CC</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">AA<tspan font-size=\"40\" letter-spacing=\"0\">BB</tspan><tspan font-size=\"40\" letter-spacing=\"0\">CC</tspan></text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_textpath_inherited_other_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><defs><path id=\"p\" d=\"M10 70H290\"/></defs><text font-family=\"Arial\" font-size=\"20\" letter-spacing=\"20%\"><textPath href=\"#p\" font-size=\"40\">AA<tspan font-size=\"60\">BB</tspan></textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><defs><path id=\"p\" d=\"M10 70H290\"/></defs><text font-family=\"Arial\" font-size=\"20\"><textPath href=\"#p\" font-size=\"40\" letter-spacing=\"8\">AA<tspan font-size=\"60\" letter-spacing=\"12\">BB</tspan></textPath></text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_textpath_own",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><defs><path id=\"p\" d=\"M10 70H290\"/></defs><text font-family=\"Arial\" font-size=\"20\"><textPath href=\"#p\" font-size=\"40\" letter-spacing=\"20%\">Hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><defs><path id=\"p\" d=\"M10 70H290\"/></defs><text font-family=\"Arial\" font-size=\"20\"><textPath href=\"#p\" font-size=\"40\" letter-spacing=\"8\">Hi</textPath></text></svg>"
+    },
+    {
+      "name": "letter_spacing_percent_css_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><style>text{letter-spacing:20%}</style><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\">AA<tspan font-size=\"40\">BB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\" viewBox=\"0 0 300 100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">AA<tspan font-size=\"40\" letter-spacing=\"8\">BB</tspan></text></svg>"
     }
   ]
 }
