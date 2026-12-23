@@ -2312,6 +2312,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     } else if !glyphs.isEmpty {
                         pieces = [glyphs[...]]
                     }
+                    let faceMeasure = RangeFace(t, family: v.fontFamily, size: effectiveFs, weight: v.fontWeight, style: v.fontStyle).measurer()
                     for p in pieces {
                         guard let first = p.first, let last = p.last else { continue }
                         let anyTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
@@ -2322,12 +2323,21 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                             drawTextLine(ctx, piece.attributedSubstring(from: span), at: CGPoint(x: x, y: portionY), fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
                             continue
                         }
-                        for g in p {
-                            guard let x = glyphX(g.idx) else { continue }
+                        let pieceText = p.map { ns.substring(with: $0.r) }.joined()
+                        var pos = 0
+                        for (_, shaped) in shapedLetters(pieceText, faceMeasure) {
+                            guard pos < p.count else { break }
+                            let endPos = min(pos + shaped.count, p.count)
+                            let firstG = p[p.index(p.startIndex, offsetBy: pos)]
+                            let lastG = p[p.index(p.startIndex, offsetBy: endPos - 1)]
+                            pos = endPos
+                            guard let x = glyphX(firstG.idx) else { continue }
+                            let span = NSRange(location: firstG.r.location,
+                                               length: lastG.r.location + lastG.r.length - firstG.r.location)
                             ctx.saveGState()
                             ctx.translateBy(x: x, y: portionY)
                             ctx.rotate(by: angle)
-                            drawTextLine(ctx, piece.attributedSubstring(from: g.r), at: .zero, fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
+                            drawTextLine(ctx, piece.attributedSubstring(from: span), at: .zero, fill: v.fill, stroke: v.stroke, hasTspanFill: anyTspanFill)
                             ctx.restoreGState()
                         }
                     }
@@ -2364,9 +2374,11 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     drawTextLine(ctx, str, at: CGPoint(x: wordX, y: baselineY), fill: v.fill, stroke: v.stroke)
                 }
             } else {
-                // Each letter turns about its own place on the line.
-                for (ch, g) in zip(segChars, lineGlyphs) {
-                    let chStr = attributedWithSpacing(String(ch), baseAttrs: attrs, kernPx: kernPx)
+                // Each shaped letter (including face-joined virama conjuncts) turns about its own place on the line.
+                for (start, letter) in shapedLetters(segStr, measure) {
+                    guard start < lineGlyphs.count else { break }
+                    let g = lineGlyphs[start]
+                    let chStr = attributedWithSpacing(letter, baseAttrs: attrs, kernPx: kernPx)
                     ctx.saveGState()
                     ctx.translateBy(x: v.x + anchorDx + g.x, y: baselineY)
                     ctx.rotate(by: rotRad)
@@ -2374,7 +2386,19 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     ctx.restoreGState()
                 }
             }
-            for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad, shown: drawn.shown) {
+            let shapedBegins: [Bool]? = (rotRad != 0.0 || v.tspans.contains { ($0.rotate ?? 0) != 0 }) ? {
+                var flags = Array(repeating: false, count: chars.count)
+                let rangeEdges = wholeRangeEdges(drawn.shown)
+                for (i, (t, shownText)) in zip(v.tspans, drawn.shown).enumerated() {
+                    let fm = RangeFace(t, family: v.fontFamily, size: effectiveFs, weight: v.fontWeight, style: v.fontStyle).measurer()
+                    let baseIdx = rangeEdges[i]
+                    for (k, _) in shapedLetters(shownText, fm) where baseIdx + k < flags.count {
+                        flags[baseIdx + k] = true
+                    }
+                }
+                return flags
+            }() : nil
+            for l in textLines(of: v, lay, line, size: effectiveFs, turn: rotRad, shown: drawn.shown, begins: shapedBegins) {
                 guard let df = l.fill else { continue }
                 ctx.saveGState()
                 ctx.translateBy(x: v.x + anchorDx + l.x0, y: v.y + l.baseline)
@@ -2450,37 +2474,63 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let wholePath = ranges.joined()
         let pathOwners = wholeLetterOwners(wholePath)
         let pathEdges = wholeRangeEdges(ranges)
+        let faces = v.tspans.map { RangeFace($0, family: v.fontFamily, size: v.fontSize, weight: v.fontWeight, style: v.fontStyle) }
+        let measurers = faces.map { $0.measurer() }
         // Build one attributed string + unspaced width + spacing per WHOLE-TEXT
         // letter (row 719), preserving each scalar's own tspan face/color while
         // keeping a cross-tspan cluster (e.g. `e` + bold `\u{0301}`) together on
-        // the curve and spaced once.
+        // the curve and spaced once, and joining virama-shaped conjuncts within
+        // each range's face (row 710).
         var letterPieces = (0..<wholePath.count).map { _ in NSMutableAttributedString() }
         var letterW = Array(repeating: 0.0, count: wholePath.count)
-        let letterSp = addGraphemeSpacing(wholePath, widths: Array(repeating: 0.0, count: wholePath.count), spacing: spacing)
+        // Begin with whole-text grapheme spacing (row 719: cut flags keep every
+        // spacing), then suppress only interior ends of face-joined virama
+        // conjuncts within a range (row 710).
+        var letterSp = addGraphemeSpacing(wholePath, widths: Array(repeating: 0.0, count: wholePath.count), spacing: spacing)
         var letterTspan = Array(repeating: 0, count: wholePath.count)
+        var letterJoinNext = Array(repeating: false, count: wholePath.count)
         for i in v.tspans.indices {
             for li in pathEdges[i]..<pathEdges[i + 1] where li < letterTspan.count {
                 letterTspan[li] = i
             }
         }
         var pathScalar = 0
-        for (t, shown) in zip(v.tspans, ranges) {
-            let face = RangeFace(t, family: v.fontFamily, size: v.fontSize, weight: v.fontWeight, style: v.fontStyle)
+        for (shown, (face, faceMeasure)) in zip(ranges, zip(faces, measurers)) {
             let tAttrs = face.drawn.attributes(color)
-            for (ch, width) in zip(shown, letterWidths(shown, face.measurer())) {
-                if pathScalar < pathOwners.count {
-                    let li = pathOwners[pathScalar]
-                    letterPieces[li].append(NSAttributedString(string: String(ch), attributes: tAttrs))
-                    letterW[li] += width
+            let ws = letterWidths(shown, faceMeasure)
+            for (start, piece) in shapedLetters(shown, faceMeasure) {
+                let pChars = Array(piece)
+                for (k, ch) in pChars.enumerated() {
+                    let idx = start + k
+                    let width = idx < ws.count ? ws[idx] : 0.0
+                    if pathScalar < pathOwners.count {
+                        let li = pathOwners[pathScalar]
+                        letterPieces[li].append(NSAttributedString(string: String(ch), attributes: tAttrs))
+                        letterW[li] += width
+                        if k + 1 < pChars.count {
+                            letterJoinNext[li] = true
+                            letterSp[li] = 0.0
+                        }
+                    }
+                    pathScalar += ch.unicodeScalars.count
                 }
-                pathScalar += ch.unicodeScalars.count
             }
         }
-        letters: for li in 0..<wholePath.count {
-            let t = v.tspans[letterTspan[li]]
-            let face = RangeFace(t, family: v.fontFamily, size: v.fontSize, weight: v.fontWeight, style: v.fontStyle)
+        var li = 0
+        letters: while li < wholePath.count {
+            let firstLi = li
+            let combined = NSMutableAttributedString(attributedString: letterPieces[li])
+            var width = letterW[li], sp = letterSp[li]
+            while letterJoinNext[li] && li + 1 < wholePath.count {
+                li += 1
+                combined.append(letterPieces[li])
+                width += letterW[li]
+                sp += letterSp[li]
+            }
+            li += 1
+            let t = v.tspans[letterTspan[firstLi]]
+            let face = faces[letterTspan[firstLi]]
             let lines = linesWorn(v.textDecoration, t, face.size)
-            let width = letterW[li], sp = letterSp[li]
             let middle = (at + width / 2) / total
             if middle > 1 { break letters }
             if middle >= 0 {
@@ -2488,7 +2538,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 ctx.saveGState()
                 ctx.translateBy(x: x, y: y)
                 ctx.rotate(by: atan2(y2 - y, x2 - x))
-                drawTextLine(ctx, letterPieces[li], at: CGPoint(x: -width / 2, y: 0), fill: v.fill, stroke: v.stroke)
+                drawTextLine(ctx, combined, at: CGPoint(x: -width / 2, y: 0), fill: v.fill, stroke: v.stroke)
                 ctx.setFillColor(color.cgColor)
                 for l in lines { ctx.fill(CGRect(x: -width / 2, y: l.below - l.thick / 2, width: width + sp, height: l.thick)) }
                 ctx.restoreGState()

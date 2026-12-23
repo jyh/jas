@@ -1214,8 +1214,8 @@ fn emit_element_body(p: &mut dyn Painter, elem: &Element, eff: f64, vis: Visibil
                         let mut cx = e.x + dx;
                         let content = e.content();
                         let base_widths = crate::algorithms::text_layout::letter_widths(&content, &*measure);
-                        let spaced_widths = crate::algorithms::text_layout::add_grapheme_spacing(&content, base_widths, spacing);
-                        for (begins, letter) in crate::algorithms::text_layout::letters(&content) {
+                        let spaced_widths = crate::algorithms::text_layout::add_shaped_spacing(&content, base_widths, spacing, &*measure);
+                        for (begins, letter) in crate::algorithms::text_layout::shaped_letters(&content, &*measure) {
                             p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: cx, f: baseline });
                             emit_text_piece(
                                 p,

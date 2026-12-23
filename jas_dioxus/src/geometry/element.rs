@@ -3918,10 +3918,11 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
                 let ls_em = crate::geometry::tspan::parse_em_as_thousandths(&e.letter_spacing).unwrap_or(0.0)
                     + crate::geometry::tspan::parse_em_as_thousandths(&e.kerning).unwrap_or(0.0);
                 let ls_px = ls_em * effective_fs / 1000.0;
-                let widths = crate::algorithms::text_layout::add_grapheme_spacing(
+                let widths = crate::algorithms::text_layout::add_shaped_spacing(
                     &content_str,
                     crate::algorithms::text_layout::letter_widths(&content_str, &*measure),
                     ls_px,
+                    &*measure,
                 );
                 let layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
                     &content_str, e.width, leading_px, &segments, measure.as_ref(), Some(&widths),

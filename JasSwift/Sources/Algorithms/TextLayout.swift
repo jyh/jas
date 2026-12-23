@@ -68,10 +68,71 @@ private func isSpaceChar(_ c: Character) -> Bool {
     c != "\n" && c.unicodeScalars.allSatisfy { $0.properties.isWhitespace }
 }
 
-/// How much a line grows by each letter of `text`: a letter with the one after it,
-/// less that one alone, as a face sets some pairs closer and some as one sign
-/// (TYPE_TOOL.md, "Where the lines and the caret are"). The last one, and one before a
-/// line break, is as wide as it is alone. Mirrors Rust `letter_widths`.
+// Unicode 16/17 Canonical_Combining_Class == 9 (Virama) scalars, shared across
+// Python, Rust, and Swift so Indic/Sinhala virama-joining matches on every host.
+private let viramaScalars: Set<UInt32> = [
+    0x094D, 0x09CD, 0x0A4D, 0x0ACD, 0x0B4D, 0x0BCD, 0x0C4D, 0x0CCD, 0x0D3B, 0x0D3C,
+    0x0D4D, 0x0DCA, 0x0E3A, 0x0EBA, 0x0F84, 0x1039, 0x103A, 0x1714, 0x1715, 0x1734,
+    0x17D2, 0x1A60, 0x1B44, 0x1BAA, 0x1BAB, 0x1BF2, 0x1BF3, 0x2D7F, 0xA806, 0xA82C,
+    0xA8C4, 0xA953, 0xA9C0, 0xAAF6, 0xABED, 0x10A3F, 0x11046, 0x11070, 0x1107F, 0x110B9,
+    0x11133, 0x11134, 0x111C0, 0x11235, 0x112EA, 0x1134D, 0x113CE, 0x113CF, 0x113D0, 0x11442,
+    0x114C2, 0x115BF, 0x1163F, 0x116B6, 0x1172B, 0x11839, 0x1193D, 0x1193E, 0x119E0, 0x11A34,
+    0x11A47, 0x11A99, 0x11C3F, 0x11D44, 0x11D45, 0x11D97, 0x11F41, 0x11F42, 0x1612F,
+]
+
+public func isViramaScalar(_ scalar: Unicode.Scalar) -> Bool {
+    viramaScalars.contains(scalar.value) || scalar.properties.canonicalCombiningClass.rawValue == 9
+}
+
+private func endsWithVirama(_ text: String) -> Bool {
+    let trimmed = text.unicodeScalars.reversed().drop(while: { $0.value == 0x200D })
+    guard let last = trimmed.first else { return false }
+    return isViramaScalar(last)
+}
+
+private func shapedLettersMemo(_ text: String, _ of: (String) -> Double) -> [(start: Int, count: Int, text: String)] {
+    let chars = Array(text)
+    guard !chars.isEmpty else { return [] }
+    if !text.unicodeScalars.contains(where: isViramaScalar) {
+        return chars.enumerated().map { ($0.offset, 1, String($0.element)) }
+    }
+    var out: [(start: Int, count: Int, text: String)] = []
+    for (i, ch) in chars.enumerated() {
+        let cur = String(ch)
+        if let last = out.last,
+           last.text != "\n", last.text != "\r\n",
+           cur != "\n", cur != "\r\n",
+           endsWithVirama(last.text),
+           abs(of(last.text + cur) - of(last.text) - of(cur)) > 0.01 {
+            out[out.count - 1] = (last.start, last.count + 1, last.text + cur)
+        } else {
+            out.append((i, 1, cur))
+        }
+    }
+    return out
+}
+
+/// Shaped letters of `text` as the face draws them: Swift UAX #29 `Character`
+/// clusters merged when the first ends in a Unicode virama (ccc == 9, ignoring
+/// trailing ZWJ) and the face joins them (`|m(a+b) - m(a) - m(b)| > 0.01`).
+/// Caret boundaries (Row 708) stay on `Character` and do not follow this rule.
+public func shapedLetters(_ text: String, _ measure: (String) -> Double) -> [(start: Int, text: String)] {
+    var said: [String: Double] = [:]
+    func of(_ s: String) -> Double {
+        if let w = said[s] { return w }
+        let w = measure(s)
+        said[s] = w
+        return w
+    }
+    return shapedLettersMemo(text, of).map { ($0.start, $0.text) }
+}
+
+/// How much a line grows by each shaped letter of `text`: a shaped piece with
+/// the one after it, less that one alone, as a face sets some pairs closer and
+/// some as one sign (TYPE_TOOL.md, "Where the lines and the caret are"). The
+/// last one, and one before a line break, is as wide as it is alone. Each
+/// shaped piece's width stands on its first `Character` and `0.0` on any
+/// continuation `Character`s of a virama-joined conjunct. Mirrors Rust `letter_widths`.
 public func letterWidths(_ text: String, _ measure: (String) -> Double) -> [Double] {
     var said: [String: Double] = [:]
     func of(_ s: String) -> Double {
@@ -80,15 +141,26 @@ public func letterWidths(_ text: String, _ measure: (String) -> Double) -> [Doub
         said[s] = w
         return w
     }
-    let chars = Array(text)
-    return chars.indices.map { i in
-        guard i + 1 < chars.count,
-              chars[i] != "\n", chars[i] != "\r\n",
-              chars[i + 1] != "\n", chars[i + 1] != "\r\n" else {
-            return of(String(chars[i]))
+    let pieces = shapedLettersMemo(text, of)
+    var out: [Double] = []
+    out.reserveCapacity(text.count)
+    for (i, piece) in pieces.enumerated() {
+        let a = piece.text
+        let w: Double
+        if i + 1 < pieces.count,
+           a != "\n", a != "\r\n",
+           pieces[i + 1].text != "\n", pieces[i + 1].text != "\r\n" {
+            let b = pieces[i + 1].text
+            w = of(a + b) - of(b)
+        } else {
+            w = of(a)
         }
-        return of(String([chars[i], chars[i + 1]])) - of(String(chars[i + 1]))
+        out.append(w)
+        if piece.count > 1 {
+            out.append(contentsOf: repeatElement(0.0, count: piece.count - 1))
+        }
     }
+    return out
 }
 
 private func isNoLetterSpacingScalar(_ scalar: Unicode.Scalar) -> Bool {
@@ -203,6 +275,29 @@ public func wholeRangeEdges(_ ranges: [String]) -> [Int] {
     return edges
 }
 
+/// Add `spacing` once per visible shaped letter in `text` (`widths.count == text.count`),
+/// merging virama-joined clusters that `measure` joins and skipping invisible format
+/// clusters (row 709) and joined cursive scripts (row 701 (b)). When `spacing == 0.0`,
+/// returns `widths` unchanged. Mirrors Rust `add_shaped_spacing`.
+public func addShapedSpacing(_ text: String, widths: [Double], spacing: Double, _ measure: (String) -> Double) -> [Double] {
+    guard spacing != 0.0 else { return widths }
+    var out = widths
+    var said: [String: Double] = [:]
+    func of(_ s: String) -> Double {
+        if let w = said[s] { return w }
+        let w = measure(s)
+        said[s] = w
+        return w
+    }
+    for piece in shapedLettersMemo(text, of) {
+        let endIdx = piece.start + piece.count - 1
+        guard endIdx < out.count, let first = piece.text.unicodeScalars.first else { continue }
+        if !piece.text.unicodeScalars.allSatisfy(isNoLetterSpacingScalar) && !isJoinedScriptScalar(first) {
+            out[endIdx] += spacing
+        }
+    }
+    return out
+}
 /// Run word-wrap layout on `content`. `maxWidth <= 0` disables wrapping.
 ///
 /// `perCharWidths`, when provided, is a width-per-character array

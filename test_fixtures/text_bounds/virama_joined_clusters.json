@@ -1,0 +1,350 @@
+{
+  "_doc": [
+    "Virama-joined Indic and Sinhala clusters shaped as one glyph by the face (Row 710, including Row 701 (c)).",
+    "Measured in Chrome 159 (30px Arial): adjacent UAX #29 clusters merge into one shaped letter when the first ends in a Unicode virama (ccc == 9, ignoring trailing U+200D ZWJ) and |measure(a+b) - measure(a) - measure(b)| > 0.01.",
+    "Unjoined virama pairs (Tamil kka/tta/mpa, Sinhala ska/mpa) and ZWNJ-separated Devanagari stay separate.",
+    "Caret boundaries (UAX #29 cluster_ends, Row 708) remain font-independent and do not follow virama joining."
+  ],
+  "spacing_px": 6.0,
+  "cases": [
+    {
+      "name": "kannada_ksha",
+      "text": "ಕ್ಷ",
+      "uax_clusters": [
+        "ಕ್",
+        "ಷ"
+      ],
+      "expected_shaped": [
+        "ಕ್ಷ"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 17.22,
+      "widths": {
+        "ಕ್": 26.61,
+        "ಕ್a": 43.2946,
+        "ಕ್ಷ": 17.22,
+        "ಕ್ಷa": 33.9046,
+        "ಷ": 24.03,
+        "ಷa": 40.7146,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "kannada_stri",
+      "text": "ಸ್ತ್ರೀ",
+      "uax_clusters": [
+        "ಸ್",
+        "ತ್",
+        "ರೀ"
+      ],
+      "expected_shaped": [
+        "ಸ್ತ್ರೀ"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 36.54,
+      "widths": {
+        "ಸ್": 30.63,
+        "ಸ್a": 47.3146,
+        "ಸ್ತ್": 30.69,
+        "ಸ್ತ್a": 47.3746,
+        "ಸ್ತ್ರೀ": 36.54,
+        "ಸ್ತ್ರೀa": 53.2245,
+        "ತ್": 28.02,
+        "ತ್a": 44.7046,
+        "ತ್ರೀ": 33.42,
+        "ತ್ರೀa": 50.1045,
+        "ರೀ": 31.77,
+        "ರೀa": 48.4546,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "kannada_word",
+      "text": "ಕನ್ನಡ",
+      "uax_clusters": [
+        "ಕ",
+        "ನ್",
+        "ನ",
+        "ಡ"
+      ],
+      "expected_shaped": [
+        "ಕ",
+        "ನ್ನ",
+        "ಡ"
+      ],
+      "expected_spacings": 3,
+      "whole_width": 64.74,
+      "widths": {
+        "ಕ": 17.22,
+        "ಕa": 33.9046,
+        "ಕನ್": 47.91,
+        "ಕನ್a": 64.5945,
+        "ಕನ್ನ": 41.7,
+        "ಕನ್ನa": 58.3845,
+        "ಕನ್ನಡ": 64.74,
+        "ಕನ್ನಡa": 81.4245,
+        "ನ್": 30.69,
+        "ನ್a": 47.3746,
+        "ನ್ನ": 24.48,
+        "ನ್ನa": 41.1646,
+        "ನ್ನಡ": 47.52,
+        "ನ್ನಡa": 64.2045,
+        "ನ": 21.33,
+        "ನa": 38.0146,
+        "ನಡ": 44.37,
+        "ನಡa": 61.0546,
+        "ಡ": 23.04,
+        "ಡa": 39.7246,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "tamil_ksha",
+      "text": "க்ஷ",
+      "uax_clusters": [
+        "க்",
+        "ஷ"
+      ],
+      "expected_shaped": [
+        "க்ஷ"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 39.1699,
+      "widths": {
+        "க்": 21.3721,
+        "க்a": 38.0566,
+        "க்ஷ": 39.1699,
+        "க்ஷa": 55.8545,
+        "ஷ": 27.085,
+        "ஷa": 43.7695,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "tamil_sri",
+      "text": "ஸ்ரீ",
+      "uax_clusters": [
+        "ஸ்",
+        "ரீ"
+      ],
+      "expected_shaped": [
+        "ஸ்ரீ"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 34.1455,
+      "widths": {
+        "ஸ்": 30.0146,
+        "ஸ்a": 46.6992,
+        "ஸ்ரீ": 34.1455,
+        "ஸ்ரீa": 50.8301,
+        "ரீ": 15.2197,
+        "ரீa": 31.9043,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "gurmukhi_sri",
+      "text": "ਸ੍ਰੀ",
+      "uax_clusters": [
+        "ਸ੍",
+        "ਰੀ"
+      ],
+      "expected_shaped": [
+        "ਸ੍ਰੀ"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 24.15,
+      "widths": {
+        "ਸ੍": 16.77,
+        "ਸ੍a": 33.4546,
+        "ਸ੍ਰੀ": 24.15,
+        "ਸ੍ਰੀa": 40.8345,
+        "ਰੀ": 23.43,
+        "ਰੀa": 40.1145,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "sinhala_sri",
+      "text": "ශ්‍රී",
+      "uax_clusters": [
+        "ශ්‍",
+        "රී"
+      ],
+      "expected_shaped": [
+        "ශ්‍රී"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 20.6543,
+      "widths": {
+        "ශ්‍": 20.6543,
+        "ශ්‍a": 37.3389,
+        "ශ්‍රී": 20.6543,
+        "ශ්‍රීa": 37.3389,
+        "රී": 16.3916,
+        "රීa": 33.0762,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "sinhala_zwj_ksha",
+      "text": "ක්‍ෂ",
+      "uax_clusters": [
+        "ක්‍",
+        "ෂ"
+      ],
+      "expected_shaped": [
+        "ක්‍ෂ"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 32.666,
+      "widths": {
+        "ක්‍": 22.2949,
+        "ක්‍a": 38.9795,
+        "ක්‍ෂ": 32.666,
+        "ක්‍ෂa": 49.3506,
+        "ෂ": 16.3623,
+        "ෂa": 33.0469,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "tamil_kka",
+      "text": "க்க",
+      "uax_clusters": [
+        "க்",
+        "க"
+      ],
+      "expected_shaped": [
+        "க்",
+        "க"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 42.7441,
+      "widths": {
+        "க்": 21.3721,
+        "க்a": 38.0566,
+        "க்க": 42.7441,
+        "க்கa": 59.4287,
+        "க": 21.3721,
+        "கa": 38.0566,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "tamil_tta",
+      "text": "த்த",
+      "uax_clusters": [
+        "த்",
+        "த"
+      ],
+      "expected_shaped": [
+        "த்",
+        "த"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 40.6348,
+      "widths": {
+        "த்": 20.3174,
+        "த்a": 37.002,
+        "த்த": 40.6348,
+        "த்தa": 57.3193,
+        "த": 20.3174,
+        "தa": 37.002,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "tamil_mpa",
+      "text": "ம்ப",
+      "uax_clusters": [
+        "ம்",
+        "ப"
+      ],
+      "expected_shaped": [
+        "ம்",
+        "ப"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 39.1553,
+      "widths": {
+        "ம்": 20.0537,
+        "ம்a": 36.7383,
+        "ம்ப": 39.1553,
+        "ம்பa": 55.8398,
+        "ப": 19.1016,
+        "பa": 35.7861,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "sinhala_ska",
+      "text": "ස්ක",
+      "uax_clusters": [
+        "ස්",
+        "ක"
+      ],
+      "expected_shaped": [
+        "ස්",
+        "ක"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 41.6309,
+      "widths": {
+        "ස්": 19.3359,
+        "ස්a": 36.0205,
+        "ස්ක": 41.6309,
+        "ස්කa": 58.3154,
+        "ක": 22.2949,
+        "කa": 38.9795,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "sinhala_mpa",
+      "text": "ම්ප",
+      "uax_clusters": [
+        "ම්",
+        "ප"
+      ],
+      "expected_shaped": [
+        "ම්",
+        "ප"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 37.2363,
+      "widths": {
+        "ම්": 20.7715,
+        "ම්a": 37.4561,
+        "ම්ප": 37.2363,
+        "ම්පa": 53.9209,
+        "ප": 16.4648,
+        "පa": 33.1494,
+        "a": 16.6846
+      }
+    },
+    {
+      "name": "devanagari_zwnj_ksha",
+      "text": "क्‌ष",
+      "uax_clusters": [
+        "क्‌",
+        "ष"
+      ],
+      "expected_shaped": [
+        "क्‌",
+        "ष"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 40.26,
+      "widths": {
+        "क्‌": 23.1,
+        "क्‌a": 39.7846,
+        "क्‌ष": 40.26,
+        "क्‌षa": 56.9445,
+        "ष": 17.16,
+        "षa": 33.8446,
+        "a": 16.6846
+      }
+    }
+  ]
+}

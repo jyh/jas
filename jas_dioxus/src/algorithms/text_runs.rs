@@ -168,17 +168,25 @@ pub fn along_path<'a>(
     let spacing = path_spacing(e);
     let (mut out, mut at) = (vec![], e.start_offset * total);
     let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
-    // What stands after each character, read over the whole text as the caret has it: a
-    // mark that begins a range is still part of the letter before it.
-    let content = shown.concat();
-    let mut after = crate::algorithms::text_layout::add_grapheme_spacing(
-        &content, vec![0.0; content.chars().count()], spacing).into_iter();
-    for (t, shown) in e.tspans.iter().zip(&shown).filter(|(t, _)| !t.content.is_empty()) {
+    let mut parts: Vec<(&crate::geometry::tspan::Tspan, &str, RunFace<'a>, Box<dyn Fn(&str) -> f64>)> = Vec::new();
+    for (t, text) in e.tspans.iter().zip(&shown) {
+        if t.content.is_empty() { continue; }
         let face = over(base.clone(), t);
         let measure = measurer(&face)?;
+        parts.push((t, text.as_str(), face, measure));
+    }
+    // What stands after each character, read over the whole text as the caret has it: a
+    // mark that begins a range is still part of the letter before it, and virama-joined
+    // clusters that a range's face shapes as one glyph take one spacing (Row 710).
+    let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = parts
+        .iter()
+        .map(|(_, text, _, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
+        .collect();
+    let mut after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing).into_iter();
+    for (t, shown, face, measure) in &parts {
         let lines = lines_worn(&e.text_decoration, t, face.size);
-        let widths = letter_widths(shown, &*measure);
-        for (begins, letter) in letters(shown) {
+        let widths = letter_widths(shown, measure.as_ref());
+        for (begins, letter) in crate::algorithms::text_layout::shaped_letters(shown, measure.as_ref()) {
             let (text, width) = (letter.to_string(), widths[begins]);
             let spacing: f64 = after.by_ref().take(letter.chars().count()).sum();
             let middle = (at + width / 2.0) / total;
@@ -215,11 +223,21 @@ pub fn path_letter_widths(
     let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
     let spacing = path_spacing(e);
     let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
-    let content = shown.concat();
-    let widths: Vec<f64> = e.tspans.iter().zip(&shown).flat_map(|(t, text)| {
-        letter_widths(text, &*measurer(&over(base.clone(), t)))
+    let parts: Vec<(&str, Box<dyn Fn(&str) -> f64>)> = e.tspans.iter().zip(&shown).map(|(t, text)| {
+        (text.as_str(), measurer(&over(base.clone(), t)))
     }).collect();
-    crate::algorithms::text_layout::add_grapheme_spacing(&content, widths, spacing)
+    let mut widths: Vec<f64> = parts.iter().flat_map(|(text, m)| letter_widths(text, m.as_ref())).collect();
+    if spacing != 0.0 {
+        let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = parts
+            .iter()
+            .map(|(text, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
+            .collect();
+        let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing);
+        for (w, sp) in widths.iter_mut().zip(after) {
+            *w += sp;
+        }
+    }
+    widths
 }
 
 /// An element baseline shift as `(size_scale, y_shift)`, the flat path's
@@ -344,13 +362,20 @@ fn decorations(
     scale: f64,
     shifts: &[f64],
     element_angle: f64,
+    measurers: &[Option<Box<dyn Fn(&str) -> f64>>],
 ) -> Vec<Decoration> {
     let owner = |i: usize| ranges.iter().position(|&(a, b)| a <= i && i < b);
-    // Which characters begin a letter of their range, as they are drawn.
+    // Which characters begin a shaped letter of their range, as they are drawn.
     let mut begins = vec![false; chars.len()];
-    for &(a, b) in ranges {
+    for (ti, &(a, b)) in ranges.iter().enumerate() {
         let text: String = chars[a..b].iter().collect();
-        for (k, _) in letters(&text) { begins[a + k] = true; }
+        if let Some(Some(m)) = measurers.get(ti) {
+            for (k, _) in crate::algorithms::text_layout::shaped_letters(&text, m.as_ref()) {
+                begins[a + k] = true;
+            }
+        } else {
+            for (k, _) in letters(&text) { begins[a + k] = true; }
+        }
     }
     // A decoration line at `size`: its offset from the baseline and thickness.
     let place = |kind: DecorationKind, size: f64| match kind {
@@ -720,11 +745,22 @@ fn layout_as_drawn_with_case(
     let shown: Vec<String> = e.tspans.iter().map(|t| if apply_case { cased(e, t) } else { t.content.clone() }).collect();
     let content = shown.concat();
     let widths: Option<Vec<f64>> = (!e.render_is_flat() || spacing != 0.0).then(|| {
-        let raw: Vec<f64> = e.tspans.iter().zip(&shown).filter(|(_, text)| !text.is_empty()).flat_map(|(t, text)| {
-            let m = measurer(&run_face(e, t, scale));
-            letter_widths(text, &*m)
-        }).collect();
-        crate::algorithms::text_layout::add_grapheme_spacing(&content, raw, spacing)
+        let parts: Vec<(&str, Box<dyn Fn(&str) -> f64>)> = e.tspans.iter().zip(&shown)
+            .filter(|(_, text)| !text.is_empty())
+            .map(|(t, text)| (text.as_str(), measurer(&run_face(e, t, scale))))
+            .collect();
+        let mut raw: Vec<f64> = parts.iter().flat_map(|(text, m)| letter_widths(text, m.as_ref())).collect();
+        if spacing != 0.0 {
+            let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = parts
+                .iter()
+                .map(|(text, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
+                .collect();
+            let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing);
+            for (w, sp) in raw.iter_mut().zip(after) {
+                *w += sp;
+            }
+        }
+        raw
     });
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(&e.tspans, &shown, &content, e.is_area_text());
     let mut layout = crate::algorithms::text_layout::layout_with_paragraphs_widths(
@@ -918,12 +954,24 @@ fn word_runs(runs: &[TextRun], glyphs: &[crate::algorithms::text_layout::Glyph])
 /// its letter), each at its glyph's x (plus the line's anchor `shift`) and carrying the
 /// angle; the synthetic hyphen has its glyph too. A letter the layout placed no glyph
 /// for drops, as in [`line_runs`].
-fn per_glyph(runs: Vec<TextRun>, angle_of: &dyn Fn(usize) -> f64, glyphs: &[crate::algorithms::text_layout::Glyph], shift: f64) -> Vec<TextRun> {
+fn per_glyph(
+    runs: Vec<TextRun>,
+    angle_of: &dyn Fn(usize) -> f64,
+    glyphs: &[crate::algorithms::text_layout::Glyph],
+    shift: f64,
+    measurers: &[Option<Box<dyn Fn(&str) -> f64>>],
+) -> Vec<TextRun> {
     let mut out = Vec::new();
     for r in runs {
         let angle = angle_of(r.tspan);
         if angle == 0.0 {
             out.push(r);
+        } else if let Some(Some(m)) = measurers.get(r.tspan) {
+            for (k, letter) in crate::algorithms::text_layout::shaped_letters(&r.text, m.as_ref()) {
+                if let Some(g) = glyphs.iter().find(|g| g.idx == r.start + k) {
+                    out.push(TextRun { text: letter.to_string(), x: g.x + shift, start: r.start + k, rotate: angle, ..r.clone() });
+                }
+            }
         } else {
             for (k, letter) in letters(&r.text) {
                 if let Some(g) = glyphs.iter().find(|g| g.idx == r.start + k) {
@@ -986,12 +1034,27 @@ pub fn plan(
     let shown: Vec<String> = e.tspans.iter().map(|t| cased(e, t)).collect();
     let content: String = shown.concat();
     let mut widths: Vec<f64> = Vec::with_capacity(content.chars().count());
+    let mut tspan_measurers: Vec<Option<Box<dyn Fn(&str) -> f64>>> = Vec::with_capacity(e.tspans.len());
     for (t, text) in e.tspans.iter().zip(&shown) {
-        if text.is_empty() { continue; }
+        if text.is_empty() {
+            tspan_measurers.push(None);
+            continue;
+        }
         let m = measurer(&run_face(e, t, scale))?;
         widths.extend(letter_widths(text, &*m));
+        tspan_measurers.push(Some(m));
     }
-    let widths = crate::algorithms::text_layout::add_grapheme_spacing(&content, widths, spacing);
+    if spacing != 0.0 {
+        let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = shown
+            .iter()
+            .zip(&tspan_measurers)
+            .filter_map(|(text, m)| m.as_ref().map(|m| (text.as_str(), m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>)))
+            .collect();
+        let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing);
+        for (w, sp) in widths.iter_mut().zip(after) {
+            *w += sp;
+        }
+    }
     let max_w = if e.is_area_text() { e.width } else { 0.0 };
     let segments = crate::algorithms::text_layout_paragraph::build_segments_from_shown(
         &e.tspans, &shown, &content, e.is_area_text());
@@ -1037,14 +1100,14 @@ pub fn plan(
         // and the pen advances un-rotated (TSPAN.md "Rotation").
         let angle = |t: usize| e.tspans[t].rotate.unwrap_or(element_angle);
         if runs.runs.iter().any(|r| angle(r.tspan) != 0.0) {
-            runs.runs = per_glyph(std::mem::take(&mut runs.runs), &angle, glyphs, *shift);
+            runs.runs = per_glyph(std::mem::take(&mut runs.runs), &angle, glyphs, *shift, &tspan_measurers);
         }
     }
     let markers = crate::algorithms::text_layout_paragraph::list_marker_paragraphs(&layout, &segments)
         .into_iter()
         .map(|m| PlacedMarker { baseline_y: layout.lines[m.line].baseline_y, text: m.text, x: m.indent, size: base.size })
         .collect();
-    let decorations = decorations(e, &layout, &chars, &ranges, scale, &shifts, element_angle);
+    let decorations = decorations(e, &layout, &chars, &ranges, scale, &shifts, element_angle, &tspan_measurers);
     Some(RunsPlan { lines, markers, decorations, letter_spacing: spacing })
 }
 

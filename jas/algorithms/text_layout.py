@@ -176,18 +176,65 @@ class HyphenOpts:
     allow_capitalized: bool = False
 
 
-def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
-    """How much a line grows by each extended grapheme cluster (UAX #29) of
-    ``text``: a cluster with the one after it, less that one alone, as a face
-    sets some pairs closer and some as one sign (TYPE_TOOL.md, "Where the lines
-    and the caret are"). The last cluster, and one before a line break, is as
-    wide as it is alone. Each cluster's width stands on its first Unicode
-    scalar and ``0.0`` on the rest, so that no line is broken inside one."""
+# Unicode 16/17 Canonical_Combining_Class == 9 (Virama) scalars, shared across
+# Python, Rust, and Swift so Indic/Sinhala virama-joining matches regardless of
+# host unicodedata version.
+_VIRAMA_SCALARS = frozenset((
+    0x094D, 0x09CD, 0x0A4D, 0x0ACD, 0x0B4D, 0x0BCD, 0x0C4D, 0x0CCD, 0x0D3B, 0x0D3C,
+    0x0D4D, 0x0DCA, 0x0E3A, 0x0EBA, 0x0F84, 0x1039, 0x103A, 0x1714, 0x1715, 0x1734,
+    0x17D2, 0x1A60, 0x1B44, 0x1BAA, 0x1BAB, 0x1BF2, 0x1BF3, 0x2D7F, 0xA806, 0xA82C,
+    0xA8C4, 0xA953, 0xA9C0, 0xAAF6, 0xABED, 0x10A3F, 0x11046, 0x11070, 0x1107F, 0x110B9,
+    0x11133, 0x11134, 0x111C0, 0x11235, 0x112EA, 0x1134D, 0x113CE, 0x113CF, 0x113D0, 0x11442,
+    0x114C2, 0x115BF, 0x1163F, 0x116B6, 0x1172B, 0x11839, 0x1193D, 0x1193E, 0x119E0, 0x11A34,
+    0x11A47, 0x11A99, 0x11C3F, 0x11D44, 0x11D45, 0x11D97, 0x11F41, 0x11F42, 0x1612F,
+))
+
+
+def is_virama(ch: str) -> bool:
+    """Whether ``ch`` has Unicode Canonical Combining Class 9 (Virama)."""
+    cp = ord(ch)
+    return cp in _VIRAMA_SCALARS or unicodedata.combining(ch) == 9
+
+
+def _ends_with_virama(cluster: str) -> bool:
+    trimmed = cluster.rstrip("\u200d")
+    return bool(trimmed) and is_virama(trimmed[-1])
+
+
+def _shaped_letters_memo(
+    text: str, of: Callable[[str], float]
+) -> list[tuple[int, str]]:
     ends = grapheme_end_indices(text)
     if not ends:
         return []
     starts = [0, *(e + 1 for e in ends[:-1])]
-    clusters = [text[s:e + 1] for s, e in zip(starts, ends)]
+    uax = [(s, text[s:e + 1]) for s, e in zip(starts, ends)]
+    if not any(is_virama(ch) for ch in text):
+        return uax
+    out: list[tuple[int, str]] = []
+    for s, c in uax:
+        if (
+            out
+            and out[-1][1] not in ("\n", "\r\n")
+            and c not in ("\n", "\r\n")
+            and _ends_with_virama(out[-1][1])
+            and abs(of(out[-1][1] + c) - of(out[-1][1]) - of(c)) > 0.01
+        ):
+            out[-1] = (out[-1][0], out[-1][1] + c)
+        else:
+            out.append((s, c))
+    return out
+
+
+def shaped_letters(
+    text: str, measure: Callable[[str], float]
+) -> list[tuple[int, str]]:
+    """Return ``(start_scalar_idx, cluster)`` pieces of ``text`` as shaped by
+    ``measure``: UAX #29 extended grapheme clusters with adjacent clusters
+    joined when the first ends in a Unicode virama (ccc == 9, ignoring
+    trailing ZWJ) and the face joins them (``|m(a+b) - m(a) - m(b)| > 0.01``).
+    Font-independent caret boundaries (``grapheme_end_indices``) do not follow
+    this rule."""
     said: dict[str, float] = {}
 
     def of(s: str) -> float:
@@ -195,6 +242,29 @@ def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
             said[s] = measure(s)
         return said[s]
 
+    return _shaped_letters_memo(text, of)
+
+
+def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
+    """How much a line grows by each shaped letter (UAX #29 cluster, plus
+    face-joined virama conjuncts) of ``text``: a piece with the one after it,
+    less that one alone, as a face sets some pairs closer and some as one sign
+    (TYPE_TOOL.md, "Where the lines and the caret are"). The last piece, and
+    one before a line break, is as wide as it is alone. Each piece's width
+    stands on its first Unicode scalar and ``0.0`` on the rest, so that no line
+    is broken inside one."""
+    if not text:
+        return []
+    said: dict[str, float] = {}
+
+    def of(s: str) -> float:
+        if s not in said:
+            said[s] = measure(s)
+        return said[s]
+
+    clusters = [c for _, c in _shaped_letters_memo(text, of)]
+    if not clusters:
+        return []
     out: list[float] = []
     for i, a in enumerate(clusters):
         b = clusters[i + 1] if i + 1 < len(clusters) else ""
@@ -454,9 +524,15 @@ def cluster_gets_letter_spacing(cluster: str) -> bool:
     return not _is_joined_script_char(cluster[0])
 
 
-def add_grapheme_spacing(text: str, widths: list[float], spacing: float) -> list[float]:
-    """Add ``spacing`` once per visible extended grapheme cluster (UAX #29), on
-    the last Unicode scalar of each cluster, matching Chrome's CSS
+def add_grapheme_spacing(
+    text: str,
+    widths: list[float],
+    spacing: float,
+    measure: Callable[[str], float] | None = None,
+) -> list[float]:
+    """Add ``spacing`` once per visible shaped letter (UAX #29 extended
+    grapheme cluster, plus face-joined virama conjuncts when ``measure`` is
+    supplied), on the last Unicode scalar of each letter, matching Chrome's CSS
     ``letter-spacing`` and CoreText's ``.kern``. Clusters made solely of
     invisible format characters receive no spacing. When ``spacing == 0.0``,
     returns ``widths`` unchanged (bit-for-bit identical)."""
@@ -464,11 +540,42 @@ def add_grapheme_spacing(text: str, widths: list[float], spacing: float) -> list
         return widths
     out = list(widths)
     n = len(out)
+    if measure is not None:
+        for start, cluster in shaped_letters(text, measure):
+            idx = start + len(cluster) - 1
+            if idx < n and cluster_gets_letter_spacing(cluster):
+                out[idx] += spacing
+        return out
     start = 0
     for idx in grapheme_end_indices(text):
         if idx < n and cluster_gets_letter_spacing(text[start:idx + 1]):
             out[idx] += spacing
         start = idx + 1
+    return out
+
+
+def shaped_spacing_after_runs(
+    runs: list[tuple[str, Callable[[str], float]]],
+    spacing: float,
+) -> list[float]:
+    """Per-scalar letter-spacing across multiple styled runs: begin with every
+    visible letter's end of the WHOLE text (``add_grapheme_spacing``), and take
+    away only the ends that stand strictly inside a face-joined virama piece of
+    a range. A range's own boundaries are never asked for, so a flag cut after
+    its first half keeps every spacing."""
+    whole = "".join(t for t, _ in runs)
+    out = add_grapheme_spacing(whole, [0.0] * len(whole), spacing)
+    if spacing == 0.0 or not whole or not any(is_virama(ch) for ch in whole):
+        return out
+    offset = 0
+    for text, measure in runs:
+        if any(is_virama(ch) for ch in text):
+            for local_start, cluster in shaped_letters(text, measure):
+                p_start = offset + local_start
+                p_end = p_start + len(cluster)
+                for idx in range(p_start, p_end - 1):
+                    out[idx] = 0.0
+        offset += len(text)
     return out
 
 
@@ -1766,6 +1873,7 @@ def moved_letters_box(
     widths: list[float] | None = None
     if not elem.render_is_flat() or spacing != 0.0:
         raw_widths: list[float] = []
+        run_measures: list[tuple[str, Callable[[str], float]]] = []
         for t, text in zip(elem.tspans, shown):
             if not text:
                 continue
@@ -1775,7 +1883,12 @@ def moved_letters_box(
             style = t.font_style if t.font_style is not None else base_style
             m = measure_face(family, weight, style, size)
             raw_widths.extend(letter_widths(text, m))
-        widths = add_grapheme_spacing(content, raw_widths, spacing)
+            run_measures.append((text, m))
+        if spacing != 0.0:
+            after = shaped_spacing_after_runs(run_measures, spacing)
+            widths = [w + sp for w, sp in zip(raw_widths, after)]
+        else:
+            widths = raw_widths
     segments = build_paragraph_segments(elem.tspans, content, False, shown=shown)
     lay = layout_with_paragraphs(
         content, 0.0, elem._leading(base_size), segments, base_measure, per_char_widths=widths

@@ -54,7 +54,8 @@ public func stubMeasurer(_ size: Double) -> (String) -> Double {
 private func bucketRangeWidths(
     _ texts: [String],
     widths: [[Double]],
-    spacing: Double
+    spacing: Double,
+    measurers: [((String) -> Double)]
 ) -> [Double] {
     let whole = texts.joined()
     let owners = wholeLetterOwners(whole)
@@ -68,9 +69,35 @@ private func bucketRangeWidths(
             scalarPos += ch.unicodeScalars.count
         }
     }
+    guard spacing != 0.0 else { return out }
     // By the whole text's letters: a range that begins inside a flag pairs its
-    // letters another way, and none of its ends need be the end of one.
-    return addGraphemeSpacing(whole, widths: out, spacing: spacing)
+    // letters another way, and none of its ends need be the end of one (row 719).
+    // When a run contains a virama, suppress spacing on non-final letters of
+    // face-joined virama conjuncts so each conjunct is spaced once (row 710).
+    if !whole.unicodeScalars.contains(where: isViramaScalar) {
+        return addGraphemeSpacing(whole, widths: out, spacing: spacing)
+    }
+    var suppressed = Set<Int>()
+    var runScalar = 0
+    for (text, measure) in zip(texts, measurers) {
+        for (_, piece) in shapedLetters(text, measure) {
+            let chars = Array(piece)
+            var pScalar = runScalar
+            for (k, ch) in chars.enumerated() {
+                if k + 1 < chars.count, pScalar < owners.count {
+                    suppressed.insert(owners[pScalar])
+                }
+                pScalar += ch.unicodeScalars.count
+            }
+            runScalar = pScalar
+        }
+    }
+    for (li, ch) in whole.enumerated() {
+        if !suppressed.contains(li) && characterGetsLetterSpacing(ch) {
+            out[li] += spacing
+        }
+    }
+    return out
 }
 
 /// Compute one width per visible character, walking the element's
@@ -101,8 +128,9 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Doubl
         if let last = runs.last, last.face == face { runs[runs.count - 1].text += shown } else { runs.append((face, shown)) }
     }
     let texts = runs.map(\.text)
-    let raw = runs.map { letterWidths($0.text, $0.face.measurer(ligatures: spacing == 0)) }
-    return bucketRangeWidths(texts, widths: raw, spacing: spacing)
+    let measurers = runs.map { $0.face.measurer(ligatures: spacing == 0) }
+    let raw = zip(texts, measurers).map { letterWidths($0, $1) }
+    return bucketRangeWidths(texts, widths: raw, spacing: spacing, measurers: measurers)
 }
 
 /// How far on each letter of a type on a path stands from the one before it, as the
@@ -110,11 +138,9 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Doubl
 public func textPerCharWidths(_ tspans: [Tspan], element: TextPath) -> [Double] {
     let spacing = letterSpacingPx(element.letterSpacing, element.kerning, fontSize: element.fontSize)
     let shown = tspans.map { applyTextTransform($0.textTransform ?? element.textTransform, $0.fontVariant ?? element.fontVariant, $0.content) }
-    let raw = zip(tspans, shown).map { t, s in
-        let face = RangeFace(t, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle)
-        return letterWidths(s, face.measurer())
-    }
-    return bucketRangeWidths(shown, widths: raw, spacing: spacing)
+    let measurers = tspans.map { RangeFace($0, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle).measurer() }
+    let raw = zip(shown, measurers).map { letterWidths($0, $1) }
+    return bucketRangeWidths(shown, widths: raw, spacing: spacing, measurers: measurers)
 }
 
 /// The face a range is drawn in: its own, over its element's.

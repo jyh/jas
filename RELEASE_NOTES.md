@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — Indic and Sinhala virama-joined conjuncts shape, space, turn, and follow paths as one piece (every app)
+
+**Affects:** Saved SVG drawings with Indic or Sinhala conjuncts that a font joins across a virama (`Canonical_Combining_Class == 9`, optionally followed by U+200D ZWJ) while UAX #29 counts them as multiple grapheme clusters — such as Kannada `ಕ್ಷ` / `ಸ್ತ್ರೀ` / `ಕನ್ನಡ`, Tamil `க்ஷ` / `ஸ்ரீ`, Gurmukhi `ਸ੍ਰੀ`, and Sinhala `ශ්‍රී` / `ක්‍ෂ` — when drawn on a `<textPath>`, rotated, underlined while rotated, or given `letter-spacing`.
+
+**What changed.** Previously, those conjuncts were split at UAX #29 grapheme boundaries: on a path or under per-glyph rotation each piece was placed and turned separately, `letter_widths` could assign a negative advance to the leading virama cluster or drift on 3-cluster conjuncts (`ಸ್ತ್ರೀ`), and `letter-spacing` was added two or three times where Chrome adds it once. Adjacent UAX #29 clusters are now merged into one shaped letter whenever the first ends in a Unicode virama (ignoring trailing ZWJ) and the font's measured width of the pair differs from the sum of the two apart by more than `0.01 px`. Unjoined virama pairs (Tamil `க்க`, `த்த`, `ம்ப`; Sinhala `ස්ක`, `ම්ප`) and ZWNJ-separated pairs (`क्‌ष`) remain separate, and font-independent caret boundaries (UAX #29 `cluster_ends`) do not change.
+
+**Pinned by:** `test_fixtures/text_bounds/virama_joined_clusters.json` (14 Chrome-159-verified cases across joined and unjoined pairs, read by `workspace_interpreter/tests/test_text_anchor_codec.py::test_virama_joined_clusters_corpus`, `jas_dioxus::cross_language_test::tests::virama_joined_clusters_corpus`, and `JasSwift/Tests/Geometry/TextAnchorTests.swift::viramaJoinedClustersCorpus`).
+
 ## 2026-12-22 — A letter that a change of style cuts in two is one letter on the Mac (Mac)
 
 **Affects:** Texts and type on a path in which a new style begins inside a letter: an accent of another weight than its letter (`xe` and a bold `\u0301a`), a flag or a joined picture cut in the middle.

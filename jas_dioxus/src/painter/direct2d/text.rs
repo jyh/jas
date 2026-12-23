@@ -339,7 +339,16 @@ impl Resolved {
     /// A text as it is set: each stretch of it in one face, placed, with the letter
     /// spacing that falls to it of the whole text's ([`spacing_after`]).
     fn set(&self, text: &str, size: f64, letter_spacing: f64) -> Result<Vec<(IDWriteFontFace, Placed)>> {
-        let after = spacing_after(text, letter_spacing);
+        let after = if letter_spacing != 0.0 && text.chars().any(crate::algorithms::text_layout::is_virama) {
+            let measure = |s: &str| -> f64 {
+                self.set(s, size, 0.0)
+                    .map(|runs| runs.into_iter().flat_map(|(_, p)| p.advances).map(|a| a as f64).sum())
+                    .unwrap_or(0.0)
+            };
+            spacing_after_shaped(text, letter_spacing, &measure)
+        } else {
+            spacing_after(text, letter_spacing)
+        };
         let mut at = 0;
         self.runs(text)?.into_iter().map(|(face, units)| {
             let made = placed(&face, &units, size, &after[at..at + units.len()], &self.locale)?;
@@ -566,6 +575,18 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
         out.offsets.extend(offsets);
     }
     Ok(out)
+}
+
+fn spacing_after_shaped(text: &str, spacing: f64, measure: &crate::algorithms::text_layout::Measurer<'_>) -> Vec<f64> {
+    let mut after = vec![0.0; text.encode_utf16().count()];
+    let mut to = 0;
+    for (_, letter) in crate::algorithms::text_layout::shaped_letters(text, measure) {
+        to += letter.encode_utf16().count();
+        if crate::algorithms::text_layout::cluster_gets_letter_spacing(letter) {
+            after[to - 1] = spacing;
+        }
+    }
+    after
 }
 
 /// The spacing that stands after each UTF-16 unit of a text: once after each letter a

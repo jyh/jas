@@ -541,3 +541,102 @@ def test_letter_spacing_follows_grapheme_clusters():
             f"{name}: add_grapheme_spacing spacings={got_path_spacings}, want {want_spacings}"
         )
 
+
+def test_virama_joined_clusters_corpus():
+    """Runs test_fixtures/text_bounds/virama_joined_clusters.json (Row 710 / 701 (c))."""
+    from algorithms.text_layout import (
+        add_grapheme_spacing,
+        grapheme_end_indices,
+        layout,
+        letter_widths,
+        shaped_letters,
+    )
+    from algorithms.path_text_layout import layout_path_text
+    from geometry.element import LineTo, MoveTo
+
+    fixture_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "test_fixtures",
+        "text_bounds",
+        "virama_joined_clusters.json",
+    )
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        fx = json.load(f)
+
+    spacing_px = fx["spacing_px"]
+    cases = fx["cases"]
+    assert len(cases) >= 14
+
+    for c in cases:
+        name = c["name"]
+        text = c["text"]
+        uax = c["uax_clusters"]
+        want_shaped = c["expected_shaped"]
+        want_spacings = c["expected_spacings"]
+        whole_w = c["whole_width"]
+        table = c["widths"]
+
+        def face_measure(s: str, _t=table) -> float:
+            if s in _t:
+                return _t[s]
+            return sum(_t.get(ch, 10.0) for ch in s)
+
+        # 1. Shaped clusters join only when the face joins after a virama.
+        got_shaped = [piece for _, piece in shaped_letters(text, face_measure)]
+        assert got_shaped == want_shaped, f"{name}: shaped={got_shaped}, want {want_shaped}"
+
+        # 2. Non-joining face control: every string stays at UAX #29 clusters.
+        linear = lambda s: float(len(s)) * 10.0
+        got_linear = [piece for _, piece in shaped_letters(text, linear)]
+        assert got_linear == uax, f"{name}: linear face must not join: {got_linear} vs {uax}"
+
+        # 3. letter_widths sums to whole_width (exact even on 3-cluster conjuncts)
+        #    and has no negative width inside a joined conjunct.
+        ws = letter_widths(text, face_measure)
+        assert abs(sum(ws) - whole_w) < 1e-3, f"{name}: sum(letter_widths)={sum(ws)}, want {whole_w}"
+        assert all(w >= -1e-6 for w in ws), f"{name}: negative width in {ws}"
+
+        # 4. Spacing follows shaped clusters; 0 spacing is bit-for-bit identical.
+        assert add_grapheme_spacing(text, ws, 0.0, measure=face_measure) == ws
+        spaced = add_grapheme_spacing(text, ws, spacing_px, measure=face_measure)
+        got_spacings = (sum(spaced) - sum(ws)) / spacing_px
+        assert abs(got_spacings - want_spacings) < 1e-6, (
+            f"{name}: spacings={got_spacings}, want {want_spacings}"
+        )
+
+        # 5. Caret boundaries (Row 708) stay pure UAX #29, independent of face joining.
+        uax_ends = [e + 1 for e in grapheme_end_indices(text)]
+        assert len(uax_ends) == len(uax)
+        lay = layout(text, 0.0, 30.0, face_measure, per_char_widths=ws)
+        assert lay.cluster_ends == uax_ends, f"{name}: caret cluster_ends moved: {lay.cluster_ends} != {uax_ends}"
+        path_lay = layout_path_text((MoveTo(0.0, 50.0), LineTo(400.0, 50.0)), text, 0.0, 30.0, face_measure)
+        assert path_lay.cluster_ends == uax_ends, f"{name}: path caret moved"
+
+
+def test_shaped_spacing_after_runs_all_cuts_preserve_spacings():
+    """Every cut of a word into styled ranges, under a face that joins nothing,
+    keeps the exact spacing count of the uncut whole text (including cut flags)."""
+    from algorithms.text_layout import add_grapheme_spacing, shaped_spacing_after_runs
+
+    words = [
+        "xe\u0301a b",
+        "\U0001F1FA\U0001F1F8\U0001F1E8\U0001F1E6a",
+        "\U0001F469\u200d\U0001F467 x",
+        "a\u0301\u0302\u0303b",
+        "\u0633\u0644\u064ea",
+        "ab c",
+    ]
+    non_joining = lambda s: 10.0 * len(s)
+    total_cuts = 0
+    for w in words:
+        want = sum(add_grapheme_spacing(w, [0.0] * len(w), 1.0))
+        for mask in range(1 << (len(w) - 1)):
+            parts = [""]
+            for i, ch in enumerate(w):
+                parts[-1] += ch
+                if i < len(w) - 1 and (mask >> i) & 1:
+                    parts.append("")
+            got = sum(shaped_spacing_after_runs([(p, non_joining) for p in parts], 1.0))
+            assert abs(got - want) < 1e-9, f"cut {parts!r}: got {got}, want {want}"
+            total_cuts += 1
+    assert total_cuts == 96
