@@ -4489,7 +4489,7 @@ _FLATTEN_INHERITED_ATTRS = (
     "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
     "color",
-    "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+    "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline",
     "visibility",
@@ -6217,7 +6217,16 @@ def _split_css_ws_tokens(s: str) -> list[str]:
     return out
 
 
-def _is_valid_css_decoration_thickness(tok: str) -> bool:
+# Every length unit CSS has, for a value that is only asked whether CSS takes it.
+# Mirrors Rust `CSS_LENGTH_UNITS` and Swift `cssLengthUnits`.
+_CSS_LENGTH_UNITS: frozenset[str] = frozenset((
+    "px in cm mm q pt pc % em rem ex rex ch rch ic ric lh rlh cap rcap "
+    "vw vh vi vb vmin vmax svw svh svi svb svmin svmax lvw lvh lvi lvb lvmin lvmax "
+    "dvw dvh dvi dvb dvmin dvmax cqw cqh cqi cqb cqmin cqmax"
+).split())
+
+
+def _is_valid_css_decoration_thickness(tok: str, is_css: bool) -> bool:
     low = tok.lower()
     if low in ("auto", "from-font"):
         return True
@@ -6225,15 +6234,11 @@ def _is_valid_css_decoration_thickness(tok: str) -> bool:
     if parsed is None:
         return False
     v, unit = parsed
-    if v < 0.0:
-        return False
-    u = unit.lower()
-    if u == "":
-        return v == 0.0
-    return u in _CSS_GEOMETRY_LENGTH_UNITS
+    # A bare number is a length in an SVG attribute, and in CSS only zero is.
+    return unit.lower() in _CSS_LENGTH_UNITS or (unit == "" and (v == 0.0 or not is_css))
 
 
-def _parse_css_text_decoration(raw: str) -> str | None:
+def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
     """Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
     returning canonical lowercase space-joined line words or `"none"`."""
     s = _trim_svg_ws(raw)
@@ -6261,7 +6266,7 @@ def _parse_css_text_decoration(raw: str) -> str | None:
             if has_style:
                 return None
             has_style = True
-        elif _is_valid_css_decoration_thickness(tok):
+        elif _is_valid_css_decoration_thickness(tok, is_css):
             if has_thickness:
                 return None
             has_thickness = True
@@ -6498,7 +6503,7 @@ def _normalize_css_presentation_value(
     if prop == "text-anchor":
         return low if low in ("start", "middle", "end") else None
     if prop == "text-decoration":
-        return _parse_css_text_decoration(s)
+        return _parse_css_text_decoration(s, is_css)
     if prop == "font-variant":
         return low if low in _CSS_FONT_VARIANT_WORDS else None
     if prop == "baseline-shift":
@@ -7913,6 +7918,7 @@ def _settle_node(
     soft_depth: int,
     init_keep_spaces: bool = False,
     root_font: float = 16.0,
+    init_parent_tf=None,
 ) -> None:
     """Iterative foreign-SVG settling walk matching Rust `foreign::settle_node`."""
     import copy as _copy
@@ -7926,7 +7932,7 @@ def _settle_node(
 
     # Stack items: (is_exit, node, is_node_root, in_text, above)
     stack: list[tuple[bool, ET.Element, bool, bool, _SettleAbove]] = [
-        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font))
+        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font, init_parent_tf))
     ]
     while stack:
         is_exit, node, is_node_root, in_text, above = stack.pop()
@@ -7939,6 +7945,7 @@ def _settle_node(
             _settle_take_named(node, here)
 
             local = _strip_ns(node.tag)
+            next_parent_tf = None if is_node_root else _node_inherited_transform_value(node, here.font, here.parent_tf)
             opened = node.attrib.pop(_USE_OPENED_ATTR, None)
             if (
                 opened == ""
@@ -7949,11 +7956,10 @@ def _settle_node(
                     probe = _copy.deepcopy(node[0])
                     _settle_node(
                         probe, here.wide, here.tall, here.font, here.hidden, here.named,
-                        False, soft_depth + 1, here.keep_spaces, here.root_font,
+                        False, soft_depth + 1, here.keep_spaces, here.root_font, next_parent_tf,
                     )
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
-            next_parent_tf = None if is_node_root else _node_inherited_transform_value(node, here.font, here.parent_tf)
             if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
             if local == "use" or opened == "":
@@ -8071,6 +8077,24 @@ def _has_deep_group(root: ET.Element) -> bool:
     return False
 
 
+def _flatten_carried(attr: str, raw: str, font: float, root_font: float) -> str:
+    """What a container of deep groups hands down when it is opened: a length that
+    goes by the size of its letters, `font`, is a number, for the child may have
+    letters of another size. Where `font` is not known (NaN) the words stay.
+    Mirrors Rust `foreign::carried` and Swift `carriedLength`."""
+    if attr == "font-size":
+        got: list[float | None] = [font if math.isfinite(font) else None]
+    elif attr in ("stroke-width", "stroke-dashoffset", "letter-spacing"):
+        got = [_flatten_svg_length_px(raw, math.nan, font, root_font)]
+    elif attr == "stroke-dasharray":
+        got = [_flatten_svg_length_px(t, math.nan, font, root_font) for t in _split_comma_wsp(raw) or []]
+    else:
+        return raw
+    if not got or None in got or all(_parse_svg_number_strict(t) is not None for t in _split_comma_wsp(raw) or []):
+        return raw
+    return " ".join(repr(v) for v in got)
+
+
 def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     """Flatten container elements (``<g>``, ``<a>``, ``<switch>``, nested
     ``<svg>``) nested deeper than 64 levels (rows 615, 617, 618). Mirrors Rust
@@ -8085,12 +8109,16 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     if not _has_deep_group(root):
         return outcome
 
+    _settle_open_font(root)
+    root_font = _settle_font_size(root.attrib.get("font-size", ""), 16.0)
+    if root_font is None:
+        root_font = 16.0
     vb = _flatten_view_box(root.attrib)
     if vb is not None:
         root_w, root_h = vb[2], vb[3]
     else:
-        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, 16.0)
-        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, 16.0)
+        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, root_font)
+        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, root_font)
         root_w = rw if rw is not None else 300.0
         root_h = rh if rh is not None else 150.0
 
@@ -8104,12 +8132,14 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     svg_vp_tf_list: list[str | None] = []
     svg_clips_list: list[bool] = []
     use_targets: set[str] = set()
+    fonts: list[float] = []
 
-    extract_stack: list[tuple[int | None, ET.Element, int, bool, float, float]] = [
-        (None, root, 0, False, root_w, root_h)
+    # The last: the size of the letters round the node, NaN where only a `use` tells.
+    extract_stack: list[tuple[int | None, ET.Element, int, bool, float, float, float]] = [
+        (None, root, 0, False, root_w, root_h, root_font)
     ]
     while extract_stack:
-        parent_idx, node, depth, in_text, vp_w, vp_h = extract_stack.pop()
+        parent_idx, node, depth, in_text, vp_w, vp_h, font = extract_stack.pop()
         idx = len(elems)
         if parent_idx is not None:
             children_idx[parent_idx].append(idx)
@@ -8117,8 +8147,16 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         is_container = _flatten_is_deep_container(local, depth, in_text)
         style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
 
+        if depth > 0:
+            _settle_open_font(node)
+            if local in ("defs", "symbol"):
+                font = math.nan
+            own_font = _settle_font_size(node.attrib.get("font-size", ""), font, root_font)
+            if own_font is not None:
+                font = own_font
         if local == "svg" and depth > 0:
-            vp_tf, child_w, child_h, _ = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+            vp_tf, child_w, child_h, _ = _flatten_inner_svg_viewport(
+                node.attrib, vp_w, vp_h, font if math.isfinite(font) else root_font, root_font)
             svg_clips = _flatten_nested_svg_clips(node.attrib, style_map)
         else:
             vp_tf, child_w, child_h, svg_clips = None, vp_w, vp_h, False
@@ -8156,8 +8194,9 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         has_protected_list.append(has_protected)
         svg_vp_tf_list.append(vp_tf)
         svg_clips_list.append(svg_clips)
+        fonts.append(font)
         for child in reversed(kids):
-            extract_stack.append((idx, child, depth + 1, child_in_text, child_w, child_h))
+            extract_stack.append((idx, child, depth + 1, child_in_text, child_w, child_h, font))
 
     n = len(elems)
     open_flag = [False] * n
@@ -8248,7 +8287,8 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                 if v is not None:
                     vs = v.strip()
                     if vs and vs.lower() != "inherit":
-                        self.inherited.setdefault(attr, []).append(vs)
+                        self.inherited.setdefault(attr, []).append(
+                            _flatten_carried(attr, vs, fonts[idx], root_font))
                         pushed_attrs.append(attr)
 
             prev_opacity = self.opacity
@@ -8310,9 +8350,12 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                 self.display_none_depth -= 1
             self.clip_path = prev_clip
 
-        def apply_to(self, attrib: dict[str, str], out_flags: dict[str, bool]) -> None:
+        def apply_to(self, attrib: dict[str, str], font: float, out_flags: dict[str, bool]) -> None:
             if self.is_empty():
                 return
+            own_size = attrib.get("font-size")
+            if own_size is not None and self.inherited.get("font-size"):
+                attrib["font-size"] = _flatten_carried("font-size", own_size, font, root_font)
             had_own_tf = bool((attrib.get("transform") or "").strip())
             if self.transforms:
                 combined = " ".join(self.transforms)
@@ -8418,7 +8461,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                         if strip_descendant_ids:
                             node.attrib.pop("id", None)
                         if locals_list[idx] not in _FLATTEN_NON_VISUAL_TAGS:
-                            carry.apply_to(node.attrib, out_flags)
+                            carry.apply_to(node.attrib, fonts[idx], out_flags)
                     prev_carry = carry
                     carry = _Carry()
                     out_stack.append(node)

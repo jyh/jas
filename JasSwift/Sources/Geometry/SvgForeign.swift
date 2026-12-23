@@ -324,7 +324,7 @@ private func fontSize(_ s: String, _ parent: Double, _ rootFont: Double) -> Doub
 /// A `font` in one word: `[style] [variant] [weight] size[/line] family`. Each
 /// part it holds, or resets by leaving out, is written on the node unless the
 /// node says that part itself.
-private func openFont(_ node: XMLElement) {
+func openFont(_ node: XMLElement) {
     guard let font = node.said("font") else { return }
     node.say("font", nil)
     var parts = ["font-style": "normal", "font-weight": "normal", "font-variant": "initial", "line-height": ""]
@@ -1722,6 +1722,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 // Here it is known what a use's place is a part of, and what the shapes it
                 // opened into take.
                 let opened = node.said(openedMark)
+                let nextParentTf = nodeIsRoot ? nil : nodeInheritedTransformValue(node, here.font, here.parentTf)
                 if opened == "" {
                     let kids = elements(node)
                     if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
@@ -1729,14 +1730,15 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                         copy.say(svgSoftVpClipAttr, nil)
                         if softDepth < 8, here.wide > 0, here.tall > 0 {
                             let probe = cloneXmlElement(copy, stripIds: false)
-                            settleNode(probe, here, root: false, softDepth: softDepth + 1)
+                            var inside = here
+                            inside.parentTf = nextParentTf
+                            settleNode(probe, inside, root: false, softDepth: softDepth + 1)
                             if softSymbolCrossesViewport(probe, wide: here.wide, tall: here.tall) {
                                 copy.name = "svg"
                             }
                         }
                     }
                 }
-                let nextParentTf = nodeIsRoot ? nil : nodeInheritedTransformValue(node, here.font, here.parentTf)
                 if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && !nodeNeedsBBoxTransform(node) {
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf)
                 }
@@ -1888,6 +1890,28 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
             }
         }
     }
+}
+
+/// The size of a node's letters inside `parent`'s, whose own size may not be known (NaN).
+func ownSize(_ node: XMLElement, _ parent: Double, _ rootFont: Double) -> Double {
+    node.said("font-size").flatMap { fontSize($0, parent, rootFont) } ?? parent
+}
+
+/// What a container of deep groups hands down when it is opened: a length that goes
+/// by the size of its letters, `font`, is a number, for the child may have letters of
+/// another size. Where `font` is not known (NaN) the words stay. Mirrors Rust
+/// `foreign::carried`.
+func carriedLength(_ attr: String, _ raw: String, _ font: Double, _ rootFont: Double) -> String {
+    let words = splitCommaWsp(raw) ?? []
+    if words.allSatisfy({ parseSvgNumberStrict($0) != nil }) { return raw }
+    let sizes: [Double?]
+    switch attr {
+    case "font-size": sizes = [font.isFinite ? font : nil]
+    case "stroke-width", "stroke-dashoffset", "letter-spacing": sizes = [length(raw, .nan, font, rootFont)]
+    case "stroke-dasharray": sizes = words.map { length($0, .nan, font, rootFont) }
+    default: return raw
+    }
+    return sizes.contains { $0 == nil } ? raw : sizes.compactMap { $0.map(fmtFull) }.joined(separator: " ")
 }
 
 /// Make the size of a node's letters a number, inside `parent`'s.

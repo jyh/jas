@@ -204,7 +204,7 @@ fn font_size(s: &str, parent: f64, root_font: f64) -> Option<f64> {
 /// A `font` in one word: `[style] [variant] [weight] size[/line] family`. Each
 /// part it holds, or resets by leaving out, is written on the node unless the
 /// node says that part itself.
-fn open_font(node: &mut XmlNode) {
+pub(super) fn open_font(node: &mut XmlNode) {
     let Some(font) = node.attrs.remove("font") else { return };
     let mut parts: HashMap<&str, String> = HashMap::from([
         ("font-style", "normal".into()), ("font-weight", "normal".into()), ("font-variant", "initial".into()), ("line-height", "".into()),
@@ -1735,23 +1735,24 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             // Here it is known what a use's place is a part of, and what the shapes it
             // opened into take.
             let opened = node.attrs.remove(OPENED);
+            let next_parent_tf = if is_root {
+                None
+            } else {
+                node_inherited_transform_value(node, here.font, &here.parent_tf)
+            };
             if opened.as_deref() == Some("")
                 && node.children.len() == 1
                 && node.children[0].attrs.remove(SOFT_VP_CLIP).is_some()
             {
                 if soft_depth < 8 && here.wide > 0.0 && here.tall > 0.0 {
                     let mut probe = node.children[0].clone();
-                    settle_node(&mut probe, &here, false, soft_depth + 1);
+                    let inside = Above { parent_tf: next_parent_tf.clone(), ..here.clone() };
+                    settle_node(&mut probe, &inside, false, soft_depth + 1);
                     if super::soft_symbol_crosses_viewport(&probe, here.wide, here.tall) {
                         node.children[0].tag = "svg".into();
                     }
                 }
             }
-            let next_parent_tf = if is_root {
-                None
-            } else {
-                node_inherited_transform_value(node, here.font, &here.parent_tf)
-            };
             if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && !node_needs_bbox_transform(node) {
                 settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref());
             }
@@ -1957,6 +1958,26 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             }
         }
     }
+}
+
+/// The size of a node's letters inside `parent`'s, whose own size may not be known (NaN).
+pub(super) fn own_size(attrs: &HashMap<String, String>, parent: f64, root_font: f64) -> f64 {
+    attrs.get("font-size").and_then(|s| font_size(s, parent, root_font)).unwrap_or(parent)
+}
+
+/// What a container of deep groups hands down when it is opened: a length that goes
+/// by the size of its letters, `font`, is a number, for the child may have letters of
+/// another size. Where `font` is not known (NaN) the words stay.
+pub(super) fn carried(attr: &str, raw: &str, font: f64, root_font: f64) -> String {
+    let words = super::split_comma_wsp(raw).unwrap_or_default();
+    if words.iter().all(|w| super::parse_svg_number_strict(w).is_some()) { return raw.to_string(); }
+    let sizes: Option<Vec<f64>> = match attr {
+        "font-size" => font.is_finite().then(|| vec![font]),
+        "stroke-width" | "stroke-dashoffset" | "letter-spacing" => length(raw, f64::NAN, font, root_font).map(|v| vec![v]),
+        "stroke-dasharray" => words.iter().map(|w| length(w, f64::NAN, font, root_font)).collect(),
+        _ => None,
+    };
+    sizes.map_or_else(|| raw.to_string(), |v| v.iter().map(f64::to_string).collect::<Vec<_>>().join(" "))
 }
 
 /// Make the size of a node's letters a number, inside `parent`'s.

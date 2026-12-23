@@ -4203,7 +4203,7 @@ private let flattenInheritedAttrs: [String] = [
     "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
     "color",
-    "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+    "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline",
     "visibility",
@@ -4342,6 +4342,8 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         let hasProtected: Bool
         let svgVpTf: String?
         let svgClips: Bool
+        /// The size of its letters, NaN where only a `use` tells.
+        let font: Double
         var open: Bool
     }
 
@@ -4369,6 +4371,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         mutating func pushOpened(
             _ node: FlatNode,
             _ nodes: [FlatNode],
+            _ rootFont: Double,
             _ outcome: inout FlattenOutcome
         ) -> UndoOpened {
             let elem = node.elem
@@ -4388,7 +4391,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             for attr in flattenInheritedAttrs {
                 if let raw = flattenAttrOrStyle(elem, styleMap, attr)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !raw.isEmpty && raw.lowercased() != "inherit" {
-                    inherited[attr, default: []].append(raw)
+                    inherited[attr, default: []].append(carriedLength(attr, raw, node.font, rootFont))
                     pushedAttrs.append(attr)
                 }
             }
@@ -4462,8 +4465,11 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             clipPath = undo.prevClipPath
         }
 
-        func applyTo(_ elem: XMLElement, _ outcome: inout FlattenOutcome) {
+        func applyTo(_ elem: XMLElement, _ font: Double, _ rootFont: Double, _ outcome: inout FlattenOutcome) {
             guard !isEmpty else { return }
+            if !(inherited["font-size"] ?? []).isEmpty, let own = elem.said("font-size") {
+                elem.say("font-size", carriedLength("font-size", own, font, rootFont))
+            }
             let hadOwnTf = !(elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             if !transforms.isEmpty {
                 var combined = transforms.joined(separator: " ")
@@ -4521,18 +4527,20 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     }
 
     // 1. Extract pre-order flat arena and detach children so re-parenting is O(N).
+    openFont(root)
+    let rootFont = ownSize(root, 16, 16)
     let rootVp: (Double, Double) = {
         if let vb = viewBox(root) { return (vb[2], vb[3]) }
-        let w = root.said("width").flatMap { length($0, 300, 16, 16) } ?? 300
-        let h = root.said("height").flatMap { length($0, 150, 16, 16) } ?? 150
+        let w = root.said("width").flatMap { length($0, 300, rootFont, rootFont) } ?? 300
+        let h = root.said("height").flatMap { length($0, 150, rootFont, rootFont) } ?? 150
         return (w, h)
     }()
     var nodes: [FlatNode] = []
     var useTargets: Set<String> = []
-    var extractStack: [(parent: Int?, slot: Int?, elem: XMLElement, depth: Int, inText: Bool, vpW: Double, vpH: Double)] = [
-        (nil, nil, root, 0, false, rootVp.0, rootVp.1)
+    var extractStack: [(parent: Int?, slot: Int?, elem: XMLElement, depth: Int, inText: Bool, vpW: Double, vpH: Double, font: Double)] = [
+        (nil, nil, root, 0, false, rootVp.0, rootVp.1, rootFont)
     ]
-    while let (parentIdx, slotIdx, elem, depth, inText, vpW, vpH) = extractStack.popLast() {
+    while let (parentIdx, slotIdx, elem, depth, inText, vpW, vpH, outerFont) = extractStack.popLast() {
         let idx = nodes.count
         if let p = parentIdx {
             nodes[p].elemChildren.append(idx)
@@ -4544,12 +4552,17 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         let isContainer = isDeepContainer(local, depth: depth, inText: inText)
         let styleMap = elem.said("style").map(flattenParseStyleMap)
 
+        var font = outerFont
+        if depth > 0 {
+            openFont(elem)
+            font = ownSize(elem, local == "defs" || local == "symbol" ? .nan : outerFont, rootFont)
+        }
         let svgVpTf: String?
         let childVpW: Double
         let childVpH: Double
         let svgClips: Bool
         if local == "svg" && depth > 0 {
-            let vp = innerSvgViewport(elem, parentW: vpW, parentH: vpH, font: 16)
+            let vp = innerSvgViewport(elem, parentW: vpW, parentH: vpH, font: font.isFinite ? font : rootFont, rootFont: rootFont)
             svgVpTf = vp.tf
             childVpW = vp.childW
             childVpH = vp.childH
@@ -4614,10 +4627,11 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             hasProtected: hasProtected,
             svgVpTf: svgVpTf,
             svgClips: svgClips,
+            font: font,
             open: false
         ))
         for (s, childEl) in pendingElems.reversed() {
-            extractStack.append((idx, s, childEl, depth + 1, childInText, childVpW, childVpH))
+            extractStack.append((idx, s, childEl, depth + 1, childInText, childVpW, childVpH, font))
         }
     }
 
@@ -4719,7 +4733,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             case .enter(let idx):
                 let isRoot = idx == startIdx
                 if !isRoot && nodes[idx].open {
-                    let undo = carry.pushOpened(nodes[idx], nodes, &outcome)
+                    let undo = carry.pushOpened(nodes[idx], nodes, rootFont, &outcome)
                     work.append(.exitOpened(undo))
                     for rc in nodes[idx].rawChildren.reversed() {
                         if case .elem(let c) = rc {
@@ -4743,7 +4757,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
                             node.removeAttribute(forName: "id")
                         }
                         if !flattenNonVisualTags.contains(nodes[idx].local) {
-                            carry.applyTo(node, &outcome)
+                            carry.applyTo(node, nodes[idx].font, rootFont, &outcome)
                         }
                     }
                     let prevCarry = carry
@@ -5457,21 +5471,24 @@ private func splitCssWsTokens(_ s: String) -> [String] {
     return out
 }
 
-private func isValidCssDecorationThickness(_ tok: String) -> Bool {
+/// Every length unit CSS has, for a value that is only asked whether CSS takes it.
+private let cssLengthUnits: Set<String> = [
+    "px", "in", "cm", "mm", "q", "pt", "pc", "%", "em", "rem", "ex", "rex", "ch", "rch", "ic", "ric", "lh", "rlh", "cap", "rcap",
+    "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+    "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+]
+
+private func isValidCssDecorationThickness(_ tok: String, isCss: Bool) -> Bool {
     let low = tok.lowercased()
     if low == "auto" || low == "from-font" { return true }
-    guard let (v, unit) = splitCssNumberAndUnit(tok), v >= 0.0 else { return false }
-    let u = unit.lowercased()
-    if u.isEmpty { return v == 0.0 }
-    switch u {
-    case "px", "in", "cm", "mm", "pt", "pc", "em", "rem", "ex", "ch", "%": return true
-    default: return false
-    }
+    guard let (v, unit) = splitCssNumberAndUnit(tok) else { return false }
+    // A bare number is a length in an SVG attribute, and in CSS only zero is.
+    return cssLengthUnits.contains(unit.lowercased()) || (unit.isEmpty && (v == 0.0 || !isCss))
 }
 
 /// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
 /// returning canonical lowercase space-joined line words or `"none"`.
-private func parseCssTextDecoration(_ raw: String) -> String? {
+private func parseCssTextDecoration(_ raw: String, isCss: Bool) -> String? {
     let s = trimSvgWs(raw)
     if s.isEmpty { return nil }
     let toks = splitCssWsTokens(s)
@@ -5494,7 +5511,7 @@ private func parseCssTextDecoration(_ raw: String) -> String? {
             if hasStyle { return nil }
             hasStyle = true
         default:
-            if isValidCssDecorationThickness(tok) {
+            if isValidCssDecorationThickness(tok, isCss: isCss) {
                 if hasThickness { return nil }
                 hasThickness = true
             } else if low == "currentcolor" || isValidSvgColorValue(tok) {
@@ -5729,7 +5746,7 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         if low == "normal" { return "normal" }
         return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
     case "text-anchor": return (low == "start" || low == "middle" || low == "end") ? low : nil
-    case "text-decoration": return parseCssTextDecoration(s)
+    case "text-decoration": return parseCssTextDecoration(s, isCss: isCss)
     case "font-variant":
         switch low {
         case "normal", "none", "small-caps", "all-small-caps",
