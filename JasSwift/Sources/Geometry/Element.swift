@@ -2659,7 +2659,7 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
             let paragraphs = buildParagraphSegments(tspans: t.tspans, content: content, isArea: true)
             let measure = makeMeasurer(family: t.fontFamily, weight: t.fontWeight, style: t.fontStyle, size: em * sizeScale)
             let lsPx = letterSpacingPx(t.letterSpacing, t.kerning, fontSize: effectiveFs)
-            let widths = letterWidths(content, measure).map { $0 + lsPx }
+            let widths = addGraphemeSpacing(content, widths: letterWidths(content, measure), spacing: lsPx)
             let layout = layoutTextWithParagraphs(content, maxWidth: t.width, fontSize: leadingPx,
                                                   paragraphs: paragraphs, measure: measure, perCharWidths: widths)
             let minX = layout.glyphs.reduce(0.0) { min($0, $1.x) }

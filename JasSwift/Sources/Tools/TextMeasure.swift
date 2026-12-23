@@ -54,21 +54,23 @@ public func stubMeasurer(_ size: Double) -> (String) -> Double {
 private func bucketRangeWidths(
     _ texts: [String],
     widths: [[Double]],
-    after: [[Double]]
+    spacing: Double
 ) -> [Double] {
     let whole = texts.joined()
     let owners = wholeLetterOwners(whole)
     var out = Array(repeating: 0.0, count: whole.count)
     var scalarPos = 0
-    for (text, (ws, sp)) in zip(texts, zip(widths, after)) {
-        for (ch, (w, s)) in zip(text, zip(ws, sp)) {
+    for (text, ws) in zip(texts, widths) {
+        for (ch, w) in zip(text, ws) {
             if scalarPos < owners.count {
-                out[owners[scalarPos]] += w + s
+                out[owners[scalarPos]] += w
             }
             scalarPos += ch.unicodeScalars.count
         }
     }
-    return out
+    // By the whole text's letters: a range that begins inside a flag pairs its
+    // letters another way, and none of its ends need be the end of one.
+    return addGraphemeSpacing(whole, widths: out, spacing: spacing)
 }
 
 /// Compute one width per visible character, walking the element's
@@ -100,8 +102,7 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Doubl
     }
     let texts = runs.map(\.text)
     let raw = runs.map { letterWidths($0.text, $0.face.measurer(ligatures: spacing == 0)) }
-    let after = spacingAfter(texts, spacing)
-    return bucketRangeWidths(texts, widths: raw, after: after)
+    return bucketRangeWidths(texts, widths: raw, spacing: spacing)
 }
 
 /// How far on each letter of a type on a path stands from the one before it, as the
@@ -113,8 +114,7 @@ public func textPerCharWidths(_ tspans: [Tspan], element: TextPath) -> [Double] 
         let face = RangeFace(t, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle)
         return letterWidths(s, face.measurer())
     }
-    let after = spacingAfter(shown, spacing)
-    return bucketRangeWidths(shown, widths: raw, after: after)
+    return bucketRangeWidths(shown, widths: raw, spacing: spacing)
 }
 
 /// The face a range is drawn in: its own, over its element's.
