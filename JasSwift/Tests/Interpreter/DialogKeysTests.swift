@@ -87,6 +87,48 @@ private let enter: UInt16 = 36, escape: UInt16 = 53, backspace: UInt16 = 51, tab
     for code in [enter, escape] { #expect(dialogKeyStep(try press(code, "\r"), focus: line) == .pass, "a letter being composed") }
 }
 
+/// The X, a press outside the dialog and Escape do what Cancel does. Until row 733
+/// they closed the store's dialog alone, and a preview stayed in the drawing.
+@Test @MainActor func aDialogDismissedPutsItsPreviewBackAndReturnsToItsParent() throws {
+    let rect = Element.rect(Rect(x: 0, y: 0, width: 40, height: 20))
+    let m = Model(document: Document(layers: [Layer(children: [rect])]))
+    Controller(model: m).selectAll()
+    let before = documentToTestJson(m.document)
+    let shown = DialogWidgetActions.openToolOptions("rotate_options", model: m)
+    let typed: [String: Any] = ["address": ["id": "ro_angle"], "event": "commit", "value": "30"]
+    #expect(dialogEventRoute(typed, model: m) == nil)
+    #expect(documentToTestJson(m.document) != before, "fixture: the preview is drawn")
+    #expect(DialogWidgetActions.dismiss(shown, model: m)?.id == nil)
+    #expect(m.stateStore.getDialogId() == nil)
+    #expect(documentToTestJson(m.document) == before)
+
+    // Layer Options and the Color Picker over it, by the actions that open them.
+    let ws = try #require(WorkspaceData.load())
+    func opens(_ action: String, _ params: [String: Any]) -> YamlDialogState? {
+        runEffects([["dispatch": ["action": action, "params": params]]], ctx: [:], store: m.stateStore,
+                   actions: ws.actions(), dialogs: ws.dialogs())
+        return yamlDialogStateFromStore(m.stateStore)
+    }
+    var parent = opens("open_layer_options", ["mode": "\"create\""])
+    parent?.anchor = CGPoint(x: 3, y: 4)
+    #expect(DialogWidgetActions.openNow(parent, model: m)?.anchor == CGPoint(x: 3, y: 4), "the same dialog keeps its place")
+    let child = opens("open_color_picker", ["target": "\"dialog.color\"", "color": "dialog.color"])
+    #expect(child?.id == "color_picker" && m.stateStore.dialogDepth() == 2, "fixture: one is open over the other")
+    #expect(DialogWidgetActions.openNow(parent, model: m)?.id == "color_picker", "the one opened over it is shown")
+    #expect(DialogWidgetActions.openNow(parent, model: m)?.anchor == nil)
+    #expect(DialogWidgetActions.dismiss(child, model: m)?.id == "layer_options", "and its parent after it")
+}
+
+/// A text box that says when its own Enter came.
+private final class WordBox: NSTextView {
+    var told: (() -> Void)?
+    override func insertNewline(_ sender: Any?) { told?() }
+}
+
+/// The two tests with a window: one after the other, for they share the process's
+/// count of monitors.
+@Suite(.serialized) struct DialogKeyViewTests {
+
 /// The view behind a dialog's body: its monitor is there while the dialog is, once,
 /// and it answers for the keys of its own window alone.
 @Test @MainActor func theDialogTakesTheKeysOfItsWindowWhileItIsOpen() async throws {
@@ -118,45 +160,17 @@ private let enter: UInt16 = 36, escape: UInt16 = 53, backspace: UInt16 = 51, tab
     for _ in 0..<50 where told.count < 2 { try await Task.sleep(nanoseconds: 1_000_000) }
     #expect(told == ["dismiss a", "press a"])
     #expect(v.takes(try press(enter, "\r", in: w)))
+    #expect(w.makeFirstResponder(canvas))
     v.open(acts("b"))
     try await Task.sleep(nanoseconds: 20_000_000)
     #expect(told.count == 2, "an Enter given to one dialog presses nothing in the next")
+    #expect(w.firstResponder === v, "the focus moves into the next dialog too")
     v.removeFromSuperview()
     v.close()
     v.close()
     #expect(DialogKeyView.liveCount == base, "a monitor left behind eats the app's keys")
     for _ in 0..<50 where w.firstResponder !== canvas { try await Task.sleep(nanoseconds: 1_000_000) }
     #expect(w.firstResponder === canvas, "and the canvas has the keys again")
-}
-
-/// The X, a press outside the dialog and Escape do what Cancel does. Until row 733
-/// they closed the store's dialog alone, and a preview stayed in the drawing.
-@Test @MainActor func aDialogDismissedPutsItsPreviewBackAndReturnsToItsParent() throws {
-    let rect = Element.rect(Rect(x: 0, y: 0, width: 40, height: 20))
-    let m = Model(document: Document(layers: [Layer(children: [rect])]))
-    Controller(model: m).selectAll()
-    let before = documentToTestJson(m.document)
-    let shown = DialogWidgetActions.openToolOptions("rotate_options", model: m)
-    DialogWidgetActions.write("preview", true, store: m.stateStore)
-    DialogWidgetActions.write("angle", 30, store: m.stateStore)
-    #expect(documentToTestJson(m.document) != before, "fixture: the preview is drawn")
-    #expect(DialogWidgetActions.dismiss(shown, model: m)?.id == nil)
-    #expect(m.stateStore.getDialogId() == nil)
-    #expect(documentToTestJson(m.document) == before)
-
-    var parent = DialogWidgetActions.openToolOptions("rotate_options", model: m)
-    parent?.anchor = CGPoint(x: 3, y: 4)
-    #expect(DialogWidgetActions.openNow(parent, model: m)?.anchor == CGPoint(x: 3, y: 4), "the same dialog keeps its place")
-    let child = DialogWidgetActions.openToolOptions("scale_options", model: m)
-    #expect(DialogWidgetActions.openNow(parent, model: m)?.id == "scale_options", "one opened over it is shown")
-    #expect(DialogWidgetActions.openNow(parent, model: m)?.anchor == nil)
-    #expect(DialogWidgetActions.dismiss(child, model: m)?.id == "rotate_options", "and its parent after it")
-}
-
-/// A text box that says when its own Enter came.
-private final class WordBox: NSTextView {
-    var told: (() -> Void)?
-    override func insertNewline(_ sender: Any?) { told?() }
 }
 
 /// In a dialog's text box: the word goes in before the button is pressed, an Edit
@@ -191,4 +205,6 @@ private final class WordBox: NSTextView {
     #expect(w.makeFirstResponder(behind))
     for _ in 0..<50 where w.firstResponder !== v { try await Task.sleep(nanoseconds: 1_000_000) }
     #expect(w.firstResponder === v, "one that went behind the dialog comes back")
+}
+
 }
