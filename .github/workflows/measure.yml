@@ -1,0 +1,26 @@
+# A measurement on a branch of its own: it is never merged.
+name: Measure
+on:
+  push:
+    branches: ['jas/measure-**']
+jobs:
+  swift:
+    name: The checked colour's picture, then each fault
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: cd JasSwift && swift build --build-tests
+      - shell: bash
+        run: |
+          set +e
+          cd JasSwift
+          for m in - W X -; do
+            echo "=== MUTANT $m"
+            JAS_MUTANT="$m" swift test --skip-build --filter 'AppearanceTheme' > out.txt 2>&1; rc=$?
+            grep -E 'HIST|recorded an issue|square points|failed after|Test run with|error:|Fatal' out.txt | cut -c1-420 | head -60
+            echo "=== rc=$rc"
+          done
+          true

@@ -1222,7 +1222,7 @@ struct YamlElementView: View {
         // checked state as a tinted rounded background — matches the
         // toolbar's selected-tool affordance.
         let checkedBg: SwiftUI.Color = {
-            if let raw = (element["style"] as? [String: Any])?["checked_bg"] as? String {
+            if ProcessInfo.processInfo.environment["JAS_MUTANT"] != "W", let raw = (element["style"] as? [String: Any])?["checked_bg"] as? String {
                 let resolved = raw.contains("{{")
                     ? evaluateText(raw, context: context)
                     : raw
@@ -1230,6 +1230,7 @@ struct YamlElementView: View {
                     return SwiftUI.Color(nsColor: nsc)
                 }
             }
+            if ProcessInfo.processInfo.environment["JAS_MUTANT"] == "X" { return SwiftUI.Color.gray.opacity(0.3) }
             return theme.map {
                 SwiftUI.Color(nsColor: $0.buttonChecked)
             } ?? SwiftUI.Color.gray.opacity(0.3)

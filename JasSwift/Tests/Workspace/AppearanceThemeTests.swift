@@ -201,6 +201,11 @@ struct AppearanceThemeTests {
         let want = try #require(channels(field, field.pixelsWide / 2, field.pixelsHigh / 2))
         let rep = try picture(of: view, size: size)
         let scale = max(1, rep.pixelsWide / Int(size.width))
+        var hist: [String: Int] = [:]
+        for y in 0..<min(rep.pixelsHigh, Int(corner.height) * scale) { for x in 0..<min(rep.pixelsWide, Int(corner.width) * scale) {
+            if let g = channels(rep, x, y) { hist[g.map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined(), default: 0] += 1 } } }
+        print("HIST \(hex) wants", want.map { Int(($0 * 255).rounded()) }, "scale", scale, rep.colorSpace.localizedName ?? "-",
+              hist.sorted { $0.value > $1.value }.prefix(6).map { "\($0.key)x\($0.value)" }.joined(separator: " "))
         var n = 0
         for y in 0..<min(rep.pixelsHigh, Int(corner.height) * scale) {
             for x in 0..<min(rep.pixelsWide, Int(corner.width) * scale) {
