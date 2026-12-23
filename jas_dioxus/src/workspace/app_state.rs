@@ -6272,12 +6272,15 @@ mod stroke_panel_field_scope_tests {
     fn row713_switch_layout_shows_appearance() {
         let mut st = AppState::new();
         st.save_layout_as("Row713Saved");
+        // Another appearance than the layout's, so that showing the one that
+        // is left (the call before the load) is not taken for the right one.
+        st.set_appearance("light_gray");
         let _ = take_shown_appearances();
         st.switch_layout("Row713Saved");
         assert_eq!(
             take_shown_appearances(),
-            vec![st.workspace_layout.appearance.clone()],
-            "switch_layout must call show_appearance"
+            vec!["dark_gray".to_string()],
+            "switch_layout must show the appearance of the layout it loads"
         );
     }
 
@@ -6291,8 +6294,8 @@ mod stroke_panel_field_scope_tests {
         st.revert_to_saved();
         assert_eq!(
             take_shown_appearances(),
-            vec![st.workspace_layout.appearance.clone()],
-            "revert_to_saved must call show_appearance"
+            vec!["dark_gray".to_string()],
+            "revert_to_saved must show the appearance of the saved layout"
         );
     }
 
