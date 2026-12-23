@@ -789,3 +789,154 @@ def test_letter_widths_measures_by_grapheme_cluster_not_codepoint():
     # 7. Hard line break does not pair across '\n'.
     w_nl = letter_widths("क्षि\nक्षि", join_measure)
     assert [round(x, 1) for x in w_nl] == [30.7, 0.0, 0.0, 0.0, 0.0, 30.7, 0.0, 0.0, 0.0], w_nl
+
+
+def test_hit_test_and_vertical_cursor_never_land_inside_grapheme_cluster():
+    """Row 708: presses (hit_test), Up/Down (_cursor_at_line_x), and moved_hit_test
+    never land inside a multi-scalar grapheme cluster, with or without letter-spacing."""
+    from algorithms.text_layout import (
+        add_grapheme_spacing,
+        grapheme_end_indices,
+        letter_widths,
+        moved_hit_test,
+        moved_ranges,
+    )
+    from geometry.element import Text
+    from geometry.tspan import Tspan
+
+    def cluster_measure(s: str) -> float:
+        return sum(0.0 if c == "\n" else 12.0 for c in [s[a:b + 1] for a, b in zip(
+            [0, *(e + 1 for e in grapheme_end_indices(s)[:-1])],
+            grapheme_end_indices(s),
+        )])
+
+    samples = [
+        "e\u0301a",
+        "👨\u200d👩\u200d👧a",
+        "क्षिa",
+        "น้ำa",
+        "🇺🇸a",
+    ]
+    for text in samples:
+        boundaries = {0, *(e + 1 for e in grapheme_end_indices(text))}
+        for spacing in (0.0, 6.0):
+            ws = add_grapheme_spacing(text, letter_widths(text, cluster_measure), spacing)
+            lay = layout(text, 0.0, 20.0, cluster_measure, per_char_widths=ws)
+            total_w = lay.lines[0].width
+            # Sweep every 0.5 px across the full line: never inside a cluster.
+            x = -2.0
+            while x <= total_w + 2.0:
+                idx = lay.hit_test(x, 5.0)
+                assert idx in boundaries, (text, spacing, x, idx, boundaries)
+                x += 0.5
+            # Left half of first cluster -> 0; right half -> end of first cluster.
+            first_end = min(b for b in boundaries if b > 0)
+            first_w = 12.0 + spacing
+            assert lay.hit_test(first_w * 0.25, 5.0) == 0, (text, spacing)
+            assert lay.hit_test(first_w * 0.75, 5.0) == first_end, (text, spacing)
+
+    # Up and Down across lines containing multi-scalar clusters (with and without spacing).
+    two_lines = "👨\u200d👩\u200d👧a\nxxxx"
+    bounds_two = {0, *(e + 1 for e in grapheme_end_indices(two_lines))}
+    for spacing in (0.0, 6.0):
+        # Line 0: emoji (12+sp) + 'a' (12+sp); Line 1: 'x' x 4 (each 5px wide so x=10 lands in right half of emoji).
+        def line_measure(s: str) -> float:
+            ends = grapheme_end_indices(s)
+            starts = [0, *(e + 1 for e in ends[:-1])]
+            total = 0.0
+            for a, b in zip(starts, ends):
+                cl = s[a:b + 1]
+                if cl == "\n":
+                    continue
+                total += 5.0 if cl == "x" else 12.0
+            return total
+
+        ws = add_grapheme_spacing(two_lines, letter_widths(two_lines, line_measure), spacing)
+        lay = layout(two_lines, 0.0, 20.0, line_measure, per_char_widths=ws)
+        line1_start = lay.lines[1].start
+        for col in range(line1_start, len(two_lines) + 1):
+            up = lay.cursor_up(col)
+            assert up in bounds_two, ("up", spacing, col, up, bounds_two)
+        # Cursor at line 1 col +2 (x = 10 + 2*spacing) is in right half of emoji -> lands at 5, not 1..4.
+        assert lay.cursor_up(line1_start + 2) == 5, (spacing, lay.cursor_up(line1_start + 2))
+
+    # Down onto a line with multi-scalar clusters.
+    down_lines = "xxxx\n👨\u200d👩\u200d👧a"
+    bounds_down = {0, *(e + 1 for e in grapheme_end_indices(down_lines))}
+    lay_down = layout(down_lines, 0.0, 20.0, line_measure)
+    for col in range(0, 5):
+        dn = lay_down.cursor_down(col)
+        assert dn in bounds_down, ("down", col, dn, bounds_down)
+    assert lay_down.cursor_down(2) == 10
+
+    # moved_hit_test on nudged multi-scalar clusters.
+    t = Text(
+        x=0.0,
+        y=0.0,
+        content="",
+        font_size=20.0,
+        tspans=(Tspan(content="👨\u200d👩\u200d👧a", dx=0.5),),
+    )
+    ranges = moved_ranges(t, lambda _f, _w, _s, _sz: cluster_measure)
+    m_bounds = {0, 5, 6}
+    # dx=0.5 * 20 = 10px shift; emoji covers [10, 22], 'a' covers [22, 34].
+    x = 8.0
+    while x <= 36.0:
+        idx = moved_hit_test(t, ranges, x, 10.0)
+        assert idx in m_bounds, ("moved", x, idx, m_bounds)
+        x += 0.5
+    assert moved_hit_test(t, ranges, 13.0, 10.0) == 0
+    assert moved_hit_test(t, ranges, 19.0, 10.0) == 5
+
+    # A letter set in two ranges, `xe` and its accent with `a`: no place between
+    # the two parts. The accent's part, wide here, is wholly after the letter.
+    # x [10, 22], e [22, 34], the accent [34, 46], a [46, 58].
+    t = Text(x=0.0, y=0.0, content="", font_size=20.0,
+             tspans=(Tspan(content="xe", dx=0.5), Tspan(content="\u0301a")))
+    ranges = moved_ranges(t, lambda _f, _w, _s, _sz: cluster_measure)
+    for x, want in ((13, 0), (19, 1), (25, 1), (31, 3), (37, 3), (43, 3), (49, 3), (55, 4)):
+        assert moved_hit_test(t, ranges, float(x), 10.0) == want, ("a letter in two ranges", x)
+
+
+def test_add_grapheme_spacing_skips_invisible_format_characters():
+    """Row 709: invisible format characters (soft hyphen, ZWSP, WJ, BOM, bidi
+    marks/controls, leading standalone ZWNJ/ZWJ) receive 0 letter-spacing,
+    matching Chrome 159 (HTML, canvas, SVG) and CoreText; visible clusters,
+    spaces, NBSP, combining marks, and ZWJ emoji remain unchanged."""
+    from algorithms.text_layout import add_grapheme_spacing
+
+    cases = [
+        # (text, expected_spacing_count)
+        ("ab", 2),
+        ("e\u0301a", 2),
+        ("co\u00adop", 4),         # soft hyphen U+00AD
+        ("a\u200bb", 2),           # ZWSP U+200B
+        ("a\u2060b", 2),           # WJ U+2060
+        ("a\ufeffb", 2),           # BOM U+FEFF
+        ("\u200ea\u200f", 1),      # LRM U+200E, RLM U+200F
+        ("a\u202ab\u202c", 2),     # LRE U+202A, PDF U+202C
+        ("a\u202bb\u202dc\u202ed", 4),  # RLE, LRO, RLO
+        ("a\u2066b\u2067c\u2068d\u2069", 4),  # LRI, RLI, FSI, PDI
+        ("a\u061cb", 2),           # ALM U+061C
+        ("a\u180eb\u206ac\u206fd", 4),
+        ("a\u115fb\u3164c\uffa0d\ufffce", 5),
+        ("a\u2061b\u2062c\u2063d\u2064e", 5),  # invisible math operators
+        ("\u200ca", 1),            # leading standalone ZWNJ
+        ("\u200d\U0001f467", 1),   # leading standalone ZWJ before emoji
+        ("a\u200cb", 2),           # medial ZWNJ attached to 'a'
+        ("a\u200d b", 3),          # medial ZWJ attached to 'a', space, 'b'
+        ("a\u00a0b", 3),           # NBSP gets spacing
+        ("a b", 3),                # space gets spacing
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467a", 2),  # ZWJ family + 'a'
+        ("क्षि", 1),               # Indic conjunct
+    ]
+    sp = 6.0
+    for text, want_count in cases:
+        zeros = [0.0] * len(text)
+        got = sum(add_grapheme_spacing(text, zeros, sp))
+        assert abs(got - want_count * sp) < 1e-9, (
+            f"text={text!r}: got spacing total {got}, expected {want_count * sp}"
+        )
+    # 0-spacing control: returns list unchanged.
+    base = [10.0, 0.0, 10.0]
+    assert add_grapheme_spacing("a\u00adb", base, 0.0) == base

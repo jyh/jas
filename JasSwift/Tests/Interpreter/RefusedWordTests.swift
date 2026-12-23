@@ -42,48 +42,49 @@ private func fillHex(_ model: Model) -> String? { model.document.getElement([0, 
 /// The real box, typed in: `YamlPanelBodyView`'s own text field, its field editor, Enter.
 @MainActor
 @Test func aRefusedWordLeavesTheHexBox() throws {
-    let model = blueRect()
-    let ws = try #require(WorkspaceData.load())
-    let content = try #require(ws.panel(hexPanel)?["content"] as? [String: Any])
-    struct Live: View {
-        @ObservedObject var model: Model
-        let ws: WorkspaceData, content: [String: Any]
-        var body: some View {
-            YamlPanelBodyView(contentSpec: content,
-                              context: buildPanelBodyContext(ws: ws, model: model, contentId: hexPanel,
-                                                             opacityPanel: OpacityPanelState()),
-                              model: model, panelId: hexPanel, theme: resolveAppearance("dark_gray"))
-                .frame(width: 240)
-        }
+    let box = try HexBox()
+    defer { box.close() }
+    func enter(_ word: String) throws -> String {
+        try box.click()
+        try box.type(word)
+        #expect(box.field.stringValue == word, "\(word): what is typed stays while it is typed")
+        try box.enter()
+        return box.field.stringValue
     }
-    let host = NSHostingView(rootView: Live(model: model, ws: ws, content: content))
-    host.frame = NSRect(x: 0, y: 0, width: 240, height: 700)
-    let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-    defer { window.contentView = nil }
-    func settle() { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)); host.layoutSubtreeIfNeeded() }
-    settle()
-    func box(_ v: NSView) -> NSTextField? {
-        if let f = v as? NSTextField, f.isEditable, f.placeholderString == "000000" { return f }
-        return v.subviews.lazy.compactMap(box).first
-    }
-    #expect(try #require(box(host)).stringValue == "0000ff", "fixture: the box shows the colour")
+    #expect(try enter("\u{65E5}\u{672C}") == "0000ff", "a refused word leaves the box")
+    #expect(box.fill == "0000ff")
+    #expect(try enter("12AB34") == "12ab34", "the control: a colour is taken, and shown as the panel spells it")
+    #expect(box.fill == "12ab34")
+    #expect(try enter("+1+1+1") == "12ab34", "and refused again after it")
+}
 
-    func type(_ word: String) throws -> String {
-        let field = try #require(box(host))
-        #expect(window.makeFirstResponder(field), "the box takes the caret")
-        let editor = try #require(field.currentEditor() as? NSTextView)
-        editor.insertText(word, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
-        settle()
-        #expect(try #require(box(host)).stringValue == word, "\(word): what is typed stays while it is typed")
-        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        settle()
-        return try #require(box(host)).stringValue
-    }
-    #expect(try type("\u{65E5}\u{672C}") == "0000ff", "a refused word leaves the box")
-    #expect(fillHex(model) == "0000ff")
-    #expect(try type("12AB34") == "12ab34", "the control: a colour is taken, and shown as the panel spells it")
-    #expect(fillHex(model) == "12ab34")
-    #expect(try type("+1+1+1") == "12ab34", "and refused again after it")
+/// Row 696: the colour changes from elsewhere while a word is half typed. The word
+/// is the person's and stays; Enter refuses it, and the box shows the new colour.
+@MainActor
+@Test func aHalfTypedWordStaysWhenTheColourChangesFromElsewhere() throws {
+    let box = try HexBox()
+    defer { box.close() }
+    try box.click()
+    try box.type("12a")
+    box.paint(0, 1, 0)
+    #expect(box.fill == "00ff00" && box.field.stringValue == "12a", "\(box.field.stringValue)")
+    #expect(try box.shows() == "12a")
+    try box.enter()
+    #expect(box.fill == "00ff00" && box.field.stringValue == "00ff00", "\(box.field.stringValue)")
+}
+
+/// Row 720: and a colour typed meanwhile is entered, shown, and stays when the box is left.
+@MainActor
+@Test func aColourTypedWhileTheColourChangedIsTheOneThatStays() throws {
+    let box = try HexBox()
+    defer { box.close() }
+    try box.click()
+    try box.type("12ab34")
+    box.paint(0, 1, 0)
+    #expect(box.fill == "00ff00" && box.field.stringValue == "12ab34", "fixture: \(box.field.stringValue)")
+    try box.enter()
+    #expect(box.fill == "12ab34" && box.field.stringValue == "12ab34", "\(box.field.stringValue)")
+    try box.leave()
+    #expect(box.fill == "12ab34" && box.field.stringValue == "12ab34", "left: \(box.fill ?? "none") \(box.field.stringValue)")
+    #expect(box.model.recentColors.first?.lowercased().hasSuffix("12ab34") == true, "\(box.model.recentColors)")
 }

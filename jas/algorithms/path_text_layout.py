@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, field
 from collections.abc import Callable
 
-from algorithms.text_layout import letter_widths
+from algorithms.text_layout import grapheme_end_indices, letter_widths
 from geometry.element import flatten_path_commands, _arc_lengths
 
 
@@ -27,6 +27,7 @@ class PathTextLayout:
     total_length: float = 0.0
     font_size: float = 0.0
     char_count: int = 0
+    cluster_ends: list[int] = field(default_factory=list)
 
     def cursor_pos(self, cursor: int) -> tuple[float, float, float] | None:
         if not self.glyphs:
@@ -49,22 +50,30 @@ class PathTextLayout:
     def hit_test(self, x: float, y: float) -> int:
         if not self.glyphs:
             return 0
+        c_ends = self.cluster_ends if self.cluster_ends else list(range(1, len(self.glyphs) + 1))
         best_idx = 0
         best_dist = float("inf")
-        for i, g in enumerate(self.glyphs):
-            half = g.width / 2.0
-            bx = g.cx - math.cos(g.angle) * half
-            by = g.cy - math.sin(g.angle) * half
-            ax = g.cx + math.cos(g.angle) * half
-            ay = g.cy + math.sin(g.angle) * half
+        cs = 0
+        for ce in c_ends:
+            if cs >= len(self.glyphs) or ce <= cs:
+                break
+            g_first = self.glyphs[cs]
+            g_last = self.glyphs[min(ce, len(self.glyphs)) - 1]
+            half_b = g_first.width / 2.0
+            bx = g_first.cx - math.cos(g_first.angle) * half_b
+            by = g_first.cy - math.sin(g_first.angle) * half_b
+            half_a = g_last.width / 2.0
+            ax = g_last.cx + math.cos(g_last.angle) * half_a
+            ay = g_last.cy + math.sin(g_last.angle) * half_a
             db = math.hypot(x - bx, y - by)
             da = math.hypot(x - ax, y - ay)
             if db < best_dist:
                 best_dist = db
-                best_idx = i
+                best_idx = cs
             if da < best_dist:
                 best_dist = da
-                best_idx = i + 1
+                best_idx = ce
+            cs = ce
         return best_idx
 
 
@@ -75,9 +84,10 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
     total = lengths[-1] if lengths else 0.0
     glyphs: list[PathGlyph] = []
     n = len(content)
+    c_ends = [e + 1 for e in grapheme_end_indices(content)]
     if total <= 0.0 or not pts:
         return PathTextLayout(glyphs=glyphs, total_length=total,
-                              font_size=font_size, char_count=n)
+                              font_size=font_size, char_count=n, cluster_ends=c_ends)
     start_arc = max(0.0, min(1.0, start_offset)) * total
     cur_arc = start_arc
     for i, cw in enumerate(letter_widths(content, measure)):
@@ -88,7 +98,7 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
                                 cx=cx, cy=cy, angle=angle, overflow=overflow))
         cur_arc += cw
     return PathTextLayout(glyphs=glyphs, total_length=total,
-                          font_size=font_size, char_count=n)
+                          font_size=font_size, char_count=n, cluster_ends=c_ends)
 
 
 def _sample_at_arc(pts, lengths, arc):

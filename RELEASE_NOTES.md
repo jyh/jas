@@ -22,6 +22,46 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — a turned or scaled group goes by the box of what it draws (every app)
+
+**Affects:** Imported SVG files where a `<g>` has a `transform` in CSS that goes by its box (`transform-box: fill-box` or `stroke-box`, or an origin in percent there), and holds `<defs>`, a `<clipPath>`, a `<marker>` or a `<symbol>`, a turned group, or children with no area.
+
+**What changed.** The shapes inside `<defs>`, `<clipPath>`, `<marker>` and `<symbol>` were counted as if the group drew them, and so was a rectangle or a circle of no size; they no longer are. A turned group inside the group is boxed first and its box is turned, as a browser does it. For `stroke-box`, a child with no area gives way to the others, and when none has any the last one counts.
+
+**Pinned by:** `test_fixtures/svg_css/stroke_box.json`, 26 of its pairs, each placed as Chrome 159 places it (read in all three languages).
+
+## 2026-12-22 — sizes in very deep groups, a symbol's part that inherits, and an underline's thickness in any unit (every app)
+
+**Affects:** Imported SVG files with more than 64 groups inside one another; files where a part of a `<symbol>` says `transform: inherit`; files with a thickness in `text-decoration`.
+
+**What changed.** In a drawing nested more than 64 deep, a `font-size`, `stroke-width`, `stroke-dasharray`, `stroke-dashoffset` or `letter-spacing` in `em` or `rem` on an outer group was worked out from the size of the letters it was handed down to; it now goes by the group that says it. An inner drawing's `width` and `height` in `em` or `rem` went by 16 there, and now go by the letters round it and by the drawing's own size. A part of a symbol that inherits its transform takes it from the `<use>`, so a symbol is cut at its edge where a browser cuts it. `text-decoration` with a thickness in any CSS length unit, or below zero, or in an attribute with no unit, keeps its line; before, the line was dropped.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` and `css_transform.json`, 35 new pairs, the same picture in Chrome 159 for both sides of each (read in all three languages).
+
+## 2026-12-22 — a value typed on the Mac while it changed elsewhere is the one that stays (Mac)
+
+**Affects:** The Mac app: a word typed in a panel's or a dialog's text box while the value it shows is changed by something else.
+
+**What changed.** Enter took the typed word and then put the value of before into the box; leaving the box wrote that old value over the typed one. The typed word is entered, shown, and stays. A word that is refused leaves the box showing the value as it is now, no longer the one before it.
+
+**Pinned by:** `aColourTypedWhileTheColourChangedIsTheOneThatStays` and `aHalfTypedWordStaysWhenTheColourChangesFromElsewhere` (Swift).
+
+## 2026-12-22 — `transform-box: stroke-box` uses the stroke's own outline across all three SVG readers
+
+**Affects:** Imported SVG files using `transform-box: stroke-box` (or `border-box`) on stroked `<line>`, `<polyline>`, `<polygon>`, `<path>`, zero-dimension `<rect>`/`<circle>`/`<ellipse>`, or `<g>` elements.
+
+**What changed.** Previously, `transform-box: stroke-box` expanded every shape's fill bounding box uniformly by half the stroke width (`± stroke-width / 2` on all four sides), ignoring stroke direction, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, zero-length subpaths, and zero-dimension shapes. All three SVG readers (Python `jas/geometry/svg.py`, Rust `jas_dioxus/src/geometry/svg/foreign.rs`, Swift `JasSwift/Sources/Geometry/SvgForeign.swift`) now compute the bounding box of the stroke's own outline — including `butt`/`round`/`square` caps, `miter`/`round`/`bevel` joins, `stroke-miterlimit` fallback, 180° fold-backs, duplicate vertices, one-point closed `<polygon>` caps, cubic/quadratic/arc offset bounds, coalesced consecutive `MoveTo`s and union with path fill points (`M x y z` / trailing `M` after curves or zero-segment paths), zero-dimension shapes, and skipping zero-width/zero-height group children when non-empty siblings exist — matching Chrome 159 (0 of 6,000 random drawings fail from `stroke-box`/`border-box` alone across seeds `0..3000` and `100000..103000`, down from 41 and 43; and 0 non-curve failures out of 4,000 random strokes in the stroke-edge suite). **Declared limits:** (1) CSS `ex` lengths remain `0.5 em` (the CSS fallback permitted when font metrics are not consulted, accounting for 51 drawings in the 3,000-drawing `100000..103000` seed set), because the reference interpreter has no font file and keeping `0.5 em` guarantees identical placement across machines; (2) stroked curved paths (`C`/`Q`/`A`) can differ by up to ~0.3 px (or more on collinear 180° quadratic fold-backs) because Chrome/Skia reports bounds of its approximate quadratic stroke outline while our readers compute the exact offset curve bounds.
+
+**Pinned by:** `test_fixtures/svg_css/stroke_box.json` (83 twin cases read by Python `test_svg_css_stroke_box_corpus`, Rust `svg_css_stroke_box_corpus`, and Swift `svgCssStrokeBoxCorpus`).
+
+## 2026-12-22 — letter-spacing skips invisible format characters (every app)
+
+**Affects:** Saved drawings with non-zero `letter-spacing` or numeric kerning on text containing invisible Unicode format characters — soft hyphen (`U+00AD`), zero-width space (`U+200B`), word joiner (`U+2060`), BOM (`U+FEFF`), directional marks/embeddings/isolates (`U+061C`, `U+200E`, `U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`), invisible math operators (`U+2061`–`U+2064`), the old format controls (`U+180E`, `U+206A`–`U+206F`), the Hangul fillers (`U+115F`, `U+1160`, `U+3164`, `U+FFA0`), the object replacement character (`U+FFFC`), or standalone `U+200C`/`U+200D`.
+
+**What changed.** `add_grapheme_spacing` (Python, Rust), Direct2D's `spacing_after`, PDF's `PdfPainter::letters`, and Mac's `spacingAfter` previously added a full `letter-spacing` advance to every cluster including invisible format characters (e.g., `"co\u00ADop"` with `letter-spacing: 6px` laid out 6 px wider than Chrome). All three ports now skip letter-spacing on clusters composed solely of invisible format characters, matching Chrome 159 (HTML, canvas, SVG) and CoreText; lines without them are unchanged.
+
+**Pinned by:** `test_add_grapheme_spacing_skips_invisible_format_characters` (Python), `add_grapheme_spacing_skips_invisible_format_characters` and `pdf_letter_spacing_skips_invisible_format_characters` (Rust), and `addGraphemeSpacingSkipsInvisibleFormatCharacters` (Swift).
+
 ## 2026-12-22 — CSS `rem` unit resolves against the document root `<svg>` font-size, not the local `em` (every app)
 
 **Affects:** Imported SVG files using `rem` lengths (in `stroke-width`, `stroke-dasharray`, `stroke-dashoffset`, `font-size`, `letter-spacing`, `line-height`, `baseline-shift`, shape coordinates, or CSS `transform` / `transform-origin`) on elements whose `font-size` differs from the root `<svg>` element's `font-size`.

@@ -757,7 +757,7 @@ layout:
               type: container
               summary: "{{doc.name}}"
               layout: row
-              style: { padding: "2 4 2 8", font_size: 11, gap: 4, alignment: center, background: "#4a4a4a", border: "1px solid #666" }
+              style: { padding: "2 4 2 8", font_size: 11, gap: 4, alignment: center, background: "{{theme.colors.tab_active}}", border: "1px solid {{theme.colors.border}}" }
               behavior:
                 - event: click
                   effects:

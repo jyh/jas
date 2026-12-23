@@ -91,16 +91,48 @@ public func letterWidths(_ text: String, _ measure: (String) -> Double) -> [Doub
     }
 }
 
+private func isNoLetterSpacingScalar(_ scalar: Unicode.Scalar) -> Bool {
+    let v = scalar.value
+    return v == 0x00AD
+        || v == 0x061C
+        || (0x115F...0x1160).contains(v)
+        || v == 0x180E
+        || (0x200B...0x200F).contains(v)
+        || (0x202A...0x202E).contains(v)
+        || (0x2060...0x206F).contains(v)
+        || v == 0x3164 || v == 0xFEFF || v == 0xFFA0 || v == 0xFFFC
+}
+
+/// Whether a grapheme cluster receives CSS letter-spacing: `false` when every
+/// scalar in the cluster is an invisible format character (soft hyphen, ZWSP,
+/// WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ), matching Chrome 159
+/// (HTML, canvas, SVG) and CoreText. Mirrors Rust `cluster_gets_letter_spacing`.
+public func characterGetsLetterSpacing(_ ch: Character) -> Bool {
+    !ch.unicodeScalars.allSatisfy(isNoLetterSpacingScalar)
+}
+
+/// Add `spacing` once per visible grapheme cluster in `text` (`widths.count == text.count`).
+/// Clusters made solely of invisible format characters receive no spacing.
+/// Mirrors Rust `add_grapheme_spacing` and Python `add_grapheme_spacing`.
+public func addGraphemeSpacing(_ text: String, widths: [Double], spacing: Double) -> [Double] {
+    guard spacing != 0.0 else { return widths }
+    return zip(text, widths).map { ch, w in
+        characterGetsLetterSpacing(ch) ? w + spacing : w
+    }
+}
+
 /// The letter spacing after each letter of `ranges`, the parts of one text: once after
-/// each letter of the whole. A mark that begins a range is a letter of that range alone,
-/// and still part of the letter before it, so what stands before it is 0. Mirrors Rust
-/// `add_grapheme_spacing`.
+/// each visible letter of the whole (invisible format clusters receive 0, row 709).
+/// A mark that begins a range is a letter of that range alone, and still part of the
+/// letter before it, so what stands before it is 0. Mirrors Rust `add_grapheme_spacing`.
 public func spacingAfter(_ ranges: [String], _ spacing: Double) -> [[Double]] {
     let whole: String = ranges.joined(separator: "")
     var ends = Set<Int>(), to = 0, read = 0
     for letter in whole {
         to += letter.unicodeScalars.count
-        ends.insert(to)
+        if characterGetsLetterSpacing(letter) {
+            ends.insert(to)
+        }
     }
     return ranges.map { range in
         range.map { letter in

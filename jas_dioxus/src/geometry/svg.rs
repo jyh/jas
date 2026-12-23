@@ -2655,7 +2655,7 @@ const FLATTEN_INHERITED_ATTRS: &[&str] = &[
     "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
     "color",
-    "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+    "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline",
     "visibility",
@@ -2815,6 +2815,8 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         has_protected: bool,
         svg_vp_tf: Option<String>,
         svg_clips: bool,
+        /// The size of its letters, NaN where only a `use` tells.
+        font: f64,
         open: bool,
     }
 
@@ -2857,6 +2859,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             &mut self,
             node: &FlatNode,
             nodes: &[FlatNode],
+            root_font: f64,
             outcome: &mut FlattenOutcome,
         ) -> UndoOpened {
             let attrs = &node.attrs;
@@ -2878,7 +2881,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                     .map(|s| s.trim())
                     .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
                 {
-                    self.inherited.entry(attr).or_default().push(v.to_string());
+                    self.inherited.entry(attr).or_default().push(foreign::carried(attr, v, node.font, root_font));
                     pushed_attrs.push(attr);
                 }
             }
@@ -2977,9 +2980,14 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             self.clip_path = undo.prev_clip_path;
         }
 
-        fn apply_to(&self, attrs: &mut HashMap<String, String>, outcome: &mut FlattenOutcome) {
+        fn apply_to(&self, attrs: &mut HashMap<String, String>, font: f64, root_font: f64, outcome: &mut FlattenOutcome) {
             if self.is_empty() {
                 return;
+            }
+            if self.inherited.get("font-size").is_some_and(|s| !s.is_empty()) {
+                if let Some(own) = attrs.get_mut("font-size") {
+                    *own = foreign::carried("font-size", own, font, root_font);
+                }
             }
             let had_own_tf = attrs.get("transform").is_some_and(|s| !s.trim().is_empty());
             if !self.transforms.is_empty() {
@@ -3052,11 +3060,13 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     }
 
     // 1. Move XmlNode tree into flat pre-order arena (parent index < child index).
+    foreign::open_font(root);
+    let root_font = foreign::own_size(&root.attrs, 16.0, 16.0);
     let root_vp = match foreign::view_box(root) {
         Some([_, _, w, h]) => (w, h),
         None => (
-            root.attrs.get("width").and_then(|v| foreign::length(v, 300.0, 16.0, 16.0)).unwrap_or(300.0),
-            root.attrs.get("height").and_then(|v| foreign::length(v, 150.0, 16.0, 16.0)).unwrap_or(150.0),
+            root.attrs.get("width").and_then(|v| foreign::length(v, 300.0, root_font, root_font)).unwrap_or(300.0),
+            root.attrs.get("height").and_then(|v| foreign::length(v, 150.0, root_font, root_font)).unwrap_or(150.0),
         ),
     };
     let owned_root = std::mem::replace(
@@ -3065,9 +3075,9 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     );
     let mut nodes: Vec<FlatNode> = Vec::new();
     let mut use_targets: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut extract_stack: Vec<(Option<usize>, XmlNode, usize, bool, f64, f64)> =
-        vec![(None, owned_root, 0, false, root_vp.0, root_vp.1)];
-    while let Some((parent_idx, mut node, depth, in_text, vp_w, vp_h)) = extract_stack.pop() {
+    let mut extract_stack: Vec<(Option<usize>, XmlNode, usize, bool, f64, f64, f64)> =
+        vec![(None, owned_root, 0, false, root_vp.0, root_vp.1, root_font)];
+    while let Some((parent_idx, mut node, depth, in_text, vp_w, vp_h, mut font)) = extract_stack.pop() {
         let idx = nodes.len();
         if let Some(p) = parent_idx {
             nodes[p].children.push(idx);
@@ -3076,8 +3086,14 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         let is_container = is_deep_container(&local, depth, in_text);
         let style_map = node.attrs.get("style").map(|s| parse_inline_style_map(s));
 
+        if depth > 0 {
+            foreign::open_font(&mut node);
+            if matches!(local.as_str(), "defs" | "symbol") { font = f64::NAN; }
+            font = foreign::own_size(&node.attrs, font, root_font);
+        }
         let (svg_vp_tf, child_vp_w, child_vp_h, svg_clips) = if local == "svg" && depth > 0 {
-            let (tf, cw, ch, _) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, 16.0, 16.0);
+            let known = if font.is_finite() { font } else { root_font };
+            let (tf, cw, ch, _) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, known, root_font);
             (tf, cw, ch, nested_svg_clips(&node.attrs, &style_map))
         } else {
             (None, vp_w, vp_h, false)
@@ -3133,10 +3149,11 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             has_protected,
             svg_vp_tf,
             svg_clips,
+            font,
             open: false,
         });
         for child in children_nodes.into_iter().rev() {
-            extract_stack.push((Some(idx), child, depth + 1, child_in_text, child_vp_w, child_vp_h));
+            extract_stack.push((Some(idx), child, depth + 1, child_in_text, child_vp_w, child_vp_h, font));
         }
     }
 
@@ -3212,6 +3229,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     // (treating `start_idx` itself as kept).
     fn build_flattened_subtree(
         nodes: &[FlatNode],
+        root_font: f64,
         start_idx: usize,
         strip_descendant_ids: bool,
         budget: &mut usize,
@@ -3232,7 +3250,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 Step::Enter(idx) => {
                     let is_root = idx == start_idx;
                     if !is_root && nodes[idx].open {
-                        let undo = carry.push_opened(&nodes[idx], nodes, outcome);
+                        let undo = carry.push_opened(&nodes[idx], nodes, root_font, outcome);
                         work.push(Step::ExitOpened { undo });
                         for &c in nodes[idx].children.iter().rev() {
                             work.push(Step::Enter(c));
@@ -3256,7 +3274,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                                 attrs.remove("id");
                             }
                             if !is_non_visual_tag(&nodes[idx].local) {
-                                carry.apply_to(&mut attrs, outcome);
+                                carry.apply_to(&mut attrs, nodes[idx].font, root_font, outcome);
                             }
                         }
                         let prev_carry = std::mem::replace(&mut carry, Carry::new());
@@ -3299,7 +3317,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 if let Some(id) = nodes[i].attrs.get("id") {
                     if use_targets.contains(id) {
                         if let Some(cloned) =
-                            build_flattened_subtree(&nodes, i, true, &mut clone_budget, &mut dummy_outcome)
+                            build_flattened_subtree(&nodes, root_font, i, true, &mut clone_budget, &mut dummy_outcome)
                         {
                             stashed_defs.push(cloned);
                         }
@@ -3316,7 +3334,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     };
     let mut live_budget = usize::MAX;
     let mut rebuilt =
-        build_flattened_subtree(&nodes, 0, false, &mut live_budget, &mut outcome).unwrap();
+        build_flattened_subtree(&nodes, root_font, 0, false, &mut live_budget, &mut outcome).unwrap();
 
     // 7. Attach stashed <use> target groups to root <defs> at depth 2.
     if !stashed_defs.is_empty() {
@@ -6590,23 +6608,26 @@ fn split_css_ws_tokens(s: &str) -> Vec<&str> {
     out
 }
 
-fn is_valid_css_decoration_thickness(tok: &str) -> bool {
+/// Every length unit CSS has, for a value that is only asked whether CSS takes it.
+const CSS_LENGTH_UNITS: &[&str] = &[
+    "px", "in", "cm", "mm", "q", "pt", "pc", "%", "em", "rem", "ex", "rex", "ch", "rch", "ic", "ric", "lh", "rlh", "cap", "rcap",
+    "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+    "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+];
+
+fn is_valid_css_decoration_thickness(tok: &str, is_css: bool) -> bool {
     let low = tok.to_ascii_lowercase();
     if matches!(low.as_str(), "auto" | "from-font") {
         return true;
     }
     let Some((v, unit)) = foreign::split_css_number_and_unit(tok) else { return false };
-    if v < 0.0 { return false; }
-    let u = unit.to_ascii_lowercase();
-    if u.is_empty() {
-        return v == 0.0;
-    }
-    matches!(u.as_str(), "px" | "in" | "cm" | "mm" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%")
+    // A bare number is a length in an SVG attribute, and in CSS only zero is.
+    CSS_LENGTH_UNITS.contains(&unit.to_ascii_lowercase().as_str()) || (unit.is_empty() && (v == 0.0 || !is_css))
 }
 
 /// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
 /// returning canonical lowercase space-joined line words or `"none"`.
-fn parse_css_text_decoration(raw: &str) -> Option<String> {
+fn parse_css_text_decoration(raw: &str, is_css: bool) -> Option<String> {
     let s = trim_svg_ws(raw);
     if s.is_empty() { return None; }
     let toks = split_css_ws_tokens(s);
@@ -6637,7 +6658,7 @@ fn parse_css_text_decoration(raw: &str) -> Option<String> {
                 if has_style { return None; }
                 has_style = true;
             }
-            _ if is_valid_css_decoration_thickness(tok) => {
+            _ if is_valid_css_decoration_thickness(tok, is_css) => {
                 if has_thickness { return None; }
                 has_thickness = true;
             }
@@ -6876,7 +6897,7 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             else { is_valid_css_geometry_length(s, false).then(|| s.to_string()) }
         }
         "text-anchor" => matches!(low.as_str(), "start" | "middle" | "end").then_some(low),
-        "text-decoration" => parse_css_text_decoration(s),
+        "text-decoration" => parse_css_text_decoration(s, is_css),
         "font-variant" => matches!(
             low.as_str(),
             "normal" | "none" | "small-caps" | "all-small-caps"
@@ -12745,7 +12766,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 160);
+        assert!(cases.len() >= 187);
         each_twin(cases);
     }
 
@@ -12788,7 +12809,16 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 89);
+        assert!(cases.len() >= 99);
+        each_twin(cases);
+    }
+
+    #[test]
+    fn svg_css_stroke_box_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/stroke_box.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid stroke_box.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 83);
         each_twin(cases);
     }
 

@@ -82,6 +82,10 @@ pub struct TextLayout {
     /// Total number of characters in the source content. The cursor can
     /// occupy positions `0..=char_count`.
     pub char_count: usize,
+    /// Exclusive char end index of each extended grapheme cluster (UAX #29)
+    /// in the source content, sorted strictly ascending. Used by hit-testing
+    /// and Up/Down line movement so the caret never lands inside a cluster.
+    pub cluster_ends: Vec<usize>,
 }
 
 /// A function that returns the pixel width of `s` for a fixed font.
@@ -267,6 +271,11 @@ pub fn letters(text: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
+/// Exclusive char end indices of each extended grapheme cluster (UAX #29) in `text`.
+pub fn cluster_end_indices(text: &str) -> Vec<usize> {
+    letters(text).map(|(begins, g)| begins + g.chars().count()).collect()
+}
+
 /// [`letter_widths`] shared out inside each letter, for what sets a line one character at
 /// a time (the glyphs of a printed page): a mark stands after what it is set on, where
 /// the letter had come to without it. The letters are as wide as they were.
@@ -286,9 +295,35 @@ pub fn character_widths(text: &str, mut widths: Vec<f64>, measure: &Measurer<'_>
     widths
 }
 
-/// Add `spacing` once per extended grapheme cluster (UAX #29), on the last
-/// Unicode scalar of each cluster, matching Chrome's CSS `letter-spacing`
-/// and CoreText's `.kern`. When `spacing == 0.0`, returns `widths` unchanged
+fn is_no_letter_spacing_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFFC}'
+    )
+}
+
+/// Whether an extended grapheme cluster receives CSS letter-spacing: `false`
+/// when every scalar in the cluster is an invisible format character (soft
+/// hyphen, ZWSP, WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ), matching
+/// Chrome 159 (HTML, canvas, SVG) and CoreText.
+pub fn cluster_gets_letter_spacing(cluster: &str) -> bool {
+    !cluster.is_empty() && !cluster.chars().all(is_no_letter_spacing_char)
+}
+
+/// Add `spacing` once per visible extended grapheme cluster (UAX #29), on the
+/// last Unicode scalar of each cluster, matching Chrome's CSS `letter-spacing`
+/// and CoreText's `.kern`. Clusters made solely of invisible format characters
+/// receive no spacing. When `spacing == 0.0`, returns `widths` unchanged
 /// (bit-for-bit identical).
 pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> Vec<f64> {
     if spacing == 0.0 {
@@ -298,7 +333,7 @@ pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> V
     let mut at = 0usize;
     for g in text.graphemes(true) {
         let n = g.chars().count();
-        if n > 0 && at + n <= widths.len() {
+        if n > 0 && at + n <= widths.len() && cluster_gets_letter_spacing(g) {
             widths[at + n - 1] += spacing;
         }
         at += n;
@@ -306,14 +341,18 @@ pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> V
     widths
 }
 
-/// Total letter-spacing advance for `text`: `spacing` once per extended
+/// Total letter-spacing advance for `text`: `spacing` once per visible extended
 /// grapheme cluster (UAX #29). Returns `0.0` when `spacing == 0.0`.
 pub fn grapheme_spacing_total(text: &str, spacing: f64) -> f64 {
     if spacing == 0.0 {
         return 0.0;
     }
     use unicode_segmentation::UnicodeSegmentation;
-    spacing * text.graphemes(true).count() as f64
+    spacing
+        * text
+            .graphemes(true)
+            .filter(|g| cluster_gets_letter_spacing(g))
+            .count() as f64
 }
 
 /// Compute a wrapped layout for `content`.
@@ -695,6 +734,7 @@ fn layout_inner(
         lines,
         font_size,
         char_count: n,
+        cluster_ends: cluster_end_indices(content),
     }
 }
 
@@ -989,6 +1029,7 @@ pub fn layout_with_paragraphs_widths(
         lines: all_lines,
         font_size,
         char_count: n,
+        cluster_ends: cluster_end_indices(content),
     }
 }
 
@@ -1104,6 +1145,7 @@ fn justify_layout(
             }],
             font_size,
             char_count: 0,
+            cluster_ends: Vec::new(),
         });
     }
 
@@ -1438,6 +1480,7 @@ fn justify_layout(
         lines: all_lines,
         font_size,
         char_count: n,
+        cluster_ends: cluster_end_indices(content),
     })
 }
 
@@ -1565,6 +1608,35 @@ impl TextLayout {
         self.lines.len() - 1
     }
 
+    fn cluster_hit_on_line(&self, glyphs_on_line: &[&Glyph], target_x: f64) -> Option<usize> {
+        let ce = &self.cluster_ends;
+        let mut ci = 0usize;
+        let mut gi = 0usize;
+        let n_g = glyphs_on_line.len();
+        while gi < n_g {
+            let g_first = glyphs_on_line[gi];
+            let c_end = if !ce.is_empty() {
+                while ci < ce.len() && ce[ci] <= g_first.idx {
+                    ci += 1;
+                }
+                ce.get(ci).copied().unwrap_or(g_first.idx + 1)
+            } else {
+                g_first.idx + 1
+            };
+            let mut gj = gi + 1;
+            while gj < n_g && glyphs_on_line[gj].idx < c_end {
+                gj += 1;
+            }
+            let g_last = glyphs_on_line[gj - 1];
+            let mid = (g_first.x + g_last.right) / 2.0;
+            if target_x < mid {
+                return Some(g_first.idx);
+            }
+            gi = gj;
+        }
+        None
+    }
+
     /// Map a (x, y) point in layout-local coordinates to a cursor index.
     pub fn hit_test(&self, x: f64, y: f64) -> usize {
         if self.lines.is_empty() {
@@ -1589,11 +1661,8 @@ impl TextLayout {
         if x <= glyphs_on_line[0].x {
             return line.start;
         }
-        for g in &glyphs_on_line {
-            let mid = (g.x + g.right) / 2.0;
-            if x < mid {
-                return g.idx;
-            }
+        if let Some(hit) = self.cluster_hit_on_line(&glyphs_on_line, x) {
+            return hit;
         }
         // Past the end of the line. If the line ends with a hard break,
         // the cursor sits before the newline; otherwise it sits at the
@@ -1642,11 +1711,8 @@ impl TextLayout {
         if target_x <= glyphs_on_line[0].x {
             return line.start;
         }
-        for g in &glyphs_on_line {
-            let mid = (g.x + g.right) / 2.0;
-            if target_x < mid {
-                return g.idx;
-            }
+        if let Some(hit) = self.cluster_hit_on_line(&glyphs_on_line, target_x) {
+            return hit;
         }
         line.end
     }
@@ -2754,5 +2820,133 @@ mod tests {
         // 7. Hard line break does not pair across '\n'.
         let w_nl: Vec<f64> = letter_widths("क्षि\nक्षि", &join).into_iter().map(|x| (x * 10.0).round() / 10.0).collect();
         assert_eq!(w_nl, vec![30.7, 0.0, 0.0, 0.0, 0.0, 30.7, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn hit_test_and_vertical_cursor_never_land_inside_grapheme_cluster() {
+        // Row 708: presses (hit_test) and Up/Down (cursor_at_line_x) never put
+        // the caret inside a multi-scalar grapheme cluster, with or without letter-spacing.
+        use unicode_segmentation::UnicodeSegmentation;
+        let cluster_measure = |s: &str| -> f64 {
+            s.graphemes(true).map(|g| if g == "\n" { 0.0 } else { 12.0 }).sum()
+        };
+        let samples = ["e\u{0301}a", "👨\u{200d}👩\u{200d}👧a", "क्षिa", "น้ำa", "🇺🇸a"];
+        for text in samples {
+            let mut bounds = vec![0usize];
+            let mut acc = 0usize;
+            for g in text.graphemes(true) {
+                acc += g.chars().count();
+                bounds.push(acc);
+            }
+            let first_end = bounds[1];
+            for spacing in [0.0, 6.0] {
+                let ws = add_grapheme_spacing(text, letter_widths(text, &cluster_measure), spacing);
+                let lay = layout_inner(text, 0.0, 20.0, None, &cluster_measure, 0.0, &ws);
+                let total_w = lay.lines[0].width;
+                let mut x = -2.0;
+                while x <= total_w + 2.0 {
+                    let idx = lay.hit_test(x, 5.0);
+                    assert!(
+                        bounds.contains(&idx),
+                        "text={text:?} spacing={spacing} x={x}: hit_test returned {idx}, valid={bounds:?}"
+                    );
+                    x += 0.5;
+                }
+                let first_w = 12.0 + spacing;
+                assert_eq!(lay.hit_test(first_w * 0.25, 5.0), 0, "left half {text:?} sp={spacing}");
+                assert_eq!(lay.hit_test(first_w * 0.75, 5.0), first_end, "right half {text:?} sp={spacing}");
+            }
+        }
+
+        // Up and Down across lines containing multi-scalar clusters (with and without spacing).
+        let line_measure = |s: &str| -> f64 {
+            s.graphemes(true)
+                .map(|g| match g {
+                    "\n" => 0.0,
+                    "x" => 5.0,
+                    _ => 12.0,
+                })
+                .sum()
+        };
+        let two_lines = "👨\u{200d}👩\u{200d}👧a\nxxxx";
+        let mut bounds_two = vec![0usize];
+        let mut acc = 0usize;
+        for g in two_lines.graphemes(true) {
+            acc += g.chars().count();
+            bounds_two.push(acc);
+        }
+        for spacing in [0.0, 6.0] {
+            let ws = add_grapheme_spacing(two_lines, letter_widths(two_lines, &line_measure), spacing);
+            let lay = layout_inner(two_lines, 0.0, 20.0, None, &line_measure, 0.0, &ws);
+            let line1_start = lay.lines[1].start;
+            for col in line1_start..=lay.char_count {
+                let up = lay.cursor_up(col);
+                assert!(bounds_two.contains(&up), "up sp={spacing} col={col} -> {up} not in {bounds_two:?}");
+            }
+            assert_eq!(lay.cursor_up(line1_start + 2), 5, "up right-half sp={spacing}");
+        }
+
+        let down_lines = "xxxx\n👨\u{200d}👩\u{200d}👧a";
+        let mut bounds_down = vec![0usize];
+        let mut acc = 0usize;
+        for g in down_lines.graphemes(true) {
+            acc += g.chars().count();
+            bounds_down.push(acc);
+        }
+        let lay_down = layout(down_lines, 0.0, 20.0, &line_measure);
+        for col in 0..=4 {
+            let dn = lay_down.cursor_down(col);
+            assert!(bounds_down.contains(&dn), "down col={col} -> {dn} not in {bounds_down:?}");
+        }
+        assert_eq!(lay_down.cursor_down(2), 10);
+    }
+
+    #[test]
+    fn add_grapheme_spacing_skips_invisible_format_characters() {
+        // Row 709: invisible format characters receive 0 letter-spacing, matching
+        // Chrome 159 (HTML, canvas, SVG) and CoreText; visible clusters, spaces,
+        // NBSP, combining marks, and ZWJ emoji remain unchanged.
+        let cases: &[(&str, usize)] = &[
+            ("ab", 2),
+            ("e\u{0301}a", 2),
+            ("co\u{00ad}op", 4),         // soft hyphen U+00AD
+            ("a\u{200b}b", 2),           // ZWSP U+200B
+            ("a\u{2060}b", 2),           // WJ U+2060
+            ("a\u{feff}b", 2),           // BOM U+FEFF
+            ("\u{200e}a\u{200f}", 1),    // LRM U+200E, RLM U+200F
+            ("a\u{202a}b\u{202c}", 2),   // LRE U+202A, PDF U+202C
+            ("a\u{202b}b\u{202d}c\u{202e}d", 4),
+            ("a\u{2066}b\u{2067}c\u{2068}d\u{2069}", 4),
+            ("a\u{061c}b", 2),
+            ("a\u{180e}b\u{206a}c\u{206f}d", 4),
+            ("a\u{115f}b\u{3164}c\u{ffa0}d\u{fffc}e", 5),
+            ("a\u{2061}b\u{2062}c\u{2063}d\u{2064}e", 5),
+            ("\u{200c}a", 1),
+            ("\u{200d}\u{1f467}", 1),
+            ("a\u{200c}b", 2),
+            ("a\u{200d} b", 3),
+            ("a\u{00a0}b", 3),
+            ("a b", 3),
+            ("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}a", 2),
+            ("क्षि", 1),
+        ];
+        let sp = 6.0;
+        for &(text, want_count) in cases {
+            let zeros = vec![0.0; text.chars().count()];
+            let got: f64 = add_grapheme_spacing(text, zeros, sp).into_iter().sum();
+            let want = want_count as f64 * sp;
+            assert!(
+                (got - want).abs() < 1e-9,
+                "add_grapheme_spacing({text:?}): got {got}, expected {want}"
+            );
+            let tot = grapheme_spacing_total(text, sp);
+            assert!(
+                (tot - want).abs() < 1e-9,
+                "grapheme_spacing_total({text:?}): got {tot}, expected {want}"
+            );
+        }
+        // 0-spacing control: unchanged.
+        assert_eq!(add_grapheme_spacing("a\u{00ad}b", vec![10.0, 0.0, 10.0], 0.0), vec![10.0, 0.0, 10.0]);
+        assert_eq!(grapheme_spacing_total("a\u{00ad}b", 0.0), 0.0);
     }
 }

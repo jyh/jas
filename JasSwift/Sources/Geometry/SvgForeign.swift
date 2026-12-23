@@ -324,7 +324,7 @@ private func fontSize(_ s: String, _ parent: Double, _ rootFont: Double) -> Doub
 /// A `font` in one word: `[style] [variant] [weight] size[/line] family`. Each
 /// part it holds, or resets by leaving out, is written on the node unless the
 /// node says that part itself.
-private func openFont(_ node: XMLElement) {
+func openFont(_ node: XMLElement) {
     guard let font = node.said("font") else { return }
     node.say("font", nil)
     var parts = ["font-style": "normal", "font-weight": "normal", "font-variant": "initial", "line-height": ""]
@@ -1214,83 +1214,503 @@ private func nodeNeedsBBoxTransform(_ node: XMLElement) -> Bool {
     return tb == .fillBox || tb == .strokeBox
 }
 
-private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
-    func get(_ k: String) -> Double { node.said(k).flatMap(parseSvgNumberStrict) ?? 0.0 }
-    var b: (Double, Double, Double, Double)
-    switch node.tag {
-    case "rect":
-        b = (get("x"), get("y"), max(0.0, get("width")), max(0.0, get("height")))
-    case "circle":
-        let cx = get("cx"), cy = get("cy"), r = max(0.0, get("r"))
-        b = (cx - r, cy - r, 2.0 * r, 2.0 * r)
-    case "ellipse":
-        let cx = get("cx"), cy = get("cy"), rx = max(0.0, get("rx")), ry = max(0.0, get("ry"))
-        b = (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
-    case "line":
-        let x1 = get("x1"), y1 = get("y1"), x2 = get("x2"), y2 = get("y2")
-        b = (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
-    case "polyline", "polygon":
-        let nums = SvgNumbers(node.said("points") ?? "").pointsList()
-        if nums.count < 2 { return nil }
-        var minX = Double.infinity, maxX = -Double.infinity
-        var minY = Double.infinity, maxY = -Double.infinity
-        var idx = 0
-        while idx + 1 < nums.count {
-            minX = min(minX, nums[idx]); maxX = max(maxX, nums[idx])
-            minY = min(minY, nums[idx + 1]); maxY = max(maxY, nums[idx + 1])
-            idx += 2
+private enum StrokeSeg {
+    case line((Double, Double), (Double, Double))
+    case cubic((Double, Double), (Double, Double), (Double, Double), (Double, Double))
+}
+
+private enum StrokeCapKind { case butt, round, square }
+private enum StrokeJoinKind { case miter, round, bevel }
+
+private func strokeUnitVec(_ dx: Double, _ dy: Double) -> (Double, Double)? {
+    let len = hypot(dx, dy)
+    return len <= 1e-12 ? nil : (dx / len, dy / len)
+}
+
+private func strokeCubicEval(_ p0: Double, _ p1: Double, _ p2: Double, _ p3: Double, _ t: Double) -> Double {
+    let mt = 1.0 - t
+    return mt * mt * mt * p0 + 3.0 * mt * mt * t * p1 + 3.0 * mt * t * t * p2 + t * t * t * p3
+}
+
+private func strokeCubicExtrema(_ p0: Double, _ p1: Double, _ p2: Double, _ p3: Double) -> [Double] {
+    let a = 3.0 * (-p0 + 3.0 * p1 - 3.0 * p2 + p3)
+    let b = 6.0 * (p0 - 2.0 * p1 + p2)
+    let c = 3.0 * (p1 - p0)
+    if abs(a) < 1e-12 {
+        if abs(b) > 1e-12 {
+            let t = -c / b
+            if t > 0.0 && t < 1.0 { return [t] }
         }
-        b = (minX, minY, maxX - minX, maxY - minY)
-    case "path":
-        let cmds = parsePathD(node.said("d") ?? "")
-        if cmds.isEmpty { return nil }
-        let pb = pathBounds(cmds)
-        let inv = unit > 0.0 ? (1.0 / unit) : 1.0
-        b = (pb.0 * inv, pb.1 * inv, pb.2 * inv, pb.3 * inv)
-    default:
-        return nil
+        return []
     }
-    if includeStroke, let stRaw = node.said("stroke") {
-        let st = trimSvgWs(stRaw)
-        if !st.isEmpty && st.lowercased() != "none" {
-            let sw = node.said("stroke-width").flatMap(parseSvgNumberStrict) ?? 1.0
-            if sw > 0.0 {
-                let half = sw * 0.5
-                b = (b.0 - half, b.1 - half, b.2 + sw, b.3 + sw)
+    let disc = b * b - 4.0 * a * c
+    if disc < 0.0 { return [] }
+    let s = disc.squareRoot()
+    var out: [Double] = []
+    let t0 = (-b - s) / (2.0 * a)
+    let t1 = (-b + s) / (2.0 * a)
+    if t0 > 0.0 && t0 < 1.0 { out.append(t0) }
+    if t1 > 0.0 && t1 < 1.0 { out.append(t1) }
+    return out
+}
+
+private func strokeSubpathsBBox(
+    _ subpaths: [([StrokeSeg], Bool, (Double, Double), Bool)],
+    sw: Double,
+    cap: StrokeCapKind,
+    join: StrokeJoinKind,
+    ml: Double
+) -> (Double, Double, Double, Double)? {
+    let h = sw * 0.5
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    var anyPt = false
+
+    func addPt(_ x: Double, _ y: Double) {
+        if x < minX { minX = x }
+        if x > maxX { maxX = x }
+        if y < minY { minY = y }
+        if y > maxY { maxY = y }
+        anyPt = true
+    }
+
+    func addSemicircle(_ px: Double, _ py: Double, _ dx: Double, _ dy: Double) {
+        let nx = -dy, ny = dx
+        addPt(px + h * nx, py + h * ny)
+        addPt(px - h * nx, py - h * ny)
+        if dx > 0.0 { addPt(px + h, py) }
+        if dx < 0.0 { addPt(px - h, py) }
+        if dy > 0.0 { addPt(px, py + h) }
+        if dy < 0.0 { addPt(px, py - h) }
+    }
+
+    func addCap(_ px: Double, _ py: Double, _ dx: Double, _ dy: Double) {
+        let nx = -dy, ny = dx
+        switch cap {
+        case .square:
+            let cx = px + h * dx, cy = py + h * dy
+            addPt(cx + h * nx, cy + h * ny)
+            addPt(cx - h * nx, cy - h * ny)
+        case .round:
+            addSemicircle(px, py, dx, dy)
+        case .butt:
+            addPt(px + h * nx, py + h * ny)
+            addPt(px - h * nx, py - h * ny)
+        }
+    }
+
+    func addJoin(_ px: Double, _ py: Double, _ t1: (Double, Double), _ t2: (Double, Double)) {
+        let cross = t1.0 * t2.1 - t1.1 * t2.0
+        let dot = t1.0 * t2.0 + t1.1 * t2.1
+        if abs(cross) <= 1e-12 {
+            if dot < 0.0 && join == .round {
+                addSemicircle(px, py, t1.0, t1.1)
+            }
+            return
+        }
+        let side = cross > 0.0 ? -1.0 : 1.0
+        let u1x = side * (-t1.1), u1y = side * t1.0
+        let u2x = side * (-t2.1), u2y = side * t2.0
+        switch join {
+        case .miter:
+            let onePlusDot = 1.0 + dot
+            if onePlusDot > 1e-12 && ml >= 1.0 && (2.0 / onePlusDot).squareRoot() <= ml + 1e-12 {
+                addPt(px + h * (u1x + u2x) / onePlusDot, py + h * (u1y + u2y) / onePlusDot)
+            }
+        case .round:
+            for (cx, cy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                let c1 = u1x * cy - u1y * cx
+                let c2 = cx * u2y - cy * u2x
+                if (cross > 0.0 && c1 >= -1e-12 && c2 >= -1e-12) || (cross < 0.0 && c1 <= 1e-12 && c2 <= 1e-12) {
+                    addPt(px + h * cx, py + h * cy)
+                }
+            }
+        case .bevel:
+            break
+        }
+    }
+
+    func addCubicSample(_ p0: (Double, Double), _ p1: (Double, Double), _ p2: (Double, Double), _ p3: (Double, Double), _ t: Double) {
+        let mt = 1.0 - t
+        let dx = 3.0 * mt * mt * (p1.0 - p0.0) + 6.0 * mt * t * (p2.0 - p1.0) + 3.0 * t * t * (p3.0 - p2.0)
+        let dy = 3.0 * mt * mt * (p1.1 - p0.1) + 6.0 * mt * t * (p2.1 - p1.1) + 3.0 * t * t * (p3.1 - p2.1)
+        guard let u = strokeUnitVec(dx, dy) else { return }
+        let px = strokeCubicEval(p0.0, p1.0, p2.0, p3.0, t)
+        let py = strokeCubicEval(p0.1, p1.1, p2.1, p3.1, t)
+        let nx = -u.1, ny = u.0
+        addPt(px + h * nx, py + h * ny)
+        addPt(px - h * nx, py - h * ny)
+    }
+
+    for (segs, closed, anchor, hasDraw) in subpaths {
+        var nz: [(StrokeSeg, (Double, Double), (Double, Double))] = []
+        for seg in segs {
+            switch seg {
+            case .line(let p0, let p1):
+                if let t = strokeUnitVec(p1.0 - p0.0, p1.1 - p0.1) {
+                    nz.append((seg, t, t))
+                }
+            case .cubic(let p0, let p1, let p2, let p3):
+                let ts = strokeUnitVec(p1.0 - p0.0, p1.1 - p0.1)
+                    ?? strokeUnitVec(p2.0 - p0.0, p2.1 - p0.1)
+                    ?? strokeUnitVec(p3.0 - p0.0, p3.1 - p0.1)
+                let te = strokeUnitVec(p3.0 - p2.0, p3.1 - p2.1)
+                    ?? strokeUnitVec(p3.0 - p1.0, p3.1 - p1.1)
+                    ?? strokeUnitVec(p3.0 - p0.0, p3.1 - p0.1)
+                if let ts, let te {
+                    nz.append((seg, ts, te))
+                }
+            }
+        }
+
+        if nz.isEmpty {
+            if (closed || hasDraw) && (cap == .round || cap == .square) {
+                addPt(anchor.0 - h, anchor.1 - h)
+                addPt(anchor.0 + h, anchor.1 + h)
+            }
+            continue
+        }
+
+        for (seg, ts, te) in nz {
+            switch seg {
+            case .line(let p0, let p1):
+                let nx = -ts.1, ny = ts.0
+                addPt(p0.0 + h * nx, p0.1 + h * ny)
+                addPt(p0.0 - h * nx, p0.1 - h * ny)
+                addPt(p1.0 + h * nx, p1.1 + h * ny)
+                addPt(p1.0 - h * nx, p1.1 - h * ny)
+            case .cubic(let p0, let p1, let p2, let p3):
+                let n0x = -ts.1, n0y = ts.0
+                let n1x = -te.1, n1y = te.0
+                addPt(p0.0 + h * n0x, p0.1 + h * n0y)
+                addPt(p0.0 - h * n0x, p0.1 - h * n0y)
+                addPt(p3.0 + h * n1x, p3.1 + h * n1y)
+                addPt(p3.0 - h * n1x, p3.1 - h * n1y)
+                for t in strokeCubicExtrema(p0.0, p1.0, p2.0, p3.0) {
+                    addCubicSample(p0, p1, p2, p3, t)
+                }
+                for t in strokeCubicExtrema(p0.1, p1.1, p2.1, p3.1) {
+                    addCubicSample(p0, p1, p2, p3, t)
+                }
+                for k in 1..<32 {
+                    addCubicSample(p0, p1, p2, p3, Double(k) / 32.0)
+                }
+            }
+        }
+
+        func segStart(_ seg: StrokeSeg) -> (Double, Double) {
+            switch seg { case .line(let p0, _), .cubic(let p0, _, _, _): return p0 }
+        }
+        func segEnd(_ seg: StrokeSeg) -> (Double, Double) {
+            switch seg { case .line(_, let p1), .cubic(_, _, _, let p1): return p1 }
+        }
+
+        if nz.count > 1 {
+            for i in 0..<(nz.count - 1) {
+                let pJoin = segEnd(nz[i].0)
+                addJoin(pJoin.0, pJoin.1, nz[i].2, nz[i + 1].1)
+            }
+        }
+        if closed {
+            let pJoin = segStart(nz[0].0)
+            addJoin(pJoin.0, pJoin.1, nz[nz.count - 1].2, nz[0].1)
+        } else {
+            let pStart = segStart(nz[0].0)
+            let pEnd = segEnd(nz[nz.count - 1].0)
+            let tStart = nz[0].1
+            let tEnd = nz[nz.count - 1].2
+            addCap(pStart.0, pStart.1, -tStart.0, -tStart.1)
+            addCap(pEnd.0, pEnd.1, tEnd.0, tEnd.1)
+        }
+    }
+
+    return anyPt ? (minX, minY, maxX - minX, maxY - minY) : nil
+}
+
+private func unionBBox(
+    _ a: (Double, Double, Double, Double)?,
+    _ b: (Double, Double, Double, Double)?
+) -> (Double, Double, Double, Double)? {
+    guard let a else { return b }
+    guard let b else { return a }
+    let x0 = min(a.0, b.0), y0 = min(a.1, b.1)
+    let x1 = max(a.0 + a.2, b.0 + b.2), y1 = max(a.1 + a.3, b.1 + b.3)
+    return (x0, y0, x1 - x0, y1 - y0)
+}
+
+private func pathFillAndSubpaths(
+    _ cmds: [PathCommand],
+    inv: Double
+) -> ((Double, Double, Double, Double)?, [([StrokeSeg], Bool, (Double, Double), Bool)]) {
+    var clean: [PathCommand] = []
+    clean.reserveCapacity(cmds.count)
+    for c in cmds {
+        if case .moveTo = c, let last = clean.last, case .moveTo = last {
+            clean[clean.count - 1] = c
+        } else {
+            clean.append(c)
+        }
+    }
+
+    var subpaths: [([StrokeSeg], Bool, (Double, Double), Bool)] = []
+    var segs: [StrokeSeg] = []
+    var anchor: (Double, Double)? = nil
+    var cur = (0.0, 0.0)
+    var hasDraw = false
+    var hasLine = false
+    var hasCurve = false
+
+    for cmd in clean {
+        switch cmd {
+        case .moveTo(let x, let y):
+            if let a = anchor {
+                subpaths.append((segs, false, a, hasDraw))
+                segs = []
+            }
+            let p = (x * inv, y * inv)
+            anchor = p
+            cur = p
+            hasDraw = false
+        case .lineTo(let x, let y):
+            if anchor == nil { anchor = cur }
+            let p = (x * inv, y * inv)
+            segs.append(.line(cur, p))
+            cur = p
+            hasDraw = true
+            hasLine = true
+        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            if anchor == nil { anchor = cur }
+            let p1 = (x1 * inv, y1 * inv)
+            let p2 = (x2 * inv, y2 * inv)
+            let p3 = (x * inv, y * inv)
+            segs.append(.cubic(cur, p1, p2, p3))
+            cur = p3
+            hasDraw = true
+            hasCurve = true
+        case .quadTo(let x1, let y1, let x, let y):
+            if anchor == nil { anchor = cur }
+            let q1 = (x1 * inv, y1 * inv)
+            let p3 = (x * inv, y * inv)
+            let p1 = (cur.0 + (2.0 / 3.0) * (q1.0 - cur.0), cur.1 + (2.0 / 3.0) * (q1.1 - cur.1))
+            let p2 = (p3.0 + (2.0 / 3.0) * (q1.0 - p3.0), p3.1 + (2.0 / 3.0) * (q1.1 - p3.1))
+            segs.append(.cubic(cur, p1, p2, p3))
+            cur = p3
+            hasDraw = true
+            hasCurve = true
+        case .closePath:
+            if let a = anchor {
+                if cur.0 != a.0 || cur.1 != a.1 {
+                    segs.append(.line(cur, a))
+                }
+                subpaths.append((segs, true, a, hasDraw))
+                segs = []
+                cur = a
+                anchor = nil
+                hasDraw = false
+            }
+        default:
+            break
+        }
+    }
+    if let a = anchor {
+        subpaths.append((segs, false, a, hasDraw))
+    }
+
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    var anyF = false
+    func addF(_ x: Double, _ y: Double) {
+        if x < minX { minX = x }
+        if x > maxX { maxX = x }
+        if y < minY { minY = y }
+        if y > maxY { maxY = y }
+        anyF = true
+    }
+
+    for (sgs, closed, anc, hd) in subpaths {
+        // Two moveTo in a row are one, so only the last can stand alone.
+        let isLoneM = !closed && !hd
+        if isLoneM && hasLine && !hasCurve {
+            continue
+        }
+        addF(anc.0, anc.1)
+        for seg in sgs {
+            switch seg {
+            case .line(let p0, let p1):
+                addF(p0.0, p0.1)
+                addF(p1.0, p1.1)
+            case .cubic(let p0, let p1, let p2, let p3):
+                addF(p0.0, p0.1)
+                addF(p3.0, p3.1)
+                for t in strokeCubicExtrema(p0.0, p1.0, p2.0, p3.0) {
+                    addF(strokeCubicEval(p0.0, p1.0, p2.0, p3.0, t),
+                         strokeCubicEval(p0.1, p1.1, p2.1, p3.1, t))
+                }
+                for t in strokeCubicExtrema(p0.1, p1.1, p2.1, p3.1) {
+                    addF(strokeCubicEval(p0.0, p1.0, p2.0, p3.0, t),
+                         strokeCubicEval(p0.1, p1.1, p2.1, p3.1, t))
+                }
             }
         }
     }
-    return b
+
+    let fillBox: (Double, Double, Double, Double)? = anyF ? (minX, minY, maxX - minX, maxY - minY) : nil
+    return (fillBox, subpaths)
 }
 
+private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
+    func get(_ k: String) -> Double { node.said(k).flatMap(parseSvgNumberStrict) ?? 0.0 }
+    var sw = 0.0
+    var cap: StrokeCapKind = .butt
+    var join: StrokeJoinKind = .miter
+    var ml = 4.0
+    var activeStroke = false
+    if includeStroke, let stRaw = node.said("stroke") {
+        let st = trimSvgWs(stRaw)
+        if !st.isEmpty && st.lowercased() != "none" {
+            sw = node.said("stroke-width").flatMap(parseSvgNumberStrict) ?? 1.0
+            if sw > 0.0 {
+                activeStroke = true
+                if let rawCap = node.said("stroke-linecap") {
+                    switch trimSvgWs(rawCap).lowercased() {
+                    case "round": cap = .round
+                    case "square": cap = .square
+                    default: break
+                    }
+                }
+                if let rawJoin = node.said("stroke-linejoin") {
+                    switch trimSvgWs(rawJoin).lowercased() {
+                    case "round": join = .round
+                    case "bevel": join = .bevel
+                    default: break
+                    }
+                }
+                if let mlV = node.said("stroke-miterlimit").flatMap(parseSvgNumberStrict) {
+                    ml = mlV
+                }
+            }
+        }
+    }
+
+    switch node.tag {
+    case "rect":
+        let x = get("x"), y = get("y"), w = max(0.0, get("width")), h = max(0.0, get("height"))
+        if activeStroke && w > 0.0 && h > 0.0 {
+            let half = sw * 0.5
+            return (x - half, y - half, w + sw, h + sw)
+        }
+        return (x, y, w, h)
+    case "circle":
+        let cx = get("cx"), cy = get("cy"), r = max(0.0, get("r"))
+        if activeStroke && r > 0.0 {
+            let half = sw * 0.5
+            return (cx - r - half, cy - r - half, 2.0 * r + sw, 2.0 * r + sw)
+        }
+        return (cx - r, cy - r, 2.0 * r, 2.0 * r)
+    case "ellipse":
+        let cx = get("cx"), cy = get("cy"), rx = max(0.0, get("rx")), ry = max(0.0, get("ry"))
+        if activeStroke && rx > 0.0 && ry > 0.0 {
+            let half = sw * 0.5
+            return (cx - rx - half, cy - ry - half, 2.0 * rx + sw, 2.0 * ry + sw)
+        }
+        return (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
+    case "line":
+        let x1 = get("x1"), y1 = get("y1"), x2 = get("x2"), y2 = get("y2")
+        if activeStroke {
+            return strokeSubpathsBBox([([.line((x1, y1), (x2, y2))], false, (x1, y1), true)], sw: sw, cap: cap, join: join, ml: ml) ?? nothingDrawn
+        }
+        return (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
+    case "polyline", "polygon":
+        let nums = SvgNumbers(node.said("points") ?? "").pointsList()
+        let nPts = nums.count / 2
+        if nPts < 1 { return nil }
+        if !activeStroke {
+            var minX = Double.infinity, maxX = -Double.infinity
+            var minY = Double.infinity, maxY = -Double.infinity
+            var idx = 0
+            while idx + 1 < nums.count {
+                minX = min(minX, nums[idx]); maxX = max(maxX, nums[idx])
+                minY = min(minY, nums[idx + 1]); maxY = max(maxY, nums[idx + 1])
+                idx += 2
+            }
+            return (minX, minY, maxX - minX, maxY - minY)
+        }
+        let closed = node.tag == "polygon"
+        if !closed && nPts < 2 { return nothingDrawn }
+        var pts: [(Double, Double)] = []
+        pts.reserveCapacity(nPts)
+        for i in 0..<nPts { pts.append((nums[2 * i], nums[2 * i + 1])) }
+        var segs: [StrokeSeg] = []
+        if nPts >= 2 {
+            for i in 0..<(nPts - 1) { segs.append(.line(pts[i], pts[i + 1])) }
+            if closed && (pts[nPts - 1].0 != pts[0].0 || pts[nPts - 1].1 != pts[0].1) {
+                segs.append(.line(pts[nPts - 1], pts[0]))
+            }
+        }
+        return strokeSubpathsBBox([(segs, closed, pts[0], true)], sw: sw, cap: cap, join: join, ml: ml) ?? nothingDrawn
+    case "path":
+        let cmds = parsePathD(node.said("d") ?? "")
+        if cmds.isEmpty { return nil }
+        let inv = unit > 0.0 ? (1.0 / unit) : 1.0
+        let (fillBox, subpaths) = pathFillAndSubpaths(cmds, inv: inv)
+        if !activeStroke {
+            return fillBox
+        }
+        if let sb = strokeSubpathsBBox(subpaths, sw: sw, cap: cap, join: join, ml: ml) {
+            return unionBBox(sb, fillBox)
+        }
+        if let fb = fillBox, fb.2 > 0.0 || fb.3 > 0.0 {
+            return fb
+        }
+        return nothingDrawn
+    default:
+        return nil
+    }
+}
+
+/// The outline of a stroke that draws nothing: at 0,0 and of no size.
+private let nothingDrawn = (0.0, 0.0, 0.0, 0.0)
+
+/// The box of a node; a group's is that of its children, each level's boxed in turn, as Chrome has it.
 private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
     if shapeTags.contains(root.tag) {
         return leafRefBBox(root, includeStroke: includeStroke, unit: unit)
     }
-    var minX = Double.infinity, minY = Double.infinity
-    var maxX = -Double.infinity, maxY = -Double.infinity
-    var anyBox = false
-    var stack: [(XMLElement, Transform?)] = elements(root).reversed().map { ($0, nil) }
-    while let (nd, accTf) = stack.popLast() {
-        if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
-        let ownTf = nd.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
-        let curTf: Transform?
-        if let a = accTf, let b = ownTf { curTf = a.multiply(b) }
-        else { curTf = accTf ?? ownTf }
-        if shapeTags.contains(nd.tag) {
-            if let lb = leafRefBBox(nd, includeStroke: includeStroke, unit: unit) {
-                let tb = transformAABB(lb, curTf)
-                minX = min(minX, tb.0); minY = min(minY, tb.1)
-                maxX = max(maxX, tb.0 + tb.2); maxY = max(maxY, tb.1 + tb.3)
-                anyBox = true
+    func flat(_ b: (Double, Double, Double, Double)) -> Bool { b.2 <= 0.0 || b.3 <= 0.0 }
+    // One frame a group: its children still to come, last first, its transform, its box so far.
+    typealias Frame = (left: [XMLElement], tf: Transform?, box: (Double, Double, Double, Double)?)
+    var frames: [Frame] = [(elements(root).reversed(), nil, nil)]
+    while true {
+        let tf: Transform?
+        let found: (Double, Double, Double, Double)?
+        if let nd = frames[frames.count - 1].left.popLast() {
+            if flattenNonVisualTags.contains(nd.tag) || nd.tag == "symbol" { continue }
+            if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
+            tf = nd.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
+            if !shapeTags.contains(nd.tag) {
+                frames.append((elements(nd).reversed(), tf, nil))
+                continue
             }
+            let area = nd.tag == "rect" || nd.tag == "circle" || nd.tag == "ellipse"
+            let box = leafRefBBox(nd, includeStroke: includeStroke, unit: unit)
+            if area, let box, flat(box) { continue }
+            found = box
         } else {
-            for c in elements(nd).reversed() {
-                stack.append((c, curTf))
-            }
+            let done = frames.removeLast()
+            if frames.isEmpty { return done.box }
+            tf = done.tf
+            found = done.box
+        }
+        guard let found else { continue }
+        let box = transformAABB(found, tf)
+        let at = frames.count - 1
+        // A stroke box with no area gives way to the next one, whatever that is.
+        if let soFar = frames[at].box, !(includeStroke && flat(soFar)) {
+            if !(includeStroke && flat(box)) { frames[at].box = unionBBox(soFar, box) }
+        } else {
+            frames[at].box = box
         }
     }
-    return anyBox ? (minX, minY, maxX - minX, maxY - minY) : nil
 }
 
 private func nodeInheritedTransformValue(
@@ -1391,7 +1811,6 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             var settledLeaf = false
             var outerWide = above.wide
             var outerTall = above.tall
-            var outerParentTf = above.parentTf
             while true {
                 here = above
                 openFont(node)
@@ -1400,6 +1819,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 // Here it is known what a use's place is a part of, and what the shapes it
                 // opened into take.
                 let opened = node.said(openedMark)
+                let nextParentTf = nodeIsRoot ? nil : nodeInheritedTransformValue(node, here.font, here.parentTf)
                 if opened == "" {
                     let kids = elements(node)
                     if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
@@ -1407,14 +1827,15 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                         copy.say(svgSoftVpClipAttr, nil)
                         if softDepth < 8, here.wide > 0, here.tall > 0 {
                             let probe = cloneXmlElement(copy, stripIds: false)
-                            settleNode(probe, here, root: false, softDepth: softDepth + 1)
+                            var inside = here
+                            inside.parentTf = nextParentTf
+                            settleNode(probe, inside, root: false, softDepth: softDepth + 1)
                             if softSymbolCrossesViewport(probe, wide: here.wide, tall: here.tall) {
                                 copy.name = "svg"
                             }
                         }
                     }
                 }
-                let nextParentTf = nodeIsRoot ? nil : nodeInheritedTransformValue(node, here.font, here.parentTf)
                 if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && !nodeNeedsBBoxTransform(node) {
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf)
                 }
@@ -1429,7 +1850,6 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
                 outerWide = here.wide
                 outerTall = here.tall
-                outerParentTf = here.parentTf
                 switch tag {
                 case "a": node.name = "g"
                 case "switch":
@@ -1468,7 +1888,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             }
             if !settledLeaf {
                 if !nodeIsRoot && nodeNeedsBBoxTransform(node) {
-                    stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, outerParentTf))
+                    stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, above.parentTf))
                 }
                 if let kids = node.children {
                     for child in kids.reversed() {
@@ -1567,6 +1987,28 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
             }
         }
     }
+}
+
+/// The size of a node's letters inside `parent`'s, whose own size may not be known (NaN).
+func ownSize(_ node: XMLElement, _ parent: Double, _ rootFont: Double) -> Double {
+    node.said("font-size").flatMap { fontSize($0, parent, rootFont) } ?? parent
+}
+
+/// What a container of deep groups hands down when it is opened: a length that goes
+/// by the size of its letters, `font`, is a number, for the child may have letters of
+/// another size. Where `font` is not known (NaN) the words stay. Mirrors Rust
+/// `foreign::carried`.
+func carriedLength(_ attr: String, _ raw: String, _ font: Double, _ rootFont: Double) -> String {
+    let words = splitCommaWsp(raw) ?? []
+    if words.allSatisfy({ parseSvgNumberStrict($0) != nil }) { return raw }
+    let sizes: [Double?]
+    switch attr {
+    case "font-size": sizes = [font.isFinite ? font : nil]
+    case "stroke-width", "stroke-dashoffset", "letter-spacing": sizes = [length(raw, .nan, font, rootFont)]
+    case "stroke-dasharray": sizes = words.map { length($0, .nan, font, rootFont) }
+    default: return raw
+    }
+    return sizes.contains { $0 == nil } ? raw : sizes.compactMap { $0.map(fmtFull) }.joined(separator: " ")
 }
 
 /// Make the size of a node's letters a number, inside `parent`'s.

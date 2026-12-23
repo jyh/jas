@@ -1121,7 +1121,7 @@ print:
                             value: "dialog.gfx_flatness"
                 - { type: text,
                     content: "Lower = higher curve quality (slower). Higher = coarser approximation (faster). Range 0.2–10.",
-                    style: { font_size: 10, color: "var(--jas-text-dim,#888)" } }
+                    style: { font_size: 10, color: "{{theme.colors.text_dim}}" } }
 
                 - type: separator
                   orientation: horizontal
@@ -1266,7 +1266,7 @@ print:
                             value: "dialog.cm_printer_profile"
                 - { type: text,
                     content: "The profile's name is saved with the document. The profile is not put in the PDF yet.",
-                    style: { font_size: 10, color: "var(--jas-text-dim,#888)" } }
+                    style: { font_size: 10, color: "{{theme.colors.text_dim}}" } }
 
                 - type: separator
                   orientation: horizontal
@@ -1369,12 +1369,12 @@ print:
                             value: "dialog.adv_overprint_flattener_preset"
                 - { type: text,
                     content: "These settings are saved with the document. They do not change the PDF yet.",
-                    style: { font_size: 10, color: "var(--jas-text-dim,#888)" } }
+                    style: { font_size: 10, color: "{{theme.colors.text_dim}}" } }
 
       # ── Footer strip ─────────────────────────────────
       - type: container
         layout: row
-        style: { gap: 8, padding: 12, alignment: center, border_top: "1px solid var(--jas-border,#555)" }
+        style: { gap: 8, padding: 12, alignment: center, border_top: "1px solid {{theme.colors.border}}" }
         children:
           - id: pr_page_setup
             type: button

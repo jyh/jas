@@ -577,7 +577,9 @@ fn spacing_after(text: &str, spacing: f64) -> Vec<f64> {
     let mut to = 0;
     for letter in text.graphemes(true) {
         to += letter.encode_utf16().count();
-        after[to - 1] = spacing;
+        if crate::algorithms::text_layout::cluster_gets_letter_spacing(letter) {
+            after[to - 1] = spacing;
+        }
     }
     after
 }

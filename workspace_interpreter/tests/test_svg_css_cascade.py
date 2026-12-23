@@ -14,6 +14,7 @@ GEOMETRY_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_geometr
 SPELLINGS_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "spellings.json")
 NAMES_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "family_names.json")
 TRANSFORM_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_transform.json")
+STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_box.json")
 
 
 def test_svg_css_cascade_corpus():
@@ -25,7 +26,7 @@ def test_svg_css_geometry_corpus():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 160)
+    _each_twin(SPELLINGS_PATH, 187)
 
 
 def test_color_from_hex_rejects_short_and_multi_hash():
@@ -36,7 +37,7 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 
 def test_svg_css_transform_corpus():
-    _each_twin(TRANSFORM_PATH, 89)
+    _each_twin(TRANSFORM_PATH, 99)
 
 
 def _in_family(attribute):
@@ -75,6 +76,10 @@ def test_family_names_corpus():
             wrong.append(f"saved {c['family']}: {said}, want {c['attribute']}")
         reads_as(saved, c["family"], f"saved and opened {c['family']}")
     assert not wrong, f"{len(wrong)} wrong:\n" + "\n".join(wrong)
+
+
+def test_svg_css_stroke_box_corpus():
+    _each_twin(STROKE_BOX_PATH, 83)
 
 
 def _each_twin(path, floor):

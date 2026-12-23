@@ -115,4 +115,18 @@ struct AppearanceThemeTests {
             }
         }
     }
+
+    /// Row 700: `icon_button_group` active option uses `theme.buttonChecked` across appearances.
+    @Test func iconButtonGroupActiveBackgroundUsesThemeButtonChecked() {
+        for (appName, wantHex) in [
+            ("dark_gray", "#505050"),
+            ("medium_gray", "#686868"),
+            ("light_gray", "#d4d4d8"),
+        ] {
+            let theme = resolveAppearance(appName)
+            let got = iconButtonGroupActiveColor(theme)
+            let want = SwiftUI.Color(nsColor: NSColor(hex: wantHex))
+            #expect(got == want, "\(appName): expected buttonChecked \(wantHex)")
+        }
+    }
 }

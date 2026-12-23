@@ -4,7 +4,7 @@
 //! along an arc-length parameterised path. Returned data supports both
 //! rendering and hit-testing (mouse → cursor index).
 
-use crate::algorithms::text_layout::letter_widths;
+use crate::algorithms::text_layout::{cluster_end_indices, letter_widths};
 use crate::geometry::element::PathCommand;
 use crate::geometry::measure::arc_lengths;
 use crate::geometry::element::flatten_path_commands;
@@ -35,6 +35,8 @@ pub struct PathTextLayout {
     /// Row 112: the (x, y, tangent angle) at `start_offset`, so an EMPTY layout
     /// still has a caret position (`cursor_pos(0)`); `None` on a degenerate path.
     pub start: Option<(f64, f64, f64)>,
+    /// Exclusive char end index of each extended grapheme cluster (UAX #29).
+    pub cluster_ends: Vec<usize>,
 }
 
 /// Compute glyph positions for `content` flowing along `d`.
@@ -48,21 +50,34 @@ pub fn layout_path_text(
     font_size: f64,
     measure: &dyn Fn(&str) -> f64,
 ) -> PathTextLayout {
-    layout_path_letters(d, start_offset, font_size, &letter_widths(content, measure))
+    layout_path_letters_for_text(d, content, start_offset, font_size, &letter_widths(content, measure))
 }
 
 /// [`layout_path_text`] with each letter's own width: in its tspan's face, as
 /// it is drawn.
 pub fn layout_path_letters(d: &[PathCommand], start_offset: f64, font_size: f64, widths: &[f64]) -> PathTextLayout {
+    layout_path_letters_for_text(d, "", start_offset, font_size, widths)
+}
+
+/// Like [`layout_path_letters`], carrying `content`'s extended grapheme cluster
+/// boundaries so [`PathTextLayout::hit_test`] never lands inside a cluster.
+pub fn layout_path_letters_for_text(
+    d: &[PathCommand],
+    content: &str,
+    start_offset: f64,
+    font_size: f64,
+    widths: &[f64],
+) -> PathTextLayout {
     let pts = flatten_path_commands(d);
     let lengths = arc_lengths(&pts);
     let total = lengths.last().copied().unwrap_or(0.0);
 
     let mut glyphs = Vec::new();
     let n = widths.len();
+    let cluster_ends = if content.is_empty() { Vec::new() } else { cluster_end_indices(content) };
 
     if total <= 0.0 || pts.is_empty() {
-        return PathTextLayout { glyphs, total_length: total, font_size, char_count: n, start: None };
+        return PathTextLayout { glyphs, total_length: total, font_size, char_count: n, start: None, cluster_ends };
     }
 
     let start_arc = start_offset.clamp(0.0, 1.0) * total;
@@ -85,7 +100,7 @@ pub fn layout_path_letters(d: &[PathCommand], start_offset: f64, font_size: f64,
         cur_arc += cw;
     }
 
-    PathTextLayout { glyphs, total_length: total, font_size, char_count: n, start }
+    PathTextLayout { glyphs, total_length: total, font_size, char_count: n, start, cluster_ends }
 }
 
 /// Sample (x, y, tangent_angle) at a given arc length.
@@ -146,31 +161,47 @@ impl PathTextLayout {
         Some((g.cx + dx, g.cy + dy, g.angle))
     }
 
-    /// Hit-test a point against this path-text layout. Returns the cursor
-    /// index that minimizes the distance to the click.
+    /// Hit-test a point against this path-text layout. Returns the cluster-boundary
+    /// cursor index that minimizes the distance to the click.
     pub fn hit_test(&self, x: f64, y: f64) -> usize {
         if self.glyphs.is_empty() {
             return 0;
         }
+        let n = self.glyphs.len();
         let mut best_idx = 0usize;
         let mut best_dist = f64::INFINITY;
-        for (i, g) in self.glyphs.iter().enumerate() {
-            // Two candidate positions: the cursor BEFORE this glyph (idx i)
-            // and the cursor AFTER this glyph (idx i+1).
-            let half = g.width / 2.0;
-            let bx = g.cx - g.angle.cos() * half;
-            let by = g.cy - g.angle.sin() * half;
-            let ax = g.cx + g.angle.cos() * half;
-            let ay = g.cy + g.angle.sin() * half;
+        let mut consider = |cs: usize, ce: usize| {
+            if cs >= n || ce <= cs {
+                return;
+            }
+            let g_first = &self.glyphs[cs];
+            let g_last = &self.glyphs[ce.min(n) - 1];
+            let half_b = g_first.width / 2.0;
+            let bx = g_first.cx - g_first.angle.cos() * half_b;
+            let by = g_first.cy - g_first.angle.sin() * half_b;
+            let half_a = g_last.width / 2.0;
+            let ax = g_last.cx + g_last.angle.cos() * half_a;
+            let ay = g_last.cy + g_last.angle.sin() * half_a;
             let db = ((x - bx).powi(2) + (y - by).powi(2)).sqrt();
             let da = ((x - ax).powi(2) + (y - ay).powi(2)).sqrt();
             if db < best_dist {
                 best_dist = db;
-                best_idx = i;
+                best_idx = cs;
             }
             if da < best_dist {
                 best_dist = da;
-                best_idx = i + 1;
+                best_idx = ce;
+            }
+        };
+        if self.cluster_ends.is_empty() {
+            for i in 0..n {
+                consider(i, i + 1);
+            }
+        } else {
+            let mut cs = 0usize;
+            for &ce in &self.cluster_ends {
+                consider(cs, ce);
+                cs = ce;
             }
         }
         best_idx
@@ -301,5 +332,43 @@ mod tests {
         // 100px path, 12 chars at 10px each = 120 → some overflow.
         let l = layout_path_text(&straight(), "abcdefghijkl", 0.0, 16.0, m.as_ref());
         assert!(l.glyphs.iter().any(|g| g.overflow));
+    }
+
+    #[test]
+    fn path_hit_test_never_lands_inside_grapheme_cluster() {
+        // Row 708: pressing along type-on-a-path never puts the caret inside a cluster,
+        // with or without letter-spacing.
+        use crate::algorithms::text_layout::{add_grapheme_spacing, letter_widths};
+        use unicode_segmentation::UnicodeSegmentation;
+        let cluster_measure = |s: &str| -> f64 { s.graphemes(true).count() as f64 * 12.0 };
+        for text in ["e\u{0301}a", "👨\u{200d}👩\u{200d}👧a", "क्षिa"] {
+            let mut bounds = vec![0usize];
+            let mut acc = 0usize;
+            for g in text.graphemes(true) {
+                acc += g.chars().count();
+                bounds.push(acc);
+            }
+            let first_end = bounds[1];
+            for spacing in [0.0, 6.0] {
+                let lay = if spacing == 0.0 {
+                    layout_path_text(&straight(), text, 0.0, 16.0, &cluster_measure)
+                } else {
+                    let ws = add_grapheme_spacing(text, letter_widths(text, &cluster_measure), spacing);
+                    layout_path_letters_for_text(&straight(), text, 0.0, 16.0, &ws)
+                };
+                let mut x = -2.0;
+                while x <= 40.0 {
+                    let idx = lay.hit_test(x, 0.0);
+                    assert!(
+                        bounds.contains(&idx),
+                        "text={text:?} sp={spacing} x={x}: hit_test={idx}, valid={bounds:?}"
+                    );
+                    x += 0.5;
+                }
+                let first_w = 12.0 + spacing;
+                assert_eq!(lay.hit_test(first_w * 0.25, 0.0), 0, "left half {text:?} sp={spacing}");
+                assert_eq!(lay.hit_test(first_w * 0.75, 0.0), first_end, "right half {text:?} sp={spacing}");
+            }
+        }
     }
 }

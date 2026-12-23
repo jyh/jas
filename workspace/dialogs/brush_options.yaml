@@ -289,7 +289,7 @@ brush_options:
         children:
           - type: text
             content: "The options of this kind of brush cannot be changed here yet."
-            style: { font_size: 11, color: "var(--app-text-dim, #888)", text_align: center }
+            style: { font_size: 11, color: "{{theme.colors.text_dim}}", text_align: center }
 
       # ── Bottom row: OK / Cancel ───────────────────────────
       - type: container

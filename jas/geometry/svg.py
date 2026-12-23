@@ -4489,7 +4489,7 @@ _FLATTEN_INHERITED_ATTRS = (
     "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
     "color",
-    "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+    "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline",
     "visibility",
@@ -5170,101 +5170,481 @@ def _is_valid_css_transform_box(val: str) -> bool:
     return _parse_css_transform_box(val) is not None
 
 
+def _stroke_unit_vec(dx: float, dy: float) -> tuple[float, float] | None:
+    length = math.hypot(dx, dy)
+    if length <= 1e-12:
+        return None
+    return (dx / length, dy / length)
+
+
+def _stroke_cubic_eval(p0: float, p1: float, p2: float, p3: float, t: float) -> float:
+    mt = 1.0 - t
+    return mt * mt * mt * p0 + 3.0 * mt * mt * t * p1 + 3.0 * mt * t * t * p2 + t * t * t * p3
+
+
+def _stroke_cubic_extrema(p0: float, p1: float, p2: float, p3: float) -> list[float]:
+    a = 3.0 * (-p0 + 3.0 * p1 - 3.0 * p2 + p3)
+    b = 6.0 * (p0 - 2.0 * p1 + p2)
+    c = 3.0 * (p1 - p0)
+    out: list[float] = []
+    if abs(a) < 1e-12:
+        if abs(b) > 1e-12:
+            t = -c / b
+            if 0.0 < t < 1.0:
+                out.append(t)
+        return out
+    disc = b * b - 4.0 * a * c
+    if disc < 0.0:
+        return out
+    s = math.sqrt(disc)
+    for t in ((-b - s) / (2.0 * a), (-b + s) / (2.0 * a)):
+        if 0.0 < t < 1.0:
+            out.append(t)
+    return out
+
+
+def _stroke_subpaths_bbox(
+    subpaths: list[tuple[list[tuple], bool, tuple[float, float], bool]],
+    sw: float,
+    cap: str,
+    join: str,
+    ml: float,
+) -> tuple[float, float, float, float] | None:
+    """User-unit bounding box of a stroked path outline (caps, joins, miter limit).
+
+    Mirrors Rust `foreign::stroke_subpaths_bbox` and Swift `strokeSubpathsBBox`.
+    """
+    h = sw * 0.5
+    min_x = float("inf")
+    min_y = float("inf")
+    max_x = float("-inf")
+    max_y = float("-inf")
+    any_pt = False
+
+    def add_pt(x: float, y: float) -> None:
+        nonlocal min_x, min_y, max_x, max_y, any_pt
+        if x < min_x:
+            min_x = x
+        if x > max_x:
+            max_x = x
+        if y < min_y:
+            min_y = y
+        if y > max_y:
+            max_y = y
+        any_pt = True
+
+    def add_semicircle(px: float, py: float, dx: float, dy: float) -> None:
+        nx, ny = -dy, dx
+        add_pt(px + h * nx, py + h * ny)
+        add_pt(px - h * nx, py - h * ny)
+        if dx > 0.0:
+            add_pt(px + h, py)
+        if dx < 0.0:
+            add_pt(px - h, py)
+        if dy > 0.0:
+            add_pt(px, py + h)
+        if dy < 0.0:
+            add_pt(px, py - h)
+
+    def add_cap(px: float, py: float, dx: float, dy: float) -> None:
+        nx, ny = -dy, dx
+        if cap == "square":
+            cx, cy = px + h * dx, py + h * dy
+            add_pt(cx + h * nx, cy + h * ny)
+            add_pt(cx - h * nx, cy - h * ny)
+        elif cap == "round":
+            add_semicircle(px, py, dx, dy)
+        else:
+            add_pt(px + h * nx, py + h * ny)
+            add_pt(px - h * nx, py - h * ny)
+
+    def add_join(px: float, py: float, t1: tuple[float, float], t2: tuple[float, float]) -> None:
+        cross = t1[0] * t2[1] - t1[1] * t2[0]
+        dot = t1[0] * t2[0] + t1[1] * t2[1]
+        if abs(cross) <= 1e-12:
+            if dot < 0.0 and join == "round":
+                add_semicircle(px, py, t1[0], t1[1])
+            return
+        side = -1.0 if cross > 0.0 else 1.0
+        u1x, u1y = side * (-t1[1]), side * t1[0]
+        u2x, u2y = side * (-t2[1]), side * t2[0]
+        if join == "miter":
+            one_plus_dot = 1.0 + dot
+            if one_plus_dot > 1e-12 and ml >= 1.0 and math.sqrt(2.0 / one_plus_dot) <= ml + 1e-12:
+                add_pt(px + h * (u1x + u2x) / one_plus_dot, py + h * (u1y + u2y) / one_plus_dot)
+        elif join == "round":
+            for cx, cy in ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)):
+                c1 = u1x * cy - u1y * cx
+                c2 = cx * u2y - cy * u2x
+                if (cross > 0.0 and c1 >= -1e-12 and c2 >= -1e-12) or (
+                    cross < 0.0 and c1 <= 1e-12 and c2 <= 1e-12
+                ):
+                    add_pt(px + h * cx, py + h * cy)
+
+    def add_cubic_sample(
+        p0: tuple[float, float],
+        p1: tuple[float, float],
+        p2: tuple[float, float],
+        p3: tuple[float, float],
+        t: float,
+    ) -> None:
+        mt = 1.0 - t
+        dx = 3.0 * mt * mt * (p1[0] - p0[0]) + 6.0 * mt * t * (p2[0] - p1[0]) + 3.0 * t * t * (p3[0] - p2[0])
+        dy = 3.0 * mt * mt * (p1[1] - p0[1]) + 6.0 * mt * t * (p2[1] - p1[1]) + 3.0 * t * t * (p3[1] - p2[1])
+        u = _stroke_unit_vec(dx, dy)
+        if u is None:
+            return
+        px = _stroke_cubic_eval(p0[0], p1[0], p2[0], p3[0], t)
+        py = _stroke_cubic_eval(p0[1], p1[1], p2[1], p3[1], t)
+        nx, ny = -u[1], u[0]
+        add_pt(px + h * nx, py + h * ny)
+        add_pt(px - h * nx, py - h * ny)
+
+    for segs, closed, anchor, has_draw in subpaths:
+        nz: list[tuple] = []
+        for seg in segs:
+            if seg[0] == "L":
+                p0, p1 = seg[1], seg[2]
+                t = _stroke_unit_vec(p1[0] - p0[0], p1[1] - p0[1])
+                if t is not None:
+                    nz.append(("L", p0, p1, t, t))
+            else:
+                p0, p1, p2, p3 = seg[1], seg[2], seg[3], seg[4]
+                ts = None
+                for q in (p1, p2, p3):
+                    ts = _stroke_unit_vec(q[0] - p0[0], q[1] - p0[1])
+                    if ts is not None:
+                        break
+                te = None
+                for q in (p2, p1, p0):
+                    te = _stroke_unit_vec(p3[0] - q[0], p3[1] - q[1])
+                    if te is not None:
+                        break
+                if ts is not None and te is not None:
+                    nz.append(("C", p0, p1, p2, p3, ts, te))
+
+        if not nz:
+            if (closed or has_draw) and cap in ("round", "square"):
+                add_pt(anchor[0] - h, anchor[1] - h)
+                add_pt(anchor[0] + h, anchor[1] + h)
+            continue
+
+        for item in nz:
+            if item[0] == "L":
+                _, p0, p1, ts, _ = item
+                nx, ny = -ts[1], ts[0]
+                add_pt(p0[0] + h * nx, p0[1] + h * ny)
+                add_pt(p0[0] - h * nx, p0[1] - h * ny)
+                add_pt(p1[0] + h * nx, p1[1] + h * ny)
+                add_pt(p1[0] - h * nx, p1[1] - h * ny)
+            else:
+                _, p0, p1, p2, p3, ts, te = item
+                n0x, n0y = -ts[1], ts[0]
+                n1x, n1y = -te[1], te[0]
+                add_pt(p0[0] + h * n0x, p0[1] + h * n0y)
+                add_pt(p0[0] - h * n0x, p0[1] - h * n0y)
+                add_pt(p3[0] + h * n1x, p3[1] + h * n1y)
+                add_pt(p3[0] - h * n1x, p3[1] - h * n1y)
+                for t in _stroke_cubic_extrema(p0[0], p1[0], p2[0], p3[0]):
+                    add_cubic_sample(p0, p1, p2, p3, t)
+                for t in _stroke_cubic_extrema(p0[1], p1[1], p2[1], p3[1]):
+                    add_cubic_sample(p0, p1, p2, p3, t)
+                for k in range(1, 32):
+                    add_cubic_sample(p0, p1, p2, p3, k / 32.0)
+
+        for i in range(len(nz) - 1):
+            a = nz[i]
+            b = nz[i + 1]
+            p_join = a[2] if a[0] == "L" else a[4]
+            add_join(p_join[0], p_join[1], a[-1], b[-2])
+
+        if closed:
+            a = nz[-1]
+            b = nz[0]
+            add_join(b[1][0], b[1][1], a[-1], b[-2])
+        else:
+            first = nz[0]
+            last = nz[-1]
+            p_start = first[1]
+            p_end = last[2] if last[0] == "L" else last[4]
+            add_cap(p_start[0], p_start[1], -first[-2][0], -first[-2][1])
+            add_cap(p_end[0], p_end[1], last[-1][0], last[-1][1])
+
+    if not any_pt:
+        return None
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+def _union_bbox(
+    a: tuple[float, float, float, float] | None,
+    b: tuple[float, float, float, float] | None,
+) -> tuple[float, float, float, float] | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    x0 = min(a[0], b[0])
+    y0 = min(a[1], b[1])
+    x1 = max(a[0] + a[2], b[0] + b[2])
+    y1 = max(a[1] + a[3], b[1] + b[3])
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def _path_fill_and_subpaths(
+    cmds: tuple,
+    inv: float,
+) -> tuple[tuple[float, float, float, float] | None, list[tuple[list[tuple], bool, tuple[float, float], bool]]]:
+    """Coalesce consecutive MoveTo commands and compute both the path fill bbox
+    and normalized subpaths in user units (matching Chrome/Skia)."""
+    clean: list = []
+    for c in cmds:
+        if isinstance(c, MoveTo) and clean and isinstance(clean[-1], MoveTo):
+            clean[-1] = c
+        else:
+            clean.append(c)
+
+    subpaths: list[tuple[list[tuple], bool, tuple[float, float], bool]] = []
+    segs: list[tuple] = []
+    anchor: tuple[float, float] | None = None
+    cur = (0.0, 0.0)
+    has_draw = False
+    has_line = False
+    has_curve = False
+
+    for cmd in clean:
+        if isinstance(cmd, MoveTo):
+            if anchor is not None:
+                subpaths.append((segs, False, anchor, has_draw))
+            p = (cmd.x * inv, cmd.y * inv)
+            anchor = p
+            cur = p
+            segs = []
+            has_draw = False
+        elif isinstance(cmd, LineTo):
+            if anchor is None:
+                anchor = cur
+            p = (cmd.x * inv, cmd.y * inv)
+            segs.append(("L", cur, p))
+            cur = p
+            has_draw = True
+            has_line = True
+        elif isinstance(cmd, CurveTo):
+            if anchor is None:
+                anchor = cur
+            p1 = (cmd.x1 * inv, cmd.y1 * inv)
+            p2 = (cmd.x2 * inv, cmd.y2 * inv)
+            p3 = (cmd.x * inv, cmd.y * inv)
+            segs.append(("C", cur, p1, p2, p3))
+            cur = p3
+            has_draw = True
+            has_curve = True
+        elif isinstance(cmd, QuadTo):
+            if anchor is None:
+                anchor = cur
+            q1 = (cmd.x1 * inv, cmd.y1 * inv)
+            p3 = (cmd.x * inv, cmd.y * inv)
+            p1 = (cur[0] + (2.0 / 3.0) * (q1[0] - cur[0]), cur[1] + (2.0 / 3.0) * (q1[1] - cur[1]))
+            p2 = (p3[0] + (2.0 / 3.0) * (q1[0] - p3[0]), p3[1] + (2.0 / 3.0) * (q1[1] - p3[1]))
+            segs.append(("C", cur, p1, p2, p3))
+            cur = p3
+            has_draw = True
+            has_curve = True
+        elif isinstance(cmd, ClosePath):
+            if anchor is not None:
+                if cur != anchor:
+                    segs.append(("L", cur, anchor))
+                subpaths.append((segs, True, anchor, has_draw))
+                cur = anchor
+                segs = []
+                anchor = None
+                has_draw = False
+    if anchor is not None:
+        subpaths.append((segs, False, anchor, has_draw))
+
+    min_x = float("inf")
+    min_y = float("inf")
+    max_x = float("-inf")
+    max_y = float("-inf")
+    any_f = False
+
+    def add_f(x: float, y: float) -> None:
+        nonlocal min_x, min_y, max_x, max_y, any_f
+        if x < min_x:
+            min_x = x
+        if x > max_x:
+            max_x = x
+        if y < min_y:
+            min_y = y
+        if y > max_y:
+            max_y = y
+        any_f = True
+
+    for sgs, closed, anc, hd in subpaths:
+        # Two MoveTo in a row are one, so only the last can stand alone.
+        is_lone_m = (not closed) and (not hd)
+        if is_lone_m and has_line and not has_curve:
+            continue
+        add_f(anc[0], anc[1])
+        for seg in sgs:
+            if seg[0] == "L":
+                add_f(seg[1][0], seg[1][1])
+                add_f(seg[2][0], seg[2][1])
+            else:
+                _, p0, p1, p2, p3 = seg
+                add_f(p0[0], p0[1])
+                add_f(p3[0], p3[1])
+                for t in _stroke_cubic_extrema(p0[0], p1[0], p2[0], p3[0]):
+                    add_f(_stroke_cubic_eval(p0[0], p1[0], p2[0], p3[0], t),
+                          _stroke_cubic_eval(p0[1], p1[1], p2[1], p3[1], t))
+                for t in _stroke_cubic_extrema(p0[1], p1[1], p2[1], p3[1]):
+                    add_f(_stroke_cubic_eval(p0[0], p1[0], p2[0], p3[0], t),
+                          _stroke_cubic_eval(p0[1], p1[1], p2[1], p3[1], t))
+
+    fill_box = (min_x, min_y, max_x - min_x, max_y - min_y) if any_f else None
+    return fill_box, subpaths
+
+
 def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple[float, float, float, float] | None:
-    """Iterative user-unit bounding box of a settled XML node (for `transform-box: fill-box|stroke-box`)."""
-    from geometry.element import _path_bounds
+    """Iterative user-unit bounding box of a settled XML node (for `transform-box: fill-box|stroke-box`).
+    A group's box is that of its children, each level's boxed in turn, as Chrome has it."""
+    # The outline of a stroke that draws nothing is at 0,0 and has no size.
+    nothing = (0.0, 0.0, 0.0, 0.0)
 
     def leaf_box(node: ET.Element) -> tuple[float, float, float, float] | None:
         tag = _strip_ns(node.tag)
+        sw = 0.0
+        cap = "butt"
+        join = "miter"
+        ml = 4.0
+        active_stroke = False
+        if include_stroke:
+            st = _trim_svg_ws(node.attrib.get("stroke") or "")
+            if st and st.lower() != "none":
+                raw_sw = node.attrib.get("stroke-width")
+                sw_v = _parse_svg_number_strict(_trim_svg_ws(raw_sw)) if raw_sw is not None else None
+                sw = 1.0 if sw_v is None else sw_v
+                if sw > 0.0:
+                    active_stroke = True
+                    raw_cap = _trim_svg_ws(node.attrib.get("stroke-linecap") or "").lower()
+                    if raw_cap in ("round", "square"):
+                        cap = raw_cap
+                    raw_join = _trim_svg_ws(node.attrib.get("stroke-linejoin") or "").lower()
+                    if raw_join in ("round", "bevel"):
+                        join = raw_join
+                    raw_ml = node.attrib.get("stroke-miterlimit")
+                    ml_v = _parse_svg_number_strict(_trim_svg_ws(raw_ml)) if raw_ml is not None else None
+                    if ml_v is not None:
+                        ml = ml_v
+
         if tag == "rect":
             x = _parse_svg_number(node.attrib.get("x")) or 0.0
             y = _parse_svg_number(node.attrib.get("y")) or 0.0
-            w = _parse_svg_number(node.attrib.get("width")) or 0.0
-            h = _parse_svg_number(node.attrib.get("height")) or 0.0
-            b = (x, y, max(0.0, w), max(0.0, h))
-        elif tag == "circle":
+            w = max(0.0, _parse_svg_number(node.attrib.get("width")) or 0.0)
+            h = max(0.0, _parse_svg_number(node.attrib.get("height")) or 0.0)
+            if active_stroke and w > 0.0 and h > 0.0:
+                half = sw * 0.5
+                return (x - half, y - half, w + sw, h + sw)
+            return (x, y, w, h)
+        if tag == "circle":
             cx = _parse_svg_number(node.attrib.get("cx")) or 0.0
             cy = _parse_svg_number(node.attrib.get("cy")) or 0.0
             r = max(0.0, _parse_svg_number(node.attrib.get("r")) or 0.0)
-            b = (cx - r, cy - r, 2.0 * r, 2.0 * r)
-        elif tag == "ellipse":
+            if active_stroke and r > 0.0:
+                half = sw * 0.5
+                return (cx - r - half, cy - r - half, 2.0 * r + sw, 2.0 * r + sw)
+            return (cx - r, cy - r, 2.0 * r, 2.0 * r)
+        if tag == "ellipse":
             cx = _parse_svg_number(node.attrib.get("cx")) or 0.0
             cy = _parse_svg_number(node.attrib.get("cy")) or 0.0
             rx = max(0.0, _parse_svg_number(node.attrib.get("rx")) or 0.0)
             ry = max(0.0, _parse_svg_number(node.attrib.get("ry")) or 0.0)
-            b = (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
-        elif tag == "line":
+            if active_stroke and rx > 0.0 and ry > 0.0:
+                half = sw * 0.5
+                return (cx - rx - half, cy - ry - half, 2.0 * rx + sw, 2.0 * ry + sw)
+            return (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
+        if tag == "line":
             x1 = _parse_svg_number(node.attrib.get("x1")) or 0.0
             y1 = _parse_svg_number(node.attrib.get("y1")) or 0.0
             x2 = _parse_svg_number(node.attrib.get("x2")) or 0.0
             y2 = _parse_svg_number(node.attrib.get("y2")) or 0.0
-            b = (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
-        elif tag in ("polyline", "polygon"):
+            if active_stroke:
+                return _stroke_subpaths_bbox([([("L", (x1, y1), (x2, y2))], False, (x1, y1), True)], sw, cap, join, ml) or nothing
+            return (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
+        if tag in ("polyline", "polygon"):
             nums = _points_numbers(node.attrib.get("points") or "")
-            if len(nums) < 2:
+            n_pts = len(nums) // 2
+            if n_pts < 1:
                 return None
-            xs = nums[0::2]
-            ys = nums[1::2]
-            n_pts = min(len(xs), len(ys))
-            min_x, max_x = min(xs[:n_pts]), max(xs[:n_pts])
-            min_y, max_y = min(ys[:n_pts]), max(ys[:n_pts])
-            b = (min_x, min_y, max_x - min_x, max_y - min_y)
-        elif tag == "path":
+            if not active_stroke:
+                xs = nums[0 : 2 * n_pts : 2]
+                ys = nums[1 : 2 * n_pts : 2]
+                min_x, max_x = min(xs), max(xs)
+                min_y, max_y = min(ys), max(ys)
+                return (min_x, min_y, max_x - min_x, max_y - min_y)
+            closed = tag == "polygon"
+            if not closed and n_pts < 2:
+                return nothing
+            pts = [(nums[2 * i], nums[2 * i + 1]) for i in range(n_pts)]
+            segs: list[tuple] = [("L", pts[i], pts[i + 1]) for i in range(n_pts - 1)]
+            if closed and n_pts >= 2 and pts[-1] != pts[0]:
+                segs.append(("L", pts[-1], pts[0]))
+            return _stroke_subpaths_bbox([(segs, closed, pts[0], True)], sw, cap, join, ml) or nothing
+        if tag == "path":
             d_str = node.attrib.get("d") or ""
             cmds = _parse_path_d(d_str)
             if not cmds:
                 return None
-            px, py, pw, ph = _path_bounds(cmds)
             inv = (1.0 / unit) if unit > 0.0 else 1.0
-            b = (px * inv, py * inv, pw * inv, ph * inv)
-        else:
-            return None
-        if include_stroke:
-            st = _trim_svg_ws(node.attrib.get("stroke") or "")
-            if st and st.lower() != "none":
-                sw = _parse_svg_number(node.attrib.get("stroke-width"))
-                sw = 1.0 if sw is None else sw
-                if sw > 0.0:
-                    half = sw * 0.5
-                    b = (b[0] - half, b[1] - half, b[2] + sw, b[3] + sw)
-        return b
+            fill_box, subpaths = _path_fill_and_subpaths(cmds, inv)
+            if not active_stroke:
+                return fill_box
+            sb = _stroke_subpaths_bbox(subpaths, sw, cap, join, ml)
+            if sb is not None:
+                return _union_bbox(sb, fill_box)
+            if fill_box is not None and (fill_box[2] > 0.0 or fill_box[3] > 0.0):
+                return fill_box
+            return nothing
+        return None
 
     root_tag = _strip_ns(root.tag)
     if root_tag in _SETTLE_SHAPES:
         return leaf_box(root)
 
-    # Iterative DFS for containers (`<g>`, etc.), composing child transforms.
-    min_x = float("inf")
-    min_y = float("inf")
-    max_x = float("-inf")
-    max_y = float("-inf")
-    any_box = False
-    stack: list[tuple[ET.Element, Transform | None]] = [(c, None) for c in reversed(list(root))]
-    while stack:
-        nd, acc_tf = stack.pop()
-        if (_trim_svg_ws(nd.attrib.get("display") or "")).lower() == "none":
+    def flat(b: tuple[float, float, float, float]) -> bool:
+        return b[2] <= 0.0 or b[3] <= 0.0
+
+    # One frame a group: its children still to come, its transform, its box so far.
+    frames: list[list] = [[iter(root), None, None]]
+    while True:
+        nd = next(frames[-1][0], None)
+        if nd is None:
+            _, tf, box = frames.pop()
+            if not frames:
+                return box
+        else:
+            tag = _strip_ns(nd.tag)
+            if (
+                tag in _FLATTEN_NON_VISUAL_TAGS
+                or tag == "symbol"
+                or _trim_svg_ws(nd.attrib.get("display") or "").lower() == "none"
+            ):
+                continue
+            tf = _parse_transform_str(nd.attrib["transform"], scale_lengths=False) if "transform" in nd.attrib else None
+            if tag not in _SETTLE_SHAPES:
+                frames.append([iter(nd), tf, None])
+                continue
+            box = leaf_box(nd)
+            if box is not None and tag in ("rect", "circle", "ellipse") and flat(box):
+                continue
+        if box is None:
             continue
-        own_tf = _parse_transform_str(nd.attrib["transform"], scale_lengths=False) if "transform" in nd.attrib else None
-        if acc_tf is not None and own_tf is not None:
-            cur_tf = acc_tf.multiply(own_tf)
-        else:
-            cur_tf = acc_tf if acc_tf is not None else own_tf
-        tag = _strip_ns(nd.tag)
-        if tag in _SETTLE_SHAPES:
-            lb = leaf_box(nd)
-            if lb is not None:
-                bx, by, bw, bh = _transform_aabb(lb, cur_tf)
-                min_x = min(min_x, bx)
-                min_y = min(min_y, by)
-                max_x = max(max_x, bx + bw)
-                max_y = max(max_y, by + bh)
-                any_box = True
-        else:
-            for c in reversed(list(nd)):
-                stack.append((c, cur_tf))
-    if not any_box:
-        return None
-    return (min_x, min_y, max_x - min_x, max_y - min_y)
+        box = _transform_aabb(box, tf)
+        so_far = frames[-1][2]
+        # A stroke box with no area gives way to the next one, whatever that is.
+        if so_far is None or (include_stroke and flat(so_far)):
+            frames[-1][2] = box
+        elif not (include_stroke and flat(box)):
+            frames[-1][2] = _union_bbox(so_far, box)
 
 
 def _node_needs_bbox_transform(node: ET.Element) -> bool:
@@ -5925,7 +6305,16 @@ def _split_css_ws_tokens(s: str) -> list[str]:
     return out
 
 
-def _is_valid_css_decoration_thickness(tok: str) -> bool:
+# Every length unit CSS has, for a value that is only asked whether CSS takes it.
+# Mirrors Rust `CSS_LENGTH_UNITS` and Swift `cssLengthUnits`.
+_CSS_LENGTH_UNITS: frozenset[str] = frozenset((
+    "px in cm mm q pt pc % em rem ex rex ch rch ic ric lh rlh cap rcap "
+    "vw vh vi vb vmin vmax svw svh svi svb svmin svmax lvw lvh lvi lvb lvmin lvmax "
+    "dvw dvh dvi dvb dvmin dvmax cqw cqh cqi cqb cqmin cqmax"
+).split())
+
+
+def _is_valid_css_decoration_thickness(tok: str, is_css: bool) -> bool:
     low = tok.lower()
     if low in ("auto", "from-font"):
         return True
@@ -5933,15 +6322,11 @@ def _is_valid_css_decoration_thickness(tok: str) -> bool:
     if parsed is None:
         return False
     v, unit = parsed
-    if v < 0.0:
-        return False
-    u = unit.lower()
-    if u == "":
-        return v == 0.0
-    return u in _CSS_GEOMETRY_LENGTH_UNITS
+    # A bare number is a length in an SVG attribute, and in CSS only zero is.
+    return unit.lower() in _CSS_LENGTH_UNITS or (unit == "" and (v == 0.0 or not is_css))
 
 
-def _parse_css_text_decoration(raw: str) -> str | None:
+def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
     """Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
     returning canonical lowercase space-joined line words or `"none"`."""
     s = _trim_svg_ws(raw)
@@ -5969,7 +6354,7 @@ def _parse_css_text_decoration(raw: str) -> str | None:
             if has_style:
                 return None
             has_style = True
-        elif _is_valid_css_decoration_thickness(tok):
+        elif _is_valid_css_decoration_thickness(tok, is_css):
             if has_thickness:
                 return None
             has_thickness = True
@@ -6206,7 +6591,7 @@ def _normalize_css_presentation_value(
     if prop == "text-anchor":
         return low if low in ("start", "middle", "end") else None
     if prop == "text-decoration":
-        return _parse_css_text_decoration(s)
+        return _parse_css_text_decoration(s, is_css)
     if prop == "font-variant":
         return low if low in _CSS_FONT_VARIANT_WORDS else None
     if prop == "baseline-shift":
@@ -7621,6 +8006,7 @@ def _settle_node(
     soft_depth: int,
     init_keep_spaces: bool = False,
     root_font: float = 16.0,
+    init_parent_tf=None,
 ) -> None:
     """Iterative foreign-SVG settling walk matching Rust `foreign::settle_node`."""
     import copy as _copy
@@ -7634,7 +8020,7 @@ def _settle_node(
 
     # Stack items: (is_exit, node, is_node_root, in_text, above)
     stack: list[tuple[bool, ET.Element, bool, bool, _SettleAbove]] = [
-        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font))
+        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font, init_parent_tf))
     ]
     while stack:
         is_exit, node, is_node_root, in_text, above = stack.pop()
@@ -7647,6 +8033,7 @@ def _settle_node(
             _settle_take_named(node, here)
 
             local = _strip_ns(node.tag)
+            next_parent_tf = None if is_node_root else _node_inherited_transform_value(node, here.font, here.parent_tf)
             opened = node.attrib.pop(_USE_OPENED_ATTR, None)
             if (
                 opened == ""
@@ -7657,11 +8044,10 @@ def _settle_node(
                     probe = _copy.deepcopy(node[0])
                     _settle_node(
                         probe, here.wide, here.tall, here.font, here.hidden, here.named,
-                        False, soft_depth + 1, here.keep_spaces, here.root_font,
+                        False, soft_depth + 1, here.keep_spaces, here.root_font, next_parent_tf,
                     )
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
-            next_parent_tf = None if is_node_root else _node_inherited_transform_value(node, here.font, here.parent_tf)
             if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
             if local == "use" or opened == "":
@@ -7779,6 +8165,24 @@ def _has_deep_group(root: ET.Element) -> bool:
     return False
 
 
+def _flatten_carried(attr: str, raw: str, font: float, root_font: float) -> str:
+    """What a container of deep groups hands down when it is opened: a length that
+    goes by the size of its letters, `font`, is a number, for the child may have
+    letters of another size. Where `font` is not known (NaN) the words stay.
+    Mirrors Rust `foreign::carried` and Swift `carriedLength`."""
+    if attr == "font-size":
+        got: list[float | None] = [font if math.isfinite(font) else None]
+    elif attr in ("stroke-width", "stroke-dashoffset", "letter-spacing"):
+        got = [_flatten_svg_length_px(raw, math.nan, font, root_font)]
+    elif attr == "stroke-dasharray":
+        got = [_flatten_svg_length_px(t, math.nan, font, root_font) for t in _split_comma_wsp(raw) or []]
+    else:
+        return raw
+    if not got or None in got or all(_parse_svg_number_strict(t) is not None for t in _split_comma_wsp(raw) or []):
+        return raw
+    return " ".join(repr(v) for v in got)
+
+
 def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     """Flatten container elements (``<g>``, ``<a>``, ``<switch>``, nested
     ``<svg>``) nested deeper than 64 levels (rows 615, 617, 618). Mirrors Rust
@@ -7793,12 +8197,16 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     if not _has_deep_group(root):
         return outcome
 
+    _settle_open_font(root)
+    root_font = _settle_font_size(root.attrib.get("font-size", ""), 16.0)
+    if root_font is None:
+        root_font = 16.0
     vb = _flatten_view_box(root.attrib)
     if vb is not None:
         root_w, root_h = vb[2], vb[3]
     else:
-        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, 16.0)
-        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, 16.0)
+        rw = _flatten_svg_length_px(root.attrib.get("width"), 300.0, root_font)
+        rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, root_font)
         root_w = rw if rw is not None else 300.0
         root_h = rh if rh is not None else 150.0
 
@@ -7812,12 +8220,14 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     svg_vp_tf_list: list[str | None] = []
     svg_clips_list: list[bool] = []
     use_targets: set[str] = set()
+    fonts: list[float] = []
 
-    extract_stack: list[tuple[int | None, ET.Element, int, bool, float, float]] = [
-        (None, root, 0, False, root_w, root_h)
+    # The last: the size of the letters round the node, NaN where only a `use` tells.
+    extract_stack: list[tuple[int | None, ET.Element, int, bool, float, float, float]] = [
+        (None, root, 0, False, root_w, root_h, root_font)
     ]
     while extract_stack:
-        parent_idx, node, depth, in_text, vp_w, vp_h = extract_stack.pop()
+        parent_idx, node, depth, in_text, vp_w, vp_h, font = extract_stack.pop()
         idx = len(elems)
         if parent_idx is not None:
             children_idx[parent_idx].append(idx)
@@ -7825,8 +8235,16 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         is_container = _flatten_is_deep_container(local, depth, in_text)
         style_map = _flatten_parse_style_map(node.attrib["style"]) if "style" in node.attrib else None
 
+        if depth > 0:
+            _settle_open_font(node)
+            if local in ("defs", "symbol"):
+                font = math.nan
+            own_font = _settle_font_size(node.attrib.get("font-size", ""), font, root_font)
+            if own_font is not None:
+                font = own_font
         if local == "svg" and depth > 0:
-            vp_tf, child_w, child_h, _ = _flatten_inner_svg_viewport(node.attrib, vp_w, vp_h, 16.0)
+            vp_tf, child_w, child_h, _ = _flatten_inner_svg_viewport(
+                node.attrib, vp_w, vp_h, font if math.isfinite(font) else root_font, root_font)
             svg_clips = _flatten_nested_svg_clips(node.attrib, style_map)
         else:
             vp_tf, child_w, child_h, svg_clips = None, vp_w, vp_h, False
@@ -7864,8 +8282,9 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         has_protected_list.append(has_protected)
         svg_vp_tf_list.append(vp_tf)
         svg_clips_list.append(svg_clips)
+        fonts.append(font)
         for child in reversed(kids):
-            extract_stack.append((idx, child, depth + 1, child_in_text, child_w, child_h))
+            extract_stack.append((idx, child, depth + 1, child_in_text, child_w, child_h, font))
 
     n = len(elems)
     open_flag = [False] * n
@@ -7956,7 +8375,8 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                 if v is not None:
                     vs = v.strip()
                     if vs and vs.lower() != "inherit":
-                        self.inherited.setdefault(attr, []).append(vs)
+                        self.inherited.setdefault(attr, []).append(
+                            _flatten_carried(attr, vs, fonts[idx], root_font))
                         pushed_attrs.append(attr)
 
             prev_opacity = self.opacity
@@ -8018,9 +8438,12 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                 self.display_none_depth -= 1
             self.clip_path = prev_clip
 
-        def apply_to(self, attrib: dict[str, str], out_flags: dict[str, bool]) -> None:
+        def apply_to(self, attrib: dict[str, str], font: float, out_flags: dict[str, bool]) -> None:
             if self.is_empty():
                 return
+            own_size = attrib.get("font-size")
+            if own_size is not None and self.inherited.get("font-size"):
+                attrib["font-size"] = _flatten_carried("font-size", own_size, font, root_font)
             had_own_tf = bool((attrib.get("transform") or "").strip())
             if self.transforms:
                 combined = " ".join(self.transforms)
@@ -8126,7 +8549,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                         if strip_descendant_ids:
                             node.attrib.pop("id", None)
                         if locals_list[idx] not in _FLATTEN_NON_VISUAL_TAGS:
-                            carry.apply_to(node.attrib, out_flags)
+                            carry.apply_to(node.attrib, fonts[idx], out_flags)
                     prev_carry = carry
                     carry = _Carry()
                     out_stack.append(node)
