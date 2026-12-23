@@ -5291,9 +5291,36 @@ private enum CssAttrOp {
     case substring
 }
 
+/// A name of CSS, held and compared code point by code point as a browser does it.
+/// Swift's own `==` goes by letters: an `\u{E9}` and an `e` with U+0301 after it are one there.
+private struct CssWord: Hashable {
+    let text: String
+
+    static func == (a: CssWord, b: CssWord) -> Bool { cssSame(a.text, b.text) }
+
+    func hash(into hasher: inout Hasher) {
+        for byte in text.utf8 { hasher.combine(byte) }
+        hasher.combine(0xFF as UInt8)
+    }
+}
+
+private func cssSame(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+
+/// Whether `want` stands somewhere in `got`, by code points: `e` stands in an `e` with an accent after it.
+private func cssHolds(_ got: String, _ want: String) -> Bool {
+    let g = Array(got.utf8), w = Array(want.utf8)
+    guard !w.isEmpty, g.count >= w.count else { return false }
+    return (0...(g.count - w.count)).contains { g[$0..<($0 + w.count)].elementsEqual(w) }
+}
+
 private struct CssAttrKey: Hashable {
-    let ns: String
-    let name: String
+    let ns: CssWord
+    let name: CssWord
+
+    init(ns: String, name: String) {
+        self.ns = CssWord(text: ns)
+        self.name = CssWord(text: name)
+    }
 }
 
 private struct CssAttrMatcher {
@@ -5340,7 +5367,7 @@ private final class CssNode {
     let tag: String
     let ns: String
     let id: String?
-    let classes: Set<String>
+    let classes: Set<CssWord>
     let attrs: [CssAttrKey: String]
     let parent: Int?
     var children: [Int] = []
@@ -5350,7 +5377,7 @@ private final class CssNode {
     let hasNonEmptyText: Bool
     let lang: String?
 
-    init(tag: String, ns: String, id: String?, classes: Set<String>, attrs: [CssAttrKey: String],
+    init(tag: String, ns: String, id: String?, classes: Set<CssWord>, attrs: [CssAttrKey: String],
          parent: Int?, childIndex: Int, hasNonEmptyText: Bool, lang: String?) {
         self.tag = tag
         self.ns = ns
@@ -5409,12 +5436,12 @@ private func cssAttrValMatches(_ gotRaw: String, _ m: CssAttrMatcher) -> Bool {
     let want = m.ci ? cssAsciiLower(m.value) : m.value
     switch m.op {
     case .exists: return true
-    case .eq: return got == want
+    case .eq: return cssSame(got, want)
     case .includes:
         if want.isEmpty || want.unicodeScalars.contains(where: isSvgWsScalar) { return false }
-        return splitSvgWs(got).contains(want)
+        return splitSvgWs(got).contains { cssSame($0, want) }
     case .dashMatch:
-        if got == want { return true }
+        if cssSame(got, want) { return true }
         let g = Array(got.unicodeScalars), w = Array(want.unicodeScalars)
         return g.count > w.count && Array(g.prefix(w.count)) == w && g[w.count] == "-"
     case .prefix:
@@ -5426,7 +5453,7 @@ private func cssAttrValMatches(_ gotRaw: String, _ m: CssAttrMatcher) -> Bool {
         let g = Array(got.unicodeScalars), w = Array(want.unicodeScalars)
         return g.count >= w.count && Array(g.suffix(w.count)) == w
     case .substring:
-        return !want.isEmpty && got.contains(want)
+        return cssHolds(got, want)
     }
 }
 
@@ -5439,7 +5466,7 @@ private func cssAttrMatches(_ attrs: [CssAttrKey: String], _ m: CssAttrMatcher) 
         guard let got = attrs[CssAttrKey(ns: u, name: m.name)] else { return false }
         return cssAttrValMatches(got, m)
     case .any:
-        for (k, got) in attrs where k.name == m.name {
+        for (k, got) in attrs where cssSame(k.name.text, m.name) {
             if cssAttrValMatches(got, m) { return true }
         }
         return false
@@ -5457,11 +5484,11 @@ private func cssStepMatchesDom(_ step: CssStep, _ dom: [CssNode], _ nid: Int, _ 
     switch step.ns {
     case .any: break
     case .none: if !node.ns.isEmpty { return false }
-    case .uri(let u): if node.ns != u { return false }
+    case .uri(let u): if !cssSame(node.ns, u) { return false }
     }
-    if let t = step.tag, t != node.tag { return false }
-    for id in step.ids where id != node.id { return false }
-    for c in step.classes where !node.classes.contains(c) { return false }
+    if let t = step.tag, !cssSame(t, node.tag) { return false }
+    for id in step.ids where !(node.id.map { cssSame($0, id) } ?? false) { return false }
+    for c in step.classes where !node.classes.contains(CssWord(text: c)) { return false }
     for am in step.attrs where !cssAttrMatches(node.attrs, am) { return false }
     func siblings() -> ([Int], Int) {
         if let p = node.parent { return (dom[p].children, node.childIndex) }
@@ -5762,7 +5789,7 @@ private func buildCssDom(_ root: XMLElement) -> [CssNode] {
             childIndex = 0
         }
         let id = attrs[CssAttrKey(ns: "", name: "id")]
-        let classes = Set(splitSvgWs(attrs[CssAttrKey(ns: "", name: "class")] ?? ""))
+        let classes = Set(splitSvgWs(attrs[CssAttrKey(ns: "", name: "class")] ?? "").map { CssWord(text: $0) })
         dom.append(CssNode(
             tag: local, ns: ns, id: id, classes: classes, attrs: attrs,
             parent: parentId, childIndex: childIndex, hasNonEmptyText: hasText, lang: lang
@@ -6149,7 +6176,7 @@ private func findCssMatchingParen(_ scalars: [Unicode.Scalar], _ open: Int) -> I
 }
 
 private func cssDecodeEscapesInText(_ s: String) -> String? {
-    if !s.contains("\\") { return s }
+    if !s.unicodeScalars.contains("\\") { return s }
     let sc = Array(s.unicodeScalars)
     let n = sc.count
     var out = String.UnicodeScalarView()
