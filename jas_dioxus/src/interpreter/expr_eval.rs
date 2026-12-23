@@ -614,6 +614,28 @@ fn eval_func(
             }
         }
 
+        // trim: string -> string (strip leading/trailing whitespace; non-string -> "")
+        "trim" => {
+            if args.len() != 1 {
+                return Value::Str(String::new());
+            }
+            match eval_inner(&args[0], ctx, scope, store_cb) {
+                Value::Str(s) => Value::Str(s.trim().to_string()),
+                _ => Value::Str(String::new()),
+            }
+        }
+
+        // lower: string -> string (ASCII lowercase; non-string -> "")
+        "lower" => {
+            if args.len() != 1 {
+                return Value::Str(String::new());
+            }
+            match eval_inner(&args[0], ctx, scope, store_cb) {
+                Value::Str(s) => Value::Str(s.to_ascii_lowercase()),
+                _ => Value::Str(String::new()),
+            }
+        }
+
         // rgb: (r, g, b) -> color
         "rgb" => {
             if args.len() != 3 {

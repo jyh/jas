@@ -10523,6 +10523,7 @@
       "defaults": {
         "has_saved_layout": false,
         "active_layout_name": "",
+        "saved_layouts": [],
         "open_documents": []
       },
       "properties": {
@@ -10533,6 +10534,11 @@
         "active_layout_name": {
           "type": "string",
           "description": "Name of the currently active layout (empty if none)"
+        },
+        "saved_layouts": {
+          "type": "list",
+          "item_type": "string",
+          "description": "Names of the user-saved workspace layouts currently stored (excluding the reserved system \"Workspace\" layout; the same names listed as entries in the Workspace submenu).\n"
         },
         "open_documents": {
           "type": "list",
@@ -42187,7 +42193,7 @@
     },
     "workspace_save_as": {
       "summary": "Save Workspace As",
-      "description": "Text input dialog for naming a workspace layout. The Save button is disabled when the name is empty or matches the reserved name \"Workspace\". A warning message appears for the reserved name.\n",
+      "description": "Text input dialog for naming a workspace layout. The Save button is disabled when the trimmed name is empty or matches the reserved name \"Workspace\" (in any case). A reserved-name warning appears for \"Workspace\" (trimmed, case-insensitive). When the trimmed name matches an existing saved workspace in `workspace.saved_layouts` (the Workspace submenu's saved entries), an overwrite warning appears and the primary button reads \"Overwrite\".\n",
       "modal": true,
       "state": {
         "name": {
@@ -42226,7 +42232,19 @@
               "font_size": 11
             },
             "bind": {
-              "visible": "dialog.name == \"Workspace\""
+              "visible": "lower(trim(dialog.name)) == \"workspace\""
+            }
+          },
+          {
+            "id": "ws_overwrite_warning",
+            "type": "text",
+            "content": "A saved workspace with this name already exists. Saving will overwrite it.",
+            "style": {
+              "color": "#cc8800",
+              "font_size": 11
+            },
+            "bind": {
+              "visible": "lower(trim(dialog.name)) != \"workspace\" and mem(trim(dialog.name), workspace.saved_layouts)"
             }
           },
           {
@@ -42256,7 +42274,8 @@
                 "action": "save_workspace_confirm",
                 "variant": "primary",
                 "bind": {
-                  "disabled": "dialog.name == \"\" or dialog.name == \"Workspace\""
+                  "label": "if lower(trim(dialog.name)) != \"workspace\" and mem(trim(dialog.name), workspace.saved_layouts) then \"Overwrite\" else \"Save\"",
+                  "disabled": "trim(dialog.name) == \"\" or lower(trim(dialog.name)) == \"workspace\""
                 }
               }
             ]

@@ -1879,6 +1879,13 @@ the anchor is a string and the size a number.
 | `anchor_offset_x(anchor, width)` | `0` for a `*_left` anchor, `width / 2` for `top_center`, `center` or `bottom_center`, `width` for a `*_right` anchor; `0` for any other string |
 | `anchor_offset_y(anchor, height)` | `0` for a `top_*` anchor, `height / 2` for `middle_left`, `center` or `middle_right`, `height` for a `bottom_*` anchor; `0` for any other string |
 
+**String functions** — take a single `string` argument, return `string` (the empty string `""` for a non-string argument or wrong arity):
+
+| Function | Description |
+|---|---|
+| `trim(s)` | Strip leading and trailing whitespace from `s`. |
+| `lower(s)` | Fold ASCII uppercase letters (`A`–`Z`) in `s` to lowercase (`a`–`z`). |
+
 Every function above is pinned across all five interpreters by the conformance
 corpus (`workspace/tests/expressions.yaml`; see "Expression Conformance Tests"
 below) as of the `five-port-parity` tag. Post-freeze additions to the

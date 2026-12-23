@@ -397,7 +397,7 @@ public struct JasCommands: Commands {
                         alert.window.initialFirstResponder = input
                         let response = alert.runModal()
                         if response == .alertFirstButtonReturn {
-                            let name = input.stringValue.trimmingCharacters(in: .whitespaces)
+                            let name = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !name.isEmpty else { return }
                             // Reject "Workspace" name
                             if name.caseInsensitiveCompare(workspaceLayoutName) == .orderedSame {

@@ -1791,9 +1791,32 @@ pub(crate) fn build_dialog_outer_scope(
         "reference_point": st.artboards_reference_point.clone(),
         "artboards_panel_selection": st.artboards_panel_selection(),
     });
+    let saved_layouts: Vec<String> = crate::interpreter::menu_state::workspace_entries(
+        &st.app_config.saved_layouts,
+        &st.app_config.active_layout,
+    )
+    .as_array()
+    .map(|arr| {
+        arr.iter()
+            .filter_map(|e| e.get("name").and_then(|v| v.as_str()).map(str::to_string))
+            .collect()
+    })
+    .unwrap_or_default();
+    let has_saved_layout =
+        st.app_config.active_layout != crate::workspace::workspace::WORKSPACE_LAYOUT_NAME;
+    let active_layout_name = if has_saved_layout {
+        st.app_config.active_layout.clone()
+    } else {
+        String::new()
+    };
     serde_json::json!({
         "panel": panel,
         "active_document": build_active_document_view(st),
+        "workspace": {
+            "has_saved_layout": has_saved_layout,
+            "active_layout_name": active_layout_name,
+            "saved_layouts": saved_layouts,
+        },
         "data": {
             "swatch_libraries": st.swatch_libraries.clone(),
             "brush_libraries": st.brush_libraries.clone(),
@@ -5986,7 +6009,9 @@ fn resolve_save_layout_name(
         })
     }?;
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == crate::workspace::workspace::WORKSPACE_LAYOUT_NAME {
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case(crate::workspace::workspace::WORKSPACE_LAYOUT_NAME)
+    {
         return None;
     }
     Some(trimmed.to_string())
@@ -20702,6 +20727,124 @@ mod unknown_effect_tests {
             click_dialog_action_button("save_workspace_confirm", &serde_json::Map::new(), &mut st, &mut d);
             assert_eq!(st.app_config.active_layout, "Pale", "bad name {bad:?} must not overwrite active layout");
         }
+    }
+
+    /// Row 729: Save Workspace As warns when the entered trimmed name matches an
+    /// existing saved layout (from the Workspace menu's entries), changes Save to
+    /// Overwrite, and refuses "Workspace" trimmed and in any case (plus
+    /// whitespace-only names) in both the dialog bindings and `save_layout`.
+    #[test]
+    fn web_save_workspace_as_warns_on_overwrite_and_refuses_trimmed_case_insensitive_reserved() {
+        fn find_widget<'a>(node: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+            if node.get("id").and_then(|v| v.as_str()) == Some(id) {
+                return Some(node);
+            }
+            if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
+                for ch in children {
+                    if let Some(found) = find_widget(ch, id) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.tabs.push(TabState::new());
+        st.active_tab = 0;
+        st.save_layout_as("Pale");
+
+        let outer = build_dialog_outer_scope(&st);
+        let saved = outer
+            .get("workspace")
+            .and_then(|w| w.get("saved_layouts"))
+            .and_then(|v| v.as_array())
+            .expect("build_dialog_outer_scope exposes workspace.saved_layouts");
+        assert!(saved.iter().any(|v| v == "Pale"), "saved_layouts={saved:?}");
+        assert!(!saved.iter().any(|v| v == "Workspace"), "system Workspace must be excluded: {saved:?}");
+
+        let ws = super::super::workspace::Workspace::load().expect("workspace");
+        let dlg = ws.dialog("workspace_save_as").expect("workspace_save_as");
+        let content = dlg.get("content").expect("content");
+        let res_expr = find_widget(content, "ws_name_warning")
+            .expect("ws_name_warning")["bind"]["visible"]
+            .as_str()
+            .expect("visible expr");
+        let ovw_expr = find_widget(content, "ws_overwrite_warning")
+            .expect("ws_overwrite_warning")["bind"]["visible"]
+            .as_str()
+            .expect("visible expr");
+        let save_btn = find_widget(content, "ws_save").expect("ws_save");
+        let dis_expr = save_btn["bind"]["disabled"].as_str().expect("disabled expr");
+        let lbl_expr = save_btn["bind"]["label"].as_str().expect("label expr");
+
+        let live_state = crate::workspace::dock_panel::build_live_state_map(&st);
+        let scope_for = |typed: &str| {
+            let mut ds = super::super::dialog_state::build_dialog_state(
+                "workspace_save_as", &serde_json::Map::new(), &live_state, &outer,
+            ).expect("workspace_save_as");
+            ds.set_value("name", json!(typed));
+            super::super::dialog_state::body_scope_for(&ds, &live_state, &outer, Some(&st.workspace_layout.appearance))
+        };
+
+        // Reserved name in any case and with surrounding spaces.
+        for bad in ["Workspace", " Workspace ", "workspace", "  wOrKsPaCe\t"] {
+            let ctx = scope_for(bad);
+            assert!(super::super::expr::eval(res_expr, &ctx).to_bool(), "{bad:?}: reserved warning visible");
+            assert!(!super::super::expr::eval(ovw_expr, &ctx).to_bool(), "{bad:?}: overwrite warning hidden");
+            assert!(super::super::expr::eval(dis_expr, &ctx).to_bool(), "{bad:?}: Save disabled");
+            assert_eq!(super::super::expr::eval(lbl_expr, &ctx), super::super::expr_types::Value::Str("Save".into()), "{bad:?}: label Save");
+        }
+
+        // Whitespace-only or empty: Save disabled, no warnings.
+        for empty in ["", "   ", "\t "] {
+            let ctx = scope_for(empty);
+            assert!(!super::super::expr::eval(res_expr, &ctx).to_bool(), "{empty:?}: reserved warning hidden");
+            assert!(!super::super::expr::eval(ovw_expr, &ctx).to_bool(), "{empty:?}: overwrite warning hidden");
+            assert!(super::super::expr::eval(dis_expr, &ctx).to_bool(), "{empty:?}: Save disabled");
+        }
+
+        // Existing saved layout (exact or padded): overwrite warning visible, label "Overwrite", enabled.
+        for existing in ["Pale", " Pale "] {
+            let ctx = scope_for(existing);
+            assert!(!super::super::expr::eval(res_expr, &ctx).to_bool(), "{existing:?}: reserved warning hidden");
+            assert!(super::super::expr::eval(ovw_expr, &ctx).to_bool(), "{existing:?}: overwrite warning visible");
+            assert!(!super::super::expr::eval(dis_expr, &ctx).to_bool(), "{existing:?}: Save/Overwrite enabled");
+            assert_eq!(super::super::expr::eval(lbl_expr, &ctx), super::super::expr_types::Value::Str("Overwrite".into()), "{existing:?}: label Overwrite");
+        }
+
+        // New name: no warnings, label "Save", enabled.
+        let ctx_new = scope_for("Studio");
+        assert!(!super::super::expr::eval(res_expr, &ctx_new).to_bool());
+        assert!(!super::super::expr::eval(ovw_expr, &ctx_new).to_bool());
+        assert!(!super::super::expr::eval(dis_expr, &ctx_new).to_bool());
+        assert_eq!(super::super::expr::eval(lbl_expr, &ctx_new), super::super::expr_types::Value::Str("Save".into()));
+
+        // Programmatic save_workspace_confirm and save_layout_as also refuse
+        // trimmed/case-insensitive "Workspace" and whitespace-only names.
+        for bad in ["workspace", " Workspace ", "  WORKSPACE\t", "   ", ""] {
+            let mut d = None;
+            let def = dispatch_action("save_workspace_as", &serde_json::Map::new(), &mut st);
+            apply_deferred_dialog_effects_to(&def, &st, &mut d);
+            d.as_mut().unwrap().set_value("name", json!(bad));
+            click_dialog_action_button("save_workspace_confirm", &serde_json::Map::new(), &mut st, &mut d);
+            assert_eq!(st.app_config.active_layout, "Pale", "confirm {bad:?} must not overwrite active layout");
+            assert!(!st.app_config.saved_layouts.iter().any(|n| n.eq_ignore_ascii_case("workspace") && n != "Workspace"));
+            st.save_layout_as(bad);
+            assert_eq!(st.app_config.active_layout, "Pale", "direct save_layout_as({bad:?}) must be ignored");
+        }
+
+        // Overwriting " Pale " trims and keeps a single "Pale" entry.
+        let before_count = st.app_config.saved_layouts.iter().filter(|n| n.as_str() == "Pale").count();
+        let mut d = None;
+        let def = dispatch_action("save_workspace_as", &serde_json::Map::new(), &mut st);
+        apply_deferred_dialog_effects_to(&def, &st, &mut d);
+        d.as_mut().unwrap().set_value("name", json!(" Pale "));
+        click_dialog_action_button("save_workspace_confirm", &serde_json::Map::new(), &mut st, &mut d);
+        assert!(d.is_none(), "dialog closes after Overwrite confirm");
+        assert_eq!(st.app_config.active_layout, "Pale");
+        assert_eq!(st.app_config.saved_layouts.iter().filter(|n| n.as_str() == "Pale").count(), before_count);
     }
 
     /// Row 699: plain dialog string fields (`workspace_save_as`'s `dialog.name`,

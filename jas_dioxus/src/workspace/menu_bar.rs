@@ -517,12 +517,14 @@ pub(crate) fn MenuBarView(
                                                         // Open via YAML dialog system
                                                         let st = app_save_as.borrow();
                                                         let live_state = crate::workspace::dock_panel::build_live_state_map(&st);
+                                                        let outer_scope = crate::interpreter::renderer::build_dialog_outer_scope(&st);
                                                         drop(st);
-                                                        crate::interpreter::dialog_view::open_dialog(
+                                                        crate::interpreter::dialog_view::open_dialog_with_outer(
                                                             &mut yaml_dialog_sig,
                                                             "workspace_save_as",
                                                             &serde_json::Map::new(),
                                                             &live_state,
+                                                            &outer_scope,
                                                         );
                                                         open_menu_cl.set(None);
                                                         workspace_submenu_open.set(false);

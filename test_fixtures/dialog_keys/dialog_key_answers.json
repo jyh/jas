@@ -276,6 +276,53 @@
       "expected": null
     },
     {
+      "name": "a_reserved_name_with_spaces_and_mixed_case_disables_the_default",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "  wOrKsPaCe  "
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "a_whitespace_only_name_disables_the_default",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "   "
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "an_existing_saved_name_still_allows_enter_to_overwrite",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "Pale"
+        },
+        "workspace": {
+          "saved_layouts": [
+            "Pale"
+          ]
+        }
+      },
+      "expected": {
+        "act": "press",
+        "widget": "ws_save"
+      }
+    },
+    {
       "name": "escape_closes_with_the_default_disabled",
       "dialog": "swatch_library_save",
       "chord": {

@@ -1138,6 +1138,25 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         guard let (r, g, b) = typedHex(text, webSafe: wsVal.toBool()) else { return .null }
         return Value.colorValue(rgbToHex(r, g, b))
 
+    // trim: string -> string (strip leading/trailing whitespace; non-string -> "")
+    case "trim":
+        guard args.count == 1 else { return .string("") }
+        if case .string(let s) = evalNode(args[0], ctx) {
+            return .string(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return .string("")
+
+    // lower: string -> string (ASCII lowercase; non-string -> "")
+    case "lower":
+        guard args.count == 1 else { return .string("") }
+        if case .string(let s) = evalNode(args[0], ctx) {
+            let folded = String(String.UnicodeScalarView(s.unicodeScalars.map { sc in
+                (0x41...0x5A).contains(sc.value) ? UnicodeScalar(sc.value + 32)! : sc
+            }))
+            return .string(folded)
+        }
+        return .string("")
+
     // rgb: (r, g, b) -> color
     case "rgb":
         guard args.count == 3 else { return .null }

@@ -355,6 +355,26 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
             return Value.null()
         return Value.color(color_util.rgb_to_hex(*rgb))
 
+    # trim: string → string (strip leading/trailing whitespace; non-string → "")
+    if name == "trim":
+        if len(node.args) != 1:
+            return Value.string("")
+        arg = eval_node(node.args[0], ctx)
+        if arg.type != ValueType.STRING or not isinstance(arg.value, str):
+            return Value.string("")
+        return Value.string(arg.value.strip())
+
+    # lower: string → string (ASCII lowercase; non-string → "")
+    if name == "lower":
+        if len(node.args) != 1:
+            return Value.string("")
+        arg = eval_node(node.args[0], ctx)
+        if arg.type != ValueType.STRING or not isinstance(arg.value, str):
+            return Value.string("")
+        return Value.string(
+            "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in arg.value)
+        )
+
     # rgb: (r, g, b) → color
     if name == "rgb":
         if len(node.args) != 3:
