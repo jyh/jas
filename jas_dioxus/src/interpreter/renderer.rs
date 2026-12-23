@@ -4717,17 +4717,26 @@ fn icon_button_check_state(el: &serde_json::Value, ctx: &serde_json::Value) -> (
 
     // Resolve checked_bg from the style spec, substituting {{...}} templates.
     // Every shipped icon_button uses `{{theme.colors.button_checked}}`, and
-    // the unset default is that same #505050; a literal color in
-    // `style.checked_bg` is honored too (it rides the --jas-check-bg property).
+    // when style.checked_bg is omitted we resolve theme.colors.button_checked
+    // from ctx (falling back to the --jas-button-checked CSS custom property)
+    // so Light Gray and Medium Gray never inherit a dark-only literal.
+    let default_checked_bg = ctx
+        .get("theme")
+        .and_then(|t| t.get("colors"))
+        .and_then(|c| c.get("button_checked"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(crate::workspace::theme::THEME_BG_ACTIVE);
+
     let checked_bg = if let Some(raw) = el.get("style").and_then(|s| s.get("checked_bg")).and_then(|v| v.as_str()) {
         let resolved = if raw.contains("{{") { expr::eval_text(raw, ctx) } else { raw.to_string() };
         if resolved.is_empty() || resolved.contains("{{") {
-            "#505050".to_string()
+            default_checked_bg.to_string()
         } else {
             resolved
         }
     } else {
-        "#505050".to_string()
+        default_checked_bg.to_string()
     };
     (checked, checked_bg)
 }
@@ -5081,6 +5090,17 @@ fn render_icon_button(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> 
     }
 }
 
+/// Background style fragment for one option in an `icon_button_group` (Row 700).
+/// Uses the theme `--jas-button-checked` custom property so active options
+/// follow Dark Gray, Medium Gray, and Light Gray rather than hardcoding `#505050`.
+fn icon_button_group_item_bg(active: bool) -> &'static str {
+    if active {
+        "background:var(--jas-button-checked,#505050);"
+    } else {
+        "background:transparent;"
+    }
+}
+
 /// Horizontal group of icon-only toggle buttons. Exactly one option
 /// is highlighted at a time, determined by `bind.value`. Clicking an
 /// option fires the `change` behavior with the option's value as
@@ -5141,7 +5161,7 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCt
         let option_name = crate::interpreter::foreach::option_ax_name(option_label, ax_name.as_deref());
         // The inactive option states its colour, or the option left would keep
         // its highlight: dioxus's style update restores a dropped fragment (row 121).
-        let bg = if active { "background:#505050;" } else { "background:transparent;" };
+        let bg = icon_button_group_item_bg(active);
         let key = format!("{id}-{i}");
         let dlg_field = dlg_field.clone();
         let el_for_parse = el_for_parse.clone();
@@ -12110,7 +12130,8 @@ mod tests {
             }
         }
         let state = build_panel_state_subset("stroke", &build_live_state_map(st));
-        serde_json::json!({ "panel": panel_map, "state": state })
+        let theme_colors = ws.theme_colors(Some(st.workspace_layout.appearance.as_str()));
+        serde_json::json!({ "panel": panel_map, "state": state, "theme": { "colors": theme_colors } })
     }
 
     #[test]
@@ -12222,6 +12243,34 @@ mod tests {
         let (checked2, bg2) = icon_button_check_state(&el, &ctx2);
         assert!(!checked2, "checked back to false → data-checked=false, highlight CLEARS");
         assert_eq!(bg2, "#505050", "highlight color still resolvable (just not painted)");
+    }
+
+    #[test]
+    fn row700_icon_button_checked_bg_follows_appearance_theme() {
+        let el = chain_toggle_el();
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
+        for (app_name, want_bg) in [
+            ("dark_gray", "#505050"),
+            ("medium_gray", "#686868"),
+            ("light_gray", "#d4d4d8"),
+        ] {
+            let ctx = serde_json::json!({
+                "panel": { "link_arrowhead_scale": true },
+                "theme": { "colors": ws.theme_colors(Some(app_name)) },
+            });
+            let (checked, bg) = icon_button_check_state(&el, &ctx);
+            assert!(checked, "{app_name}: expected checked");
+            assert_eq!(bg, want_bg, "{app_name}: icon_button without style.checked_bg must use theme.colors.button_checked");
+        }
+        // Without a theme map in ctx, fallback is the CSS custom property (not bare #505050).
+        let bare = serde_json::json!({ "panel": { "link_arrowhead_scale": true } });
+        let (_, bare_bg) = icon_button_check_state(&el, &bare);
+        assert!(
+            bare_bg.contains("var(--jas-button-checked"),
+            "fallback without theme ctx must use CSS variable, got {bare_bg:?}"
+        );
+        assert_eq!(icon_button_group_item_bg(true), "background:var(--jas-button-checked,#505050);");
+        assert_eq!(icon_button_group_item_bg(false), "background:transparent;");
     }
 
     // ── radio widget: on_check partitioning ───────────────────
