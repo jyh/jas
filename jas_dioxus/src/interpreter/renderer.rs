@@ -5905,11 +5905,92 @@ fn commit_typed_hex(st: &mut crate::workspace::app_state::AppState, text: &str) 
     }
 }
 
+/// Decide whether an existing buffered DOM `<input>` should have its `.value`
+/// overwritten with `next_bound` on re-render (Row 722).
+///
+/// Mirrors the Mac text box's rule (`YamlPanelBodyView.swift`, Row 696):
+/// - Never call `set_value` when the DOM already equals `next_bound` (writing
+///   the same text still resets the browser caret to the end).
+/// - When the box is NOT focused, always accept the external value.
+/// - When the box IS focused, accept the external value only if the box still
+///   shows `prev_bound` (the user has not typed a dirty edit, or a commit just
+///   put `prev_bound` back via `show_bound_value`). A half-typed word and its
+///   caret stand untouched until the user commits or leaves the box.
+fn should_sync_text_input(focused: bool, dom_value: &str, prev_bound: &str, next_bound: &str) -> bool {
+    if dom_value == next_bound {
+        return false;
+    }
+    !focused || dom_value == prev_bound
+}
+
+/// Build a globally-unique, CSS-selector-safe tag identifying one rendered
+/// `text_input` DOM node across panels, dialogs, and `foreach` rows (e.g.
+/// distinguishing Color panel's `cp_hex` from Color Picker's `cp_hex`).
+fn text_input_scope_tag(
+    id: &str,
+    bind_expr: &str,
+    bind_target: &BindTarget,
+    panel_kind: Option<crate::workspace::workspace::PanelKind>,
+    dialog_id: Option<&str>,
+    ctx: &Scope,
+) -> String {
+    let mut raw = match (bind_target, panel_kind, dialog_id) {
+        (BindTarget::Dialog(f), _, Some(dlg)) => format!("dialog:{dlg}:{id}:{f}"),
+        (BindTarget::Dialog(f), _, None) => format!("dialog:{id}:{f}"),
+        (BindTarget::Panel(f), Some(pk), _) => format!("panel:{pk:?}:{id}:{f}"),
+        (_, Some(pk), _) => format!("panel:{pk:?}:{id}:{bind_expr}"),
+        (_, None, Some(dlg)) => format!("dialog:{dlg}:{id}:{bind_expr}"),
+        _ => format!("other:{id}:{bind_expr}"),
+    };
+    if let Some(ab_id) = ctx.get("ab").and_then(|v| v.get("id")).and_then(|v| v.as_str()) {
+        raw.push(':');
+        raw.push_str(ab_id);
+    } else if let Some(path) = ctx.get("node").and_then(|v| v.get("path")) {
+        raw.push(':');
+        raw.push_str(&path.to_string());
+    }
+    raw.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':') { c } else { '_' })
+        .collect()
+}
+
+/// Sync an already-mounted buffered `<input>`'s DOM `.value` to `next_bound`
+/// without remounting the element (Row 722). When `force_unfocused` is true
+/// (called from `onblur`), the element is treated as unfocused even if the
+/// browser has not yet cleared `document.activeElement`.
+fn sync_buffered_text_input(scope_tag: &str, next_bound: &str, force_unfocused: bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+        let selector = format!(r#"input[data-jas-field-scope="{scope_tag}"]"#);
+        let Ok(Some(el)) = doc.query_selector(&selector) else { return };
+        let Ok(input) = el.dyn_into::<web_sys::HtmlInputElement>() else { return };
+        let prev_bound = input
+            .get_attribute("data-jas-synced")
+            .unwrap_or_else(|| input.default_value());
+        let dom_value = input.value();
+        let focused = if force_unfocused {
+            false
+        } else {
+            doc.active_element()
+                .map(|active| active.is_same_node(Some(input.as_ref())))
+                .unwrap_or(false)
+        };
+        if should_sync_text_input(focused, &dom_value, &prev_bound, next_bound) {
+            input.set_value(next_bound);
+            let _ = input.set_attribute("data-jas-synced", next_bound);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (scope_tag, next_bound, force_unfocused);
+}
+
 /// Put a box's bound value back into it. A commit ends the typing: if it changes the value,
-/// the box is made anew from it (its `key`), and if it is refused the box must not go on
-/// showing the refused word, as the Windows shell's `CommitBox` has it. The event's own
-/// element, never one looked up: two boxes may bear one id (`cp_hex` is the Color panel's
-/// and the Color Picker's).
+/// the next render syncs the new value in place (since the box now equals `data-jas-synced`),
+/// and if it is refused the box must not go on showing the refused word, as the Windows
+/// shell's `CommitBox` has it. The event's own element, never one looked up: two boxes may
+/// bear one id (`cp_hex` is the Color panel's and the Color Picker's).
 fn show_bound_value(evt: &Event<FormData>, value: &str) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -5920,6 +6001,7 @@ fn show_bound_value(evt: &Event<FormData>, value: &str) {
             .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
         {
             input.set_value(value);
+            let _ = input.set_attribute("data-jas-synced", value);
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -6056,14 +6138,25 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
         }))
         .unwrap_or(false);
     let live_dialog_text = dialog_text_input_commits_live(&bind_target, dialog_signal().as_ref());
-    // Does this widget commit live (either declared `event: input` or a plain
-    // dialog string field)? See the `key:` comment below -- a live-commit input
-    // must not key on its own value, or it remounts itself out from under the caret.
+    // Stable DOM key (never keyed on `value`, Row 722): keying on `value`
+    // destroyed and remounted the `<input>` on any external state change,
+    // wiping out a half-typed word and its caret. External value changes reach
+    // an already-mounted buffered input via `sync_buffered_text_input` only
+    // when unfocused or unmodified (matching the Mac's Row 696 rule).
     let dom_key = if has_input_behavior || live_dialog_text {
         format!("{id}-live")
     } else {
-        format!("{id}-{value}")
+        id.clone()
     };
+    let active_dialog_id = dialog_signal().as_ref().map(|ds| ds.id.clone());
+    let scope_tag = text_input_scope_tag(
+        &id,
+        bind_expr,
+        &bind_target,
+        panel_kind,
+        active_dialog_id.as_deref(),
+        ctx,
+    );
     let bind_target_for_input = bind_target.clone();
     let mut dialog_signal_for_input = dialog_signal;
     let el_for_input = el.clone();
@@ -6078,6 +6171,9 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
     } else {
         value
     };
+    if !has_input_behavior && !live_dialog_text && !is_search {
+        sync_buffered_text_input(&scope_tag, &value, false);
+    }
 
     // A field that DECLARES `keydown` or `blur` behaviors gets them on the
     // generic route (`run_text_entry_behavior`; WIDGET_EVENTS.md, "Typing in a
@@ -6090,6 +6186,8 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
     // One with a behavior of its own reads its text again on `blur`, after this event.
     let bound_value = (!bind_expr.is_empty() && !declares_keydown && !declares_blur && !has_input_behavior && !live_dialog_text)
         .then(|| value.clone());
+    let bound_value_for_blur = bound_value.clone();
+    let scope_tag_for_blur = scope_tag.clone();
     let autofocus = el.get("autofocus").and_then(|v| v.as_bool()).unwrap_or(false);
     let app_for_keydown = app.clone();
     let app_for_blur = app.clone();
@@ -6105,33 +6203,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
     rsx! {
         input {
             "aria-label": ax_name.clone(),
-            // Identity-coupled key forces remount when the bound
-            // value changes externally (e.g. slider drag updates
-            // the hex string via the live state map). Without this
-            // the input keeps its DOM .value from first render and
-            // the displayed text drifts out of sync with state.
-            // While the user is actively typing, no state change
-            // fires (text inputs commit on Enter/blur, not per
-            // keystroke), so the remount only happens on external
-            // updates and doesn't interrupt typing.
-            //
-            // THAT PREMISE IS FALSE FOR A LIVE-COMMIT INPUT, and the
-            // Layers search box has violated it since the day it was
-            // written -- it has always committed per keystroke, first
-            // through a hard-coded id check and now through its
-            // declared `event: input`. So its value changed on every
-            // character, so its key changed, so Dioxus remounted the
-            // node mid-word and the artist lost focus after EVERY
-            // LETTER. Typing "bg" meant type b, click, type g.
-            //
-            // Found by JYH typing in it, 2026-07-30. No test could see
-            // it: focus is a DOM property of a wasm-hosted node.
-            //
-            // For a live-commit input the USER is the source of truth
-            // between renders, so there is nothing to force into the
-            // DOM and the key must stay stable. The remount-on-external
-            // -write behaviour is preserved for every buffered input,
-            // which is all the others.
+            "data-jas-field-scope": "{scope_tag}",
             key: "{dom_key}",
             id: "{id}",
             r#type: "text",
@@ -6153,14 +6225,17 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
                 revision_keydown += 1;
             },
             onblur: move |_: Event<FocusData>| {
-                if !declares_blur { return; }
-                let text = field_text(&dom_id_blur);
-                {
-                    let mut st = app_for_blur.borrow_mut();
-                    run_text_entry_behavior(&el_for_entry_blur, &text, None,
-                                            &ctx_for_entry_blur, &mut st, "blur");
+                if declares_blur {
+                    let text = field_text(&dom_id_blur);
+                    {
+                        let mut st = app_for_blur.borrow_mut();
+                        run_text_entry_behavior(&el_for_entry_blur, &text, None,
+                                                &ctx_for_entry_blur, &mut st, "blur");
+                    }
+                    revision_blur += 1;
+                } else if let Some(bound) = &bound_value_for_blur {
+                    sync_buffered_text_input(&scope_tag_for_blur, bound, true);
                 }
-                revision_blur += 1;
             },
             onchange: move |evt: Event<FormData>| {
                 let new_val = evt.value();
@@ -20734,6 +20809,196 @@ mod unknown_effect_tests {
         }
         assert!(!dialog_text_input_commits_live(&BindTarget::Panel("hex".into()), None));
         assert!(!dialog_text_input_commits_live(&BindTarget::Dialog("name".into()), None));
+    }
+
+    /// Row 722: a buffered `text_input` (e.g. Color panel's `cp_hex`) must keep
+    /// its DOM node (stable key, no remount) when its bound value changes
+    /// externally so a half-typed word and caret are not wiped out.
+    #[test]
+    fn web_text_input_does_not_remount_when_bound_value_changes_externally() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use dioxus::dioxus_core::{AttributeValue, ElementId, Template, VirtualDom, WriteMutations};
+        use crate::geometry::element::Color;
+        use crate::workspace::workspace::PanelKind;
+
+        #[derive(Default)]
+        struct MutCounts {
+            load_templates: usize,
+            replacements: usize,
+            removals: usize,
+        }
+        impl WriteMutations for MutCounts {
+            fn append_children(&mut self, _: ElementId, _: usize) {}
+            fn assign_node_id(&mut self, _: &'static [u8], _: ElementId) {}
+            fn create_placeholder(&mut self, _: ElementId) {}
+            fn create_text_node(&mut self, _: &str, _: ElementId) {}
+            fn load_template(&mut self, _: Template, _: usize, _: ElementId) { self.load_templates += 1; }
+            fn replace_node_with(&mut self, _: ElementId, _: usize) { self.replacements += 1; }
+            fn replace_placeholder_with_nodes(&mut self, _: &'static [u8], _: usize) {}
+            fn insert_nodes_after(&mut self, _: ElementId, _: usize) {}
+            fn insert_nodes_before(&mut self, _: ElementId, _: usize) {}
+            fn set_attribute(&mut self, _: &'static str, _: Option<&'static str>, _: &AttributeValue, _: ElementId) {}
+            fn set_node_text(&mut self, _: &str, _: ElementId) {}
+            fn create_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_node(&mut self, _: ElementId) { self.removals += 1; }
+            fn push_root(&mut self, _: ElementId) {}
+        }
+
+        let mut st = AppState::new();
+        st.fill_on_top = true;
+        st.set_active_color(Color::rgb(0.0, 0.0, 1.0));
+        let app: Rc<RefCell<AppState>> = Rc::new(RefCell::new(st));
+        let rev_holder: Rc<RefCell<Option<Signal<u64>>>> = Rc::new(RefCell::new(None));
+
+        #[derive(Clone, Props)]
+        struct HexHarnessProps {
+            app: Rc<RefCell<AppState>>,
+            rev_holder: Rc<RefCell<Option<Signal<u64>>>>,
+        }
+        impl PartialEq for HexHarnessProps {
+            fn eq(&self, other: &Self) -> bool {
+                Rc::ptr_eq(&self.app, &other.app)
+            }
+        }
+
+        #[component]
+        fn HexHarness(props: HexHarnessProps) -> Element {
+            let revision = use_signal(|| 0u64);
+            *props.rev_holder.borrow_mut() = Some(revision);
+            let _rev = revision();
+            let dialog_sig = use_signal(|| None::<super::super::dialog_state::DialogState>);
+            let dialog_ctx = super::super::dialog_view::DialogCtx(dialog_sig);
+            let timer_ctx = super::super::timer::TimerCtx(Rc::new(RefCell::new(std::collections::HashMap::new())));
+            let rctx = RenderCtx {
+                app: props.app.clone(),
+                revision,
+                dialog_ctx,
+                timer_ctx,
+                panel_kind: Some(PanelKind::Color),
+                panel_menu: None,
+            };
+            let hex_str = {
+                let st = props.app.borrow();
+                st.app_default_fill.map(|f| f.color.to_hex()).unwrap_or_else(|| "000000".into())
+            };
+            let el = json!({
+                "type": "container",
+                "layout": "row",
+                "children": [
+                    { "type": "text", "content": "#" },
+                    {
+                        "id": "cp_hex",
+                        "type": "text_input",
+                        "summary": "Hex color",
+                        "placeholder": "000000",
+                        "bind": { "value": "panel.hex" }
+                    }
+                ]
+            });
+            let scope = Scope::from(json!({ "panel": { "hex": hex_str } }));
+            render_el(&el, &scope, &rctx)
+        }
+
+        let mut vdom = VirtualDom::new_with_props(
+            HexHarness,
+            HexHarnessProps { app: app.clone(), rev_holder: rev_holder.clone() },
+        );
+        let mut col = MutCounts::default();
+        vdom.rebuild(&mut col);
+        assert!(col.load_templates > 0, "positive control: initial render mounts <input>");
+
+        // External value change (e.g., page/timer/slider changes color from #0000ff to #ff0000).
+        app.borrow_mut().set_active_color(Color::rgb(1.0, 0.0, 0.0));
+        {
+            let mut sig = rev_holder.borrow().expect("revision signal");
+            vdom.in_runtime(|| { sig += 1; });
+        }
+        col = MutCounts::default();
+        vdom.render_immediate(&mut col);
+
+        assert_eq!(
+            (col.load_templates, col.replacements, col.removals),
+            (0, 0, 0),
+            "text_input must NOT remount on external value change (remount wipes half-typed word & caret)"
+        );
+
+        // Sync-decision law (mirrors Mac's Row 696 rule):
+        // 1. Focused + dirty half-typed word: do NOT overwrite DOM value or caret.
+        assert!(!should_sync_text_input(true, "12a", "0000ff", "ff0000"));
+        // 2. Unfocused: accept external value change.
+        assert!(should_sync_text_input(false, "0000ff", "0000ff", "ff0000"));
+        assert!(should_sync_text_input(false, "stale", "0000ff", "ff0000"));
+        // 3. Focused + clean (unmodified or just restored by commit): accept new bound value.
+        assert!(should_sync_text_input(true, "0000ff", "0000ff", "12ab34"));
+        assert!(should_sync_text_input(true, "0000ff", "0000ff", "009933"));
+        // 4. DOM already matches next_bound: skip set_value so caret is not jumped to end.
+        assert!(!should_sync_text_input(true, "ff0000", "0000ff", "ff0000"));
+        assert!(!should_sync_text_input(false, "ff0000", "0000ff", "ff0000"));
+
+        // Scope tags distinguish identical widget ids across panel, dialog, and foreach rows.
+        let empty = Scope::from(json!({}));
+        let panel_hex = text_input_scope_tag("cp_hex", "panel.hex", &BindTarget::Panel("hex".into()), Some(PanelKind::Color), None, &empty);
+        let dlg_hex = text_input_scope_tag("cp_hex", "dialog.hex", &BindTarget::Dialog("hex".into()), None, Some("color_picker"), &empty);
+        assert_ne!(panel_hex, dlg_hex);
+        let row0 = Scope::from(json!({ "node": { "path": [0, 0] } }));
+        let row1 = Scope::from(json!({ "node": { "path": [0, 1] } }));
+        let lp0 = text_input_scope_tag("lp_name_edit", "node.name", &BindTarget::None, Some(PanelKind::Layers), None, &row0);
+        let lp1 = text_input_scope_tag("lp_name_edit", "node.name", &BindTarget::None, Some(PanelKind::Layers), None, &row1);
+        assert_ne!(lp0, lp1);
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod wasm_text_input_tests {
+    use super::sync_buffered_text_input;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    /// Row 722: in a real browser DOM, an external value change while the user
+    /// is focused in a buffered `<input>` with a half-typed word leaves the
+    /// word, focus, and caret intact; leaving the box syncs the external value.
+    #[wasm_bindgen_test]
+    fn focused_buffered_text_input_keeps_half_typed_word_and_caret_on_external_change() {
+        let doc = web_sys::window().expect("window").document().expect("document");
+        let body = doc.body().expect("body");
+        let scope = "panel:Color:cp_hex_r722_test:hex";
+        let el = doc.create_element("input").expect("create input");
+        el.set_attribute("type", "text").unwrap();
+        el.set_attribute("value", "0000ff").unwrap();
+        el.set_attribute("data-jas-field-scope", scope).unwrap();
+        body.append_child(&el).unwrap();
+
+        let input: web_sys::HtmlInputElement = el.dyn_into().unwrap();
+        input.focus().unwrap();
+        input.set_value("12a");
+        input.set_selection_range(1, 1).unwrap();
+
+        // External value change while focused with a half-typed word.
+        sync_buffered_text_input(scope, "ff0000", false);
+        assert_eq!(input.value(), "12a", "half-typed word must survive external value change");
+        assert!(
+            doc.active_element()
+                .map(|a| a.is_same_node(Some(input.as_ref())))
+                .unwrap_or(false),
+            "focus must stay on the input"
+        );
+        assert_eq!(input.selection_start().unwrap(), Some(1), "caret start must stand");
+        assert_eq!(input.selection_end().unwrap(), Some(1), "caret end must stand");
+
+        // Blurring / unfocused external sync updates the DOM value.
+        sync_buffered_text_input(scope, "ff0000", true);
+        assert_eq!(input.value(), "ff0000", "unfocused input must take the new bound value");
+
+        // Focused + clean (matches synced bound value) also takes the next bound value.
+        input.focus().unwrap();
+        sync_buffered_text_input(scope, "009933", false);
+        assert_eq!(input.value(), "009933", "clean focused input must take snapped/committed value");
+
+        input.remove();
     }
 }
 
