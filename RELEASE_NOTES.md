@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS `calc()` extensions, small/large/dynamic/logical viewport units, and XML `transform-origin` 3rd `calc()` refusal (every app)
+
+**Affects:** Saved SVG drawings using CSS `min()`, `max()`, `clamp()`, `-webkit-calc()`, `pi`/`e`/`infinity`/`-infinity`/`NaN` calc constants, `svw`/`svh`/`lvw`/`lvh`/`dvw`/`dvh`/`vi`/`vb` (and `svmin`/`svmax`/`svi`/`svb`/`lvmin`/`lvmax`/`lvi`/`lvb`/`dvmin`/`dvmax`/`dvi`/`dvb`) viewport units, unclosed `calc(`/`min(` at EOF of an attribute or `style`, division by zero in `calc()` expressions, or a 3rd `calc()` value in the XML `transform-origin` attribute.
+
+**What changed.** Those CSS Values & Units 4 math functions, constants, viewport units, EOF-closed math functions, and divisions by zero were previously rejected so fallback values stood instead; they now evaluate like Chrome 159 (with `min`/`max`/`clamp` propagating `NaN` to `0` at top level and top-level `±inf` saturating to `±33554428px` / `[0, 1]` for opacity). Conversely, a 3rd `calc()` value in the XML presentation attribute `transform-origin` is now refused to match Chrome 159 while CSS `style="transform-origin: ..."` continues to accept it.
+
+**Pinned by:** `test_fixtures/svg_css/css_geometry.json` (`calc_min_max_clamp`, `calc_webkit_calc`, `calc_constants_pi_e_and_refused_neg_pi`, `viewport_units_sv_lv_dv_and_logical_vi_vb`, `calc_left_open_at_end_of_style_and_attr`, `calc_division_by_zero_saturates_like_chrome`), `test_fixtures/svg_css/css_transform.json` (`transform_calc_min_max_clamp_pi_e_and_webkit`, `transform_origin_attribute_refuses_third_calc_value`), and `test_fixtures/svg_css/spellings.json` (`css_opacity_and_stroke_calc_extensions`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — A round of Tab no longer stops at empty places (Windows)
 
 **Affects:** The Windows app worked by the keyboard or with a screen reader. No saved drawing changes.

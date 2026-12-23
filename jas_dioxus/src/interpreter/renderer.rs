@@ -9038,6 +9038,15 @@ fn tree_row_ax(tree_el: &serde_json::Value, row: Option<&serde_json::Value>)
     [container_ax(do_node, &scope), container_ax(select, &scope)]
 }
 
+/// Row 747: the accessibility attributes of a tree itself, `(role, aria-label)`.
+/// The web's tree is a Tab stop, so it is a group named by its spec node's
+/// summary even though it scrolls: that rule of [`container_ax`] is for a
+/// container that nobody stops on.
+fn tree_ax(tree_el: &serde_json::Value, ctx: &serde_json::Value) -> (Option<&'static str>, Option<String>) {
+    let name = crate::interpreter::foreach::ax_label(tree_el, ctx);
+    (name.as_ref().map(|_| "group"), name)
+}
+
 /// Row 338: whether the native Layers tree hides each row's thumbnail, as
 /// the SPEC says: the thumbnail realises the tree's `lp_preview` node, so it
 /// is hidden exactly when that node's kind is a decoration kind
@@ -9416,6 +9425,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     let style = build_style(el, ctx);
     // Row 338: every row's thumbnail is hidden as the spec's `lp_preview` says.
     let preview_hidden = tree_preview_hidden(el);
+    let (tree_role, tree_name) = tree_ax(el, ctx);
 
     // Read search query from AppState (populated by the search input handler)
     let search_query: String = rctx.app.borrow().layers_search_query.to_lowercase();
@@ -9664,6 +9674,8 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
         div {
             id: "{id}",
             style: "display:flex;flex-direction:column;flex:1;min-height:0;outline:none;{style}",
+            role: tree_role,
+            "aria-label": tree_name,
             tabindex: 0,
             onkeydown: on_keydown,
 
@@ -11315,6 +11327,31 @@ mod tests {
         let bare = serde_json::json!({"type": "tree_view",
             "do": {"type": "container", "children": [{"id": "lp_select", "type": "container"}]}});
         assert_eq!(tree_row_ax(&bare, Some(&named)), [(None, None), (None, None)], "no summary in the spec, no label");
+    }
+
+    /// Row 747: the Layers tree is a Tab stop of its own (its keys are the
+    /// panel's), so it needs a name of its own. With no role it is a `generic`,
+    /// and Chrome read out every word inside it ("Layer Circle Rectangle") for
+    /// one. It is a group named by its spec node's summary, though it scrolls.
+    #[test]
+    fn the_layers_tree_is_a_named_group_because_tab_stops_on_it() {
+        let ws = super::super::workspace::Workspace::load().expect("bundle loads");
+        let tree = node_with_id(ws.panels(), "lp_tree").expect("lp_tree is in the bundle");
+        let want = tree.get("summary").and_then(|v| v.as_str()).expect("the spec names the tree");
+        assert!(!want.is_empty() && container_scrolls(tree), "CONTROL: a summary, on a tree that scrolls");
+        let scope = serde_json::json!({});
+        assert_eq!(tree_ax(tree, &scope), (Some("group"), Some(want.to_string())), "a group, in the spec's words");
+        assert_eq!(tree_ax(&serde_json::json!({"type": "tree_view"}), &scope), (None, None),
+                   "no summary, no name, and no role without one");
+        // The div that is the Tab stop is the one that asks (the marker is in
+        // two halves, so that this text is not a second copy of it).
+        let src = include_str!("renderer.rs");
+        let marker = concat!("onkeydown: on_keydown,", "\n\n            // Row 210: no breadcrumb of its own.");
+        assert_eq!(src.matches(marker).count(), 1, "the tree's own div, once");
+        let head = src.split(marker).next().and_then(|b| b.rsplit("div {").next()).expect("its attributes");
+        for want in ["tabindex: 0,", "role: tree_role,", "\"aria-label\": tree_name,"] {
+            assert!(head.contains(want), "the tree's div carries `{want}`");
+        }
     }
 
     /// Row 338: the web's NATIVE Layers tree hides each row's thumbnail as

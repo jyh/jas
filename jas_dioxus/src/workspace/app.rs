@@ -27,6 +27,12 @@ use super::dock_panel::{DragState, DockGroupsView, FloatingDocksView};
 use crate::panels::panel_menu_state::{PanelMenuState, MenuBarState};
 use crate::panels::panel_menu_view::PanelMenuOverlay;
 
+/// The app's own name (`app.yaml`, `app.name`): the accessible name of its root.
+fn app_name() -> Option<String> {
+    let ws = crate::interpreter::workspace::Workspace::load()?;
+    ws.data()["app"]["name"].as_str().map(String::from)
+}
+
 /// Build the JS appearance bootstrap from `workspace.json`'s theme and
 /// appearances via the single canonical `resolved_theme_colors` function —
 /// replacing the former hand-copied 3-table JS literal (Item 41).
@@ -1311,7 +1317,11 @@ pub fn App() -> Element {
             // `keyboard::focus_on_app_surface` tell "the app has focus" from
             // "a widget inside the app has focus" — a <button> keeps its own
             // native Enter activation, this surface has none to keep.
+            // Row 747: Tab stops here, so it has a role and a name; without
+            // them a screen reader is given all the text of the window.
             id: "{APP_ROOT_ID}",
+            role: "group",
+            "aria-label": app_name(),
             tabindex: "0",
             onkeydown: on_keydown,
             onkeyup: on_keyup,
@@ -2039,6 +2049,24 @@ mod tests {
             assert!(max_channel_dist(accent, pane_bg) >= 100,
                 "{name}: accent ({accent}) stands well clear of pane_bg \
                  ({pane_bg}) — the checked ring reads across the room");
+        }
+    }
+
+    /// Row 747: the app's root is a Tab stop (its keys are the canvas's), and
+    /// with no role Chrome read out the whole window for its name. It is a
+    /// group with the app's own name, from the spec (`app.yaml`).
+    #[test]
+    fn the_app_root_is_a_group_named_by_the_spec() {
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle loads");
+        let want = ws.data()["app"]["name"].as_str().expect("app.yaml names the app");
+        assert!(!want.is_empty());
+        assert_eq!(app_name().as_deref(), Some(want));
+        // The root's own div asks for it.
+        let src = include_str!("app.rs");
+        let root = src.split(concat!("id: \"{APP", "_ROOT_ID}\",")).nth(1).expect("the root's div");
+        let head = root.split("onkeydown: on_keydown,").next().expect("its attributes");
+        for want in ["tabindex: \"0\",", "role: \"group\",", "\"aria-label\": app_name(),"] {
+            assert!(head.contains(want), "the root's div carries `{want}`");
         }
     }
 

@@ -148,11 +148,40 @@ enum CalcDim {
     Ang,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CalcFn {
+    Calc,
+    Min,
+    Max,
+    Clamp,
+}
+
+/// Blink's saturated layout max (`kMaxLayoutUnit` = 2^25 - 4); exact in f32/f64 and pt (×0.75).
+const CALC_MAX_FINITE: f64 = 33_554_428.0;
+
+fn match_calc_fn_prefix(b: &[u8], pos: usize) -> Option<(CalcFn, usize)> {
+    let rem = b.len().saturating_sub(pos);
+    if rem >= 13 && b[pos..pos + 13].eq_ignore_ascii_case(b"-webkit-calc(") {
+        return Some((CalcFn::Calc, 13));
+    }
+    if rem >= 6 && b[pos..pos + 6].eq_ignore_ascii_case(b"clamp(") {
+        return Some((CalcFn::Clamp, 6));
+    }
+    if rem >= 5 && b[pos..pos + 5].eq_ignore_ascii_case(b"calc(") {
+        return Some((CalcFn::Calc, 5));
+    }
+    if rem >= 4 && b[pos..pos + 4].eq_ignore_ascii_case(b"min(") {
+        return Some((CalcFn::Min, 4));
+    }
+    if rem >= 4 && b[pos..pos + 4].eq_ignore_ascii_case(b"max(") {
+        return Some((CalcFn::Max, 4));
+    }
+    None
+}
+
 pub(super) fn is_css_calc(raw: &str) -> bool {
     let s = trim_svg_ws(raw);
-    s.len() >= 6
-        && s.as_bytes()[..5].eq_ignore_ascii_case(b"calc(")
-        && s.ends_with(')')
+    match_calc_fn_prefix(s.as_bytes(), 0).is_some()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -193,6 +222,17 @@ pub(super) fn eval_css_calc(
             }
             self.pos > start
         }
+        fn close_paren_or_eof(&mut self) -> bool {
+            self.skip_ws();
+            if self.pos >= self.b.len() {
+                return true;
+            }
+            if self.b[self.pos] == b')' {
+                self.pos += 1;
+                return true;
+            }
+            false
+        }
         fn resolve_unit(&self, v: f64, unit: &str) -> Option<(f64, CalcDim)> {
             if unit.is_empty() {
                 return Some((v, CalcDim::Num));
@@ -217,10 +257,10 @@ pub(super) fn eval_css_calc(
                         "em" => v * self.font,
                         "rem" => v * self.root_font,
                         "ex" | "ch" => v * (self.font * 0.5),
-                        "vw" => v * self.root_vw / 100.0,
-                        "vh" => v * self.root_vh / 100.0,
-                        "vmin" => v * self.root_vw.min(self.root_vh) / 100.0,
-                        "vmax" => v * self.root_vw.max(self.root_vh) / 100.0,
+                        "vw" | "svw" | "lvw" | "dvw" | "vi" | "svi" | "lvi" | "dvi" => v * self.root_vw / 100.0,
+                        "vh" | "svh" | "lvh" | "dvh" | "vb" | "svb" | "lvb" | "dvb" => v * self.root_vh / 100.0,
+                        "vmin" | "svmin" | "lvmin" | "dvmin" => v * self.root_vw.min(self.root_vh) / 100.0,
+                        "vmax" | "svmax" | "lvmax" | "dvmax" => v * self.root_vw.max(self.root_vh) / 100.0,
                         _ => return None,
                     };
                     out.is_finite().then_some((out, CalcDim::Len))
@@ -245,6 +285,82 @@ pub(super) fn eval_css_calc(
                 }
             }
         }
+        /// The caller has counted this function: its inside is no level more.
+        fn parse_math_fn(&mut self, depth: usize) -> Option<(f64, CalcDim)> {
+            if depth > 32 {
+                return None;
+            }
+            let (kind, plen) = match_calc_fn_prefix(self.b, self.pos)?;
+            self.pos += plen;
+            match kind {
+                CalcFn::Calc => {
+                    let res = self.parse_expr(depth)?;
+                    if !self.close_paren_or_eof() {
+                        return None;
+                    }
+                    Some(res)
+                }
+                CalcFn::Min | CalcFn::Max => {
+                    let (mut val, dim) = self.parse_expr(depth)?;
+                    loop {
+                        self.skip_ws();
+                        if self.b.get(self.pos) == Some(&b',') {
+                            self.pos += 1;
+                            let (v2, d2) = self.parse_expr(depth)?;
+                            if d2 != dim {
+                                return None;
+                            }
+                            if val.is_nan() || v2.is_nan() {
+                                val = f64::NAN;
+                            } else if kind == CalcFn::Min {
+                                if v2 < val {
+                                    val = v2;
+                                }
+                            } else if v2 > val {
+                                val = v2;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    if !self.close_paren_or_eof() {
+                        return None;
+                    }
+                    Some((val, dim))
+                }
+                CalcFn::Clamp => {
+                    let (lo, dim) = self.parse_expr(depth)?;
+                    self.skip_ws();
+                    if self.b.get(self.pos) != Some(&b',') {
+                        return None;
+                    }
+                    self.pos += 1;
+                    let (mid, d_mid) = self.parse_expr(depth)?;
+                    if d_mid != dim {
+                        return None;
+                    }
+                    self.skip_ws();
+                    if self.b.get(self.pos) != Some(&b',') {
+                        return None;
+                    }
+                    self.pos += 1;
+                    let (hi, d_hi) = self.parse_expr(depth)?;
+                    if d_hi != dim {
+                        return None;
+                    }
+                    if !self.close_paren_or_eof() {
+                        return None;
+                    }
+                    let val = if lo.is_nan() || mid.is_nan() || hi.is_nan() {
+                        f64::NAN
+                    } else {
+                        let clamped_hi = if mid < hi { mid } else { hi };
+                        if lo > clamped_hi { lo } else { clamped_hi }
+                    };
+                    Some((val, dim))
+                }
+            }
+        }
         fn parse_factor(&mut self, depth: usize) -> Option<(f64, CalcDim)> {
             if depth > 32 {
                 return None;
@@ -253,25 +369,39 @@ pub(super) fn eval_css_calc(
             if self.pos >= self.b.len() {
                 return None;
             }
-            if self.pos + 5 <= self.b.len() && self.b[self.pos..self.pos + 5].eq_ignore_ascii_case(b"calc(") {
-                self.pos += 5;
-                let res = self.parse_expr(depth + 1)?;
-                self.skip_ws();
-                if self.b.get(self.pos) != Some(&b')') {
-                    return None;
-                }
-                self.pos += 1;
-                return Some(res);
+            if match_calc_fn_prefix(self.b, self.pos).is_some() {
+                return self.parse_math_fn(depth + 1);
             }
             if self.b[self.pos] == b'(' {
                 self.pos += 1;
                 let res = self.parse_expr(depth + 1)?;
-                self.skip_ws();
-                if self.b.get(self.pos) != Some(&b')') {
+                if !self.close_paren_or_eof() {
                     return None;
                 }
-                self.pos += 1;
                 return Some(res);
+            }
+            // CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN
+            if self.b[self.pos].is_ascii_alphabetic()
+                || (self.b[self.pos] == b'-' && self.b.get(self.pos + 1).is_some_and(u8::is_ascii_alphabetic))
+            {
+                let start = self.pos;
+                let mut j = start + 1;
+                while self.b.get(j).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_') {
+                    j += 1;
+                }
+                if self.b.get(j) == Some(&b'(') {
+                    return None;
+                }
+                let kw = self.buf[start..j].to_ascii_lowercase();
+                self.pos = j;
+                return match kw.as_str() {
+                    "pi" => Some((std::f64::consts::PI, CalcDim::Num)),
+                    "e" => Some((std::f64::consts::E, CalcDim::Num)),
+                    "infinity" => Some((f64::INFINITY, CalcDim::Num)),
+                    "-infinity" => Some((f64::NEG_INFINITY, CalcDim::Num)),
+                    "nan" => Some((f64::NAN, CalcDim::Num)),
+                    _ => None,
+                };
             }
             let num_start = self.pos;
             let mut i = num_start;
@@ -336,21 +466,13 @@ pub(super) fn eval_css_calc(
                         } else {
                             return None;
                         }
+                    } else if rhs.1 == CalcDim::Num {
+                        (lhs.0 / rhs.0, lhs.1)
+                    } else if lhs.1 == rhs.1 {
+                        (lhs.0 / rhs.0, CalcDim::Num)
                     } else {
-                        if rhs.0 == 0.0 || !rhs.0.is_finite() {
-                            return None;
-                        }
-                        if rhs.1 == CalcDim::Num {
-                            (lhs.0 / rhs.0, lhs.1)
-                        } else if lhs.1 == rhs.1 {
-                            (lhs.0 / rhs.0, CalcDim::Num)
-                        } else {
-                            return None;
-                        }
-                    };
-                    if !val.is_finite() {
                         return None;
-                    }
+                    };
                     lhs = (val, dim);
                 } else {
                     self.pos = saved;
@@ -377,9 +499,6 @@ pub(super) fn eval_css_calc(
                         return None;
                     }
                     let val = if op == b'+' { lhs.0 + rhs.0 } else { lhs.0 - rhs.0 };
-                    if !val.is_finite() {
-                        return None;
-                    }
                     lhs = (val, lhs.1);
                 } else {
                     self.pos = saved;
@@ -389,10 +508,9 @@ pub(super) fn eval_css_calc(
             Some(lhs)
         }
     }
-    let inner = &s[5..s.len() - 1];
     let mut p = Parser {
-        buf: inner,
-        b: inner.as_bytes(),
+        buf: s,
+        b: s.as_bytes(),
         pos: 0,
         mode,
         whole,
@@ -403,16 +521,27 @@ pub(super) fn eval_css_calc(
         allow_pct,
         pct_as_number,
     };
-    let (val, dim) = p.parse_expr(0)?;
+    let (val, dim) = p.parse_math_fn(0)?;
     p.skip_ws();
-    if p.pos != p.b.len() || !val.is_finite() {
+    if p.pos != p.b.len() {
         return None;
     }
-    match mode {
-        CalcMode::Length => (dim == CalcDim::Len || (dim == CalcDim::Num && allow_unitless)).then_some(val),
-        CalcMode::Angle => (dim == CalcDim::Ang).then_some(val),
-        CalcMode::Number => (dim == CalcDim::Num).then_some(val),
+    let dim_ok = match mode {
+        CalcMode::Length => dim == CalcDim::Len || (dim == CalcDim::Num && allow_unitless),
+        CalcMode::Angle => dim == CalcDim::Ang,
+        CalcMode::Number => dim == CalcDim::Num,
+    };
+    if !dim_ok {
+        return None;
     }
+    let saturated = if val.is_nan() {
+        0.0
+    } else if val.is_infinite() {
+        if val.is_sign_positive() { CALC_MAX_FINITE } else { -CALC_MAX_FINITE }
+    } else {
+        val
+    };
+    Some(saturated)
 }
 
 pub(super) fn root_viewport_size(root_attrs: &HashMap<String, String>, root_font: f64) -> (f64, f64) {
@@ -509,10 +638,10 @@ pub(super) fn length_vp(
         "em" => v * font,
         "rem" => v * root_font,
         "ex" | "ch" => v * (font / 2.0),
-        "vw" => v * root_vw / 100.0,
-        "vh" => v * root_vh / 100.0,
-        "vmin" => v * root_vw.min(root_vh) / 100.0,
-        "vmax" => v * root_vw.max(root_vh) / 100.0,
+        "vw" | "svw" | "lvw" | "dvw" | "vi" | "svi" | "lvi" | "dvi" => v * root_vw / 100.0,
+        "vh" | "svh" | "lvh" | "dvh" | "vb" | "svb" | "lvb" | "dvb" => v * root_vh / 100.0,
+        "vmin" | "svmin" | "lvmin" | "dvmin" => v * root_vw.min(root_vh) / 100.0,
+        "vmax" | "svmax" | "lvmax" | "dvmax" => v * root_vw.max(root_vh) / 100.0,
         _ => return None,
     };
     out.is_finite().then_some(out)
@@ -1228,10 +1357,10 @@ fn parse_css_length_or_pct(
         "em" => v * font,
         "rem" => v * root_font,
         "ex" | "ch" => v * (font / 2.0),
-        "vw" => v * root_vw / 100.0,
-        "vh" => v * root_vh / 100.0,
-        "vmin" => v * root_vw.min(root_vh) / 100.0,
-        "vmax" => v * root_vw.max(root_vh) / 100.0,
+        "vw" | "svw" | "lvw" | "dvw" | "vi" | "svi" | "lvi" | "dvi" => v * root_vw / 100.0,
+        "vh" | "svh" | "lvh" | "dvh" | "vb" | "svb" | "lvb" | "dvb" => v * root_vh / 100.0,
+        "vmin" | "svmin" | "lvmin" | "dvmin" => v * root_vw.min(root_vh) / 100.0,
+        "vmax" | "svmax" | "lvmax" | "dvmax" => v * root_vw.max(root_vh) / 100.0,
         _ => return None,
     };
     out.is_finite().then_some(out)
@@ -1336,9 +1465,6 @@ fn split_top_level_ws(s: &str) -> Option<Vec<&str>> {
                 depth -= 1;
             }
             i += 1;
-        }
-        if depth != 0 {
-            return None;
         }
         tokens.push(&s[start..i]);
     }
@@ -1649,6 +1775,9 @@ fn parse_css_transform_origin(
         return Some((ref_x + eval_x(tokens[0])?, ref_y + 0.5 * ref_h));
     }
     if tokens.len() == 3 {
+        if allow_unitless && is_css_calc(tokens[2]) {
+            return None;
+        }
         parse_css_length_only(tokens[2], font, root_font, root_vw, root_vh, allow_unitless)?;
     }
     let (k0, k1) = (kind_of(tokens[0]), kind_of(tokens[1]));

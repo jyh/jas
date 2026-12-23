@@ -622,6 +622,14 @@ FAULTS = {
                                     "e.stopImmediatePropagation();},true);return true;})()"),
                                 "dialog_tab_round",
                                 "nothing behind the dialog is focused"),
+    # Row 747: owns tab_stops_named. Takes the role and the name off the app's
+    # root and the Layers tree, the two boxes that were `generic` stops.
+    "generic_tab_stop": Fault(lambda p: p.cdp.evaluate(
+                                  "(()=>{const t=[...document.querySelectorAll('#jas-app-root,#lp_tree')];"
+                                  "for(const e of t){e.removeAttribute('role');e.removeAttribute('aria-label');}"
+                                  "return t.length===2;})()"),
+                              "tab_stops_named",
+                              "every Tab stop has a role and a name"),
 }
 
 
@@ -2477,6 +2485,57 @@ def dialog_tab_round(ctx: Ctx):
                  f"{name}: all {stops} controls, and then the first of them again")
         ways.append([w[0] for w in way[:-1]])
     ctx.want(ways[1] == ways[0][::-1], "Shift+Tab goes the same way back")
+
+
+@check("tab_stops_named",
+       "each place where Tab stops in the app, with no dialog open, has a role "
+       "and a name of its own for a screen reader (row 747)")
+def tab_stops_named(ctx: Ctx):
+    """Row 747. A round of trusted Tabs from the app's root, with the Layers
+    panel shown, and Chrome's own computed role and name at every stop.
+
+    MEASURED BEFORE THE CURE (12-23, main d68617997): 101 stops, and two of
+    them were `generic`, the root and the Layers tree. A box with no role is
+    named by ALL its text, so the root "had a name", the whole window's: that
+    a stop has a name is no test alone, and the role is asked too. The words
+    are the spec's: the root's is `app.name`, the tree's its `summary`.
+    """
+    p = ctx.p
+    with open(WORKSPACE_JSON, encoding="utf-8") as f:
+        ws = json.load(f)
+    want = {"jas-app-root": ws["app"]["name"], "lp_tree": (_spec_node(ws, "lp_tree") or {}).get("summary")}
+    if not p.exists("css:#lp_tree"):
+        p.click("layers_panel_content_tab")
+        time.sleep(0.5)
+    ctx.want(p.exists("css:#lp_tree"), "the Layers tree is drawn")
+    ctx.inject("generic_tab_stop")
+    p.focus_app()
+    who = ("(()=>{const a=document.activeElement;if(!window.__t747)window.__t747=[];"
+           "let i=window.__t747.indexOf(a);if(i<0)i=window.__t747.push(a)-1;return [i,a.id||a.tagName];})()")
+    first = p.cdp.evaluate(who)
+    ctx.want(first[1] == "jas-app-root", f"CONTROL: the round begins at the app's root ({first!r})")
+    stops, closed = {}, False
+    for _ in range(400):
+        i, tag = p.cdp.evaluate(who)
+        if i in stops:
+            closed = i == first[0]
+            break
+        at = p.cdp.call("Runtime.evaluate", expression="document.activeElement")["result"]["objectId"]
+        node = (p.cdp.call("Accessibility.getPartialAXTree", objectId=at, fetchRelatives=False).get("nodes") or [{}])[0]
+        stops[i] = (tag, (node.get("role") or {}).get("value", ""), (node.get("name") or {}).get("value", "").strip(),
+                    bool(node.get("ignored")))
+        p.key("Tab")
+    # Past the last stop the browser may give the page itself (BODY) the focus.
+    seen = [s for s in stops.values() if s[0] not in ("BODY", "HTML")]
+    ctx.note(f"{len(seen)} stops; the first and last: {seen[:1]!r} {seen[-1:]!r}")
+    ctx.want(closed, "CONTROL: the round comes back to the root")
+    ctx.want(len(seen) >= 50 and set(want) <= {s[0] for s in seen},
+             f"CONTROL: a whole round, the root and the tree in it ({len(seen)} stops)")
+    bad = [s for s in seen if s[3] or not s[2] or s[1] in ("", "generic", "none")]
+    ctx.want(not bad, f"every Tab stop has a role and a name of its own ({len(bad)} of {len(seen)} not: "
+                      f"{[(b[0], b[1], b[2][:40]) for b in bad[:4]]!r})")
+    got = {s[0]: (s[1], s[2]) for s in seen if s[0] in want}
+    ctx.want(got == {k: ("group", v) for k, v in want.items()}, f"the two are groups in the spec's words ({got!r})")
 
 
 # ---------------------------------------------------------------------------

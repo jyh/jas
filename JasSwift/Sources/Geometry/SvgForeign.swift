@@ -263,9 +263,41 @@ private enum CalcDim {
     case ang
 }
 
+private enum CalcFn {
+    case calc
+    case min
+    case max
+    case clamp
+}
+
+/// Blink's saturated layout max (`kMaxLayoutUnit` = 2^25 - 4); exact in f32/f64 and pt (×0.75).
+private let calcMaxFinite: Double = 33_554_428.0
+
+private func matchCalcFnPrefix(_ b: [UInt8], _ pos: Int) -> (CalcFn, Int)? {
+    let rem = b.count - pos
+    func eqAscii(_ lit: StaticString) -> Bool {
+        let count = lit.utf8CodeUnitCount
+        guard rem >= count else { return false }
+        return lit.withUTF8Buffer { buf in
+            for i in 0..<count {
+                var c = b[pos + i]
+                if c >= 65 && c <= 90 { c += 32 }
+                if c != buf[i] { return false }
+            }
+            return true
+        }
+    }
+    if eqAscii("-webkit-calc(") { return (.calc, 13) }
+    if eqAscii("clamp(") { return (.clamp, 6) }
+    if eqAscii("calc(") { return (.calc, 5) }
+    if eqAscii("min(") { return (.min, 4) }
+    if eqAscii("max(") { return (.max, 4) }
+    return nil
+}
+
 func isCssCalc(_ raw: String) -> Bool {
     let s = trimSvgWs(raw)
-    return s.count >= 6 && s.prefix(5).lowercased() == "calc(" && s.hasSuffix(")")
+    return matchCalcFnPrefix(Array(s.utf8), 0) != nil
 }
 
 func evalCssCalc(
@@ -281,11 +313,8 @@ func evalCssCalc(
     pctAsNumber: Bool
 ) -> Double? {
     let s = trimSvgWs(raw)
-    guard isCssCalc(s) else { return nil }
-    let startIdx = s.index(s.startIndex, offsetBy: 5)
-    let endIdx = s.index(before: s.endIndex)
-    let inner = String(s[startIdx..<endIdx])
-    let b = Array(inner.utf8)
+    let b = Array(s.utf8)
+    guard matchCalcFnPrefix(b, 0) != nil else { return nil }
     let n = b.count
     var pos = 0
 
@@ -297,6 +326,15 @@ func evalCssCalc(
         let start = pos
         while pos < n && isWs(b[pos]) { pos += 1 }
         return pos > start
+    }
+    func closeParenOrEof() -> Bool {
+        skipWs()
+        if pos >= n { return true }
+        if b[pos] == 41 {
+            pos += 1
+            return true
+        }
+        return false
     }
     func resolveUnit(_ v: Double, _ unit: String) -> (Double, CalcDim)? {
         if unit.isEmpty { return (v, .num) }
@@ -319,10 +357,10 @@ func evalCssCalc(
             case "em": out = v * font
             case "rem": out = v * rootFont
             case "ex", "ch": out = v * (font / 2.0)
-            case "vw": out = v * rootVw / 100.0
-            case "vh": out = v * rootVh / 100.0
-            case "vmin": out = v * min(rootVw, rootVh) / 100.0
-            case "vmax": out = v * max(rootVw, rootVh) / 100.0
+            case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi": out = v * rootVw / 100.0
+            case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb": out = v * rootVh / 100.0
+            case "vmin", "svmin", "lvmin", "dvmin": out = v * min(rootVw, rootVh) / 100.0
+            case "vmax", "svmax", "lvmax", "dvmax": out = v * max(rootVw, rootVh) / 100.0
             default: return nil
             }
             return out.isFinite ? (out, .len) : nil
@@ -344,28 +382,90 @@ func evalCssCalc(
             return nil
         }
     }
+    /// The caller has counted this function: its inside is no level more.
+    func parseMathFn(_ depth: Int) -> (Double, CalcDim)? {
+        if depth > 32 { return nil }
+        guard let (kind, plen) = matchCalcFnPrefix(b, pos) else { return nil }
+        pos += plen
+        switch kind {
+        case .calc:
+            guard let res = parseExpr(depth), closeParenOrEof() else { return nil }
+            return res
+        case .min, .max:
+            guard var (val, dim) = parseExpr(depth) else { return nil }
+            while true {
+                skipWs()
+                if pos < n && b[pos] == 44 {
+                    pos += 1
+                    guard let (v2, d2) = parseExpr(depth), d2 == dim else { return nil }
+                    if val.isNaN || v2.isNaN {
+                        val = .nan
+                    } else if kind == .min {
+                        if v2 < val { val = v2 }
+                    } else {
+                        if v2 > val { val = v2 }
+                    }
+                } else {
+                    break
+                }
+            }
+            guard closeParenOrEof() else { return nil }
+            return (val, dim)
+        case .clamp:
+            guard let (lo, dim) = parseExpr(depth) else { return nil }
+            skipWs()
+            guard pos < n && b[pos] == 44 else { return nil }
+            pos += 1
+            guard let (mid, dMid) = parseExpr(depth), dMid == dim else { return nil }
+            skipWs()
+            guard pos < n && b[pos] == 44 else { return nil }
+            pos += 1
+            guard let (hi, dHi) = parseExpr(depth), dHi == dim else { return nil }
+            guard closeParenOrEof() else { return nil }
+            let val: Double
+            if lo.isNaN || mid.isNaN || hi.isNaN {
+                val = .nan
+            } else {
+                let clampedHi = mid < hi ? mid : hi
+                val = lo > clampedHi ? lo : clampedHi
+            }
+            return (val, dim)
+        }
+    }
+    func isAsciiAlpha(_ c: UInt8) -> Bool {
+        (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+    }
+    func isAsciiAlnumOrIdent(_ c: UInt8) -> Bool {
+        isAsciiAlpha(c) || (c >= 48 && c <= 57) || c == 45 || c == 95
+    }
     func parseFactor(_ depth: Int) -> (Double, CalcDim)? {
         if depth > 32 { return nil }
         skipWs()
         if pos >= n { return nil }
-        if pos + 5 <= n {
-            let prefix = String(decoding: b[pos..<(pos + 5)], as: UTF8.self)
-            if prefix.lowercased() == "calc(" {
-                pos += 5
-                guard let res = parseExpr(depth + 1) else { return nil }
-                skipWs()
-                guard pos < n && b[pos] == 41 else { return nil }
-                pos += 1
-                return res
-            }
+        if matchCalcFnPrefix(b, pos) != nil {
+            return parseMathFn(depth + 1)
         }
         if b[pos] == 40 {
             pos += 1
-            guard let res = parseExpr(depth + 1) else { return nil }
-            skipWs()
-            guard pos < n && b[pos] == 41 else { return nil }
-            pos += 1
+            guard let res = parseExpr(depth + 1), closeParenOrEof() else { return nil }
             return res
+        }
+        // CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN
+        if isAsciiAlpha(b[pos]) || (b[pos] == 45 && pos + 1 < n && isAsciiAlpha(b[pos + 1])) {
+            let start = pos
+            var j = start + 1
+            while j < n && isAsciiAlnumOrIdent(b[j]) { j += 1 }
+            if j < n && b[j] == 40 { return nil }
+            let kw = String(decoding: b[start..<j], as: UTF8.self).lowercased()
+            pos = j
+            switch kw {
+            case "pi": return (Double.pi, .num)
+            case "e": return (2.71828182845904523536, .num)
+            case "infinity": return (.infinity, .num)
+            case "-infinity": return (-.infinity, .num)
+            case "nan": return (.nan, .num)
+            default: return nil
+            }
         }
         let numStart = pos
         var i = numStart
@@ -392,7 +492,7 @@ func evalCssCalc(
         if i < n && b[i] == 37 {
             i += 1
         } else {
-            while i < n && ((b[i] >= 65 && b[i] <= 90) || (b[i] >= 97 && b[i] <= 122)) { i += 1 }
+            while i < n && isAsciiAlpha(b[i]) { i += 1 }
         }
         let unit = String(decoding: b[unitStart..<i], as: UTF8.self)
         pos = i
@@ -418,7 +518,6 @@ func evalCssCalc(
                         return nil
                     }
                 } else {
-                    guard rhs.0 != 0.0 else { return nil }
                     if rhs.1 == .num {
                         val = lhs.0 / rhs.0; dim = lhs.1
                     } else if lhs.1 == rhs.1 {
@@ -427,7 +526,6 @@ func evalCssCalc(
                         return nil
                     }
                 }
-                guard val.isFinite else { return nil }
                 lhs = (val, dim)
             } else {
                 pos = saved
@@ -450,7 +548,6 @@ func evalCssCalc(
                 guard let rhs = parseTerm(depth) else { return nil }
                 guard lhs.1 == rhs.1 else { return nil }
                 let val = op == 43 ? lhs.0 + rhs.0 : lhs.0 - rhs.0
-                guard val.isFinite else { return nil }
                 lhs = (val, lhs.1)
             } else {
                 pos = saved
@@ -459,17 +556,19 @@ func evalCssCalc(
         }
         return lhs
     }
-    guard let (val, dim) = parseExpr(0) else { return nil }
+    guard let (val, dim) = parseMathFn(0) else { return nil }
     skipWs()
-    guard pos == n && val.isFinite else { return nil }
+    guard pos == n else { return nil }
+    let dimOk: Bool
     switch mode {
-    case .length:
-        return (dim == .len || (dim == .num && allowUnitless)) ? val : nil
-    case .angle:
-        return dim == .ang ? val : nil
-    case .number:
-        return dim == .num ? val : nil
+    case .length: dimOk = dim == .len || (dim == .num && allowUnitless)
+    case .angle: dimOk = dim == .ang
+    case .number: dimOk = dim == .num
     }
+    guard dimOk else { return nil }
+    if val.isNaN { return 0.0 }
+    if val.isInfinite { return val > 0 ? calcMaxFinite : -calcMaxFinite }
+    return val
 }
 
 func rootViewportSize(_ root: XMLElement, _ rootFont: Double) -> (Double, Double) {
@@ -546,10 +645,10 @@ func lengthVp(_ s: String, _ whole: Double, _ font: Double, _ rootFont: Double, 
     case "em": out = v * font
     case "rem": out = v * rootFont
     case "ex", "ch": out = v * (font / 2)
-    case "vw": out = v * rootVw / 100.0
-    case "vh": out = v * rootVh / 100.0
-    case "vmin": out = v * min(rootVw, rootVh) / 100.0
-    case "vmax": out = v * max(rootVw, rootVh) / 100.0
+    case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi": out = v * rootVw / 100.0
+    case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb": out = v * rootVh / 100.0
+    case "vmin", "svmin", "lvmin", "dvmin": out = v * min(rootVw, rootVh) / 100.0
+    case "vmax", "svmax", "lvmax", "dvmax": out = v * max(rootVw, rootVh) / 100.0
     default: return nil
     }
     return out.isFinite ? out : nil
@@ -1161,10 +1260,10 @@ private func parseCssLengthOrPct(_ raw: String, _ whole: Double, _ font: Double,
     case "em": out = v * font
     case "rem": out = v * rootFont
     case "ex", "ch": out = v * (font / 2.0)
-    case "vw": out = v * rootVw / 100.0
-    case "vh": out = v * rootVh / 100.0
-    case "vmin": out = v * min(rootVw, rootVh) / 100.0
-    case "vmax": out = v * max(rootVw, rootVh) / 100.0
+    case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi": out = v * rootVw / 100.0
+    case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb": out = v * rootVh / 100.0
+    case "vmin", "svmin", "lvmin", "dvmin": out = v * min(rootVw, rootVh) / 100.0
+    case "vmax", "svmax", "lvmax", "dvmax": out = v * max(rootVw, rootVh) / 100.0
     default: return nil
     }
     return out.isFinite ? out : nil
@@ -1263,7 +1362,6 @@ private func splitTopLevelWs(_ s: String) -> [String]? {
             }
             i += 1
         }
-        if depth != 0 { return nil }
         out.append(String(decoding: b[start..<i], as: UTF8.self))
     }
     return out
@@ -1557,6 +1655,7 @@ private func parseCssTransformOrigin(
         return (refX + dx, refY + 0.5 * refH)
     }
     if tokens.count == 3 {
+        if allowUnitless && isCssCalc(tokens[2]) { return nil }
         guard parseCssLengthOnly(tokens[2], font, rootFont, rootVw, rootVh, allowUnitless: allowUnitless) != nil else { return nil }
     }
     let k0 = kindOf(tokens[0]), k1 = kindOf(tokens[1])
