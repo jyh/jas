@@ -500,7 +500,7 @@ ${shape}
 EOF
   TRAILER_SHA=$(git -C "$W" rev-parse HEAD | cut -c1-10)
   run_push 1 "red-trailer-shape-$i" origin main
-  expect_out "red-trailer-shape-$i" "commit message(s) carry a shape the trailer gate forbids"
+  expect_out "red-trailer-shape-$i" "finding(s) in the commit message(s)"
   expect_out "red-trailer-shape-$i" "$TRAILER_SHA"
   # A CRASHED scanner also exits 1, and the hook reads 1 as a finding: the
   # refusal above cannot tell them apart (desk PX, driven). The trailer gate
@@ -596,7 +596,7 @@ git -C "$W" reset -q --hard "$GOOD"; restore_remote
 #                 else's. The word must never appear in the output.
 older_arms_pass() { # <range>
   ( cd "$W" && "$PY" "$SCAN" push --trailers-gate scripts/check_commit_trailers.py \
-      --paths-gate scripts/check_private_paths.py "$1" ) >/dev/null 2>&1 \
+      --paths-gate scripts/check_private_paths.py --infra-gate scripts/check_infra_names.py "$1" ) >/dev/null 2>&1 \
   && ( cd "$W" && "$PY" scripts/check_private_paths.py --range "$1" ) >/dev/null 2>&1
 }
 subject_arm() { # <arm-no> <label> <message>
@@ -668,15 +668,16 @@ git -C "$W" reset -q --hard "$GOOD"; restore_remote
 
 # ── ARM 17 ── an infrastructure name (a host or an account) in an ADDED LINE:
 #              the hook's ARM 4 (council 2026-10-07 ruling 3, "ratchet only").
-#              CONTROL FIRST: the three older arms pass this range, so the
-#              refusal is ARM 4's. The word is never printed: neither branch of
+#              CONTROL FIRST: the paths gate and the subject gate pass this
+#              range. The per-commit scan reads these names too, so ARM 4 is
+#              known by its own line. The word is never printed: neither branch of
 #              the echo check below prints it or the output.
 note "ARM 17 an infrastructure name in an ADDED LINE (hook ARM 4)    expect 1"
 commit_file infra17.txt "$INFRA_LINE" "docs: a clean subject, a doc line"
 INFRA_SHA_C=$(git -C "$W" rev-parse HEAD)
-if older_arms_pass "$GOOD..HEAD" \
+if ( cd "$W" && "$PY" scripts/check_private_paths.py --range "$GOOD..HEAD" ) >/dev/null 2>&1 \
    && ( cd "$W" && "$PY" scripts/check_pr_descriptions.py --range "$GOOD..HEAD" ) >/dev/null 2>&1; then
-  printf '       +   infra-arm: CONTROL -- the per-commit scan, the paths gate and the subject gate pass this range\n'
+  printf '       +   infra-arm: CONTROL -- the paths gate and the subject gate pass this range\n'
 else
   bad "infra-arm: an older arm already refuses this range, so the arm tests nothing new"
 fi
