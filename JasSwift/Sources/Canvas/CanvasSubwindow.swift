@@ -2312,7 +2312,9 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     } else if !glyphs.isEmpty {
                         pieces = [glyphs[...]]
                     }
-                    let faceMeasure = RangeFace(t, family: v.fontFamily, size: effectiveFs, weight: v.fontWeight, style: v.fontStyle).measurer()
+                    let faceMeasure: ((String) -> Double)? = angle != 0
+                        ? RangeFace(t, family: v.fontFamily, size: effectiveFs, weight: v.fontWeight, style: v.fontStyle).measurer()
+                        : nil
                     for p in pieces {
                         guard let first = p.first, let last = p.last else { continue }
                         let anyTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
@@ -2325,7 +2327,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         }
                         let pieceText = p.map { ns.substring(with: $0.r) }.joined()
                         var pos = 0
-                        for (_, shaped) in shapedLetters(pieceText, faceMeasure) {
+                        for (_, shaped) in shapedLetters(pieceText, faceMeasure!) {
                             guard pos < p.count else { break }
                             let endPos = min(pos + shaped.count, p.count)
                             let firstG = p[p.index(p.startIndex, offsetBy: pos)]
@@ -2483,10 +2485,9 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // each range's face (row 710).
         var letterPieces = (0..<wholePath.count).map { _ in NSMutableAttributedString() }
         var letterW = Array(repeating: 0.0, count: wholePath.count)
-        // Begin with whole-text grapheme spacing (row 719: cut flags keep every
-        // spacing), then suppress only interior ends of face-joined virama
-        // conjuncts within a range (row 710).
-        var letterSp = addGraphemeSpacing(wholePath, widths: Array(repeating: 0.0, count: wholePath.count), spacing: spacing)
+        // Whole-text letter spacing less interior ends of face-joined virama
+        // conjuncts (row 719 + row 710): one shared helper `shapedSpacingAfterRuns`.
+        let letterSp = shapedSpacingAfterRuns(ranges, measurers, spacing: spacing)
         var letterTspan = Array(repeating: 0, count: wholePath.count)
         var letterJoinNext = Array(repeating: false, count: wholePath.count)
         for i in v.tspans.indices {
@@ -2509,7 +2510,6 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         letterW[li] += width
                         if k + 1 < pChars.count {
                             letterJoinNext[li] = true
-                            letterSp[li] = 0.0
                         }
                     }
                     pathScalar += ch.unicodeScalars.count

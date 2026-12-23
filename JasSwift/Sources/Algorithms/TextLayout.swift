@@ -84,10 +84,45 @@ public func isViramaScalar(_ scalar: Unicode.Scalar) -> Bool {
     viramaScalars.contains(scalar.value) || scalar.properties.canonicalCombiningClass.rawValue == 9
 }
 
-private func endsWithVirama(_ text: String) -> Bool {
-    let trimmed = text.unicodeScalars.reversed().drop(while: { $0.value == 0x200D })
-    guard let last = trimmed.first else { return false }
-    return isViramaScalar(last)
+// The Gurmukhi letters that have a form below the letter before them.
+private let gurmukhiBelow: Set<UInt32> = [
+    0x0A17, 0x0A1A, 0x0A1F, 0x0A20, 0x0A24, 0x0A25,
+    0x0A26, 0x0A28, 0x0A2E, 0x0A2F, 0x0A30, 0x0A35, 0x0A39,
+]
+
+// Signs of class 9 that never make one sign of two letters: the Thai and Lao dots,
+// the Tibetan halanta and the Myanmar asat.
+private let neverJoinsVirama: Set<UInt32> = [0x0E3A, 0x0EBA, 0x0F84, 0x103A]
+
+/// Whether the script lets two clusters be one sign: the first ends in a virama
+/// (a joiner after it aside) and the two are such a pair. A face's kerning after a
+/// virama is no join, and widths alone cannot tell the two apart.
+private func scriptJoins(_ first: String, _ second: String) -> Bool {
+    let scalars = Array(first.unicodeScalars)
+    var end = scalars.count
+    while end > 0 && scalars[end - 1].value == 0x200D { end -= 1 }
+    guard end > 0, let secondFirst = second.unicodeScalars.first else { return false }
+    let sign = scalars[end - 1]
+    guard isViramaScalar(sign) else { return false }
+    let before: UInt32? = end >= 2 ? scalars[end - 2].value : nil
+    switch sign.value {
+    case 0x0BCD: // Tamil: ksha, and shri with either letter
+        return (before == 0x0B95 && secondFirst.value == 0x0BB7)
+            || ((before == 0x0BB8 || before == 0x0BB6) && second.hasPrefix("\u{0BB0}\u{0BC0}"))
+    case 0x0DCA: // Sinhala: only with a joiner
+        return end != scalars.count
+    case 0x0A4D: // Gurmukhi: only the 13 consonants that have a below-base form
+        return gurmukhiBelow.contains(secondFirst.value)
+    default:
+        return !neverJoinsVirama.contains(sign.value)
+    }
+}
+
+/// Whether the face makes one sign of a pair that its script lets join: together
+/// they are not as wide as the two apart, by a share of them, so at any size.
+private func faceJoins(_ first: String, _ second: String, _ of: (String) -> Double) -> Bool {
+    let apart = of(first) + of(second)
+    return abs(of(first + second) - apart) > 0.001 * apart
 }
 
 private func shapedLettersMemo(_ text: String, _ of: (String) -> Double) -> [(start: Int, count: Int, text: String)] {
@@ -100,10 +135,8 @@ private func shapedLettersMemo(_ text: String, _ of: (String) -> Double) -> [(st
     for (i, ch) in chars.enumerated() {
         let cur = String(ch)
         if let last = out.last,
-           last.text != "\n", last.text != "\r\n",
-           cur != "\n", cur != "\r\n",
-           endsWithVirama(last.text),
-           abs(of(last.text + cur) - of(last.text) - of(cur)) > 0.01 {
+           scriptJoins(last.text, cur),
+           faceJoins(last.text, cur, of) {
             out[out.count - 1] = (last.start, last.count + 1, last.text + cur)
         } else {
             out.append((i, 1, cur))
@@ -113,9 +146,9 @@ private func shapedLettersMemo(_ text: String, _ of: (String) -> Double) -> [(st
 }
 
 /// Shaped letters of `text` as the face draws them: Swift UAX #29 `Character`
-/// clusters merged when the first ends in a Unicode virama (ccc == 9, ignoring
-/// trailing ZWJ) and the face joins them (`|m(a+b) - m(a) - m(b)| > 0.01`).
-/// Caret boundaries (Row 708) stay on `Character` and do not follow this rule.
+/// clusters merged when the script lets them join (`scriptJoins`) and the face
+/// does (`faceJoins`). Caret boundaries (Row 708) stay on `Character` and do
+/// not follow this rule.
 public func shapedLetters(_ text: String, _ measure: (String) -> Double) -> [(start: Int, text: String)] {
     var said: [String: Double] = [:]
     func of(_ s: String) -> Double {
@@ -275,28 +308,53 @@ public func wholeRangeEdges(_ ranges: [String]) -> [Int] {
     return edges
 }
 
+/// Per-letter letter-spacing across styled runs (`result.count == texts.joined().count`):
+/// begin with every visible letter's end of the WHOLE text (`addGraphemeSpacing`), and
+/// take away only the ends that stand strictly inside a face-joined virama piece of a
+/// range. A range's own ends are never asked for, so a flag cut after its first half
+/// keeps every spacing. Mirrors Rust `shaped_spacing_after_runs`.
+func shapedSpacingAfterRuns(
+    _ texts: [String],
+    _ measurers: [(String) -> Double],
+    spacing: Double
+) -> [Double] {
+    let whole = texts.joined()
+    var out = addGraphemeSpacing(whole, widths: Array(repeating: 0.0, count: whole.count), spacing: spacing)
+    guard spacing != 0.0, !whole.isEmpty, whole.unicodeScalars.contains(where: isViramaScalar) else {
+        return out
+    }
+    let owners = wholeLetterOwners(whole)
+    var runScalar = 0
+    for (text, measure) in zip(texts, measurers) {
+        if text.unicodeScalars.contains(where: isViramaScalar) {
+            for (_, piece) in shapedLetters(text, measure) {
+                let pChars = Array(piece)
+                var pScalar = runScalar
+                for (k, ch) in pChars.enumerated() {
+                    if k + 1 < pChars.count, pScalar < owners.count {
+                        out[owners[pScalar]] = 0.0
+                    }
+                    pScalar += ch.unicodeScalars.count
+                }
+                runScalar = pScalar
+            }
+        } else {
+            runScalar += text.unicodeScalars.count
+        }
+    }
+    return out
+}
+
 /// Add `spacing` once per visible shaped letter in `text` (`widths.count == text.count`),
 /// merging virama-joined clusters that `measure` joins and skipping invisible format
 /// clusters (row 709) and joined cursive scripts (row 701 (b)). When `spacing == 0.0`,
 /// returns `widths` unchanged. Mirrors Rust `add_shaped_spacing`.
 public func addShapedSpacing(_ text: String, widths: [Double], spacing: Double, _ measure: (String) -> Double) -> [Double] {
     guard spacing != 0.0 else { return widths }
-    var out = widths
-    var said: [String: Double] = [:]
-    func of(_ s: String) -> Double {
-        if let w = said[s] { return w }
-        let w = measure(s)
-        said[s] = w
-        return w
+    let sp = withoutActuallyEscaping(measure) { escapingMeasure in
+        shapedSpacingAfterRuns([text], [escapingMeasure], spacing: spacing)
     }
-    for piece in shapedLettersMemo(text, of) {
-        let endIdx = piece.start + piece.count - 1
-        guard endIdx < out.count, let first = piece.text.unicodeScalars.first else { continue }
-        if !piece.text.unicodeScalars.allSatisfy(isNoLetterSpacingScalar) && !isJoinedScriptScalar(first) {
-            out[endIdx] += spacing
-        }
-    }
-    return out
+    return zip(widths, sp).map(+)
 }
 /// Run word-wrap layout on `content`. `maxWidth <= 0` disables wrapping.
 ///
