@@ -18,7 +18,66 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 72)
+    _each_twin(FIXTURE_PATH, 78)
+
+
+def test_css_nesting_and_layers_cost_bounded():
+    """Row 742 v2: deep CSS nesting (`g{` x25, `& &{` x25, `&,&{` x18) and
+    2,000 cascade layers over 300 rects must run in bounded time without
+    exponential backtracking."""
+    import time
+    t0 = time.monotonic()
+    deep_g = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        + "g{" * 25 + "rect{fill:#ff0000}" + "}" * 25
+        + "</style>"
+        + "<g>" * 100 + '<rect width="1" height="1"/>' + "</g>" * 100
+        + "</svg>"
+    )
+    d1 = svg_to_document(deep_g)
+    e = d1.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    amp_desc = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style><![CDATA['
+        + "g{" + "& &{" * 25 + "rect{fill:#ff0000}" + "}" * 26
+        + "]]></style>"
+        + "<g>" * 40 + '<rect width="1" height="1"/>' + "</g>" * 40
+        + "</svg>"
+    )
+    d2 = svg_to_document(amp_desc)
+    e = d2.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    amp_list = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style><![CDATA['
+        + "g{" + "&,&{" * 18 + "rect{fill:#ff0000}" + "}" * 19
+        + "]]></style>"
+        + "<g>" * 3 + '<rect width="1" height="1"/>' + "</g>" * 3
+        + "</svg>"
+    )
+    d3 = svg_to_document(amp_list)
+    e = d3.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    many_layers = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        + "".join(f"@layer a{i}{{rect{{fill:#ff0000}}}}" for i in range(2000))
+        + "</style>"
+        + '<rect width="1" height="1"/>' * 300
+        + "</svg>"
+    )
+    d4 = svg_to_document(many_layers)
+    assert d4.layers[0].children[-1].fill.color.r == 1.0
+
+    elapsed = time.monotonic() - t0
+    assert elapsed < 10.0, f"CSS nesting/layers stress took {elapsed:.2f}s (limit 10.0s)"
 
 
 def test_css_selector_combinator_cost_and_depth_bounded():

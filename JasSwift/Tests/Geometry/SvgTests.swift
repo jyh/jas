@@ -3339,13 +3339,45 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 72)
+    #expect(cases.count >= 78)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
     }
+}
+
+/// Row 742 v2: deep CSS nesting (`g{` x25, `& &{` x25, `&,&{` x18) and
+/// 2,000 cascade layers over 300 rects must stay bounded without exponential blowup.
+/// Runs `@MainActor`: nests 100 `<g>` groups.
+@Test @MainActor func cssNestingAndLayersCostBounded() {
+    let t0 = Date()
+    let deepG = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>"
+        + String(repeating: "g{", count: 25) + "rect{fill:#ff0000}" + String(repeating: "}", count: 25)
+        + "</style>" + String(repeating: "<g>", count: 100) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 100)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(deepG)).contains("\"r\":1.0"))
+
+    let ampDesc = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[g{"
+        + String(repeating: "& &{", count: 25) + "rect{fill:#ff0000}" + String(repeating: "}", count: 26)
+        + "]]></style>" + String(repeating: "<g>", count: 40) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 40)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(ampDesc)).contains("\"r\":1.0"))
+
+    let ampList = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[g{"
+        + String(repeating: "&,&{", count: 18) + "rect{fill:#ff0000}" + String(repeating: "}", count: 19)
+        + "]]></style>" + String(repeating: "<g>", count: 3) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 3)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(ampList)).contains("\"r\":1.0"))
+
+    let layersCss = (0..<2000).map { "@layer a\($0){rect{fill:#ff0000}}" }.joined()
+    let manyLayers = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(layersCss)</style>"
+        + String(repeating: "<rect width=\"1\" height=\"1\"/>", count: 300) + "</svg>"
+    #expect(documentToTestJson(svgToDocument(manyLayers)).contains("\"r\":1.0"))
+
+    let elapsed = Date().timeIntervalSince(t0)
+    #expect(elapsed < 10.0, "CSS nesting/layers stress took \(elapsed)s (limit 10.0s)")
 }
 
 /// Row 741: long combinator chains and repeated `~` / descendant selectors
