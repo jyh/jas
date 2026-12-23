@@ -692,13 +692,13 @@ fn match_calc_prefix(b: &[u8], pos: usize) -> Option<(CalcFnKind, usize)> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CDim { Num, Pct, Ang }
 
+/// `(value, was_percent)`: a percentage is a kind of its own, never added to a number.
 fn eval_color_calc(
     raw: &str,
     pct_scale: Option<f64>,
     allow_angle: bool,
-    require_pct: bool,
     env: Option<&HashMap<&'static str, f64>>,
-) -> Option<f64> {
+) -> Option<(f64, bool)> {
     let buf = trim_svg_ws(raw);
     let b = buf.as_bytes();
     match_calc_prefix(b, 0)?;
@@ -708,7 +708,6 @@ fn eval_color_calc(
         pos: usize,
         pct_scale: Option<f64>,
         allow_angle: bool,
-        require_pct: bool,
         env: Option<&'a HashMap<&'static str, f64>>,
     }
     impl<'a> P<'a> {
@@ -825,7 +824,7 @@ fn eval_color_calc(
             if unit.is_empty() { return Some((v, CDim::Num)); }
             if unit == "%" {
                 let ps = self.pct_scale?;
-                return Some((v * (ps / 100.0), if self.require_pct { CDim::Pct } else { CDim::Num }));
+                return Some((v * (ps / 100.0), CDim::Pct));
             }
             if self.allow_angle {
                 return match unit.as_str() {
@@ -883,23 +882,16 @@ fn eval_color_calc(
             Some(lhs)
         }
     }
-    let mut p = P { buf, b, pos: 0, pct_scale, allow_angle, require_pct, env };
+    let mut p = P { buf, b, pos: 0, pct_scale, allow_angle, env };
     let (val, dim) = p.parse_math_fn(0)?;
     p.skip_ws();
     if p.pos != p.b.len() { return None; }
-    let ok = if require_pct {
-        dim == CDim::Pct
-    } else if allow_angle {
-        dim == CDim::Num || dim == CDim::Ang
-    } else {
-        dim == CDim::Num
-    };
-    if !ok { return None; }
-    if val.is_nan() { return Some(0.0); }
+    let is_pct = dim == CDim::Pct;
+    if val.is_nan() { return Some((0.0, is_pct)); }
     if val.is_infinite() {
-        return Some(if allow_angle { 0.0 } else if val.is_sign_positive() { 1e9 } else { -1e9 });
+        return Some((if allow_angle { 0.0 } else if val.is_sign_positive() { 1e9 } else { -1e9 }, is_pct));
     }
-    Some(val)
+    Some((val, is_pct))
 }
 
 fn parse_angle_tok(
@@ -917,7 +909,7 @@ fn parse_angle_tok(
         return Some(Some(v));
     }
     if match_calc_prefix(tok.as_bytes(), 0).is_some() {
-        return eval_color_calc(tok, None, true, false, env).map(Some);
+        return eval_color_calc(tok, None, true, env).map(|(v, _)| Some(v));
     }
     for (suf, mult) in [("turn", 360.0), ("grad", 0.9), ("deg", 1.0)] {
         if low.ends_with(suf) {
@@ -946,7 +938,7 @@ fn parse_channel_tok(
         return Some((Some(v), false));
     }
     if match_calc_prefix(tok.as_bytes(), 0).is_some() {
-        return eval_color_calc(tok, Some(pct_scale), false, false, env).map(|v| (Some(v), false));
+        return eval_color_calc(tok, Some(pct_scale), false, env).map(|(v, p)| (Some(v), p));
     }
     if let Some(num) = tok.strip_suffix('%') {
         return parse_svg_number_strict(num).map(|v| (Some(v * (pct_scale / 100.0)), true));
@@ -1093,7 +1085,9 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
         }
         let try_pct = |t: &str| -> Option<f64> {
             let v = if match_calc_prefix(t.as_bytes(), 0).is_some() {
-                eval_color_calc(t, Some(100.0), false, true, None)?
+                // A sum is cut to 0 to 100 %, not refused.
+                let (v, is_pct) = eval_color_calc(t, Some(100.0), false, None)?;
+                return is_pct.then_some(cut_pct(v));
             } else if let Some(num) = t.strip_suffix('%') {
                 parse_svg_number_strict(num)?
             } else {
@@ -1124,8 +1118,9 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
             (Some(p), Some(q)) => (p, q),
         };
         let total = p1 + p2;
-        if total == 0.0 { return None; }
-        let (w1, w2, alpha_mult) = if total < 100.0 {
+        let (w1, w2, alpha_mult) = if total == 0.0 {
+            (0.5, 0.5, 0.0) // nothing of either: half and half, and transparent
+        } else if total < 100.0 {
             (p1 / total, p2 / total, total / 100.0)
         } else {
             (p1 / total, p2 / total, 1.0)
@@ -1186,10 +1181,9 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
             let c0 = parse_channel_tok(parts[0], 255.0, false, None, None)?;
             let c1 = parse_channel_tok(parts[1], 255.0, false, None, None)?;
             let c2 = parse_channel_tok(parts[2], 255.0, false, None, None)?;
-            let any_calc = (0..3).any(|i| match_calc_prefix(parts[i].as_bytes(), 0).is_some());
             let any_pct = c0.1 || c1.1 || c2.1;
             let all_pct = c0.1 && c1.1 && c2.1;
-            if !any_calc && any_pct && !all_pct { return None; }
+            if any_pct && !all_pct { return None; }
             return Some(CssColor {
                 space: "srgb",
                 c: [c0.0.map(|v| clamp01(v / 255.0)), c1.0.map(|v| clamp01(v / 255.0)), c2.0.map(|v| clamp01(v / 255.0))],
@@ -1199,11 +1193,7 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
         let h = parse_angle_tok(parts[0], false, None, None)?;
         let s_ch = parse_channel_tok(parts[1], 100.0, false, None, None)?;
         let l_ch = parse_channel_tok(parts[2], 100.0, false, None, None)?;
-        if (!s_ch.1 && match_calc_prefix(parts[1].as_bytes(), 0).is_none())
-            || (!l_ch.1 && match_calc_prefix(parts[2].as_bytes(), 0).is_none())
-        {
-            return None;
-        }
+        if !s_ch.1 || !l_ch.1 { return None; }
         // With commas a browser cuts both to 0 to 100 %; with spaces neither has a top (CSS
         // Color 4). Chrome cuts `fill="hsl(120 150% 25%)"` too, and not `style="fill:…"`: left.
         return Some(CssColor {

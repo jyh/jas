@@ -677,13 +677,13 @@ private func c4MatchCalcPrefix(_ b: [UInt8], _ pos: Int) -> (C4CalcFn, Int)? {
     return nil
 }
 
+/// `(value, was percent)`: a percentage is a kind of its own, never added to a number.
 private func c4EvalColorCalc(
     _ raw: String,
     pctScale: Double?,
     allowAngle: Bool,
-    requirePct: Bool,
     env: [String: Double]?
-) -> Double? {
+) -> (Double, Bool)? {
     let s = trimSvgWs(raw)
     let b = Array(s.utf8)
     guard c4MatchCalcPrefix(b, 0) != nil else { return nil }
@@ -788,7 +788,7 @@ private func c4EvalColorCalc(
         if unit.isEmpty { return (v, .num) }
         if unit == "%" {
             guard let ps = pctScale else { return nil }
-            return (v * (ps / 100.0), requirePct ? .pct : .num)
+            return (v * (ps / 100.0), .pct)
         }
         if allowAngle {
             switch unit {
@@ -850,17 +850,13 @@ private func c4EvalColorCalc(
     guard let (val, dim) = parseMathFn(0) else { return nil }
     skipWs()
     guard pos == n else { return nil }
-    let ok: Bool
-    if requirePct { ok = dim == .pct }
-    else if allowAngle { ok = dim == .num || dim == .ang }
-    else { ok = dim == .num }
-    guard ok else { return nil }
-    if val.isNaN { return 0.0 }
+    let isPct = dim == .pct
+    if val.isNaN { return (0.0, isPct) }
     if val.isInfinite {
-        if allowAngle { return 0.0 }
-        return val > 0.0 ? 1e9 : -1e9
+        if allowAngle { return (0.0, isPct) }
+        return (val > 0.0 ? 1e9 : -1e9, isPct)
     }
-    return val
+    return (val, isPct)
 }
 
 private func c4ParseAngleTok(_ tok: String, allowNone: Bool, env: [String: Double]?, envNone: Set<String>?) -> Double?? {
@@ -871,7 +867,7 @@ private func c4ParseAngleTok(_ tok: String, allowNone: Bool, env: [String: Doubl
         return .some(v)
     }
     if c4MatchCalcPrefix(Array(tok.utf8), 0) != nil {
-        return c4EvalColorCalc(tok, pctScale: nil, allowAngle: true, requirePct: false, env: env).map { .some($0) }
+        return c4EvalColorCalc(tok, pctScale: nil, allowAngle: true, env: env).map { .some($0.0) }
     }
     for (suf, mult) in [("turn", 360.0), ("grad", 0.9), ("deg", 1.0)] {
         if low.hasSuffix(suf) {
@@ -892,7 +888,7 @@ private func c4ParseChannelTok(_ tok: String, pctScale: Double, allowNone: Bool,
         return (v, false)
     }
     if c4MatchCalcPrefix(Array(tok.utf8), 0) != nil {
-        return c4EvalColorCalc(tok, pctScale: pctScale, allowAngle: false, requirePct: false, env: env).map { ($0, false) }
+        return c4EvalColorCalc(tok, pctScale: pctScale, allowAngle: false, env: env).map { ($0.0, $0.1) }
     }
     if tok.hasSuffix("%") {
         return parseSvgNumberStrict(String(tok.dropLast())).map { ($0 * (pctScale / 100.0), true) }
@@ -1025,7 +1021,9 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
         func tryPct(_ t: String) -> Double? {
             let v: Double?
             if c4MatchCalcPrefix(Array(t.utf8), 0) != nil {
-                v = c4EvalColorCalc(t, pctScale: 100.0, allowAngle: false, requirePct: true, env: nil)
+                // A sum is cut to 0 to 100 %, not refused.
+                guard let (c, isPct) = c4EvalColorCalc(t, pctScale: 100.0, allowAngle: false, env: nil), isPct else { return nil }
+                return c4CutPct(c)
             } else if t.hasSuffix("%") {
                 v = parseSvgNumberStrict(String(t.dropLast()))
             } else {
@@ -1062,9 +1060,9 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
         case (let p?, let q?): p1 = p; p2 = q
         }
         let total = p1 + p2
-        guard total != 0.0 else { return nil }
-        let w1 = p1 / total
-        let w2 = p2 / total
+        // Nothing of either: half and half, and transparent.
+        let w1 = total == 0.0 ? 0.5 : p1 / total
+        let w2 = total == 0.0 ? 0.5 : p2 / total
         let alphaMult = total < 100.0 ? (total / 100.0) : 1.0
         guard let s1 = c4ConvertColor(col1, to: spOut),
               let s2 = c4ConvertColor(col2, to: spOut) else { return nil }
@@ -1125,10 +1123,9 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
             guard let c0 = c4ParseChannelTok(parts[0], pctScale: 255.0, allowNone: false, env: nil, envNone: nil),
                   let c1 = c4ParseChannelTok(parts[1], pctScale: 255.0, allowNone: false, env: nil, envNone: nil),
                   let c2 = c4ParseChannelTok(parts[2], pctScale: 255.0, allowNone: false, env: nil, envNone: nil) else { return nil }
-            let anyCalc = (0..<3).contains { c4MatchCalcPrefix(Array(parts[$0].utf8), 0) != nil }
             let anyPct = c0.1 || c1.1 || c2.1
             let allPct = c0.1 && c1.1 && c2.1
-            if !anyCalc && anyPct && !allPct { return nil }
+            if anyPct && !allPct { return nil }
             return C4CssColor(
                 space: "srgb",
                 c0: c0.0.map { c4Clamp01($0 / 255.0) },
@@ -1140,11 +1137,7 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
         guard let h = c4ParseAngleTok(parts[0], allowNone: false, env: nil, envNone: nil),
               let sCh = c4ParseChannelTok(parts[1], pctScale: 100.0, allowNone: false, env: nil, envNone: nil),
               let lCh = c4ParseChannelTok(parts[2], pctScale: 100.0, allowNone: false, env: nil, envNone: nil) else { return nil }
-        if (!sCh.1 && c4MatchCalcPrefix(Array(parts[1].utf8), 0) == nil)
-            || (!lCh.1 && c4MatchCalcPrefix(Array(parts[2].utf8), 0) == nil)
-        {
-            return nil
-        }
+        if !sCh.1 || !lCh.1 { return nil }
         // With commas a browser cuts both to 0 to 100 %; with spaces neither has a top (CSS
         // Color 4). Chrome cuts `fill="hsl(120 150% 25%)"` too, and not `style="fill:…"`: left.
         return C4CssColor(

@@ -701,11 +701,11 @@ def _eval_color_calc(
     num_strict: Callable[[str], float | None],
     pct_scale: float | None,
     allow_angle: bool = False,
-    require_pct: bool = False,
     env: dict[str, float] | None = None,
-) -> float | None:
+) -> tuple[float, bool] | None:
     """Evaluate CSS `calc()`/`min()`/`max()`/`clamp()` inside a color channel,
-    angle, or `color-mix()` percentage (with optional relative-color `env`)."""
+    angle, or `color-mix()` percentage (with optional relative-color `env`).
+    Returns `(value, was_percent)`: a percentage is a kind of its own, never added to a number."""
     buf = _trim_ws(raw)
     if _match_calc_prefix(buf, 0) is None:
         return None
@@ -849,7 +849,7 @@ def _eval_color_calc(
         if unit == "%":
             if pct_scale is None:
                 return None
-            return (v * (pct_scale / 100.0), DIM_PCT if require_pct else DIM_NUM)
+            return (v * (pct_scale / 100.0), DIM_PCT)
         if allow_angle:
             if unit == "deg":
                 return (v, DIM_ANG)
@@ -929,22 +929,14 @@ def _eval_color_calc(
     if res is None or pos[0] != n:
         return None
     val, dim = res
-    if require_pct:
-        if dim != DIM_PCT:
-            return None
-    elif allow_angle:
-        if dim not in (DIM_NUM, DIM_ANG):
-            return None
-    else:
-        if dim != DIM_NUM:
-            return None
+    is_pct = dim == DIM_PCT
     if math.isnan(val):
-        return 0.0
+        return (0.0, is_pct)
     if math.isinf(val):
         if allow_angle:
-            return 0.0
-        return 1e9 if val > 0.0 else -1e9
-    return val
+            return (0.0, is_pct)
+        return (1e9 if val > 0.0 else -1e9, is_pct)
+    return (val, is_pct)
 
 
 # ---------------------------------------------------------------------------
@@ -968,7 +960,7 @@ def _parse_angle_tok(
         return (env[low], True)
     if _match_calc_prefix(tok, 0) is not None:
         v = _eval_color_calc(tok, num_strict=num_strict, pct_scale=None, allow_angle=True, env=env)
-        return None if v is None else (v, True)
+        return None if v is None else (v[0], True)
     for suf, mult in (("turn", 360.0), ("grad", 0.9), ("deg", 1.0), ("rad", 180.0 / math.pi)):
         if low.endswith(suf):
             v = num_strict(tok[:-len(suf)])
@@ -994,8 +986,7 @@ def _parse_channel_tok(
             return (None, False)
         return (env[low], False)
     if _match_calc_prefix(tok, 0) is not None:
-        v = _eval_color_calc(tok, num_strict=num_strict, pct_scale=pct_scale, allow_angle=False, env=env)
-        return None if v is None else (v, False)
+        return _eval_color_calc(tok, num_strict=num_strict, pct_scale=pct_scale, env=env)
     if tok.endswith("%"):
         v = num_strict(tok[:-1])
         return None if v is None else (v * (pct_scale / 100.0), True)
@@ -1145,8 +1136,9 @@ def _parse_css_color4_raw(
                 return None if c is None else (c, None)
             def try_pct(t: str) -> float | None:
                 if _match_calc_prefix(t, 0) is not None:
-                    v = _eval_color_calc(t, num_strict=num_strict, pct_scale=100.0, require_pct=True)
-                elif t.endswith("%"):
+                    c = _eval_color_calc(t, num_strict=num_strict, pct_scale=100.0)
+                    return _cut_pct(c[0]) if c is not None and c[1] else None  # a sum is cut to 0 to 100 %, not refused
+                if t.endswith("%"):
                     v = num_strict(t[:-1])
                 else:
                     return None
@@ -1177,7 +1169,7 @@ def _parse_css_color4_raw(
             p2 = 100.0 - p1
         total = p1 + p2
         if total == 0.0:
-            return None
+            alpha_mult, w1, w2 = 0.0, 0.5, 0.5  # nothing of either: half and half, and transparent
         elif total < 100.0:
             alpha_mult = total / 100.0
             w1, w2 = p1 / total, p2 / total
@@ -1258,8 +1250,7 @@ def _parse_css_color4_raw(
             if c0 is None or c1 is None or c2 is None:
                 return None
             has_pct = (c0[1], c1[1], c2[1])
-            has_calc = tuple(_match_calc_prefix(parts[i], 0) is not None for i in range(3))
-            if not any(has_calc) and any(has_pct) and not all(has_pct):
+            if any(has_pct) and not all(has_pct):
                 return None
             assert c0[0] is not None and c1[0] is not None and c2[0] is not None
             return ("srgb", _clamp01(c0[0] / 255.0), _clamp01(c1[0] / 255.0), _clamp01(c2[0] / 255.0), a_val)
@@ -1268,9 +1259,7 @@ def _parse_css_color4_raw(
         l_ch = _parse_channel_tok(parts[2], num_strict, 100.0, False, None)
         if h_res is None or s_ch is None or l_ch is None:
             return None
-        if (not s_ch[1] and _match_calc_prefix(parts[1], 0) is None) or (
-            not l_ch[1] and _match_calc_prefix(parts[2], 0) is None
-        ):
+        if not s_ch[1] or not l_ch[1]:
             return None
         assert h_res[0] is not None and s_ch[0] is not None and l_ch[0] is not None
         # With commas a browser cuts both to 0 to 100 %; with spaces neither has a top (CSS
