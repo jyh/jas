@@ -22,6 +22,12 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — Enter, Tab and a typed digit in a dialog (Windows)
+
+**Affects:** Every dialog of the Windows app that is worked by the keyboard. No saved drawing changes.
+
+**What changed.** Enter in a dialog that had just opened cancelled it, because the focus stood on its close box; the focus is on the dialog itself now, so Enter is its default button and Tab goes to its first control. Tab stopped once a round at a part of the dialog that has no name; it does not now. Tab into a box selects its text, so a 7 typed over a 0 is 7 and not 70, as on the Mac and the web.
+
 ## 2026-12-22 — `letter-spacing` completes joined-script and invisible-character tables (every app)
 
 **Affects:** Saved SVG drawings and text elements with non-zero `letter-spacing` or tracking containing Syriac `U+1DFA`, reversed Arabic/Syriac punctuation (`U+204F`, `U+2E41`), Coptic epact digits (`U+102E1..102FB`), Rumi numerals (`U+10E60..10E7E`), Combining Grapheme Joiner (`U+034F`), Khmer inherent vowels (`U+17B4..17B5`), variation selectors (`U+FE00..FE0F`), or a joiner (`U+200C`/`U+200D`) carrying combining marks.
@@ -30,13 +36,21 @@ here.*
 
 **Pinned by:** `test_fixtures/text_bounds/letter_spacing_graphemes.json` (10 new Chrome-159-verified cases, 50 total, read across Python `test_letter_spacing_follows_grapheme_clusters`, Rust `letter_spacing_follows_grapheme_clusters`, and Swift `letterSpacingFollowsGraphemeClusters`).
 
+## 2026-12-22 — Spaced text breaks optional ligatures on Windows (Windows)
+
+**Affects:** Saved SVG drawings rendered on Windows with non-zero `letter-spacing` or tracking in fonts with standard ligatures (such as `fi` and `ffi` in Calibri, Candara, Constantia, Corbel, Gabriola, and Palatino Linotype).
+
+**What changed.** DirectWrite shaping in `painter/direct2d/text.rs` previously passed no typographic feature list to `GetGlyphs` / `GetGlyphPlacements`, so spaced `ffi` / `fi` remained a single ligature glyph instead of separating into individual letters as in Chrome 159, macOS CoreText, and the PDF exporter. Script runs with non-zero letter-spacing now disable optional ligatures (`liga`, `clig`, `dlig`, `hlig`), while unspaced runs and joined cursive scripts keep their default ligatures and shaping intact.
+
+**Pinned by:** `jas_dioxus::painter::direct2d::text::tests::spaced_ligatures_break_apart_while_unspaced_stay_joined` (Windows Direct2D) and `JasSwift/Tests/Geometry/TextAnchorTests.swift::spacedLigaturesBreakInCoreTextAndMatchChrome` (Mac).
+
 ## 2026-12-22 — Indic and Sinhala virama-joined conjuncts shape, space, turn, and follow paths as one piece (every app)
 
 **Affects:** Saved SVG drawings with Indic or Sinhala conjuncts that a font joins across a virama (`Canonical_Combining_Class == 9`, optionally followed by U+200D ZWJ) while UAX #29 counts them as multiple grapheme clusters — such as Kannada `ಕ್ಷ` / `ಸ್ತ್ರೀ` / `ಕನ್ನಡ`, Tamil `க்ஷ` / `ஸ்ரீ`, Gurmukhi `ਸ੍ਰੀ`, and Sinhala `ශ්‍රී` / `ක්‍ෂ` — when drawn on a `<textPath>`, rotated, underlined while rotated, or given `letter-spacing`.
 
 **What changed.** Previously, those conjuncts were split at UAX #29 grapheme boundaries: on a path or under per-glyph rotation each piece was placed and turned separately, `letter_widths` could assign a negative advance to the leading virama cluster or drift on 3-cluster conjuncts (`ಸ್ತ್ರೀ`), and `letter-spacing` was added two or three times where Chrome adds it once. Two clusters are now one letter when the first ends in a virama (a joiner after it aside), the script lets the two join (Tamil `க்ஷ`, `ஸ்ரீ` and `ஶ்ரீ` alone; Sinhala with a joiner; Gurmukhi letters that have a form below; Thai, Lao, Tibetan U+0F84 and Myanmar U+103A never), and the font makes one sign of them: together they are not as wide as the two apart, by more than a thousandth. A pair that a font only sets closer (Tamil `ச்ச`), unjoined pairs (Tamil `க்க`, `த்த`, `ம்ப`; Sinhala `ස්ක`, `ම්ප`) and ZWNJ-separated pairs (`क्‌ष`) remain separate, and font-independent caret boundaries (UAX #29 `cluster_ends`) do not change.
 
-**Pinned by:** `test_fixtures/text_bounds/virama_joined_clusters.json` (20 cases measured in Chrome 159, three with made-up widths, and five texts cut into ranges, read by `workspace_interpreter/tests/test_text_anchor_codec.py::test_virama_joined_clusters_corpus`, `jas_dioxus::cross_language_test::tests::virama_joined_clusters_corpus`, and `JasSwift/Tests/Geometry/TextAnchorTests.swift::viramaJoinedClustersCorpus`).
+**Pinned by:** `test_fixtures/text_bounds/virama_joined_clusters.json` (24 cases measured in Chrome 159, three with made-up widths, and five texts cut into ranges, read by `workspace_interpreter/tests/test_text_anchor_codec.py::test_virama_joined_clusters_corpus`, `jas_dioxus::cross_language_test::tests::virama_joined_clusters_corpus`, and `JasSwift/Tests/Geometry/TextAnchorTests.swift::viramaJoinedClustersCorpus`).
 
 ## 2026-12-22 — A letter that a change of style cuts in two is one letter on the Mac (Mac)
 

@@ -48,14 +48,16 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFont, IDWriteFont3, IDWriteFontCollection,
     IDWriteFontFace, IDWriteFontFallback, IDWriteNumberSubstitution, IDWriteTextAnalysisSink,
     IDWriteTextAnalysisSink_Impl, IDWriteTextAnalysisSource, IDWriteTextAnalysisSource_Impl,
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_GLYPH_OFFSET, DWRITE_LINE_BREAKPOINT, DWRITE_SCRIPT_ANALYSIS,
-    DWRITE_SHAPING_GLYPH_PROPERTIES, DWRITE_SHAPING_TEXT_PROPERTIES,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES,
+    DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, DWRITE_FONT_FEATURE_TAG_HISTORICAL_LIGATURES,
+    DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, DWRITE_GLYPH_OFFSET, DWRITE_LINE_BREAKPOINT,
+    DWRITE_SCRIPT_ANALYSIS, DWRITE_SHAPING_GLYPH_PROPERTIES, DWRITE_SHAPING_TEXT_PROPERTIES,
     DWRITE_FONT_SIMULATIONS, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_OBLIQUE,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_GLYPH_RUN, DWRITE_MEASURING_MODE_NATURAL, DWRITE_READING_DIRECTION,
-    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_TYPOGRAPHIC_FEATURES,
 };
 use windows_numerics::Vector2;
 
@@ -541,6 +543,29 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
     for (at, length, script) in scripts {
         let part = &text[at as usize..(at + length) as usize];
         let n = part.len();
+        // Row 716: when a script run carries letter-spacing, disable optional ligatures
+        // (liga, clig, dlig, hlig) just as Chrome (CSS Text 3 §8.2) and CoreText
+        // (.ligature = 0) do, so spaced "ffi"/"fi" breaks into separate glyphs instead
+        // of keeping one ligature glyph. Unspaced runs and joined cursive scripts
+        // (where `after` is all 0.0) pass no feature list and keep their default shaping.
+        let mut no_ligs = [
+            DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, parameter: 0 },
+            DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, parameter: 0 },
+            DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, parameter: 0 },
+            DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_HISTORICAL_LIGATURES, parameter: 0 },
+        ];
+        let feat_set = DWRITE_TYPOGRAPHIC_FEATURES {
+            features: no_ligs.as_mut_ptr(),
+            featureCount: no_ligs.len() as u32,
+        };
+        let feat_ptr: *const DWRITE_TYPOGRAPHIC_FEATURES = &feat_set;
+        let range_len = n as u32;
+        let spaced = after[at as usize..][..n].iter().any(|&more| more != 0.0);
+        let (feats, feat_lens, feat_ranges) = if spaced {
+            (Some(&feat_ptr as *const _), Some(&range_len as *const u32), 1u32)
+        } else {
+            (None, None, 0u32)
+        };
         // DirectWrite's own advice for the first guess; a face that makes more glyphs
         // than that says so, and is asked again with room for four to a letter.
         let mut room = n * 3 / 2 + 16;
@@ -549,7 +574,7 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
             let (mut glyphs, mut glyph_props, mut count) = (vec![0u16; room], vec![DWRITE_SHAPING_GLYPH_PROPERTIES::default(); room], 0u32);
             let got = unsafe {
                 analyzer.GetGlyphs(PCWSTR(part.as_ptr()), n as u32, face, false, false, &script, PCWSTR(locale.as_ptr()),
-                    None::<&IDWriteNumberSubstitution>, None, None, 0, room as u32,
+                    None::<&IDWriteNumberSubstitution>, feats, feat_lens, feat_ranges, room as u32,
                     cluster.as_mut_ptr(), props.as_mut_ptr(), glyphs.as_mut_ptr(), glyph_props.as_mut_ptr(), &mut count)
             };
             match got {
@@ -562,7 +587,7 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
         unsafe {
             analyzer.GetGlyphPlacements(PCWSTR(part.as_ptr()), cluster.as_ptr(), props.as_mut_ptr(), n as u32,
                 glyphs.as_ptr(), glyph_props.as_ptr(), count as u32, face, size as f32, false, false, &script,
-                PCWSTR(locale.as_ptr()), None, None, 0, advances.as_mut_ptr(), offsets.as_mut_ptr())?;
+                PCWSTR(locale.as_ptr()), feats, feat_lens, feat_ranges, advances.as_mut_ptr(), offsets.as_mut_ptr())?;
         }
         out.glyphs.extend(&glyphs[..count]);
         // On the last glyph of what the face made of the unit it stands after, for an
@@ -943,6 +968,58 @@ mod tests {
             (g.x - (measure(&upto) - measure(&chars[*i].to_string()))).abs() > 0.01
         }).map(|(i, g)| (chars[i], g.x)).collect();
         assert!(glyphs.len() == chars.len() && wrong.is_empty(), "{} glyphs; wrong: {wrong:?}", glyphs.len());
+    }
+
+    /// ⭐ ROW 716 (Windows half): spaced text disables optional ligatures (`liga`, `clig`,
+    /// `dlig`, `hlig`) in DirectWrite shaping so `ffi` / `fi` in Calibri, Candara,
+    /// Constantia, Corbel, Gabriola, and Palatino Linotype break into 3 / 2 separate glyphs
+    /// (matching Chrome 159 and CoreText), while unspaced text keeps its ligatures and
+    /// joined cursive scripts (whose `after` is all 0.0) stay untouched.
+    #[test]
+    fn spaced_ligatures_break_apart_while_unspaced_stay_joined() {
+        for family in ["Calibri", "Candara", "Constantia", "Corbel", "Gabriola", "Palatino Linotype"] {
+            let faces = Resolved::new(&parse_font_spec(family)).expect(family);
+            for (word, want_spaced_glyphs) in [("ffi", 3usize), ("fi", 2usize)] {
+                let plain = faces.set(word, 40.0, 0.0).expect("unspaced");
+                let plain_glyphs: usize = plain.iter().map(|(_, p)| p.glyphs.len()).sum();
+                assert_eq!(
+                    plain_glyphs, 1,
+                    "{family} {word} unspaced must stay a single ligature glyph (got {plain_glyphs})"
+                );
+
+                let spaced = faces.set(word, 40.0, 5.0).expect("spaced");
+                let spaced_glyphs: usize = spaced.iter().map(|(_, p)| p.glyphs.len()).sum();
+                assert_eq!(
+                    spaced_glyphs, want_spaced_glyphs,
+                    "{family} {word} spaced by 5 must break into {want_spaced_glyphs} glyphs (got {spaced_glyphs})"
+                );
+
+                let spaced_adv: f64 = spaced.iter().flat_map(|(_, p)| &p.advances).map(|&a| a as f64).sum();
+                let plain_adv: f64 = plain.iter().flat_map(|(_, p)| &p.advances).map(|&a| a as f64).sum();
+                assert!(
+                    spaced_adv > plain_adv + (want_spaced_glyphs as f64 - 0.5) * 5.0,
+                    "{family} {word} spaced advance {spaced_adv:.2} too narrow vs unspaced {plain_adv:.2}"
+                );
+                for (_, p) in &spaced {
+                    assert!(
+                        p.advances.iter().all(|&a| a > 5.0),
+                        "{family} {word} every separated glyph must carry its own advance + spacing: {:?}",
+                        p.advances
+                    );
+                }
+            }
+        }
+
+        // Mixed joined-script + Latin: spacing breaks `ffi` into 3 glyphs while leaving
+        // the Arabic script run (`after == 0.0`) with its exact unspaced glyphs and advances.
+        let faces = Resolved::new(&parse_font_spec("Calibri")).expect("Calibri");
+        let ar_plain = faces.set("سلام", 40.0, 0.0).expect("arabic plain");
+        let ar_spaced = faces.set("سلام", 40.0, 5.0).expect("arabic spaced");
+        assert_eq!(ar_plain.len(), ar_spaced.len());
+        for ((_, a), (_, b)) in ar_plain.iter().zip(&ar_spaced) {
+            assert_eq!(a.glyphs, b.glyphs, "Arabic glyphs must not change when spaced");
+            assert_eq!(a.advances, b.advances, "Arabic advances must not change when spaced");
+        }
     }
 }
 
