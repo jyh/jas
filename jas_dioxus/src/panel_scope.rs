@@ -1286,7 +1286,8 @@ mod tests {
             let v = crate::interpreter::bind_values::bind_values(spec, &scope(recent));
             let arr = v.as_array().unwrap().clone();
             let slots = arr.iter().filter(|r| {
-                r["id"].as_str().is_some_and(|s| s.starts_with("cp_recent_"))
+                // A slot has a second row, its `bind.disabled` (row 752).
+                r["key"] == "bind.color" && r["id"].as_str().is_some_and(|s| s.starts_with("cp_recent_"))
             }).count();
             (arr.len(), slots)
         };
@@ -1308,7 +1309,7 @@ mod tests {
         let value_of = |recent: Vec<String>| -> String {
             let v = crate::interpreter::bind_values::bind_values(spec, &scope(recent));
             v.as_array().unwrap().iter()
-                .find(|r| r["id"] == "cp_recent_0")
+                .find(|r| r["id"] == "cp_recent_0" && r["key"] == "bind.color")
                 .expect("the first recent slot")["value"].as_str().unwrap().to_string()
         };
         assert_ne!(

@@ -698,6 +698,7 @@ struct StdGradientDef {
     let userSpace: Bool
     let attrs: [String: String]
     let stops: [GradientStop]
+    let rawColors: [Color]
 }
 
 /// The standard gradients of the import in progress, by `id`, plus the root
@@ -746,6 +747,7 @@ func collectStdGradients(
         if tag == "linearGradient" || tag == "radialGradient",
            let id = node.said("id") {
             var stops: [GradientStop] = []
+            var rawColors: [Color] = []
             var prevOff = 0.0
             for case let c as XMLElement in node.children ?? [] where c.localName == "stop" {
                 let raw = c.attribute(forName: "offset")?.stringValue ?? "0"
@@ -753,7 +755,9 @@ func collectStdGradients(
                 prevOff = off
                 let stopCur = nodeCurrentColor(c, hereColor)
                 let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
-                let opacity = min(max(attrF(c, "stop-opacity", 1), 0), 1) * colorAlpha
+                let so = c.attribute(forName: "stop-opacity")?.stringValue.flatMap(parseCssAlpha) ?? 1.0
+                let opacity = min(max(so, 0), 1) * colorAlpha
+                rawColors.append(color)
                 stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
                                           location: off * 100, midpointToNext: 50))
             }
@@ -761,7 +765,7 @@ func collectStdGradients(
             for a in node.attributes ?? [] { if let n = a.name, let v = a.stringValue { attrs[n] = v } }
             out[id] = StdGradientDef(radial: tag == "radialGradient",
                                      userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
-                                     attrs: attrs, stops: stops)
+                                     attrs: attrs, stops: stops, rawColors: rawColors)
         }
         if let kids = node.children {
             for child in kids.reversed() {
@@ -797,18 +801,22 @@ func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     for (id, own) in found {
         var attrs = own.attrs
         var stops = own.stops
+        var rawColors = own.rawColors
         var seen: Set<String> = [id]
         var next = hrefOf(own)
         while let target = next, seen.insert(target).inserted, let anc = found[target] {
             for k in stdGradientInherited where attrs[k] == nil {
                 if let v = anc.attrs[k] { attrs[k] = v }
             }
-            if stops.isEmpty { stops = anc.stops }
+            if stops.isEmpty {
+                stops = anc.stops
+                rawColors = anc.rawColors
+            }
             next = hrefOf(anc)
         }
         resolved[id] = StdGradientDef(radial: own.radial,
                                       userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
-                                      attrs: attrs, stops: stops)
+                                      attrs: attrs, stops: stops, rawColors: rawColors)
     }
     found = resolved
 }
@@ -886,20 +894,20 @@ private func hasEmptyObjectBBox(_ elem: Element) -> Bool {
     }
 }
 
-private func stdGradientStopSolid(_ stop: GradientStop) -> (Color, Double)? {
-    guard let c = parseColor(stop.color) else { return nil }
+private func stdGradientStopSolid(_ stop: GradientStop, _ rawColor: Color? = nil) -> (Color, Double)? {
+    guard let c = rawColor ?? parseColor(stop.color) else { return nil }
     return (c, stop.opacity / 100.0)
 }
 
 /// Unpremultiplied per-channel trapezoidal average of a gradient ramp over
 /// `[0, 1]` (Chrome 159 / Skia rule for `spreadMethod="repeat"|"reflect"` on a
 /// zero-length linear vector or zero/negative-radius radial gradient, row 740).
-private func stdGradientAverageSolid(_ stops: [GradientStop]) -> (Color, Double)? {
+private func stdGradientAverageSolid(_ stops: [GradientStop], _ rawColors: [Color] = []) -> (Color, Double)? {
     var pts: [(Double, Double, Double, Double, Double)] = []
     pts.reserveCapacity(stops.count)
     var prevT = 0.0
-    for s in stops {
-        guard let c = parseColor(s.color) else { return nil }
+    for (idx, s) in stops.enumerated() {
+        guard let c = (idx < rawColors.count ? rawColors[idx] : parseColor(s.color)) else { return nil }
         let (r, g, b, _) = c.toRgba()
         let a = s.opacity / 100.0
         let t = min(1.0, max(prevT, s.location / 100.0))
@@ -937,7 +945,7 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
     if abs(own.a * own.d - own.b * own.c) <= 1e-12 { return .fallback }
     if def.stops.isEmpty { return .empty }
     if def.stops.count == 1 {
-        if let (c, a) = stdGradientStopSolid(def.stops[0]) { return .solid(c, a) }
+        if let (c, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .solid(c, a) }
         return .empty
     }
     let (vpW, vpH) = SvgStdGradients.viewportPt
@@ -960,10 +968,12 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
     }
     func degenerateSolid() -> StdGradientPaint {
         if spread == .pad {
-            if let last = def.stops.last, let (c, a) = stdGradientStopSolid(last) { return .solid(c, a) }
+            let rawLast = def.rawColors.count == def.stops.count ? def.rawColors.last : nil
+            if let last = def.stops.last, let (c, a) = stdGradientStopSolid(last, rawLast) { return .solid(c, a) }
             return .empty
         }
-        if let (c, a) = stdGradientAverageSolid(def.stops) { return .solid(c, a) }
+        let raws = def.rawColors.count == def.stops.count ? def.rawColors : []
+        if let (c, a) = stdGradientAverageSolid(def.stops, raws) { return .solid(c, a) }
         return .empty
     }
     if !def.radial {
@@ -974,7 +984,7 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
         let vy = gy1 - gy0
         if vx * vx + vy * vy <= 0 { return degenerateSolid() }
         guard let bbox = bbox else {
-            if let (c, a) = stdGradientStopSolid(def.stops[0]) { return .firstStop(c, a) }
+            if let (c, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .firstStop(c, a) }
             return .empty
         }
         let (bx, by, bw, bh) = bbox
@@ -1045,7 +1055,7 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
     }
     if r <= 0 { return degenerateSolid() }
     guard let (bx, by, bw, bh) = bbox else {
-        if let (col, a) = stdGradientStopSolid(def.stops[0]) { return .firstStop(col, a) }
+        if let (col, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .firstStop(col, a) }
         return .empty
     }
     let m: Transform = def.userSpace
@@ -1424,9 +1434,12 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
               let v = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return parseGradient(v)
     }
-    func standard(_ key: String, _ e: Element) -> (StdGradientPaint, String)? {
+    func standard(_ key: String, _ e: Element, textNoSlot: Bool = false) -> (StdGradientPaint, String)? {
         guard let raw = node.attribute(forName: key)?.stringValue, let id = paintUrlId(raw),
               let def = SvgStdGradients.defs[id] else { return nil }
+        if textNoSlot {
+            return (resolveStdGradient(def, nil, emptyObb: false), raw)
+        }
         return (resolveStdGradient(def, gradientBBox(e), emptyObb: hasEmptyObjectBBox(e)), raw)
     }
     var out = elem
@@ -1452,7 +1465,7 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
     }
     if let g = read("jas:stroke-gradient") {
         out = withStrokeGradient(out, strokeGradient: g)
-    } else if let (paint, raw) = standard("stroke", out) {
+    } else if let (paint, raw) = standard("stroke", out, textNoSlot: isText) {
         switch paint {
         case .gradient(let g):
             out = withStrokeGradient(out, strokeGradient: g)
@@ -2614,7 +2627,13 @@ private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     if val.trimmingCharacters(in: .whitespaces).lowercased() == "none" {
         return .noFill
     }
-    return parseTextFill(node).map { .paint($0) }
+    if let fill = parseTextFill(node) {
+        return .paint(fill)
+    }
+    if paintUrlId(val) != nil && isValidSvgPaintValue(val) {
+        return .noFill
+    }
+    return nil
 }
 
 private func parseTspan(_ node: XMLElement) -> [Tspan] {

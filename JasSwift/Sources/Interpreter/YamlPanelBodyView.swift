@@ -2208,8 +2208,13 @@ struct YamlElementView: View {
         // color, double_click opens the Swatch Options dialog).
         // Without these gestures the swatch is a static rectangle.
         let behaviors = element["behavior"] as? [[String: Any]] ?? []
-        let hasClick = behaviors.contains { ($0["event"] as? String) == "click" }
+        let hasClick = behaviors.contains { ($0["event"] as? String ?? "click") == "click" }
         let hasDouble = behaviors.contains { ($0["event"] as? String) == "double_click" }
+        // Row 752: a swatch with a click of its own is a button, for the keys
+        // and for VoiceOver as for the mouse; one that is disabled now (an
+        // empty slot of recent colours) is no Tab stop and does nothing.
+        let button = swatchIsButton(element)
+        let dead = button && !swatchIsStop(element, context: context)
         // A no-paint swatch draws WHITE so the red diagonal reads against a
         // clean background — ``swatchFaceColor``, Rust's `swatch_face_color`.
         // `nil` means paint nothing (an empty slot's transparent face).
@@ -2257,6 +2262,7 @@ struct YamlElementView: View {
                     onSingle: { handleWidgetClick() },
                     onDouble: { handleBehaviorClick(eventName: "double_click") }
                 ))
+                .swatchButton(button, dead: dead) { handleWidgetClick() }
         } else if hasDouble {
             swatch
                 .contentShape(Rectangle())
@@ -2265,6 +2271,7 @@ struct YamlElementView: View {
             swatch
                 .contentShape(Rectangle())
                 .onTapGesture { handleWidgetClick() }
+                .swatchButton(button, dead: dead) { handleWidgetClick() }
         } else {
             swatch
         }
@@ -4192,6 +4199,22 @@ extension View {
         if let name {
             self.accessibilityLabel(name).accessibilityAddTraits(.isButton)
                 .accessibilityAction { action() }
+        } else {
+            self
+        }
+    }
+
+    /// Row 752: a colour swatch that is a button (`swatchIsButton`): a Tab
+    /// stop that Space presses, a button to an assistive client, which can
+    /// press it too. A dead one (its `bind.disabled` is true) takes no focus,
+    /// no key and no tap, and looks the same: a shape is not dimmed.
+    @ViewBuilder
+    func swatchButton(_ button: Bool, dead: Bool, press: @escaping () -> Void) -> some View {
+        if button {
+            self.buttonKeyPress(press)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { press() }
+                .disabled(dead)
         } else {
             self
         }

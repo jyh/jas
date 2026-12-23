@@ -7785,20 +7785,31 @@ fn render_color_swatch(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     let face = swatch_face_color(&color, explicit_none);
     let style = swatch_style(size, face, border, hollow, &z_style, &extra_style);
 
-    let on_click = build_click_handler(el, ctx, rctx);
-    let on_dblclick = build_dblclick_handler(el, ctx, rctx);
+    // Row 752: a swatch with a `click` of its own is a button, for the keys and
+    // for a screen reader as for the mouse; one that is disabled now (an empty
+    // slot of recent colours) is no Tab stop and does nothing. Any other
+    // swatch is a picture.
+    let button = super::swatch_press::is_button(el);
+    let stop = super::swatch_press::is_stop(el, ctx);
+    let dead = button && !stop;
+    let on_click = if dead { None } else { build_click_handler(el, ctx, rctx) };
+    let on_dblclick = if dead { None } else { build_dblclick_handler(el, ctx, rctx) };
+    let mut on_key = activate_on_enter_or_space(id.clone());
 
     // The diagonal goes in via dangerous_inner_html: Dioxus rsx! emits SVG tags
     // into the HTML namespace by default and the browser would ignore them.
     rsx! {
         div {
             id: "{id}",
-            role: "img",
+            role: if button { "button" } else { "img" },
             "aria-label": ax_name.clone(),
-            class: "jas-swatch-tile",
+            "aria-disabled": dead.then_some("true"),
+            class: if stop { "jas-focusable jas-swatch-tile" } else { "jas-swatch-tile" },
+            tabindex: stop.then_some("0"),
             style: "{style}",
             onclick: move |evt| { if let Some(ref h) = on_click { h.call(evt); } },
             ondoubleclick: move |evt| { if let Some(ref h) = on_dblclick { h.call(evt); } },
+            onkeydown: move |evt| { if stop { on_key(evt); } },
             if is_none {
                 div {
                     style: "position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;",

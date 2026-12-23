@@ -1940,10 +1940,31 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
     return here
 
 
+def _paint_current_color_url(val: str) -> str | None:
+    """The part of a paint before ``currentColor``: ``""`` for the word alone,
+    ``url(#id)`` where it is the fallback, ``None`` where it is not said."""
+    head, word = val.strip()[:-12], val.strip()[-12:]
+    if word.lower() != "currentcolor":
+        return None
+    head = head.strip()
+    return head if not head or (head.lower().startswith("url(") and head.find(")") == len(head) - 1) else None
+
+
+def _paint_uses_current_color(val: str) -> bool:
+    return _paint_current_color_url(val) is not None
+
+
+def _resolve_paint_current_color(val: str, current: str) -> str:
+    url = _paint_current_color_url(val)
+    if url is None:
+        return val
+    return f"{url} {current}" if url else current
+
+
 def _effective_paint(here: dict[str, str], prop: str, default: str | None) -> str | None:
     val = here.get(prop, default)
-    if val is not None and val.strip().lower() == "currentcolor":
-        return here.get("color", "rgb(0,0,0)")
+    if val is not None:
+        return _resolve_paint_current_color(val, here.get("color", "rgb(0,0,0)"))
     return val
 
 
@@ -2283,6 +2304,7 @@ def _collect_std_gradients(
             gid = node.get("id")
             if gid:
                 stops: list[GradientStop] = []
+                raw_colors: list[RgbColor] = []
                 prev_off = 0.0
                 for c in node:
                     if _strip_ns(c.tag) != "stop":
@@ -2293,10 +2315,13 @@ def _collect_std_gradients(
                     stop_cur = _node_current_color_rgb(c, here_color)
                     c_style = _inline_style_map(c)
                     sc_raw = c_style.get("stop-color", c.get("stop-color"))
-                    so_raw = c_style.get("stop-opacity", c.get("stop-opacity"))
+                    so = _parse_css_alpha(c_style["stop-opacity"]) if "stop-opacity" in c_style else None
+                    if so is None and c.get("stop-opacity") is not None:
+                        so = _parse_css_alpha(c.get("stop-opacity") or "")
                     col, col_alpha = _resolve_stop_color(sc_raw, stop_cur)
                     r, g, b, _ = col.to_rgba()
-                    op = min(max(_safe_float(so_raw, 1.0), 0.0), 1.0) * col_alpha
+                    op = (min(max(so, 0.0), 1.0) if so is not None else 1.0) * col_alpha
+                    raw_colors.append(RgbColor(r, g, b))
                     stops.append(GradientStop(
                         color=_rgb_to_hex(r, g, b),
                         location=off * 100.0,
@@ -2314,6 +2339,7 @@ def _collect_std_gradients(
                     "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
                     "attrs": attrs,
                     "stops": stops,
+                    "raw_colors": raw_colors,
                 }
         children = list(node)
         for child in reversed(children):
@@ -2331,6 +2357,7 @@ def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
     for gid, own in found.items():
         attrs = dict(own["attrs"])
         stops = list(own["stops"])
+        raw_colors = list(own.get("raw_colors", []))
         seen = {gid}
         nxt = _href_of(own)
         while nxt is not None:
@@ -2345,12 +2372,14 @@ def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
                     attrs[k] = anc["attrs"][k]
             if not stops:
                 stops = list(anc["stops"])
+                raw_colors = list(anc.get("raw_colors", []))
             nxt = _href_of(anc)
         resolved[gid] = {
             "radial": own["radial"],
             "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
             "attrs": attrs,
             "stops": stops,
+            "raw_colors": raw_colors,
         }
     found.clear()
     found.update(resolved)
@@ -2497,21 +2526,24 @@ def _has_empty_object_bbox(elem: Element) -> bool:
     return False
 
 
-def _std_gradient_stop_solid(stop: GradientStop) -> tuple[RgbColor, float] | None:
-    c = _parse_color(stop.color)
+def _std_gradient_stop_solid(stop: GradientStop, raw_color: RgbColor | None = None) -> tuple[RgbColor, float] | None:
+    c = raw_color if raw_color is not None else _parse_color(stop.color)
     if c is None:
         return None
     return (c, stop.opacity / 100.0)
 
 
-def _std_gradient_average_solid(stops: list[GradientStop]) -> tuple[RgbColor, float] | None:
+def _std_gradient_average_solid(
+    stops: list[GradientStop],
+    raw_colors: list[RgbColor] | None = None,
+) -> tuple[RgbColor, float] | None:
     """Unpremultiplied per-channel trapezoidal average of a gradient ramp over
     `[0, 1]` (Chrome 159 / Skia rule for `spreadMethod="repeat"|"reflect"` on a
     zero-length linear vector or zero/negative-radius radial gradient, row 740)."""
     parsed: list[tuple[float, float, float, float, float]] = []
     prev_t = 0.0
-    for s in stops:
-        c = _parse_color(s.color)
+    for idx_s, s in enumerate(stops):
+        c = raw_colors[idx_s] if (raw_colors is not None and idx_s < len(raw_colors)) else _parse_color(s.color)
         if c is None:
             return None
         r, g, b, _ = c.to_rgba()
@@ -2573,10 +2605,11 @@ def _resolve_std_gradient(
         return ("fallback", None)
 
     stops = defn["stops"]
+    raw_colors = defn.get("raw_colors") or []
     if not stops:
         return ("empty", None)
     if len(stops) == 1:
-        sol = _std_gradient_stop_solid(stops[0])
+        sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
         return ("solid", sol) if sol is not None else ("empty", None)
 
     vp_w, vp_h = _ACTIVE_VIEWPORT_PT
@@ -2602,9 +2635,9 @@ def _resolve_std_gradient(
 
     def _degenerate_solid() -> tuple[str, object]:
         sol = (
-            _std_gradient_stop_solid(stops[-1])
+            _std_gradient_stop_solid(stops[-1], raw_colors[-1] if len(raw_colors) == len(stops) else None)
             if spread == SpreadMethod.PAD
-            else _std_gradient_average_solid(stops)
+            else _std_gradient_average_solid(stops, raw_colors if len(raw_colors) == len(stops) else None)
         )
         return ("solid", sol) if sol is not None else ("empty", None)
 
@@ -2624,7 +2657,7 @@ def _resolve_std_gradient(
         if vx * vx + vy * vy <= 0.0:
             return _degenerate_solid()
         if bbox is None:
-            sol = _std_gradient_stop_solid(stops[0])
+            sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
             return ("first_stop", sol) if sol is not None else ("empty", None)
         bx, by, bw, bh = bbox
         a = own if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
@@ -2684,7 +2717,7 @@ def _resolve_std_gradient(
     if r <= 0.0:
         return _degenerate_solid()
     if bbox is None:
-        sol = _std_gradient_stop_solid(stops[0])
+        sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
         return ("first_stop", sol) if sol is not None else ("empty", None)
     bx, by, bw, bh = bbox
     m = own if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
@@ -2761,16 +2794,20 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
     bbox: tuple[float, float, float, float] | None = None
     empty_obb: bool | None = None
 
-    def _std(prop: str) -> tuple[str, object, str] | None:
+    def _std(prop: str, text_no_slot: bool = False) -> tuple[str, object, str] | None:
         nonlocal bbox, empty_obb
         if not _ACTIVE_STD_GRADIENTS:
             return None
         raw = here.get(prop)
         if not raw:
             return None
+        raw = _resolve_paint_current_color(raw, here.get("color", "rgb(0,0,0)"))
         gid = _paint_url_id(raw)
         if not gid or gid not in _ACTIVE_STD_GRADIENTS:
             return None
+        if text_no_slot:
+            kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
+            return (kind, payload, raw)
         if bbox is None:
             bbox = _gradient_bbox(elem)
             empty_obb = _has_empty_object_bbox(elem)
@@ -2798,13 +2835,13 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
         if sg is not None:
             elem = with_stroke_gradient(elem, sg)
         else:
-            res = _std("stroke")
+            res = _std("stroke", text_no_slot=is_text)
             if res is not None:
                 kind, payload, raw = res
                 if kind == "gradient":
                     if not is_text:
                         elem = with_stroke_gradient(elem, payload)
-                elif kind == "solid" and payload is not None:
+                elif kind in ("solid", "first_stop") and payload is not None:
                     c, stop_alpha = payload
                     st = getattr(elem, "stroke", None)
                     if st is not None:
@@ -3230,6 +3267,8 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
         tspan_fill = "none"
     else:
         tspan_fill = _parse_text_fill(node)
+        if tspan_fill is None and _paint_url_id(raw_fill) is not None and _is_valid_paint_value(raw_fill):
+            tspan_fill = "none"
     font_family = node.get("font-family")
     if font_family is not None:
         font_family = _family_from_css(font_family)
@@ -7722,8 +7761,8 @@ def _settle_write_named(
         v = named.get(p)
         if v is None:
             node.attrib.pop(p, None)
-        elif v.lower() == "currentcolor":
-            node.attrib[p] = current
+        elif _paint_uses_current_color(v):
+            node.attrib[p] = _resolve_paint_current_color(v, current)
         else:
             node.attrib[p] = (
                 _resolve_stroke_pct(p, v, diagonal, font, root_font, root_vw, root_vh)
@@ -7949,7 +7988,7 @@ def _open_uses(root: ET.Element) -> bool:
                     v_s = val.strip()
                     if (
                         v_s not in _SETTLE_TAKES
-                        and v_s.lower() != "currentcolor"
+                        and not _paint_uses_current_color(v_s)
                         and (prop not in ("fill", "stroke") or _is_valid_paint_value(val))
                     ):
                         said |= 1 << bit_idx
@@ -8618,8 +8657,8 @@ def _settle_paint_of(named: dict[str, str], diagonal: float = math.nan, here: _S
     for p in _SETTLE_PAINT_PROPS:
         v = named.get(p)
         if v is not None:
-            if v.lower() == "currentcolor":
-                paint[p] = color
+            if _paint_uses_current_color(v):
+                paint[p] = _resolve_paint_current_color(v, color)
             else:
                 known = here is not None and math.isfinite(diagonal)
                 paint[p] = _resolve_stroke_pct(p, v, diagonal, here.font, here.root_font, here.root_vw, here.root_vh) if known else v

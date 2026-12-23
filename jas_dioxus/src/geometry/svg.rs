@@ -852,7 +852,10 @@ fn collect_std_gradients(
                             c.attrs.get("stop-color").map(String::as_str),
                             stop_cur,
                         );
-                        let opacity = get_f(c, "stop-opacity", 1.0).clamp(0.0, 1.0) * color_alpha;
+                        let opacity = c.attrs.get("stop-opacity")
+                            .and_then(|v| parse_css_alpha(v))
+                            .unwrap_or(1.0)
+                            .clamp(0.0, 1.0) * color_alpha;
                         GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
                                        midpoint_to_next: 50.0 }
                     })
@@ -1116,12 +1119,18 @@ fn resolve_std_gradient(
         let mid_y = (q0.1 + q1.1) / 2.0;
         let parent = (mid_x - side / 2.0, mid_y - side / 2.0, side, side);
         let half_line = bw.hypot(bh) / 2.0;
+        let quantize_stop = |s: &GradientStop| {
+            let (r, g, b, _) = s.color.to_rgba();
+            let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0;
+            GradientStop { color: Color::rgb(q(r), q(g), q(b)), ..*s }
+        };
+        let q_stops: Vec<GradientStop> = def.stops.iter().map(quantize_stop).collect();
         let (placed, spread_method) = if spread == SpreadMethod::Pad || half_line <= 0.0 {
-            (crate::algorithms::gradient_remap::remap_linear_stops(&def.stops, angle, parent, bbox), SpreadMethod::Pad)
+            (crate::algorithms::gradient_remap::remap_linear_stops(&q_stops, angle, parent, bbox), SpreadMethod::Pad)
         } else {
             let centre = (bx + bw / 2.0) * ux + (by + bh / 2.0) * uy;
             let at = |s: f64| 50.0 * ((s - centre) / half_line + 1.0);
-            crate::algorithms::gradient_spread::spread_linear(&def.stops, spread, at(s0), at(s1))
+            crate::algorithms::gradient_spread::spread_linear(&q_stops, spread, at(s0), at(s1))
         };
         let stops = placed
             .into_iter()
@@ -1156,7 +1165,12 @@ fn resolve_std_gradient(
     } else {
         Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by }.multiply(&own)
     };
-    let mut g = Gradient { gtype: GradientType::Radial, stops: def.stops.clone(), spread_method: spread, ..Gradient::default() };
+    let q_stops: Vec<GradientStop> = def.stops.iter().map(|s| {
+        let (r, g, b, _) = s.color.to_rgba();
+        let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0;
+        GradientStop { color: Color::rgb(q(r), q(g), q(b)), ..*s }
+    }).collect();
+    let mut g = Gradient { gtype: GradientType::Radial, stops: q_stops, spread_method: spread, ..Gradient::default() };
     // One length of a radial that goes on ends at its last stop.
     if spread != SpreadMethod::Pad && let Some(&last) = g.stops.last() && last.location < 100.0 {
         g.stops.push(GradientStop { location: 100.0, ..last });
@@ -1659,10 +1673,13 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
             .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
             .and_then(|v| crate::geometry::test_json::parse_gradient(&v))
     };
-    let standard = |key: &str, elem: &Element| -> Option<(StdGradientPaint, &str)> {
+    let standard = |key: &str, elem: &Element, text_no_slot: bool| -> Option<(StdGradientPaint, &str)> {
         let raw = node.attrs.get(key)?;
         let id = paint_url_id(raw)?;
         let def = STD_GRADIENTS.with(|c| c.borrow().get(id).cloned())?;
+        if text_no_slot {
+            return Some((resolve_std_gradient(&def, None, false), raw.as_str()));
+        }
         let bbox = crate::painter::element_render::gradient_bbox(elem);
         let empty_obb = has_empty_object_bbox(elem);
         Some((resolve_std_gradient(&def, Some(bbox), empty_obb), raw.as_str()))
@@ -1671,7 +1688,7 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
     let is_text = matches!(elem, Element::Text(_) | Element::TextPath(_));
     if let Some(g) = read("jas:fill-gradient") {
         elem = crate::geometry::element::with_fill_gradient(&elem, Some(g));
-    } else if !is_text && let Some((paint, _)) = standard("fill", &elem) {
+    } else if !is_text && let Some((paint, _)) = standard("fill", &elem, false) {
         match paint {
             StdGradientPaint::Gradient(g) => {
                 elem = crate::geometry::element::with_fill_gradient(&elem, Some(Box::new(g)));
@@ -1688,7 +1705,7 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
     }
     if let Some(g) = read("jas:stroke-gradient") {
         elem = crate::geometry::element::with_stroke_gradient(&elem, Some(g));
-    } else if let Some((paint, raw)) = standard("stroke", &elem) {
+    } else if let Some((paint, raw)) = standard("stroke", &elem, is_text) {
         match paint {
             StdGradientPaint::Gradient(g) => {
                 elem = crate::geometry::element::with_stroke_gradient(&elem, Some(Box::new(g)));
@@ -3885,7 +3902,13 @@ fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill>
     if val.trim().eq_ignore_ascii_case("none") {
         return Some(crate::geometry::tspan::TspanFill::None);
     }
-    parse_text_fill(node).map(crate::geometry::tspan::TspanFill::Paint)
+    if let Some(fill) = parse_text_fill(node) {
+        return Some(crate::geometry::tspan::TspanFill::Paint(fill));
+    }
+    if paint_url_id(val).is_some() && is_valid_paint_value(val) {
+        return Some(crate::geometry::tspan::TspanFill::None);
+    }
+    None
 }
 
 fn parse_tspan(node: &XmlNode) -> Vec<crate::geometry::tspan::Tspan> {
@@ -13086,7 +13109,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 286);
+        assert!(cases.len() >= 293);
         each_twin(cases);
     }
 

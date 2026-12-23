@@ -7859,7 +7859,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -7877,7 +7878,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -7895,7 +7897,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -7913,7 +7916,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -7931,7 +7935,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -7949,7 +7954,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -7967,7 +7973,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -7985,7 +7992,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8003,7 +8011,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8021,7 +8030,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8386,7 +8396,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8404,7 +8415,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8422,7 +8434,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8440,7 +8453,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8458,7 +8472,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8476,7 +8491,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8494,7 +8510,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8512,7 +8529,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8530,7 +8548,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -8548,7 +8567,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16840,7 +16860,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16858,7 +16879,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16876,7 +16898,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16894,7 +16917,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16912,7 +16936,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16930,7 +16955,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16948,7 +16974,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16966,7 +16993,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -16984,7 +17012,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17002,7 +17031,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17538,7 +17568,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17556,7 +17587,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17574,7 +17606,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17592,7 +17625,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17610,7 +17644,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17628,7 +17663,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17646,7 +17682,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17664,7 +17701,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17682,7 +17720,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -17700,7 +17739,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -19963,7 +20003,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -19981,7 +20022,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -19999,7 +20041,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -20017,7 +20060,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -20035,7 +20079,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -20053,7 +20098,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -20071,7 +20117,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -20089,7 +20136,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -20107,7 +20155,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"
@@ -20125,7 +20174,8 @@
         "visible": true,
         "dyn_visible": false,
         "bind": [
-          "color"
+          "color",
+          "disabled"
         ],
         "style": [
           "size"

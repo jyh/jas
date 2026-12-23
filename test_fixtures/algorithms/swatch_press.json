@@ -1,0 +1,28 @@
+{
+ "_doc": [
+  "When a `color_swatch` is a button, and when Tab stops on it (row 752).",
+  "The law is SCHEMA.md's \"A swatch that is pressed\", and the cases are written",
+  "from it, not by running a port.",
+  "",
+  "Case: {name, node, scope, button, stop}. `node` is the swatch as the workspace",
+  "declares it, `scope` what its expressions are asked in. `button`: it has a",
+  "`click` of its own and is no item of a list. `stop`: a button that is not",
+  "disabled now.",
+  "",
+  "Read by the reference (workspace_interpreter/swatch_press.py), Rust",
+  "(interpreter/swatch_press.rs), Swift, and the Windows shell's PanelWire over",
+  "the plan's row."
+ ],
+ "cases": [
+  {"name": "a_picture_has_no_click", "node": {"type": "color_swatch", "bind": {"color": "#ff0000"}}, "scope": {}, "button": false, "stop": false},
+  {"name": "an_empty_behavior", "node": {"type": "color_swatch", "behavior": []}, "scope": {}, "button": false, "stop": false},
+  {"name": "a_click", "node": {"type": "color_swatch", "behavior": [{"event": "click", "action": "set_active_color"}]}, "scope": {}, "button": true, "stop": true},
+  {"name": "an_event_not_named_is_a_click", "node": {"type": "color_swatch", "behavior": [{"action": "set_active_color"}]}, "scope": {}, "button": true, "stop": true},
+  {"name": "a_double_click_alone", "node": {"type": "color_swatch", "behavior": [{"event": "double_click", "action": "open_color_picker"}]}, "scope": {}, "button": false, "stop": false},
+  {"name": "a_click_after_a_double_click", "node": {"type": "color_swatch", "behavior": [{"event": "double_click", "action": "open_color_picker"}, {"event": "click", "action": "set_active_color"}]}, "scope": {}, "button": true, "stop": true},
+  {"name": "disabled_now", "node": {"type": "color_swatch", "bind": {"disabled": "slots.a == null"}, "behavior": [{"event": "click", "action": "set_active_color"}]}, "scope": {"slots": {"a": null}}, "button": true, "stop": false},
+  {"name": "disabled_before", "node": {"type": "color_swatch", "bind": {"disabled": "slots.a == null"}, "behavior": [{"event": "click", "action": "set_active_color"}]}, "scope": {"slots": {"a": "#ff0000"}}, "button": true, "stop": true},
+  {"name": "an_item_of_a_list", "node": {"type": "color_swatch", "bind": {"selected_in": "panel.selected"}, "behavior": [{"event": "click", "action": "set_active_color"}]}, "scope": {"panel": {"selected": []}}, "button": false, "stop": false},
+  {"name": "disabled_and_no_click", "node": {"type": "color_swatch", "bind": {"disabled": "true"}}, "scope": {}, "button": false, "stop": false}
+ ]
+}

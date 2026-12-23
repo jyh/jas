@@ -1196,6 +1196,17 @@ internal static class PanelWire
     internal static bool PlaceholderSendsClick(IReadOnlyList<string>? events, string id, string? path, string? disabled) =>
         disabled != "true" && RoutesEvent(events, id, path, "click");
 
+    /// <summary>
+    /// Row 752: whether a `color_swatch` is a button: the plan says it answers a
+    /// click, it has an address, and it is no item of a list (`bind.selected_in`).
+    /// SCHEMA.md, "A swatch that is pressed".
+    /// </summary>
+    internal static bool SwatchIsButton(IReadOnlyList<string>? events, string id, string? path, string? selectedIn) =>
+        selectedIn is null && RoutesEvent(events, id, path, "click");
+
+    /// <summary>Row 752: whether a swatch's plan disables it now: no Tab stop, and a press does nothing.</summary>
+    internal static bool SwatchIsDead(string? disabled) => disabled == "true";
+
     /// <summary>jas §941: a placeholder's face, the web's `[{summary}]`, else `[{type}]`.</summary>
     internal static string PlaceholderText(string? summary, string type) =>
         $"[{(string.IsNullOrEmpty(summary) ? type : summary)}]";

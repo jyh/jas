@@ -3715,6 +3715,20 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
     #expect(failures.isEmpty, "\(failures.count) of \(cases.count) cases wrong:\n\(failures.joined(separator: "\n"))")
 }
 
+/// When a colour swatch is a button and when Tab stops on it (row 752). The
+/// same file as Rust's `algorithm_swatch_press_vectors`.
+@Test func testAlgorithmSwatchPress() throws {
+    let json = readFixture("algorithms/swatch_press.json")
+    let doc = try JSONSerialization.jsonObject(with: json.data(using: .utf8)!) as! [String: Any]
+    let cases = doc["cases"] as! [[String: Any]]
+    #expect(cases.count >= 10)
+    for c in cases {
+        let node = c["node"] as! [String: Any]
+        #expect(swatchIsButton(node) == (c["button"] as! Bool), "\(c["name"]!): button")
+        #expect(swatchIsStop(node, context: c["scope"] as! [String: Any]) == (c["stop"] as! Bool), "\(c["name"]!): stop")
+    }
+}
+
 // MARK: - The two dynamic submenus (menu_workspace, menu_appearance)
 
 /// The entries each dynamic submenu lists, which menu_state.json cannot see.

@@ -15456,7 +15456,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.0"
+                  "color": "active_document.recent_colors.0",
+                  "disabled": "active_document.recent_colors.0 == null"
                 },
                 "behavior": [
                   {
@@ -15477,7 +15478,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.1"
+                  "color": "active_document.recent_colors.1",
+                  "disabled": "active_document.recent_colors.1 == null"
                 },
                 "behavior": [
                   {
@@ -15498,7 +15500,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.2"
+                  "color": "active_document.recent_colors.2",
+                  "disabled": "active_document.recent_colors.2 == null"
                 },
                 "behavior": [
                   {
@@ -15519,7 +15522,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.3"
+                  "color": "active_document.recent_colors.3",
+                  "disabled": "active_document.recent_colors.3 == null"
                 },
                 "behavior": [
                   {
@@ -15540,7 +15544,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.4"
+                  "color": "active_document.recent_colors.4",
+                  "disabled": "active_document.recent_colors.4 == null"
                 },
                 "behavior": [
                   {
@@ -15561,7 +15566,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.5"
+                  "color": "active_document.recent_colors.5",
+                  "disabled": "active_document.recent_colors.5 == null"
                 },
                 "behavior": [
                   {
@@ -15582,7 +15588,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.6"
+                  "color": "active_document.recent_colors.6",
+                  "disabled": "active_document.recent_colors.6 == null"
                 },
                 "behavior": [
                   {
@@ -15603,7 +15610,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.7"
+                  "color": "active_document.recent_colors.7",
+                  "disabled": "active_document.recent_colors.7 == null"
                 },
                 "behavior": [
                   {
@@ -15624,7 +15632,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.8"
+                  "color": "active_document.recent_colors.8",
+                  "disabled": "active_document.recent_colors.8 == null"
                 },
                 "behavior": [
                   {
@@ -15646,7 +15655,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.9"
+                  "color": "active_document.recent_colors.9",
+                  "disabled": "active_document.recent_colors.9 == null"
                 },
                 "behavior": [
                   {
@@ -22824,7 +22834,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.0"
+                  "color": "active_document.recent_colors.0",
+                  "disabled": "active_document.recent_colors.0 == null"
                 },
                 "behavior": [
                   {
@@ -22854,7 +22865,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.1"
+                  "color": "active_document.recent_colors.1",
+                  "disabled": "active_document.recent_colors.1 == null"
                 },
                 "behavior": [
                   {
@@ -22884,7 +22896,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.2"
+                  "color": "active_document.recent_colors.2",
+                  "disabled": "active_document.recent_colors.2 == null"
                 },
                 "behavior": [
                   {
@@ -22914,7 +22927,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.3"
+                  "color": "active_document.recent_colors.3",
+                  "disabled": "active_document.recent_colors.3 == null"
                 },
                 "behavior": [
                   {
@@ -22944,7 +22958,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.4"
+                  "color": "active_document.recent_colors.4",
+                  "disabled": "active_document.recent_colors.4 == null"
                 },
                 "behavior": [
                   {
@@ -22974,7 +22989,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.5"
+                  "color": "active_document.recent_colors.5",
+                  "disabled": "active_document.recent_colors.5 == null"
                 },
                 "behavior": [
                   {
@@ -23004,7 +23020,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.6"
+                  "color": "active_document.recent_colors.6",
+                  "disabled": "active_document.recent_colors.6 == null"
                 },
                 "behavior": [
                   {
@@ -23034,7 +23051,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.7"
+                  "color": "active_document.recent_colors.7",
+                  "disabled": "active_document.recent_colors.7 == null"
                 },
                 "behavior": [
                   {
@@ -23064,7 +23082,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.8"
+                  "color": "active_document.recent_colors.8",
+                  "disabled": "active_document.recent_colors.8 == null"
                 },
                 "behavior": [
                   {
@@ -23094,7 +23113,8 @@
                   "size": 16
                 },
                 "bind": {
-                  "color": "active_document.recent_colors.9"
+                  "color": "active_document.recent_colors.9",
+                  "disabled": "active_document.recent_colors.9 == null"
                 },
                 "behavior": [
                   {
