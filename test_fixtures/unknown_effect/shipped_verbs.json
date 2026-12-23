@@ -11,7 +11,7 @@
     "host_layout": "the pane and dock layout is the host's (each port's layout runtime); the interpreter holds none",
     "host_appearance": "the app's appearance (its theme) is the host's",
     "host_file": "the file save is the host's (Rust's engine names it for its shell; Swift's PdfExport seam)",
-    "web_layout_native": "the web's effect runner has no arm for the dock, pane and layout verbs: it runs the `layout: {op: ...}` verbs (workspace/layout_apply.rs) and no other. Where the web does one it does it natively, before any effect runs (the panel menu's close_panel command, panels/panel_menu.rs); named layouts (save, load, delete, revert, reset_layout), the window verbs (tile, maximize, restore) and the canvas children (create_child, remove_child) have no web implementation (git grep of each quoted verb in jas_dioxus/src, row 381)",
+    "web_layout_native": "the web's effect runner has no arm for the dock, pane and layout verbs other than `layout: {op: ...}` (workspace/layout_apply.rs) and `save_layout` (AppState::save_layout_as, row 699). Where the web does another one it does it natively, before any effect runs (the panel menu's close_panel command, panels/panel_menu.rs; Window > Workspace's switch/reset/revert in menu_bar.rs); load, delete, revert, reset_layout, the window verbs (tile, maximize, restore) and the canvas children (create_child, remove_child) have no web effect arm",
     "web_appearance_unbuilt": "the web has no appearance (theme) store: git grep finds neither quoted verb in jas_dioxus/src (row 381)",
     "swift_platform_table": "the interpreter leaves these to the platform table its route hands it (the Layers registry, which overlays Align's and the tool table's, and the layers stack's); the Swift census checks that a production table holds each key, read from the tables, never run",
     "swift_layout_native": "the Mac's interpreter and its tables hold no pane or dock layout. The Mac does a panel menu's close_panel natively, by command name (each panel's dispatch, through layoutApply); named layouts, the window verbs (tile, maximize, restore), show_panel as an effect and the canvas children have no Swift implementation (git grep of each quoted verb in JasSwift/Sources, row 381)",
@@ -65,7 +65,6 @@
       "restore": "web_layout_native",
       "revert_layout": "web_layout_native",
       "save_appearance": "web_appearance_unbuilt",
-      "save_layout": "web_layout_native",
       "show_panel": "web_layout_native",
       "switch_appearance": "web_appearance_unbuilt",
       "tile": "web_layout_native"

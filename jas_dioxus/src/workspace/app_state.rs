@@ -952,6 +952,7 @@ impl AppState {
         self.app_config.register_layout(name);
         self.app_config.active_layout = name.to_string();
         self.save_app_config();
+        self.save_workspace_layout();
     }
 
     /// Switch to a different named layout (load it as the working copy).

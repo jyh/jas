@@ -2729,6 +2729,21 @@ fn run_yaml_effect(
         return deferred;
     }
 
+    // save_layout: { container, name_input } — save the active workspace layout
+    // under the name entered in the open dialog (Row 699). Resolves `name` or
+    // the bound expression of `name_input` from the active dialog spec (falling
+    // back to `dialog.name`), and ignores blank or reserved ("Workspace") names.
+    if let Some(spec) = eff.get("save_layout").and_then(|v| v.as_object()) {
+        if let Some(name) = resolve_save_layout_name(
+            spec,
+            &*eval_ctx,
+            active_dialog.as_deref().and_then(|d| d.as_ref()),
+        ) {
+            st.save_layout_as(&name);
+        }
+        return deferred;
+    }
+
     // snapshot — PHASE3 §5.2
     if eff.get("snapshot").is_some() {
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
@@ -4441,7 +4456,9 @@ fn render_text(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element
         content.to_string()
     };
     let style = build_style(el, ctx);
-    let visibility_style = if is_visible(el, ctx) { "" } else { "display:none;" };
+    // A fragment absent from the new style is RESTORED by dioxus's style update
+    // (row 121), so the visible branch states `display:inline;` explicitly.
+    let visibility_style = if is_visible(el, ctx) { "display:inline;" } else { "display:none;" };
 
     // Only attach onclick when the element actually has click behavior;
     // adding a no-op onclick to every span widens the wbindgen surface
@@ -5926,13 +5943,103 @@ fn show_bound_value(evt: &Event<FormData>, value: &str) {
     let _ = (evt, value);
 }
 
+/// Resolve the trimmed workspace name for a `save_layout` effect.
+/// Looks up an explicit `name` expression first, then the `bind.value` of the
+/// widget named by `name_input` in the open dialog's spec, and finally
+/// `dialog.name`. Returns `None` for empty or reserved ("Workspace") names.
+fn resolve_save_layout_name(
+    spec: &serde_json::Map<String, serde_json::Value>,
+    eval_ctx: &serde_json::Value,
+    dialog: Option<&super::dialog_state::DialogState>,
+) -> Option<String> {
+    fn find_widget_bind_value<'a>(node: &'a serde_json::Value, target_id: &str) -> Option<&'a str> {
+        if let Some(obj) = node.as_object() {
+            if obj.get("id").and_then(|v| v.as_str()) == Some(target_id) {
+                return obj
+                    .get("bind")
+                    .and_then(|b| b.get("value"))
+                    .and_then(|v| v.as_str());
+            }
+            for v in obj.values() {
+                if let Some(found) = find_widget_bind_value(v, target_id) {
+                    return Some(found);
+                }
+            }
+        } else if let Some(arr) = node.as_array() {
+            for item in arr {
+                if let Some(found) = find_widget_bind_value(item, target_id) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    let raw = if let Some(name_expr) = spec.get("name").and_then(|v| v.as_str()) {
+        match super::expr::eval(name_expr, eval_ctx) {
+            super::expr_types::Value::Str(s) => Some(s),
+            _ => None,
+        }
+    } else {
+        let from_widget = spec
+            .get("name_input")
+            .and_then(|v| v.as_str())
+            .and_then(|widget_id| {
+                let ds = dialog?;
+                let ws = super::workspace::Workspace::load()?;
+                let dlg = ws.dialog(&ds.id)?;
+                let bind_expr = find_widget_bind_value(dlg.get("content")?, widget_id)?;
+                match super::expr::eval(bind_expr, eval_ctx) {
+                    super::expr_types::Value::Str(s) => Some(s),
+                    _ => None,
+                }
+            });
+        from_widget.or_else(|| {
+            eval_ctx
+                .get("dialog")
+                .and_then(|d| d.get("name"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+    }?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == crate::workspace::workspace::WORKSPACE_LAYOUT_NAME {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Whether a `text_input` bound to a dialog field should commit on every
+/// keystroke (`oninput`) with a stable DOM key, rather than waiting for blur or
+/// Enter (`onchange`). Plain string dialog fields (such as Save Workspace As's
+/// `dialog.name`) drive live warnings and Save button `bind.disabled`; waiting
+/// for blur leaves Save disabled (`pointer-events:none`) so the first press is
+/// lost. Computed/setter dialog fields (such as `color_picker`'s `dialog.hex`)
+/// stay buffered so partial edits do not clobber the backing color mid-word and
+/// external slider updates still refresh the field.
+fn dialog_text_input_commits_live(
+    bind_target: &BindTarget,
+    dialog: Option<&super::dialog_state::DialogState>,
+) -> bool {
+    let BindTarget::Dialog(field) = bind_target else {
+        return false;
+    };
+    let Some(ds) = dialog else {
+        return false;
+    };
+    !ds.props
+        .get(field)
+        .is_some_and(|p| p.get("get").is_some() || p.get("set").is_some())
+}
+
 fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
     let placeholder = el.get("placeholder").and_then(|p| p.as_str()).unwrap_or("");
     let style = build_style(el, ctx);
-    let visibility_style = if is_visible(el, ctx) { "" } else { "display:none;" };
+    // Row 121: state `display:inline-block;` when visible so toggling from hidden un-hides.
+    let visibility_style = if is_visible(el, ctx) { "display:inline-block;" } else { "display:none;" };
 
     let bind_expr = read_bind_value(el);
     let value = if !bind_expr.is_empty() {
@@ -5958,22 +6065,6 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
     let panel_kind = rctx.panel_kind;
     // Special case: layers panel search binding
     let is_search = bind_expr == "panel.search_query";
-    // Does this widget DECLARE `event: input`? That declaration -- not an id --
-    // is what makes an input commit live (council Q3.1).
-    // See the `key:` comment below -- a live-commit input must not key on its
-    // own value, or it remounts itself out from under the caret.
-    let dom_key = if el
-        .get("behavior")
-        .and_then(|b| b.as_array())
-        .map(|arr| arr.iter().any(|b| {
-            b.get("event").and_then(|e| e.as_str()) == Some("input")
-        }))
-        .unwrap_or(false)
-    {
-        format!("{id}-live")
-    } else {
-        format!("{id}-{value}")
-    };
     let has_input_behavior = el
         .get("behavior")
         .and_then(|b| b.as_array())
@@ -5981,6 +6072,17 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
             b.get("event").and_then(|e| e.as_str()) == Some("input")
         }))
         .unwrap_or(false);
+    let live_dialog_text = dialog_text_input_commits_live(&bind_target, dialog_signal().as_ref());
+    // Does this widget commit live (either declared `event: input` or a plain
+    // dialog string field)? See the `key:` comment below -- a live-commit input
+    // must not key on its own value, or it remounts itself out from under the caret.
+    let dom_key = if has_input_behavior || live_dialog_text {
+        format!("{id}-live")
+    } else {
+        format!("{id}-{value}")
+    };
+    let bind_target_for_input = bind_target.clone();
+    let mut dialog_signal_for_input = dialog_signal;
     let el_for_input = el.clone();
     let ctx_for_input = ctx.clone();
     let field_for_input = bind_expr
@@ -6003,7 +6105,7 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
     let declares_blur = declares_event(el, "blur");
     // A field that commits by its bind alone shows the bound value again after a commit.
     // One with a behavior of its own reads its text again on `blur`, after this event.
-    let bound_value = (!bind_expr.is_empty() && !declares_keydown && !declares_blur && !has_input_behavior)
+    let bound_value = (!bind_expr.is_empty() && !declares_keydown && !declares_blur && !has_input_behavior && !live_dialog_text)
         .then(|| value.clone());
     let autofocus = el.get("autofocus").and_then(|v| v.as_bool()).unwrap_or(false);
     let app_for_keydown = app.clone();
@@ -6087,10 +6189,13 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
                 match &bind_target {
                     BindTarget::Dialog(field) => {
                         if let Some(mut ds) = dialog_signal() {
-                            ds.set_value(field, serde_json::json!(new_val));
-                            dialog_signal.set(Some(ds));
+                            let next = serde_json::json!(new_val);
+                            if !live_dialog_text || ds.get_value(field) != next {
+                                ds.set_value(field, next);
+                                dialog_signal.set(Some(ds));
+                                revision += 1;
+                            }
                         }
-                        revision += 1;
                     }
                     BindTarget::Panel(field) => {
                         let f = field.clone();
@@ -6175,6 +6280,14 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
                             &ctx_for_input, &mut st, "input");
                     } // borrow ends here, before anything can re-enter
                     revision += 1;
+                } else if live_dialog_text {
+                    if let BindTarget::Dialog(field) = &bind_target_for_input {
+                        if let Some(mut ds) = dialog_signal_for_input() {
+                            ds.set_value(field, serde_json::Value::String(v.clone()));
+                            dialog_signal_for_input.set(Some(ds));
+                        }
+                        revision += 1;
+                    }
                 }
                 // (the id-checked write that used to live here is gone --
                 // the declared `event: input` behavior above is the only
@@ -19948,6 +20061,234 @@ mod unknown_effect_tests {
         let stale: Vec<&String> = declared.difference(&unrun).collect();
         assert!(silent.is_empty(), "shipped verbs the web does not run, undeclared: {silent:?}");
         assert!(stale.is_empty(), "declared not-run, but the web runs them now: drop the rows: {stale:?}");
+    }
+
+    /// Row 699: every effect reachable from any dialog's buttons (via shorthand
+    /// `action`, `behavior[*].action`, inline `behavior[*].effects`, and nested
+    /// `if`/`foreach`/`dispatch`) must be run by the web's effect runner, or be
+    /// listed below with its explicit reason.
+    #[test]
+    fn every_dialog_button_effect_is_run_on_the_web_or_listed_with_its_reason() {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        fn find_button_hooks<'a>(
+            node: &'a Value,
+            actions_out: &mut Vec<String>,
+            inline_out: &mut Vec<&'a [Value]>,
+        ) {
+            if let Some(obj) = node.as_object() {
+                if matches!(obj.get("type").and_then(|v| v.as_str()), Some("button" | "icon_button")) {
+                    if let Some(a) = obj.get("action").and_then(|v| v.as_str()) {
+                        actions_out.push(a.to_string());
+                    }
+                    if let Some(behs) = obj.get("behavior").and_then(|v| v.as_array()) {
+                        for b in behs {
+                            if let Some(a) = b.get("action").and_then(|v| v.as_str()) {
+                                actions_out.push(a.to_string());
+                            }
+                            if let Some(effs) = b.get("effects").and_then(|v| v.as_array()) {
+                                inline_out.push(effs.as_slice());
+                            }
+                        }
+                    }
+                }
+                for v in obj.values() {
+                    find_button_hooks(v, actions_out, inline_out);
+                }
+            } else if let Some(arr) = node.as_array() {
+                for v in arr {
+                    find_button_hooks(v, actions_out, inline_out);
+                }
+            }
+        }
+
+        fn collect_verbs(
+            effs: &[Value],
+            actions: &serde_json::Map<String, Value>,
+            seen_actions: &mut BTreeSet<String>,
+            verbs: &mut BTreeMap<String, Value>,
+        ) {
+            for eff in effs {
+                if let Some(bare) = eff.as_str() {
+                    verbs.entry(bare.to_string()).or_insert(Value::Null);
+                    continue;
+                }
+                let Some(obj) = eff.as_object() else { continue; };
+                for (k, v) in obj {
+                    if k == "as" || k == "do" {
+                        continue;
+                    }
+                    verbs.entry(k.clone()).or_insert_with(|| v.clone());
+                    if k == "if" {
+                        if let Some(then_effs) = v.get("then").and_then(|x| x.as_array()) {
+                            collect_verbs(then_effs, actions, seen_actions, verbs);
+                        }
+                        if let Some(else_effs) = v.get("else").and_then(|x| x.as_array()) {
+                            collect_verbs(else_effs, actions, seen_actions, verbs);
+                        }
+                    } else if k == "foreach" {
+                        if let Some(do_effs) = obj.get("do").and_then(|x| x.as_array()) {
+                            collect_verbs(do_effs, actions, seen_actions, verbs);
+                        }
+                    } else if k == "dispatch" {
+                        let target = v
+                            .as_str()
+                            .or_else(|| v.get("action").and_then(|a| a.as_str()));
+                        if let Some(act) = target {
+                            if seen_actions.insert(act.to_string()) {
+                                if let Some(act_effs) = actions
+                                    .get(act)
+                                    .and_then(|a| a.get("effects"))
+                                    .and_then(|e| e.as_array())
+                                {
+                                    collect_verbs(act_effs, actions, seen_actions, verbs);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let ws = super::super::workspace::Workspace::load().expect("workspace loads");
+        let actions = ws.actions().as_object().expect("actions map");
+        let dialogs = ws.dialogs().as_object().expect("dialogs map");
+        let mut btn_actions = Vec::new();
+        let mut inline_effs = Vec::new();
+        for dlg in dialogs.values() {
+            if let Some(content) = dlg.get("content") {
+                find_button_hooks(content, &mut btn_actions, &mut inline_effs);
+            }
+        }
+
+        let mut seen = BTreeSet::new();
+        let mut verbs = BTreeMap::new();
+        for act in btn_actions {
+            if seen.insert(act.clone()) {
+                if let Some(effs) = actions
+                    .get(&act)
+                    .and_then(|a| a.get("effects"))
+                    .and_then(|e| e.as_array())
+                {
+                    collect_verbs(effs, actions, &mut seen, &mut verbs);
+                }
+            }
+        }
+        for effs in inline_effs {
+            collect_verbs(effs, actions, &mut seen, &mut verbs);
+        }
+        assert!(verbs.len() >= 44, "CONTROL: dialog buttons reach at least 44 effect verbs: {}", verbs.len());
+
+        // Use the shipped argument from shipped_verbs.json when available so
+        // shape-guarded arms (e.g. `foreach`) execute cleanly.
+        let shipped = fixture();
+        let shipped_verbs = shipped["verbs"].as_object().expect("shipped verbs");
+        let mut unrun = BTreeSet::new();
+        for (verb, sample_arg) in &verbs {
+            let arg = shipped_verbs.get(verb).unwrap_or(sample_arg);
+            let mut one = serde_json::Map::new();
+            one.insert(verb.clone(), arg.clone());
+            let named = unknown(&[Value::Object(one)]);
+            if named.contains(verb) {
+                unrun.insert(verb.clone());
+            }
+        }
+
+        let allowed_not_run: BTreeMap<&str, &str> = BTreeMap::from([
+            (
+                "remove_child",
+                "only reached via `dispatch: remove_tab`, which `dispatch_action_in_body` intercepts natively via `AppState::close_tab`",
+            ),
+            (
+                "save_appearance",
+                "the web has no user-appearance store or Save As menu entry under Window > Appearance (`web_appearance_unbuilt`)",
+            ),
+        ]);
+        assert!(allowed_not_run.values().all(|r| !r.trim().is_empty()));
+        let expected: BTreeSet<String> = allowed_not_run.keys().map(|k| (*k).to_string()).collect();
+        let missing: Vec<&String> = unrun.difference(&expected).collect();
+        let stale: Vec<&String> = expected.difference(&unrun).collect();
+        assert!(missing.is_empty(), "unlisted dialog-button effects not run on the web: {missing:?}");
+        assert!(stale.is_empty(), "dialog-button effects listed not-run now run on the web: {stale:?}");
+    }
+
+    /// Row 699: Window > Workspace > Save As saves the named layout via
+    /// `save_layout`, updates `app_config` (so the Workspace menu lists it with
+    /// a check mark), closes the dialog, and refuses empty or reserved names.
+    #[test]
+    fn web_save_workspace_as_saves_named_layout_and_updates_menu() {
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.tabs.push(TabState::new());
+        st.active_tab = 0;
+
+        let mut dialog = None;
+        let deferred = dispatch_action("save_workspace_as", &serde_json::Map::new(), &mut st);
+        apply_deferred_dialog_effects_to(&deferred, &st, &mut dialog);
+        {
+            let ds = dialog.as_mut().expect("workspace_save_as opened");
+            assert_eq!(ds.id, "workspace_save_as");
+            ds.set_value("name", json!("Pale"));
+        }
+
+        let _ = take_unknown_effects();
+        click_dialog_action_button("save_workspace_confirm", &serde_json::Map::new(), &mut st, &mut dialog);
+        let unknown = take_unknown_effects();
+
+        assert!(unknown.is_empty(), "save_layout must run, not be reported unknown: {unknown:?}");
+        assert!(dialog.is_none(), "workspace_save_as closes after Save");
+        assert!(st.app_config.saved_layouts.iter().any(|n| n == "Pale"), "saved_layouts={:?}", st.app_config.saved_layouts);
+        assert_eq!(st.app_config.active_layout, "Pale");
+        let entries = crate::interpreter::menu_state::workspace_entries(
+            &st.app_config.saved_layouts,
+            &st.app_config.active_layout,
+        );
+        let pale = entries.as_array().expect("entries").iter()
+            .find(|e| e["name"] == "Pale")
+            .expect("Pale stands in the Workspace menu");
+        assert_eq!(pale["checked"], true, "Pale has the check mark in the Workspace menu");
+
+        // Reserved ("Workspace") and whitespace-only names must not be saved.
+        for bad in ["Workspace", "   ", ""] {
+            let mut d = None;
+            let def = dispatch_action("save_workspace_as", &serde_json::Map::new(), &mut st);
+            apply_deferred_dialog_effects_to(&def, &st, &mut d);
+            d.as_mut().unwrap().set_value("name", json!(bad));
+            click_dialog_action_button("save_workspace_confirm", &serde_json::Map::new(), &mut st, &mut d);
+            assert_eq!(st.app_config.active_layout, "Pale", "bad name {bad:?} must not overwrite active layout");
+        }
+    }
+
+    /// Row 699: plain dialog string fields (`workspace_save_as`'s `dialog.name`,
+    /// `brush_library_save`, `appearance_save_as`) commit live on `oninput` so
+    /// Save is enabled before blur; computed/setter fields (`color_picker` and
+    /// `swatch_options`'s `dialog.hex`) stay buffered on `onchange`.
+    #[test]
+    fn dialog_text_input_commits_live_for_plain_fields_and_stays_buffered_for_computed() {
+        let st = AppState::new();
+        let live_state = crate::workspace::dock_panel::build_live_state_map(&st);
+        let outer = build_dialog_outer_scope(&st);
+
+        for dlg_id in ["workspace_save_as", "appearance_save_as", "brush_library_save"] {
+            let ds = super::super::dialog_state::build_dialog_state(
+                dlg_id, &serde_json::Map::new(), &live_state, &outer,
+            ).expect(dlg_id);
+            assert!(
+                dialog_text_input_commits_live(&BindTarget::Dialog("name".into()), Some(&ds)),
+                "{dlg_id}.name must commit live so Save enables while typing"
+            );
+        }
+        for dlg_id in ["color_picker", "swatch_options"] {
+            let ds = super::super::dialog_state::build_dialog_state(
+                dlg_id, &serde_json::Map::new(), &live_state, &outer,
+            ).expect(dlg_id);
+            assert!(
+                !dialog_text_input_commits_live(&BindTarget::Dialog("hex".into()), Some(&ds)),
+                "{dlg_id}.hex has get/set and must stay buffered"
+            );
+        }
+        assert!(!dialog_text_input_commits_live(&BindTarget::Panel("hex".into()), None));
+        assert!(!dialog_text_input_commits_live(&BindTarget::Dialog("name".into()), None));
     }
 }
 
