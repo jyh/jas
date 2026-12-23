@@ -789,3 +789,101 @@ def test_letter_widths_measures_by_grapheme_cluster_not_codepoint():
     # 7. Hard line break does not pair across '\n'.
     w_nl = letter_widths("क्षि\nक्षि", join_measure)
     assert [round(x, 1) for x in w_nl] == [30.7, 0.0, 0.0, 0.0, 0.0, 30.7, 0.0, 0.0, 0.0], w_nl
+
+
+def test_hit_test_and_vertical_cursor_never_land_inside_grapheme_cluster():
+    """Row 708: presses (hit_test), Up/Down (_cursor_at_line_x), and moved_hit_test
+    never land inside a multi-scalar grapheme cluster, with or without letter-spacing."""
+    from algorithms.text_layout import (
+        add_grapheme_spacing,
+        grapheme_end_indices,
+        letter_widths,
+        moved_hit_test,
+        moved_ranges,
+    )
+    from geometry.element import Text
+    from geometry.tspan import Tspan
+
+    def cluster_measure(s: str) -> float:
+        return sum(0.0 if c == "\n" else 12.0 for c in [s[a:b + 1] for a, b in zip(
+            [0, *(e + 1 for e in grapheme_end_indices(s)[:-1])],
+            grapheme_end_indices(s),
+        )])
+
+    samples = [
+        "e\u0301a",
+        "👨\u200d👩\u200d👧a",
+        "क्षिa",
+        "น้ำa",
+        "🇺🇸a",
+    ]
+    for text in samples:
+        boundaries = {0, *(e + 1 for e in grapheme_end_indices(text))}
+        for spacing in (0.0, 6.0):
+            ws = add_grapheme_spacing(text, letter_widths(text, cluster_measure), spacing)
+            lay = layout(text, 0.0, 20.0, cluster_measure, per_char_widths=ws)
+            total_w = lay.lines[0].width
+            # Sweep every 0.5 px across the full line: never inside a cluster.
+            x = -2.0
+            while x <= total_w + 2.0:
+                idx = lay.hit_test(x, 5.0)
+                assert idx in boundaries, (text, spacing, x, idx, boundaries)
+                x += 0.5
+            # Left half of first cluster -> 0; right half -> end of first cluster.
+            first_end = min(b for b in boundaries if b > 0)
+            first_w = 12.0 + spacing
+            assert lay.hit_test(first_w * 0.25, 5.0) == 0, (text, spacing)
+            assert lay.hit_test(first_w * 0.75, 5.0) == first_end, (text, spacing)
+
+    # Up and Down across lines containing multi-scalar clusters (with and without spacing).
+    two_lines = "👨\u200d👩\u200d👧a\nxxxx"
+    bounds_two = {0, *(e + 1 for e in grapheme_end_indices(two_lines))}
+    for spacing in (0.0, 6.0):
+        # Line 0: emoji (12+sp) + 'a' (12+sp); Line 1: 'x' x 4 (each 5px wide so x=10 lands in right half of emoji).
+        def line_measure(s: str) -> float:
+            ends = grapheme_end_indices(s)
+            starts = [0, *(e + 1 for e in ends[:-1])]
+            total = 0.0
+            for a, b in zip(starts, ends):
+                cl = s[a:b + 1]
+                if cl == "\n":
+                    continue
+                total += 5.0 if cl == "x" else 12.0
+            return total
+
+        ws = add_grapheme_spacing(two_lines, letter_widths(two_lines, line_measure), spacing)
+        lay = layout(two_lines, 0.0, 20.0, line_measure, per_char_widths=ws)
+        line1_start = lay.lines[1].start
+        for col in range(line1_start, len(two_lines) + 1):
+            up = lay.cursor_up(col)
+            assert up in bounds_two, ("up", spacing, col, up, bounds_two)
+        # Cursor at line 1 col +2 (x = 10 + 2*spacing) is in right half of emoji -> lands at 5, not 1..4.
+        assert lay.cursor_up(line1_start + 2) == 5, (spacing, lay.cursor_up(line1_start + 2))
+
+    # Down onto a line with multi-scalar clusters.
+    down_lines = "xxxx\n👨\u200d👩\u200d👧a"
+    bounds_down = {0, *(e + 1 for e in grapheme_end_indices(down_lines))}
+    lay_down = layout(down_lines, 0.0, 20.0, line_measure)
+    for col in range(0, 5):
+        dn = lay_down.cursor_down(col)
+        assert dn in bounds_down, ("down", col, dn, bounds_down)
+    assert lay_down.cursor_down(2) == 10
+
+    # moved_hit_test on nudged multi-scalar clusters.
+    t = Text(
+        x=0.0,
+        y=0.0,
+        content="",
+        font_size=20.0,
+        tspans=(Tspan(content="👨\u200d👩\u200d👧a", dx=0.5),),
+    )
+    ranges = moved_ranges(t, lambda _f, _w, _s, _sz: cluster_measure)
+    m_bounds = {0, 5, 6}
+    # dx=0.5 * 20 = 10px shift; emoji covers [10, 22], 'a' covers [22, 34].
+    x = 8.0
+    while x <= 36.0:
+        idx = moved_hit_test(t, ranges, x, 10.0)
+        assert idx in m_bounds, ("moved", x, idx, m_bounds)
+        x += 0.5
+    assert moved_hit_test(t, ranges, 13.0, 10.0) == 0
+    assert moved_hit_test(t, ranges, 19.0, 10.0) == 5

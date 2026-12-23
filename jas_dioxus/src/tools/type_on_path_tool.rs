@@ -21,7 +21,7 @@ use crate::geometry::element::{
     Color, Element, PathCommand, PathElem, TextPathElem,
 };
 use crate::geometry::measure::{path_closest_offset, path_point_at_offset};
-use crate::algorithms::path_text_layout::{layout_path_letters, PathTextLayout};
+use crate::algorithms::path_text_layout::{layout_path_letters_for_text, PathTextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD, HIT_RADIUS};
 use super::text_edit::{
@@ -88,7 +88,8 @@ impl TypeOnPathTool {
                     ..crate::geometry::tspan::Tspan::default_tspan()
                 }];
             }
-            let lay = layout_path_letters(&tp.d, tp.start_offset, tp.font_size, &letter_widths(&tp));
+            let shown = crate::algorithms::text_runs::path_shown_content(&tp);
+            let lay = layout_path_letters_for_text(&tp.d, &shown, tp.start_offset, tp.font_size, &letter_widths(&tp));
             Some((tp, lay))
         } else {
             None

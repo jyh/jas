@@ -203,6 +203,11 @@ fn path_spacing(e: &crate::geometry::element::TextPathElem) -> f64 {
 
 /// How far along its path each letter of `e` stands from the one before it, as
 /// [`along_path`] draws them.
+/// Drawn (case-transformed) string corresponding to [`path_letter_widths`].
+pub fn path_shown_content(e: &crate::geometry::element::TextPathElem) -> String {
+    e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect()
+}
+
 pub fn path_letter_widths(
     e: &crate::geometry::element::TextPathElem,
     measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
@@ -572,6 +577,8 @@ pub struct MovedRange {
     /// Cumulative character edges in range-local x: `edges[0] == 0.0`,
     /// `edges[k + 1] - edges[k]` is character `start + k`'s advance.
     pub edges: Vec<f64>,
+    /// Range-local exclusive char end index of each extended grapheme cluster (UAX #29).
+    pub cluster_ends: Vec<usize>,
 }
 
 /// Each non-empty range of a nudged single-line point text, in the frame the
@@ -589,16 +596,17 @@ pub fn moved_ranges(
         let m = measurer(&face);
         let shown = cased(e, t);
         let ws = letter_widths(&shown, &*m);
+        let c_ends = crate::algorithms::text_layout::cluster_end_indices(&shown);
         let width: f64 = ws.iter().sum();
         let dx_px = t.dx.unwrap_or(0.0) * face.size;
         let end = at + ws.len();
-        parts.push((t, at, end, face.size, dx_px, ws, width));
+        parts.push((t, at, end, face.size, dx_px, ws, width, c_ends));
         at = end;
     }
-    let total: f64 = parts.iter().map(|(_, _, _, _, dx_px, _, width)| dx_px + width).sum();
+    let total: f64 = parts.iter().map(|(_, _, _, _, dx_px, _, width, _)| dx_px + width).sum();
     let mut pen_x = e.anchor_shift(total);
     let mut out = Vec::with_capacity(parts.len());
-    for (t, start, end, size, dx_px, ws, width) in parts {
+    for (t, start, end, size, dx_px, ws, width, cluster_ends) in parts {
         pen_x += dx_px;
         let baseline_y = 0.8 * e.font_size - t.baseline_shift.unwrap_or(0.0);
         let turn = t.rotate.unwrap_or(0.0).to_radians();
@@ -610,7 +618,7 @@ pub fn moved_ranges(
         edges.push(0.0);
         let mut acc = 0.0;
         for w in ws { acc += w; edges.push(acc); }
-        out.push(MovedRange { start, end, size, transform, edges });
+        out.push(MovedRange { start, end, size, transform, edges, cluster_ends });
         pen_x += width;
     }
     out
@@ -648,21 +656,33 @@ pub fn moved_hit_test(
     for r in ranges {
         let (y0, y1) = (-0.8 * r.size, 0.2 * r.size);
         let inv = r.transform.inverse();
-        for k in 0..(r.end - r.start) {
-            let (x0, x1) = (r.edges[k], r.edges[k + 1]);
+        let mut consider = |cs: usize, ce: usize| {
+            let (x0, x1) = (r.edges[cs], r.edges[ce]);
+            let (lo_x, hi_x) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
             let (dist, idx) = if let Some(inv) = inv {
                 let (lx, ly) = inv.apply_point(px, py);
-                let (cx, cy) = (lx.clamp(x0, x1), ly.clamp(y0, y1));
+                let (cx, cy) = (lx.clamp(lo_x, hi_x), ly.clamp(y0, y1));
                 let (wx, wy) = r.transform.apply_point(cx, cy);
-                let idx = if lx < (x0 + x1) * 0.5 { r.start + k } else { r.start + k + 1 };
+                let idx = if lx < (x0 + x1) * 0.5 { r.start + cs } else { r.start + ce };
                 ((px - wx).hypot(py - wy), idx)
             } else {
                 let (wx, wy) = r.transform.apply_point((x0 + x1) * 0.5, (y0 + y1) * 0.5);
-                ((px - wx).hypot(py - wy), r.start + k)
+                ((px - wx).hypot(py - wy), r.start + cs)
             };
             if dist < best_dist || (dist == 0.0 && best_dist == 0.0) {
                 best_dist = dist;
                 best_idx = idx;
+            }
+        };
+        if r.cluster_ends.is_empty() {
+            for k in 0..(r.end - r.start) {
+                consider(k, k + 1);
+            }
+        } else {
+            let mut cs = 0usize;
+            for &ce in &r.cluster_ends {
+                consider(cs, ce);
+                cs = ce;
             }
         }
     }
@@ -1826,5 +1846,32 @@ mod tests {
         let three = CaseMap::from_tspans(&[tspan("ﬃ", None)], "uppercase", "normal");
         assert_eq!((three.to_drawn(0), three.to_drawn(1)), (0, 3));
         assert_eq!((three.to_source(0), three.to_source(1), three.to_source(2), three.to_source(3)), (0, 0, 1, 1));
+    }
+
+    #[test]
+    fn moved_hit_test_never_lands_inside_grapheme_cluster() {
+        // Row 708: pressing on a nudged/rotated text never lands inside a cluster.
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut e = TextElem::from_string(
+            0.0, 0.0, "", "Arial", 20.0, "normal", "normal", "none", 0.0, 0.0, None, None,
+            CommonProps::default(),
+        );
+        let mut sp = tspan("👨\u{200d}👩\u{200d}👧a", None);
+        sp.dx = Some(0.5);
+        e.tspans = vec![sp];
+        let measurer = |_f: &RunFace| -> Box<dyn Fn(&str) -> f64> {
+            Box::new(|s: &str| s.graphemes(true).count() as f64 * 12.0)
+        };
+        let ranges = moved_ranges(&e, &measurer);
+        let bounds = [0usize, 5, 6];
+        // dx = 0.5 * 20 = 10px; emoji spans [10, 22], 'a' spans [22, 34].
+        let mut x = 8.0;
+        while x <= 36.0 {
+            let idx = moved_hit_test(&e, &ranges, x, 10.0);
+            assert!(bounds.contains(&idx), "moved x={x}: hit_test={idx}, valid={bounds:?}");
+            x += 0.5;
+        }
+        assert_eq!(moved_hit_test(&e, &ranges, 13.0, 10.0), 0);
+        assert_eq!(moved_hit_test(&e, &ranges, 19.0, 10.0), 5);
     }
 }
