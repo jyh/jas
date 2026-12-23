@@ -1,0 +1,26 @@
+# A measurement on a branch of its own: it is never merged.
+name: Measure
+on:
+  push:
+    branches: ['jas/measure-**']
+jobs:
+  swift:
+    name: The new Swift tests, then each mutant
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: cd JasSwift && swift build --build-tests
+      - shell: bash
+        run: |
+          set +e   # GitHub runs this with -e: the first red ended the run (12-22)
+          cd JasSwift
+          for m in - A B C D E F G H I J K L M N O P Q R S T U V W X -; do
+            echo "=== MUTANT $m"
+            JAS_MUTANT="$m" swift test --skip-build --filter 'aLetterOfTwo|aJoinedLetterIn|aMovedRangeMoves|aLineThatEnds|row719|aCutThroughAFlag|aMarkThatBegins|theWidthsOfAPath|viramaJoined|spacedLigatures|letterSpacingFollows|AppearanceTheme|toolbar|Toolbar|checked|Checked' > out.txt 2>&1; rc=$?
+            grep -E 'recorded an issue|failed after|Test run with|error:|Fatal' out.txt | cut -c1-420 | head -24
+            echo "=== rc=$rc"
+          done
+          true

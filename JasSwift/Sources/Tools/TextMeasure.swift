@@ -17,7 +17,7 @@ public func makeMeasurer(family: String, weight: String, style: String, size: Do
                            size: size)
     let attrs: [NSAttributedString.Key: Any] = ligatures
         ? [.font: font, .paragraphStyle: ltrParagraphStyle]
-        : [.font: font, .ligature: 0, .paragraphStyle: ltrParagraphStyle]
+        : [.font: font, .ligature: mutOn("V") ? 1 : 0, .paragraphStyle: ltrParagraphStyle]
     return { s in
         if s.isEmpty { return 0.0 }
         // The measure holds the font lock too (row 178): measured concurrently

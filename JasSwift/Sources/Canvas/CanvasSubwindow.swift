@@ -1277,7 +1277,7 @@ func attributedWithSpacing(
     let m = NSMutableAttributedString(string: text, attributes: baseAttrs)
     let spacingAttrs: [NSAttributedString.Key: Any] = [
         .kern: kernPx as NSNumber,
-        .ligature: 0,
+        .ligature: mutOn("T") ? 1 : 0,
     ]
     var utf16 = 0
     var runStart: Int? = nil
@@ -1517,7 +1517,7 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
         var cumDx = 0.0
         let gs = layout.lines[0].glyphStart..<layout.lines[0].glyphEnd
         for (i, (t, text)) in zip(v.tspans, shown).enumerated() where !text.isEmpty {
-            let from = rangeEdges[i], to = rangeEdges[i + 1]
+            let from = rangeEdges[i] + (mutOn("P") ? 1 : 0), to = rangeEdges[i + 1]
             cumDx += (t.dx ?? 0) * (t.fontSize ?? v.fontSize)
             if cumDx != 0 {
                 for g in gs where layout.glyphs[g].idx >= from && layout.glyphs[g].idx < to {
@@ -1535,7 +1535,7 @@ func textAsDrawn(_ v: Text, cased: Bool = true, measurer: ((String) -> Double)? 
 /// line may end just where a range does, and is still of that range. `edges` are
 /// `wholeRangeEdges`.
 func rangeOfLineEnd(_ edges: [Int], _ lineEnd: Int) -> Int? {
-    edges.dropFirst().firstIndex { lineEnd <= $0 }.map { $0 - 1 }
+    edges.dropFirst().firstIndex { mutOn("Q") ? lineEnd < $0 : lineEnd <= $0 }.map { $0 - 1 }
 }
 
 /// Row 719: build the per-line `NSAttributedString` for a multi-tspan / styled
@@ -1584,7 +1584,7 @@ func styledLineAttributedString(
         var utf16 = 0
         for ch in mutable.string {
             let len = ch.utf16.count
-            if characterGetsLetterSpacing(ch) {
+            if mutOn("O") || characterGetsLetterSpacing(ch) {
                 let endUtf16 = utf16 + len
                 let splitAcrossTspan = chunkEndsUtf16.contains { $0 > utf16 && $0 < endUtf16 }
                 if splitAcrossTspan, let lastScalar = ch.unicodeScalars.last {
@@ -1592,7 +1592,7 @@ func styledLineAttributedString(
                     mutable.addAttribute(.ligature, value: 0, range: NSRange(location: utf16, length: len))
                     mutable.addAttribute(.kern, value: kernPx as NSNumber, range: NSRange(location: endUtf16 - lastLen, length: lastLen))
                 } else {
-                    mutable.addAttributes([.kern: kernPx as NSNumber, .ligature: 0], range: NSRange(location: utf16, length: len))
+                    mutable.addAttributes([.kern: kernPx as NSNumber, .ligature: mutOn("U") ? 1 : 0], range: NSRange(location: utf16, length: len))
                 }
             }
             utf16 += len
@@ -2200,7 +2200,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             let lineXShift: Double = (line.glyphStart < lay.glyphs.count)
                 ? lay.glyphs[line.glyphStart].x : 0.0
             let layoutLineX = v.x + lineXShift
-            let lineScalarStart = letterScalarStarts[min(line.start, letterScalarStarts.count - 1)]
+            let lineScalarStart = mutOn("S") ? line.start : letterScalarStarts[min(line.start, letterScalarStarts.count - 1)]
             let lineScalarEnd = letterScalarStarts[min(line.end, letterScalarStarts.count - 1)]
             // Build the per-line attributed string. Single-tspan with
             // no overrides → reuse element-level `attrs`. Multi-tspan or
@@ -2298,7 +2298,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                     while at < ns.length {
                         let r = ns.rangeOfComposedCharacterSequence(at: at)
                         let sub = ns.substring(with: r)
-                        let letterIdx = pieceScalar < letterOwners.count ? letterOwners[pieceScalar] : line.end
+                        let letterIdx = mutOn("R") ? s + glyphs.count : pieceScalar < letterOwners.count ? letterOwners[pieceScalar] : line.end
                         glyphs.append((r, letterIdx))
                         pieceScalar += sub.unicodeScalars.count
                         at = r.location + r.length

@@ -84,6 +84,9 @@ public func isViramaScalar(_ scalar: Unicode.Scalar) -> Bool {
     viramaScalars.contains(scalar.value) || scalar.properties.canonicalCombiningClass.rawValue == 9
 }
 
+let mutantName = ProcessInfo.processInfo.environment["JAS_MUTANT"] ?? ""
+func mutOn(_ s: String) -> Bool { mutantName == s }
+
 // The Gurmukhi letters that have a form below the letter before them.
 private let gurmukhiBelow: Set<UInt32> = [
     0x0A17, 0x0A1A, 0x0A1F, 0x0A20, 0x0A24, 0x0A25,
@@ -108,15 +111,16 @@ private func scriptJoins(_ first: String, _ second: String) -> Bool {
     switch sign.value {
     case 0x0BCD: // Tamil: ksha, and shri with either letter (by scalars: `hasPrefix` goes by
         // whole characters, and a non-joiner after the vowel is part of its character)
+        if mutOn("A") { return true }  // any Tamil pair
         return (before == 0x0B95 && secondFirst.value == 0x0BB7)
-            || ((before == 0x0BB8 || before == 0x0BB6)
-                && second.unicodeScalars.starts(with: "\u{0BB0}\u{0BC0}".unicodeScalars))
+            || (!mutOn("B") && (before == 0x0BB8 || (before == 0x0BB6 && !mutOn("C")))
+                && (mutOn("D") ? second.hasPrefix("\u{0BB0}\u{0BC0}") : second.unicodeScalars.starts(with: "\u{0BB0}\u{0BC0}".unicodeScalars)))
     case 0x0DCA: // Sinhala: only with a joiner
-        return end != scalars.count
+        return mutOn("E") || end != scalars.count
     case 0x0A4D: // Gurmukhi: only the 13 consonants that have a below-base form
-        return gurmukhiBelow.contains(secondFirst.value)
+        return mutOn("F") || (gurmukhiBelow.contains(secondFirst.value) && !(mutOn("G") && secondFirst.value == 0x0A35))
     default:
-        return !neverJoinsVirama.contains(sign.value)
+        return mutOn("H") || !neverJoinsVirama.contains(sign.value)
     }
 }
 
@@ -124,7 +128,7 @@ private func scriptJoins(_ first: String, _ second: String) -> Bool {
 /// they are not as wide as the two apart, by a share of them, so at any size.
 private func faceJoins(_ first: String, _ second: String, _ of: (String) -> Double) -> Bool {
     let apart = of(first) + of(second)
-    return abs(of(first + second) - apart) > 0.001 * apart
+    return mutOn("I") || abs(of(first + second) - apart) > (mutOn("J") ? 0.01 : mutOn("K") ? 0.3 * apart : 0.001 * apart)
 }
 
 private func shapedLettersMemo(_ text: String, _ of: (String) -> Double) -> [(start: Int, count: Int, text: String)] {
@@ -346,7 +350,7 @@ func shapedSpacingAfterRuns(
                 let pChars = Array(piece)
                 var pScalar = runScalar
                 for (k, ch) in pChars.enumerated() {
-                    if k + 1 < pChars.count, pScalar < owners.count {
+                    if (k + 1 < pChars.count || mutOn("L")) && !mutOn("M"), pScalar < owners.count {
                         out[owners[pScalar]] = 0.0
                     }
                     pScalar += ch.unicodeScalars.count
@@ -354,7 +358,7 @@ func shapedSpacingAfterRuns(
                 runScalar = pScalar
             }
         } else {
-            runScalar += text.unicodeScalars.count
+            runScalar += mutOn("N") ? 0 : text.unicodeScalars.count
         }
     }
     return out
