@@ -2190,7 +2190,10 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
 
 const INKSCAPE_NS: &str = "http://www.inkscape.org/namespaces/inkscape";
 const SODIPODI_NS: &str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd";
+const SODIPODI_LEGACY_NS: &str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd";
 const JAS_NS: &str = "urn:jas:1";
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
 
 fn q_pt(v: f64) -> f64 {
     if !v.is_finite() {
@@ -6292,6 +6295,7 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
+    "text-decoration-line",
     "text-rendering", "unicode-bidi", "visibility", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
@@ -6299,6 +6303,7 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     // CSS alone has it, so only a `style` or a sheet can say it.
     "mix-blend-mode",
     "transform", "transform-origin", "transform-box",
+    "translate", "rotate", "scale",
 ];
 
 /// SVG 2 geometry properties (§4.2): scoped to the elements that carry them and
@@ -6889,34 +6894,17 @@ fn css_has_matches_dom(
 
 fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
     let mut dom: Vec<CssNode> = Vec::new();
-    let mut ns_root: HashMap<String, String> = HashMap::new();
-    ns_root.insert(String::new(), String::new());
-    let ns_root = std::rc::Rc::new(ns_root);
-    let mut stack: Vec<(&XmlNode, Option<usize>, std::rc::Rc<HashMap<String, String>>, Option<String>)> =
-        vec![(root, None, ns_root, None)];
-    while let Some((node, parent_id, mut ns_map, inh_lang)) = stack.pop() {
-        let has_xmlns = node.attrs.keys().any(|k| k == "xmlns" || k.starts_with("xmlns:"));
-        if has_xmlns {
-            let map_mut = std::rc::Rc::make_mut(&mut ns_map);
-            for (k, v) in &node.attrs {
-                if k == "xmlns" {
-                    map_mut.insert(String::new(), v.clone());
-                } else if let Some(pfx) = k.strip_prefix("xmlns:") {
-                    map_mut.insert(pfx.to_string(), v.clone());
-                }
-            }
-        }
+    let mut stack: Vec<(&XmlNode, Option<usize>, XmlNsMap, Option<String>)> =
+        vec![(root, None, XmlNsMap::default(), None)];
+    while let Some((node, parent_id, above, inh_lang)) = stack.pop() {
+        let ns_map = xml_ns_inside(node, &above);
         let (ns, local) = if let Some(rest) = node.tag.strip_prefix('{')
             && let Some(end_ns) = rest.find('}')
         {
             (rest[..end_ns].to_string(), rest[end_ns + 1..].to_string())
-        } else if let Some(colon) = node.tag.find(':') {
-            let pfx = &node.tag[..colon];
-            let uri = ns_map.get(pfx).cloned().unwrap_or_default();
-            (uri, node.tag[colon + 1..].to_string())
         } else {
-            let uri = ns_map.get("").cloned().unwrap_or_default();
-            (uri, node.tag.clone())
+            let local = node.tag.split_once(':').map_or(node.tag.as_str(), |(_, l)| l);
+            (xml_ns_of(&node.tag, &ns_map).unwrap_or_default().to_string(), local.to_string())
         };
         let mut attrs: HashMap<(String, String), String> = HashMap::new();
         let mut own_lang: Option<String> = None;
@@ -8247,6 +8235,31 @@ fn parse_css_text_decoration(raw: &str, is_css: bool) -> Option<String> {
     Some(if lines.is_empty() { "none".to_string() } else { lines.join(" ") })
 }
 
+/// Parse CSS `text-decoration-line` (`none | [ underline || overline || line-through || blink ]`).
+fn parse_css_text_decoration_line(raw: &str) -> Option<String> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    let toks = split_css_ws_tokens(s);
+    if toks.is_empty() { return None; }
+    if toks.len() == 1 && toks[0].eq_ignore_ascii_case("none") {
+        return Some("none".to_string());
+    }
+    let mut lines: Vec<&'static str> = Vec::new();
+    for tok in toks {
+        let low = tok.to_ascii_lowercase();
+        let canon = match low.as_str() {
+            "underline" => "underline",
+            "overline" => "overline",
+            "line-through" => "line-through",
+            "blink" => "blink",
+            _ => return None,
+        };
+        if lines.contains(&canon) { return None; }
+        lines.push(canon);
+    }
+    if lines.is_empty() { None } else { Some(lines.join(" ")) }
+}
+
 fn is_css_ident_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_' || !c.is_ascii()
 }
@@ -8435,6 +8448,9 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
         "transform" => foreign::is_valid_css_transform(s).then(|| s.to_string()),
         "transform-origin" => foreign::is_valid_css_transform_origin(s).then(|| s.to_string()),
         "transform-box" => foreign::is_valid_css_transform_box(s).then_some(low),
+        "translate" => foreign::is_valid_css_translate(s).then(|| s.to_string()),
+        "rotate" => foreign::is_valid_css_rotate(s).then(|| s.to_string()),
+        "scale" => foreign::is_valid_css_scale(s).then(|| s.to_string()),
         "opacity" | "fill-opacity" | "stroke-opacity" | "stop-opacity" | "flood-opacity" => {
             let v = parse_css_alpha(s)?;
             let clamped = v.clamp(0.0, 1.0);
@@ -8473,6 +8489,7 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
         }
         "text-anchor" => matches!(low.as_str(), "start" | "middle" | "end").then_some(low),
         "text-decoration" => parse_css_text_decoration(s, is_css),
+        "text-decoration-line" => parse_css_text_decoration_line(s),
         "font-variant" => matches!(
             low.as_str(),
             "normal" | "none" | "small-caps" | "all-small-caps"
@@ -8514,19 +8531,135 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
     }
 }
 
+type XmlNsMap = std::rc::Rc<HashMap<String, String>>;
+
+/// The namespaces in force inside `node`: those above it, and those it declares.
+/// The one with no prefix stands under `""`.
+fn xml_ns_inside(node: &XmlNode, above: &XmlNsMap) -> XmlNsMap {
+    let mut map = std::rc::Rc::clone(above);
+    if node.attrs.keys().any(|k| k == "xmlns" || k.starts_with("xmlns:")) {
+        let own = std::rc::Rc::make_mut(&mut map);
+        for (k, v) in &node.attrs {
+            if k == "xmlns" {
+                own.insert(String::new(), v.clone());
+            } else if let Some(prefix) = k.strip_prefix("xmlns:") {
+                own.insert(prefix.to_string(), v.clone());
+            }
+        }
+    }
+    map
+}
+
+/// The namespace of a tag; `None` for a prefix nobody declares.
+fn xml_ns_of<'a>(tag: &str, map: &'a XmlNsMap) -> Option<&'a str> {
+    match tag.split_once(':') {
+        Some((prefix, _)) => map.get(prefix).map(String::as_str),
+        None => Some(map.get("").map(String::as_str).unwrap_or("")),
+    }
+}
+
 fn collect_style_sheets<'a>(root: &'a XmlNode, out: &mut Vec<&'a str>) {
-    let mut stack: Vec<&XmlNode> = vec![root];
-    while let Some(node) = stack.pop() {
+    let root_map = xml_ns_inside(root, &XmlNsMap::default());
+    let root_ns = xml_ns_of(&root.tag, &root_map).map(String::from);
+    let mut stack: Vec<(&XmlNode, XmlNsMap)> = vec![(root, root_map)];
+    while let Some((node, map)) = stack.pop() {
         if strip_ns(&node.tag) == "style" {
-            out.push(&node.text);
+            let ns = xml_ns_of(&node.tag, &map);
+            // A page's own `<style>` counts in a drawing too, as in a browser.
+            if ns == root_ns.as_deref() || matches!(ns, Some(SVG_NS | XHTML_NS)) {
+                out.push(&node.text);
+            }
         }
         for child in node.children.iter().rev() {
-            stack.push(child);
+            stack.push((child, xml_ns_inside(child, &map)));
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What a browser does not draw waits here, the root's first child, until the uses are opened.
+const UNDRAWN_TAG: &str = "jas-undrawn";
+const UNDRAWN_ATTR: &str = "data-jas-undrawn";
+
+/// Take out of the tree what a browser does not draw: elements of another language
+/// (outside SVG/jas/sodipodi/inkscape) and drawn elements whose conditions are not met.
+/// A `<use>` or a text path still finds by its name what is inside one, so each is kept
+/// in a holder until `foreign::settle` has opened the uses; a name belongs to the first
+/// in the page that has it, drawn or not.
+fn set_aside_undrawn(root: &mut XmlNode) {
+    let root_map = xml_ns_inside(root, &XmlNsMap::default());
+    let root_ns = xml_ns_of(&root.tag, &root_map).map(String::from);
+    let allowed = |ns: Option<&str>| {
+        ns == root_ns.as_deref()
+            || matches!(ns, Some(SVG_NS | JAS_NS | SODIPODI_NS | SODIPODI_LEGACY_NS | INKSCAPE_NS))
+    };
+    enum Step {
+        /// The last: whether something round it is not drawn.
+        Enter(XmlNode, XmlNsMap, bool),
+        /// Whether what ends here is not drawn.
+        Leave(bool),
+    }
+    let mut holder: Vec<XmlNode> = Vec::new();
+    let mut names: std::collections::HashSet<String> = root.attrs.get("id").cloned().into_iter().collect();
+    let mut open: Vec<XmlNode> = Vec::new();
+    let mut work: Vec<Step> = Vec::new();
+    for child in std::mem::take(&mut root.children).into_iter().rev() {
+        work.push(Step::Enter(child, std::rc::Rc::clone(&root_map), false));
+    }
+    while let Some(step) = work.pop() {
+        match step {
+            Step::Enter(mut node, above, aside) => {
+                if node.tag == foreign::TEXT || strip_ns(&node.tag) == "namedview" {
+                    let beside = &mut open.last_mut().unwrap_or(&mut *root).children;
+                    match beside.last_mut() {
+                        // Letters on both sides of what was taken out are one piece.
+                        Some(before) if node.tag == foreign::TEXT && before.tag == foreign::TEXT => before.text.push_str(&node.text),
+                        _ => beside.push(node),
+                    }
+                    continue;
+                }
+                let map = xml_ns_inside(&node, &above);
+                let other = !allowed(xml_ns_of(&node.tag, &map));
+                let undrawn = other || !foreign::conditions_met(&node);
+                let aside = aside || undrawn;
+                let mut id = node.attrs.get("id").cloned();
+                if id.as_ref().is_some_and(|id| !names.insert(id.clone())) && aside {
+                    node.attrs.remove("id");
+                    id = None;
+                }
+                if other {
+                    // Nothing it says is SVG but its name.
+                    node.tag = UNDRAWN_TAG.into();
+                    node.attrs.clear();
+                    node.attrs.extend(id.map(|id| ("id".to_string(), id)));
+                }
+                if undrawn {
+                    node.attrs.insert(UNDRAWN_ATTR.into(), String::new());
+                }
+                work.push(Step::Leave(undrawn));
+                for child in std::mem::take(&mut node.children).into_iter().rev() {
+                    work.push(Step::Enter(child, std::rc::Rc::clone(&map), aside));
+                }
+                open.push(node);
+            }
+            Step::Leave(undrawn) => {
+                if let Some(done) = open.pop() {
+                    if undrawn {
+                        holder.push(done);
+                    } else {
+                        open.last_mut().unwrap_or(&mut *root).children.push(done);
+                    }
+                }
+            }
+        }
+    }
+    if !holder.is_empty() {
+        root.children.insert(
+            0,
+            XmlNode { tag: UNDRAWN_TAG.into(), attrs: HashMap::new(), children: holder, text: String::new() },
+        );
+    }
+}
+
 fn apply_css_node(
     node: &mut XmlNode,
     rules: &[CssRule],
@@ -8554,6 +8687,7 @@ fn apply_css_node(
             }
             return;
         }
+        let mut winner_prop = prop;
         let norm = if prop == "transform" {
             if !foreign::is_valid_css_transform(value) { return; }
             value.to_string()
@@ -8563,13 +8697,26 @@ fn apply_css_node(
         } else if prop == "transform-box" {
             if !foreign::is_valid_css_transform_box(value) { return; }
             trim_svg_ws(value).to_ascii_lowercase()
+        } else if prop == "translate" {
+            if !foreign::is_valid_css_translate(value) { return; }
+            value.to_string()
+        } else if prop == "rotate" {
+            if !foreign::is_valid_css_rotate(value) { return; }
+            value.to_string()
+        } else if prop == "scale" {
+            if !foreign::is_valid_css_scale(value) { return; }
+            value.to_string()
+        } else if prop == "text-decoration-line" {
+            let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return };
+            winner_prop = "text-decoration";
+            n
         } else {
             let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return };
             n
         };
-        let better = winners.get(prop).is_none_or(|(k, _)| key > *k);
+        let better = winners.get(winner_prop).is_none_or(|(k, _)| key > *k);
         if better {
-            winners.insert(prop.to_string(), (key, norm));
+            winners.insert(winner_prop.to_string(), (key, norm));
         }
     };
     if !rules.is_empty() {
@@ -8644,6 +8791,9 @@ fn apply_css_node(
                 "transform" => foreign::CSS_TRANSFORM_ATTR.to_string(),
                 "transform-origin" => foreign::CSS_TRANSFORM_ORIGIN_ATTR.to_string(),
                 "transform-box" => foreign::CSS_TRANSFORM_BOX_ATTR.to_string(),
+                "translate" => foreign::CSS_TRANSLATE_ATTR.to_string(),
+                "rotate" => foreign::CSS_ROTATE_ATTR.to_string(),
+                "scale" => foreign::CSS_SCALE_ATTR.to_string(),
                 _ => prop,
             };
             node.attrs.insert(dest, value);
@@ -8765,8 +8915,10 @@ pub fn svg_to_document(svg: &str) -> Document {
 pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let mut root = parse_xml(svg)?;
     apply_css_only(&mut root);
+    let old_jas = is_old_jas_svg(&root);
+    set_aside_undrawn(&mut root);
     flatten_deep_groups(&mut root);
-    let _miter = DefaultMiterScope::enter(if is_old_jas_svg(&root) { 10.0 } else { 4.0 });
+    let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
     foreign::settle(&mut root, root_unit);
@@ -14433,7 +14585,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 293);
+        assert!(cases.len() >= 309);
         each_twin(cases);
     }
 
@@ -14476,7 +14628,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 126);
+        assert!(cases.len() >= 128);
         each_twin(cases);
     }
 

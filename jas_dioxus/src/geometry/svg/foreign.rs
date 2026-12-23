@@ -32,10 +32,16 @@ use std::collections::{HashMap, HashSet};
 pub(super) const CSS_TRANSFORM_ATTR: &str = "_css_transform";
 pub(super) const CSS_TRANSFORM_ORIGIN_ATTR: &str = "_css_transform_origin";
 pub(super) const CSS_TRANSFORM_BOX_ATTR: &str = "_css_transform_box";
+pub(super) const CSS_TRANSLATE_ATTR: &str = "_css_translate";
+pub(super) const CSS_ROTATE_ATTR: &str = "_css_rotate";
+pub(super) const CSS_SCALE_ATTR: &str = "_css_scale";
 const CSS_TRANSFORM_PENDING_ATTRS: &[&str] = &[
     CSS_TRANSFORM_ATTR,
     CSS_TRANSFORM_ORIGIN_ATTR,
     CSS_TRANSFORM_BOX_ATTR,
+    CSS_TRANSLATE_ATTR,
+    CSS_ROTATE_ATTR,
+    CSS_SCALE_ATTR,
     "transform-origin",
 ];
 
@@ -753,7 +759,7 @@ struct Named<'a> {
 /// is opened here, before any paint is handed down, as the shapes it draws.
 fn open_uses(root: &mut XmlNode) {
     let has_use_or_tp = {
-        let mut stack: Vec<&XmlNode> = root.children.iter().collect();
+        let mut stack: Vec<&XmlNode> = root.children.iter().filter(|c| c.tag != super::UNDRAWN_TAG).collect();
         let mut found = false;
         while let Some(n) = stack.pop() {
             if matches!(strip_ns(&n.tag), "use" | "textPath") {
@@ -934,6 +940,10 @@ impl<'a> Opening<'a> {
                                 finish_node(child, &mut stack, &mut self.inside);
                                 break;
                             };
+                            if target.attrs.contains_key(super::UNDRAWN_ATTR) {
+                                finish_node(nothing(), &mut stack, &mut self.inside);
+                                break;
+                            }
                             // A use of a hidden element draws nothing; a live copy of one is drawn.
                             if target.attrs.get("display").is_some_and(|d| d.trim() == "none") {
                                 child.attrs.insert("display".into(), "none".into());
@@ -1065,6 +1075,7 @@ impl<'a> Opening<'a> {
                 // A live copy takes nothing from where it stands.
                 "use" => match self.target(node) {
                     None => { max_groups = max_groups.max(g); }
+                    Some((t, _)) if t.attrs.contains_key(super::UNDRAWN_ATTR) => { max_groups = max_groups.max(g); }
                     Some((t, held)) if held && depth < LIVE => {
                         let (sub_hops, sub_g) = self.target_painted(t, depth + 1)?;
                         let total_hops = sub_hops + 1;
@@ -1275,6 +1286,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
         }
     };
     open_uses(root);
+    root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
     settle_gradient_hrefs(root);
     settle_node(
         root,
@@ -1809,6 +1821,126 @@ pub(super) fn is_valid_css_transform_origin(val: &str) -> bool {
 
 pub(super) fn is_valid_css_transform_box(val: &str) -> bool {
     parse_css_transform_box(val).is_some()
+}
+
+fn parse_css_translate_prop(
+    val: &str,
+    ref_w: f64,
+    ref_h: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+) -> Option<Option<[f64; 16]>> {
+    let s = trim_svg_ws(val);
+    if s.is_empty() { return None; }
+    if s.is_ascii() && matches!(s.to_ascii_lowercase().as_str(), "none" | "initial" | "unset" | "revert" | "inherit") {
+        return Some(None);
+    }
+    let toks = split_top_level_ws(s)?;
+    if toks.is_empty() || toks.len() > 3 { return None; }
+    let tx = parse_css_length_or_pct(toks[0], ref_w, font, root_font, root_vw, root_vh, false)?;
+    let ty = if toks.len() >= 2 {
+        parse_css_length_or_pct(toks[1], ref_h, font, root_font, root_vw, root_vh, false)?
+    } else {
+        0.0
+    };
+    let tz = if toks.len() == 3 {
+        parse_css_length_only(toks[2], font, root_font, root_vw, root_vh, false)?
+    } else {
+        0.0
+    };
+    if !(tx.is_finite() && ty.is_finite() && tz.is_finite()) { return None; }
+    Some(Some([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0]))
+}
+
+/// The angle of the `rotate` property, which takes no bare 0, unlike `rotate()`.
+fn parse_css_turn(raw: &str) -> Option<f64> {
+    if parse_svg_number_strict(raw).is_some() { None } else { parse_css_angle_deg(raw) }
+}
+
+fn parse_css_rotate_prop(val: &str) -> Option<Option<[f64; 16]>> {
+    let s = trim_svg_ws(val);
+    if s.is_empty() { return None; }
+    if s.is_ascii() && matches!(s.to_ascii_lowercase().as_str(), "none" | "initial" | "unset" | "revert" | "inherit") {
+        return Some(None);
+    }
+    let toks = split_top_level_ws(s)?;
+    match toks.len() {
+        1 => {
+            let deg = parse_css_turn(toks[0])?;
+            Some(Some(m4_rotate3d(0.0, 0.0, 1.0, deg)))
+        }
+        2 => {
+            let axis = |t: &str| -> Option<(f64, f64, f64)> {
+                if !t.is_ascii() { return None; }
+                match t.to_ascii_lowercase().as_str() {
+                    "x" => Some((1.0, 0.0, 0.0)),
+                    "y" => Some((0.0, 1.0, 0.0)),
+                    "z" => Some((0.0, 0.0, 1.0)),
+                    _ => None,
+                }
+            };
+            if let Some((ax, ay, az)) = axis(toks[0]) {
+                let deg = parse_css_turn(toks[1])?;
+                return Some(Some(m4_rotate3d(ax, ay, az, deg)));
+            }
+            if let Some((ax, ay, az)) = axis(toks[1]) {
+                let deg = parse_css_turn(toks[0])?;
+                return Some(Some(m4_rotate3d(ax, ay, az, deg)));
+            }
+            None
+        }
+        4 => {
+            if let Some(deg) = parse_css_turn(toks[3]) {
+                if let (Some(rx), Some(ry), Some(rz)) = (
+                    parse_css_number_arg(toks[0]),
+                    parse_css_number_arg(toks[1]),
+                    parse_css_number_arg(toks[2]),
+                ) {
+                    return Some(Some(m4_rotate3d(rx, ry, rz, deg)));
+                }
+            }
+            if let Some(deg) = parse_css_turn(toks[0]) {
+                if let (Some(rx), Some(ry), Some(rz)) = (
+                    parse_css_number_arg(toks[1]),
+                    parse_css_number_arg(toks[2]),
+                    parse_css_number_arg(toks[3]),
+                ) {
+                    return Some(Some(m4_rotate3d(rx, ry, rz, deg)));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn parse_css_scale_prop(val: &str) -> Option<Option<[f64; 16]>> {
+    let s = trim_svg_ws(val);
+    if s.is_empty() { return None; }
+    if s.is_ascii() && matches!(s.to_ascii_lowercase().as_str(), "none" | "initial" | "unset" | "revert" | "inherit") {
+        return Some(None);
+    }
+    let toks = split_top_level_ws(s)?;
+    if toks.is_empty() || toks.len() > 3 { return None; }
+    let sx = parse_css_scale_arg(toks[0])?;
+    let sy = if toks.len() >= 2 { parse_css_scale_arg(toks[1])? } else { sx };
+    let sz = if toks.len() == 3 { parse_css_scale_arg(toks[2])? } else { 1.0 };
+    if !(sx.is_finite() && sy.is_finite() && sz.is_finite()) { return None; }
+    Some(Some([sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, sz, 0.0, 0.0, 0.0, 0.0, 1.0]))
+}
+
+pub(super) fn is_valid_css_translate(val: &str) -> bool {
+    parse_css_translate_prop(val, 100.0, 100.0, 16.0, 16.0, 100.0, 100.0).is_some()
+}
+
+pub(super) fn is_valid_css_rotate(val: &str) -> bool {
+    parse_css_rotate_prop(val).is_some()
+}
+
+pub(super) fn is_valid_css_scale(val: &str) -> bool {
+    parse_css_scale_prop(val).is_some()
 }
 
 fn node_needs_bbox_transform(node: &XmlNode) -> bool {
@@ -2399,6 +2531,9 @@ fn settle_transform(
     let css_tf = node.attrs.remove(CSS_TRANSFORM_ATTR);
     let css_origin = node.attrs.remove(CSS_TRANSFORM_ORIGIN_ATTR);
     let css_box = node.attrs.remove(CSS_TRANSFORM_BOX_ATTR);
+    let css_tr = node.attrs.remove(CSS_TRANSLATE_ATTR);
+    let css_rot = node.attrs.remove(CSS_ROTATE_ATTR);
+    let css_sc = node.attrs.remove(CSS_SCALE_ATTR);
     let attr_origin = node.attrs.remove("transform-origin");
 
     let tbox = css_box.as_deref().and_then(parse_css_transform_box).unwrap_or(TransformBox::ViewBox);
@@ -2427,10 +2562,42 @@ fn settle_transform(
         node.attrs.get("transform").and_then(|v| parse_transform_str(v, false))
     };
 
-    let Some(mut tf) = tf else {
+    // CSS Transforms 2 §4: compose translate * rotate * scale * transform in 4x4.
+    let mut acc: Option<[f64; 16]> = None;
+    let mut mul_into = |m: [f64; 16]| {
+        acc = Some(match acc {
+            None => m,
+            Some(prev) => m4_mul(&prev, &m),
+        });
+    };
+    if let Some(ref s) = css_tr {
+        if let Some(Some(m)) = parse_css_translate_prop(s, rw, rh, font, root_font, root_vw, root_vh) {
+            mul_into(m);
+        }
+    }
+    if let Some(ref s) = css_rot {
+        if let Some(Some(m)) = parse_css_rotate_prop(s) {
+            mul_into(m);
+        }
+    }
+    if let Some(ref s) = css_sc {
+        if let Some(Some(m)) = parse_css_scale_prop(s) {
+            mul_into(m);
+        }
+    }
+    if let Some(t) = tf {
+        mul_into([t.a, t.b, 0.0, 0.0, t.c, t.d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, t.e, t.f, 0.0, 1.0]);
+    }
+
+    let Some(acc) = acc else {
         node.attrs.remove("transform");
         return;
     };
+    let mut tf = Transform { a: acc[0], b: acc[1], c: acc[4], d: acc[5], e: acc[12], f: acc[13] };
+    if ![tf.a, tf.b, tf.c, tf.d, tf.e, tf.f].iter().all(|v| v.is_finite()) {
+        node.attrs.remove("transform");
+        return;
+    }
 
     let (ox, oy) = if let Some(co) = css_origin {
         parse_css_transform_origin(&co, rx, ry, rw, rh, font, root_font, root_vw, root_vh, false).unwrap_or((rx, ry))
@@ -2545,6 +2712,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
                     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
                     write_named(node, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+                    settle_path_length(node, t, here.unit);
                     settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
                     return None;
                 }
@@ -2997,16 +3165,182 @@ fn write_named(
     }
 }
 
-/// The child a `<switch>` draws: the first this app can read that asks for no
-/// private extension and no language, else the first that asks for no extension.
-pub(super) fn first_drawn(children: &[XmlNode]) -> Option<usize> {
-    let can = |c: &XmlNode| {
-        let t = strip_ns(&c.tag);
-        (SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t))
-            && !c.attrs.contains_key("requiredExtensions")
+fn ellipse_perimeter(rx: f64, ry: f64) -> f64 {
+    if rx <= 0.0 || ry <= 0.0 {
+        return 0.0;
+    }
+    if (rx - ry).abs() <= 1e-12 {
+        return 2.0 * std::f64::consts::PI * rx;
+    }
+    let n = 64;
+    let dt = (std::f64::consts::PI * 0.5) / (n as f64);
+    let mut total = 0.0;
+    for i in 0..n {
+        let t = (i as f64 + 0.5) * dt;
+        total += (rx * t.sin()).hypot(ry * t.cos());
+    }
+    4.0 * total * dt
+}
+
+fn cubic_arc_length(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), p3: (f64, f64)) -> f64 {
+    let n = 32;
+    let dt = 1.0 / (n as f64);
+    let mut total = 0.0;
+    for i in 0..n {
+        let t = (i as f64 + 0.5) * dt;
+        let mt = 1.0 - t;
+        let dx = 3.0 * mt * mt * (p1.0 - p0.0) + 6.0 * mt * t * (p2.0 - p1.0) + 3.0 * t * t * (p3.0 - p2.0);
+        let dy = 3.0 * mt * mt * (p1.1 - p0.1) + 6.0 * mt * t * (p2.1 - p1.1) + 3.0 * t * t * (p3.1 - p2.1);
+        total += dx.hypot(dy);
+    }
+    total * dt
+}
+
+fn shape_path_length_user_units(node: &XmlNode, tag: &str, unit: f64) -> Option<f64> {
+    let get = |k: &str| node.attrs.get(k).and_then(|s| Numbers::new(s).next_here()).unwrap_or(0.0);
+    match tag {
+        "line" => {
+            let (x1, y1, x2, y2) = (get("x1"), get("y1"), get("x2"), get("y2"));
+            Some((x2 - x1).hypot(y2 - y1))
+        }
+        "rect" => {
+            let (w, h) = (get("width").max(0.0), get("height").max(0.0));
+            if w <= 0.0 || h <= 0.0 {
+                return Some(0.0);
+            }
+            let rx = get("rx").max(0.0).min(w * 0.5);
+            let ry = get("ry").max(0.0).min(h * 0.5);
+            if rx <= 0.0 || ry <= 0.0 {
+                Some(2.0 * (w + h))
+            } else {
+                Some(2.0 * (w - 2.0 * rx) + 2.0 * (h - 2.0 * ry) + ellipse_perimeter(rx, ry))
+            }
+        }
+        "circle" => Some(2.0 * std::f64::consts::PI * get("r").max(0.0)),
+        "ellipse" => Some(ellipse_perimeter(get("rx").max(0.0), get("ry").max(0.0))),
+        "polyline" | "polygon" => {
+            let nums = Numbers::new(node.attrs.get("points").map(String::as_str).unwrap_or("")).points_list();
+            let n_pts = nums.len() / 2;
+            if n_pts < 2 {
+                return Some(0.0);
+            }
+            let mut total = 0.0;
+            for i in 0..(n_pts - 1) {
+                total += (nums[2 * (i + 1)] - nums[2 * i]).hypot(nums[2 * (i + 1) + 1] - nums[2 * i + 1]);
+            }
+            if tag == "polygon" {
+                total += (nums[0] - nums[2 * (n_pts - 1)]).hypot(nums[1] - nums[2 * (n_pts - 1) + 1]);
+            }
+            Some(total)
+        }
+        "path" => {
+            let cmds = parse_path_d(node.attrs.get("d").map(String::as_str).unwrap_or(""));
+            if cmds.is_empty() {
+                return Some(0.0);
+            }
+            let inv = if unit > 0.0 { 1.0 / unit } else { 1.0 };
+            let (_, subpaths) = path_fill_and_subpaths(&cmds, inv);
+            let mut total = 0.0;
+            for (segs, _, _, _) in &subpaths {
+                for seg in segs {
+                    match *seg {
+                        StrokeSeg::Line(a, b) => total += (b.0 - a.0).hypot(b.1 - a.1),
+                        StrokeSeg::Cubic(p0, p1, p2, p3) => total += cubic_arc_length(p0, p1, p2, p3),
+                    }
+                }
+            }
+            Some(total)
+        }
+        _ => None,
+    }
+}
+
+/// Scale the dashes by `actual_length / pathLength`. A length of nothing, which is also
+/// what one that is no number says, makes the first dash endless: the line is solid.
+/// One below nothing counts as not said.
+fn settle_path_length(node: &mut XmlNode, tag: &str, unit: f64) {
+    let Some(raw_pl) = node.attrs.get("pathLength").cloned() else { return };
+    let Some(raw_da) = node.attrs.get("stroke-dasharray").cloned() else { return };
+    let da_trim = trim_svg_ws(&raw_da);
+    if da_trim.is_empty() || da_trim.eq_ignore_ascii_case("none") {
+        return;
+    }
+    let pl = parse_svg_number_strict(trim_svg_ws(&raw_pl)).unwrap_or(0.0);
+    if pl == 0.0 {
+        node.attrs.insert("stroke-dasharray".into(), "none".into());
+        return;
+    }
+    if pl < 0.0 {
+        return;
+    }
+    let Some(actual) = shape_path_length_user_units(node, tag, unit).filter(|v| v.is_finite() && *v > 0.0) else {
+        return;
     };
-    children.iter().position(|c| can(c) && !c.attrs.contains_key("systemLanguage"))
-        .or_else(|| children.iter().position(can))
+    let scale = actual / pl;
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    if let Some(toks) = super::split_comma_wsp(&raw_da).filter(|t| !t.is_empty()) {
+        let mut scaled = Vec::with_capacity(toks.len());
+        let mut ok = true;
+        for t in toks {
+            if let Some(v) = parse_svg_number_strict(t) {
+                scaled.push((v * scale).to_string());
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok && !scaled.is_empty() {
+            node.attrs.insert("stroke-dasharray".into(), scaled.join(" "));
+        }
+    }
+    if let Some(raw_do) = node.attrs.get("stroke-dashoffset").cloned() {
+        if let Some(v) = parse_svg_number_strict(trim_svg_ws(&raw_do)) {
+            node.attrs.insert("stroke-dashoffset".into(), (v * scale).to_string());
+        }
+    }
+}
+
+/// SVG `systemLanguage` conditional processing attribute (matches English locale `en` / `en-*`).
+fn system_language_ok(node: &XmlNode) -> bool {
+    let Some(raw) = node.attrs.get("systemLanguage") else {
+        return true;
+    };
+    raw.split(',').any(|part| {
+        let tag = trim_svg_ws(part).to_ascii_lowercase();
+        tag == "en" || tag.starts_with("en-")
+    })
+}
+
+/// What a browser asks of an element before it draws it: a language it reads and an
+/// extension it knows. Asked of what is drawn alone: a clip, a mask, a gradient, a
+/// marker, a pattern and `<defs>` work whatever they say.
+pub(super) fn conditions_met(node: &XmlNode) -> bool {
+    let t = strip_ns(&node.tag);
+    let drawn = SHAPES.contains(&t)
+        || ["image", "g", "a", "switch", "svg", "symbol", "use", "foreignObject", "text", "tspan", "textPath"].contains(&t);
+    if !drawn {
+        return true;
+    }
+    if let Some(raw) = node.attrs.get("requiredExtensions") {
+        let mut names = raw.split(super::is_svg_ws_char).filter(|n| !n.is_empty()).peekable();
+        if names.peek().is_none()
+            || names.any(|n| n != super::XHTML_NS && n != "http://www.w3.org/1998/Math/MathML")
+        {
+            return false;
+        }
+    }
+    system_language_ok(node)
+}
+
+/// The child a `<switch>` draws: the first this app can read. What asks for a language
+/// or an extension that is not here has been set aside (`set_aside_undrawn`).
+pub(super) fn first_drawn(children: &[XmlNode]) -> Option<usize> {
+    children.iter().position(|c| {
+        let t = strip_ns(&c.tag);
+        SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t)
+    })
 }
 
 pub(super) fn inner_svg_viewport(
@@ -3427,6 +3761,20 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
     }];
     while let Some(top) = stack.last_mut() {
         if let Some(mut child) = top.remaining.next() {
+            if strip_ns(&child.tag) != TEXT
+                && child.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none"))
+            {
+                // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
+                // (lines.rs) when an external editor stripped `jas:lines="placed"`.
+                let is_line_end_mark = strip_ns(&child.tag) == "tspan"
+                    && child.attrs.len() == 1
+                    && !child.text.is_empty()
+                    && child.text.bytes().all(|b| b == b'\n')
+                    && child.children.iter().all(|c| c.tag == TEXT);
+                if !is_line_end_mark {
+                    continue;
+                }
+            }
             match strip_ns(&child.tag) {
                 TEXT => {
                     let text = std::mem::take(&mut child.text);
