@@ -1765,6 +1765,7 @@ function names are an evaluation error (return `null`).
 | `hsb`     | `h, s, b`           | Construct from HSB (h:0–359, s/b:0–100) |
 | `cmyk`    | `c, m, y, k` (0–100) | Construct from CMYK: each channel is clamped to 0–100 first, then `r = round((1 − c)(1 − k)·255)` and likewise for g (m) and b (y); a non-number channel reads 0; `null` unless exactly four arguments |
 | `grayscale` | `k` (0–100)       | A grey of `k` % black, `v = round((1 − k/100)·255)` on all three channels; `k` is clamped to 0–100 and a non-number reads 0; `null` unless exactly one argument |
+| `typed_hex` | `text, web_safe` | The color a person's word in a hex box names: six hex digits, spaces round them and one `#` before them allowed; `null` for any other word, so a setter keeps the color it had. With `web_safe` true each channel is the nearest multiple of 51. Vectors: `test_fixtures/algorithms/typed_hex.json`. |
 
 **Color transformation functions** — take a single `color` argument,
 return `color`:
