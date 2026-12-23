@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — A round of Tab no longer stops at empty places (Windows)
+
+**Affects:** The Windows app worked by the keyboard or with a screen reader. No saved drawing changes.
+
+**What changed.** A round of Tab met four stops that showed nothing and had no name, one in each pane, and one at an icon of the Layers panel. Tab stops now at the canvas, which is called Canvas, and once in a panel that has keys of its own (Layers and Artboards), under the panel's name: the arrows and F2 work from there. The list that chooses a panel is called Panel. One stop with no name is left, in a row of the Layers panel.
+
+**Pinned by:** `panel_list_says_which_panels_bind_keys_of_their_own`, `panel_list_says_which_panel_files_have_a_keyboard` (Rust) and the "row 746" cases of `prototypes/sb_winui_tests`. The round itself was pressed on a Windows box; no test in CI presses it.
+
 ## 2026-12-22 — Enter, Tab and a typed digit in a dialog (Windows)
 
 **Affects:** Every dialog of the Windows app that is worked by the keyboard. No saved drawing changes.

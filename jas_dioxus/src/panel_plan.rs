@@ -1003,14 +1003,15 @@ pub(crate) fn laid_out_node(panel_node: &Value, rows: &Value) -> (Value, Vec<Vec
     (node, hidden)
 }
 
-/// The panels a shell can offer (W2b-2): `[{"id": "<content id>", "summary":
-/// "<the panel's summary>"}...]`, one row per panel the compiled workspace
-/// carries, sorted by content id.
+/// The panels a shell can offer (W2b-2): `[{"id": "<content id>", "keys":
+/// <bool>, "summary": "<the panel's summary>"}...]`, one row per panel the
+/// compiled workspace carries, sorted by content id.
 ///
 /// `id` is what `jas_panel_plan` takes. `summary` is the panel's display
 /// name, and it is `null` when the panel has none, or when it is a template
 /// (the plan's rule for a templated display string: never sent raw). A shell
-/// shows its own fallback for a `null`, knowingly.
+/// shows its own fallback for a `null`, knowingly. `keys` is whether the panel
+/// binds keys of its own, so whether a round of Tab stops in it (row 746).
 pub fn panel_list(panels: &Value) -> Value {
     let Some(map) = panels.as_object() else { return json!([]) };
     let mut ids: Vec<&String> = map.keys().collect();
@@ -1023,7 +1024,8 @@ pub fn panel_list(panels: &Value) -> Value {
                     .and_then(Value::as_str)
                     .filter(|s| !s.contains("{{"))
                     .map_or(Value::Null, |s| Value::String(s.to_string()));
-                json!({"id": id, "summary": summary})
+                let keys = crate::workspace::resolve_key::panel_binds_keys(&map[id]);
+                json!({"id": id, "keys": keys, "summary": summary})
             })
             .collect(),
     )
@@ -2500,7 +2502,7 @@ mod tests {
     }
 
     /// W2b-2: the list is sorted by content id, whatever order the map
-    /// iterates in, and each row carries exactly `id` and `summary`.
+    /// iterates in, and each row carries exactly `id`, `keys` and `summary`.
     ///
     /// ⚠️ A `serde_json::Map` built without `preserve_order` iterates sorted
     /// already, so the input order below may not reach the function. The
@@ -2517,11 +2519,32 @@ mod tests {
         assert_eq!(
             super::panel_list(&panels),
             json!([
-                {"id": "a_panel_content", "summary": "Ay"},
-                {"id": "b_panel_content", "summary": "Bee"},
-                {"id": "c_panel_content", "summary": "Sea"},
+                {"id": "a_panel_content", "keys": false, "summary": "Ay"},
+                {"id": "b_panel_content", "keys": false, "summary": "Bee"},
+                {"id": "c_panel_content", "keys": false, "summary": "Sea"},
             ])
         );
+    }
+
+    /// Row 746: `keys` says whether the panel binds a key of its own, at its top
+    /// (Artboards) or on an element (Layers' tree). An empty list binds none,
+    /// and a widget that is only CALLED `keyboard` is no list of keys.
+    #[test]
+    fn panel_list_says_which_panels_bind_keys_of_their_own() {
+        let row = json!([{"key": "F2", "action": "rename"}]);
+        let panels = json!({
+            "top_panel_content": {"summary": "T", "keyboard": row},
+            "deep_panel_content": {"content": {"children": [{"type": "text"}, {"type": "tree_view", "keyboard": row}]}},
+            "empty_panel_content": {"keyboard": []},
+            "word_panel_content": {"content": {"id": "keyboard", "keyboard": "yes"}},
+            "none_panel_content": {"content": {"children": [{"type": "text"}]}},
+        });
+        let got = super::panel_list(&panels);
+        let keyed: Vec<&str> = got.as_array().expect("an array").iter()
+            .filter(|r| r["keys"].as_bool().expect("a yes or a no"))
+            .map(|r| r["id"].as_str().expect("a string id"))
+            .collect();
+        assert_eq!(keyed, ["deep_panel_content", "top_panel_content"], "{got}");
     }
 
     /// W2b-2: a summary the shell cannot show as written is `null`, never

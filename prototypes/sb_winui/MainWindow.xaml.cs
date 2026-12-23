@@ -1558,8 +1558,8 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         InstallCanvasCursorHosts();
         _dock = new PaneView(this, PaneHost, PaneScroll, PaneAvailW, PaneFirstPanelId);
-        _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true);
-        _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0);
+        _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true, ownName: "Toolbar");
+        _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0, ownName: "Document tabs");
         // `RUSTPENDING`, not a bare name: a window that has reported nothing yet
         // must SAY so. The bare title used to be indistinguishable from a run
         // whose verdict had been blanked by a verdict-less last row.
@@ -3927,6 +3927,11 @@ public sealed partial class MainWindow : Window
         Report($"PANEL LIST panels={list.Rows.Count} skipped={list.Skipped} bytes={json.Length} "
              + $"first={(list.Rows.Any(r => r.Id == _paneFirstPanel) ? _paneFirstPanel : "ABSENT")}");
     }
+
+    /// <summary>Row 746: the engine's panels, their names and which bind keys, read once; null until the list has come.</summary>
+    internal PanelChoices? PanelRows =>
+        _panelRows ??= _canvas.PanelList is { Length: > 0 } json ? PanelWire.ReadPanelList(json) : null;
+    private PanelChoices? _panelRows;
 
     /// <summary>Show the open panel in the selector, without reading that as a choice.</summary>
     private void SyncPicker(string panelId)

@@ -665,6 +665,32 @@ static class Program
             PanelWire.ReadPanelList("not json") is null, "an unparseable list read as a list");
         Check("W2b-2: a JSON object is UNREADABLE too",
             PanelWire.ReadPanelList("{\"id\":\"a\"}") is null, "an object read as a list");
+        // Row 746: the place that holds a pane's keyboard is a Tab stop only in a
+        // panel with keys of its own (the engine's `keys`), and it has the panel's
+        // name: a round of Tab met four stops with none.
+        var focusList = PanelWire.ReadPanelList(
+            "[{\"id\":\"layers_panel_content\",\"keys\":true,\"summary\":\"Layers\"},"
+            + "{\"id\":\"swatches_panel_content\",\"keys\":false,\"summary\":\"Swatches\"},"
+            + "{\"id\":\"old_panel_content\",\"summary\":\"Old\"},"
+            + "{\"id\":\"odd_panel_content\",\"keys\":\"true\",\"summary\":null}]");
+        string Place(string id, string? own, bool dialog) { var (n, s) = PanelWire.FocusPlaceOf(focusList, id, own, dialog); return $"{n}:{s}"; }
+        Eq("row 746: a panel with keys is a Tab stop with its own name", "Layers:True", Place("layers_panel_content", null, false));
+        Eq("row 746: a panel without keys has the name and is no stop", "Swatches:False", Place("swatches_panel_content", null, false));
+        Eq("row 746: a list with no word of keys gives no stop", "Old:False", Place("old_panel_content", null, false));
+        Eq("row 746: a word for keys is not a yes, and a panel with no name has its id", "odd_panel_content:False", Place("odd_panel_content", null, false));
+        Eq("row 746: a dialog's pane is never a stop", "Layers:False", Place("layers_panel_content", null, true));
+        Eq("row 746: a pane that no list names (the toolbar) has the name the window gave it", "Toolbar:False", Place("toolbar_pane", "Toolbar", false));
+        Eq("row 746: ...and before the list has come too", "Toolbar:False",
+            PanelWire.FocusPlaceOf(null, "toolbar_pane", "Toolbar", false) is var (tn, ts) ? $"{tn}:{ts}" : "");
+        // ...and a ContentControl is a Tab stop unless it is told: each icon of the
+        // Layers panel was one, with no name.
+        var ccDir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (ccDir is not null && !File.Exists(Path.Combine(ccDir.FullName, "workspace", "workspace.json"))) { ccDir = ccDir.Parent; }
+        var ccSrc = ccDir is null ? "" : File.ReadAllText(Path.Combine(ccDir.FullName, "prototypes", "sb_winui", "PaneView.cs"));
+        var ccMade = System.Text.RegularExpressions.Regex.Matches(ccSrc, @"new ContentControl\s*\{(?:[^{}]|\{[^{}]*\})*\}").Select(m => m.Value).ToList();
+        Check("row 746: every plain ContentControl a pane makes says that it is no Tab stop",
+            ccMade.Count >= 3 && ccMade.Count == System.Text.RegularExpressions.Regex.Matches(ccSrc, "new ContentControl\\b").Count
+            && ccMade.All(m => m.Contains("IsTabStop = false", StringComparison.Ordinal)), $"{ccMade.Count} made");
         var none = PanelWire.ReadPanelList("[]");
         Check("W2b-2: CONTROL: an empty array is an empty list, not a refusal",
             none is not null && none.Rows.Count == 0 && none.Skipped == 0,

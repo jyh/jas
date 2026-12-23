@@ -1083,7 +1083,10 @@ pub unsafe extern "C" fn jas_panel_plan(
 }
 
 /// **The panels a shell can offer** (W2b-2): `[{"id":"<content id>",
-/// "summary":"<display name>"}...]`, sorted by content id.
+/// "keys":<bool>,"summary":"<display name>"}...]`, sorted by content id.
+///
+/// `keys` is whether the panel binds keys of its own (row 746): a shell gives
+/// the keyboard a stop in such a panel, and in no other.
 ///
 /// `id` is what [`jas_panel_plan`] and [`jas_panel_behavior`] take. `summary`
 /// is the panel's own display name, and it is `null` when the panel has none
@@ -3951,7 +3954,7 @@ mod tests {
             .iter()
             .map(|r| {
                 let keys: Vec<&String> = r.as_object().expect("a row object").keys().collect();
-                assert_eq!(keys, ["id", "summary"], "a row carries exactly id and summary: {r}");
+                assert_eq!(keys, ["id", "keys", "summary"], "a row carries exactly these three: {r}");
                 (r["id"].as_str().unwrap().to_string(), r["summary"].as_str().map(str::to_string))
             })
             .collect();
@@ -3959,6 +3962,26 @@ mod tests {
         // The one summary that is not its panel's name, so a list that sent a
         // title-cased id would fail here and not only in the map comparison.
         assert_eq!(got["properties_panel_content"].as_deref(), Some("Object properties"));
+    }
+
+    /// **Row 746.** The list says which panels bind keys of their own, so a shell
+    /// gives the keyboard a place in those and no empty stop in the others. The
+    /// expectation is read from the YAML source: a `keyboard:` line at any depth.
+    #[test]
+    fn panel_list_says_which_panel_files_have_a_keyboard() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../workspace/panels");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .expect("workspace/panels")
+            .map(|e| std::fs::read_to_string(e.expect("a dir entry").path()).unwrap_or_default())
+            .filter(|t| t.lines().any(|l| l.trim_start() == "keyboard:"))
+            .filter_map(|t| t.lines().find_map(|l| l.strip_prefix("id:")).map(|v| v.trim().trim_matches('"').to_string()))
+            .collect();
+        files.sort_unstable();
+        let rows = panel_list_rows();
+        let got: Vec<&str> = rows.iter().filter(|r| r["keys"] == true).map(|r| r["id"].as_str().expect("a string id")).collect();
+        assert_eq!(got, files);
+        assert!(got.contains(&"layers_panel_content") && got.len() < rows.len(), "vacuous: {got:?} of {}", rows.len());
     }
 
     /// **W2b-2 (b).** Every id the list offers is one the plan export opens,
