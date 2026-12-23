@@ -22,6 +22,38 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — SVG case-insensitive `URL(...)`, quoted `)` in `url('#id')`, and `stop-opacity`/`stop-color="inherit"` (every app)
+
+**Affects:** Saved SVG drawings using uppercase or mixed-case `URL(#id)` references in `fill`, `stroke`, `clip-path`, or `mask`; quoted `url('#a)b')` / `url("#a)b")` fragment identifiers containing a closing parenthesis; or gradient `<stop>` elements with `stop-opacity="inherit"` / `stop-color="inherit"`.
+
+**What changed.** Previously, `url(...)` parsers matched lowercase `url(` only and split at the first `)` without respecting quotes (and style settling stripped quotes from `url(...)` values), causing uppercase `URL(#id)` and quoted `)` identifiers to fall back or drop; and `<stop stop-opacity="inherit">` / `stop-color="inherit"` ignored the parent gradient's `stop-opacity` / `stop-color` and fell back to `1.0` / black. All three ports now parse `url(...)` case-insensitively with quote-aware closing parenthesis handling across paint, clip-path, and mask references (while rejecting unquoted `)` tokens), preserve quotes through style settling, and inherit computed `stop-opacity` and `stop-color` from the immediate parent element on gradient stops.
+
+The address in a `url(...)` is read as CSS writes it: an escape (`url(#a\)b)`, `\29`) is the letter it stands for, spaces inside the quotes are not part of the id, and the end of the value closes a bracket or a quote left open. A stop that inherits a `stop-color` of `currentColor` takes the word, so its own `color` answers it.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`url_uppercase_and_mixed_case_paint_and_clip`, `url_quoted_id_with_close_paren_fill_stroke_clip_and_fallback`, `url_unquoted_close_paren_rejected_keeps_inherited_paint`, `stop_opacity_inherit_from_gradient_attr_style_and_chain`, `stop_color_inherit_from_gradient`, `url_with_escapes_spaces_and_no_closing_bracket`, `url_with_escapes_in_a_clip_and_a_mask`, `a_stop_that_inherits_currentcolor_takes_the_word_and_not_the_colour`), each verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift.
+
+## 2026-12-23 — SVG `<textPath>` applies referenced `<path>` transforms (every app)
+
+**Affects:** Saved SVG drawings containing `<text><textPath href="#id">` where the referenced `<path>` carries its own `transform` attribute or CSS transform properties (`transform`, `translate`, `rotate`, `scale`, `transform-origin`, `transform-box`, including paths inside `<defs>` or styled via `<style>`).
+
+**What changed.** Previously, `<textPath href="#p">` copied only the referenced path's raw `d` attribute and ignored the path's own transform, leaving the letters positioned along the untransformed path. All three ports now settle the referenced `<path>`'s own transform in its tree context (honoring ancestor `font-size`, inner `<svg>` viewBox percentages, `transform: inherit`, `transform-box: fill-box|stroke-box`, and ignoring ancestor `<g>` transforms and transforms on a `display="none"` path, matching Chrome 159), map the path commands through that transform, and compute `startOffset` (both length and percentage) along the transformed path.
+
+The transform counts only where a browser lays the path out. A path that a `<switch>` did not choose, that stands under a condition that is not met, or in a `<title>`, a `<foreignObject>` or an unknown element, still lends its line, without its transform.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`textpath_path_transform_attr_translate`, `textpath_path_transform_attr_rotate_and_scale`, `textpath_path_css_transform_and_translate`, `textpath_path_css_rotate_fill_box_and_scale`, `textpath_path_in_defs_and_stylesheet_rule`, `textpath_path_group_transform_ignored_and_text_transform_on_top`, `textpath_path_start_offset_px_and_percent_on_scaled_path`, `textpath_path_transform_inherit_em_and_arc_reflection`, `textpath_path_display_none_transform_none_stroke_box_and_inner_svg`, `textpath_path_attribute_transform_counts_only_where_the_path_is_laid_out`, `textpath_path_style_transform_counts_only_where_the_path_is_laid_out`), each verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift.
+
+## 2026-12-23 — Per-tspan stroke on Text and TextPath (every app) (#1513)
+
+**Affects:** Saved SVG drawings with `stroke` or `stroke-*` attributes on `<tspan>` elements inside `<text>` or `<textPath>` (including `stroke="none"` inside stroked text, a stroked `<tspan>` inside unstroked text, inherited stroke properties, and explicit resets such as `stroke-dasharray="none"`, `stroke-linecap="butt"`, `stroke-linejoin="miter"`, `stroke-opacity="1"`, `stroke-dashoffset="0"`, or `stroke-miterlimit`), as well as stroked underlines and strike-throughs on text.
+
+**What changed.** `<tspan>` previously had no `stroke` field of its own, so per-range stroke attributes were ignored on open, dropped on save, and never painted. All three ports now store a three-state `Tspan.stroke` (`inherit` / explicit `"none"` / full `Stroke` without arrowheads), resolve SVG per-property inheritance and uniform stroke lifting across differing fills on import, emit every property differing from the parent `<text>` (including explicit SVG initial resets and `stroke-miterlimit`) on save, encode slot 52 in the binary format and additive `"stroke"` in canonical test JSON and clipboard JSON, paint each range's fill then stroke in turn (and fill + stroke underlines before letters and strike-throughs after letters using whoever declared `text-decoration`), and support object-selection Stroke summaries (property by property) and Stroke/Color panel edits per `TSPAN.md`.
+
+A `<text>` that says its paint and font in the form this app saves (`fill="none"`, `stroke="rgb(…)"`) was also taken for one of its own files, and a range in it that said `currentColor`, a unit, a `style` or a range inside a range lost what it said. The ranges are asked too now.
+
+A range of a type on a path is painted in its own fill; it was painted in the text's, though the file kept its colour. An underline stands under its letters, which shows where it is stroked or translucent.
+
+**Pinned by:** `test_fixtures/paint/stroked_text.json` (`tspan_own_stroke_in_unstroked_text`, `tspan_stroke_none_in_stroked_text`, `tspan_two_runs_distinct_strokes`, `tspan_stroke_only_hollow`, `tspan_two_runs_overlap_second_over_first`, `underline_under_its_letters`, `strike_through_over_its_letters`, `text_path_range_fill`, `text_path_range_fill_in_a_hollow_text`), `test_fixtures/svg_css/spellings.json` (`tspan_stroke_property_inheritance_and_resets`, `tspan_stroke_uniform_lifts_across_differing_fills`, `tspan_stroke_width_without_paint_is_unset_and_nested_inherits`), and `test_fixtures/svg_save/default_attrs_idempotence.json` (`tspan_stroke_*`) across Python, Rust, and Swift. And `a_range_in_a_text_said_in_our_own_form_is_read_as_any_other` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-23 — CSS/SVG ASCII whitespace trimming across all SVG readers (every app)
 
 **Affects:** Saved SVG drawings containing non-ASCII Unicode whitespace characters (such as U+00A0 NBSP, U+2003 em space, U+2028 line separator, U+0085 NEL, or U+3000 ideographic space) in `<style>` rules, inline `style` declarations, paint/color values, `url()` / `href` references, or SVG presentation and container attributes.

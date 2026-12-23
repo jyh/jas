@@ -1188,7 +1188,7 @@ impl AppState {
                 tab.model.with_txn(|m| {
                     Controller::map_selection_fill(
                         m, |f| old_stroke_color.map(|c| recolor_fill(f, c)));
-                    Controller::map_selection_stroke(
+                    Controller::map_selection_stroke_color(
                         m, |s| old_fill_color.map(|c| recolor_stroke(s, c)));
                 });
             }
@@ -1436,7 +1436,7 @@ impl AppState {
             } else {
                 tab.model.default_stroke = Some(recolor_stroke(tab.model.default_stroke, color));
                 if !tab.model.document().selection.is_empty() {
-                    tab.model.with_txn(|m| Controller::map_selection_stroke(
+                    tab.model.with_txn(|m| Controller::map_selection_stroke_color(
                         m, |s| Some(recolor_stroke(s, color))));
                 }
             }

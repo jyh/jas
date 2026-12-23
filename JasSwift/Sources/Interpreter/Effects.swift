@@ -1111,6 +1111,7 @@ func applyStrokePanelToSelection(
     let selStroke = doc.selection.first
         .flatMap { doc.tryGetElement($0.path) }
         .flatMap { $0.stroke }
+        ?? selectionEffectiveStrokes(doc).strokes.compactMap({ $0 }).first
     let defaultStroke = controller.model.defaultStroke
     // Nothing to build on: no selected stroke and no default.
     guard let fallback = selStroke ?? defaultStroke else { return }
@@ -1988,12 +1989,14 @@ func buildPanelFullOverrides(_ panel: [String: Any]) -> Tspan {
 /// neighbours more aggressively.
 func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     let elemFill: Fill?
+    let elemStroke: Stroke?
     let (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa):
         (String, Double, String, String, String, String, String, String,
          String, String, String, String, String)
     switch elem {
     case .text(let te):
         elemFill = te.fill
+        elemStroke = te.stroke
         (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) =
             (te.fontFamily, te.fontSize, te.fontWeight, te.fontStyle,
              te.textDecoration, te.textTransform, te.fontVariant,
@@ -2001,6 +2004,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
              te.baselineShift, te.aaMode)
     case .textPath(let tp):
         elemFill = tp.fill
+        elemStroke = tp.stroke
         (ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) =
             (tp.fontFamily, tp.fontSize, tp.fontWeight, tp.fontStyle,
              tp.textDecoration, tp.textTransform, tp.fontVariant,
@@ -2012,6 +2016,10 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     var fill = t.fill
     if fill != nil && t.effectiveFill(elemFill) == elemFill {
         fill = nil
+    }
+    var stroke = t.stroke
+    if stroke != nil && t.effectiveStroke(elemStroke) == elemStroke {
+        stroke = nil
     }
     var fontFamily = t.fontFamily
     if fontFamily == ff { fontFamily = nil }
@@ -2070,6 +2078,7 @@ func identityOmitTspan(_ t: Tspan, _ elem: Element) -> Tspan {
     var out = t
     out.baselineShift = baselineShift
     out.fill = fill
+    out.stroke = stroke
     out.fontFamily = fontFamily
     out.fontSize = fontSize
     out.fontStyle = fontStyle
@@ -2824,6 +2833,7 @@ private func withHyphenationAttrs(
         id: t.id, content: t.content,
         baselineShift: t.baselineShift, dx: t.dx,
         fill: t.fill,
+        stroke: t.stroke,
         fontFamily: t.fontFamily, fontSize: t.fontSize,
         fontStyle: t.fontStyle, fontVariant: t.fontVariant,
         fontWeight: t.fontWeight,
@@ -2875,6 +2885,7 @@ private func withJustificationAttrs(
         id: t.id, content: t.content,
         baselineShift: t.baselineShift, dx: t.dx,
         fill: t.fill,
+        stroke: t.stroke,
         fontFamily: t.fontFamily, fontSize: t.fontSize,
         fontStyle: t.fontStyle, fontVariant: t.fontVariant,
         fontWeight: t.fontWeight,
@@ -3179,7 +3190,7 @@ public func applyActiveColorWrite(model: Model, write: ColorWrite) {
             model.appDefaultStroke = ColorPanel.recolorStroke(model.appDefaultStroke, color)
             model.defaultStroke = ColorPanel.recolorStroke(model.defaultStroke, color)
             if !model.document.selection.isEmpty {
-                ctrl.mapSelectionStroke { ColorPanel.recolorStroke($0, color) }
+                ctrl.mapSelectionStrokeColor { ColorPanel.recolorStroke($0, color) }
             }
         } else {
             model.appDefaultStroke = nil

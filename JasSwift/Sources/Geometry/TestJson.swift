@@ -541,6 +541,14 @@ private func tspanFillJson(_ fill: TspanFill?) -> String {
     }
 }
 
+private func tspanStrokeJson(_ stroke: TspanStroke?) -> String {
+    switch stroke {
+    case nil: return "null"
+    case .some(.noStroke): return "\"none\""
+    case .some(.paint(let s)): return strokeJson(s)
+    }
+}
+
 private func tspanJson(_ t: Tspan) -> String {
     let o = JsonObj()
     o.optNum("baseline_shift", t.baselineShift)
@@ -551,6 +559,9 @@ private func tspanJson(_ t: Tspan) -> String {
     // byte-identical. Mirrors Rust `test_json.rs`.
     if t.fill != nil {
         o.raw("fill", tspanFillJson(t.fill))
+    }
+    if t.stroke != nil {
+        o.raw("stroke", tspanStrokeJson(t.stroke))
     }
     o.optStr("font_family", t.fontFamily)
     o.optNum("font_size", t.fontSize)
@@ -1350,6 +1361,12 @@ private func parseTspanFill(_ v: Any?) -> TspanFill? {
     return parseFill(v).map { .paint($0) }
 }
 
+private func parseTspanStroke(_ v: Any?) -> TspanStroke? {
+    guard let v = v, !(v is NSNull) else { return nil }
+    if let s = v as? String, s == "none" { return .noStroke }
+    return parseStroke(v).map { .paint($0) }
+}
+
 private func parseTspan(_ d: [String: Any]) -> Tspan {
     let decor: [String]?
     if let arr = d["text_decoration"] as? [Any] {
@@ -1366,6 +1383,7 @@ private func parseTspan(_ d: [String: Any]) -> Tspan {
         baselineShift: jsonDouble(d["baseline_shift"]),
         dx: jsonDouble(d["dx"]),
         fill: parseTspanFill(d["fill"]),
+        stroke: parseTspanStroke(d["stroke"]),
         fontFamily: d["font_family"] as? String,
         fontSize: jsonDouble(d["font_size"]),
         fontStyle: d["font_style"] as? String,

@@ -2520,7 +2520,16 @@ public class Controller {
     /// Used by `applyStrokePanelToSelection`. Mirrors the Rust
     /// `Controller::map_selection_stroke`.
     public func mapSelectionStroke(_ f: (Stroke?) -> Stroke?) {
-        guard let doc = strokeMapped(f) else { return }
+        guard let doc = strokeMapped(f, clearNone: false) else { return }
+        model.editDocument(doc)
+    }
+
+    /// Rewrite each selected element's stroke colour through `f` (TSPAN.md,
+    /// Row 754): sets the colour on the element's stroke and each range's own
+    /// stroke, returns explicit `"none"` ranges back to inherit, omits
+    /// equal-to-element overrides, and merges.
+    public func mapSelectionStrokeColor(_ f: (Stroke?) -> Stroke?) {
+        guard let doc = strokeMapped(f, clearNone: true) else { return }
         model.editDocument(doc)
     }
 
@@ -2528,12 +2537,19 @@ public class Controller {
     /// colour-slider drag: undo is captured once on pointer-up by
     /// `setActiveColor`, so the drag must not push checkpoints.
     public func mapSelectionStrokeLive(_ f: (Stroke?) -> Stroke?) {
-        guard let doc = strokeMapped(f) else { return }
+        guard let doc = strokeMapped(f, clearNone: false) else { return }
         model.beginLiveGesture()
         model.setDocumentUnbracketed(doc, intent: .liveDrag)
     }
 
-    private func strokeMapped(_ f: (Stroke?) -> Stroke?) -> Document? {
+    /// Live, NON-undoable ``mapSelectionStrokeColor(_:)`` for per-tick drag.
+    public func mapSelectionStrokeColorLive(_ f: (Stroke?) -> Stroke?) {
+        guard let doc = strokeMapped(f, clearNone: true) else { return }
+        model.beginLiveGesture()
+        model.setDocumentUnbracketed(doc, intent: .liveDrag)
+    }
+
+    private func strokeMapped(_ f: (Stroke?) -> Stroke?, clearNone: Bool) -> Document? {
         var doc = model.document
         if doc.selection.isEmpty { return nil }
         for es in doc.selection {
@@ -2548,7 +2564,7 @@ public class Controller {
             //
             // The closure reads the LEAF's own paint, so each member is
             // recoloured individually and keeps its own opacity.
-            let newElem = elem.mapPaintable { withStroke($0, stroke: f($0.stroke)) }
+            let newElem = elem.mapPaintable { mapElementStrokesOpt($0, f, clearNone: clearNone) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
         return doc
@@ -2650,18 +2666,19 @@ public class Controller {
                 }
             } else {
                 newElem = elem.mapPaintable { leaf in
-                    guard let st = leaf.stroke else { return leaf }
-                    let newColor = clampedOpacity == nil ? Controller.transformColorEdit(edit, st.color) : st.color
-                    let newOp = clampedOpacity ?? st.opacity
-                    if newColor == st.color && newOp == st.opacity { return leaf }
-                    return withStroke(leaf, stroke: Stroke(
-                        color: newColor, width: st.width, linecap: st.linecap,
-                        linejoin: st.linejoin, miterLimit: st.miterLimit,
-                        align: st.align, dashPattern: st.dashPattern,
-                        dashOffset: st.dashOffset, dashAlignAnchors: st.dashAlignAnchors,
-                        startArrow: st.startArrow, endArrow: st.endArrow,
-                        startArrowScale: st.startArrowScale, endArrowScale: st.endArrowScale,
-                        arrowAlign: st.arrowAlign, opacity: newOp))
+                    mapElementStrokes(leaf) { st in
+                        let newColor = clampedOpacity == nil ? Controller.transformColorEdit(edit, st.color) : st.color
+                        let newOp = clampedOpacity ?? st.opacity
+                        if newColor == st.color && newOp == st.opacity { return st }
+                        return Stroke(
+                            color: newColor, width: st.width, linecap: st.linecap,
+                            linejoin: st.linejoin, miterLimit: st.miterLimit,
+                            align: st.align, dashPattern: st.dashPattern,
+                            dashOffset: st.dashOffset, dashAlignAnchors: st.dashAlignAnchors,
+                            startArrow: st.startArrow, endArrow: st.endArrow,
+                            startArrowScale: st.startArrowScale, endArrowScale: st.endArrowScale,
+                            arrowAlign: st.arrowAlign, opacity: newOp)
+                    }
                 }
             }
             newDoc = newDoc.replaceElement(es.path, with: newElem)
@@ -2702,7 +2719,7 @@ public class Controller {
         // element its OWN fill / stroke, so recolouring preserves the rest.
         model.withTxn {
             self.mapSelectionFill { f in strokeColor.map { ColorPanel.recolorFill(f, $0) } }
-            self.mapSelectionStroke { s in fillColor.map { ColorPanel.recolorStroke(s, $0) } }
+            self.mapSelectionStrokeColor { s in fillColor.map { ColorPanel.recolorStroke(s, $0) } }
         }
     }
 
@@ -3533,37 +3550,116 @@ public func selectionStrokeForPanel(_ doc: Document) -> Stroke? {
     return found
 }
 
+/// Collect every effective stroke across selected paintable leaves, plus
+/// whether any selected leaf is a `Text` or `TextPath` (TSPAN.md, Row 754).
+public func selectionEffectiveStrokes(_ doc: Document) -> (strokes: [Stroke?], hasText: Bool) {
+    var out: [Stroke?] = []
+    var hasText = false
+    func collectLeaf(_ leaf: Element) {
+        switch leaf {
+        case .group(let g):
+            g.children.forEach { collectLeaf($0) }
+        case .layer(let l):
+            l.children.forEach { collectLeaf($0) }
+        case .text(let t):
+            hasText = true
+            var sawNonEmpty = false
+            for ts in t.tspans where !ts.content.isEmpty {
+                sawNonEmpty = true
+                out.append(ts.effectiveStroke(t.stroke))
+            }
+            if !sawNonEmpty { out.append(t.stroke) }
+        case .textPath(let tp):
+            hasText = true
+            var sawNonEmpty = false
+            for ts in tp.tspans where !ts.content.isEmpty {
+                sawNonEmpty = true
+                out.append(ts.effectiveStroke(tp.stroke))
+            }
+            if !sawNonEmpty { out.append(tp.stroke) }
+        case .live(.transformed(let tr)):
+            collectLeaf(tr.child)
+        case .rect, .ellipse, .line, .polyline, .polygon, .path, .live:
+            out.append(leaf.stroke)
+        }
+    }
+    for es in doc.selection {
+        collectLeaf(doc.getElement(es.path))
+    }
+    return (out, hasText)
+}
+
+/// Property-by-property Stroke panel summary across selected ranges (TSPAN.md,
+/// Row 754). Each field holds the common value when every selected range is
+/// stroked and agrees on it, or `nil` when any two ranges differ (or any range
+/// is unstroked).
+public struct StrokePanelSummary: Equatable {
+    public var hasAnyStroke: Bool = false
+    public var width: Double? = nil
+    public var linecap: LineCap? = nil
+    public var linejoin: LineJoin? = nil
+    public var miterLimit: Double? = nil
+    public var align: StrokeAlign? = nil
+    public var dashed: Bool? = nil
+    public var dashPattern: [Double]? = nil
+    public var dashAlignAnchors: Bool? = nil
+    public var startArrow: Arrowhead? = nil
+    public var endArrow: Arrowhead? = nil
+    public var startArrowScale: Double? = nil
+    public var endArrowScale: Double? = nil
+    public var arrowAlign: ArrowAlign? = nil
+
+    public init() {}
+}
+
+/// Compute the property-by-property Stroke panel summary across selected ranges.
+public func selectionStrokePanelSummary(_ doc: Document) -> StrokePanelSummary {
+    guard !doc.selection.isEmpty else { return StrokePanelSummary() }
+    let (strokes, _) = selectionEffectiveStrokes(doc)
+    guard !strokes.isEmpty else { return StrokePanelSummary() }
+    var out = StrokePanelSummary()
+    out.hasAnyStroke = strokes.contains { $0 != nil }
+    guard out.hasAnyStroke, !strokes.contains(where: { $0 == nil }) else { return out }
+    let some = strokes.compactMap { $0 }
+    func common<T: Equatable>(_ get: (Stroke) -> T) -> T? {
+        let first = get(some[0])
+        return some.dropFirst().allSatisfy { get($0) == first } ? first : nil
+    }
+    out.width = common(\.width)
+    out.linecap = common(\.linecap)
+    out.linejoin = common(\.linejoin)
+    out.miterLimit = common(\.miterLimit)
+    out.align = common(\.align)
+    out.dashed = common { !$0.dashPattern.isEmpty }
+    out.dashPattern = common(\.dashPattern)
+    out.dashAlignAnchors = common(\.dashAlignAnchors)
+    out.startArrow = common(\.startArrow)
+    out.endArrow = common(\.endArrow)
+    out.startArrowScale = common(\.startArrowScale)
+    out.endArrowScale = common(\.endArrowScale)
+    out.arrowAlign = common(\.arrowAlign)
+    return out
+}
+
 /// Summarize the stroke of all selected elements.
 public func selectionStrokeSummary(_ doc: Document) -> StrokeSummary {
     let sel = doc.selection
     guard !sel.isEmpty else { return .noSelection }
     // A selected CONTAINER summarises the paint of its members, at any depth —
-    // the read twin of `mapPaintable`. These used to SKIP containers, so a
-    // selected group reported `.noSelection` while Rust's twin reported
-    // `Uniform(None)`: two different wrong answers to the same question.
-    // A group whose members agree now reads back as their common value; one
-    // whose members disagree is `.mixed`, the same answer those members give
-    // when selected without the group around them.
+    // the read twin of `mapPaintable`. For Text / TextPath (TSPAN.md, Row 754),
+    // inspect every non-empty tspan's effective stroke so a text whose words
+    // carry differing strokes reports `.mixed`.
+    let (strokes, _) = selectionEffectiveStrokes(doc)
     var first = true
     var value: Stroke? = nil
-    var isMixed = false
-    for es in sel {
-        doc.getElement(es.path).forEachPaintable { leaf in
-            if isMixed { return }
-            let v = leaf.stroke
-            if first {
-                value = v
-                first = false
-            } else if v != value {
-                isMixed = true
-            }
+    for v in strokes {
+        if first {
+            value = v
+            first = false
+        } else if v != value {
+            return .mixed
         }
-        if isMixed { return .mixed }
     }
-    // `first` still true means the selection reached no paintable leaf at all
-    // (an empty container). That is NOT "nothing selected" — the `sel.isEmpty`
-    // guard above owns that — and Rust returns `Uniform(None)` here, so this
-    // must too or the ports disagree on an empty group.
     return .uniform(value)
 }
 

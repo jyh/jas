@@ -2498,7 +2498,8 @@ def apply_stroke_panel_to_selection(
     fields that own no element attribute.
     """
     from geometry.element import (
-        element_stroke, map_paintable, profile_to_width_points, with_stroke,
+        Text, TextPath, element_stroke, map_element_strokes_opt,
+        map_paintable, profile_to_width_points,
     )
     from workspace_interpreter.stroke_law import (
         PROFILE_REDERIVING_GROUPS, WIDTH, stroke_edit_group,
@@ -2521,6 +2522,12 @@ def apply_stroke_panel_to_selection(
             first = None
         if first is not None:
             sel_stroke = element_stroke(first)
+            if sel_stroke is None and isinstance(first, (Text, TextPath)):
+                for ts in first.tspans:
+                    eff = ts.effective_stroke(first.stroke)
+                    if eff is not None:
+                        sel_stroke = eff
+                        break
     # Nothing to build on: no selected stroke and no default.
     fallback = sel_stroke or default_stroke
     if fallback is None:
@@ -2538,8 +2545,7 @@ def apply_stroke_panel_to_selection(
     committed_width = float(committed_width)
 
     if doc.selection:
-        def _edit_leaf(leaf):
-            base = element_stroke(leaf)
+        def _edit_stroke(base):
             base_attrs = (_stroke_to_attrs(base) if base is not None
                           else fallback_attrs)
             new_attrs = stroke_with_group(
@@ -2548,9 +2554,12 @@ def apply_stroke_panel_to_selection(
             # it, so the element's own colour object goes straight back —
             # the hex in base_attrs would demote its space, drop its alpha
             # and quantise it to 8 bits.
-            return with_stroke(leaf, _stroke_from_attrs(
+            return _stroke_from_attrs(
                 new_attrs, color=(base or fallback).color,
-                dash_offset=(base.dash_offset if base is not None else 0.0)))
+                dash_offset=(base.dash_offset if base is not None else 0.0))
+
+        def _edit_leaf(leaf):
+            return map_element_strokes_opt(leaf, _edit_stroke, clear_none=False)
 
         new_doc = doc
         for es in doc.selection:
@@ -2637,6 +2646,16 @@ def subscribe_stroke_panel(store: StateStore, controller_getter) -> None:
     store.subscribe(STROKE_RENDER_KEYS, _on_change)
 
 
+#: The Stroke panel's fields that show the panel's own state and not the
+#: selection's, each with the global its ``init:`` binds it to. Only a text of
+#: two strokes writes them (:func:`sync_stroke_panel_from_selection`).
+_STROKE_PANEL_OWN_FIELDS = {
+    "miter_limit": "stroke_miter_limit",
+    "align_stroke": "stroke_align",
+    "dashed": "stroke_dashed",
+}
+
+
 def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     """Mirror the SELECTED element's stroke WEIGHT into the Stroke panel's
     ``weight`` field so it shows the selection's effective (baked) stroke width
@@ -2657,13 +2676,58 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     doc = model.document
     stroke = None
     if doc.selection:
-        first = next(iter(doc.selection))
         try:
-            elem = doc.get_element(first.path)
+            from document.controller import (
+                StrokeSummaryMixed, StrokeSummaryUniform,
+                _selection_effective_strokes, selection_stroke_panel_summary,
+                selection_stroke_summary,
+            )
+            effs, has_text = _selection_effective_strokes(doc)
         except Exception:
-            elem = None
-        if elem is not None:
-            stroke = getattr(elem, "stroke", None)
+            effs, has_text = [], False
+        if has_text and effs:
+            summary = selection_stroke_summary(doc)
+            if isinstance(summary, StrokeSummaryMixed):
+                ps = selection_stroke_panel_summary(doc)
+                store.set_panel("stroke_panel_content", "weight",
+                                float(ps.width) if ps.width is not None else None)
+                store.set_panel("stroke_panel_content", "cap",
+                                getattr(ps.linecap, "value", "") if ps.linecap is not None else "")
+                store.set_panel("stroke_panel_content", "join",
+                                getattr(ps.linejoin, "value", "") if ps.linejoin is not None else "")
+                store.set_panel("stroke_panel_content", "miter_limit",
+                                float(ps.miter_limit) if ps.miter_limit is not None else None)
+                store.set_panel("stroke_panel_content", "align_stroke",
+                                getattr(ps.align, "value", "") if ps.align is not None else "")
+                store.set_panel("stroke_panel_content", "dashed", ps.dashed)
+                store.set_panel("stroke_panel_content", "start_arrowhead",
+                                getattr(ps.start_arrow, "value", "") if ps.start_arrow is not None else "")
+                store.set_panel("stroke_panel_content", "end_arrowhead",
+                                getattr(ps.end_arrow, "value", "") if ps.end_arrow is not None else "")
+                store.set_panel("stroke_panel_content", "start_arrowhead_scale",
+                                float(ps.start_arrow_scale) if ps.start_arrow_scale is not None else None)
+                store.set_panel("stroke_panel_content", "end_arrowhead_scale",
+                                float(ps.end_arrow_scale) if ps.end_arrow_scale is not None else None)
+                store.set_panel("stroke_panel_content", "arrow_align",
+                                getattr(ps.arrow_align, "value", "") if ps.arrow_align is not None else "")
+                return
+            if isinstance(summary, StrokeSummaryUniform):
+                stroke = summary.stroke
+        if stroke is None:
+            first = next(iter(doc.selection))
+            try:
+                elem = doc.get_element(first.path)
+            except Exception:
+                elem = None
+            if elem is not None:
+                stroke = getattr(elem, "stroke", None)
+    # A text of two strokes, selected before, left these as ITS ranges have
+    # them. This store lasts from one selection to the next (the ports build
+    # the panel anew each time), so the panel's own values are put back.
+    for field, bound in _STROKE_PANEL_OWN_FIELDS.items():
+        own = store.get(bound)
+        if own is not None:
+            store.set_panel("stroke_panel_content", field, own)
     if stroke is None:
         stroke = getattr(model, "default_stroke", None)
     width = stroke.width if stroke is not None else 1.0
@@ -3260,8 +3324,8 @@ def subscribe_active_color(store: StateStore, controller_getter) -> None:
     :func:`workspace_interpreter.stroke_law.recolor_stroke`.
     """
     from geometry.element import (
-        Color, Fill, element_fill, element_stroke, map_paintable,
-        with_fill, with_stroke,
+        Color, Fill, element_fill, map_element_strokes_opt, map_paintable,
+        with_fill,
     )
     from workspace_interpreter.stroke_law import recolor_fill, recolor_stroke
 
@@ -3270,13 +3334,15 @@ def subscribe_active_color(store: StateStore, controller_getter) -> None:
         doc = ctrl.model.document
         new_doc = doc
         if stroke_side:
-            def _edit_leaf(leaf):
-                base = element_stroke(leaf)
+            def _recolor_one(base):
                 attrs = recolor_stroke(
                     _stroke_to_attrs(base) if base is not None else None,
                     hex_color)
-                return with_stroke(leaf, _stroke_from_attrs(
-                    attrs, dash_offset=(base.dash_offset if base is not None else 0.0)))
+                return _stroke_from_attrs(
+                    attrs, dash_offset=(base.dash_offset if base is not None else 0.0))
+
+            def _edit_leaf(leaf):
+                return map_element_strokes_opt(leaf, _recolor_one, clear_none=True)
         else:
             def _edit_leaf(leaf):
                 base = element_fill(leaf)

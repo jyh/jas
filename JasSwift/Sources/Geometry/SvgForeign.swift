@@ -726,6 +726,10 @@ private let openedMark = "data-jas-opened"
 
 private func elements(_ e: XMLElement) -> [XMLElement] { (e.children ?? []).compactMap { $0 as? XMLElement } }
 
+/// Where a path can stand and still be laid out, which is when its own transform counts
+/// for a text along it. Not in a `<title>`, a `<foreignObject>` or what no browser knows.
+private let pathStandsIn: Set<String> = ["path", "g", "a", "switch", "svg", "defs", "symbol", "clipPath", "mask", "pattern", "marker"]
+
 /// Whether a reader makes an element of this one.
 private func isRead(_ n: XMLElement) -> Bool {
     shapeTags.contains(n.tag) || ["g", "a", "switch", "svg", "use", "text"].contains(n.tag)
@@ -781,26 +785,54 @@ private func cloneXmlElement(_ root: XMLElement, stripIds: Bool = false) -> XMLE
 /// says all its own paint. Any other one is opened here, before any paint is
 /// handed down, as the shapes it draws. Mirrors Rust `open_uses`, which says
 /// why.
-private func openUses(_ root: XMLElement) {
-    var hasUseOrTp = false
+private func shallowCloneXmlElement(_ src: XMLElement, stripIds: Bool = false) -> XMLElement {
+    let dst = XMLElement(name: src.name ?? "")
+    if let nss = src.namespaces {
+        for ns in nss {
+            if let copyNs = ns.copy() as? XMLNode {
+                dst.addNamespace(copyNs)
+            }
+        }
+    }
+    if let attrs = src.attributes {
+        for a in attrs {
+            let n = a.name ?? ""
+            if stripIds && n.utf8.elementsEqual("id".utf8) { continue }
+            if let attrNode = XMLNode.attribute(withName: n, stringValue: a.stringValue ?? "") as? XMLNode {
+                dst.addAttribute(attrNode)
+            }
+        }
+    }
+    return dst
+}
+
+private func openUses(_ root: XMLElement, _ rootAbove: Above) {
+    var hasUse = false
+    var hasTp = false
     var scanStack = elements(root).filter { $0.tag != undrawnTag }
     while let n = scanStack.popLast() {
-        if n.tag == "use" || n.tag == "textPath" {
-            hasUseOrTp = true
-            break
+        if n.tag == "use" {
+            hasUse = true
+        } else if n.tag == "textPath" {
+            hasTp = true
         }
+        if hasUse && hasTp { break }
         scanStack.append(contentsOf: elements(n))
     }
-    guard hasUseOrTp else { return }
+    guard hasUse || hasTp else { return }
     let source = cloneXmlElement(root)
-    let opening = Opening()
+    let opening = Opening(sourceRoot: source, rootAbove: rootAbove)
     var masters: [XMLElement] = []
     for child in elements(source) {
+        if hasTp { opening.parentOf[ObjectIdentifier(child)] = source }
         if child.tag == "defs" {
-            for m in elements(child) { opening.nameAll(m, true) }
+            for m in elements(child) {
+                if hasTp { opening.parentOf[ObjectIdentifier(m)] = child }
+                opening.nameAll(m, true, recordParents: hasTp)
+            }
             masters += elements(child).filter(isRead)
         } else {
-            opening.nameAll(child, true)
+            opening.nameAll(child, true, recordParents: hasTp)
             // A group here becomes a layer, which no live copy can draw. One
             // this app wrote as a layer was never drawn by its copy either, and
             // a paste makes it a group again, so that copy stays live.
@@ -842,7 +874,16 @@ private final class Opening {
     var inside: [String] = []
     var room = useRoom
 
-    func nameAll(_ root: XMLElement, _ rootAbove: Bool) {
+    let sourceRoot: XMLElement
+    let rootAbove: Above
+    var parentOf: [ObjectIdentifier: XMLElement] = [:]
+
+    init(sourceRoot: XMLElement, rootAbove: Above) {
+        self.sourceRoot = sourceRoot
+        self.rootAbove = rootAbove
+    }
+
+    func nameAll(_ root: XMLElement, _ rootAbove: Bool, recordParents: Bool = false) {
         var stack: [(XMLElement, Bool)] = [(root, rootAbove)]
         while let (node, above) = stack.popLast() {
             let held = above && isRead(node)
@@ -851,6 +892,7 @@ private final class Opening {
             let insideKids = elements(node)
             let drawn = node.tag == "switch" ? firstDrawn(insideKids) : nil
             for c in insideKids.reversed() {
+                if recordParents { parentOf[ObjectIdentifier(c)] = node }
                 stack.append((c, held && (node.tag != "switch" || c === drawn)))
             }
         }
@@ -967,10 +1009,74 @@ private final class Opening {
         }
     }
 
+    private func settlePathTransform(_ target: XMLElement) -> String? {
+        if let disp = target.said("display") {
+            let t = trimSvgWs(disp)
+            if isAsciiOnly(t) && t.lowercased() == "none" { return nil }
+        }
+        if target.said("transform") == nil && !cssTransformPendingAttrs.contains(where: { target.said($0) != nil }) {
+            return nil
+        }
+        var ancestors: [XMLElement] = []
+        var cur = parentOf[ObjectIdentifier(target)]
+        while let a = cur {
+            ancestors.append(a)
+            cur = parentOf[ObjectIdentifier(a)]
+        }
+        var child = target
+        for node in [target] + ancestors {
+            if !pathStandsIn.contains(node.tag) { return nil }
+            if node.tag == "switch" && firstDrawn(elements(node)) !== child { return nil }
+            child = node
+        }
+        ancestors.reverse()
+        var here = rootAbove
+        for anc in ancestors {
+            let isAncRoot = (anc === sourceRoot)
+            let aClone = shallowCloneXmlElement(anc)
+            openFont(aClone)
+            takeNamed(aClone, &here)
+            let nextParentTf = isAncRoot ? nil : nodeInheritedTransformValue(aClone, here.font, here.parentTf)
+            if !isAncRoot {
+                switch aClone.tag {
+                case "svg":
+                    let (_, cw, ch, _) = innerSvgViewport(aClone, parentW: here.wide, parentH: here.tall, font: here.font, rootFont: here.rootFont, rootVw: here.rootVw, rootVh: here.rootVh)
+                    here.wide = cw
+                    here.tall = ch
+                case "clipPath":
+                    if let u = aClone.said("clipPathUnits"), trimSvgWs(u).utf8.elementsEqual("objectBoundingBox".utf8) {
+                        here.wide = 1.0
+                        here.tall = 1.0
+                    }
+                case "mask":
+                    if let u = aClone.said("maskContentUnits"), trimSvgWs(u).utf8.elementsEqual("objectBoundingBox".utf8) {
+                        here.wide = 1.0
+                        here.tall = 1.0
+                    }
+                default:
+                    break
+                }
+            }
+            here.parentTf = nextParentTf
+        }
+        let pClone = shallowCloneXmlElement(target)
+        openFont(pClone)
+        takeNamed(pClone, &here)
+        writeNamed(pClone, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+        settleTransform(pClone, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
+        return pClone.said("transform")
+    }
+
     /// Text on a path may name the path instead of holding it.
     func bringPath(_ node: XMLElement) {
+        node.say(textPathTransformAttr, nil)
         if node.said("path") != nil || node.said("d") != nil { return }
-        if let d = target(node)?.node.said("d") { node.say("path", d) }
+        if let path = target(node)?.node, let d = path.said("d") {
+            node.say("path", d)
+            if let tf = settlePathTransform(path) {
+                node.say(textPathTransformAttr, tf)
+            }
+        }
     }
 
     /// Whether every shape under `node` says its own paint (and a text its
@@ -1192,7 +1298,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
         here.wide = root.said("width").flatMap { lengthVp($0, 300, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 300
         here.tall = root.said("height").flatMap { lengthVp($0, 150, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 150
     }
-    openUses(root)
+    openUses(root, here)
     for child in elements(root) where child.tag == undrawnTag { child.detach() }
     settleGradientHrefs(root)
     settleNode(root, here, root: true)
@@ -1217,6 +1323,7 @@ private let cssTransformPendingAttrs = [
     cssScaleAttr,
     "transform-origin",
 ]
+let textPathTransformAttr = "_jas_path_tf"
 
 private func isAsciiOnly(_ s: String) -> Bool {
     s.utf8.allSatisfy { $0 < 128 }
@@ -2654,14 +2761,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
             if p == "color" {
                 if low != "currentcolor", isValidSvgColorValue(v) { here.named[p] = v }
             } else if let norm = normalizeCssPresentationValue(p, v, allowCssWide: false, isCss: false) {
-                if p == "fill" || p == "stroke" {
-                    here.named[p] = norm.lowercased().hasPrefix("url(") ? norm.filter { $0 != "\"" && $0 != "'" } : norm
-                } else if norm.hasPrefix("url(") {
-                    // `url("#g")` is `url(#g)`.
-                    here.named[p] = norm.filter { $0 != "\"" && $0 != "'" }
-                } else {
-                    here.named[p] = norm
-                }
+                here.named[p] = norm
             }
         }
     }
@@ -2870,20 +2970,18 @@ private func bothCorners(_ node: XMLElement) {
 
 private func paintUsesCurrentColor(_ val: String) -> Bool {
     let t = trimSvgWs(val)
-    if t.lowercased() == "currentcolor" { return true }
-    if t.lowercased().hasPrefix("url("), let close = t.firstIndex(of: ")") {
-        return trimSvgWs(String(t[t.index(after: close)...])).lowercased() == "currentcolor"
+    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return true }
+    if let sp = splitPaintUrl(t) {
+        return isAsciiOnly(sp.rest) && sp.rest.lowercased() == "currentcolor"
     }
     return false
 }
 
 private func resolvePaintCurrentColor(_ val: String, _ current: String) -> String {
     let t = trimSvgWs(val)
-    if t.lowercased() == "currentcolor" { return current }
-    if t.lowercased().hasPrefix("url("), let close = t.firstIndex(of: ")") {
-        if trimSvgWs(String(t[t.index(after: close)...])).lowercased() == "currentcolor" {
-            return "\(t[...close]) \(current)"
-        }
+    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return current }
+    if let sp = splitPaintUrl(t), isAsciiOnly(sp.rest), sp.rest.lowercased() == "currentcolor" {
+        return "\(sp.head) \(current)"
     }
     return val
 }
@@ -3129,6 +3227,7 @@ private struct Run {
     var bare: Bool
     var keepSpaces: Bool
     var at = Place()
+    var font: Double = 16.0
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -3151,11 +3250,8 @@ private struct PlacedRuns {
 /// are then taken as they are: the flat text of an old file does not say that
 /// its double spaces and its line ends are meant.
 private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
-    func ourPaint(_ v: String) -> Bool {
-        v == "none" || v.hasPrefix("url(#") || (v.hasPrefix("rgb") && !v.contains { $0 == " " || $0 == "%" })
-    }
-    return paintAndFont.allSatisfy { node.said($0) != nil }
-        && ["fill", "stroke"].allSatisfy { ourPaint(node.said($0) ?? "") }
+    paintAndFont.allSatisfy { node.said($0) != nil }
+        && paintsAsWeDo(node)
         && node.said("class") == nil
         && node.said("style").map(isOurTextStyle) ?? true
         && here.named["dominant-baseline"] == nil
@@ -3164,18 +3260,36 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
         && ourTspans(node)
 }
 
-/// Whether the tspans say their spacing as this app does (TSPAN.md).
-private func ourTspans(_ root: XMLElement) -> Bool {
-    var stack = elements(root).filter { $0.tag == "tspan" }
-    while let c = stack.popLast() {
-        guard isNumber(c, "letter-spacing", "em"),
-              isNumber(c, "line-height", ""),
-              isNumber(c, "baseline-shift", "pt") || isNumber(c, "baseline-shift", "") else {
-            return false
-        }
-        stack.append(contentsOf: elements(c).filter { $0.tag == "tspan" })
+/// Whether a text or a tspan says its paint in the form our own writer gives
+/// it: no `currentColor`, no word of CSS, no unit.
+private func paintsAsWeDo(_ node: XMLElement) -> Bool {
+    func ourPaint(_ v: String) -> Bool {
+        v == "none" || v.hasPrefix("url(#") || (v.hasPrefix("rgb") && !v.unicodeScalars.contains { $0 == " " || $0 == "%" })
     }
-    return true
+    func dashes(_ v: String) -> Bool {
+        v == "none" || v.split(separator: ",", omittingEmptySubsequences: false).allSatisfy { parseSvgNumberStrict(String($0)) != nil }
+    }
+    func oneOf(_ p: String, _ words: [String]) -> Bool { node.said(p).map { words.contains($0) } ?? true }
+    let numbers = ["fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"]
+    return ["fill", "stroke"].allSatisfy { node.said($0).map(ourPaint) ?? true }
+        && numbers.allSatisfy { isNumber(node, $0, "") }
+        && node.said("stroke-dasharray").map(dashes) ?? true
+        && oneOf("stroke-linecap", ["butt", "round", "square"])
+        && oneOf("stroke-linejoin", ["miter", "round", "bevel"])
+}
+
+/// Whether the tspans, a text's own or those along its path, say what they say
+/// as this app does (TSPAN.md): one beside the other and none in another, with
+/// no `style`, and a stroke's properties only beside a stroke.
+private func ourTspans(_ root: XMLElement) -> Bool {
+    let held = elements(root).filter { $0.tag == "textPath" }.flatMap { elements($0) }
+    return (elements(root) + held).filter { $0.tag == "tspan" }.allSatisfy { c in
+        guard isNumber(c, "letter-spacing", "em"), isNumber(c, "line-height", ""),
+              isNumber(c, "baseline-shift", "pt") || isNumber(c, "baseline-shift", ""),
+              paintsAsWeDo(c), c.said("style") == nil, c.said("class") == nil else { return false }
+        return (c.said("stroke") != nil || !strokePropNames.contains { c.said($0) != nil })
+            && !elements(c).contains { $0.tag == "tspan" }
+    }
 }
 
 /// Whether a node says nothing for `p`, or a number and then `unit`.
@@ -3353,22 +3467,64 @@ private func joinLines(_ lines: inout [PlacedRuns], _ font: Double) -> Double? {
     return pitch
 }
 
+private let strokePropNames = [
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+]
+
+private let strokeInitialValues: [String: String] = [
+    "stroke-width": "1",
+    "stroke-opacity": "1",
+    "stroke-linecap": "butt",
+    "stroke-linejoin": "miter",
+    "stroke-miterlimit": "4",
+    "stroke-dasharray": "none",
+    "stroke-dashoffset": "0",
+]
+
+private func strokeKey(_ paint: [String: String]) -> [String?]? {
+    guard let st = paint["stroke"], trimSvgWs(st).lowercased() != "none" else { return nil }
+    return strokePropNames.map { paint[$0] }
+}
+
 /// Write the runs and everything they take from above as this app writes a text.
 private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run], _ ours: Bool) {
     let diagonal = here.diagonal
     var named = here.named
     var runs = runs
     if !ours {
-        let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh) }
-        if let first = paints.first, paints.allSatisfy({ $0 == first }) {
-            for p in paintNames + ["color"] { named[p] = first[p] }
+        let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named, diagonal, $0.font, here.rootFont, here.rootVw, here.rootVh) }
+        if let first = paints.first {
+            if paints.dropFirst().allSatisfy({ $0 == first }) {
+                for p in paintNames + ["color"] { named[p] = first[p] }
+            } else {
+                func fillKey(_ p: [String: String]) -> [String?] {
+                    let f = p["fill"]
+                    let op = (f?.lowercased() == "none") ? nil : p["fill-opacity"]
+                    return [f, op]
+                }
+                let fk0 = fillKey(first)
+                if paints.dropFirst().allSatisfy({ fillKey($0) == fk0 }) {
+                    for p in ["fill", "fill-opacity", "fill-rule"] { named[p] = first[p] }
+                }
+                let sk0 = strokeKey(first)
+                if paints.dropFirst().allSatisfy({ strokeKey($0) == sk0 }) {
+                    if sk0 == nil {
+                        for p in strokePropNames { named.removeValue(forKey: p) }
+                        if here.named["stroke"] != nil { named["stroke"] = "none" }
+                    } else {
+                        for p in strokePropNames { named[p] = first[p] }
+                    }
+                }
+            }
         }
     }
     if named["fill"] == nil { named["fill"] = black }
     if !ours {
         let textPaint = paintOf(named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+        let textSk = strokeKey(textPaint)
         for i in runs.indices {
-            let rp = paintOf(runs[i].named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+            let rp = paintOf(runs[i].named, diagonal, runs[i].font, here.rootFont, here.rootVw, here.rootVh)
             let sameFill = rp["fill"] == textPaint["fill"] && rp["fill-opacity"] == textPaint["fill-opacity"]
             if sameFill {
                 runs[i].attrs.removeValue(forKey: "fill")
@@ -3381,6 +3537,25 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
                     runs[i].attrs["fill-opacity"] = op
                 } else {
                     runs[i].attrs.removeValue(forKey: "fill-opacity")
+                }
+                runs[i].bare = false
+            }
+            let rSk = strokeKey(rp)
+            if rSk == textSk {
+                for p in strokePropNames { runs[i].attrs.removeValue(forKey: p) }
+            } else if rSk == nil {
+                for p in strokePropNames { runs[i].attrs.removeValue(forKey: p) }
+                runs[i].attrs["stroke"] = "none"
+                runs[i].bare = false
+            } else {
+                for p in strokePropNames {
+                    if let v = rp[p] {
+                        runs[i].attrs[p] = v
+                    } else if textPaint[p] != nil, let initVal = strokeInitialValues[p] {
+                        runs[i].attrs[p] = initVal
+                    } else {
+                        runs[i].attrs.removeValue(forKey: p)
+                    }
                 }
                 runs[i].bare = false
             }
@@ -3454,7 +3629,7 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
             let done = stack.removeLast()
             // An empty tspan of the text's own: a paragraph mark.
             if done.emitEmpty && out.count == done.beforeLen {
-                out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces))
+                out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces, font: done.here.font))
             }
             continue
         }
@@ -3468,7 +3643,7 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
             // The file's indentation is no letter, and takes no place.
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
-                           at: letters ? next : Place()))
+                           at: letters ? next : Place(), font: here.font))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && trimSvgWs(disp).lowercased() == "none" {

@@ -524,14 +524,76 @@ public func tspansFromSvgFragment(_ svg: String) -> [Tspan]? {
 /// absent). Matches the Rust `tspan_svg` — the 5 attributes that
 /// round-trip via SVG natively: font-family, font-size, font-weight,
 /// font-style, text-decoration.
-func tspanSvg(_ t: Tspan) -> String { tspanSvg(t, around: escapeXml(t.content)) }
+private func tspanStrokeAttrs(_ stroke: TspanStroke?, _ parentStroke: Stroke?) -> String {
+    guard let stroke else { return "" }
+    let s: Stroke
+    switch stroke {
+    case .noStroke: return " stroke=\"none\""
+    case .paint(let p): s = p
+    }
+    var out = " stroke=\"\(colorStr(s.color))\""
+    func opStr(_ op: Double) -> String {
+        if op < 1.0 {
+            let v = fmt(op)
+            if v != "1" { return v }
+        }
+        return "1"
+    }
+    func dashStr(_ st: Stroke) -> String {
+        st.dashPattern.isEmpty ? "none" : st.dashPattern.map { fmt(px($0)) }.joined(separator: ",")
+    }
+    func doffStr(_ v: Double) -> String {
+        if v != 0.0 && v.isFinite {
+            let d = fmt(px(v))
+            if d != "0" && d != "-0" { return d }
+        }
+        return "0"
+    }
+    let sw = fmt(px(s.width))
+    let inhSw = parentStroke.map { fmt(px($0.width)) } ?? "1"
+    if sw != inhSw { out += " stroke-width=\"\(sw)\"" }
+    let inhLc = parentStroke?.linecap ?? .butt
+    if s.linecap != inhLc {
+        let lcS: String = switch s.linecap { case .butt: "butt"; case .round: "round"; case .square: "square" }
+        out += " stroke-linecap=\"\(lcS)\""
+    }
+    let inhLj = parentStroke?.linejoin ?? .miter
+    if s.linejoin != inhLj {
+        let ljS: String = switch s.linejoin { case .miter: "miter"; case .round: "round"; case .bevel: "bevel" }
+        out += " stroke-linejoin=\"\(ljS)\""
+    }
+    let so = opStr(s.opacity)
+    let inhSo = parentStroke.map { opStr($0.opacity) } ?? "1"
+    if so != inhSo { out += " stroke-opacity=\"\(so)\"" }
+    let sd = dashStr(s)
+    let inhSd = parentStroke.map(dashStr) ?? "none"
+    if sd != inhSd { out += " stroke-dasharray=\"\(sd)\"" }
+    let sdo = doffStr(s.dashOffset)
+    let inhSdo = parentStroke.map { doffStr($0.dashOffset) } ?? "0"
+    if sdo != inhSdo { out += " stroke-dashoffset=\"\(sdo)\"" }
+    let sm = fmt(s.miterLimit)
+    let inhSm = parentStroke.map { fmt($0.miterLimit) } ?? "4"
+    if parentStroke == nil || sm != inhSm { out += " stroke-miterlimit=\"\(sm)\"" }
+    let inhDaa = parentStroke?.dashAlignAnchors ?? false
+    if s.dashAlignAnchors != inhDaa {
+        out += s.dashAlignAnchors ? " data-jas-dash-align-anchors=\"true\"" : " data-jas-dash-align-anchors=\"false\""
+    }
+    let inhAl = parentStroke?.align ?? .center
+    if s.align != inhAl {
+        let alS: String = switch s.align { case .center: "center"; case .inside: "inside"; case .outside: "outside" }
+        out += " jas:stroke-align=\"\(alS)\""
+    }
+    return out
+}
+
+func tspanSvg(_ t: Tspan) -> String { tspanSvg(t, around: escapeXml(t.content), parentStroke: nil) }
 
 /// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
 /// run of them to one, drops those at either end, and has no tab.
 private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") || s.contains("\t") }
 
 /// `tspanSvg` around its content already written as XML.
-private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool = false) -> String {
+private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool = false, parentStroke: Stroke? = nil) -> String {
     var attrs = ""
     if let fill = t.fill {
         switch fill {
@@ -545,6 +607,9 @@ private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool =
                 attrs += " fill-opacity=\"1\""
             }
         }
+    }
+    if t.stroke != nil {
+        attrs += tspanStrokeAttrs(t.stroke, parentStroke)
     }
     if let v = t.fontFamily {
         attrs += " font-family=\"\(escapeXml(familyToCss(v)))\""
@@ -727,11 +792,30 @@ private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?)
     return inherited
 }
 
-private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (Color, Double) {
-    let t = trimSvgWs(raw ?? "black")
-    let low = t.lowercased()
-    if low == "transparent" { return (.black, 0) }
-    if low == "currentcolor" { return current ?? (.black, 1) }
+private func nodeStopOpacity(_ node: XMLElement, _ parentSo: Double) -> Double {
+    guard let raw = node.attribute(forName: "stop-opacity")?.stringValue else { return 1.0 }
+    let t = trimSvgWs(raw)
+    if t.utf8.allSatisfy({ $0 < 128 }) {
+        let low = t.lowercased()
+        if low == "inherit" { return parentSo }
+        if low == "initial" || low == "unset" || low == "revert" { return 1.0 }
+    }
+    if let v = parseCssAlpha(t) { return min(max(v, 0.0), 1.0) }
+    return 1.0
+}
+
+/// The computed `stop-color`; `nil` is the word `currentColor`, which goes down to what
+/// inherits it as the word: the stop's own `color` answers it.
+private func nodeStopColor(_ node: XMLElement, _ parentSc: (Color, Double)?) -> (Color, Double)? {
+    guard let raw = node.attribute(forName: "stop-color")?.stringValue else { return (.black, 1) }
+    let t = trimSvgWs(raw)
+    if t.utf8.allSatisfy({ $0 < 128 }) {
+        let low = t.lowercased()
+        if low == "inherit" { return parentSc }
+        if low == "initial" || low == "unset" || low == "revert" { return (.black, 1) }
+        if low == "transparent" { return (.black, 0) }
+        if low == "currentcolor" { return nil }
+    }
     if let c = parseColorOpt(t) {
         let (r, g, b, a) = c.toRgba()
         return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
@@ -744,9 +828,12 @@ func collectStdGradients(
     inheritedColor: (Color, Double)? = nil,
     into out: inout [String: StdGradientDef]
 ) {
-    var stack: [(XMLElement, (Color, Double)?)] = [(root, inheritedColor)]
-    while let (node, parentColor) = stack.popLast() {
+    let blackStop: (Color, Double) = (.black, 1)
+    var stack: [(XMLElement, (Color, Double)?, Double, (Color, Double)?)] = [(root, inheritedColor, 1.0, blackStop)]
+    while let (node, parentColor, parentSo, parentSc) = stack.popLast() {
         let hereColor = nodeCurrentColor(node, parentColor)
+        let hereSo = nodeStopOpacity(node, parentSo)
+        let hereSc = nodeStopColor(node, parentSc)
         let tag = node.localName ?? ""
         if tag == "linearGradient" || tag == "radialGradient",
            let id = node.said("id") {
@@ -758,9 +845,9 @@ func collectStdGradients(
                 let off = max(min(max(parseSvgNumberOrPct(raw) ?? 0, 0), 1), prevOff)
                 prevOff = off
                 let stopCur = nodeCurrentColor(c, hereColor)
-                let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
-                let so = c.attribute(forName: "stop-opacity")?.stringValue.flatMap(parseCssAlpha) ?? 1.0
-                let opacity = min(max(so, 0), 1) * colorAlpha
+                let (color, colorAlpha) = nodeStopColor(c, hereSc) ?? stopCur ?? blackStop
+                let so = nodeStopOpacity(c, hereSo)
+                let opacity = so * colorAlpha
                 rawColors.append(color)
                 stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
                                           location: off * 100, midpointToNext: 50))
@@ -774,7 +861,7 @@ func collectStdGradients(
         if let kids = node.children {
             for child in kids.reversed() {
                 if let c = child as? XMLElement {
-                    stack.append((c, hereColor))
+                    stack.append((c, hereColor, hereSo, hereSc))
                 }
             }
         }
@@ -825,18 +912,79 @@ func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     found = resolved
 }
 
+/// Parse a leading CSS `url(...)` token (case-insensitive, quoted or unquoted).
+/// Returns `(urlHead, url, fallbackRest)`, the address with its escapes read and the
+/// spaces round it gone, or `nil`. The end of the value closes what is still open, as in
+/// CSS. It goes by scalars: a letter and its accent are two.
+func splitPaintUrl(_ v: String) -> (head: String, rawUrl: String, rest: String)? {
+    let t = Array(trimSvgWs(v).unicodeScalars)
+    let n = t.count
+    guard n >= 5, t[0] == "u" || t[0] == "U", t[1] == "r" || t[1] == "R",
+          t[2] == "l" || t[2] == "L", t[3] == "(" else { return nil }
+    func text(_ part: ArraySlice<Unicode.Scalar>) -> String {
+        var u = String.UnicodeScalarView()
+        u.append(contentsOf: part)
+        return String(u)
+    }
+    var i = 4
+    while i < n && isSvgWsScalar(t[i]) { i += 1 }
+    var out: [Unicode.Scalar] = []
+    if i < n && (t[i] == "'" || t[i] == "\"") {
+        let q = t[i]
+        i += 1
+        while i < n {
+            let c = t[i]
+            if c == q {
+                i += 1
+                break
+            }
+            if c == "\\" {
+                if i + 1 >= n {
+                    i = n
+                } else if let (ch, next) = cssDecodeEscape(t, i) {
+                    out.append(ch)
+                    i = next
+                } else {
+                    // A line end behind a backslash is not in the string.
+                    i = skipCssEscapeScalars(t, i)
+                }
+            } else if c == "\n" || c == "\r" || c == "\u{0C}" {
+                return nil
+            } else {
+                out.append(c)
+                i += 1
+            }
+        }
+    } else {
+        while i < n && t[i] != ")" && !isSvgWsScalar(t[i]) {
+            if t[i] == "'" || t[i] == "\"" || t[i] == "(" { return nil }
+            if t[i] == "\\" {
+                guard let (ch, next) = cssDecodeEscape(t, i) else { return nil }
+                out.append(ch)
+                i = next
+            } else {
+                out.append(t[i])
+                i += 1
+            }
+        }
+    }
+    while i < n && isSvgWsScalar(t[i]) { i += 1 }
+    if i < n && t[i] != ")" { return nil }
+    let end = min(i + 1, n)
+    return (text(t[..<end]), trimSvgWs(text(out[...])), trimSvgWs(text(t[end...])))
+}
+
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
 private func paintUrlId(_ v: String) -> String? {
-    let t = trimSvgWs(v)
-    guard t.hasPrefix("url("), let close = t.firstIndex(of: ")") else { return nil }
-    let inner = trimSvgWs(String(t[t.index(t.startIndex, offsetBy: 4)..<close]))
-    return inner.hasPrefix("#") ? String(inner.dropFirst()) : nil
+    guard let sp = splitPaintUrl(v) else { return nil }
+    let bytes = Array(sp.rawUrl.utf8)
+    guard bytes.first == UInt8(ascii: "#") else { return nil }
+    return String(decoding: bytes.dropFirst(), as: UTF8.self)
 }
 
 /// What follows `url(#id)` in a paint value: SVG's fallback paint.
 private func paintFallback(_ v: String) -> String {
-    guard let close = v.firstIndex(of: ")") else { return "" }
-    return trimSvgWs(String(v[v.index(after: close)...]))
+    splitPaintUrl(v)?.rest ?? ""
 }
 
 /// The box each element kind resolves its gradients on, as the painter does
@@ -1469,7 +1617,7 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
     }
     if let g = read("jas:stroke-gradient") {
         out = withStrokeGradient(out, strokeGradient: g)
-    } else if let (paint, raw) = standard("stroke", out, textNoSlot: isText) {
+    } else if !isText, let (paint, raw) = standard("stroke", out, textNoSlot: false) {
         switch paint {
         case .gradient(let g):
             out = withStrokeGradient(out, strokeGradient: g)
@@ -1622,7 +1770,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         var placed = SvgPlacedLines(v, baseline: svgY)
         func words(_ t: Tspan) -> String { placed?.write(t.content) ?? escapeXml(t.content) }
         let parentTranslucent = hasFillOpacity(v.fill)
-        let body = isFlat ? words(v.tspans[0]) : v.tspans.map { tspanSvg($0, around: words($0), parentTranslucent: parentTranslucent) }.joined()
+        let body = isFlat ? words(v.tspans[0]) : v.tspans.map { tspanSvg($0, around: words($0), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
         // Spaces a reader would fold are kept by saying so.
         let spaceAttr = (!isFlat || placed != nil || folds(v.content) ? " xml:space=\"preserve\"" : "")
             + (placed != nil ? " \(svgLinesMark)=\"placed\"" : "")
@@ -1655,7 +1803,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             tpBody = escapeXml(v.content)
             tpSpaceAttr = ""
         } else {
-            tpBody = v.tspans.map { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent) }.joined()
+            tpBody = v.tspans.map { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
             tpSpaceAttr = " xml:space=\"preserve\""
         }
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
@@ -2489,12 +2637,16 @@ func isValidSvgPaintValue(_ s: String) -> Bool {
     let t = trimSvgWs(s)
     let low = t.lowercased()
     if low == "none" || low == "transparent" || low == "currentcolor" { return true }
-    if low.hasPrefix("url(") {
-        guard let close = t.firstIndex(of: ")") else { return false }
-        let rest = trimSvgWs(String(t[t.index(after: close)...]))
-        if rest.isEmpty { return true }
-        let rlow = rest.lowercased()
-        return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(rest) != nil
+    let tb = Array(t.utf8)
+    if tb.count >= 4,
+       (tb[0] | 0x20) == UInt8(ascii: "u"),
+       (tb[1] | 0x20) == UInt8(ascii: "r"),
+       (tb[2] | 0x20) == UInt8(ascii: "l"),
+       tb[3] == UInt8(ascii: "(") {
+        guard let sp = splitPaintUrl(t) else { return false }
+        if sp.rest.isEmpty { return true }
+        let rlow = sp.rest.lowercased()
+        return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(sp.rest) != nil
     }
     return parseColorOpt(t) != nil
 }
@@ -2541,14 +2693,182 @@ private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     return nil
 }
 
-private func parseTspan(_ node: XMLElement) -> [Tspan] {
+private func parseTextStroke(_ node: XMLElement) -> Stroke? {
+    guard let val = node.attribute(forName: "stroke")?.stringValue,
+          trimSvgWs(val).lowercased() != "none" else { return nil }
+    var stopAlpha = 1.0
+    let color: Color
+    if let gid = paintUrlId(val) {
+        if let def = SvgStdGradients.defs[gid] {
+            switch resolveStdGradient(def, nil, emptyObb: false) {
+            case .solid(let c, let sa), .firstStop(let c, let sa):
+                color = c
+                stopAlpha = sa
+            case .empty:
+                return nil
+            case .fallback, .gradient:
+                let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                guard !fb.isEmpty, fb.lowercased() != "none", let c = parseColor(fb) else { return nil }
+                color = c
+            }
+        } else {
+            let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+            guard !fb.isEmpty, fb.lowercased() != "none", let c = parseColor(fb) else { return nil }
+            color = c
+        }
+    } else {
+        guard let c = parseColor(val) else { return nil }
+        color = c
+    }
+    guard let st = parseStroke(node) else { return nil }
+    return Stroke(
+        color: color, width: st.width, linecap: st.linecap, linejoin: st.linejoin,
+        miterLimit: st.miterLimit, align: st.align,
+        dashPattern: st.dashPattern, dashOffset: st.dashOffset,
+        dashAlignAnchors: st.dashAlignAnchors,
+        startArrow: st.startArrow, endArrow: st.endArrow,
+        startArrowScale: st.startArrowScale, endArrowScale: st.endArrowScale,
+        arrowAlign: st.arrowAlign, opacity: st.opacity * stopAlpha
+    )
+}
+
+private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil) -> TspanStroke? {
+    let attrNames = [
+        "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+        "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+        "stroke-dashoffset", "data-jas-dash-align-anchors", "jas:stroke-align",
+    ]
+    let hasAny = attrNames.contains { node.attribute(forName: $0)?.stringValue != nil }
+    if !hasAny { return nil }
+
+    var stopAlpha = 1.0
+    let color: Color
+    if let val = node.attribute(forName: "stroke")?.stringValue {
+        if trimSvgWs(val).lowercased() == "none" {
+            return .noStroke
+        }
+        if let gid = paintUrlId(val) {
+            if let def = SvgStdGradients.defs[gid] {
+                switch resolveStdGradient(def, nil, emptyObb: false) {
+                case .solid(let c, let sa), .firstStop(let c, let sa):
+                    color = c
+                    stopAlpha = sa
+                case .empty:
+                    return parentStroke != nil ? .noStroke : nil
+                case .fallback, .gradient:
+                    let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                    if !fb.isEmpty, fb.lowercased() != "none", let c = parseColor(fb) {
+                        color = c
+                    } else {
+                        return parentStroke != nil ? .noStroke : nil
+                    }
+                }
+            } else {
+                let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
+                if !fb.isEmpty, fb.lowercased() != "none", let c = parseColor(fb) {
+                    color = c
+                } else if isValidSvgPaintValue(val) {
+                    return parentStroke != nil ? .noStroke : nil
+                } else if let p = parentStroke {
+                    color = p.color
+                } else {
+                    return nil
+                }
+            }
+        } else if let c = parseColor(val) {
+            color = c
+        } else if let p = parentStroke {
+            color = p.color
+        } else {
+            return nil
+        }
+    } else if let p = parentStroke {
+        color = p.color
+    } else {
+        return nil
+    }
+
+    let width: Double = node.attribute(forName: "stroke-width")?.stringValue != nil
+        ? toPt(attrF(node, "stroke-width", 1.0))
+        : (parentStroke?.width ?? toPt(1.0))
+    let linecap: LineCap
+    if let v = node.attribute(forName: "stroke-linecap")?.stringValue {
+        switch v { case "round": linecap = .round; case "square": linecap = .square; default: linecap = .butt }
+    } else {
+        linecap = parentStroke?.linecap ?? .butt
+    }
+    let linejoin: LineJoin
+    if let v = node.attribute(forName: "stroke-linejoin")?.stringValue {
+        switch v { case "round": linejoin = .round; case "bevel": linejoin = .bevel; default: linejoin = .miter }
+    } else {
+        linejoin = parentStroke?.linejoin ?? .miter
+    }
+    let baseOp: Double = node.attribute(forName: "stroke-opacity")?.stringValue != nil
+        ? attrF(node, "stroke-opacity", 1.0)
+        : (parentStroke?.opacity ?? 1.0)
+    let opacity = baseOp * stopAlpha
+    let dashPattern: [Double]
+    if let raw = node.attribute(forName: "stroke-dasharray")?.stringValue {
+        var dashes: [Double] = []
+        if trimSvgWs(raw).lowercased() != "none", let toks = splitCommaWsp(raw) {
+            for tok in toks {
+                guard let v = parseSvgNumberStrict(tok) else { dashes = []; break }
+                if dashes.count < 6 { dashes.append(toPt(v)) }
+            }
+        }
+        dashPattern = dashes
+    } else {
+        dashPattern = parentStroke?.dashPattern ?? []
+    }
+    let dashOffset: Double
+    if node.attribute(forName: "stroke-dashoffset")?.stringValue != nil {
+        let raw = attrF(node, "stroke-dashoffset", 0.0)
+        dashOffset = (raw.isFinite && raw != 0.0) ? toPt(raw) : 0.0
+    } else {
+        dashOffset = parentStroke?.dashOffset ?? 0.0
+    }
+    let miterLimit: Double
+    if node.attribute(forName: "stroke-miterlimit")?.stringValue != nil {
+        miterLimit = attrF(node, "stroke-miterlimit", SvgImportMiter.defaultLimit)
+    } else {
+        miterLimit = parentStroke?.miterLimit ?? SvgImportMiter.defaultLimit
+    }
+    let dashAlignAnchors: Bool
+    if let v = node.attribute(forName: "data-jas-dash-align-anchors")?.stringValue {
+        let s = trimSvgWs(v)
+        dashAlignAnchors = (s == "true" || s == "1")
+    } else {
+        dashAlignAnchors = parentStroke?.dashAlignAnchors ?? false
+    }
+    let align: StrokeAlign
+    if let v = node.attribute(forName: "jas:stroke-align")?.stringValue {
+        switch v { case "inside": align = .inside; case "outside": align = .outside; default: align = .center }
+    } else {
+        align = parentStroke?.align ?? .center
+    }
+    let resolved = Stroke(
+        color: color, width: width, linecap: linecap, linejoin: linejoin,
+        miterLimit: miterLimit, align: align,
+        dashPattern: dashPattern, dashOffset: dashOffset,
+        dashAlignAnchors: dashAlignAnchors,
+        opacity: opacity
+    )
+    if let p = parentStroke, resolved == p {
+        return nil
+    }
+    return .paint(resolved)
+}
+
+private func parseTspan(_ node: XMLElement, parentStroke: Stroke? = nil) -> [Tspan] {
     let a = { (name: String) in node.attribute(forName: name)?.stringValue }
     let fill = parseTspanFill(node)
+    let stroke = parseTspanStroke(node, parentStroke)
     return parseTspanLayout(node).map { t in
         mergeFields(t,
             baselineShift: .some(a("baseline-shift").flatMap(tspanBaselineShift)),
             dx: .some(a("dx").flatMap(emValue)),
             fill: .some(fill),
+            stroke: .some(stroke),
             fontVariant: .some(a("font-variant")),
             jasAaMode: .some(a("jas:aa-mode")),
             jasFractionalWidths: .some(a("jas:fractional-widths").map { $0 == "true" }),
@@ -2743,12 +3063,12 @@ private func parseTspanLayout(_ node: XMLElement) -> [Tspan] {
 /// a list of parsed Tspans, in document order. Returns an empty list
 /// when no `<tspan>` children are present (caller falls back to the
 /// flat-content single-tspan default).
-private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
+private func collectTspanChildren(_ elem: XMLElement, parentStroke: Stroke? = nil) -> [Tspan] {
     guard let children = elem.children else { return [] }
     var result: [Tspan] = []
     for child in children {
         if let xml = child as? XMLElement, xml.localName == "tspan" {
-            result.append(contentsOf: parseTspan(xml))
+            result.append(contentsOf: parseTspan(xml, parentStroke: parentStroke))
         }
     }
     // Assign fresh sequential ids across the whole list so any
@@ -2759,6 +3079,7 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
             id: UInt32(i), content: t.content,
             baselineShift: t.baselineShift, dx: t.dx,
             fill: t.fill,
+            stroke: t.stroke,
             fontFamily: t.fontFamily, fontSize: t.fontSize,
             fontStyle: t.fontStyle, fontVariant: t.fontVariant,
             fontWeight: t.fontWeight,
@@ -3447,10 +3768,12 @@ private func normalizeClipElement(_ elem: Element, clipRule: FillRule) -> Elemen
         return .ellipse(v)
     case .text(var v):
         v.fill = white; v.stroke = nil
+        v.tspans = v.tspans.map { var t = $0; t.fill = nil; t.stroke = nil; return t }
         v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .text(v)
     case .textPath(var v):
         v.fill = white; v.stroke = nil
+        v.tspans = v.tspans.map { var t = $0; t.fill = nil; t.stroke = nil; return t }
         v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .textPath(v)
     case .line(var v):
@@ -3583,9 +3906,21 @@ private func recolorAlphaMaskElement(_ elem: Element) -> Element {
         return .line(v)
     case .text(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.tspans = v.tspans.map { ts in
+            var copy = ts
+            if case .paint(let f) = copy.fill, let wf = whitenFill(f) { copy.fill = .paint(wf) }
+            if case .paint(let s) = copy.stroke, let ws = whitenStroke(s) { copy.stroke = .paint(ws) }
+            return copy
+        }
         return .text(v)
     case .textPath(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.tspans = v.tspans.map { ts in
+            var copy = ts
+            if case .paint(let f) = copy.fill, let wf = whitenFill(f) { copy.fill = .paint(wf) }
+            if case .paint(let s) = copy.stroke, let ws = whitenStroke(s) { copy.stroke = .paint(ws) }
+            return copy
+        }
         return .textPath(v)
     case .live:
         return elem
@@ -4098,6 +4433,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
 
     case "text":
         let textFill = parseTextFill(elem)
+        let textStroke = parseTextStroke(elem)
         let ff = familyFromCss(elem.attribute(forName: "font-family")?.stringValue ?? "sans-serif")
         // A CSS px is one user unit, so `16px` and `12pt` read as `16` does;
         // a relative size (`em`, `%`) keeps the default. Mirrors Rust.
@@ -4123,7 +4459,13 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                 guard let tpElem = child as? XMLElement, tpElem.localName == "textPath" else { continue }
                 let dStr = tpElem.attribute(forName: "path")?.stringValue
                         ?? tpElem.attribute(forName: "d")?.stringValue ?? ""
-                let d = parsePathD(dStr)
+                var d = parsePathD(dStr)
+                if let tfStr = tpElem.attribute(forName: textPathTransformAttr)?.stringValue,
+                   !d.isEmpty,
+                   let tf = parseTransformString(tfStr, scaleLengths: true),
+                   tf.a.isFinite && tf.b.isFinite && tf.c.isFinite && tf.d.isFinite && tf.e.isFinite && tf.f.isFinite {
+                    d = mapPathCommands(d, tf)
+                }
                 // A share of the path's length. This app writes a percentage; a
                 // file may say how far along, in user units.
                 var startOffset = 0.0
@@ -4136,7 +4478,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                 }
                 // Prefer <tspan> children inside the <textPath>; fall
                 // back to flat string content when none are present.
-                let tpTspanChildren = collectTspanChildren(tpElem)
+                let tpTspanChildren = collectTspanChildren(tpElem, parentStroke: textStroke)
                 if !tpTspanChildren.isEmpty {
                     return .textPath(TextPath(
                         d: d, tspans: tpTspanChildren, startOffset: startOffset,
@@ -4146,7 +4488,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                         baselineShift: bs, lineHeight: lh, letterSpacing: ls,
                         xmlLang: lang, aaMode: aa, rotate: rotate,
                         horizontalScale: hScale, verticalScale: vScale, kerning: kern,
-                        fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
+                        fill: textFill, stroke: textStroke, opacity: opacity, transform: transform,
                         name: name, id: id))
                 }
                 let tpContent = svgOwnText(tpElem)
@@ -4158,11 +4500,11 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     baselineShift: bs, lineHeight: lh, letterSpacing: ls,
                     xmlLang: lang, aaMode: aa, rotate: rotate,
                     horizontalScale: hScale, verticalScale: vScale, kerning: kern,
-                    fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
+                    fill: textFill, stroke: textStroke, opacity: opacity, transform: transform,
                     name: name, id: id))
             }
         }
-        let tspanChildren = collectTspanChildren(elem)
+        let tspanChildren = collectTspanChildren(elem, parentStroke: textStroke)
         let content = tspanChildren.isEmpty
             ? svgOwnText(elem)
             : tspanChildren.map(\.content).joined()
@@ -4212,7 +4554,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                 horizontalScale: hScale, verticalScale: vScale, kerning: kern,
                 textAnchor: anchor,
                 width: tw, height: th,
-                fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
+                fill: textFill, stroke: textStroke, opacity: opacity, transform: transform,
                 name: name, id: id))
         }
         return .text(Text(
@@ -4225,7 +4567,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             horizontalScale: hScale, verticalScale: vScale, kerning: kern,
             textAnchor: anchor,
             width: tw, height: th,
-            fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
+            fill: textFill, stroke: textStroke, opacity: opacity, transform: transform,
             name: name, id: id))
 
     case "g":
@@ -7937,6 +8279,11 @@ private func unreadExtractUrlId(_ val: String) -> String? {
     if trimmed.isEmpty || trimmed.lowercased() == "none" { return nil }
     let lower = trimmed.lowercased()
     guard let r = lower.range(of: "url(") else { return nil }
+    let urlStart = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.lowerBound))
+    if let sp = splitPaintUrl(String(trimmed[urlStart...])) {
+        let bytes = Array(sp.rawUrl.utf8)
+        return bytes.first == UInt8(ascii: "#") ? String(decoding: bytes.dropFirst(), as: UTF8.self) : nil
+    }
     let startIdx = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.upperBound))
     let rest = trimmed[startIdx...]
     guard let closeIdx = rest.firstIndex(of: ")") else { return nil }

@@ -216,6 +216,113 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.5\">H<tspan fill=\"none\">N</tspan></text></svg>",
       "forbid": ["fill-opacity=\"1\""],
       "require": ["<tspan fill=\"none\">N</tspan>"]
+    },
+    {
+      "name": "tspan_stroke_in_unstroked_text_saves_and_reopens",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"70\"><text x=\"10\" y=\"50\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\">H<tspan fill=\"none\" stroke=\"#00aa00\" stroke-width=\"6\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["<tspan fill=\"none\" stroke=\"rgb(0,170,0)\" stroke-width=\"6\" stroke-miterlimit=\"4\">N</tspan>"]
+    },
+    {
+      "name": "tspan_stroke_none_in_stroked_text_saves_and_reopens",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"70\"><text x=\"10\" y=\"50\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\" stroke=\"#0000ff\" stroke-width=\"4\">H<tspan stroke=\"none\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["<tspan stroke=\"none\">N</tspan>"]
+    },
+    {
+      "name": "tspan_stroke_resets_inherited_dashes_cap_join_opacity_offset_miter",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"70\"><text x=\"10\" y=\"50\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\" stroke=\"#0000ff\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-opacity=\"0.5\" stroke-dasharray=\"6 3\" stroke-dashoffset=\"2\" stroke-miterlimit=\"10\">H<tspan stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-opacity=\"1\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" stroke-miterlimit=\"4\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": [
+        "stroke=\"rgb(0,0,255)\"",
+        "stroke-linecap=\"butt\"",
+        "stroke-linejoin=\"miter\"",
+        "stroke-opacity=\"1\"",
+        "stroke-dasharray=\"none\"",
+        "stroke-dashoffset=\"0\"",
+        "stroke-miterlimit=\"4\""
+      ]
+    },
+    {
+      "name": "tspan_stroke_inherits_parent_width_without_repeating_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"70\"><text x=\"10\" y=\"50\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\" stroke=\"#000000\" stroke-width=\"6\">H<tspan stroke=\"#ff0000\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["<tspan stroke=\"rgb(255,0,0)\">N</tspan>"]
+    },
+    {
+      "name": "tspan_stroke_in_text_path_saves_and_reopens",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"80\"><defs><path id=\"p\" d=\"M10,50 L220,50\"/></defs><text font-family=\"Helvetica\" font-size=\"40\" fill=\"#ffcc00\" stroke=\"#0000ff\" stroke-width=\"4\" stroke-dasharray=\"4 2\"><textPath href=\"#p\" path=\"M10,50 L220,50\">H<tspan stroke=\"#ff0000\" stroke-dasharray=\"none\">N</tspan></textPath></text></svg>",
+      "forbid": [],
+      "require": ["<tspan stroke=\"rgb(255,0,0)\" stroke-dasharray=\"none\">N</tspan>"]
+    },
+    {
+      "name": "a_range_says_each_property_of_its_stroke",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:jas=\"urn:jas:1\" width=\"200\" height=\"404\"><text x=\"10\" y=\"32\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-width=\"3\">N</tspan></text><text x=\"10\" y=\"64\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-opacity=\"0.5\">N</tspan></text><text x=\"10\" y=\"96\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-linecap=\"square\">N</tspan></text><text x=\"10\" y=\"128\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-linejoin=\"bevel\">N</tspan></text><text x=\"10\" y=\"160\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-miterlimit=\"7\">N</tspan></text><text x=\"10\" y=\"192\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-dasharray=\"5,2\">N</tspan></text><text x=\"10\" y=\"224\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-dashoffset=\"1\">N</tspan></text><text x=\"10\" y=\"256\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" data-jas-dash-align-anchors=\"true\">N</tspan></text><text x=\"10\" y=\"288\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" jas:stroke-align=\"inside\">N</tspan></text><text x=\"10\" y=\"320\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-linecap=\"round\">N</tspan></text><text x=\"10\" y=\"352\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-linejoin=\"round\">N</tspan></text><text x=\"10\" y=\"384\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"1\" stroke-opacity=\"1\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke-miterlimit=\"4\" stroke-dasharray=\"none\" stroke-dashoffset=\"0\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" jas:stroke-align=\"outside\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": [
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-width=\"3\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-opacity=\"0.5\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-linecap=\"square\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-linejoin=\"bevel\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-miterlimit=\"7\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-dasharray=\"5,2\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-dashoffset=\"1\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" data-jas-dash-align-anchors=\"true\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" jas:stroke-align=\"inside\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-linecap=\"round\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-linejoin=\"round\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" jas:stroke-align=\"outside\">N</tspan>"
+      ]
+    },
+    {
+      "name": "a_range_gives_each_property_of_its_texts_stroke_back",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:jas=\"urn:jas:1\" width=\"200\" height=\"308\"><text x=\"10\" y=\"32\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-width=\"1\">N</tspan></text><text x=\"10\" y=\"64\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-opacity=\"1\">N</tspan></text><text x=\"10\" y=\"96\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-linecap=\"butt\">N</tspan></text><text x=\"10\" y=\"128\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-linejoin=\"miter\">N</tspan></text><text x=\"10\" y=\"160\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-miterlimit=\"4\">N</tspan></text><text x=\"10\" y=\"192\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-dasharray=\"none\">N</tspan></text><text x=\"10\" y=\"224\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" stroke-dashoffset=\"0\">N</tspan></text><text x=\"10\" y=\"256\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" data-jas-dash-align-anchors=\"false\">N</tspan></text><text x=\"10\" y=\"288\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"3\" stroke-opacity=\"0.5\" stroke-linecap=\"square\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"7\" stroke-dasharray=\"5,2\" stroke-dashoffset=\"1\" data-jas-dash-align-anchors=\"true\" jas:stroke-align=\"inside\" xml:space=\"preserve\">A<tspan stroke=\"rgb(0,0,204)\" jas:stroke-align=\"center\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": [
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-width=\"1\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-opacity=\"1\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-linecap=\"butt\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-linejoin=\"miter\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-miterlimit=\"4\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-dasharray=\"none\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" stroke-dashoffset=\"0\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" data-jas-dash-align-anchors=\"false\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" jas:stroke-align=\"center\">N</tspan>"
+      ]
+    },
+    {
+      "name": "a_ranges_stroke_as_thin_and_as_full_as_svgs_own_is_not_said_again",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"84\"><text x=\"10\" y=\"32\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"none\" xml:space=\"preserve\">A<tspan stroke=\"rgb(204,0,0)\" stroke-width=\"1\" stroke-opacity=\"0.99999\" stroke-dashoffset=\"0.00001\">N</tspan></text><text x=\"10\" y=\"64\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"none\" xml:space=\"preserve\">A<tspan stroke=\"rgb(204,0,0)\" stroke-width=\"1\" stroke-dashoffset=\"-0.00001\">N</tspan></text></svg>",
+      "forbid": [
+        "stroke-opacity",
+        "stroke-dashoffset",
+        "stroke-width"
+      ],
+      "require": [
+        "<tspan stroke=\"rgb(204,0,0)\" stroke-miterlimit=\"4\">N</tspan>"
+      ]
+    },
+    {
+      "name": "a_range_says_only_what_svg_has_no_word_for",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:jas=\"urn:jas:1\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"200\" height=\"180\"><text x=\"10\" y=\"32\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"2\" xml:space=\"preserve\">A<tspan data-jas-dash-align-anchors=\"true\">N</tspan></text><text x=\"10\" y=\"64\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"2\" xml:space=\"preserve\">A<tspan stroke=\"rgb(204,0,0)\" data-jas-dash-align-anchors=\"1\">N</tspan></text><text x=\"10\" y=\"96\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"2\" xml:space=\"preserve\">A<tspan jas:stroke-align=\"outside\">N</tspan></text><text x=\"10\" y=\"128\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"none\" xml:space=\"preserve\">A<tspan data-jas-dash-align-anchors=\"true\">N</tspan></text><text x=\"10\" y=\"160\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"none\" xml:space=\"preserve\">A<tspan jas:stroke-align=\"inside\">N</tspan></text></svg>",
+      "forbid": [
+        "jas:stroke-align=\"inside\"",
+        "\"1\""
+      ],
+      "require": [
+        "<tspan stroke=\"rgb(0,0,204)\" data-jas-dash-align-anchors=\"true\">N</tspan>",
+        "<tspan stroke=\"rgb(204,0,0)\" data-jas-dash-align-anchors=\"true\">N</tspan>",
+        "<tspan stroke=\"rgb(0,0,204)\" jas:stroke-align=\"outside\">N</tspan>",
+        "<tspan>N</tspan>"
+      ]
+    },
+    {
+      "name": "a_ranges_dashes_are_the_first_six",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"52\"><text x=\"10\" y=\"32\" font-family=\"Helvetica\" font-size=\"24\" fill=\"rgb(255,204,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"2\" xml:space=\"preserve\">A<tspan stroke=\"rgb(204,0,0)\" stroke-dasharray=\"1,2,3,4,5,6,7,8\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": [
+        "<tspan stroke=\"rgb(204,0,0)\" stroke-dasharray=\"1,2,3,4,5,6\">N</tspan>"
+      ]
     }
   ]
 }

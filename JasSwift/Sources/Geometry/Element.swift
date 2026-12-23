@@ -2643,6 +2643,7 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
         }
         // A letter may lean or swing out of its line, by less than two ems.
         let em = t.tspans.compactMap(\.fontSize).reduce(t.fontSize, max)
+        let textStrokeReach = t.tspans.reduce(strokeReach(t.stroke, 0)) { max($0, strokeReach($1.effectiveStroke(t.stroke), 0)) }
         if t.width > 0 {
             let sizeScale = (t.baselineShift == "super" || t.baselineShift == "sub") ? 0.7 : 1.0
             let effectiveFs = t.fontSize * sizeScale
@@ -2666,9 +2667,9 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
             let maxX = layout.lines.reduce(t.width) { max($0, $1.width) }
             let minY = layout.lines.reduce(0.0) { min($0, $1.top) }
             let maxY = layout.lines.reduce(t.height) { max($0, $1.top + $1.height) }
-            inner = round((t.x + minX, t.y + minY, maxX - minX, maxY - minY), 2 * em + strokeReach(t.stroke, 0))
+            inner = round((t.x + minX, t.y + minY, maxX - minX, maxY - minY), 2 * em + textStrokeReach)
         } else {
-            inner = round(elem.withTransformSet(.identity).bounds, 2 * em + strokeReach(t.stroke, 0))
+            inner = round(elem.withTransformSet(.identity).bounds, 2 * em + textStrokeReach)
         }
     case .textPath(let tp):
         if tp.d.isEmpty {
@@ -2678,7 +2679,8 @@ public func paintedBox(_ elem: Element, _ resolver: ElementResolver) -> BBox? {
         } else {
             let em = tp.tspans.compactMap(\.fontSize).reduce(tp.fontSize, max)
             let spacing = max(letterSpacingPx(tp.letterSpacing, tp.kerning, fontSize: tp.fontSize), 0.0)
-            inner = round(pathBounds(tp.d), 2 * em + spacing + strokeReach(tp.stroke, 0))
+            let textStrokeReach = tp.tspans.reduce(strokeReach(tp.stroke, 0)) { max($0, strokeReach($1.effectiveStroke(tp.stroke), 0)) }
+            inner = round(pathBounds(tp.d), 2 * em + spacing + textStrokeReach)
         }
     // The path's own bounds take a smooth or an arc segment for less than is
     // drawn of it.
@@ -2891,8 +2893,28 @@ public func mapElementFills(_ element: Element, _ f: (Fill) -> Fill) -> Element 
     }
 }
 
+/// Drop arrowheads from a per-tspan stroke (TSPAN.md: tspans carry no arrows).
+private func stripTspanStrokeArrows(_ s: Stroke) -> Stroke {
+    if s.startArrow == .none && s.endArrow == .none
+        && s.startArrowScale == 100.0 && s.endArrowScale == 100.0
+        && s.arrowAlign == .tipAtEnd {
+        return s
+    }
+    return Stroke(color: s.color, width: s.width, linecap: s.linecap,
+                  linejoin: s.linejoin, miterLimit: s.miterLimit, align: s.align,
+                  dashPattern: s.dashPattern, dashOffset: s.dashOffset,
+                  dashAlignAnchors: s.dashAlignAnchors,
+                  startArrow: .none, endArrow: .none,
+                  startArrowScale: 100.0, endArrowScale: 100.0,
+                  arrowAlign: .tipAtEnd, opacity: s.opacity)
+}
+
 /// Return a copy of `element` with the stroke replaced. Group and Layer
 /// have no stroke (returned unchanged).
+///
+/// For Text and TextPath (TSPAN.md, Row 754): clearing the stroke (`nil`) or
+/// stamping a whole stroke clears every per-tspan stroke override to inherit
+/// and merges adjacent equal tspans.
 public func withStroke(_ element: Element, stroke: Stroke?) -> Element {
     // Clone-then-mutate at every arm (EDIT_SEMANTICS_FREEZE.md §3.1): this
     // speaks to `stroke` and nothing else, and the copy carries the rest.
@@ -2903,12 +2925,152 @@ public func withStroke(_ element: Element, stroke: Stroke?) -> Element {
     case .polyline(var v): v.stroke = stroke; return .polyline(v)
     case .polygon(var v): v.stroke = stroke; return .polygon(v)
     case .path(var v): v.stroke = stroke; return .path(v)
-    case .text(var v): v.stroke = stroke; return .text(v)
-    case .textPath(var v): v.stroke = stroke; return .textPath(v)
+    case .text(var v):
+        v.stroke = stroke
+        if v.tspans.contains(where: { $0.stroke != nil }) {
+            v.tspans = mergeTspans(v.tspans.map { var t = $0; t.stroke = nil; return t })
+        }
+        return .text(v)
+    case .textPath(var v):
+        v.stroke = stroke
+        if v.tspans.contains(where: { $0.stroke != nil }) {
+            v.tspans = mergeTspans(v.tspans.map { var t = $0; t.stroke = nil; return t })
+        }
+        return .textPath(v)
     case .group, .layer:
         return element
     case .live(let v):
         return .live(v.withStroke(stroke))
+    }
+}
+
+/// Transform every solid stroke carried by `element` through `f`.
+///
+/// For Text and TextPath (TSPAN.md, Row 754): colour edits (invert, complement,
+/// grayscale) and stroke-opacity edits act on each range's own stroke. The
+/// parent stroke (when present) and every explicit paint override on a tspan
+/// are transformed independently, explicit `.noStroke` overrides stay
+/// `.noStroke` (unless the transformed parent is also `nil`), overrides that
+/// now equal the transformed parent are omitted, and adjacent equal tspans merge.
+public func mapElementStrokes(_ element: Element, _ f: (Stroke) -> Stroke) -> Element {
+    func mapTspans(_ tspans: [Tspan], newParent: Stroke?) -> [Tspan] {
+        let mapped: [Tspan] = tspans.map { t in
+            var nt = t
+            switch t.stroke {
+            case nil:
+                break
+            case .some(.noStroke):
+                nt.stroke = newParent == nil ? nil : .noStroke
+            case .some(.paint(let ps)):
+                let ns = stripTspanStrokeArrows(f(ps))
+                nt.stroke = ns == newParent ? nil : .paint(ns)
+            }
+            return nt
+        }
+        return mergeTspans(mapped)
+    }
+    switch element {
+    case .line(var v): v.stroke = v.stroke.map(f); return .line(v)
+    case .rect(var v): v.stroke = v.stroke.map(f); return .rect(v)
+    case .ellipse(var v): v.stroke = v.stroke.map(f); return .ellipse(v)
+    case .polyline(var v): v.stroke = v.stroke.map(f); return .polyline(v)
+    case .polygon(var v): v.stroke = v.stroke.map(f); return .polygon(v)
+    case .path(var v): v.stroke = v.stroke.map(f); return .path(v)
+    case .text(var v):
+        let newParent = v.stroke.map(f)
+        v.stroke = newParent
+        v.tspans = mapTspans(v.tspans, newParent: newParent)
+        return .text(v)
+    case .textPath(var v):
+        let newParent = v.stroke.map(f)
+        v.stroke = newParent
+        v.tspans = mapTspans(v.tspans, newParent: newParent)
+        return .textPath(v)
+    case .group, .layer:
+        return element
+    case .live(let v):
+        return .live(v.mapStrokes(f))
+    }
+}
+
+/// Rewrite an element's stroke (and per-tspan strokes on Text/TextPath) through
+/// `f(Stroke?) -> Stroke?` (TSPAN.md, Row 754).
+///
+/// - `clearNone == true` (**choosing a stroke colour**): applies to the element
+///   stroke (creating one if absent) and every explicit paint override on a
+///   tspan, returns explicit `.noStroke` ranges back to inherit, drops equal
+///   overrides, and merges.
+/// - `clearNone == false` (**editing one stroke property**): applies to the
+///   element stroke (when present, or when the whole text has no stroke at all)
+///   and every explicit paint override on a tspan, leaves explicit `.noStroke`
+///   ranges intact, drops equal overrides, and merges.
+public func mapElementStrokesOpt(
+    _ element: Element,
+    _ f: (Stroke?) -> Stroke?,
+    clearNone: Bool
+) -> Element {
+    func rewriteText(_ parent: Stroke?, _ tspans: [Tspan]) -> (Stroke?, [Tspan]) {
+        if clearNone {
+            let newParent = f(parent)
+            if newParent == nil {
+                return (nil, mergeTspans(tspans.map { var t = $0; t.stroke = nil; return t }))
+            }
+            let mapped: [Tspan] = tspans.map { t in
+                var nt = t
+                switch t.stroke {
+                case nil, .some(.noStroke):
+                    nt.stroke = nil
+                case .some(.paint(let ps)):
+                    if let mappedStroke = f(ps) {
+                        let ns = stripTspanStrokeArrows(mappedStroke)
+                        nt.stroke = ns == newParent ? nil : .paint(ns)
+                    } else {
+                        nt.stroke = .noStroke
+                    }
+                }
+                return nt
+            }
+            return (newParent, mergeTspans(mapped))
+        }
+        let hasTspanPaint = tspans.contains { if case .paint = $0.stroke { return true }; return false }
+        if parent == nil && !hasTspanPaint {
+            let newParent = f(nil)
+            return (newParent, mergeTspans(tspans.map { var t = $0; t.stroke = nil; return t }))
+        }
+        let newParent = parent.flatMap { f($0) }
+        let mapped: [Tspan] = tspans.map { t in
+            var nt = t
+            switch t.stroke {
+            case nil:
+                nt.stroke = nil
+            case .some(.noStroke):
+                nt.stroke = newParent == nil ? nil : .noStroke
+            case .some(.paint(let ps)):
+                if let mappedStroke = f(ps) {
+                    let ns = stripTspanStrokeArrows(mappedStroke)
+                    nt.stroke = ns == newParent ? nil : .paint(ns)
+                } else {
+                    nt.stroke = newParent == nil ? nil : .noStroke
+                }
+            }
+            return nt
+        }
+        return (newParent, mergeTspans(mapped))
+    }
+    switch element {
+    case .text(var v):
+        let (s, ts) = rewriteText(v.stroke, v.tspans)
+        v.stroke = s; v.tspans = ts
+        return .text(v)
+    case .textPath(var v):
+        let (s, ts) = rewriteText(v.stroke, v.tspans)
+        v.stroke = s; v.tspans = ts
+        return .textPath(v)
+    case .live(.transformed(var t)):
+        t.child = mapElementStrokesOpt(t.child, f, clearNone: clearNone)
+        return .live(.transformed(t))
+    default:
+        return withStroke(element, stroke: f(element.stroke))
     }
 }
 

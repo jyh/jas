@@ -575,6 +575,14 @@ fn tspan_fill_json(fill: &Option<crate::geometry::tspan::TspanFill>) -> String {
     }
 }
 
+fn tspan_stroke_json(stroke: &Option<crate::geometry::tspan::TspanStroke>) -> String {
+    match stroke {
+        None => "null".to_string(),
+        Some(crate::geometry::tspan::TspanStroke::None) => "\"none\"".to_string(),
+        Some(crate::geometry::tspan::TspanStroke::Paint(s)) => stroke_json(&Some(*s)),
+    }
+}
+
 fn tspan_json(t: &crate::geometry::tspan::Tspan) -> String {
     let mut o = JsonObj::new();
     o.opt_num("baseline_shift", t.baseline_shift);
@@ -586,6 +594,9 @@ fn tspan_json(t: &crate::geometry::tspan::Tspan) -> String {
     // `stroke.miter_limit`, and binary slot 51).
     if t.fill.is_some() {
         o.raw("fill", tspan_fill_json(&t.fill));
+    }
+    if t.stroke.is_some() {
+        o.raw("stroke", tspan_stroke_json(&t.stroke));
     }
     o.opt_str("font_family", &t.font_family);
     o.opt_num("font_size", t.font_size);
@@ -1425,6 +1436,16 @@ fn parse_tspan_fill(v: &serde_json::Value) -> Option<crate::geometry::tspan::Tsp
     parse_fill(v).map(crate::geometry::tspan::TspanFill::Paint)
 }
 
+fn parse_tspan_stroke(v: &serde_json::Value) -> Option<crate::geometry::tspan::TspanStroke> {
+    if v.is_null() {
+        return None;
+    }
+    if v.as_str() == Some("none") {
+        return Some(crate::geometry::tspan::TspanStroke::None);
+    }
+    parse_stroke(v).map(crate::geometry::tspan::TspanStroke::Paint)
+}
+
 fn parse_tspan(v: &serde_json::Value) -> crate::geometry::tspan::Tspan {
     crate::geometry::tspan::Tspan {
         id: parse_tspan_id(&v["id"]),
@@ -1432,6 +1453,7 @@ fn parse_tspan(v: &serde_json::Value) -> crate::geometry::tspan::Tspan {
         baseline_shift: v["baseline_shift"].as_f64(),
         dx: v["dx"].as_f64(),
         fill: parse_tspan_fill(&v["fill"]),
+        stroke: parse_tspan_stroke(&v["stroke"]),
         font_family: parse_str_opt(&v["font_family"]),
         font_size: v["font_size"].as_f64(),
         font_style: parse_str_opt(&v["font_style"]),
@@ -3406,19 +3428,20 @@ mod tests {
         assert!(fields.len() > 40, "the field census read too little of tspan.rs: {fields:?}");
         let text = parse_element(&serde_json::json!({
             "type": "text", "x": 0.0, "y": 0.0, "font_size": 12.0,
-            "tspans": [{"id": 1, "content": "t", "fill": "none"}],
+            "tspans": [{"id": 1, "content": "t", "fill": "none", "stroke": "none"}],
         }));
         let emitted: serde_json::Value = serde_json::from_str(&element_json(&text)).unwrap();
         let mut keys: Vec<String> = emitted["tspans"][0].as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(keys, fields, "tspan_json's keys differ from Tspan's fields");
-        // Additive identity omission: `fill: None` (inherit) omits `"fill"`.
+        // Additive identity omission: `fill: None` and `stroke: None` (inherit) omit both keys.
         let plain = parse_element(&serde_json::json!({
             "type": "text", "x": 0.0, "y": 0.0, "font_size": 12.0,
             "tspans": [{"id": 1, "content": "t"}],
         }));
         let plain_emitted: serde_json::Value = serde_json::from_str(&element_json(&plain)).unwrap();
         assert!(plain_emitted["tspans"][0].as_object().unwrap().get("fill").is_none());
+        assert!(plain_emitted["tspans"][0].as_object().unwrap().get("stroke").is_none());
     }
 
     /// SITE: `text_decoration_json` — the element-wide `text_decoration` list.

@@ -7,7 +7,7 @@
 //! separate step; this module is standalone so the primitives can be
 //! tested against the shared algorithm vectors before that integration.
 
-use crate::geometry::element::{Fill, Transform};
+use crate::geometry::element::{Fill, Stroke, Transform};
 
 /// Three-state per-range fill override on a `Tspan`:
 /// - `Option::None` on `Tspan.fill` inherits the enclosing `Text`'s fill.
@@ -43,6 +43,40 @@ impl<'de> serde::Deserialize<'de> for TspanFill {
     }
 }
 
+/// Three-state per-range stroke override on a `Tspan` (TSPAN.md):
+/// - `Option::None` on `Tspan.stroke` inherits the enclosing `Text`'s stroke.
+/// - `Some(TspanStroke::None)` suppresses stroke (`stroke="none"`).
+/// - `Some(TspanStroke::Paint(s))` overrides with a whole `Stroke` `s`.
+///
+/// Serializes as `"none"` or as a `Stroke` object so clipboard JSON and
+/// serde round-trips distinguish all three states from `null` (inherit).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TspanStroke {
+    None,
+    Paint(Stroke),
+}
+
+impl serde::Serialize for TspanStroke {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            TspanStroke::None => serializer.serialize_str("none"),
+            TspanStroke::Paint(s) => s.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TspanStroke {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(deserializer)?;
+        if v.as_str() == Some("none") {
+            return Ok(TspanStroke::None);
+        }
+        serde_json::from_value::<Stroke>(v)
+            .map(TspanStroke::Paint)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 /// Stable in-memory tspan identifier.
 ///
 /// Unique within a single `Text` / `TextPath` element. Monotonic `u32`;
@@ -67,6 +101,10 @@ pub struct Tspan {
     /// element's fill, `Some(TspanFill::None)` suppresses it (`fill="none"`),
     /// and `Some(TspanFill::Paint(f))` overrides with `f`.
     pub fill: Option<TspanFill>,
+    /// Three-state per-range stroke override: `None` inherits the enclosing
+    /// element's stroke, `Some(TspanStroke::None)` suppresses it
+    /// (`stroke="none"`), and `Some(TspanStroke::Paint(s))` overrides with `s`.
+    pub stroke: Option<TspanStroke>,
     pub font_family: Option<String>,
     pub font_size: Option<f64>,
     pub font_style: Option<String>,
@@ -202,6 +240,17 @@ impl Tspan {
         }
     }
 
+    /// Resolve this tspan's effective stroke against the enclosing element's
+    /// stroke: inherit when `self.stroke` is `None`, suppress on
+    /// `TspanStroke::None`, or use the tspan's own `Stroke`.
+    pub fn effective_stroke(&self, parent: &Option<Stroke>) -> Option<Stroke> {
+        match self.stroke {
+            None => *parent,
+            Some(TspanStroke::None) => None,
+            Some(TspanStroke::Paint(s)) => Some(s),
+        }
+    }
+
     /// Returns `true` if every override field is `None`. A tspan with no
     /// overrides is purely content — it inherits everything from its
     /// parent element.
@@ -209,6 +258,7 @@ impl Tspan {
         self.baseline_shift.is_none()
             && self.dx.is_none()
             && self.fill.is_none()
+            && self.stroke.is_none()
             && self.font_family.is_none()
             && self.font_size.is_none()
             && self.font_style.is_none()
@@ -345,7 +395,7 @@ pub fn merge_tspan_overrides(target: &mut Tspan, source: &Tspan) {
         )+ };
     }
     copy_if_some!(
-        baseline_shift, dx, fill, font_family, font_size, font_style,
+        baseline_shift, dx, fill, stroke, font_family, font_size, font_style,
         font_variant, font_weight, jas_aa_mode, jas_fractional_widths,
         jas_kerning_mode, jas_no_break, jas_role,
         jas_left_indent, jas_right_indent, jas_hyphenate,
@@ -653,6 +703,7 @@ fn attrs_equal(a: &Tspan, b: &Tspan) -> bool {
     a.baseline_shift == b.baseline_shift
         && a.dx == b.dx
         && a.fill == b.fill
+        && a.stroke == b.stroke
         && a.font_family == b.font_family
         && a.font_size == b.font_size
         && a.font_style == b.font_style
@@ -1762,9 +1813,10 @@ pub fn identity_omit_tspan(
     elem: &crate::geometry::element::Element,
 ) {
     use crate::geometry::element::Element;
-    let (elem_fill, ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) = match elem {
+    let (elem_fill, elem_stroke, ff, fs, fw, fst, td, tt, fv, xl, rot, lh, ls, bs, aa) = match elem {
         Element::Text(te) => (
             te.fill,
+            te.stroke,
             &te.font_family, te.font_size,
             &te.font_weight, &te.font_style,
             &te.text_decoration, &te.text_transform, &te.font_variant,
@@ -1774,6 +1826,7 @@ pub fn identity_omit_tspan(
         ),
         Element::TextPath(tp) => (
             tp.fill,
+            tp.stroke,
             &tp.font_family, tp.font_size,
             &tp.font_weight, &tp.font_style,
             &tp.text_decoration, &tp.text_transform, &tp.font_variant,
@@ -1785,6 +1838,9 @@ pub fn identity_omit_tspan(
     };
     if t.fill.is_some() && t.effective_fill(&elem_fill) == elem_fill {
         t.fill = None;
+    }
+    if t.stroke.is_some() && t.effective_stroke(&elem_stroke) == elem_stroke {
+        t.stroke = None;
     }
     if t.font_family.as_deref() == Some(ff.as_str()) {
         t.font_family = None;

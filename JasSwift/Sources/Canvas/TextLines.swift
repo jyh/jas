@@ -22,6 +22,9 @@ struct TextLine: Equatable {
     /// Row 624: the fill of whoever declares `text-decoration` (the tspan's
     /// effective fill when `t.textDecoration != nil`, else the element's fill).
     let fill: Fill?
+    /// Row 754: the stroke of whoever declares `text-decoration` (the tspan's
+    /// effective stroke when `t.textDecoration != nil`, else the element's stroke).
+    let stroke: Stroke?
 }
 
 /// The lines of one laid-out line of `v`, its letters drawn at `size` and turned by
@@ -48,13 +51,14 @@ func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double,
             let worn = linesWorn(v.textDecoration, t, own).first { ($0.below < 0) == (kind == 1) }
             guard let worn else { open = nil; continue }
             let decoFill: Fill? = t.textDecoration != nil ? t.effectiveFill(v.fill) : v.fill
+            let decoStroke: Stroke? = t.textDecoration != nil ? t.effectiveStroke(v.stroke) : v.stroke
             let piece = TextLine(x0: g.x, x1: g.right, baseline: line.baselineY - (t.baselineShift ?? 0), below: worn.below, thick: worn.thick,
-                                 angle: t.rotate.map { $0 * (Double.pi / 180) } ?? turn, fill: decoFill)
+                                 angle: t.rotate.map { $0 * (Double.pi / 180) } ?? turn, fill: decoFill, stroke: decoStroke)
             let continuesTurned = begins != nil && g.idx < begins!.count && !begins![g.idx]
             if let i = open,
                out[i].angle == piece.angle,
                (piece.angle == 0 || continuesTurned),
-               out[i].baseline == piece.baseline, out[i].below == piece.below, out[i].fill == piece.fill {
+               out[i].baseline == piece.baseline, out[i].below == piece.below, out[i].fill == piece.fill, out[i].stroke == piece.stroke {
                 out[i].x1 = max(out[i].x1, piece.x1)
             } else {
                 out.append(piece)
