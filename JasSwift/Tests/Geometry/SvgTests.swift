@@ -3350,7 +3350,8 @@ private func visName(_ v: Visibility) -> String {
 
 /// Row 741: long combinator chains and repeated `~` / descendant selectors
 /// must stay O(N) per step without blowing the call stack.
-@Test func cssSelectorCombinatorCostAndDepthBounded() {
+/// Runs `@MainActor`: one drawing nests 100 groups (see `svgSpellingsCorpus`).
+@Test @MainActor func cssSelectorCombinatorCostAndDepthBounded() {
     let t0 = Date()
     let chainSel = Array(repeating: "rect", count: 2000).joined(separator: "+")
     let rects2000 = String(repeating: "<rect width=\"1\" height=\"1\"/>", count: 2000)
