@@ -196,9 +196,36 @@ def is_virama(ch: str) -> bool:
     return cp in _VIRAMA_SCALARS or unicodedata.combining(ch) == 9
 
 
-def _ends_with_virama(cluster: str) -> bool:
-    trimmed = cluster.rstrip("\u200d")
-    return bool(trimmed) and is_virama(trimmed[-1])
+# The Gurmukhi letters that have a form below the letter before them.
+_GURMUKHI_BELOW = frozenset("ਗਚਟਠਤਥਦਨਮਯਰਵਹ")
+
+# Signs of class 9 that never make one sign of two letters: the Thai and Lao dots,
+# the Tibetan halanta and the Myanmar asat.
+_NEVER_JOINS = frozenset("\u0e3a\u0eba\u0f84\u103a")
+
+
+def _script_joins(first: str, second: str) -> bool:
+    """Whether the script lets two clusters be one sign: the first ends in a virama
+    (a joiner after it aside) and the two are such a pair. A face's kerning after a
+    virama is no join, and widths alone cannot tell the two apart."""
+    letter = first.rstrip("\u200d")
+    if not letter or not second or not is_virama(letter[-1]):
+        return False
+    sign, before = letter[-1], letter[-2:-1]
+    if sign == "\u0bcd":  # Tamil: ksha, and shri with either letter
+        return (before == "க" and second[0] == "ஷ") or (before in ("ஸ", "ஶ") and second.startswith("ரீ"))
+    if sign == "\u0dca":  # Sinhala: only with a joiner
+        return first != letter
+    if sign == "\u0a4d":
+        return second[0] in _GURMUKHI_BELOW
+    return sign not in _NEVER_JOINS
+
+
+def _face_joins(first: str, second: str, of: Callable[[str], float]) -> bool:
+    """Whether the face makes one sign of a pair that its script lets join: together
+    they are not as wide as the two apart, by a share of them, so at any size."""
+    apart = of(first) + of(second)
+    return abs(of(first + second) - apart) > 0.001 * apart
 
 
 def _shaped_letters_memo(
@@ -213,13 +240,7 @@ def _shaped_letters_memo(
         return uax
     out: list[tuple[int, str]] = []
     for s, c in uax:
-        if (
-            out
-            and out[-1][1] not in ("\n", "\r\n")
-            and c not in ("\n", "\r\n")
-            and _ends_with_virama(out[-1][1])
-            and abs(of(out[-1][1] + c) - of(out[-1][1]) - of(c)) > 0.01
-        ):
+        if out and _script_joins(out[-1][1], c) and _face_joins(out[-1][1], c, of):
             out[-1] = (out[-1][0], out[-1][1] + c)
         else:
             out.append((s, c))
@@ -231,8 +252,8 @@ def shaped_letters(
 ) -> list[tuple[int, str]]:
     """Return ``(start_scalar_idx, cluster)`` pieces of ``text`` as shaped by
     ``measure``: UAX #29 extended grapheme clusters with adjacent clusters
-    joined when the first ends in a Unicode virama (ccc == 9, ignoring
-    trailing ZWJ) and the face joins them (``|m(a+b) - m(a) - m(b)| > 0.01``).
+    joined when the script lets them join (``_script_joins``) and the face
+    does (``_face_joins``).
     Font-independent caret boundaries (``grapheme_end_indices``) do not follow
     this rule."""
     said: dict[str, float] = {}

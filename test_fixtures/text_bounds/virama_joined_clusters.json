@@ -1,9 +1,11 @@
 {
   "_doc": [
-    "Virama-joined Indic and Sinhala clusters shaped as one glyph by the face (Row 710, including Row 701 (c)).",
-    "Measured in Chrome 159 (30px Arial): adjacent UAX #29 clusters merge into one shaped letter when the first ends in a Unicode virama (ccc == 9, ignoring trailing U+200D ZWJ) and |measure(a+b) - measure(a) - measure(b)| > 0.01.",
-    "Unjoined virama pairs (Tamil kka/tta/mpa, Sinhala ska/mpa) and ZWNJ-separated Devanagari stay separate.",
-    "Caret boundaries (UAX #29 cluster_ends, Row 708) remain font-independent and do not follow virama joining."
+    "Letters of Indic and Sinhala text that a virama makes one sign of (rows 710 and 701 (c)), measured in Chrome 159 at 30 px.",
+    "Two UAX #29 clusters are one drawn letter when the first ends in a virama (ccc == 9, a joiner after it aside), the SCRIPT lets the two join, and the FACE joins them: together they are not as wide as the two apart, by more than a thousandth of the two.",
+    "The script's part: Tamil joins க்ஷ, ஸ்ரீ and ஶ்ரீ alone; Sinhala only with a joiner (U+200D); Gurmukhi only a letter that has a form below; Thai, Lao, Tibetan (U+0F84) and Myanmar (U+103A) never. A Tamil or Gurmukhi face sets other pairs closer, which is kerning and no join.",
+    "The three cases `in_a_made_face_that_kerns` have made-up widths: no face at hand kerns there, and the script's rule holds whatever the face does.",
+    "`cuts`: a text in ranges, each range measured by itself; `spaced_ends` are the scalars after which a letter spacing stands.",
+    "Caret boundaries (UAX #29 cluster_ends, row 708) do not follow this."
   ],
   "spacing_px": 6.0,
   "cases": [
@@ -345,6 +347,298 @@
         "षa": 33.8446,
         "a": 16.6846
       }
+    },
+    {
+      "name": "tamil_cca_kerned",
+      "text": "ச்ச",
+      "uax_clusters": [
+        "ச்",
+        "ச"
+      ],
+      "expected_shaped": [
+        "ச்",
+        "ச"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 42.87,
+      "widths": {
+        "a": 13.3154,
+        "ச": 21.69,
+        "சa": 35.0054,
+        "ச்": 21.69,
+        "ச்a": 35.0054,
+        "ச்ச": 42.87,
+        "ச்சa": 56.1854
+      }
+    },
+    {
+      "name": "tamil_nka_kerned",
+      "text": "ண்க",
+      "uax_clusters": [
+        "ண்",
+        "க"
+      ],
+      "expected_shaped": [
+        "ண்",
+        "க"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 56.4844,
+      "widths": {
+        "a": 16.6846,
+        "க": 21.3721,
+        "கa": 38.0566,
+        "ண்": 37.2217,
+        "ண்a": 53.9063,
+        "ண்க": 56.4844,
+        "ண்கa": 73.1689
+      }
+    },
+    {
+      "name": "tamil_shri",
+      "text": "ஶ்ரீ",
+      "uax_clusters": [
+        "ஶ்",
+        "ரீ"
+      ],
+      "expected_shaped": [
+        "ஶ்ரீ"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 34.1455,
+      "widths": {
+        "a": 16.6846,
+        "ரீ": 15.2197,
+        "ரீa": 31.9043,
+        "ஶ்": 25.0635,
+        "ஶ்a": 41.748,
+        "ஶ்ரீ": 34.1455,
+        "ஶ்ரீa": 50.8301
+      }
+    },
+    {
+      "name": "gurmukhi_kka_kerned",
+      "text": "ਕ੍ਕ",
+      "uax_clusters": [
+        "ਕ੍",
+        "ਕ"
+      ],
+      "expected_shaped": [
+        "ਕ੍",
+        "ਕ"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 34.2,
+      "widths": {
+        "a": 16.6846,
+        "ਕ": 17.01,
+        "ਕa": 33.6946,
+        "ਕ੍": 17.01,
+        "ਕ੍a": 33.6946,
+        "ਕ੍ਕ": 34.2,
+        "ਕ੍ਕa": 50.8846
+      }
+    },
+    {
+      "name": "gurmukhi_kva",
+      "text": "ਕ੍ਵ",
+      "uax_clusters": [
+        "ਕ੍",
+        "ਵ"
+      ],
+      "expected_shaped": [
+        "ਕ੍ਵ"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 17.01,
+      "widths": {
+        "a": 16.6846,
+        "ਕ੍": 17.01,
+        "ਕ੍a": 33.6946,
+        "ਕ੍ਵ": 17.01,
+        "ਕ੍ਵa": 33.6946,
+        "ਵ": 16.47,
+        "ਵa": 33.1546
+      }
+    },
+    {
+      "name": "sinhala_zwj_kva",
+      "text": "ක්‍ව",
+      "uax_clusters": [
+        "ක්‍",
+        "ව"
+      ],
+      "expected_shaped": [
+        "ක්‍ව"
+      ],
+      "expected_spacings": 1,
+      "whole_width": 31.4355,
+      "widths": {
+        "a": 16.6846,
+        "ක්‍": 22.2949,
+        "ක්‍a": 38.9795,
+        "ක්‍ව": 31.4355,
+        "ක්‍වa": 48.1201,
+        "ව": 18.3984,
+        "වa": 35.083
+      }
+    },
+    {
+      "name": "sinhala_ska_in_a_made_face_that_kerns",
+      "text": "ස්ක",
+      "uax_clusters": [
+        "ස්",
+        "ක"
+      ],
+      "expected_shaped": [
+        "ස්",
+        "ක"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 40.6309,
+      "widths": {
+        "ස්": 19.3359,
+        "ක": 22.2949,
+        "ස්ක": 40.6309,
+        "a": 16.6846,
+        "ස්a": 36.0205,
+        "කa": 38.9795,
+        "ස්කa": 57.3155
+      }
+    },
+    {
+      "name": "thai_phinthu_in_a_made_face_that_kerns",
+      "text": "ทฺธ",
+      "uax_clusters": [
+        "ทฺ",
+        "ธ"
+      ],
+      "expected_shaped": [
+        "ทฺ",
+        "ธ"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 33.0,
+      "widths": {
+        "ทฺ": 18.0,
+        "ธ": 16.0,
+        "ทฺธ": 33.0,
+        "a": 16.6846,
+        "ทฺa": 34.6846,
+        "ธa": 32.6846,
+        "ทฺธa": 49.6846
+      }
+    },
+    {
+      "name": "myanmar_asat_in_a_made_face_that_kerns",
+      "text": "က်န",
+      "uax_clusters": [
+        "က်",
+        "န"
+      ],
+      "expected_shaped": [
+        "က်",
+        "န"
+      ],
+      "expected_spacings": 2,
+      "whole_width": 45.0,
+      "widths": {
+        "က်": 26.0,
+        "န": 20.0,
+        "က်န": 45.0,
+        "a": 16.6846,
+        "က်a": 42.6846,
+        "နa": 36.6846,
+        "က်နa": 61.6846
+      }
+    }
+  ],
+  "cuts": [
+    {
+      "name": "the second range joins",
+      "runs": [
+        "a",
+        "ಕ್ಷ",
+        "b"
+      ],
+      "widths": {
+        "ಕ್": 26.61,
+        "ಷ": 24.03,
+        "ಕ್ಷ": 17.22
+      },
+      "spaced_ends": [
+        0,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "a cut inside the sign parts it",
+      "runs": [
+        "ಕ್",
+        "ಷ"
+      ],
+      "widths": {
+        "ಕ್": 26.61,
+        "ಷ": 24.03,
+        "ಕ್ಷ": 17.22
+      },
+      "spaced_ends": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "both ranges join",
+      "runs": [
+        "ಕ್ಷa",
+        "ಕ್ಷ"
+      ],
+      "widths": {
+        "ಕ್": 26.61,
+        "ಷ": 24.03,
+        "ಕ್ಷ": 17.22
+      },
+      "spaced_ends": [
+        2,
+        3,
+        6
+      ]
+    },
+    {
+      "name": "a flag cut in two before a sign",
+      "runs": [
+        "🇺",
+        "🇸ಕ್ಷ"
+      ],
+      "widths": {
+        "ಕ್": 26.61,
+        "ಷ": 24.03,
+        "ಕ್ಷ": 17.22
+      },
+      "spaced_ends": [
+        1,
+        4
+      ]
+    },
+    {
+      "name": "two letters, then one sign",
+      "runs": [
+        "க்க",
+        "க்ஷ"
+      ],
+      "widths": {
+        "க்": 21.3721,
+        "ஷ": 27.085,
+        "க்ஷ": 39.1699,
+        "க": 21.3721,
+        "க்க": 42.7441
+      },
+      "spaced_ends": [
+        1,
+        2,
+        5
+      ]
     }
   ]
 }

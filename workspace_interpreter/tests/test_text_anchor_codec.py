@@ -613,6 +613,25 @@ def test_virama_joined_clusters_corpus():
         assert path_lay.cluster_ends == uax_ends, f"{name}: path caret moved"
 
 
+def test_a_sign_is_one_letter_at_any_size_and_in_any_range():
+    """virama_joined_clusters.json: the same letters at a hundredth of the size, and a text cut into ranges."""
+    from algorithms.text_layout import shaped_letters, shaped_spacing_after_runs
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, "test_fixtures", "text_bounds", "virama_joined_clusters.json"), encoding="utf-8") as f:
+        fx = json.load(f)
+    for c in fx["cases"]:
+        small = lambda s, _t=c["widths"]: _t[s] / 3000.0
+        got = [piece for _, piece in shaped_letters(c["text"], small)]
+        assert got == c["expected_shaped"], f"{c['name']} at 0.01 px: {got}"
+    assert len(fx["cuts"]) >= 5
+    for c in fx["cuts"]:
+        face = lambda s, _t=c["widths"]: _t[s] if s in _t else 10.0 * len(s)
+        got = shaped_spacing_after_runs([(r, face) for r in c["runs"]], 6.0)
+        want = [6.0 if i in c["spaced_ends"] else 0.0 for i in range(sum(map(len, c["runs"])))]
+        assert got == want, f"{c['name']}: {got}, want {want}"
+
+
 def test_shaped_spacing_after_runs_all_cuts_preserve_spacings():
     """Every cut of a word into styled ranges, under a face that joins nothing,
     keeps the exact spacing count of the uncut whole text (including cut flags)."""
