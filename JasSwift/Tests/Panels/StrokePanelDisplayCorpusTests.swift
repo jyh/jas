@@ -58,6 +58,25 @@ private func strokeOf(_ spec: [String: Any]) throws -> Stroke {
 
 /// A value as the corpus writes it: `3` and `3.0` are one length, a tick is a
 /// tick and never a 1, and an absent value is a blank.
+/// Selected before each mixed selection, and what a text wears that none of its
+/// letters does: nothing of it may be shown.
+private let before: [String: Any] = ["miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
+                                     "dash_align_anchors": true]
+
+/// An entry of `strokes`: a rect, a text of a letter a stroke, or a group.
+private func elementOf(_ spec: [String: Any]) throws -> Element {
+    if let members = spec["group"] as? [[String: Any]] {
+        return .group(Group(children: try members.map(elementOf)))
+    }
+    if let letters = spec["text"] as? [[String: Any]] {
+        let spans = try letters.enumerated().map { i, s in
+            Tspan(id: UInt32(i), content: "A", stroke: .paint(try strokeOf(s)))
+        }
+        return .text(Text(x: 0, y: 0, tspans: spans, stroke: try strokeOf(before)))
+    }
+    return .rect(Rect(x: 0, y: 0, width: 9, height: 9, stroke: try strokeOf(spec)))
+}
+
 private func said(_ v: Any?) -> String {
     guard let v, !(v is NSNull) else { return "blank" }
     if let s = v as? String { return s }
@@ -73,19 +92,9 @@ private struct DisplayRig {
     /// `own` is what the panel holds, and nothing is selected. The app's store
     /// has no `stroke_*` global until something writes one; `globals` gives it
     /// the panel's values there too, as it is once every field was edited.
-    /// `ranges` are the strokes of a text, a letter each, that stands before the rects.
-    init(own: [String: Any], ranges: [[String: Any]] = [], strokes: [[String: Any]], globals: Bool) throws {
+    init(own: [String: Any], strokes: [[String: Any]], globals: Bool) throws {
         ws = try #require(WorkspaceData.load(), "the workspace bundle loads")
-        var elements: [Element] = []
-        if let first = ranges.first {
-            let spans = try ranges.enumerated().map { i, spec in
-                Tspan(id: UInt32(i), content: "A", stroke: .paint(try strokeOf(spec)))
-            }
-            elements.append(.text(Text(x: 0, y: 0, tspans: spans, stroke: try strokeOf(first))))
-        }
-        elements += try strokes.map {
-            Element.rect(Rect(x: 0, y: 0, width: 9, height: 9, stroke: try strokeOf($0)))
-        }
+        let elements = try strokes.map(elementOf)
         model.setDocumentForTest(Document(layers: [Layer(children: elements)], selectedLayer: 0, selection: []))
         let store = model.stateStore
         store.initPanel(strokePanel, defaults: ws.panelStateDefaults(strokePanel))
@@ -144,10 +153,17 @@ private struct DisplayRig {
 
     /// The strokes of the element at `at`: a text has one for each letter.
     func strokes(_ at: Int) throws -> [Stroke] {
-        guard case .text(let t) = model.document.layers[0].children[at] else { return [try stroke(at)] }
-        return try t.tspans.flatMap { span in
-            Array(repeating: try #require(span.effectiveStroke(t.stroke)), count: span.content.count)
+        func of(_ elem: Element) throws -> [Stroke] {
+            switch elem {
+            case .group(let g): return try g.children.flatMap(of)
+            case .text(let t):
+                return try t.tspans.flatMap { span in
+                    Array(repeating: try #require(span.effectiveStroke(t.stroke)), count: span.content.count)
+                }
+            default: return [try #require(elem.stroke, "element \(at) has a stroke")]
+            }
         }
+        return try of(model.document.layers[0].children[at])
     }
 }
 
@@ -190,7 +206,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         }
     }
 
-    for c in try rows(corpus, "typed", floor: 9) {
+    for c in try rows(corpus, "typed", floor: 10) {
         let name = try #require(c["name"] as? String)
         let strokes = try #require(c["strokes"] as? [[String: Any]])
         let rig = try DisplayRig(own: own.merging(try map(c["own"])) { $1 }, strokes: strokes, globals: globals)
@@ -203,22 +219,18 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
                 continue
             }
             bad += try rig.commit(step["commit"], "\(name), step \(i)")
-            let want = try #require(step["dash"] as? [Double]), got = try rig.stroke(at).dashPattern
-            if got != want { bad.append("\(name), step \(i): the element is dashed \(got), not \(want)") }
+            let want = try #require(step["dash"] as? [Double]), got = try rig.strokes(at).map(\.dashPattern)
+            if got.contains(where: { $0 != want }) { bad.append("\(name), step \(i): the element is dashed \(got), not \(want)") }
             let lengths = try #require(step["lengths"] as? [Any])
             #expect(lengths.count == lengthFields.count, "\(name), step \(i)")
             bad += try rig.differs(Dictionary(uniqueKeysWithValues: zip(lengthFields, lengths)), "\(name), step \(i)")
         }
     }
-    // Selected before each: nothing of it may stay.
-    let before: [String: Any] = ["miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
-                                 "dash_align_anchors": true]
-    for c in try rows(corpus, "mixed", floor: 6) {
-        let name = try #require(c["name"] as? String), text = try #require(c["text"] as? Bool)
+    for c in try rows(corpus, "mixed", floor: 12) {
+        let name = try #require(c["name"] as? String), own = own.merging(try map(c["own"])) { $1 }
         let strokes = try #require(c["strokes"] as? [[String: Any]])
-        let rig = try DisplayRig(own: own, ranges: text ? strokes : [],
-                                 strokes: (text ? [] : strokes) + [before], globals: globals)
-        let all = Array(0..<(text ? 1 : strokes.count))
+        let rig = try DisplayRig(own: own, strokes: strokes + [before], globals: globals)
+        let all = Array(strokes.indices)
         rig.select(all.count)
         rig.select(all)
         bad += try rig.differs(own.merging(try map(c["shows"])) { $1 }, name)

@@ -438,8 +438,11 @@ dashes away. So:
   lengths last edited are what ticking gives the next plain element.
 - When the stroke is not dashed, the box is unticked and the six fields
   keep the panel's own lengths. Those are what ticking the box gives.
-- **Several elements with different strokes** show the first one's, as the
-  weight does, and a dash edit gives each of them the whole pattern.
+- **Several elements with different strokes** show the first one's, in every
+  field, and a dash edit gives each of them the whole pattern. A group shows
+  its first painted member that has a stroke. Where the first is a text, the
+  panel shows that text by the next rule; a text further on changes nothing
+  that is shown.
 - **A text whose ranges have different strokes** shows what its ranges share,
   one property at a time (`TSPAN.md`). The box and the anchors are blank where
   two ranges differ, and a click on a blank box ticks it. The six lengths show

@@ -33,13 +33,11 @@ pub const STROKE_PANEL: &str = "stroke_panel_content";
 pub fn live_values(doc: &crate::document::document::Document, own: &StrokePanelState)
     -> serde_json::Map<String, serde_json::Value> {
     use crate::document::controller::{
-        StrokeSummary, selection_effective_strokes, selection_stroke_for_panel,
-        selection_stroke_panel_summary, selection_stroke_summary,
+        selection_panel_strokes, selection_stroke_for_panel, selection_stroke_panel_summary,
     };
     use serde_json::{json, Value};
     let mut m = serde_json::Map::new();
-    let (_, has_text) = selection_effective_strokes(doc);
-    if has_text && matches!(selection_stroke_summary(doc), StrokeSummary::Mixed) {
+    if selection_panel_strokes(doc).1 {
         let ps = selection_stroke_panel_summary(doc);
         m.insert("weight".into(), ps.width.map_or(Value::Null, |w| json!(w)));
         m.insert("cap".into(), Value::String(ps.linecap.map_or("", |c| match c {
@@ -198,10 +196,9 @@ impl StrokePanelState {
     /// starts from this, since it writes the whole pattern.
     pub fn shown(&self, doc: &crate::document::document::Document) -> Self {
         use crate::document::controller::{
-            selection_effective_strokes, selection_stroke_for_panel, selection_stroke_panel_summary,
-            selection_stroke_summary, StrokeSummary,
+            selection_panel_strokes, selection_stroke_for_panel, selection_stroke_panel_summary,
         };
-        if selection_effective_strokes(doc).1 && matches!(selection_stroke_summary(doc), StrokeSummary::Mixed) {
+        if selection_panel_strokes(doc).1 {
             return self.sharing(&selection_stroke_panel_summary(doc));
         }
         selection_stroke_for_panel(doc).map_or_else(|| self.clone(), |s| self.showing(&s))
@@ -580,7 +577,7 @@ pub fn apply_stroke_panel_to_selection(
 pub(crate) mod display_corpus {
     use crate::document::document::{Document, ElementSelection};
     use crate::geometry::element::{
-        empty_text_elem, Color, CommonProps, Element, LayerElem, RectElem, Stroke, StrokeAlign,
+        empty_text_elem, Color, CommonProps, Element, GroupElem, LayerElem, RectElem, Stroke, StrokeAlign,
     };
     use crate::geometry::tspan::{Tspan, TspanStroke};
     use serde_json::{json, Map, Value};
@@ -611,13 +608,17 @@ pub(crate) mod display_corpus {
 
     /// The strokes of the element at `at`: a text has one for each letter.
     fn strokes(p: &impl Panel, at: usize) -> Vec<Stroke> {
-        match p.doc().get_element(&vec![0, at]).unwrap() {
-            Element::Text(t) => t.tspans.iter().flat_map(|ts| {
-                let s = ts.effective_stroke(&t.stroke).unwrap();
-                ts.content.chars().map(move |_| s)
-            }).collect(),
-            e => vec![*e.stroke().unwrap()],
+        fn of(e: &Element) -> Vec<Stroke> {
+            match e {
+                Element::Group(g) => g.children.iter().flat_map(|c| of(c)).collect(),
+                Element::Text(t) => t.tspans.iter().flat_map(|ts| {
+                    let s = ts.effective_stroke(&t.stroke).unwrap();
+                    ts.content.chars().map(move |_| s)
+                }).collect(),
+                e => vec![*e.stroke().unwrap()],
+            }
         }
+        of(p.doc().get_element(&vec![0, at]).unwrap())
     }
 
     fn stroke_of(spec: &Value) -> Stroke {
@@ -649,10 +650,28 @@ pub(crate) mod display_corpus {
         })
     }
 
+    /// Selected before each mixed selection, and what a text wears that none
+    /// of its letters does: nothing of it may be shown.
+    fn before() -> Value {
+        json!({"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
+               "dash_align_anchors": true})
+    }
+
+    /// An entry of `strokes`: a rect, a text of a letter a stroke, or a group.
+    fn element_of(spec: &Value) -> Element {
+        if let Some(members) = spec["group"].as_array() {
+            return Element::Group(GroupElem {
+                children: members.iter().map(|m| std::rc::Rc::new(element_of(m))).collect(),
+                common: CommonProps::default(), isolated_blending: false, knockout_group: false,
+            });
+        }
+        spec["text"].as_array().map_or_else(|| rect_of(spec), |s| text_of(s))
+    }
+
     /// A text of one letter for each stroke.
     fn text_of(specs: &[Value]) -> Element {
         let mut t = empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        t.stroke = Some(stroke_of(&specs[0]));
+        t.stroke = Some(stroke_of(&before()));
         t.tspans = specs.iter().enumerate().map(|(i, s)| Tspan {
             id: i as u32, content: "A".into(),
             stroke: Some(TspanStroke::Paint(stroke_of(s))), ..Tspan::default_tspan()
@@ -661,7 +680,7 @@ pub(crate) mod display_corpus {
     }
 
     fn doc_of(strokes: &[Value]) -> Document {
-        doc_with(strokes.iter().map(rect_of).collect())
+        doc_with(strokes.iter().map(element_of).collect())
     }
 
     fn doc_with(elements: Vec<Element>) -> Document {
@@ -727,7 +746,7 @@ pub(crate) mod display_corpus {
                 bad.push(format!("{name}: the element is dashed {got:?}, not {want:?}"));
             }
         }
-        for c in part("typed", 9) {
+        for c in part("typed", 10) {
             let name = c["name"].as_str().unwrap();
             let mut at = 0;
             let mut p = P::open(&over(own, &c["own"]), doc_of(c["strokes"].as_array().unwrap()));
@@ -740,8 +759,8 @@ pub(crate) mod display_corpus {
                 }
                 p.commit(step["commit"][0].as_str().unwrap(), &step["commit"][1]);
                 let want: Vec<f64> = step["dash"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-                let got = strokes(&p, at)[0].dash_array().to_vec();
-                if got != want {
+                let got: Vec<_> = strokes(&p, at).iter().map(|s| s.dash_array().to_vec()).collect();
+                if got.iter().any(|g| *g != want) {
                     bad.push(format!("{name}, step {i}: the element is dashed {got:?}, not {want:?}"));
                 }
                 let lengths: Map<String, Value> = LENGTHS.iter().map(|f| f.to_string())
@@ -749,20 +768,17 @@ pub(crate) mod display_corpus {
                 bad.extend(differs(&p, &lengths, &format!("{name}, step {i}")));
             }
         }
-        // Selected before each: nothing of it may stay.
-        let before = json!({"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
-                            "dash_align_anchors": true});
-        for c in part("mixed", 6) {
+        for c in part("mixed", 12) {
             let name = c["name"].as_str().unwrap();
             let specs = c["strokes"].as_array().unwrap();
-            let mut elements: Vec<Element> =
-                if c["text"] == true { vec![text_of(specs)] } else { specs.iter().map(rect_of).collect() };
+            let mut elements: Vec<Element> = specs.iter().map(element_of).collect();
             let all: Vec<usize> = (0..elements.len()).collect();
-            elements.push(rect_of(&before));
-            let mut p = P::open(own_map, doc_with(elements));
+            elements.push(rect_of(&before()));
+            let own = Value::Object(over(own, &c["own"]));
+            let mut p = P::open(own.as_object().unwrap(), doc_with(elements));
             p.select(&[all.len()]);
             p.select(&all);
-            bad.extend(differs(&p, &over(own, &c["shows"]), name));
+            bad.extend(differs(&p, &over(&own, &c["shows"]), name));
             p.commit(c["commit"][0].as_str().unwrap(), &c["commit"][1]);
             let after: Vec<Stroke> = all.iter().flat_map(|i| strokes(&p, *i)).collect();
             let got = json!([after.iter().map(|s| s.dash_array().to_vec()).collect::<Vec<_>>(),
