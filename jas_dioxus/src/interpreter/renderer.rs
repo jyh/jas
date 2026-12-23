@@ -12599,7 +12599,7 @@ mod tests {
                 dock::build_live_panel_overrides(&self.0)[field].clone()
             }
             fn commit(&mut self, field: &str, value: &Value) {
-                if corpus::LENGTHS.contains(&field) {
+                if !value.is_boolean() {
                     return commit_panel_field(&mut self.0, Some(PanelKind::Stroke), field, value);
                 }
                 let id = match (field, value.as_bool().unwrap()) {

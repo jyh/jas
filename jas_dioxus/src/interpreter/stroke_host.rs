@@ -688,7 +688,7 @@ pub(crate) mod display_corpus {
                 bad.push(format!("{name}: the element is dashed {got:?}, not {want:?}"));
             }
         }
-        for c in part("typed", 8) {
+        for c in part("typed", 9) {
             let name = c["name"].as_str().unwrap();
             let mut at = 0;
             let mut p = P::open(&over(own, &c["own"]), doc_of(c["strokes"].as_array().unwrap()));

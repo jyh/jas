@@ -30,6 +30,7 @@
     {"name": "another_elements_half_pair_is_not_shown", "own": {"dash_2": 7.0}, "strokes": [{"dash": [3.0, 1.0]}], "steps": [{"commit": ["gap_2", 2.0], "dash": [3.0, 1.0], "lengths": [3.0, 1.0, null, 2.0, null, null]}]},
     {"name": "a_pair_is_taken_away_by_one_blank", "own": {}, "strokes": [{"dash": [3.0, 1.0, 5.0, 2.0]}], "steps": [{"commit": ["gap_2", null], "dash": [3.0, 1.0], "lengths": [3.0, 1.0, 5.0, null, null, null]}]},
     {"name": "unticked_and_ticked_again_gives_the_same_dashes", "own": {}, "strokes": [{"dash": [3.0, 1.0]}], "steps": [{"commit": ["dashed", false], "dash": [], "lengths": [3.0, 1.0, null, null, null, null]}, {"commit": ["dashed", true], "dash": [3.0, 1.0], "lengths": [3.0, 1.0, null, null, null, null]}]},
-    {"name": "the_last_edited_lengths_are_what_the_next_tick_gives", "own": {}, "strokes": [{"dash": [3.0, 1.0]}, {}], "steps": [{"commit": ["gap_1", 5.0], "dash": [3.0, 5.0], "lengths": [3.0, 5.0, null, null, null, null]}, {"select": 1}, {"commit": ["dashed", true], "dash": [3.0, 5.0], "lengths": [3.0, 5.0, null, null, null, null]}]}
+    {"name": "the_last_edited_lengths_are_what_the_next_tick_gives", "own": {}, "strokes": [{"dash": [3.0, 1.0]}, {}], "steps": [{"commit": ["gap_1", 5.0], "dash": [3.0, 5.0], "lengths": [3.0, 5.0, null, null, null, null]}, {"select": 1}, {"commit": ["dashed", true], "dash": [3.0, 5.0], "lengths": [3.0, 5.0, null, null, null, null]}]},
+    {"name": "an_edit_of_another_field_leaves_the_panels_own_lengths", "own": {}, "strokes": [{"dash": [3.0, 1.0]}, {}], "steps": [{"commit": ["miter_limit", 4.0], "dash": [3.0, 1.0], "lengths": [3.0, 1.0, null, null, null, null]}, {"select": 1}, {"commit": ["dashed", true], "dash": [12.0, 12.0], "lengths": [12.0, 12.0, null, null, null, null]}]}
   ]
 }

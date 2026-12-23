@@ -444,7 +444,7 @@ dashes away. So:
   shows, so the first click on a dashed selection takes the dashes away.
 
 `test_fixtures/stroke_apply/panel_display.json` holds the cases, for the
-display and for the edit after it.
+display and for the edit after it. The reference and all three apps read it.
 
 The link-scale chain button stays panel-state
 (it is a UI-only flag, not an element attribute). The read seams are the
