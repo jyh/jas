@@ -495,22 +495,28 @@ def _is_no_letter_spacing_char(ch: str) -> bool:
     cp = ord(ch)
     return (
         cp == 0x00AD
+        or cp == 0x034F
         or cp == 0x061C
         or 0x115F <= cp <= 0x1160
+        or 0x17B4 <= cp <= 0x17B5
         or cp == 0x180E
         or 0x200B <= cp <= 0x200F
         or 0x202A <= cp <= 0x202E
         or 0x2060 <= cp <= 0x206F
-        or cp in (0x3164, 0xFEFF, 0xFFA0, 0xFFFC)
+        or cp == 0x3164
+        or 0xFE00 <= cp <= 0xFE0F
+        or cp in (0xFEFF, 0xFFA0, 0xFFFC)
     )
 
 
 def _is_joined_script_char(ch: str) -> bool:
-    """Row 701 (b): the 7 cursive/joined scripts whose letter-spacing Chrome 159
-    suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi
-    Rohingya), including their digits and script-specific punctuation, excluding
-    Inherited combining marks (U+064B..0655, U+0670) and Common format marks
-    (U+0605, U+06DD, U+08E2) which Chrome spaces when standalone."""
+    """Row 701 (b) & row 739: the 7 cursive/joined scripts whose letter-spacing
+    Chrome 159 suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+    Hanifi Rohingya), including their digits, script-specific punctuation,
+    Syriac U+1DFA, reversed punctuation (U+204F, U+2E41), Coptic epact digits
+    (U+102E1..102FB), and Rumi numerals (U+10E60..10E7E), excluding Inherited
+    combining marks (U+064B..0655, U+0670) and Common format marks (U+0605,
+    U+06DD, U+08E2) which Chrome spaces when standalone."""
     cp = ord(ch)
     return (
         0x0600 <= cp <= 0x0604
@@ -523,11 +529,16 @@ def _is_joined_script_char(ch: str) -> bool:
         or 0x0840 <= cp <= 0x08E1
         or 0x08E3 <= cp <= 0x08FF
         or 0x1800 <= cp <= 0x18AF
+        or cp == 0x1DFA
+        or cp == 0x204F
+        or cp == 0x2E41
         or 0xA840 <= cp <= 0xA87F
         or 0xFB50 <= cp <= 0xFDCF
         or 0xFDF0 <= cp <= 0xFDFF
         or 0xFE70 <= cp <= 0xFEFC
+        or 0x102E1 <= cp <= 0x102FB
         or 0x10D00 <= cp <= 0x10D3F
+        or 0x10E60 <= cp <= 0x10E7E
         or 0x10EC0 <= cp <= 0x10EFF
         or 0x11660 <= cp <= 0x1167F
         or 0x1EE00 <= cp <= 0x1EEFF
@@ -537,12 +548,15 @@ def _is_joined_script_char(ch: str) -> bool:
 def cluster_gets_letter_spacing(cluster: str) -> bool:
     """Whether an extended grapheme cluster receives CSS letter-spacing:
     False when every scalar in the cluster is an invisible format character
-    (row 709) or when the cluster's base belongs to one of Chrome 159's seven
-    cursive/joined scripts (row 701 (b): Arabic, Syriac, N'Ko, Mandaic,
-    Mongolian, Phags-pa, Hanifi Rohingya)."""
+    (row 709 / row 739), when the cluster starts with a joiner (ZWNJ/ZWJ) with
+    optional combining marks, or when the cluster's base belongs to one of
+    Chrome 159's seven cursive/joined scripts (row 701 (b) / row 739)."""
     if not cluster or all(_is_no_letter_spacing_char(c) for c in cluster):
         return False
-    return not _is_joined_script_char(cluster[0])
+    first = cluster[0]
+    if first in ("\u200c", "\u200d"):
+        return False
+    return not _is_joined_script_char(first)
 
 
 def add_grapheme_spacing(

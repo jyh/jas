@@ -369,13 +369,16 @@ fn is_no_letter_spacing_char(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
+            | '\u{034F}'
             | '\u{061C}'
             | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
             | '\u{180E}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
             | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
             | '\u{FFA0}'
             | '\u{FFFC}'
@@ -383,11 +386,13 @@ fn is_no_letter_spacing_char(c: char) -> bool {
 }
 
 fn is_joined_script_char(c: char) -> bool {
-    // Row 701 (b): the 7 cursive/joined scripts whose letter-spacing Chrome 159
-    // suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi
-    // Rohingya), including their digits and script-specific punctuation,
-    // excluding Inherited combining marks (U+064B..0655, U+0670) and Common
-    // format marks (U+0605, U+06DD, U+08E2) which Chrome spaces when standalone.
+    // Row 701 (b) & row 739: the 7 cursive/joined scripts whose letter-spacing
+    // Chrome 159 suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+    // Hanifi Rohingya), including their digits, script-specific punctuation,
+    // Syriac U+1DFA, reversed punctuation (U+204F, U+2E41), Coptic epact digits
+    // (U+102E1..102FB), and Rumi numerals (U+10E60..10E7E), excluding Inherited
+    // combining marks (U+064B..0655, U+0670) and Common format marks (U+0605,
+    // U+06DD, U+08E2) which Chrome spaces when standalone.
     matches!(
         c,
         '\u{0600}'..='\u{0604}'
@@ -400,11 +405,16 @@ fn is_joined_script_char(c: char) -> bool {
             | '\u{0840}'..='\u{08E1}'
             | '\u{08E3}'..='\u{08FF}'
             | '\u{1800}'..='\u{18AF}'
+            | '\u{1DFA}'
+            | '\u{204F}'
+            | '\u{2E41}'
             | '\u{A840}'..='\u{A87F}'
             | '\u{FB50}'..='\u{FDCF}'
             | '\u{FDF0}'..='\u{FDFF}'
             | '\u{FE70}'..='\u{FEFC}'
+            | '\u{102E1}'..='\u{102FB}'
             | '\u{10D00}'..='\u{10D3F}'
+            | '\u{10E60}'..='\u{10E7E}'
             | '\u{10EC0}'..='\u{10EFF}'
             | '\u{11660}'..='\u{1167F}'
             | '\u{1EE00}'..='\u{1EEFF}'
@@ -412,14 +422,17 @@ fn is_joined_script_char(c: char) -> bool {
 }
 
 /// Whether an extended grapheme cluster receives CSS letter-spacing: `false`
-/// when every scalar in the cluster is an invisible format character (row 709)
-/// or when the cluster's base belongs to one of Chrome 159's seven
-/// cursive/joined scripts (row 701 (b): Arabic, Syriac, N'Ko, Mandaic,
-/// Mongolian, Phags-pa, Hanifi Rohingya).
+/// when every scalar in the cluster is an invisible format character
+/// (row 709 / row 739), when the cluster starts with a joiner (ZWNJ/ZWJ) with
+/// optional combining marks, or when the cluster's base belongs to one of
+/// Chrome 159's seven cursive/joined scripts (row 701 (b) / row 739).
 pub fn cluster_gets_letter_spacing(cluster: &str) -> bool {
     let Some(first) = cluster.chars().next() else {
         return false;
     };
+    if matches!(first, '\u{200C}' | '\u{200D}') {
+        return false;
+    }
     !cluster.chars().all(is_no_letter_spacing_char) && !is_joined_script_char(first)
 }
 
