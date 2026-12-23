@@ -715,7 +715,7 @@ private enum SvgStdGradients {
 
 private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?) -> (Color, Double)? {
     guard let raw = node.attribute(forName: "color")?.stringValue else { return inherited }
-    let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let t = trimSvgWs(raw)
     let low = t.lowercased()
     if low == "initial" { return nil }
     if low == "inherit" || low == "unset" || low == "revert" || low == "currentcolor" { return inherited }
@@ -728,7 +728,7 @@ private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?)
 }
 
 private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (Color, Double) {
-    let t = (raw ?? "black").trimmingCharacters(in: .whitespacesAndNewlines)
+    let t = trimSvgWs(raw ?? "black")
     let low = t.lowercased()
     if low == "transparent" { return (.black, 0) }
     if low == "currentcolor" { return current ?? (.black, 1) }
@@ -796,7 +796,7 @@ let stdGradientInherited = [
 func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     func hrefOf(_ d: StdGradientDef) -> String? {
         (d.attrs["href"] ?? d.attrs["xlink:href"]).map {
-            var s = $0.trimmingCharacters(in: .whitespaces)
+            var s = trimSvgWs($0)
             while s.hasPrefix("#") { s.removeFirst() }
             return s
         }
@@ -827,16 +827,16 @@ func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
 
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
 private func paintUrlId(_ v: String) -> String? {
-    let t = v.trimmingCharacters(in: .whitespaces)
+    let t = trimSvgWs(v)
     guard t.hasPrefix("url("), let close = t.firstIndex(of: ")") else { return nil }
-    let inner = t[t.index(t.startIndex, offsetBy: 4)..<close].trimmingCharacters(in: .whitespaces)
+    let inner = trimSvgWs(String(t[t.index(t.startIndex, offsetBy: 4)..<close]))
     return inner.hasPrefix("#") ? String(inner.dropFirst()) : nil
 }
 
 /// What follows `url(#id)` in a paint value: SVG's fallback paint.
 private func paintFallback(_ v: String) -> String {
     guard let close = v.firstIndex(of: ")") else { return "" }
-    return v[v.index(after: close)...].trimmingCharacters(in: .whitespaces)
+    return trimSvgWs(String(v[v.index(after: close)...]))
 }
 
 /// The box each element kind resolves its gradients on, as the painter does
@@ -2370,7 +2370,7 @@ private let namedColors: [String: (Int, Int, Int)] = [
 /// resolves the same named colors an element fill does. Returns nil for an
 /// unknown name. The `namedColors` map above is the single source of truth.
 func svgNamedColor(_ name: String) -> Color? {
-    guard let (r, g, b) = namedColors[name.trimmingCharacters(in: .whitespaces).lowercased()]
+    guard let (r, g, b) = namedColors[trimSvgWs(name).lowercased()]
     else { return nil }
     return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
 }
@@ -2465,7 +2465,7 @@ private func parseColorOpt(_ s: String) -> Color? {
 }
 
 private func parseColor(_ s: String) -> Color? {
-    let trimmed = s.trimmingCharacters(in: .whitespaces)
+    let trimmed = trimSvgWs(s)
     if trimmed.isEmpty || trimmed.lowercased() == "none" { return nil }
     if let c = parseColorOpt(trimmed) { return c }
     print("Warning: unrecognized SVG color value: \(trimmed)")
@@ -2473,25 +2473,25 @@ private func parseColor(_ s: String) -> Color? {
 }
 
 private func isCssWideKeyword(_ s: String) -> Bool {
-    let low = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let low = trimSvgWs(s).lowercased()
     return low == "inherit" || low == "initial" || low == "unset" || low == "revert"
 }
 
 /// Whether `s` is a valid CSS `color` value (not an unknown name).
 func isValidSvgColorValue(_ s: String) -> Bool {
-    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    let t = trimSvgWs(s)
     let low = t.lowercased()
     return low == "transparent" || low == "currentcolor" || parseColorOpt(t) != nil
 }
 
 /// Whether `s` is a valid SVG `fill`/`stroke` paint value.
 func isValidSvgPaintValue(_ s: String) -> Bool {
-    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    let t = trimSvgWs(s)
     let low = t.lowercased()
     if low == "none" || low == "transparent" || low == "currentcolor" { return true }
     if low.hasPrefix("url(") {
         guard let close = t.firstIndex(of: ")") else { return false }
-        let rest = t[t.index(after: close)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = trimSvgWs(String(t[t.index(after: close)...]))
         if rest.isEmpty { return true }
         let rlow = rest.lowercased()
         return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(rest) != nil
@@ -2529,7 +2529,7 @@ private func emValue(_ raw: String) -> Double? {
 /// carrying the per-range character attributes `tspanSvg` writes.
 private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
-    if val.trimmingCharacters(in: .whitespaces).lowercased() == "none" {
+    if trimSvgWs(val).lowercased() == "none" {
         return .noFill
     }
     if let fill = parseTextFill(node) {
@@ -2572,8 +2572,7 @@ private func parseTspanLayout(_ node: XMLElement) -> [Tspan] {
     let fontWeight = node.attribute(forName: "font-weight")?.stringValue
     let fontStyle = node.attribute(forName: "font-style")?.stringValue
     let decoration = (node.attribute(forName: "text-decoration")?.stringValue).map { raw -> [String] in
-        raw.split(whereSeparator: { $0.isWhitespace })
-            .map(String.init)
+        splitSvgTokens(raw)
             .filter { $0 != "none" && !$0.isEmpty }
             .sorted()
     }
@@ -2807,7 +2806,7 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
 /// `parse_text_fill`.
 private func parseTextFill(_ node: XMLElement) -> Fill? {
     guard let val = node.attribute(forName: "fill")?.stringValue,
-          val.trimmingCharacters(in: .whitespaces).lowercased() != "none" else { return nil }
+          trimSvgWs(val).lowercased() != "none" else { return nil }
     if let gid = paintUrlId(val), let def = SvgStdGradients.defs[gid] {
         switch resolveStdGradient(def, nil, emptyObb: false) {
         case .solid(let color, let stopAlpha), .firstStop(let color, let stopAlpha):
@@ -2824,7 +2823,7 @@ private func parseTextFill(_ node: XMLElement) -> Fill? {
 
 private func parseFill(_ node: XMLElement) -> Fill? {
     guard let val = node.attribute(forName: "fill")?.stringValue,
-          val.trimmingCharacters(in: .whitespaces).lowercased() != "none" else { return nil }
+          trimSvgWs(val).lowercased() != "none" else { return nil }
     // `url(#g) <colour>`: the colour is the element's own fill; a bare
     // `url(#g)` has none (I1b-2, as Rust's `parse_fill`).
     guard let c = parseColor(paintUrlId(val) != nil ? paintFallback(val) : val) else { return nil }
@@ -2863,8 +2862,7 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     let dashOffsetRaw = attrF(node, "stroke-dashoffset", 0.0)
     let dashOffset = dashOffsetRaw != 0.0 ? toPt(dashOffsetRaw) : 0.0
     let miterLimit = attrF(node, "stroke-miterlimit", SvgImportMiter.defaultLimit)
-    let dashAlign = (node.attribute(forName: "data-jas-dash-align-anchors")?.stringValue ?? "")
-        .trimmingCharacters(in: .whitespaces)
+    let dashAlign = trimSvgWs(node.attribute(forName: "data-jas-dash-align-anchors")?.stringValue ?? "")
     let dashAlignAnchors = (dashAlign == "true" || dashAlign == "1")
     // Arrowheads — round-tripped from the `jas:` namespace (see strokeAttrs).
     // Each defaults to its identity value when the attr is absent (plain SVG).
@@ -2903,7 +2901,7 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
 /// so a file that says `start` reads exactly like one that says nothing.
 /// Mirrors Rust `text_anchor_from_attr`.
 private func textAnchorFromAttr(_ v: String) -> String {
-    switch v.trimmingCharacters(in: .whitespacesAndNewlines) {
+    switch trimSvgWs(v) {
     case "middle": return "middle"
     case "end": return "end"
     default: return ""
@@ -3225,6 +3223,13 @@ func trimSvgWs(_ s: String) -> String {
     return String(decoding: b[lo..<hi], as: UTF8.self)
 }
 
+func isSvgWsChar(_ c: Character) -> Bool {
+    !c.unicodeScalars.isEmpty && c.unicodeScalars.allSatisfy {
+        let v = $0.value
+        return v == 0x20 || v == 0x09 || v == 0x0A || v == 0x0C || v == 0x0D
+    }
+}
+
 /// Split on SVG ASCII whitespace (space, tab, LF, FF, CR) and optionally `,` / `/`.
 /// Operates on UTF-8 bytes so `\r\n` is split cleanly and U+00A0 is never a separator.
 func splitSvgTokens(_ s: String, comma: Bool = false, slash: Bool = false) -> [String] {
@@ -3397,11 +3402,9 @@ private func collectMaskDefs(_ root: XMLElement, into state: MaskDefsState) {
 }
 
 private func isClipChildHidden(_ node: XMLElement) -> Bool {
-    let disp = (node.attribute(forName: "display")?.stringValue ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let disp = trimSvgWs(node.attribute(forName: "display")?.stringValue ?? "").lowercased()
     if disp == "none" { return true }
-    let vis = (node.attribute(forName: "visibility")?.stringValue ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let vis = trimSvgWs(node.attribute(forName: "visibility")?.stringValue ?? "").lowercased()
     return vis == "hidden" || vis == "collapse"
 }
 
@@ -3475,7 +3478,7 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
 
     let isObb = cpNode.attribute(forName: "clipPathUnits")?.stringValue == "objectBoundingBox"
     let outerRule: FillRule =
-        (cpNode.attribute(forName: "clip-rule")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "evenodd")
+        (cpNode.attribute(forName: "clip-rule")?.stringValue.map { trimSvgWs($0).lowercased() } == "evenodd")
         ? .evenodd : .nonzero
     // Parse `<clipPath transform="...">` in outer user units (Chrome-verified).
     let cpTransform = parseTransform(cpNode)
@@ -3484,8 +3487,9 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
         var out: [Element] = []
         for case let child as XMLElement in cpNode.children ?? [] {
             if isClipChildHidden(child) { continue }
-            let childRuleStr = child.attribute(forName: "clip-rule")?.stringValue?
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let childRuleStr = child.attribute(forName: "clip-rule")?.stringValue.map {
+                trimSvgWs($0).lowercased()
+            }
             let rule: FillRule
             if childRuleStr == "evenodd" { rule = .evenodd }
             else if childRuleStr == "nonzero" { rule = .nonzero }
@@ -3589,8 +3593,7 @@ private func recolorAlphaMaskElement(_ elem: Element) -> Element {
 }
 
 private func maskHasAlphaType(_ node: XMLElement) -> Bool {
-    if node.attribute(forName: "mask-type")?.stringValue?
-        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alpha"
+    if node.attribute(forName: "mask-type")?.stringValue.map({ trimSvgWs($0).lowercased() }) == "alpha"
     {
         return true
     }
@@ -3598,8 +3601,8 @@ private func maskHasAlphaType(_ node: XMLElement) -> Bool {
         for decl in splitCssDeclarations(style) {
             let parts = decl.split(separator: ":", maxSplits: 1)
             if parts.count == 2,
-               parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "mask-type",
-               parts[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alpha"
+               trimSvgWs(String(parts[0])).lowercased() == "mask-type",
+               trimSvgWs(String(parts[1])).lowercased() == "alpha"
             {
                 return true
             }
@@ -3611,7 +3614,7 @@ private func maskHasAlphaType(_ node: XMLElement) -> Bool {
 private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Double, Double, Double, Double)? {
     let hasExplicit = ["x", "y", "width", "height"].contains { mNode.attribute(forName: $0) != nil }
     guard hasExplicit else { return nil }
-    let usu = mNode.attribute(forName: "maskUnits")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) == "userSpaceOnUse"
+    let usu = mNode.attribute(forName: "maskUnits")?.stringValue.map(trimSvgWs) == "userSpaceOnUse"
     let (vpW, vpH) = SvgStdGradients.viewportPt
 
     func numFrac(_ k: String, _ d: Double) -> Double {
@@ -3670,7 +3673,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     if forceDisabled || isJasSavedMask(mNode) {
         func collectJasMaskChildren(_ node: XMLElement, into out: inout [Element]) {
             for case let child as XMLElement in node.children ?? [] {
-                switch child.attribute(forName: "data-jas-mask-helper")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                switch child.attribute(forName: "data-jas-mask-helper")?.stringValue.map(trimSvgWs) {
                 case "ground", "bbox": continue
                 case "subtree", "unlink": collectJasMaskChildren(child, into: &out)
                 default:
@@ -3692,7 +3695,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     // External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified in
     // Chrome), `<mask>` itself does not take a `transform` attribute; child
     // elements inside `<mask>` carry their own transforms.
-    let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) == "objectBoundingBox"
+    let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue.map(trimSvgWs) == "objectBoundingBox"
     let combinedTransform: Transform?
     if isObb {
         let (bx, by, bw, bh) = gradientBBox(target)
@@ -3817,8 +3820,7 @@ func softSymbolCrossesViewport(_ node: XMLElement, wide: Double, tall: Double) -
 }
 
 private func resolveVpClip(_ node: XMLElement) -> Mask? {
-    guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue?
-        .trimmingCharacters(in: .whitespacesAndNewlines),
+    guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue.map(trimSvgWs),
           !raw.isEmpty else { return nil }
     if raw == "empty" {
         return Mask(subtreeElement: .group(Group(children: [])),
@@ -4301,14 +4303,8 @@ func flattenParseStyleMap(_ style: String) -> [String: String] {
     var map: [String: String] = [:]
     for item in splitCssDeclarations(style) {
         guard let colon = item.firstIndex(of: ":") else { continue }
-        let k = item[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var v = item[item.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
-        if let bang = v.lastIndex(of: "!") {
-            let tail = v[v.index(after: bang)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if tail == "important" {
-                v = v[..<bang].trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
+        let k = trimSvgWs(String(item[..<colon])).lowercased()
+        let (v, _) = stripTopLevelImportant(trimSvgWs(String(item[item.index(after: colon)...])))
         if !k.isEmpty && !v.isEmpty {
             map[k] = v
         }
@@ -4320,10 +4316,10 @@ private func flattenStripStyleProp(_ style: String, _ prop: String) -> String {
     let propLow = prop.lowercased()
     var kept: [String] = []
     for item in splitCssDeclarations(style) {
-        let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = trimSvgWs(item)
         if trimmed.isEmpty { continue }
         if let colon = trimmed.firstIndex(of: ":") {
-            let k = trimmed[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let k = trimSvgWs(String(trimmed[..<colon])).lowercased()
             if k == propLow { continue }
         }
         kept.append(trimmed)
@@ -4371,7 +4367,7 @@ private func flattenAttrOrStyle(_ elem: XMLElement, _ styleMap: [String: String]
 }
 
 private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]?, _ name: String) -> String? {
-    guard let raw = flattenAttrOrStyle(elem, styleMap, name)?.trimmingCharacters(in: .whitespacesAndNewlines),
+    guard let raw = flattenAttrOrStyle(elem, styleMap, name).map(trimSvgWs),
           !raw.isEmpty, raw.lowercased() != "none" else { return nil }
     return raw
 }
@@ -4379,7 +4375,7 @@ private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]
 /// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
 /// or `auto`, which a browser draws whole too.
 func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
-    let ov = flattenAttrOrStyle(elem, styleMap, "overflow")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let ov = flattenAttrOrStyle(elem, styleMap, "overflow").map { trimSvgWs($0).lowercased() }
     return ov != "visible" && ov != "auto"
 }
 
@@ -4464,7 +4460,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             let styleMap = elem.said("style").map(flattenParseStyleMap)
 
             var transformCount = 0
-            if let t = elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+            if let t = elem.said("transform").map(trimSvgWs), !t.isEmpty {
                 transforms.append(t)
                 transformCount += 1
             }
@@ -4475,7 +4471,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
             var pushedAttrs: [String] = []
             for attr in flattenInheritedAttrs {
-                if let raw = flattenAttrOrStyle(elem, styleMap, attr)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                if let raw = flattenAttrOrStyle(elem, styleMap, attr).map(trimSvgWs),
                    !raw.isEmpty && raw.lowercased() != "inherit" {
                     inherited[attr, default: []].append(carriedLength(attr, raw, node.font, rootFont, rootVw, rootVh))
                     pushedAttrs.append(attr)
@@ -4491,7 +4487,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
             var hadDisplayNone = false
             if let disp = flattenAttrOrStyle(elem, styleMap, "display"),
-               disp.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "none" {
+               trimSvgWs(disp).lowercased() == "none" {
                 displayNoneDepth += 1
                 hadDisplayNone = true
             }
@@ -4518,7 +4514,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             if let mc = myClip {
                 if visualChildren.count == 1 {
                     let lone = nodes[visualChildren[0]]
-                    let loneHasTf = !(lone.elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    let loneHasTf = !(lone.elem.said("transform").map(trimSvgWs)?.isEmpty ?? true)
                         || lone.svgVpTf != nil
                     if loneHasTf {
                         outcome.droppedClip = true
@@ -4556,17 +4552,17 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             if !(inherited["font-size"] ?? []).isEmpty, let own = elem.said("font-size") {
                 elem.say("font-size", carriedLength("font-size", own, font, rootFont, rootVw, rootVh))
             }
-            let hadOwnTf = !(elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hadOwnTf = !(elem.said("transform").map(trimSvgWs)?.isEmpty ?? true)
             if !transforms.isEmpty {
                 var combined = transforms.joined(separator: " ")
-                if let own = elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
+                if let own = elem.said("transform").map(trimSvgWs), !own.isEmpty {
                     combined += " " + own
                 }
                 elem.say("transform", combined)
             }
             for (attr, stack) in inherited {
                 if let val = stack.last {
-                    let cur = elem.said(attr)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let cur = elem.said(attr).map(trimSvgWs) ?? ""
                     if cur.isEmpty || cur.lowercased() == "inherit" {
                         elem.say(attr, val)
                     }
@@ -4663,7 +4659,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         }
 
         let isTier1 = isContainer && isTier1ContainerAttrs(local, elem)
-        let hasClass = !(elem.said("class")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasClass = !(elem.said("class").map(trimSvgWs)?.isEmpty ?? true)
         let svgNeedsUseFont = local == "svg" && depth > 0 && !font.isFinite
         let hasProtected = isContainer && (
             flattenNonNoneProp(elem, styleMap, "clip-path") != nil
@@ -4675,8 +4671,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         )
 
         if local == "use" {
-            let href = (elem.said("href") ?? elem.said("xlink:href") ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let href = trimSvgWs(elem.said("href") ?? elem.said("xlink:href") ?? "")
             if href.hasPrefix("#"), href.count > 1 {
                 useTargets.insert(String(href.dropFirst()))
             }
@@ -5873,7 +5868,7 @@ private func stripTopLevelImportant(_ value: String) -> (String, Bool) {
 }
 
 private func cssTrim(_ s: Substring) -> String {
-    s.trimmingCharacters(in: .whitespacesAndNewlines)
+    trimSvgWs(String(s))
 }
 
 private func cssHexValue(_ c: Unicode.Scalar) -> UInt32? {
@@ -6734,7 +6729,7 @@ private func parseStyleSheetInto(_ text: String, rules: inout [CssRule], order: 
     var pos = 0
     while pos < n {
         while pos < n {
-            while pos < n && Character(scalars[pos]).isWhitespace { pos += 1 }
+            while pos < n && isSvgWsScalar(scalars[pos]) { pos += 1 }
             if pos + 4 <= n && scalars[pos] == "<" && scalars[pos + 1] == "!" && scalars[pos + 2] == "-" && scalars[pos + 3] == "-" {
                 pos += 4
             } else if pos + 3 <= n && scalars[pos] == "-" && scalars[pos + 1] == "-" && scalars[pos + 2] == ">" {
@@ -7489,7 +7484,7 @@ private func applyCssOnly(_ root: XMLElement) {
     collectStyleSheets(root, into: &sheets)
     var rules: [CssRule] = []
     var order = 0
-    for sheet in sheets where !sheet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    for sheet in sheets where !trimSvgWs(sheet).isEmpty {
         parseStyleSheetInto(sheet, rules: &rules, order: &order)
     }
     applyCss(root, rules)
@@ -7938,24 +7933,24 @@ private let unreadEmbeddedTags: Set<String> = ["foreignObject", "video", "audio"
 private let unreadAnimationTags: Set<String> = ["animate", "animateTransform", "animateMotion", "set"]
 
 private func unreadExtractUrlId(_ val: String) -> String? {
-    let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = trimSvgWs(val)
     if trimmed.isEmpty || trimmed.lowercased() == "none" { return nil }
     let lower = trimmed.lowercased()
     guard let r = lower.range(of: "url(") else { return nil }
     let startIdx = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.upperBound))
     let rest = trimmed[startIdx...]
     guard let closeIdx = rest.firstIndex(of: ")") else { return nil }
-    let inner = rest[..<closeIdx]
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let inner = trimSvgWs(
+        trimSvgWs(String(rest[..<closeIdx]))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+    )
     guard inner.hasPrefix("#") else { return nil }
     return String(inner.dropFirst())
 }
 
 private func unreadHasUrl(_ val: String?) -> Bool {
     guard let v = val else { return false }
-    let low = v.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let low = trimSvgWs(v).lowercased()
     return !low.isEmpty && low != "none" && low.contains("url(")
 }
 
@@ -8032,7 +8027,7 @@ private func unreadScanIterative(
             }
         }
         if tag == "use" {
-            let href = (attr("href") ?? attr("xlink:href") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let href = trimSvgWs(attr("href") ?? attr("xlink:href") ?? "")
             if href.hasPrefix("#") {
                 let tid = String(href.dropFirst())
                 if let target = byId[tid], visitedRefs.insert(tid).inserted {

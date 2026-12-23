@@ -155,7 +155,7 @@ pub(super) fn take_away(node: &mut XmlNode) {
                     unwrap: true,
                 });
             } else if c.tag == TEXT {
-                if top.placed || !(c.text.contains('\n') && c.text.trim().is_empty()) {
+                if top.placed || !(c.text.contains('\n') && super::trim_svg_ws(&c.text).is_empty()) {
                     put(&mut top.kept, std::mem::take(&mut c.text));
                 }
             } else if matches!(strip_ns(&c.tag), "tspan" | "a") {

@@ -56,17 +56,17 @@ pub(super) fn say_blend(elem: &Element, out: String, name_end: usize) -> String 
 pub(super) fn is_our_text_style(style: &str) -> bool {
     style.split(';').all(|said| {
         let (p, v) = said.split_once(':').unwrap_or((said, ""));
-        matches!((p.trim(), v.trim()), ("", _) | ("inline-size" | "mix-blend-mode", _) | ("white-space", "pre-wrap"))
+        matches!((super::trim_svg_ws(p), super::trim_svg_ws(v)), ("", _) | ("inline-size" | "mix-blend-mode", _) | ("white-space", "pre-wrap"))
     })
 }
 
 pub(super) fn blend_mode(node: &XmlNode) -> BlendMode {
     node.attrs.get("mix-blend-mode")
-        .map(|v| test_json::parse_blend_mode(&v.trim().replace('-', "_").into())).unwrap_or_default()
+        .map(|v| test_json::parse_blend_mode(&super::trim_svg_ws(v).replace('-', "_").into())).unwrap_or_default()
 }
 
 pub(super) fn visibility(node: &XmlNode) -> Visibility {
-    let says = |p: &str, v: &str| node.attrs.get(p).is_some_and(|s| s.trim() == v);
+    let says = |p: &str, v: &str| node.attrs.get(p).is_some_and(|s| super::trim_svg_ws(s) == v);
     if says("display", "none") { Visibility::Invisible }
     else if says("jas:visibility", "outline") { Visibility::Outline }
     else { Visibility::Preview }
