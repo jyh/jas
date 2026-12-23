@@ -290,6 +290,30 @@ public func strokeWithGroup(
 
 public func strokePanelLiveOverrides(model: Model) -> [String: Any] {
     let doc = model.document
+    let (_, hasText) = selectionEffectiveStrokes(doc)
+    if hasText, case .mixed = selectionStrokeSummary(doc) {
+        let ps = selectionStrokePanelSummary(doc)
+        let out: [String: Any] = [
+            "weight": ps.width ?? NSNull(),
+            "cap": ps.linecap.map(capName) ?? "",
+            "join": ps.linejoin.map(joinName) ?? "",
+            "miter_limit": ps.miterLimit ?? NSNull(),
+            "align_stroke": ps.align.map { a -> String in
+                switch a {
+                case .center: return "center"
+                case .inside: return "inside"
+                case .outside: return "outside"
+                }
+            } ?? "",
+            "dashed": ps.dashed ?? NSNull(),
+            "start_arrowhead": ps.startArrow?.name ?? "",
+            "end_arrowhead": ps.endArrow?.name ?? "",
+            "start_arrowhead_scale": ps.startArrowScale ?? NSNull(),
+            "end_arrowhead_scale": ps.endArrowScale ?? NSNull(),
+            "arrow_align": ps.arrowAlign.map { $0 == .centerAtEnd ? "center_at_end" : "tip_at_end" } ?? "",
+        ]
+        return out
+    }
     let s = selectionStrokeForPanel(doc) ?? model.defaultStroke
     var out: [String: Any] = ["weight": s?.width ?? 1.0]
     // Also mirror the selection's cap / join (matches the Rust dock), so

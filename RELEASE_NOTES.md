@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — Per-tspan stroke on Text and TextPath (every app)
+
+**Affects:** Saved SVG drawings with `stroke` or `stroke-*` attributes on `<tspan>` elements inside `<text>` or `<textPath>` (including `stroke="none"` inside stroked text, a stroked `<tspan>` inside unstroked text, inherited stroke properties, and explicit resets such as `stroke-dasharray="none"`, `stroke-linecap="butt"`, `stroke-linejoin="miter"`, `stroke-opacity="1"`, `stroke-dashoffset="0"`, or `stroke-miterlimit`), as well as stroked underlines and strike-throughs on text.
+
+**What changed.** `<tspan>` previously had no `stroke` field of its own, so per-range stroke attributes were ignored on open, dropped on save, and never painted. All three ports now store a three-state `Tspan.stroke` (`inherit` / explicit `"none"` / full `Stroke` without arrowheads), resolve SVG per-property inheritance and uniform stroke lifting across differing fills on import, emit every property differing from the parent `<text>` (including explicit SVG initial resets and `stroke-miterlimit`) on save, encode slot 52 in the binary format and additive `"stroke"` in canonical test JSON and clipboard JSON, paint each range's fill then stroke in turn (and fill + stroke underlines before letters and strike-throughs after letters using whoever declared `text-decoration`), and support object-selection Stroke summaries (property by property) and Stroke/Color panel edits per `TSPAN.md`.
+
+**Pinned by:** `test_fixtures/paint/stroked_text.json` (`tspan_own_stroke_in_unstroked_text`, `tspan_stroke_none_in_stroked_text`, `tspan_two_runs_distinct_strokes`, `tspan_stroke_only_hollow`, `tspan_two_runs_overlap_second_over_first`), `test_fixtures/svg_css/spellings.json` (`tspan_stroke_property_inheritance_and_resets`, `tspan_stroke_uniform_lifts_across_differing_fills`, `tspan_stroke_width_without_paint_is_unset_and_nested_inherits`), and `test_fixtures/svg_save/default_attrs_idempotence.json` (`tspan_stroke_*`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — Infinite `calc()` angles, finite `calc()` length clamping, and bracket-aware inline style splitting (every app)
 
 **Affects:** Saved SVG drawings using infinite `calc()` angles (such as `rotate(calc(infinity * 1deg))`, `rotate(calc(-infinity * 1deg))`, or `rotate(calc(1deg / 0))`), large finite `calc()` lengths above Blink's layout maximum (`33554428px`), or inline `style` attributes containing an unclosed function before a semicolon (such as `style="width:calc(10px; height:5px"`).

@@ -244,7 +244,83 @@ def _stroke_profile_attrs(width_points, stroke_brush: str | None,
     return out
 
 
-def _tspan_svg(t) -> str:
+def _tspan_stroke_attrs(stroke, parent_stroke: Stroke | None) -> str:
+    """Emit per-tspan SVG stroke attributes (TSPAN.md):
+    - ``"none"`` emits ``stroke="none"``.
+    - A ``Stroke`` emits ``stroke="..."`` plus every other stroke property
+      that differs from what the tspan would inherit (``parent_stroke`` when
+      present, else SVG's initial values), even when the differing value is
+      SVG's initial value (``stroke-dasharray="none"``, ``stroke-linecap="butt"``,
+      ``stroke-opacity="1"``, etc.).
+    """
+    if stroke is None:
+        return ""
+    if stroke == "none":
+        return ' stroke="none"'
+    parts = [f' stroke="{_color_str(stroke.color)}"']
+
+    def _op_str(op: float) -> str:
+        if op < 1.0:
+            s = _fmt(op)
+            if s != "1":
+                return s
+        return "1"
+
+    def _dash_str(pat: tuple[float, ...]) -> str:
+        return ",".join(_fmt(_px(v)) for v in pat) if pat else "none"
+
+    def _doff_str(v: float) -> str:
+        if v != 0.0 and math.isfinite(v):
+            s = _fmt(_px(v))
+            if s not in ("0", "-0"):
+                return s
+        return "0"
+
+    sw = _fmt(_px(stroke.width))
+    inh_sw = _fmt(_px(parent_stroke.width)) if parent_stroke is not None else "1"
+    if sw != inh_sw:
+        parts.append(f' stroke-width="{sw}"')
+
+    inh_lc = parent_stroke.linecap if parent_stroke is not None else LineCap.BUTT
+    if stroke.linecap != inh_lc:
+        parts.append(f' stroke-linecap="{stroke.linecap.value}"')
+
+    inh_lj = parent_stroke.linejoin if parent_stroke is not None else LineJoin.MITER
+    if stroke.linejoin != inh_lj:
+        parts.append(f' stroke-linejoin="{stroke.linejoin.value}"')
+
+    so = _op_str(stroke.opacity)
+    inh_so = _op_str(parent_stroke.opacity) if parent_stroke is not None else "1"
+    if so != inh_so:
+        parts.append(f' stroke-opacity="{so}"')
+
+    sd = _dash_str(stroke.dash_pattern)
+    inh_sd = _dash_str(parent_stroke.dash_pattern) if parent_stroke is not None else "none"
+    if sd != inh_sd:
+        parts.append(f' stroke-dasharray="{sd}"')
+
+    sdo = _doff_str(stroke.dash_offset)
+    inh_sdo = _doff_str(parent_stroke.dash_offset) if parent_stroke is not None else "0"
+    if sdo != inh_sdo:
+        parts.append(f' stroke-dashoffset="{sdo}"')
+
+    sm = _fmt(stroke.miter_limit)
+    inh_sm = _fmt(parent_stroke.miter_limit) if parent_stroke is not None else "4"
+    if parent_stroke is None or sm != inh_sm:
+        parts.append(f' stroke-miterlimit="{sm}"')
+
+    inh_daa = parent_stroke.dash_align_anchors if parent_stroke is not None else False
+    if stroke.dash_align_anchors != inh_daa:
+        parts.append(f' data-jas-dash-align-anchors="{"true" if stroke.dash_align_anchors else "false"}"')
+
+    inh_al = parent_stroke.align if parent_stroke is not None else StrokeAlign.CENTER
+    if stroke.align != inh_al:
+        parts.append(f' jas:stroke-align="{stroke.align.value}"')
+
+    return "".join(parts)
+
+
+def _tspan_svg(t, parent_stroke: Stroke | None = None) -> str:
     """Emit a single Tspan as an SVG ``<tspan ...>content</tspan>``.
     Only overridden attributes are emitted (inherited values are absent).
     Matches the Rust / Swift / OCaml ``tspan_svg`` — the 5 attributes
@@ -257,6 +333,8 @@ def _tspan_svg(t) -> str:
             attrs += ' fill="none"'
         else:
             attrs += _fill_attrs(t.fill)
+    if t.stroke is not None:
+        attrs += _tspan_stroke_attrs(t.stroke, parent_stroke)
     if t.font_family is not None:
         attrs += f' font-family="{_escape_xml(_family_to_css(t.font_family))}"'
     if t.font_size is not None:
@@ -931,7 +1009,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 tp_body = _escape_xml(elem_tp.content)
                 tp_space = ""
             else:
-                tp_body = "".join(_tspan_svg(t) for t in elem_tp.tspans)
+                tp_body = "".join(_tspan_svg(t, elem_tp.stroke) for t in elem_tp.tspans)
                 tp_space = ' xml:space="preserve"'
             return (f'{indent}<text'
                     f'{_fill_attrs(elem_tp.fill)}{_stroke_attrs(elem_tp.stroke)}'
@@ -969,7 +1047,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 body = _escape_xml(elem_t.content)
                 space_attr = ""
             else:
-                body = "".join(_tspan_svg(t) for t in elem_t.tspans)
+                body = "".join(_tspan_svg(t, elem_t.stroke) for t in elem_t.tspans)
                 space_attr = ' xml:space="preserve"'
             return (f'{indent}<text x="{_fmt(_px(elem_t.x))}" y="{_fmt(_px(svg_y))}"'
                     f' font-family="{_escape_xml(_family_to_css(elem_t.font_family))}"'
@@ -2830,17 +2908,16 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
                     elem = dataclasses.replace(elem, fill=Fill(c, opacity))
                 elif kind == "empty":
                     elem = dataclasses.replace(elem, fill=None)
-    if is_text or hasattr(elem, "stroke_gradient"):
-        sg = None if is_text else _parse_jas_gradient_attr(node, "stroke-gradient")
+    if not is_text and hasattr(elem, "stroke_gradient"):
+        sg = _parse_jas_gradient_attr(node, "stroke-gradient")
         if sg is not None:
             elem = with_stroke_gradient(elem, sg)
         else:
-            res = _std("stroke", text_no_slot=is_text)
+            res = _std("stroke", text_no_slot=False)
             if res is not None:
                 kind, payload, raw = res
                 if kind == "gradient":
-                    if not is_text:
-                        elem = with_stroke_gradient(elem, payload)
+                    elem = with_stroke_gradient(elem, payload)
                 elif kind in ("solid", "first_stop") and payload is not None:
                     c, stop_alpha = payload
                     st = getattr(elem, "stroke", None)
@@ -3249,7 +3326,184 @@ def _parse_svg_font_size(raw: str | None, parent_px: float = 16.0) -> float | No
     return _settle_font_size(raw, parent_px) if raw else None
 
 
-def _parse_tspan(node, parent_px: float = 16.0) -> list:
+_TSPAN_STROKE_ATTRS = (
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+    "stroke-dashoffset", "data-jas-dash-align-anchors",
+)
+
+
+def _parse_text_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
+    """Text elements (`<text>`, `<textPath>`) have no `stroke_gradient` slot;
+    resolve standard SVG gradients to first-stop solid colour (or None on empty
+    / unbacked fallback) just like `_parse_text_fill`."""
+    if val is _PAINT_UNSET:
+        val = node.get("stroke")
+    if val is None or _trim_svg_ws(val).lower() == "none":
+        return None
+    gid = _paint_url_id(val)
+    stop_alpha = 1.0
+    if gid is not None:
+        if gid in _ACTIVE_STD_GRADIENTS:
+            kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
+            if kind in ("solid", "first_stop") and payload is not None:
+                c, stop_alpha = payload
+            elif kind == "empty":
+                return None
+            else:
+                fb = _paint_fallback(val)
+                c = _parse_color(fb) if (fb and fb.lower() != "none") else None
+                if c is None:
+                    return None
+        else:
+            fb = _paint_fallback(val)
+            c = _parse_color(fb) if (fb and fb.lower() != "none") else None
+            if c is None:
+                return None
+    else:
+        c = _parse_color(val)
+        if c is None:
+            return None
+    st = _parse_stroke(node, val="rgb(0,0,0)")
+    if st is None:
+        return None
+    return dataclasses.replace(st, color=c, opacity=st.opacity * stop_alpha)
+
+
+def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -> Stroke | str | None:
+    """Parse per-tspan three-state stroke (TSPAN.md): settle every stroke
+    property with inheritance from ``parent_stroke`` (or SVG initial values
+    when ``parent_stroke`` is ``None``), then compare the whole with
+    ``parent_stroke``: equal -> ``None`` (inherit), no paint -> ``"none"``
+    (or ``None`` when ``parent_stroke`` is also ``None`` unless explicit
+    ``stroke="none"``), else the range's own ``Stroke``."""
+    has_any = any(node.get(k) is not None for k in _TSPAN_STROKE_ATTRS) or (_jas_get(node, "stroke-align") is not None)
+    if not has_any:
+        return None
+    raw_stroke = node.get("stroke")
+    stop_alpha = 1.0
+    if raw_stroke is not None:
+        low = _trim_svg_ws(raw_stroke).lower()
+        if low == "none":
+            return "none"
+        gid = _paint_url_id(raw_stroke)
+        if gid is not None:
+            if gid in _ACTIVE_STD_GRADIENTS:
+                kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
+                if kind in ("solid", "first_stop") and payload is not None:
+                    c, stop_alpha = payload
+                elif kind == "empty":
+                    return "none" if parent_stroke is not None else None
+                else:
+                    fb = _paint_fallback(raw_stroke)
+                    c = _parse_color(fb) if (fb and fb.lower() != "none") else None
+                    if c is None:
+                        return "none" if parent_stroke is not None else None
+            else:
+                fb = _paint_fallback(raw_stroke)
+                c = _parse_color(fb) if (fb and fb.lower() != "none") else None
+                if c is None:
+                    if _is_valid_paint_value(raw_stroke):
+                        return "none" if parent_stroke is not None else None
+                    if parent_stroke is None:
+                        return None
+                    c = parent_stroke.color
+        else:
+            c = _parse_color(raw_stroke)
+            if c is None:
+                if parent_stroke is None:
+                    return None
+                c = parent_stroke.color
+    else:
+        if parent_stroke is None:
+            return None
+        c = parent_stroke.color
+
+    raw_w = node.get("stroke-width")
+    if raw_w is not None:
+        width = _pt(_safe_float(raw_w, 1.0))
+    else:
+        width = parent_stroke.width if parent_stroke is not None else _pt(1.0)
+
+    raw_lc = node.get("stroke-linecap")
+    if raw_lc is not None:
+        lc = {"butt": LineCap.BUTT, "round": LineCap.ROUND, "square": LineCap.SQUARE}.get(raw_lc, LineCap.BUTT)
+    else:
+        lc = parent_stroke.linecap if parent_stroke is not None else LineCap.BUTT
+
+    raw_lj = node.get("stroke-linejoin")
+    if raw_lj is not None:
+        lj = {"miter": LineJoin.MITER, "round": LineJoin.ROUND, "bevel": LineJoin.BEVEL}.get(raw_lj, LineJoin.MITER)
+    else:
+        lj = parent_stroke.linejoin if parent_stroke is not None else LineJoin.MITER
+
+    raw_op = node.get("stroke-opacity")
+    if raw_op is not None:
+        base_op = _safe_float(raw_op, 1.0)
+    else:
+        base_op = parent_stroke.opacity if parent_stroke is not None else 1.0
+    opacity = base_op * stop_alpha
+
+    raw_da = node.get("stroke-dasharray")
+    if raw_da is not None:
+        dashes: list[float] = []
+        if _trim_svg_ws(raw_da).lower() != "none":
+            toks = _split_comma_wsp(raw_da)
+            if toks is not None:
+                for tok in toks:
+                    v = _parse_svg_number_strict(tok)
+                    if v is None:
+                        dashes = []
+                        break
+                    if len(dashes) < 6:
+                        dashes.append(_pt(v))
+        dash_pattern = tuple(dashes)
+    else:
+        dash_pattern = parent_stroke.dash_pattern if parent_stroke is not None else ()
+
+    raw_do = node.get("stroke-dashoffset")
+    if raw_do is not None:
+        do_v = _safe_float(raw_do, 0.0)
+        dash_offset = _pt(do_v) if (math.isfinite(do_v) and do_v != 0.0) else 0.0
+    else:
+        dash_offset = parent_stroke.dash_offset if parent_stroke is not None else 0.0
+
+    raw_ml = node.get("stroke-miterlimit")
+    if raw_ml is not None:
+        miter_limit = _safe_float(raw_ml, _DEFAULT_MITER_LIMIT)
+    else:
+        miter_limit = parent_stroke.miter_limit if parent_stroke is not None else _DEFAULT_MITER_LIMIT
+
+    raw_daa = node.get("data-jas-dash-align-anchors")
+    if raw_daa is not None:
+        dash_align_anchors = _trim_svg_ws(raw_daa) in ("true", "1")
+    else:
+        dash_align_anchors = parent_stroke.dash_align_anchors if parent_stroke is not None else False
+
+    raw_al = _jas_get(node, "stroke-align")
+    if raw_al is not None:
+        align = {"inside": StrokeAlign.INSIDE, "outside": StrokeAlign.OUTSIDE}.get(raw_al, StrokeAlign.CENTER)
+    else:
+        align = parent_stroke.align if parent_stroke is not None else StrokeAlign.CENTER
+
+    resolved = Stroke(
+        color=c,
+        width=width,
+        linecap=lc,
+        linejoin=lj,
+        opacity=opacity,
+        miter_limit=miter_limit,
+        align=align,
+        dash_pattern=dash_pattern,
+        dash_align_anchors=dash_align_anchors,
+        dash_offset=dash_offset,
+    )
+    if parent_stroke is not None and resolved == parent_stroke:
+        return None
+    return resolved
+
+
+def _parse_tspan(node, parent_px: float = 16.0, parent_stroke: Stroke | None = None) -> list:
     """Parse an SVG ``<tspan>`` child node into one or more Tspans.
 
     Returns a list so SVG's multi-value ``rotate="a1 a2 a3 …"`` can
@@ -3269,6 +3523,7 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
         tspan_fill = _parse_text_fill(node)
         if tspan_fill is None and _paint_url_id(raw_fill) is not None and _is_valid_paint_value(raw_fill):
             tspan_fill = "none"
+    tspan_stroke = _parse_tspan_stroke(node, parent_stroke)
     font_family = node.get("font-family")
     if font_family is not None:
         font_family = _family_from_css(font_family)
@@ -3356,6 +3611,7 @@ def _parse_tspan(node, parent_px: float = 16.0) -> list:
     jas_hyphenate_capitalized = _opt_bool(_jas_get(node, "hyphenate-capitalized"))
     base_kwargs = dict(
         fill=tspan_fill,
+        stroke=tspan_stroke,
         font_family=font_family, font_size=font_size,
         font_style=font_style, font_weight=font_weight,
         text_decoration=decoration, baseline_shift=baseline_shift,
@@ -3491,7 +3747,7 @@ def _take_places_away(node: ET.Element) -> None:
                 _write_back(node, done[4])
 
 
-def _collect_tspan_children(node, parent_px: float = 16.0):
+def _collect_tspan_children(node, parent_px: float = 16.0, parent_stroke: Stroke | None = None):
     """Collect ``<tspan>`` children from an ElementTree node, in
     document order. Returns an empty tuple when none are present —
     the caller falls back to flat-content parsing.
@@ -3512,7 +3768,7 @@ def _collect_tspan_children(node, parent_px: float = 16.0):
         flat.append(Tspan(id=0, content=node.text))
     for child in node:
         if _strip_ns(child.tag) == "tspan":
-            flat.extend(_parse_tspan(child, parent_px=parent_px))
+            flat.extend(_parse_tspan(child, parent_px=parent_px, parent_stroke=parent_stroke))
         if not _is_indent(child.tail):
             flat.append(Tspan(id=0, content=child.tail))
     return tuple(replace(t, id=i) for i, t in enumerate(flat))
@@ -3605,6 +3861,7 @@ def _normalize_clip_element(elem: Element, clip_rule: FillRule) -> Element:
     if isinstance(elem, (Text, TextPath)):
         return dataclasses.replace(
             elem, fill=white, stroke=None,
+            tspans=tuple(dataclasses.replace(t, fill=None, stroke=None) for t in elem.tspans),
             opacity=1.0, visibility=Visibility.PREVIEW, blend_mode=BlendMode.NORMAL, id=None)
     if isinstance(elem, Line):
         return dataclasses.replace(
@@ -3710,7 +3967,17 @@ def _recolor_alpha_mask_element(elem: Element) -> Element:
     if isinstance(elem, Line):
         return dataclasses.replace(elem, stroke=ws(elem.stroke), stroke_gradient=None)
     if isinstance(elem, (Text, TextPath)):
-        return dataclasses.replace(elem, fill=wf(elem.fill), stroke=ws(elem.stroke))
+        def _wts_fill(tf):
+            if tf is None or tf == "none":
+                return tf
+            return wf(tf)
+        def _wts_stroke(ts):
+            if ts is None or ts == "none":
+                return ts
+            return ws(ts)
+        return dataclasses.replace(
+            elem, fill=wf(elem.fill), stroke=ws(elem.stroke),
+            tspans=tuple(dataclasses.replace(t, fill=_wts_fill(t.fill), stroke=_wts_stroke(t.stroke)) for t in elem.tspans))
     return elem
 
 
@@ -3952,7 +4219,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
     elif tag == "text":
         fill = _parse_text_fill(node, _effective_paint(here, "fill", "rgb(0,0,0)"))
-        stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
+        stroke = _parse_text_stroke(node, _effective_paint(here, "stroke", None))
     elif tag == "line":
         fill = None
         stroke = _parse_stroke(node, _effective_paint(here, "stroke", None))
@@ -4099,7 +4366,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 d = _parse_path_d(d_str)
                 # Prefer <tspan> children inside the <textPath>; fall
                 # back to flat string content when none are present.
-                tp_tspans = _collect_tspan_children(child, parent_px=fs_px)
+                tp_tspans = _collect_tspan_children(child, parent_px=fs_px, parent_stroke=stroke)
                 tp_content = (
                     "".join(t.content for t in tp_tspans)
                     if tp_tspans else (child.text or "")
@@ -4131,7 +4398,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     # parsed children so per-range overrides survive.
                     tp = dataclasses.replace(tp, tspans=tp_tspans)
                 return tp
-        tspan_children = _collect_tspan_children(node, parent_px=fs_px)
+        tspan_children = _collect_tspan_children(node, parent_px=fs_px, parent_stroke=stroke)
         if tspan_children:
             content = "".join(t.content for t in tspan_children)
         else:
@@ -9567,7 +9834,7 @@ class _SettlePlace:
 
 
 class _SettleRun:
-    __slots__ = ("attrs", "named", "text", "bare", "keep_spaces", "at")
+    __slots__ = ("attrs", "named", "text", "bare", "keep_spaces", "at", "font")
 
     def __init__(
         self,
@@ -9577,6 +9844,7 @@ class _SettleRun:
         bare: bool,
         keep_spaces: bool,
         at: _SettlePlace,
+        font: float = 16.0,
     ) -> None:
         self.attrs = attrs
         self.named = named
@@ -9584,6 +9852,7 @@ class _SettleRun:
         self.bare = bare
         self.keep_spaces = keep_spaces
         self.at = at
+        self.font = font
 
 
 class _SettleLine:
@@ -9902,6 +10171,7 @@ def _settle_gather_runs(
                     bare=(outer is None),
                     keep_spaces=top_here.keep_spaces,
                     at=at,
+                    font=top_here.font,
                 ))
             else:
                 child = val  # type: ignore[assignment]
@@ -9963,6 +10233,7 @@ def _settle_gather_runs(
                     bare=False,
                     keep_spaces=done_here.keep_spaces,
                     at=_SettlePlace(),
+                    font=done_here.font,
                 ))
 
 
@@ -10064,6 +10335,28 @@ def _settle_join_lines(lines: list[_SettleLine], font: float) -> float | None:
     return pitch
 
 
+_SETTLE_STROKE_PROPS = (
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+)
+_SETTLE_STROKE_INITIALS = {
+    "stroke-width": "1",
+    "stroke-opacity": "1",
+    "stroke-linecap": "butt",
+    "stroke-linejoin": "miter",
+    "stroke-miterlimit": "4",
+    "stroke-dasharray": "none",
+    "stroke-dashoffset": "0",
+}
+
+
+def _settle_stroke_key(paint: dict[str, str]) -> tuple[str | None, ...] | None:
+    st = paint.get("stroke")
+    if st is None or _trim_svg_ws(st).lower() == "none":
+        return None
+    return tuple(paint.get(p) for p in _SETTLE_STROKE_PROPS)
+
+
 def _settle_write_text(
     node: ET.Element,
     text_path: ET.Element | None,
@@ -10076,20 +10369,52 @@ def _settle_write_text(
     """Mirror Rust `foreign::write_text`."""
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     named = dict(here.named)
+    def _run_paint(r: _SettleRun) -> dict[str, str]:
+        rh = here.clone()
+        rh.font = r.font
+        return _settle_paint_of(r.named, diagonal, rh)
     if not ours:
-        non_blank = [_settle_paint_of(r.named, diagonal, here) for r in runs if r.text.strip()]
-        if non_blank and all(p == non_blank[0] for p in non_blank[1:]):
-            first = non_blank[0]
-            for p in (*_SETTLE_PAINT_PROPS, "color"):
-                if p in first:
-                    named[p] = first[p]
-                else:
-                    named.pop(p, None)
+        non_blank = [_run_paint(r) for r in runs if r.text.strip()]
+        if non_blank:
+            if all(p == non_blank[0] for p in non_blank[1:]):
+                first = non_blank[0]
+                for p in (*_SETTLE_PAINT_PROPS, "color"):
+                    if p in first:
+                        named[p] = first[p]
+                    else:
+                        named.pop(p, None)
+            else:
+                fill_keys = [
+                    (p.get("fill"), p.get("fill-opacity") if (p.get("fill") or "").lower() != "none" else None)
+                    for p in non_blank
+                ]
+                if all(k == fill_keys[0] for k in fill_keys[1:]):
+                    first = non_blank[0]
+                    for p in ("fill", "fill-opacity", "fill-rule"):
+                        if p in first:
+                            named[p] = first[p]
+                        else:
+                            named.pop(p, None)
+                stroke_keys = [_settle_stroke_key(p) for p in non_blank]
+                if all(k == stroke_keys[0] for k in stroke_keys[1:]):
+                    if stroke_keys[0] is None:
+                        for p in _SETTLE_STROKE_PROPS:
+                            named.pop(p, None)
+                        if "stroke" in here.named:
+                            named["stroke"] = "none"
+                    else:
+                        first = non_blank[0]
+                        for p in _SETTLE_STROKE_PROPS:
+                            if p in first:
+                                named[p] = first[p]
+                            else:
+                                named.pop(p, None)
     named.setdefault("fill", "rgb(0,0,0)")
     if not ours:
         text_paint = _settle_paint_of(named, diagonal, here)
+        text_sk = _settle_stroke_key(text_paint)
         for r in runs:
-            rp = _settle_paint_of(r.named, diagonal, here)
+            rp = _run_paint(r)
             same_fill = (
                 rp.get("fill") == text_paint.get("fill")
                 and rp.get("fill-opacity") == text_paint.get("fill-opacity")
@@ -10105,6 +10430,24 @@ def _settle_write_text(
                     r.attrs["fill-opacity"] = op
                 else:
                     r.attrs.pop("fill-opacity", None)
+                r.bare = False
+            r_sk = _settle_stroke_key(rp)
+            if r_sk == text_sk:
+                for p in _SETTLE_STROKE_PROPS:
+                    r.attrs.pop(p, None)
+            elif r_sk is None:
+                for p in _SETTLE_STROKE_PROPS:
+                    r.attrs.pop(p, None)
+                r.attrs["stroke"] = "none"
+                r.bare = False
+            else:
+                for p in _SETTLE_STROKE_PROPS:
+                    if p in rp:
+                        r.attrs[p] = rp[p]
+                    elif p in text_paint and p in _SETTLE_STROKE_INITIALS:
+                        r.attrs[p] = _SETTLE_STROKE_INITIALS[p]
+                    else:
+                        r.attrs.pop(p, None)
                 r.bare = False
     has_tspans = any(not r.bare for r in runs)
     holder = text_path if text_path is not None else node

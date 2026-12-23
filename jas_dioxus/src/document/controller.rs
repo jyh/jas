@@ -1400,7 +1400,18 @@ impl Controller {
     pub fn map_selection_stroke(
         model: &mut Model, f: impl Fn(Option<Stroke>) -> Option<Stroke>,
     ) {
-        let new_doc = Self::stroke_mapped(model.document(), f);
+        let new_doc = Self::stroke_mapped(model.document(), f, false);
+        model.edit_document(new_doc);
+    }
+
+    /// Rewrite each selected element's stroke colour through `f` (TSPAN.md,
+    /// Row 754): sets the colour on the element's stroke and each range's own
+    /// stroke, returns explicit `"none"` ranges back to inherit, omits
+    /// equal-to-element overrides, and merges.
+    pub fn map_selection_stroke_color(
+        model: &mut Model, f: impl Fn(Option<Stroke>) -> Option<Stroke>,
+    ) {
+        let new_doc = Self::stroke_mapped(model.document(), f, true);
         model.edit_document(new_doc);
     }
 
@@ -1413,12 +1424,24 @@ impl Controller {
         if !model.document().selection.is_empty() {
             model.begin_live_gesture();
         }
-        let new_doc = Self::stroke_mapped(model.document(), f);
+        let new_doc = Self::stroke_mapped(model.document(), f, false);
+        model.set_document_unbracketed(new_doc, NonUndoableIntent::LiveDrag);
+    }
+
+    /// Live, NON-undoable [`Self::map_selection_stroke_color`] for per-tick
+    /// colour-slider drag.
+    pub fn map_selection_stroke_color_live(
+        model: &mut Model, f: impl Fn(Option<Stroke>) -> Option<Stroke>,
+    ) {
+        if !model.document().selection.is_empty() {
+            model.begin_live_gesture();
+        }
+        let new_doc = Self::stroke_mapped(model.document(), f, true);
         model.set_document_unbracketed(new_doc, NonUndoableIntent::LiveDrag);
     }
 
     fn stroke_mapped(
-        doc: &Document, f: impl Fn(Option<Stroke>) -> Option<Stroke>,
+        doc: &Document, f: impl Fn(Option<Stroke>) -> Option<Stroke>, clear_none: bool,
     ) -> Document {
         let doc = doc.clone();
         let mut new_doc = doc.clone();
@@ -1438,7 +1461,7 @@ impl Controller {
                 new_doc = new_doc.replace_element(
                     &es.path,
                     crate::geometry::element::map_paintable(
-                        elem, &|leaf| with_stroke(leaf, f(leaf.stroke().cloned()))),
+                        elem, &|leaf| crate::geometry::element::map_element_strokes_opt(leaf, &f, clear_none)),
                 );
             }
         }
@@ -1546,8 +1569,7 @@ impl Controller {
                         &|leaf| crate::geometry::element::map_element_fills(leaf, &f),
                     )
                 } else {
-                    crate::geometry::element::map_paintable(elem, &|leaf| {
-                        let Some(mut st) = leaf.stroke().cloned() else { return leaf.clone() };
+                    let f = |mut st: Stroke| -> Stroke {
                         if let Some(op) = clamped_opacity {
                             st.opacity = op;
                         } else {
@@ -1556,8 +1578,12 @@ impl Controller {
                                 st.color = nc;
                             }
                         }
-                        with_stroke(leaf, Some(st))
-                    })
+                        st
+                    };
+                    crate::geometry::element::map_paintable(
+                        elem,
+                        &|leaf| crate::geometry::element::map_element_strokes(leaf, &f),
+                    )
                 };
                 new_doc = new_doc.replace_element(&es.path, new_elem);
             }
@@ -4194,6 +4220,114 @@ pub fn selection_stroke_for_panel(doc: &Document) -> Option<Stroke> {
     }
 }
 
+/// Collect every effective stroke across selected paintable leaves, plus
+/// whether any selected leaf is a `Text` or `TextPath` (TSPAN.md, Row 754).
+pub fn selection_effective_strokes(doc: &Document) -> (Vec<Option<Stroke>>, bool) {
+    let mut out = Vec::new();
+    let mut has_text = false;
+    fn collect_leaf(leaf: &Element, out: &mut Vec<Option<Stroke>>, has_text: &mut bool) {
+        match leaf {
+            Element::Text(t) => {
+                *has_text = true;
+                let mut saw_non_empty = false;
+                for ts in &t.tspans {
+                    if !ts.content.is_empty() {
+                        saw_non_empty = true;
+                        out.push(ts.effective_stroke(&t.stroke));
+                    }
+                }
+                if !saw_non_empty {
+                    out.push(t.stroke);
+                }
+            }
+            Element::TextPath(tp) => {
+                *has_text = true;
+                let mut saw_non_empty = false;
+                for ts in &tp.tspans {
+                    if !ts.content.is_empty() {
+                        saw_non_empty = true;
+                        out.push(ts.effective_stroke(&tp.stroke));
+                    }
+                }
+                if !saw_non_empty {
+                    out.push(tp.stroke);
+                }
+            }
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(tr)) => {
+                crate::geometry::element::for_each_paintable(&tr.child, &mut |inner| {
+                    collect_leaf(inner, out, has_text);
+                });
+            }
+            _ => out.push(leaf.stroke().copied()),
+        }
+    }
+    for es in &doc.selection {
+        let Some(elem) = doc.get_element(&es.path) else { continue };
+        crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
+            collect_leaf(leaf, &mut out, &mut has_text);
+        });
+    }
+    (out, has_text)
+}
+
+/// Property-by-property Stroke panel summary across selected ranges (TSPAN.md,
+/// Row 754). Each field holds `Some(v)` when every selected range is stroked
+/// and agrees on `v`, or `None` when any two ranges differ (or any range is
+/// unstroked).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StrokePanelSummary {
+    pub has_any_stroke: bool,
+    pub width: Option<f64>,
+    pub linecap: Option<crate::geometry::element::LineCap>,
+    pub linejoin: Option<crate::geometry::element::LineJoin>,
+    pub miter_limit: Option<f64>,
+    pub align: Option<crate::geometry::element::StrokeAlign>,
+    pub dashed: Option<bool>,
+    pub dash_pattern: Option<Vec<f64>>,
+    pub dash_align_anchors: Option<bool>,
+    pub start_arrow: Option<crate::geometry::element::Arrowhead>,
+    pub end_arrow: Option<crate::geometry::element::Arrowhead>,
+    pub start_arrow_scale: Option<f64>,
+    pub end_arrow_scale: Option<f64>,
+    pub arrow_align: Option<crate::geometry::element::ArrowAlign>,
+}
+
+/// Compute the property-by-property Stroke panel summary across selected ranges.
+pub fn selection_stroke_panel_summary(doc: &Document) -> StrokePanelSummary {
+    if doc.selection.is_empty() {
+        return StrokePanelSummary::default();
+    }
+    let (strokes, _) = selection_effective_strokes(doc);
+    if strokes.is_empty() {
+        return StrokePanelSummary::default();
+    }
+    let has_any_stroke = strokes.iter().any(|s| s.is_some());
+    if !has_any_stroke || strokes.iter().any(|s| s.is_none()) {
+        return StrokePanelSummary { has_any_stroke, ..Default::default() };
+    }
+    let some: Vec<Stroke> = strokes.into_iter().flatten().collect();
+    fn common<T: PartialEq>(items: &[Stroke], get: impl Fn(&Stroke) -> T) -> Option<T> {
+        let first = get(&items[0]);
+        if items[1..].iter().all(|s| get(s) == first) { Some(first) } else { None }
+    }
+    StrokePanelSummary {
+        has_any_stroke: true,
+        width: common(&some, |s| s.width),
+        linecap: common(&some, |s| s.linecap),
+        linejoin: common(&some, |s| s.linejoin),
+        miter_limit: common(&some, |s| s.miter_limit),
+        align: common(&some, |s| s.align),
+        dashed: common(&some, |s| s.dash_len > 0),
+        dash_pattern: common(&some, |s| s.dash_pattern[..s.dash_len as usize].to_vec()),
+        dash_align_anchors: common(&some, |s| s.dash_align_anchors),
+        start_arrow: common(&some, |s| s.start_arrow),
+        end_arrow: common(&some, |s| s.end_arrow),
+        start_arrow_scale: common(&some, |s| s.start_arrow_scale),
+        end_arrow_scale: common(&some, |s| s.end_arrow_scale),
+        arrow_align: common(&some, |s| s.arrow_align),
+    }
+}
+
 /// Compute the stroke summary for the current selection.
 pub fn selection_stroke_summary(doc: &Document) -> StrokeSummary {
     if doc.selection.is_empty() {
@@ -4204,26 +4338,18 @@ pub fn selection_stroke_summary(doc: &Document) -> StrokeSummary {
     // gives `None` and reported "no stroke" for a group whose members all carry
     // one; a group whose members disagree is `Mixed`, the same answer those
     // members give when selected without the group around them.
+    // For Text / TextPath (TSPAN.md, Row 754), inspect every non-empty tspan's
+    // effective stroke so a text whose words carry differing strokes reports Mixed.
+    let (strokes, _) = selection_effective_strokes(doc);
     let mut first: Option<Option<Stroke>> = None;
-    let mut mixed = false;
-    for es in &doc.selection {
-        let Some(elem) = doc.get_element(&es.path) else { continue };
-        crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
-            if mixed {
-                return;
-            }
-            let stroke = leaf.stroke().copied();
-            match &first {
-                None => first = Some(stroke),
-                Some(prev) => {
-                    if *prev != stroke {
-                        mixed = true;
-                    }
+    for stroke in strokes {
+        match &first {
+            None => first = Some(stroke),
+            Some(prev) => {
+                if *prev != stroke {
+                    return StrokeSummary::Mixed;
                 }
             }
-        });
-        if mixed {
-            return StrokeSummary::Mixed;
         }
     }
     StrokeSummary::Uniform(first.unwrap_or(None))
@@ -10825,5 +10951,133 @@ mod ungroup_all_preservation_tests {
             "expected O(N) copied child slots in group for 400 shapes, got {}",
             g_large.1
         );
+    }
+
+    #[test]
+    fn tspan_stroke_summary_and_edits() {
+        use crate::geometry::element::{Arrowhead, Color, CommonProps, Element, Fill, LayerElem, LineCap, LineJoin, Stroke, TextElem};
+        use crate::geometry::tspan::{Tspan, TspanStroke};
+
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let green = Color::rgb(0.0, 1.0, 0.0);
+        let mut s_red_4_round = Stroke::new(red, 4.0);
+        s_red_4_round.linecap = LineCap::Round;
+        s_red_4_round.linejoin = LineJoin::Bevel;
+        let mut s_blue_4_butt = Stroke::new(blue, 4.0);
+        s_blue_4_butt.linecap = LineCap::Butt;
+        s_blue_4_butt.linejoin = LineJoin::Bevel;
+
+        let make_model = |parent_stroke: Option<Stroke>, tspans: Vec<Tspan>| {
+            let txt = Element::Text(TextElem {
+                x: 10.0, y: 20.0, width: 0.0, height: 0.0,
+                font_size: 16.0, font_family: "Arial".into(),
+                font_weight: "normal".into(), font_style: "normal".into(),
+                text_anchor: String::new(),
+                fill: Some(Fill::new(Color::BLACK)),
+                stroke: parent_stroke,
+                common: CommonProps::default(),
+                line_height: String::new(), letter_spacing: String::new(),
+                kerning: String::new(), text_decoration: String::new(),
+                text_transform: String::new(), font_variant: String::new(),
+                baseline_shift: String::new(), vertical_scale: String::new(),
+                horizontal_scale: String::new(), rotate: String::new(),
+                xml_lang: String::new(), aa_mode: String::new(),
+                tspans,
+            });
+            let layer = Element::Layer(LayerElem {
+                children: vec![Rc::new(txt)],
+                isolated_blending: false, knockout_group: false,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+                color: None,
+            });
+            let doc = Document {
+                layers: vec![layer],
+                selected_layer: 0,
+                selection: vec![ElementSelection::all(vec![0, 0])],
+                ..Document::default()
+            };
+            Model::new(doc, None)
+        };
+
+        // 1) Summary & property-by-property Stroke panel summary.
+        let m = make_model(
+            Some(s_red_4_round),
+            vec![
+                Tspan { id: 0, content: "A".into(), ..Tspan::default_tspan() },
+                Tspan { id: 1, content: "B".into(), stroke: Some(TspanStroke::Paint(s_blue_4_butt)), ..Tspan::default_tspan() },
+            ],
+        );
+        assert_eq!(selection_stroke_summary(m.document()), StrokeSummary::Mixed);
+        let ps = selection_stroke_panel_summary(m.document());
+        assert!(ps.has_any_stroke);
+        assert_eq!(ps.width, Some(4.0));
+        assert_eq!(ps.linecap, None);
+        assert_eq!(ps.linejoin, Some(LineJoin::Bevel));
+
+        // 2) Single-property edit: updates element & painted ranges, preserves explicit None.
+        let mut m2 = make_model(
+            Some(Stroke::new(red, 2.0)),
+            vec![
+                Tspan { id: 0, content: "A".into(), ..Tspan::default_tspan() },
+                Tspan { id: 1, content: "B".into(), stroke: Some(TspanStroke::Paint(Stroke::new(blue, 6.0))), ..Tspan::default_tspan() },
+                Tspan { id: 2, content: "C".into(), stroke: Some(TspanStroke::None), ..Tspan::default_tspan() },
+            ],
+        );
+        Controller::map_selection_stroke(&mut m2, |s| {
+            s.map(|mut st| { st.width = 5.0; st.start_arrow = Arrowhead::SimpleArrow; st })
+        });
+        let Element::Text(t2) = m2.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        assert_eq!(t2.stroke.unwrap().width, 5.0);
+        assert_eq!(t2.tspans.len(), 3);
+        assert_eq!(t2.tspans[0].stroke, None);
+        let Some(TspanStroke::Paint(b_st)) = t2.tspans[1].stroke else { panic!() };
+        assert_eq!(b_st.width, 5.0);
+        assert_eq!(b_st.color, blue);
+        assert_eq!(b_st.start_arrow, Arrowhead::None);
+        assert_eq!(t2.tspans[2].stroke, Some(TspanStroke::None));
+
+        // 3) Choosing stroke colour: returns explicit None to inherit, preserves
+        //    per-range widths, omits equal overrides, and merges.
+        let mut m3 = make_model(
+            Some(Stroke::new(red, 2.0)),
+            vec![
+                Tspan { id: 0, content: "A".into(), ..Tspan::default_tspan() },
+                Tspan { id: 1, content: "B".into(), stroke: Some(TspanStroke::Paint(Stroke::new(blue, 2.0))), ..Tspan::default_tspan() },
+                Tspan { id: 2, content: "C".into(), stroke: Some(TspanStroke::None), ..Tspan::default_tspan() },
+                Tspan { id: 3, content: "D".into(), stroke: Some(TspanStroke::Paint(Stroke::new(blue, 6.0))), ..Tspan::default_tspan() },
+            ],
+        );
+        Controller::map_selection_stroke_color(&mut m3, |s| {
+            Some(crate::interpreter::colour_host::recolor_stroke(s, green))
+        });
+        let Element::Text(t3) = m3.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        assert_eq!(t3.stroke, Some(Stroke::new(green, 2.0)));
+        assert_eq!(t3.tspans.len(), 2);
+        assert_eq!((t3.tspans[0].content.as_str(), t3.tspans[0].stroke), ("ABC", None));
+        assert_eq!((t3.tspans[1].content.as_str(), t3.tspans[1].stroke), ("D", Some(TspanStroke::Paint(Stroke::new(green, 6.0)))));
+
+        // 4) Choosing none clears element & every range and merges into one tspan.
+        Controller::set_selection_stroke(&mut m3, None);
+        let Element::Text(t3_none) = m3.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        assert_eq!(t3_none.stroke, None);
+        assert_eq!(t3_none.tspans.len(), 1);
+        assert_eq!((t3_none.tspans[0].content.as_str(), t3_none.tspans[0].stroke), ("ABCD", None));
+
+        // 5) edit_selection_color on stroke side acts per-range and preserves None.
+        let mut m4 = make_model(
+            Some(Stroke::new(red, 2.0)),
+            vec![
+                Tspan { id: 0, content: "A".into(), ..Tspan::default_tspan() },
+                Tspan { id: 1, content: "B".into(), stroke: Some(TspanStroke::Paint(Stroke::new(blue, 6.0))), ..Tspan::default_tspan() },
+                Tspan { id: 2, content: "C".into(), stroke: Some(TspanStroke::None), ..Tspan::default_tspan() },
+            ],
+        );
+        assert!(Controller::edit_selection_color(&mut m4, "fill_opacity", false, Some(0.4)));
+        let Element::Text(t4) = m4.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        assert_eq!(t4.stroke.unwrap().opacity, 0.4);
+        let Some(TspanStroke::Paint(b4)) = t4.tspans[1].stroke else { panic!() };
+        assert_eq!(b4.opacity, 0.4);
+        assert_eq!(t4.tspans[2].stroke, Some(TspanStroke::None));
     }
 }

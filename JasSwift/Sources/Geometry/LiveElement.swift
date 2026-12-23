@@ -2154,6 +2154,31 @@ public enum LiveVariant: Equatable {
         }
     }
 
+    public func mapStrokes(_ f: (Stroke) -> Stroke) -> LiveVariant {
+        switch self {
+        case .compoundShape(let cs):
+            var updated = cs
+            updated.stroke = cs.stroke.map(f)
+            return .compoundShape(updated)
+        case .reference(let r):
+            var updated = r
+            updated.stroke = r.stroke.map(f)
+            return .reference(updated)
+        case .recorded(let rec):
+            var updated = rec
+            updated.stroke = rec.stroke.map(f)
+            return .recorded(updated)
+        case .generated(let gen):
+            var updated = gen
+            updated.stroke = gen.stroke.map(f)
+            return .generated(updated)
+        case .transformed(let t):
+            var updated = t
+            updated.child = JasLib.mapElementStrokes(t.child, f)
+            return .transformed(updated)
+        }
+    }
+
     public func withStroke(_ stroke: Stroke?) -> LiveVariant {
         switch self {
         case .compoundShape(let cs):

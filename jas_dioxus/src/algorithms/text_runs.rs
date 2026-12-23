@@ -151,6 +151,8 @@ pub struct PathLetter<'a> {
     /// as the letter and the spacing after it.
     pub lines: Vec<(f64, f64)>,
     pub spacing: f64,
+    /// Index into `TextPathElem::tspans` for per-range stroke/decoration paint.
+    pub tspan: usize,
 }
 
 /// Type on a path as every renderer draws it (TYPE_TOOL.md, Type on a path): each
@@ -168,22 +170,22 @@ pub fn along_path<'a>(
     let spacing = path_spacing(e);
     let (mut out, mut at) = (vec![], e.start_offset * total);
     let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
-    let mut parts: Vec<(&crate::geometry::tspan::Tspan, &str, RunFace<'a>, Box<dyn Fn(&str) -> f64>)> = Vec::new();
-    for (t, text) in e.tspans.iter().zip(&shown) {
+    let mut parts: Vec<(usize, &crate::geometry::tspan::Tspan, &str, RunFace<'a>, Box<dyn Fn(&str) -> f64>)> = Vec::new();
+    for (ti, (t, text)) in e.tspans.iter().zip(&shown).enumerate() {
         if t.content.is_empty() { continue; }
         let face = over(base.clone(), t);
         let measure = measurer(&face)?;
-        parts.push((t, text.as_str(), face, measure));
+        parts.push((ti, t, text.as_str(), face, measure));
     }
     // What stands after each character, read over the whole text as the caret has it: a
     // mark that begins a range is still part of the letter before it, and virama-joined
     // clusters that a range's face shapes as one glyph take one spacing (Row 710).
     let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = parts
         .iter()
-        .map(|(_, text, _, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
+        .map(|(_, _, text, _, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
         .collect();
     let mut after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing).into_iter();
-    for (t, shown, face, measure) in &parts {
+    for (ti, t, shown, face, measure) in &parts {
         let lines = lines_worn(&e.text_decoration, t, face.size);
         let widths = letter_widths(shown, measure.as_ref());
         for (begins, letter) in crate::algorithms::text_layout::shaped_letters(shown, measure.as_ref()) {
@@ -195,7 +197,7 @@ pub fn along_path<'a>(
             if middle >= 0.0 {
                 let point = |t: f64| crate::geometry::measure::path_point_at_offset(&e.d, t);
                 let ((x, y), (x2, y2)) = (point(middle), point(((at + width) / total).min(1.0)));
-                out.push(PathLetter { text, face: face.clone(), x, y, angle: (y2 - y).atan2(x2 - x), width, lines: lines.clone(), spacing });
+                out.push(PathLetter { text, face: face.clone(), x, y, angle: (y2 - y).atan2(x2 - x), width, lines: lines.clone(), spacing, tspan: *ti });
             }
             at += width + spacing;
         }
@@ -326,6 +328,9 @@ pub struct Decoration {
     /// The fill paint for this decoration line (row 624: the declaring
     /// tspan's effective fill when `t.text_decoration.is_some()`, else `e.fill`).
     pub fill: Option<crate::geometry::element::Fill>,
+    /// The stroke paint for this decoration line (row 754: the declaring
+    /// tspan's effective stroke when `t.text_decoration.is_some()`, else `e.stroke`).
+    pub stroke: Option<crate::geometry::element::Stroke>,
 }
 
 /// Whether tspan `t` draws `kind`: its own tokens when it overrides (an
@@ -390,14 +395,14 @@ fn decorations(
             // decorated characters of one size, shift, and decoration fill; a
             // change of any starts a new piece, and a turned letter is a piece
             // of its own, its marks with it.
-            type Piece = (f64, f64, f64, f64, f64, Option<crate::geometry::element::Fill>);
+            type Piece = (f64, f64, f64, f64, f64, Option<crate::geometry::element::Fill>, Option<crate::geometry::element::Stroke>);
             let mut span: Option<Piece> = None;
             let close = |span: &mut Option<Piece>, out: &mut Vec<Decoration>| {
-                if let Some((x0, x1, size, rdy, angle, fill)) = span.take() {
+                if let Some((x0, x1, size, rdy, angle, fill, stroke)) = span.take() {
                     let origin_y = line.baseline_y + rdy;
                     out.push(Decoration {
                         kind, x0: x0 + shift, x1: x1 + shift, y: origin_y + place(kind, size),
-                        thickness: (size * 0.07).max(1.0), rotate: angle, origin_y, fill,
+                        thickness: (size * 0.07).max(1.0), rotate: angle, origin_y, fill, stroke,
                     });
                 }
             };
@@ -424,13 +429,21 @@ fn decorations(
                         }
                     },
                 );
+                let deco_stroke = t.map_or(e.stroke, |t| {
+                    let ts = &e.tspans[t];
+                    if ts.text_decoration.is_some() {
+                        ts.effective_stroke(&e.stroke)
+                    } else {
+                        e.stroke
+                    }
+                });
                 match &mut span {
-                    Some((_x0, x1, s, d, a, f)) if *a == angle && (angle == 0.0 || !begins[g.idx]) && *s == size && *d == rdy && *f == deco_fill => {
+                    Some((_x0, x1, s, d, a, f, st)) if *a == angle && (angle == 0.0 || !begins[g.idx]) && *s == size && *d == rdy && *f == deco_fill && *st == deco_stroke => {
                         *x1 = x1.max(g.right);
                     }
                     _ => {
                         close(&mut span, &mut out);
-                        span = Some((g.x, g.right, size, rdy, angle, deco_fill));
+                        span = Some((g.x, g.right, size, rdy, angle, deco_fill, deco_stroke));
                     }
                 }
             }

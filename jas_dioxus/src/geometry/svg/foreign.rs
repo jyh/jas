@@ -3086,6 +3086,7 @@ struct Run {
     bare: bool,
     keep_spaces: bool,
     at: Place,
+    font: f64,
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -3319,28 +3320,101 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
     Some(pitch)
 }
 
+const STROKE_PROPS: &[&str] = &[
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+];
+
+fn stroke_initial(prop: &str) -> Option<&'static str> {
+    match prop {
+        "stroke-width" => Some("1"),
+        "stroke-opacity" => Some("1"),
+        "stroke-linecap" => Some("butt"),
+        "stroke-linejoin" => Some("miter"),
+        "stroke-miterlimit" => Some("4"),
+        "stroke-dasharray" => Some("none"),
+        "stroke-dashoffset" => Some("0"),
+        _ => None,
+    }
+}
+
+fn stroke_key(paint: &HashMap<&'static str, String>) -> Option<[Option<String>; 8]> {
+    let st = paint.get("stroke")?;
+    if super::trim_svg_ws(st).eq_ignore_ascii_case("none") {
+        return None;
+    }
+    Some([
+        paint.get("stroke").cloned(),
+        paint.get("stroke-width").cloned(),
+        paint.get("stroke-opacity").cloned(),
+        paint.get("stroke-linecap").cloned(),
+        paint.get("stroke-linejoin").cloned(),
+        paint.get("stroke-miterlimit").cloned(),
+        paint.get("stroke-dasharray").cloned(),
+        paint.get("stroke-dashoffset").cloned(),
+    ])
+}
+
 /// Write the runs and everything they take from above as this app writes a text.
 fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let mut named = here.named.clone();
     // For foreign files: where every letter wears the same paint, lift it to
-    // the text element; where runs differ in fill, keep each differing run's
-    // fill (and fill-opacity) on its tspan. For our own saved files (`ours`),
+    // the text element; where runs differ in fill or stroke, keep each
+    // differing run's fill/stroke on its tspan. For our own saved files (`ours`),
     // keep the authored text and tspan paints verbatim so round-tripping never
-    // drops or moves a tspan's explicit fill override.
+    // drops or moves a tspan's explicit override.
     if !ours {
-        let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh));
-        if let Some(first) = paints.next() && paints.all(|p| p == first) {
-            for p in PAINT.iter().copied().chain(["color"]) {
-                match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+        let non_blank: Vec<HashMap<&'static str, String>> = runs
+            .iter()
+            .filter(|r| !r.text.trim().is_empty())
+            .map(|r| paint_of(&r.named, diagonal, r.font, here.root_font, here.root_vw, here.root_vh))
+            .collect();
+        if let Some(first) = non_blank.first() {
+            if non_blank[1..].iter().all(|p| p == first) {
+                for p in PAINT.iter().copied().chain(["color"]) {
+                    match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+                }
+            } else {
+                fn fill_key<'a>(p: &'a HashMap<&'static str, String>) -> (Option<&'a str>, Option<&'a str>) {
+                    let f = p.get("fill").map(String::as_str);
+                    let op = if f.is_some_and(|s| s.eq_ignore_ascii_case("none")) {
+                        None
+                    } else {
+                        p.get("fill-opacity").map(String::as_str)
+                    };
+                    (f, op)
+                }
+                let fk0 = fill_key(first);
+                if non_blank[1..].iter().all(|p| fill_key(p) == fk0) {
+                    for p in ["fill", "fill-opacity", "fill-rule"] {
+                        match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+                    }
+                }
+                let sk0 = stroke_key(first);
+                if non_blank[1..].iter().all(|p| stroke_key(p) == sk0) {
+                    if sk0.is_none() {
+                        for p in STROKE_PROPS {
+                            named.remove(*p);
+                        }
+                        if here.named.contains_key("stroke") {
+                            named.insert("stroke", "none".into());
+                        }
+                    } else {
+                        for p in STROKE_PROPS {
+                            match first.get(*p) { Some(v) => named.insert(*p, v.clone()), None => named.remove(*p) };
+                        }
+                    }
+                }
             }
         }
     }
     named.entry("fill").or_insert_with(|| BLACK.into());
     if !ours {
         let text_paint = paint_of(&named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+        let text_sk = stroke_key(&text_paint);
         for r in &mut runs {
-            let rp = paint_of(&r.named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+            let rp = paint_of(&r.named, diagonal, r.font, here.root_font, here.root_vw, here.root_vh);
             let same_fill = rp.get("fill") == text_paint.get("fill")
                 && rp.get("fill-opacity") == text_paint.get("fill-opacity");
             if same_fill {
@@ -3356,6 +3430,31 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                     }
                     _ => {
                         r.attrs.remove("fill-opacity");
+                    }
+                }
+                r.bare = false;
+            }
+            let r_sk = stroke_key(&rp);
+            if r_sk == text_sk {
+                for p in STROKE_PROPS {
+                    r.attrs.remove(*p);
+                }
+            } else if r_sk.is_none() {
+                for p in STROKE_PROPS {
+                    r.attrs.remove(*p);
+                }
+                r.attrs.insert("stroke".into(), "none".into());
+                r.bare = false;
+            } else {
+                for p in STROKE_PROPS {
+                    if let Some(v) = rp.get(*p) {
+                        r.attrs.insert((*p).into(), v.clone());
+                    } else if text_paint.contains_key(*p)
+                        && let Some(init) = stroke_initial(*p)
+                    {
+                        r.attrs.insert((*p).into(), init.into());
+                    } else {
+                        r.attrs.remove(*p);
                     }
                 }
                 r.bare = false;
@@ -3439,6 +3538,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                         bare: top.outer.is_none(),
                         keep_spaces: top.here.keep_spaces,
                         at: if letters { std::mem::take(next) } else { Place::default() },
+                        font: top.here.font,
                     });
                 }
                 "tspan" | "a" => {
@@ -3512,6 +3612,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                     bare: false,
                     keep_spaces: done.here.keep_spaces,
                     at: Place::default(),
+                    font: done.here.font,
                 });
             }
         }
