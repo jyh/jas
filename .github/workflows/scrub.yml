@@ -140,6 +140,8 @@ jobs:
       # The infrastructure-name gate (council 2026-10-07 ruling 3, "ratchet only") rides this
       # required job too, and proves it can fail before it is allowed to pass.
       - run: python scripts/check_infra_names.py --self-test
+      - name: prove what a pushed commit can carry past the hook (scripts/push_shapes_test.py, real pushes to scratch remotes)
+        run: python scripts/push_shapes_test.py
       - name: scan the pushed delta
         env:
           BEFORE: ${{ github.event.before }}
@@ -195,6 +197,10 @@ jobs:
           # to a baselined line of the same file is a verbatim move and passes; an edited line that
           # keeps a name is new). The same arm as the pre-push hook's ARM 4. Council 2026-10-07 ruling 3.
           python scripts/check_infra_names.py --range "$RANGE"
+          # The same commits one at a time, read from git's objects: the scans above read one net diff, and a clone without
+          # the hook, or a push with --no-verify, brings here what a diff does not show.
+          python .githooks/gate_scan.py push --trailers-gate scripts/check_commit_trailers.py \
+            --paths-gate scripts/check_private_paths.py --infra-gate scripts/check_infra_names.py "$RANGE"
       - name: tree ratchet -- residue the delta gate already fired on must not survive the next green
         run: |
           # A delta gate charges the commit that ADDS a private path; it cannot charge the tree
