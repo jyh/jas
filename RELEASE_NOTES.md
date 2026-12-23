@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — Degenerate SVG gradients: 1-stop, zero-vector/zero-radius (`pad`/`repeat`/`reflect`), and empty `objectBoundingBox` (every app)
+
+**Affects:** Saved SVG drawings filled or stroked with a standard `<linearGradient>` or `<radialGradient>` that has 0 stops, 1 stop, a zero-length vector (`x1 == x2 && y1 == y2`), a non-positive radius (`r <= 0`), a singular `gradientTransform`, or `objectBoundingBox` units on a flat shape (zero width or zero height).
+
+**What changed.** Previously, 1-stop and zero-length/zero-radius gradients were dropped or left unpainted, and `objectBoundingBox` gradients on flat shapes (such as horizontal/vertical `<line>` or `<path>` strokes) still tried to paint a gradient or placeholder black stroke. All three ports now share one standard-gradient reader across shapes and text matching Chrome 159:
+- Empty `objectBoundingBox` (`w <= 0 || h <= 0`) or singular `gradientTransform` (`|det| <= 1e-12`) cannot apply and falls back to any trailing `url(#id) <fallback>` colour (or `none` without fallback), while `userSpaceOnUse` still paints flat shapes.
+- 0-stop gradients paint as `none` (overriding any fallback colour).
+- 1-stop gradients paint as solid paint of that stop (combining `stop-opacity` and `fill-opacity`/`stroke-opacity`).
+- Zero-length linear vectors and `r <= 0` radial gradients paint as the last stop for `spreadMethod="pad"`, or the unpremultiplied per-channel average of the stop ramp over `[0, 1]` for `spreadMethod="repeat"` / `"reflect"`.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`gradient_one_stop_paints_solid_color`, `gradient_zero_length_vector_and_zero_radius_paint_last_stop`, `gradient_zero_vector_and_zero_radius_repeat_reflect_average_ramp`, `gradient_object_bbox_empty_shape_falls_back_while_user_space_paints`) across Python, Rust, and Swift; five horizontal-line stroke-gradient cases in `test_fixtures/paint/strokes.json` were updated from default `objectBoundingBox` to `gradientUnits="userSpaceOnUse"` to match SVG 2 and rows 58–60 beside them.
+
 ## 2026-12-23 — CSS `calc()` extensions, small/large/dynamic/logical viewport units, and XML `transform-origin` 3rd `calc()` refusal (every app)
 
 **Affects:** Saved SVG drawings using CSS `min()`, `max()`, `clamp()`, `-webkit-calc()`, `pi`/`e`/`infinity`/`-infinity`/`NaN` calc constants, `svw`/`svh`/`lvw`/`lvh`/`dvw`/`dvh`/`vi`/`vb` (and `svmin`/`svmax`/`svi`/`svb`/`lvmin`/`lvmax`/`lvi`/`lvb`/`dvmin`/`dvmax`/`dvi`/`dvb`) viewport units, unclosed `calc(`/`min(` at EOF of an attribute or `style`, division by zero in `calc()` expressions, or a 3rd `calc()` value in the XML `transform-origin` attribute.
