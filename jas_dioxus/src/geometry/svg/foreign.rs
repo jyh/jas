@@ -285,6 +285,7 @@ pub(super) fn eval_css_calc(
                 }
             }
         }
+        /// The caller has counted this function: its inside is no level more.
         fn parse_math_fn(&mut self, depth: usize) -> Option<(f64, CalcDim)> {
             if depth > 32 {
                 return None;
@@ -293,19 +294,19 @@ pub(super) fn eval_css_calc(
             self.pos += plen;
             match kind {
                 CalcFn::Calc => {
-                    let res = self.parse_expr(depth + 1)?;
+                    let res = self.parse_expr(depth)?;
                     if !self.close_paren_or_eof() {
                         return None;
                     }
                     Some(res)
                 }
                 CalcFn::Min | CalcFn::Max => {
-                    let (mut val, dim) = self.parse_expr(depth + 1)?;
+                    let (mut val, dim) = self.parse_expr(depth)?;
                     loop {
                         self.skip_ws();
                         if self.b.get(self.pos) == Some(&b',') {
                             self.pos += 1;
-                            let (v2, d2) = self.parse_expr(depth + 1)?;
+                            let (v2, d2) = self.parse_expr(depth)?;
                             if d2 != dim {
                                 return None;
                             }
@@ -328,13 +329,13 @@ pub(super) fn eval_css_calc(
                     Some((val, dim))
                 }
                 CalcFn::Clamp => {
-                    let (lo, dim) = self.parse_expr(depth + 1)?;
+                    let (lo, dim) = self.parse_expr(depth)?;
                     self.skip_ws();
                     if self.b.get(self.pos) != Some(&b',') {
                         return None;
                     }
                     self.pos += 1;
-                    let (mid, d_mid) = self.parse_expr(depth + 1)?;
+                    let (mid, d_mid) = self.parse_expr(depth)?;
                     if d_mid != dim {
                         return None;
                     }
@@ -343,7 +344,7 @@ pub(super) fn eval_css_calc(
                         return None;
                     }
                     self.pos += 1;
-                    let (hi, d_hi) = self.parse_expr(depth + 1)?;
+                    let (hi, d_hi) = self.parse_expr(depth)?;
                     if d_hi != dim {
                         return None;
                     }

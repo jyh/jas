@@ -4709,6 +4709,7 @@ def _eval_css_calc(
         return False
 
     def parse_math_fn(depth: int) -> tuple[float, int] | None:
+        # The caller has counted this function: its inside is no level more.
         if depth > 32:
             return None
         pref = _match_calc_fn_prefix(buf, pos[0])
@@ -4716,12 +4717,12 @@ def _eval_css_calc(
             return None
         pos[0] += len(pref)
         if pref in ("calc(", "-webkit-calc("):
-            res = parse_expr(depth + 1)
+            res = parse_expr(depth)
             if res is None or not close_paren_or_eof():
                 return None
             return res
         if pref in ("min(", "max("):
-            first = parse_expr(depth + 1)
+            first = parse_expr(depth)
             if first is None:
                 return None
             val, dim = first
@@ -4730,7 +4731,7 @@ def _eval_css_calc(
                 skip_ws()
                 if pos[0] < n and buf[pos[0]] == ",":
                     pos[0] += 1
-                    nxt = parse_expr(depth + 1)
+                    nxt = parse_expr(depth)
                     if nxt is None or nxt[1] != dim:
                         return None
                     if math.isnan(val) or math.isnan(nxt[0]):
@@ -4745,21 +4746,21 @@ def _eval_css_calc(
                 return None
             return (val, dim)
         # clamp(lo, v, hi) == max(lo, min(v, hi))
-        lo = parse_expr(depth + 1)
+        lo = parse_expr(depth)
         if lo is None:
             return None
         skip_ws()
         if pos[0] >= n or buf[pos[0]] != ",":
             return None
         pos[0] += 1
-        mid = parse_expr(depth + 1)
+        mid = parse_expr(depth)
         if mid is None or mid[1] != lo[1]:
             return None
         skip_ws()
         if pos[0] >= n or buf[pos[0]] != ",":
             return None
         pos[0] += 1
-        hi = parse_expr(depth + 1)
+        hi = parse_expr(depth)
         if hi is None or hi[1] != lo[1]:
             return None
         if not close_paren_or_eof():

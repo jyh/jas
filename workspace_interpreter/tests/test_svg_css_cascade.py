@@ -22,7 +22,7 @@ def test_svg_css_cascade_corpus():
 
 
 def test_svg_css_geometry_corpus():
-    _each_twin(GEOMETRY_PATH, 129)
+    _each_twin(GEOMETRY_PATH, 130)
 
 
 def test_svg_spellings_corpus():

@@ -382,21 +382,22 @@ func evalCssCalc(
             return nil
         }
     }
+    /// The caller has counted this function: its inside is no level more.
     func parseMathFn(_ depth: Int) -> (Double, CalcDim)? {
         if depth > 32 { return nil }
         guard let (kind, plen) = matchCalcFnPrefix(b, pos) else { return nil }
         pos += plen
         switch kind {
         case .calc:
-            guard let res = parseExpr(depth + 1), closeParenOrEof() else { return nil }
+            guard let res = parseExpr(depth), closeParenOrEof() else { return nil }
             return res
         case .min, .max:
-            guard var (val, dim) = parseExpr(depth + 1) else { return nil }
+            guard var (val, dim) = parseExpr(depth) else { return nil }
             while true {
                 skipWs()
                 if pos < n && b[pos] == 44 {
                     pos += 1
-                    guard let (v2, d2) = parseExpr(depth + 1), d2 == dim else { return nil }
+                    guard let (v2, d2) = parseExpr(depth), d2 == dim else { return nil }
                     if val.isNaN || v2.isNaN {
                         val = .nan
                     } else if kind == .min {
@@ -411,15 +412,15 @@ func evalCssCalc(
             guard closeParenOrEof() else { return nil }
             return (val, dim)
         case .clamp:
-            guard let (lo, dim) = parseExpr(depth + 1) else { return nil }
+            guard let (lo, dim) = parseExpr(depth) else { return nil }
             skipWs()
             guard pos < n && b[pos] == 44 else { return nil }
             pos += 1
-            guard let (mid, dMid) = parseExpr(depth + 1), dMid == dim else { return nil }
+            guard let (mid, dMid) = parseExpr(depth), dMid == dim else { return nil }
             skipWs()
             guard pos < n && b[pos] == 44 else { return nil }
             pos += 1
-            guard let (hi, dHi) = parseExpr(depth + 1), dHi == dim else { return nil }
+            guard let (hi, dHi) = parseExpr(depth), dHi == dim else { return nil }
             guard closeParenOrEof() else { return nil }
             let val: Double
             if lo.isNaN || mid.isNaN || hi.isNaN {
