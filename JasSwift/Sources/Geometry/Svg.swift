@@ -723,11 +723,28 @@ private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?)
     return inherited
 }
 
-private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (Color, Double) {
-    let t = (raw ?? "black").trimmingCharacters(in: .whitespacesAndNewlines)
-    let low = t.lowercased()
-    if low == "transparent" { return (.black, 0) }
-    if low == "currentcolor" { return current ?? (.black, 1) }
+private func nodeStopOpacity(_ node: XMLElement, _ parentSo: Double) -> Double {
+    guard let raw = node.attribute(forName: "stop-opacity")?.stringValue else { return 1.0 }
+    let t = trimSvgWs(raw)
+    if t.utf8.allSatisfy({ $0 < 128 }) {
+        let low = t.lowercased()
+        if low == "inherit" { return parentSo }
+        if low == "initial" || low == "unset" || low == "revert" { return 1.0 }
+    }
+    if let v = parseCssAlpha(t) { return min(max(v, 0.0), 1.0) }
+    return 1.0
+}
+
+private func nodeStopColor(_ node: XMLElement, _ parentSc: (Color, Double), _ current: (Color, Double)?) -> (Color, Double) {
+    guard let raw = node.attribute(forName: "stop-color")?.stringValue else { return (.black, 1) }
+    let t = trimSvgWs(raw)
+    if t.utf8.allSatisfy({ $0 < 128 }) {
+        let low = t.lowercased()
+        if low == "inherit" { return parentSc }
+        if low == "initial" || low == "unset" || low == "revert" { return (.black, 1) }
+        if low == "transparent" { return (.black, 0) }
+        if low == "currentcolor" { return current ?? (.black, 1) }
+    }
     if let c = parseColorOpt(t) {
         let (r, g, b, a) = c.toRgba()
         return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
@@ -740,9 +757,12 @@ func collectStdGradients(
     inheritedColor: (Color, Double)? = nil,
     into out: inout [String: StdGradientDef]
 ) {
-    var stack: [(XMLElement, (Color, Double)?)] = [(root, inheritedColor)]
-    while let (node, parentColor) = stack.popLast() {
+    let blackStop: (Color, Double) = (.black, 1)
+    var stack: [(XMLElement, (Color, Double)?, Double, (Color, Double))] = [(root, inheritedColor, 1.0, blackStop)]
+    while let (node, parentColor, parentSo, parentSc) = stack.popLast() {
         let hereColor = nodeCurrentColor(node, parentColor)
+        let hereSo = nodeStopOpacity(node, parentSo)
+        let hereSc = nodeStopColor(node, parentSc, hereColor)
         let tag = node.localName ?? ""
         if tag == "linearGradient" || tag == "radialGradient",
            let id = node.said("id") {
@@ -754,9 +774,9 @@ func collectStdGradients(
                 let off = max(min(max(parseSvgNumberOrPct(raw) ?? 0, 0), 1), prevOff)
                 prevOff = off
                 let stopCur = nodeCurrentColor(c, hereColor)
-                let (color, colorAlpha) = resolveStopColor(c.attribute(forName: "stop-color")?.stringValue, stopCur)
-                let so = c.attribute(forName: "stop-opacity")?.stringValue.flatMap(parseCssAlpha) ?? 1.0
-                let opacity = min(max(so, 0), 1) * colorAlpha
+                let (color, colorAlpha) = nodeStopColor(c, hereSc, stopCur)
+                let so = nodeStopOpacity(c, hereSo)
+                let opacity = so * colorAlpha
                 rawColors.append(color)
                 stops.append(GradientStop(color: "#" + color.toHex(), opacity: opacity * 100,
                                           location: off * 100, midpointToNext: 50))
@@ -770,7 +790,7 @@ func collectStdGradients(
         if let kids = node.children {
             for child in kids.reversed() {
                 if let c = child as? XMLElement {
-                    stack.append((c, hereColor))
+                    stack.append((c, hereColor, hereSo, hereSc))
                 }
             }
         }
@@ -821,18 +841,98 @@ func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     found = resolved
 }
 
+/// Parse a leading CSS `url(...)` token (case-insensitive, quoted or unquoted)
+/// over UTF-8 bytes. Returns `(urlHead, rawUrl, fallbackRest)` or `nil`.
+func splitPaintUrl(_ v: String) -> (head: String, rawUrl: String, rest: String)? {
+    let t = trimSvgWs(v)
+    let b = Array(t.utf8)
+    let n = b.count
+    guard n >= 5,
+          (b[0] | 0x20) == UInt8(ascii: "u"),
+          (b[1] | 0x20) == UInt8(ascii: "r"),
+          (b[2] | 0x20) == UInt8(ascii: "l"),
+          b[3] == UInt8(ascii: "(") else { return nil }
+    func isWs(_ c: UInt8) -> Bool {
+        c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C
+    }
+    var i = 4
+    while i < n && isWs(b[i]) { i += 1 }
+    guard i < n else { return nil }
+    let rawUrl: String
+    let closeIdx: Int
+    if b[i] == UInt8(ascii: "'") || b[i] == UInt8(ascii: "\"") {
+        let q = b[i]
+        i += 1
+        var outBytes: [UInt8] = []
+        var closed = false
+        while i < n {
+            let byte = b[i]
+            if byte == q {
+                i += 1
+                closed = true
+                break
+            }
+            if byte == UInt8(ascii: "\\") {
+                if i + 1 >= n { return nil }
+                let nxt = b[i + 1]
+                if nxt == 0x0D && i + 2 < n && b[i + 2] == 0x0A {
+                    i += 3
+                } else if nxt == 0x0A || nxt == 0x0D || nxt == 0x0C {
+                    i += 2
+                } else {
+                    outBytes.append(nxt)
+                    i += 2
+                    while i < n && (b[i] & 0xC0) == 0x80 {
+                        outBytes.append(b[i])
+                        i += 1
+                    }
+                }
+            } else if byte == 0x0A || byte == 0x0D || byte == 0x0C {
+                return nil
+            } else {
+                outBytes.append(byte)
+                i += 1
+            }
+        }
+        guard closed else { return nil }
+        while i < n && isWs(b[i]) { i += 1 }
+        guard i < n && b[i] == UInt8(ascii: ")") else { return nil }
+        rawUrl = String(decoding: outBytes, as: UTF8.self)
+        closeIdx = i
+    } else {
+        let start = i
+        while i < n && b[i] != UInt8(ascii: ")") && !isWs(b[i]) {
+            if b[i] == UInt8(ascii: "'") || b[i] == UInt8(ascii: "\"") || b[i] == UInt8(ascii: "(") {
+                return nil
+            }
+            if b[i] == UInt8(ascii: "\\") && i + 1 < n {
+                i += 2
+                while i < n && (b[i] & 0xC0) == 0x80 { i += 1 }
+            } else {
+                i += 1
+            }
+        }
+        rawUrl = String(decoding: b[start..<i], as: UTF8.self)
+        while i < n && isWs(b[i]) { i += 1 }
+        guard i < n && b[i] == UInt8(ascii: ")") else { return nil }
+        closeIdx = i
+    }
+    let head = String(decoding: b[...closeIdx], as: UTF8.self)
+    let rest = trimSvgWs(String(decoding: b[(closeIdx + 1)...], as: UTF8.self))
+    return (head, rawUrl, rest)
+}
+
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
 private func paintUrlId(_ v: String) -> String? {
-    let t = v.trimmingCharacters(in: .whitespaces)
-    guard t.hasPrefix("url("), let close = t.firstIndex(of: ")") else { return nil }
-    let inner = t[t.index(t.startIndex, offsetBy: 4)..<close].trimmingCharacters(in: .whitespaces)
-    return inner.hasPrefix("#") ? String(inner.dropFirst()) : nil
+    guard let sp = splitPaintUrl(v) else { return nil }
+    let bytes = Array(sp.rawUrl.utf8)
+    guard bytes.first == UInt8(ascii: "#") else { return nil }
+    return String(decoding: bytes.dropFirst(), as: UTF8.self)
 }
 
 /// What follows `url(#id)` in a paint value: SVG's fallback paint.
 private func paintFallback(_ v: String) -> String {
-    guard let close = v.firstIndex(of: ")") else { return "" }
-    return v[v.index(after: close)...].trimmingCharacters(in: .whitespaces)
+    splitPaintUrl(v)?.rest ?? ""
 }
 
 /// The box each element kind resolves its gradients on, as the painter does
@@ -2581,15 +2681,19 @@ func isValidSvgColorValue(_ s: String) -> Bool {
 
 /// Whether `s` is a valid SVG `fill`/`stroke` paint value.
 func isValidSvgPaintValue(_ s: String) -> Bool {
-    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    let t = trimSvgWs(s)
     let low = t.lowercased()
     if low == "none" || low == "transparent" || low == "currentcolor" { return true }
-    if low.hasPrefix("url(") {
-        guard let close = t.firstIndex(of: ")") else { return false }
-        let rest = t[t.index(after: close)...].trimmingCharacters(in: .whitespacesAndNewlines)
-        if rest.isEmpty { return true }
-        let rlow = rest.lowercased()
-        return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(rest) != nil
+    let tb = Array(t.utf8)
+    if tb.count >= 4,
+       (tb[0] | 0x20) == UInt8(ascii: "u"),
+       (tb[1] | 0x20) == UInt8(ascii: "r"),
+       (tb[2] | 0x20) == UInt8(ascii: "l"),
+       tb[3] == UInt8(ascii: "(") {
+        guard let sp = splitPaintUrl(t) else { return false }
+        if sp.rest.isEmpty { return true }
+        let rlow = sp.rest.lowercased()
+        return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(sp.rest) != nil
     }
     return parseColorOpt(t) != nil
 }
@@ -8033,10 +8137,15 @@ private let unreadEmbeddedTags: Set<String> = ["foreignObject", "video", "audio"
 private let unreadAnimationTags: Set<String> = ["animate", "animateTransform", "animateMotion", "set"]
 
 private func unreadExtractUrlId(_ val: String) -> String? {
-    let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = trimSvgWs(val)
     if trimmed.isEmpty || trimmed.lowercased() == "none" { return nil }
     let lower = trimmed.lowercased()
     guard let r = lower.range(of: "url(") else { return nil }
+    let urlStart = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.lowerBound))
+    if let sp = splitPaintUrl(String(trimmed[urlStart...])) {
+        let bytes = Array(sp.rawUrl.utf8)
+        return bytes.first == UInt8(ascii: "#") ? String(decoding: bytes.dropFirst(), as: UTF8.self) : nil
+    }
     let startIdx = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.upperBound))
     let rest = trimmed[startIdx...]
     guard let closeIdx = rest.firstIndex(of: ")") else { return nil }

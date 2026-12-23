@@ -1877,17 +1877,82 @@ def _is_valid_color_value(s: str) -> bool:
     return _parse_color_opt(s) is not None
 
 
+def _split_paint_url(v: str) -> tuple[str, str, str] | None:
+    """Parse a leading CSS `url(...)` token (case-insensitive, quoted or unquoted).
+    Returns `(url_head, raw_url, fallback_rest)` or `None` when not a valid `url(...)`."""
+    t = _trim_svg_ws(v)
+    n = len(t)
+    if n < 5 or not (t[:4].isascii() and t[:4].lower() == "url("):
+        return None
+    i = 4
+    while i < n and t[i] in _SVG_WS:
+        i += 1
+    if i >= n:
+        return None
+    if t[i] in ("'", '"'):
+        q = t[i]
+        i += 1
+        buf: list[str] = []
+        closed = False
+        while i < n:
+            ch = t[i]
+            if ch == q:
+                i += 1
+                closed = True
+                break
+            if ch == "\\":
+                if i + 1 >= n:
+                    return None
+                nxt = t[i + 1]
+                if nxt == "\r" and i + 2 < n and t[i + 2] == "\n":
+                    i += 3
+                elif nxt in ("\n", "\r", "\x0c"):
+                    i += 2
+                else:
+                    buf.append(nxt)
+                    i += 2
+            elif ch in ("\n", "\r", "\x0c"):
+                return None
+            else:
+                buf.append(ch)
+                i += 1
+        if not closed:
+            return None
+        while i < n and t[i] in _SVG_WS:
+            i += 1
+        if i >= n or t[i] != ")":
+            return None
+        raw_url = "".join(buf)
+        close_idx = i
+    else:
+        start = i
+        while i < n and t[i] != ")" and t[i] not in _SVG_WS:
+            if t[i] in ("'", '"', "("):
+                return None
+            if t[i] == "\\" and i + 1 < n:
+                i += 2
+            else:
+                i += 1
+        raw_url = t[start:i]
+        while i < n and t[i] in _SVG_WS:
+            i += 1
+        if i >= n or t[i] != ")":
+            return None
+        close_idx = i
+    return (t[:close_idx + 1], raw_url, _trim_svg_ws(t[close_idx + 1:]))
+
+
 def _is_valid_paint_value(s: str) -> bool:
     """Whether ``s`` is a valid SVG ``fill``/``stroke`` paint value."""
-    t = s.strip()
+    t = _trim_svg_ws(s)
     low = t.lower()
     if low in ("none", "transparent", "currentcolor"):
         return True
-    if low.startswith("url("):
-        close = t.find(")")
-        if close < 0:
+    if len(t) >= 4 and t[:4].isascii() and t[:4].lower() == "url(":
+        sp = _split_paint_url(t)
+        if sp is None:
             return False
-        rest = t[close + 1:].strip()
+        rest = sp[2]
         if not rest:
             return True
         rlow = rest.lower()
@@ -1943,11 +2008,13 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
 def _paint_current_color_url(val: str) -> str | None:
     """The part of a paint before ``currentColor``: ``""`` for the word alone,
     ``url(#id)`` where it is the fallback, ``None`` where it is not said."""
-    head, word = val.strip()[:-12], val.strip()[-12:]
-    if word.lower() != "currentcolor":
-        return None
-    head = head.strip()
-    return head if not head or (head.lower().startswith("url(") and head.find(")") == len(head) - 1) else None
+    t = _trim_svg_ws(val)
+    if t.isascii() and t.lower() == "currentcolor":
+        return ""
+    sp = _split_paint_url(t)
+    if sp is not None and sp[2].isascii() and sp[2].lower() == "currentcolor":
+        return sp[0]
+    return None
 
 
 def _paint_uses_current_color(val: str) -> bool:
@@ -2219,21 +2286,16 @@ def _root_viewport_pt(root: ET.Element) -> tuple[float, float]:
 
 
 def _paint_url_id(v: str) -> str | None:
-    t = v.strip()
-    if not t.startswith("url("):
+    sp = _split_paint_url(v)
+    if sp is None:
         return None
-    close = t.find(")")
-    if close < 0:
-        return None
-    inner = t[4:close].strip()
-    return inner[1:] if inner.startswith("#") else None
+    raw_url = sp[1]
+    return raw_url[1:] if raw_url.startswith("#") else None
 
 
 def _paint_fallback(v: str) -> str:
-    close = v.find(")")
-    if close < 0:
-        return ""
-    return v[close + 1:].strip()
+    sp = _split_paint_url(v)
+    return sp[2] if sp is not None else ""
 
 
 def _inline_style_map(node: ET.Element) -> dict[str, str]:
@@ -2290,15 +2352,63 @@ def _rgb_to_hex(r: float, g: float, b: float) -> str:
     return f"#{ri:02x}{gi:02x}{bi:02x}"
 
 
+def _node_stop_opacity(node: ET.Element, parent_so: float) -> float:
+    styles = _inline_style_map(node)
+    for raw in (styles.get("stop-opacity"), node.get("stop-opacity")):
+        if raw is None:
+            continue
+        t = _trim_svg_ws(raw)
+        low = t.lower() if t.isascii() else ""
+        if low == "inherit":
+            return parent_so
+        if low in ("initial", "unset", "revert"):
+            return 1.0
+        v = _parse_css_alpha(t)
+        if v is not None:
+            return min(max(v, 0.0), 1.0)
+    return 1.0
+
+
+def _node_stop_color(
+    node: ET.Element,
+    parent_sc: tuple[RgbColor, float],
+    current: tuple[RgbColor, float] | None,
+) -> tuple[RgbColor, float]:
+    styles = _inline_style_map(node)
+    for raw in (styles.get("stop-color"), node.get("stop-color")):
+        if raw is None:
+            continue
+        t = _trim_svg_ws(raw)
+        low = t.lower() if t.isascii() else ""
+        if low == "inherit":
+            return parent_sc
+        if low in ("initial", "unset", "revert"):
+            return (RgbColor(0.0, 0.0, 0.0), 1.0)
+        if low == "transparent":
+            return (RgbColor(0.0, 0.0, 0.0), 0.0)
+        if low == "currentcolor":
+            return current if current is not None else (RgbColor(0.0, 0.0, 0.0), 1.0)
+        c = _parse_color_opt(t)
+        if c is not None:
+            r, g, b, a = c.to_rgba()
+            return (RgbColor(r, g, b), min(max(a, 0.0), 1.0))
+    return (RgbColor(0.0, 0.0, 0.0), 1.0)
+
+
 def _collect_std_gradients(
     root: ET.Element,
     init_color: tuple[RgbColor, float] | None,
     out: dict[str, dict],
 ) -> None:
-    stack: list[tuple[ET.Element, tuple[RgbColor, float] | None]] = [(root, init_color)]
+    black_stop = (RgbColor(0.0, 0.0, 0.0), 1.0)
+    stack: list[tuple[ET.Element, tuple[RgbColor, float] | None, float, tuple[RgbColor, float]]] = [
+        (root, init_color, 1.0, black_stop)
+    ]
     while stack:
-        node, inherited_color = stack.pop()
+        node, inherited_color, parent_so, parent_sc = stack.pop()
         here_color = _node_current_color_rgb(node, inherited_color)
+        here_so = _node_stop_opacity(node, parent_so)
+        here_sc = _node_stop_color(node, parent_sc, here_color)
         tag = _strip_ns(node.tag)
         if tag in ("linearGradient", "radialGradient"):
             gid = node.get("id")
@@ -2313,14 +2423,10 @@ def _collect_std_gradients(
                     off = max(min(max(off if off is not None else 0.0, 0.0), 1.0), prev_off)
                     prev_off = off
                     stop_cur = _node_current_color_rgb(c, here_color)
-                    c_style = _inline_style_map(c)
-                    sc_raw = c_style.get("stop-color", c.get("stop-color"))
-                    so = _parse_css_alpha(c_style["stop-opacity"]) if "stop-opacity" in c_style else None
-                    if so is None and c.get("stop-opacity") is not None:
-                        so = _parse_css_alpha(c.get("stop-opacity") or "")
-                    col, col_alpha = _resolve_stop_color(sc_raw, stop_cur)
+                    col, col_alpha = _node_stop_color(c, here_sc, stop_cur)
+                    so = _node_stop_opacity(c, here_so)
                     r, g, b, _ = col.to_rgba()
-                    op = (min(max(so, 0.0), 1.0) if so is not None else 1.0) * col_alpha
+                    op = so * col_alpha
                     raw_colors.append(RgbColor(r, g, b))
                     stops.append(GradientStop(
                         color=_rgb_to_hex(r, g, b),
@@ -2343,7 +2449,7 @@ def _collect_std_gradients(
                 }
         children = list(node)
         for child in reversed(children):
-            stack.append((child, here_color))
+            stack.append((child, here_color, here_so, here_sc))
 
 
 def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
@@ -9978,15 +10084,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
             norm = _normalize_css_presentation_value(p, vs, allow_css_wide=False, is_css=False)
             if norm is None:
                 continue
-            if p in ("fill", "stroke"):
-                if norm.lower().startswith("url("):
-                    here.named[p] = norm.replace('"', "").replace("'", "")
-                else:
-                    here.named[p] = norm
-            elif norm.startswith("url("):
-                here.named[p] = norm.replace('"', "").replace("'", "")
-            else:
-                here.named[p] = norm
+            here.named[p] = norm
     raw_ls = node.attrib.get("letter-spacing")
     if raw_ls is not None:
         ls_s = _trim_svg_ws(raw_ls)
@@ -11454,12 +11552,15 @@ _UNREAD_EMBEDDED_TAGS = frozenset({"foreignObject", "video", "audio"})
 
 
 def _unread_extract_url_id(val: str) -> str | None:
-    low = val.strip()
+    low = _trim_svg_ws(val)
     if not low or low.lower() == "none":
         return None
     idx = low.lower().find("url(")
     if idx < 0:
         return None
+    sp = _split_paint_url(low[idx:])
+    if sp is not None:
+        return sp[1][1:] if sp[1].startswith("#") else None
     rest = low[idx + 4:]
     end = rest.find(")")
     if end < 0:

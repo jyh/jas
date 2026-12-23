@@ -818,8 +818,41 @@ fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option
     parse_color(raw).map(color_rgb_alpha).or(inherited)
 }
 
-fn resolve_stop_color(raw: Option<&str>, current: Option<(Color, f64)>) -> (Color, f64) {
-    let s = raw.map(str::trim).unwrap_or("black");
+fn node_stop_opacity(node: &XmlNode, parent_so: f64) -> f64 {
+    let Some(raw) = node.attrs.get("stop-opacity") else {
+        return 1.0;
+    };
+    let t = trim_svg_ws(raw);
+    if t.eq_ignore_ascii_case("inherit") {
+        return parent_so;
+    }
+    if t.eq_ignore_ascii_case("initial")
+        || t.eq_ignore_ascii_case("unset")
+        || t.eq_ignore_ascii_case("revert")
+    {
+        return 1.0;
+    }
+    parse_css_alpha(t).map(|v| v.clamp(0.0, 1.0)).unwrap_or(1.0)
+}
+
+fn node_stop_color(
+    node: &XmlNode,
+    parent_sc: (Color, f64),
+    current: Option<(Color, f64)>,
+) -> (Color, f64) {
+    let Some(raw) = node.attrs.get("stop-color") else {
+        return (Color::BLACK, 1.0);
+    };
+    let s = trim_svg_ws(raw);
+    if s.eq_ignore_ascii_case("inherit") {
+        return parent_sc;
+    }
+    if s.eq_ignore_ascii_case("initial")
+        || s.eq_ignore_ascii_case("unset")
+        || s.eq_ignore_ascii_case("revert")
+    {
+        return (Color::BLACK, 1.0);
+    }
     if s.eq_ignore_ascii_case("transparent") {
         return (Color::BLACK, 0.0);
     }
@@ -834,9 +867,13 @@ fn collect_std_gradients(
     init_color: Option<(Color, f64)>,
     out: &mut HashMap<String, StdGradientDef>,
 ) {
-    let mut stack: Vec<(&XmlNode, Option<(Color, f64)>)> = vec![(root, init_color)];
-    while let Some((node, inherited_color)) = stack.pop() {
+    let black_stop = (Color::BLACK, 1.0);
+    let mut stack: Vec<(&XmlNode, Option<(Color, f64)>, f64, (Color, f64))> =
+        vec![(root, init_color, 1.0, black_stop)];
+    while let Some((node, inherited_color, parent_so, parent_sc)) = stack.pop() {
         let here_color = node_current_color(node, inherited_color);
+        let here_so = node_stop_opacity(node, parent_so);
+        let here_sc = node_stop_color(node, parent_sc, here_color);
         let tag = strip_ns(&node.tag);
         if tag == "linearGradient" || tag == "radialGradient" {
             if let Some(id) = node.attrs.get("id") {
@@ -848,14 +885,8 @@ fn collect_std_gradients(
                         let offset = parse_svg_number_or_pct(raw).unwrap_or(0.0).clamp(0.0, 1.0).max(prev_off);
                         prev_off = offset;
                         let stop_cur = node_current_color(c, here_color);
-                        let (color, color_alpha) = resolve_stop_color(
-                            c.attrs.get("stop-color").map(String::as_str),
-                            stop_cur,
-                        );
-                        let opacity = c.attrs.get("stop-opacity")
-                            .and_then(|v| parse_css_alpha(v))
-                            .unwrap_or(1.0)
-                            .clamp(0.0, 1.0) * color_alpha;
+                        let (color, color_alpha) = node_stop_color(c, here_sc, stop_cur);
+                        let opacity = node_stop_opacity(c, here_so) * color_alpha;
                         GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
                                        midpoint_to_next: 50.0 }
                     })
@@ -869,16 +900,105 @@ fn collect_std_gradients(
             }
         }
         for c in node.children.iter().rev() {
-            stack.push((c, here_color));
+            stack.push((c, here_color, here_so, here_sc));
         }
     }
 }
 
+/// Parse a leading CSS `url(...)` token (case-insensitive, quoted or unquoted).
+/// Returns `(url_head, raw_url, fallback_rest)` or `None`.
+pub(super) fn split_paint_url(v: &str) -> Option<(&str, String, &str)> {
+    let t = trim_svg_ws(v);
+    let b = t.as_bytes();
+    let n = b.len();
+    if n < 5 || !b[..4].eq_ignore_ascii_case(b"url(") {
+        return None;
+    }
+    let mut i = 4;
+    while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+        i += 1;
+    }
+    if i >= n {
+        return None;
+    }
+    let (raw_url, close_idx) = if matches!(b[i], b'\'' | b'"') {
+        let q = b[i];
+        i += 1;
+        let mut buf = String::new();
+        let mut closed = false;
+        while i < n {
+            let byte = b[i];
+            if byte == q {
+                i += 1;
+                closed = true;
+                break;
+            }
+            if byte == b'\\' {
+                if i + 1 >= n {
+                    return None;
+                }
+                let nxt = b[i + 1];
+                if nxt == b'\r' && i + 2 < n && b[i + 2] == b'\n' {
+                    i += 3;
+                } else if matches!(nxt, b'\n' | b'\r' | 0x0C) {
+                    i += 2;
+                } else {
+                    let ch = t[i + 1..].chars().next()?;
+                    buf.push(ch);
+                    i += 1 + ch.len_utf8();
+                }
+            } else if matches!(byte, b'\n' | b'\r' | 0x0C) {
+                return None;
+            } else {
+                let ch = t[i..].chars().next()?;
+                buf.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        if !closed {
+            return None;
+        }
+        while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+            i += 1;
+        }
+        if i >= n || b[i] != b')' {
+            return None;
+        }
+        (buf, i)
+    } else {
+        let start = i;
+        while i < n && b[i] != b')' && !matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+            if matches!(b[i], b'\'' | b'"' | b'(') {
+                return None;
+            }
+            if b[i] == b'\\' && i + 1 < n {
+                let ch = t[i + 1..].chars().next()?;
+                i += 1 + ch.len_utf8();
+            } else {
+                let ch = t[i..].chars().next()?;
+                i += ch.len_utf8();
+            }
+        }
+        let raw = t[start..i].to_string();
+        while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+            i += 1;
+        }
+        if i >= n || b[i] != b')' {
+            return None;
+        }
+        (raw, i)
+    };
+    Some((&t[..=close_idx], raw_url, trim_svg_ws(&t[close_idx + 1..])))
+}
+
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
-fn paint_url_id(v: &str) -> Option<&str> {
-    let rest = v.trim().strip_prefix("url(")?;
-    let end = rest.find(')')?;
-    rest[..end].trim().strip_prefix('#')
+fn paint_url_id(v: &str) -> Option<String> {
+    let (_, raw_url, _) = split_paint_url(v)?;
+    raw_url.strip_prefix('#').map(|s| s.to_string())
+}
+
+fn paint_fallback(v: &str) -> &str {
+    split_paint_url(v).map(|(_, _, rest)| rest).unwrap_or("")
 }
 
 /// A standard gradient as the jas gradient that PAINTS THE SAME RAMP on
@@ -1676,7 +1796,7 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
     let standard = |key: &str, elem: &Element, text_no_slot: bool| -> Option<(StdGradientPaint, &str)> {
         let raw = node.attrs.get(key)?;
         let id = paint_url_id(raw)?;
-        let def = STD_GRADIENTS.with(|c| c.borrow().get(id).cloned())?;
+        let def = STD_GRADIENTS.with(|c| c.borrow().get(id.as_str()).cloned())?;
         if text_no_slot {
             return Some((resolve_std_gradient(&def, None, false), raw.as_str()));
         }
@@ -1720,7 +1840,7 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
                 elem = crate::geometry::element::with_stroke(&elem, None);
             }
             StdGradientPaint::Fallback => {
-                let fb = raw.find(')').map(|end| raw[end + 1..].trim()).unwrap_or("");
+                let fb = paint_fallback(raw);
                 let has_fb = !fb.is_empty() && !fb.eq_ignore_ascii_case("none") && parse_color(fb).is_some();
                 if !has_fb {
                     elem = crate::geometry::element::with_stroke(&elem, None);
@@ -4372,8 +4492,7 @@ pub(super) fn is_valid_paint_value(s: &str) -> bool {
         return true;
     }
     if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
-        let Some(close) = t.find(')') else { return false };
-        let rest = t[close + 1..].trim();
+        let Some((_, _, rest)) = split_paint_url(t) else { return false };
         return rest.is_empty()
             || rest.eq_ignore_ascii_case("none")
             || rest.eq_ignore_ascii_case("transparent")
@@ -4392,7 +4511,7 @@ fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
         return None;
     }
     if let Some(gid) = paint_url_id(val)
-        && let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid).cloned())
+        && let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid.as_str()).cloned())
     {
         match resolve_std_gradient(&def, None, false) {
             StdGradientPaint::Solid(color, stop_alpha) | StdGradientPaint::FirstStop(color, stop_alpha) => {
@@ -4415,7 +4534,7 @@ fn parse_fill(node: &XmlNode) -> Option<Fill> {
     // `url(#g) <colour>`: the colour is SVG's fallback paint and is the
     // element's own fill; a bare `url(#g)` has none (I1b-2).
     let val = match paint_url_id(val) {
-        Some(_) => val[val.find(')')? + 1..].trim(),
+        Some(_) => paint_fallback(val),
         None => val.as_str(),
     };
     Some(Fill { color: parse_color(val)?, opacity })
@@ -4430,7 +4549,7 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
     // live on the Stroke, so a bare `url(#g)` still yields one: its colour is
     // the fallback when given, else black (I1b-2).
     let color = match paint_url_id(val) {
-        Some(_) => parse_color(val[val.find(')')? + 1..].trim()).unwrap_or(Color::BLACK),
+        Some(_) => parse_color(paint_fallback(val)).unwrap_or(Color::BLACK),
         None => parse_color(val)?,
     };
     let width = pt(get_f(node, "stroke-width", 1.0));
@@ -5247,7 +5366,7 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
 
     // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
     if let Some(parent_cid) = cp_node.attrs.get("clip-path").and_then(|v| paint_url_id(v)) {
-        if let Some(parent_mask) = resolve_clip_path(parent_cid, target) {
+        if let Some(parent_mask) = resolve_clip_path(parent_cid.as_str(), target) {
             subtree.common_mut().mask = Some(Box::new(parent_mask));
         }
     }
@@ -5664,7 +5783,7 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
         .attrs
         .get("clip-path")
         .and_then(|v| paint_url_id(v))
-        .and_then(|id| resolve_clip_path(id, &elem));
+        .and_then(|id| resolve_clip_path(id.as_str(), &elem));
 
     let clip_mask = match (resolve_vp_clip(node), explicit_clip) {
         (Some(mut vp), Some(ex)) => {
@@ -5675,9 +5794,9 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
     };
 
     let saved_mask = if let Some(id) = jas_attr(&node.attrs, "mask").and_then(|v| paint_url_id(v)) {
-        resolve_mask_node(id, &elem, true)
+        resolve_mask_node(id.as_str(), &elem, true)
     } else if let Some(id) = node.attrs.get("mask").and_then(|v| paint_url_id(v)) {
-        resolve_mask_node(id, &elem, false)
+        resolve_mask_node(id.as_str(), &elem, false)
     } else {
         None
     };
@@ -9089,17 +9208,20 @@ const UNREAD_ORDER: &[&str] = &[
     "deep_groups",
 ];
 
-fn unread_extract_url_id(val: &str) -> Option<&str> {
-    let trimmed = val.trim();
+fn unread_extract_url_id(val: &str) -> Option<String> {
+    let trimmed = trim_svg_ws(val);
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    let start = lower.find("url(")? + 4;
-    let rest = &trimmed[start..];
+    let idx = lower.find("url(")?;
+    if let Some((_, raw_url, _)) = split_paint_url(&trimmed[idx..]) {
+        return raw_url.strip_prefix('#').map(|s| s.to_string());
+    }
+    let rest = &trimmed[idx + 4..];
     let end = rest.find(')')?;
     let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
-    inner.strip_prefix('#')
+    inner.strip_prefix('#').map(|s| s.to_string())
 }
 
 fn unread_has_url(val: Option<&str>) -> bool {
@@ -9175,7 +9297,7 @@ fn unread_scan_iterative<'a>(
         for pk in ["fill", "stroke"] {
             if let Some(val) = node.attrs.get(pk) {
                 if let Some(uid) = unread_extract_url_id(val) {
-                    if pattern_ids.contains(uid) {
+                    if pattern_ids.contains(uid.as_str()) {
                         found.insert("pattern");
                     }
                 }
@@ -14585,7 +14707,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 309);
+        assert!(cases.len() >= 314);
         each_twin(cases);
     }
 

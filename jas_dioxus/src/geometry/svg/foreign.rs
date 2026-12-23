@@ -2879,14 +2879,7 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             }
             _ => {
                 let Some(norm) = super::normalize_css_presentation_value(p, v, false, false) else { continue };
-                if matches!(p, "fill" | "stroke") {
-                    if norm.to_ascii_lowercase().starts_with("url(") { here.named.insert(p, norm.replace(['"', '\''], "")); }
-                    else { here.named.insert(p, norm); }
-                } else if norm.starts_with("url(") {
-                    here.named.insert(p, norm.replace(['"', '\''], ""));
-                } else {
-                    here.named.insert(p, norm);
-                }
+                here.named.insert(p, norm);
             }
         }
     }
@@ -3117,28 +3110,24 @@ fn both_corners(node: &mut XmlNode) {
 }
 
 fn paint_uses_current_color(val: &str) -> bool {
-    let t = val.trim();
+    let t = trim_svg_ws(val);
     if t.eq_ignore_ascii_case("currentcolor") {
         return true;
     }
-    if t.as_bytes().get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"url(")) {
-        if let Some(close) = t.find(')') {
-            return trim_svg_ws(&t[close + 1..]).eq_ignore_ascii_case("currentcolor");
-        }
+    if let Some((_, _, rest)) = super::split_paint_url(t) {
+        return rest.eq_ignore_ascii_case("currentcolor");
     }
     false
 }
 
 fn resolve_paint_current_color(val: &str, current: &str) -> String {
-    let t = val.trim();
+    let t = trim_svg_ws(val);
     if t.eq_ignore_ascii_case("currentcolor") {
         return current.to_string();
     }
-    if t.as_bytes().get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"url(")) {
-        if let Some(close) = t.find(')') {
-            if trim_svg_ws(&t[close + 1..]).eq_ignore_ascii_case("currentcolor") {
-                return format!("{} {}", &t[..=close], current);
-            }
+    if let Some((head, _, rest)) = super::split_paint_url(t) {
+        if rest.eq_ignore_ascii_case("currentcolor") {
+            return format!("{head} {current}");
         }
     }
     val.to_string()
