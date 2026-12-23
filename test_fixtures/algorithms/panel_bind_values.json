@@ -67,12 +67,32 @@
       {
         "path": [
           0,
+          4
+        ],
+        "id": "cp_recent_0",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          0,
           5
         ],
         "id": "cp_recent_1",
         "key": "bind.color",
         "type": "color",
         "value": "#112233"
+      },
+      {
+        "path": [
+          0,
+          5
+        ],
+        "id": "cp_recent_1",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
       },
       {
         "path": [
@@ -87,12 +107,32 @@
       {
         "path": [
           0,
+          6
+        ],
+        "id": "cp_recent_2",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          0,
           7
         ],
         "id": "cp_recent_3",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          7
+        ],
+        "id": "cp_recent_3",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -107,12 +147,32 @@
       {
         "path": [
           0,
+          8
+        ],
+        "id": "cp_recent_4",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          0,
           9
         ],
         "id": "cp_recent_5",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "id": "cp_recent_5",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -127,12 +187,32 @@
       {
         "path": [
           0,
+          10
+        ],
+        "id": "cp_recent_6",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          0,
           11
         ],
         "id": "cp_recent_7",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          11
+        ],
+        "id": "cp_recent_7",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -147,12 +227,32 @@
       {
         "path": [
           0,
+          12
+        ],
+        "id": "cp_recent_8",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          0,
           13
         ],
         "id": "cp_recent_9",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          13
+        ],
+        "id": "cp_recent_9",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -1085,12 +1185,32 @@
       {
         "path": [
           0,
+          4
+        ],
+        "id": "cp_recent_0",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          0,
           5
         ],
         "id": "cp_recent_1",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          5
+        ],
+        "id": "cp_recent_1",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -1105,12 +1225,32 @@
       {
         "path": [
           0,
+          6
+        ],
+        "id": "cp_recent_2",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          0,
           7
         ],
         "id": "cp_recent_3",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          7
+        ],
+        "id": "cp_recent_3",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -1125,12 +1265,32 @@
       {
         "path": [
           0,
+          8
+        ],
+        "id": "cp_recent_4",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          0,
           9
         ],
         "id": "cp_recent_5",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          9
+        ],
+        "id": "cp_recent_5",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -1145,12 +1305,32 @@
       {
         "path": [
           0,
+          10
+        ],
+        "id": "cp_recent_6",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          0,
           11
         ],
         "id": "cp_recent_7",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          11
+        ],
+        "id": "cp_recent_7",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -1165,12 +1345,32 @@
       {
         "path": [
           0,
+          12
+        ],
+        "id": "cp_recent_8",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          0,
           13
         ],
         "id": "cp_recent_9",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          0,
+          13
+        ],
+        "id": "cp_recent_9",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2154,12 +2354,32 @@
       {
         "path": [
           2,
+          0
+        ],
+        "id": "sp_recent_0",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "false"
+      },
+      {
+        "path": [
+          2,
           1
         ],
         "id": "sp_recent_1",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "id": "sp_recent_1",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2174,12 +2394,32 @@
       {
         "path": [
           2,
+          2
+        ],
+        "id": "sp_recent_2",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           3
         ],
         "id": "sp_recent_3",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "id": "sp_recent_3",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2194,12 +2434,32 @@
       {
         "path": [
           2,
+          4
+        ],
+        "id": "sp_recent_4",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           5
         ],
         "id": "sp_recent_5",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          5
+        ],
+        "id": "sp_recent_5",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2214,12 +2474,32 @@
       {
         "path": [
           2,
+          6
+        ],
+        "id": "sp_recent_6",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           7
         ],
         "id": "sp_recent_7",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          7
+        ],
+        "id": "sp_recent_7",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2234,12 +2514,32 @@
       {
         "path": [
           2,
+          8
+        ],
+        "id": "sp_recent_8",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           9
         ],
         "id": "sp_recent_9",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          9
+        ],
+        "id": "sp_recent_9",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2879,12 +3179,32 @@
       {
         "path": [
           2,
+          0
+        ],
+        "id": "sp_recent_0",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           1
         ],
         "id": "sp_recent_1",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "id": "sp_recent_1",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2899,12 +3219,32 @@
       {
         "path": [
           2,
+          2
+        ],
+        "id": "sp_recent_2",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           3
         ],
         "id": "sp_recent_3",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "id": "sp_recent_3",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2919,12 +3259,32 @@
       {
         "path": [
           2,
+          4
+        ],
+        "id": "sp_recent_4",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           5
         ],
         "id": "sp_recent_5",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          5
+        ],
+        "id": "sp_recent_5",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2939,12 +3299,32 @@
       {
         "path": [
           2,
+          6
+        ],
+        "id": "sp_recent_6",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           7
         ],
         "id": "sp_recent_7",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          7
+        ],
+        "id": "sp_recent_7",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -2959,12 +3339,32 @@
       {
         "path": [
           2,
+          8
+        ],
+        "id": "sp_recent_8",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           9
         ],
         "id": "sp_recent_9",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          9
+        ],
+        "id": "sp_recent_9",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -3188,12 +3588,32 @@
       {
         "path": [
           2,
+          0
+        ],
+        "id": "sp_recent_0",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           1
         ],
         "id": "sp_recent_1",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "id": "sp_recent_1",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -3208,12 +3628,32 @@
       {
         "path": [
           2,
+          2
+        ],
+        "id": "sp_recent_2",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           3
         ],
         "id": "sp_recent_3",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          3
+        ],
+        "id": "sp_recent_3",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -3228,12 +3668,32 @@
       {
         "path": [
           2,
+          4
+        ],
+        "id": "sp_recent_4",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           5
         ],
         "id": "sp_recent_5",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          5
+        ],
+        "id": "sp_recent_5",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -3248,12 +3708,32 @@
       {
         "path": [
           2,
+          6
+        ],
+        "id": "sp_recent_6",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           7
         ],
         "id": "sp_recent_7",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          7
+        ],
+        "id": "sp_recent_7",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [
@@ -3268,12 +3748,32 @@
       {
         "path": [
           2,
+          8
+        ],
+        "id": "sp_recent_8",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
+      },
+      {
+        "path": [
+          2,
           9
         ],
         "id": "sp_recent_9",
         "key": "bind.color",
         "type": "null",
         "value": ""
+      },
+      {
+        "path": [
+          2,
+          9
+        ],
+        "id": "sp_recent_9",
+        "key": "bind.disabled",
+        "type": "bool",
+        "value": "true"
       },
       {
         "path": [

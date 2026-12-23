@@ -53,6 +53,10 @@ pub mod tool_options;
 // engine's panel plan both read it. NOT gated.
 pub mod tile_selection;
 
+// When a colour swatch is a button and a Tab stop (row 752): the web's
+// renderer reads it, and every lane runs its cases. NOT gated.
+pub mod swatch_press;
+
 // A user's saved libraries over the bundle's (row 149): the engine's door and
 // the corpus runner read it. NOT gated.
 pub mod user_libraries;

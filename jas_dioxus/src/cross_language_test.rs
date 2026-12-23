@@ -8868,6 +8868,26 @@ pub(crate) mod tests {
         assert!(failures.is_empty(), "{} of {} cases wrong:\n{}", failures.len(), cases.len(), failures.join("\n"));
     }
 
+    /// When a colour swatch is a button and when Tab stops on it (row 752).
+    /// The cases are written from the spec; the reference and Swift run the
+    /// same file.
+    #[test]
+    fn algorithm_swatch_press_vectors() {
+        use crate::interpreter::swatch_press::{is_button, is_stop};
+        let doc: serde_json::Value = serde_json::from_str(&read_fixture("algorithms/swatch_press.json")).unwrap();
+        let cases = doc["cases"].as_array().unwrap();
+        assert!(cases.len() >= 10, "{} cases", cases.len());
+        let failures: Vec<String> = cases
+            .iter()
+            .filter_map(|c| {
+                let want = (c["button"].as_bool().unwrap(), c["stop"].as_bool().unwrap());
+                let got = (is_button(&c["node"]), is_stop(&c["node"], &c["scope"]));
+                (got != want).then(|| format!("{}: got {got:?}, want {want:?}", c["name"]))
+            })
+            .collect();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     /// Laying a user's saved libraries over the bundle's (the Mac's launch
     /// merge; the engine's for the Windows shell). Each case's files go into
     /// an empty directory and the engine's loader reads it. Expected values

@@ -1,15 +1,15 @@
 """Row 752: the shared cases of a pressed swatch, and the bundle under the law."""
 
+import json
 from pathlib import Path
 
 import pytest
-import yaml
 
 from workspace_interpreter.loader import load_workspace
 from workspace_interpreter.swatch_press import swatch_is_button, swatch_is_stop
 
 ROOT = Path(__file__).resolve().parents[2]
-CASES = yaml.safe_load((ROOT / "workspace/tests/swatch_press.yaml").read_text(encoding="utf-8"))["cases"]
+CASES = json.loads((ROOT / "test_fixtures/algorithms/swatch_press.json").read_text(encoding="utf-8"))["cases"]
 
 
 def test_the_cases_are_all_here():

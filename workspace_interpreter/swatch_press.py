@@ -1,7 +1,7 @@
 """When a `color_swatch` is a button, and when Tab stops on it (row 752).
 
 The law is SCHEMA.md's "A swatch that is pressed"; the cases every app shares
-are `workspace/tests/swatch_press.yaml`.
+are `test_fixtures/algorithms/swatch_press.json`.
 """
 
 from __future__ import annotations
