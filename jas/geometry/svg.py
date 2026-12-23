@@ -5375,9 +5375,137 @@ def _stroke_subpaths_bbox(
     return (min_x, min_y, max_x - min_x, max_y - min_y)
 
 
+def _union_bbox(
+    a: tuple[float, float, float, float] | None,
+    b: tuple[float, float, float, float] | None,
+) -> tuple[float, float, float, float] | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    x0 = min(a[0], b[0])
+    y0 = min(a[1], b[1])
+    x1 = max(a[0] + a[2], b[0] + b[2])
+    y1 = max(a[1] + a[3], b[1] + b[3])
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def _path_fill_and_subpaths(
+    cmds: tuple,
+    inv: float,
+) -> tuple[tuple[float, float, float, float] | None, list[tuple[list[tuple], bool, tuple[float, float], bool]]]:
+    """Coalesce consecutive MoveTo commands and compute both the path fill bbox
+    and normalized subpaths in user units (matching Chrome/Skia)."""
+    clean: list = []
+    for c in cmds:
+        if isinstance(c, MoveTo) and clean and isinstance(clean[-1], MoveTo):
+            clean[-1] = c
+        else:
+            clean.append(c)
+
+    subpaths: list[tuple[list[tuple], bool, tuple[float, float], bool]] = []
+    segs: list[tuple] = []
+    anchor: tuple[float, float] | None = None
+    cur = (0.0, 0.0)
+    has_draw = False
+    has_line = False
+    has_curve = False
+
+    for cmd in clean:
+        if isinstance(cmd, MoveTo):
+            if anchor is not None:
+                subpaths.append((segs, False, anchor, has_draw))
+            p = (cmd.x * inv, cmd.y * inv)
+            anchor = p
+            cur = p
+            segs = []
+            has_draw = False
+        elif isinstance(cmd, LineTo):
+            if anchor is None:
+                anchor = cur
+            p = (cmd.x * inv, cmd.y * inv)
+            segs.append(("L", cur, p))
+            cur = p
+            has_draw = True
+            has_line = True
+        elif isinstance(cmd, CurveTo):
+            if anchor is None:
+                anchor = cur
+            p1 = (cmd.x1 * inv, cmd.y1 * inv)
+            p2 = (cmd.x2 * inv, cmd.y2 * inv)
+            p3 = (cmd.x * inv, cmd.y * inv)
+            segs.append(("C", cur, p1, p2, p3))
+            cur = p3
+            has_draw = True
+            has_curve = True
+        elif isinstance(cmd, QuadTo):
+            if anchor is None:
+                anchor = cur
+            q1 = (cmd.x1 * inv, cmd.y1 * inv)
+            p3 = (cmd.x * inv, cmd.y * inv)
+            p1 = (cur[0] + (2.0 / 3.0) * (q1[0] - cur[0]), cur[1] + (2.0 / 3.0) * (q1[1] - cur[1]))
+            p2 = (p3[0] + (2.0 / 3.0) * (q1[0] - p3[0]), p3[1] + (2.0 / 3.0) * (q1[1] - p3[1]))
+            segs.append(("C", cur, p1, p2, p3))
+            cur = p3
+            has_draw = True
+            has_curve = True
+        elif isinstance(cmd, ClosePath):
+            if anchor is not None:
+                if cur != anchor:
+                    segs.append(("L", cur, anchor))
+                subpaths.append((segs, True, anchor, has_draw))
+                cur = anchor
+                segs = []
+                anchor = None
+                has_draw = False
+    if anchor is not None:
+        subpaths.append((segs, False, anchor, has_draw))
+
+    min_x = float("inf")
+    min_y = float("inf")
+    max_x = float("-inf")
+    max_y = float("-inf")
+    any_f = False
+
+    def add_f(x: float, y: float) -> None:
+        nonlocal min_x, min_y, max_x, max_y, any_f
+        if x < min_x:
+            min_x = x
+        if x > max_x:
+            max_x = x
+        if y < min_y:
+            min_y = y
+        if y > max_y:
+            max_y = y
+        any_f = True
+
+    last_idx = len(subpaths) - 1
+    for idx, (sgs, closed, anc, hd) in enumerate(subpaths):
+        is_trailing_lone_m = (idx == last_idx) and (not closed) and (not hd)
+        if is_trailing_lone_m and has_line and not has_curve:
+            continue
+        add_f(anc[0], anc[1])
+        for seg in sgs:
+            if seg[0] == "L":
+                add_f(seg[1][0], seg[1][1])
+                add_f(seg[2][0], seg[2][1])
+            else:
+                _, p0, p1, p2, p3 = seg
+                add_f(p0[0], p0[1])
+                add_f(p3[0], p3[1])
+                for t in _stroke_cubic_extrema(p0[0], p1[0], p2[0], p3[0]):
+                    add_f(_stroke_cubic_eval(p0[0], p1[0], p2[0], p3[0], t),
+                          _stroke_cubic_eval(p0[1], p1[1], p2[1], p3[1], t))
+                for t in _stroke_cubic_extrema(p0[1], p1[1], p2[1], p3[1]):
+                    add_f(_stroke_cubic_eval(p0[0], p1[0], p2[0], p3[0], t),
+                          _stroke_cubic_eval(p0[1], p1[1], p2[1], p3[1], t))
+
+    fill_box = (min_x, min_y, max_x - min_x, max_y - min_y) if any_f else None
+    return fill_box, subpaths
+
+
 def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple[float, float, float, float] | None:
     """Iterative user-unit bounding box of a settled XML node (for `transform-box: fill-box|stroke-box`)."""
-    from geometry.element import _path_bounds
 
     def leaf_box(node: ET.Element) -> tuple[float, float, float, float] | None:
         tag = _strip_ns(node.tag)
@@ -5450,12 +5578,12 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
                 min_x, max_x = min(xs), max(xs)
                 min_y, max_y = min(ys), max(ys)
                 return (min_x, min_y, max_x - min_x, max_y - min_y)
-            if n_pts < 2:
+            closed = tag == "polygon"
+            if not closed and n_pts < 2:
                 return None
             pts = [(nums[2 * i], nums[2 * i + 1]) for i in range(n_pts)]
             segs: list[tuple] = [("L", pts[i], pts[i + 1]) for i in range(n_pts - 1)]
-            closed = tag == "polygon"
-            if closed and pts[-1] != pts[0]:
+            if closed and n_pts >= 2 and pts[-1] != pts[0]:
                 segs.append(("L", pts[-1], pts[0]))
             return _stroke_subpaths_bbox([(segs, closed, pts[0], True)], sw, cap, join, ml)
         if tag == "path":
@@ -5464,61 +5592,15 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
             if not cmds:
                 return None
             inv = (1.0 / unit) if unit > 0.0 else 1.0
+            fill_box, subpaths = _path_fill_and_subpaths(cmds, inv)
             if not active_stroke:
-                px, py, pw, ph = _path_bounds(cmds)
-                return (px * inv, py * inv, pw * inv, ph * inv)
-            subpaths: list[tuple[list[tuple], bool, tuple[float, float], bool]] = []
-            segs = []
-            anchor: tuple[float, float] | None = None
-            cur = (0.0, 0.0)
-            has_draw = False
-            for cmd in cmds:
-                if isinstance(cmd, MoveTo):
-                    if anchor is not None:
-                        subpaths.append((segs, False, anchor, has_draw))
-                    p = (cmd.x * inv, cmd.y * inv)
-                    anchor = p
-                    cur = p
-                    segs = []
-                    has_draw = False
-                elif isinstance(cmd, LineTo):
-                    if anchor is None:
-                        anchor = cur
-                    p = (cmd.x * inv, cmd.y * inv)
-                    segs.append(("L", cur, p))
-                    cur = p
-                    has_draw = True
-                elif isinstance(cmd, CurveTo):
-                    if anchor is None:
-                        anchor = cur
-                    p1 = (cmd.x1 * inv, cmd.y1 * inv)
-                    p2 = (cmd.x2 * inv, cmd.y2 * inv)
-                    p3 = (cmd.x * inv, cmd.y * inv)
-                    segs.append(("C", cur, p1, p2, p3))
-                    cur = p3
-                    has_draw = True
-                elif isinstance(cmd, QuadTo):
-                    if anchor is None:
-                        anchor = cur
-                    q1 = (cmd.x1 * inv, cmd.y1 * inv)
-                    p3 = (cmd.x * inv, cmd.y * inv)
-                    p1 = (cur[0] + (2.0 / 3.0) * (q1[0] - cur[0]), cur[1] + (2.0 / 3.0) * (q1[1] - cur[1]))
-                    p2 = (p3[0] + (2.0 / 3.0) * (q1[0] - p3[0]), p3[1] + (2.0 / 3.0) * (q1[1] - p3[1]))
-                    segs.append(("C", cur, p1, p2, p3))
-                    cur = p3
-                    has_draw = True
-                elif isinstance(cmd, ClosePath):
-                    if anchor is not None:
-                        if cur != anchor:
-                            segs.append(("L", cur, anchor))
-                        subpaths.append((segs, True, anchor, has_draw))
-                        cur = anchor
-                        segs = []
-                        anchor = None
-                        has_draw = False
-            if anchor is not None:
-                subpaths.append((segs, False, anchor, has_draw))
-            return _stroke_subpaths_bbox(subpaths, sw, cap, join, ml)
+                return fill_box
+            sb = _stroke_subpaths_bbox(subpaths, sw, cap, join, ml)
+            if sb is not None:
+                return _union_bbox(sb, fill_box)
+            if fill_box is not None and (fill_box[2] > 0.0 or fill_box[3] > 0.0):
+                return fill_box
+            return None
         return None
 
     root_tag = _strip_ns(root.tag)
@@ -5526,11 +5608,10 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
         return leaf_box(root)
 
     # Iterative DFS for containers (`<g>`, etc.), composing child transforms.
-    min_x = float("inf")
-    min_y = float("inf")
-    max_x = float("-inf")
-    max_y = float("-inf")
-    any_box = False
+    # For stroke-box, children whose transformed box has zero width or zero height
+    # are passed over when any non-empty sibling exists (matching Chrome/Blink).
+    non_empty: tuple[float, float, float, float] | None = None
+    fallback: tuple[float, float, float, float] | None = None
     stack: list[tuple[ET.Element, Transform | None]] = [(c, None) for c in reversed(list(root))]
     while stack:
         nd, acc_tf = stack.pop()
@@ -5545,18 +5626,18 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
         if tag in _SETTLE_SHAPES:
             lb = leaf_box(nd)
             if lb is not None:
-                bx, by, bw, bh = _transform_aabb(lb, cur_tf)
-                min_x = min(min_x, bx)
-                min_y = min(min_y, by)
-                max_x = max(max_x, bx + bw)
-                max_y = max(max_y, by + bh)
-                any_box = True
+                tb = _transform_aabb(lb, cur_tf)
+                if include_stroke:
+                    if tb[2] > 0.0 and tb[3] > 0.0:
+                        non_empty = _union_bbox(non_empty, tb)
+                    elif tb[2] > 0.0 or tb[3] > 0.0:
+                        fallback = _union_bbox(fallback, tb)
+                else:
+                    non_empty = _union_bbox(non_empty, tb)
         else:
             for c in reversed(list(nd)):
                 stack.append((c, cur_tf))
-    if not any_box:
-        return None
-    return (min_x, min_y, max_x - min_x, max_y - min_y)
+    return non_empty if non_empty is not None else fallback
 
 
 def _node_needs_bbox_transform(node: ET.Element) -> bool:

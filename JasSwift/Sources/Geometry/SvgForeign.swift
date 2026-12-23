@@ -1427,6 +1427,137 @@ private func strokeSubpathsBBox(
     return anyPt ? (minX, minY, maxX - minX, maxY - minY) : nil
 }
 
+private func unionBBox(
+    _ a: (Double, Double, Double, Double)?,
+    _ b: (Double, Double, Double, Double)?
+) -> (Double, Double, Double, Double)? {
+    guard let a else { return b }
+    guard let b else { return a }
+    let x0 = min(a.0, b.0), y0 = min(a.1, b.1)
+    let x1 = max(a.0 + a.2, b.0 + b.2), y1 = max(a.1 + a.3, b.1 + b.3)
+    return (x0, y0, x1 - x0, y1 - y0)
+}
+
+private func pathFillAndSubpaths(
+    _ cmds: [PathCommand],
+    inv: Double
+) -> ((Double, Double, Double, Double)?, [([StrokeSeg], Bool, (Double, Double), Bool)]) {
+    var clean: [PathCommand] = []
+    clean.reserveCapacity(cmds.count)
+    for c in cmds {
+        if case .moveTo = c, let last = clean.last, case .moveTo = last {
+            clean[clean.count - 1] = c
+        } else {
+            clean.append(c)
+        }
+    }
+
+    var subpaths: [([StrokeSeg], Bool, (Double, Double), Bool)] = []
+    var segs: [StrokeSeg] = []
+    var anchor: (Double, Double)? = nil
+    var cur = (0.0, 0.0)
+    var hasDraw = false
+    var hasLine = false
+    var hasCurve = false
+
+    for cmd in clean {
+        switch cmd {
+        case .moveTo(let x, let y):
+            if let a = anchor {
+                subpaths.append((segs, false, a, hasDraw))
+                segs = []
+            }
+            let p = (x * inv, y * inv)
+            anchor = p
+            cur = p
+            hasDraw = false
+        case .lineTo(let x, let y):
+            if anchor == nil { anchor = cur }
+            let p = (x * inv, y * inv)
+            segs.append(.line(cur, p))
+            cur = p
+            hasDraw = true
+            hasLine = true
+        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            if anchor == nil { anchor = cur }
+            let p1 = (x1 * inv, y1 * inv)
+            let p2 = (x2 * inv, y2 * inv)
+            let p3 = (x * inv, y * inv)
+            segs.append(.cubic(cur, p1, p2, p3))
+            cur = p3
+            hasDraw = true
+            hasCurve = true
+        case .quadTo(let x1, let y1, let x, let y):
+            if anchor == nil { anchor = cur }
+            let q1 = (x1 * inv, y1 * inv)
+            let p3 = (x * inv, y * inv)
+            let p1 = (cur.0 + (2.0 / 3.0) * (q1.0 - cur.0), cur.1 + (2.0 / 3.0) * (q1.1 - cur.1))
+            let p2 = (p3.0 + (2.0 / 3.0) * (q1.0 - p3.0), p3.1 + (2.0 / 3.0) * (q1.1 - p3.1))
+            segs.append(.cubic(cur, p1, p2, p3))
+            cur = p3
+            hasDraw = true
+            hasCurve = true
+        case .closePath:
+            if let a = anchor {
+                if cur.0 != a.0 || cur.1 != a.1 {
+                    segs.append(.line(cur, a))
+                }
+                subpaths.append((segs, true, a, hasDraw))
+                segs = []
+                cur = a
+                anchor = nil
+                hasDraw = false
+            }
+        default:
+            break
+        }
+    }
+    if let a = anchor {
+        subpaths.append((segs, false, a, hasDraw))
+    }
+
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    var anyF = false
+    func addF(_ x: Double, _ y: Double) {
+        if x < minX { minX = x }
+        if x > maxX { maxX = x }
+        if y < minY { minY = y }
+        if y > maxY { maxY = y }
+        anyF = true
+    }
+
+    let lastIdx = subpaths.count - 1
+    for (idx, (sgs, closed, anc, hd)) in subpaths.enumerated() {
+        let isTrailingLoneM = idx == lastIdx && !closed && !hd
+        if isTrailingLoneM && hasLine && !hasCurve {
+            continue
+        }
+        addF(anc.0, anc.1)
+        for seg in sgs {
+            switch seg {
+            case .line(let p0, let p1):
+                addF(p0.0, p0.1)
+                addF(p1.0, p1.1)
+            case .cubic(let p0, let p1, let p2, let p3):
+                addF(p0.0, p0.1)
+                addF(p3.0, p3.1)
+                for t in strokeCubicExtrema(p0.0, p1.0, p2.0, p3.0) {
+                    addF(strokeCubicEval(p0.0, p1.0, p2.0, p3.0, t),
+                         strokeCubicEval(p0.1, p1.1, p2.1, p3.1, t))
+                }
+                for t in strokeCubicExtrema(p0.1, p1.1, p2.1, p3.1) {
+                    addF(strokeCubicEval(p0.0, p1.0, p2.0, p3.0, t),
+                         strokeCubicEval(p0.1, p1.1, p2.1, p3.1, t))
+                }
+            }
+        }
+    }
+
+    let fillBox: (Double, Double, Double, Double)? = anyF ? (minX, minY, maxX - minX, maxY - minY) : nil
+    return (fillBox, subpaths)
+}
+
 private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
     func get(_ k: String) -> Double { node.said(k).flatMap(parseSvgNumberStrict) ?? 0.0 }
     var sw = 0.0
@@ -1504,83 +1635,34 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
             }
             return (minX, minY, maxX - minX, maxY - minY)
         }
-        if nPts < 2 { return nil }
+        let closed = node.tag == "polygon"
+        if !closed && nPts < 2 { return nil }
         var pts: [(Double, Double)] = []
         pts.reserveCapacity(nPts)
         for i in 0..<nPts { pts.append((nums[2 * i], nums[2 * i + 1])) }
-        let closed = node.tag == "polygon"
         var segs: [StrokeSeg] = []
-        for i in 0..<(nPts - 1) { segs.append(.line(pts[i], pts[i + 1])) }
-        if closed && (pts[nPts - 1].0 != pts[0].0 || pts[nPts - 1].1 != pts[0].1) {
-            segs.append(.line(pts[nPts - 1], pts[0]))
+        if nPts >= 2 {
+            for i in 0..<(nPts - 1) { segs.append(.line(pts[i], pts[i + 1])) }
+            if closed && (pts[nPts - 1].0 != pts[0].0 || pts[nPts - 1].1 != pts[0].1) {
+                segs.append(.line(pts[nPts - 1], pts[0]))
+            }
         }
         return strokeSubpathsBBox([(segs, closed, pts[0], true)], sw: sw, cap: cap, join: join, ml: ml)
     case "path":
         let cmds = parsePathD(node.said("d") ?? "")
         if cmds.isEmpty { return nil }
         let inv = unit > 0.0 ? (1.0 / unit) : 1.0
+        let (fillBox, subpaths) = pathFillAndSubpaths(cmds, inv: inv)
         if !activeStroke {
-            let pb = pathBounds(cmds)
-            return (pb.0 * inv, pb.1 * inv, pb.2 * inv, pb.3 * inv)
+            return fillBox
         }
-        var subpaths: [([StrokeSeg], Bool, (Double, Double), Bool)] = []
-        var segs: [StrokeSeg] = []
-        var anchor: (Double, Double)? = nil
-        var cur = (0.0, 0.0)
-        var hasDraw = false
-        for cmd in cmds {
-            switch cmd {
-            case .moveTo(let x, let y):
-                if let a = anchor {
-                    subpaths.append((segs, false, a, hasDraw))
-                    segs = []
-                }
-                let p = (x * inv, y * inv)
-                anchor = p
-                cur = p
-                hasDraw = false
-            case .lineTo(let x, let y):
-                if anchor == nil { anchor = cur }
-                let p = (x * inv, y * inv)
-                segs.append(.line(cur, p))
-                cur = p
-                hasDraw = true
-            case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
-                if anchor == nil { anchor = cur }
-                let p1 = (x1 * inv, y1 * inv)
-                let p2 = (x2 * inv, y2 * inv)
-                let p3 = (x * inv, y * inv)
-                segs.append(.cubic(cur, p1, p2, p3))
-                cur = p3
-                hasDraw = true
-            case .quadTo(let x1, let y1, let x, let y):
-                if anchor == nil { anchor = cur }
-                let q1 = (x1 * inv, y1 * inv)
-                let p3 = (x * inv, y * inv)
-                let p1 = (cur.0 + (2.0 / 3.0) * (q1.0 - cur.0), cur.1 + (2.0 / 3.0) * (q1.1 - cur.1))
-                let p2 = (p3.0 + (2.0 / 3.0) * (q1.0 - p3.0), p3.1 + (2.0 / 3.0) * (q1.1 - p3.1))
-                segs.append(.cubic(cur, p1, p2, p3))
-                cur = p3
-                hasDraw = true
-            case .closePath:
-                if let a = anchor {
-                    if cur.0 != a.0 || cur.1 != a.1 {
-                        segs.append(.line(cur, a))
-                    }
-                    subpaths.append((segs, true, a, hasDraw))
-                    segs = []
-                    cur = a
-                    anchor = nil
-                    hasDraw = false
-                }
-            default:
-                break
-            }
+        if let sb = strokeSubpathsBBox(subpaths, sw: sw, cap: cap, join: join, ml: ml) {
+            return unionBBox(sb, fillBox)
         }
-        if let a = anchor {
-            subpaths.append((segs, false, a, hasDraw))
+        if let fb = fillBox, fb.2 > 0.0 || fb.3 > 0.0 {
+            return fb
         }
-        return strokeSubpathsBBox(subpaths, sw: sw, cap: cap, join: join, ml: ml)
+        return nil
     default:
         return nil
     }
@@ -1590,9 +1672,8 @@ private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) 
     if shapeTags.contains(root.tag) {
         return leafRefBBox(root, includeStroke: includeStroke, unit: unit)
     }
-    var minX = Double.infinity, minY = Double.infinity
-    var maxX = -Double.infinity, maxY = -Double.infinity
-    var anyBox = false
+    var nonEmpty: (Double, Double, Double, Double)? = nil
+    var fallback: (Double, Double, Double, Double)? = nil
     var stack: [(XMLElement, Transform?)] = elements(root).reversed().map { ($0, nil) }
     while let (nd, accTf) = stack.popLast() {
         if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
@@ -1603,9 +1684,15 @@ private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) 
         if shapeTags.contains(nd.tag) {
             if let lb = leafRefBBox(nd, includeStroke: includeStroke, unit: unit) {
                 let tb = transformAABB(lb, curTf)
-                minX = min(minX, tb.0); minY = min(minY, tb.1)
-                maxX = max(maxX, tb.0 + tb.2); maxY = max(maxY, tb.1 + tb.3)
-                anyBox = true
+                if includeStroke {
+                    if tb.2 > 0.0 && tb.3 > 0.0 {
+                        nonEmpty = unionBBox(nonEmpty, tb)
+                    } else if tb.2 > 0.0 || tb.3 > 0.0 {
+                        fallback = unionBBox(fallback, tb)
+                    }
+                } else {
+                    nonEmpty = unionBBox(nonEmpty, tb)
+                }
             }
         } else {
             for c in elements(nd).reversed() {
@@ -1613,7 +1700,7 @@ private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) 
             }
         }
     }
-    return anyBox ? (minX, minY, maxX - minX, maxY - minY) : nil
+    return nonEmpty ?? fallback
 }
 
 private func nodeInheritedTransformValue(

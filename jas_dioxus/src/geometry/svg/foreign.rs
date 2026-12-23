@@ -1420,6 +1420,142 @@ fn stroke_subpaths_bbox(
     any_pt.then_some((min_x, min_y, max_x - min_x, max_y - min_y))
 }
 
+fn union_bbox(a: Option<(f64, f64, f64, f64)>, b: Option<(f64, f64, f64, f64)>) -> Option<(f64, f64, f64, f64)> {
+    match (a, b) {
+        (None, x) | (x, None) => x,
+        (Some(a), Some(b)) => {
+            let x0 = a.0.min(b.0);
+            let y0 = a.1.min(b.1);
+            let x1 = (a.0 + a.2).max(b.0 + b.2);
+            let y1 = (a.1 + a.3).max(b.1 + b.3);
+            Some((x0, y0, x1 - x0, y1 - y0))
+        }
+    }
+}
+
+type StrokeSubpath = (Vec<StrokeSeg>, bool, (f64, f64), bool);
+
+fn path_fill_and_subpaths(cmds: &[PathCommand], inv: f64) -> (Option<(f64, f64, f64, f64)>, Vec<StrokeSubpath>) {
+    let mut clean: Vec<&PathCommand> = Vec::with_capacity(cmds.len());
+    for c in cmds {
+        if matches!(c, PathCommand::MoveTo { .. })
+            && clean.last().is_some_and(|p| matches!(p, PathCommand::MoveTo { .. }))
+        {
+            *clean.last_mut().unwrap() = c;
+        } else {
+            clean.push(c);
+        }
+    }
+
+    let mut subpaths: Vec<StrokeSubpath> = Vec::new();
+    let mut segs: Vec<StrokeSeg> = Vec::new();
+    let mut anchor: Option<(f64, f64)> = None;
+    let mut cur = (0.0, 0.0);
+    let mut has_draw = false;
+    let mut has_line = false;
+    let mut has_curve = false;
+
+    for cmd in clean {
+        match *cmd {
+            PathCommand::MoveTo { x, y } => {
+                if let Some(a) = anchor {
+                    subpaths.push((std::mem::take(&mut segs), false, a, has_draw));
+                }
+                let p = (x * inv, y * inv);
+                anchor = Some(p);
+                cur = p;
+                has_draw = false;
+            }
+            PathCommand::LineTo { x, y } => {
+                if anchor.is_none() { anchor = Some(cur); }
+                let p = (x * inv, y * inv);
+                segs.push(StrokeSeg::Line(cur, p));
+                cur = p;
+                has_draw = true;
+                has_line = true;
+            }
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                if anchor.is_none() { anchor = Some(cur); }
+                let p1 = (x1 * inv, y1 * inv);
+                let p2 = (x2 * inv, y2 * inv);
+                let p3 = (x * inv, y * inv);
+                segs.push(StrokeSeg::Cubic(cur, p1, p2, p3));
+                cur = p3;
+                has_draw = true;
+                has_curve = true;
+            }
+            PathCommand::QuadTo { x1, y1, x, y } => {
+                if anchor.is_none() { anchor = Some(cur); }
+                let q1 = (x1 * inv, y1 * inv);
+                let p3 = (x * inv, y * inv);
+                let p1 = (cur.0 + (2.0 / 3.0) * (q1.0 - cur.0), cur.1 + (2.0 / 3.0) * (q1.1 - cur.1));
+                let p2 = (p3.0 + (2.0 / 3.0) * (q1.0 - p3.0), p3.1 + (2.0 / 3.0) * (q1.1 - p3.1));
+                segs.push(StrokeSeg::Cubic(cur, p1, p2, p3));
+                cur = p3;
+                has_draw = true;
+                has_curve = true;
+            }
+            PathCommand::ClosePath => {
+                if let Some(a) = anchor.take() {
+                    if cur != a {
+                        segs.push(StrokeSeg::Line(cur, a));
+                    }
+                    subpaths.push((std::mem::take(&mut segs), true, a, has_draw));
+                    cur = a;
+                    has_draw = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(a) = anchor {
+        subpaths.push((segs, false, a, has_draw));
+    }
+
+    let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
+    let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut any_f = false;
+    let mut add_f = |x: f64, y: f64| {
+        if x < min_x { min_x = x; }
+        if x > max_x { max_x = x; }
+        if y < min_y { min_y = y; }
+        if y > max_y { max_y = y; }
+        any_f = true;
+    };
+
+    let last_idx = subpaths.len().saturating_sub(1);
+    for (idx, (sgs, closed, anc, hd)) in subpaths.iter().enumerate() {
+        let is_trailing_lone_m = idx == last_idx && !*closed && !*hd;
+        if is_trailing_lone_m && has_line && !has_curve {
+            continue;
+        }
+        add_f(anc.0, anc.1);
+        for &seg in sgs {
+            match seg {
+                StrokeSeg::Line(p0, p1) => {
+                    add_f(p0.0, p0.1);
+                    add_f(p1.0, p1.1);
+                }
+                StrokeSeg::Cubic(p0, p1, p2, p3) => {
+                    add_f(p0.0, p0.1);
+                    add_f(p3.0, p3.1);
+                    for t in stroke_cubic_extrema(p0.0, p1.0, p2.0, p3.0).into_iter().flatten() {
+                        add_f(stroke_cubic_eval(p0.0, p1.0, p2.0, p3.0, t),
+                              stroke_cubic_eval(p0.1, p1.1, p2.1, p3.1, t));
+                    }
+                    for t in stroke_cubic_extrema(p0.1, p1.1, p2.1, p3.1).into_iter().flatten() {
+                        add_f(stroke_cubic_eval(p0.0, p1.0, p2.0, p3.0, t),
+                              stroke_cubic_eval(p0.1, p1.1, p2.1, p3.1, t));
+                    }
+                }
+            }
+        }
+    }
+
+    let fill_box = any_f.then_some((min_x, min_y, max_x - min_x, max_y - min_y));
+    (fill_box, subpaths)
+}
+
 fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64, f64, f64, f64)> {
     let get = |k: &str| node.attrs.get(k).and_then(|s| parse_svg_number_strict(s)).unwrap_or(0.0);
     let mut sw = 0.0;
@@ -1507,11 +1643,11 @@ fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
                 }
                 return Some((min_x, min_y, max_x - min_x, max_y - min_y));
             }
-            if n_pts < 2 { return None; }
-            let pts: Vec<(f64, f64)> = nums.chunks_exact(2).map(|p| (p[0], p[1])).collect();
             let closed = strip_ns(&node.tag) == "polygon";
+            if !closed && n_pts < 2 { return None; }
+            let pts: Vec<(f64, f64)> = nums.chunks_exact(2).map(|p| (p[0], p[1])).collect();
             let mut segs: Vec<StrokeSeg> = pts.windows(2).map(|w| StrokeSeg::Line(w[0], w[1])).collect();
-            if closed && pts[pts.len() - 1] != pts[0] {
+            if closed && n_pts >= 2 && pts[pts.len() - 1] != pts[0] {
                 segs.push(StrokeSeg::Line(pts[pts.len() - 1], pts[0]));
             }
             let sp = vec![(segs, closed, pts[0], true)];
@@ -1521,69 +1657,14 @@ fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
             let cmds = parse_path_d(node.attrs.get("d").map(String::as_str).unwrap_or(""));
             if cmds.is_empty() { return None; }
             let inv = if unit > 0.0 { 1.0 / unit } else { 1.0 };
+            let (fill_box, subpaths) = path_fill_and_subpaths(&cmds, inv);
             if !active_stroke {
-                let (px, py, pw, ph) = path_bounds(&cmds);
-                return Some((px * inv, py * inv, pw * inv, ph * inv));
+                return fill_box;
             }
-            let mut subpaths: Vec<(Vec<StrokeSeg>, bool, (f64, f64), bool)> = Vec::new();
-            let mut segs: Vec<StrokeSeg> = Vec::new();
-            let mut anchor: Option<(f64, f64)> = None;
-            let mut cur = (0.0, 0.0);
-            let mut has_draw = false;
-            for cmd in cmds {
-                match cmd {
-                    PathCommand::MoveTo { x, y } => {
-                        if let Some(a) = anchor {
-                            subpaths.push((std::mem::take(&mut segs), false, a, has_draw));
-                        }
-                        let p = (x * inv, y * inv);
-                        anchor = Some(p);
-                        cur = p;
-                        has_draw = false;
-                    }
-                    PathCommand::LineTo { x, y } => {
-                        if anchor.is_none() { anchor = Some(cur); }
-                        let p = (x * inv, y * inv);
-                        segs.push(StrokeSeg::Line(cur, p));
-                        cur = p;
-                        has_draw = true;
-                    }
-                    PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
-                        if anchor.is_none() { anchor = Some(cur); }
-                        let p1 = (x1 * inv, y1 * inv);
-                        let p2 = (x2 * inv, y2 * inv);
-                        let p3 = (x * inv, y * inv);
-                        segs.push(StrokeSeg::Cubic(cur, p1, p2, p3));
-                        cur = p3;
-                        has_draw = true;
-                    }
-                    PathCommand::QuadTo { x1, y1, x, y } => {
-                        if anchor.is_none() { anchor = Some(cur); }
-                        let q1 = (x1 * inv, y1 * inv);
-                        let p3 = (x * inv, y * inv);
-                        let p1 = (cur.0 + (2.0 / 3.0) * (q1.0 - cur.0), cur.1 + (2.0 / 3.0) * (q1.1 - cur.1));
-                        let p2 = (p3.0 + (2.0 / 3.0) * (q1.0 - p3.0), p3.1 + (2.0 / 3.0) * (q1.1 - p3.1));
-                        segs.push(StrokeSeg::Cubic(cur, p1, p2, p3));
-                        cur = p3;
-                        has_draw = true;
-                    }
-                    PathCommand::ClosePath => {
-                        if let Some(a) = anchor.take() {
-                            if cur != a {
-                                segs.push(StrokeSeg::Line(cur, a));
-                            }
-                            subpaths.push((std::mem::take(&mut segs), true, a, has_draw));
-                            cur = a;
-                            has_draw = false;
-                        }
-                    }
-                    _ => {}
-                }
+            if let Some(sb) = stroke_subpaths_bbox(&subpaths, sw, cap, join, ml) {
+                return union_bbox(Some(sb), fill_box);
             }
-            if let Some(a) = anchor {
-                subpaths.push((segs, false, a, has_draw));
-            }
-            stroke_subpaths_bbox(&subpaths, sw, cap, join, ml)
+            fill_box.filter(|b| b.2 > 0.0 || b.3 > 0.0)
         }
         _ => None,
     }
@@ -1593,9 +1674,8 @@ fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
     if SHAPES.contains(&strip_ns(&root.tag)) {
         return leaf_ref_bbox(root, include_stroke, unit);
     }
-    let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
-    let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    let mut any_box = false;
+    let mut non_empty: Option<(f64, f64, f64, f64)> = None;
+    let mut fallback: Option<(f64, f64, f64, f64)> = None;
     let mut stack: Vec<(&XmlNode, Option<Transform>)> = root.children.iter().rev().map(|c| (c, None)).collect();
     while let Some((nd, acc_tf)) = stack.pop() {
         if nd.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
@@ -1608,12 +1688,16 @@ fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
         };
         if SHAPES.contains(&strip_ns(&nd.tag)) {
             if let Some(lb) = leaf_ref_bbox(nd, include_stroke, unit) {
-                let (bx, by, bw, bh) = transform_aabb(lb, cur_tf.as_ref());
-                min_x = min_x.min(bx);
-                min_y = min_y.min(by);
-                max_x = max_x.max(bx + bw);
-                max_y = max_y.max(by + bh);
-                any_box = true;
+                let tb = transform_aabb(lb, cur_tf.as_ref());
+                if include_stroke {
+                    if tb.2 > 0.0 && tb.3 > 0.0 {
+                        non_empty = union_bbox(non_empty, Some(tb));
+                    } else if tb.2 > 0.0 || tb.3 > 0.0 {
+                        fallback = union_bbox(fallback, Some(tb));
+                    }
+                } else {
+                    non_empty = union_bbox(non_empty, Some(tb));
+                }
             }
         } else {
             for c in nd.children.iter().rev() {
@@ -1621,7 +1705,7 @@ fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
             }
         }
     }
-    any_box.then_some((min_x, min_y, max_x - min_x, max_y - min_y))
+    non_empty.or(fallback)
 }
 
 fn node_inherited_transform_value(
