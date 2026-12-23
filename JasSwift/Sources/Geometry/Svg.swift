@@ -693,7 +693,7 @@ private func tspanSvg(_ t: Tspan, around body: String) -> String {
 /// A standard `<linearGradient>` / `<radialGradient>` read from the file
 /// (I1b-2): its geometry attributes as written, and its stops resolved.
 /// Mirrors Rust's `StdGradientDef`.
-private struct StdGradientDef {
+struct StdGradientDef {
     let radial: Bool
     let userSpace: Bool
     let attrs: [String: String]
@@ -734,7 +734,7 @@ private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (C
     return (.black, 1)
 }
 
-private func collectStdGradients(
+func collectStdGradients(
     _ root: XMLElement,
     inheritedColor: (Color, Double)? = nil,
     into out: inout [String: StdGradientDef]
@@ -775,7 +775,7 @@ private func collectStdGradients(
 
 /// The gradient attributes an `href` passes down (SVG 1.1 §13.2.2–3).
 /// Mirrors Rust's `STD_GRADIENT_INHERITED`.
-private let stdGradientInherited = [
+let stdGradientInherited = [
     "x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy",
     "gradientUnits", "gradientTransform", "spreadMethod",
 ]
@@ -785,7 +785,7 @@ private let stdGradientInherited = [
 /// referenced gradient when a gradient has none; each inheritable attribute
 /// it does not set comes from the nearest one that does; a cycle or a missing
 /// target ends the walk. Mirrors Rust's `resolve_std_gradient_hrefs`.
-private func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
+func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     func hrefOf(_ d: StdGradientDef) -> String? {
         (d.attrs["href"] ?? d.attrs["xlink:href"]).map {
             var s = $0.trimmingCharacters(in: .whitespaces)

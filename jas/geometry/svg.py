@@ -6884,6 +6884,32 @@ def _settle_plain_size(node: ET.Element, parent: float, root_font: float = 16.0)
     return v
 
 
+def _settle_place(node: ET.Element, props: tuple[str, ...], here: "_SettleAbove") -> None:
+    """The lengths that place a gradient, a mask or a text on its path, as numbers: a unit
+    is a unit on the box too (`.5px` is half of it). A percentage is left to who knows
+    what it is a part of, and a word that is no length to who refuses it."""
+    for p in props:
+        raw = node.attrib.get(p)
+        if raw is not None and not _trim_svg_ws(raw).endswith("%"):
+            v = _flatten_svg_length_px(raw, 0.0, here.font, here.root_font)
+            if v is not None:
+                node.attrib[p] = repr(v)
+
+
+def _settle_gradient_hrefs(root: ET.Element) -> None:
+    """Give each gradient what its `href` hands down while an `em` is still an `em`: it goes
+    by the letters of the gradient that paints, not of the one that said it."""
+    found: dict[str, dict] = {}
+    _collect_std_gradients(root, None, found)
+    _resolve_std_gradient_hrefs(found)
+    for node in root.iter():
+        if _strip_ns(node.tag) in ("linearGradient", "radialGradient") and node.get("id") in found:
+            attrs = found[node.get("id")]["attrs"]
+            for k in _STD_GRADIENT_INHERITED:
+                if k in attrs:
+                    node.attrib.setdefault(k, attrs[k])
+
+
 def _settle_remake(node: ET.Element, prop: str, read_fn, non_negative: bool = False) -> None:
     raw = node.attrib.get(prop)
     if raw is None:
@@ -6968,16 +6994,10 @@ def _soft_symbol_crosses_viewport(node: ET.Element, wide: float, tall: float) ->
     return not _element_fits_in_rect(elem, 0.0, 0.0, _pt(wide), _pt(tall))
 
 
-def _has_descendant_css_transform_inherit(root: ET.Element) -> bool:
-    """Return True if any descendant of `root` declares `transform: inherit`."""
-    stack = list(root)
-    while stack:
-        nd = stack.pop()
-        raw = nd.attrib.get(_CSS_TRANSFORM_ATTR)
-        if raw is not None and raw.strip().lower() == "inherit":
-            return True
-        stack.extend(nd)
-    return False
+def _a_child_inherits_transform(node: ET.Element) -> bool:
+    """Whether a child of `node` declares `transform: inherit`: it takes the node's own,
+    and one further down takes its parent's, which a fold leaves alone."""
+    return any((c.attrib.get(_CSS_TRANSFORM_ATTR) or "").strip().lower() == "inherit" for c in node)
 
 
 def _fold_into_only_child(node: ET.Element, font: float = 16.0, root_font: float = 16.0) -> bool:
@@ -6999,7 +7019,7 @@ def _fold_into_only_child(node: ET.Element, font: float = 16.0, root_font: float
         only_tag not in _SETTLE_READABLE
         or "data-jas-live" in only.attrib
         or any(k in node.attrib or k in only.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS)
-        or ("transform" in node.attrib and _has_descendant_css_transform_inherit(only))
+        or ("transform" in node.attrib and _a_child_inherits_transform(only))
         or ("opacity" in node.attrib and "mix-blend-mode" in only.attrib)
         or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "display", "clip-path", "mask"))
         or (has_a_place and ("clip-path" in node.attrib or "mask" in node.attrib))
@@ -8011,13 +8031,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             else:
                 lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font)
             here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
-        raw_off = text_path.attrib.get("startOffset")
-        if raw_off is not None:
-            off_t = _trim_svg_ws(raw_off)
-            if not off_t.endswith("%"):
-                off_v = _flatten_svg_length_px(off_t, 0.0, here.font, here.root_font)
-                if off_v is not None:
-                    text_path.attrib["startOffset"] = repr(off_v)
+        _settle_place(text_path, ("startOffset",), here)
     holder = text_path if text_path is not None else node
     x = start.x if start.x is not None else 0.0
     y = start.y if start.y is not None else 0.0
@@ -8151,28 +8165,9 @@ def _settle_node(
             elif local == "clipPath" and (node.attrib.get("clipPathUnits") or "").strip() == "objectBoundingBox":
                 here.wide, here.tall = 1.0, 1.0
             elif local in ("linearGradient", "radialGradient"):
-                usu = (node.attrib.get("gradientUnits") or "").strip() == "userSpaceOnUse"
-                props = ("x1", "y1", "x2", "y2") if local == "linearGradient" else ("cx", "cy", "r", "fx", "fy", "fr")
-                for p in props:
-                    raw = node.attrib.get(p)
-                    if raw is not None:
-                        t = _trim_svg_ws(raw)
-                        tl = t.lower()
-                        if not t.endswith("%") and (usu or tl.endswith("rem") or tl.endswith("em") or tl.endswith("ex")):
-                            v = _flatten_svg_length_px(t, 0.0, here.font, here.root_font)
-                            if v is not None:
-                                node.attrib[p] = repr(v)
+                _settle_place(node, ("x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"), here)
             elif local == "mask":
-                usu = (node.attrib.get("maskUnits") or "").strip() == "userSpaceOnUse"
-                for p in ("x", "y", "width", "height"):
-                    raw = node.attrib.get(p)
-                    if raw is not None:
-                        t = _trim_svg_ws(raw)
-                        tl = t.lower()
-                        if not t.endswith("%") and (usu or tl.endswith("rem") or tl.endswith("em") or tl.endswith("ex")):
-                            v = _flatten_svg_length_px(t, 0.0, here.font, here.root_font)
-                            if v is not None:
-                                node.attrib[p] = repr(v)
+                _settle_place(node, ("x", "y", "width", "height"), here)
                 if (node.attrib.get("maskContentUnits") or "").strip() == "objectBoundingBox":
                     here.wide, here.tall = 1.0, 1.0
             elif local == "text":
@@ -8234,6 +8229,7 @@ def _settle_containers(root: ET.Element) -> None:
         rh = _flatten_svg_length_px(root.attrib.get("height"), 150.0, root_font, root_font)
         root_w = rw if rw is not None else 300.0
         root_h = rh if rh is not None else 150.0
+    _settle_gradient_hrefs(root)
     _settle_node(root, root_w, root_h, root_font, False, {}, True, 0, False, root_font)
 
 

@@ -525,6 +525,16 @@
       "name": "use_nested_use_child_transform_inherit",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><rect id=\"s\" width=\"20\" height=\"20\" style=\"transform:inherit\"/><use id=\"u1\" href=\"#s\" transform=\"translate(3,0)\"/></defs><use id=\"u\" href=\"#u1\" transform=\"translate(10,0)\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"u\" transform=\"translate(10,0)\"><g transform=\"translate(3,0)\"><rect width=\"20\" height=\"20\" transform=\"translate(3,0)\"/></g></g></svg>"
+    },
+    {
+      "name": "use_group_grandchild_transform_inherit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><g id=\"sg\"><g><rect width=\"20\" height=\"20\" style=\"transform:inherit\"/></g></g></defs><use href=\"#sg\" transform=\"translate(10,0)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs></defs><g transform=\"translate(10,0)\"><g><rect width=\"20\" height=\"20\"/></g></g></svg>"
+    },
+    {
+      "name": "use_group_second_child_transform_inherit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><g id=\"sg\"><rect width=\"5\" height=\"20\"/><rect width=\"20\" height=\"20\" style=\"transform:inherit\"/></g></defs><use href=\"#sg\" transform=\"translate(10,0)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs></defs><g transform=\"translate(10,0)\"><g><rect width=\"5\" height=\"20\"/><rect width=\"20\" height=\"20\"/></g></g></svg>"
     }
   ]
 }

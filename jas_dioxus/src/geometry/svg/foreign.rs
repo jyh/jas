@@ -551,7 +551,7 @@ impl<'a> Opening<'a> {
     }
 
     fn all_painted(&mut self, root: &XmlNode, init_above: u8, depth: u8) -> Option<(u8, usize)> {
-        if root.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| v.trim().eq_ignore_ascii_case("inherit")) {
+        if inherits_transform(root) {
             return None;
         }
         let mut stack: Vec<(&XmlNode, u8, usize)> = vec![(root, init_above, 0)];
@@ -675,16 +675,9 @@ fn nothing() -> XmlNode {
 /// A value that is no more than the one above it.
 fn takes(v: &str) -> bool { matches!(v.trim(), "inherit" | "unset" | "revert") }
 
-/// Whether any descendant of `root` declares `transform: inherit`.
-fn has_descendant_css_transform_inherit(root: &XmlNode) -> bool {
-    let mut stack: Vec<&XmlNode> = root.children.iter().collect();
-    while let Some(nd) = stack.pop() {
-        if nd.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| v.trim().eq_ignore_ascii_case("inherit")) {
-            return true;
-        }
-        stack.extend(nd.children.iter());
-    }
-    false
+/// Whether `node` declares `transform: inherit`.
+fn inherits_transform(node: &XmlNode) -> bool {
+    node.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| v.trim().eq_ignore_ascii_case("inherit"))
 }
 
 /// A group round one element is that element, wearing what the group wore: a
@@ -704,7 +697,9 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         || CSS_TRANSFORM_PENDING_ATTRS
             .iter()
             .any(|k| node.attrs.contains_key(*k) || only.attrs.contains_key(*k))
-        || (node.attrs.contains_key("transform") && has_descendant_css_transform_inherit(only))
+        // A child that inherits takes the group's own transform; one further down, its
+        // parent's, which a fold leaves alone.
+        || (node.attrs.contains_key("transform") && only.children.iter().any(inherits_transform))
         || node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode")
         || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
             .iter()
@@ -769,6 +764,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
         }
     };
     open_uses(root);
+    settle_gradient_hrefs(root);
     settle_node(
         root,
         &Above {
@@ -1894,37 +1890,10 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     here.tall = 1.0;
                 }
                 "linearGradient" | "radialGradient" => {
-                    let usu = node.attrs.get("gradientUnits").map(|s| s.trim()) == Some("userSpaceOnUse");
-                    let props: &[&str] = if tag == "linearGradient" {
-                        &["x1", "y1", "x2", "y2"]
-                    } else {
-                        &["cx", "cy", "r", "fx", "fy", "fr"]
-                    };
-                    for &p in props {
-                        if let Some(raw) = node.attrs.get(p).cloned() {
-                            let t = trim_svg_ws(&raw);
-                            let tl = t.to_ascii_lowercase();
-                            if !t.ends_with('%') && (usu || tl.ends_with("rem") || tl.ends_with("em") || tl.ends_with("ex")) {
-                                if let Some(v) = length(t, 0.0, here.font, here.root_font) {
-                                    node.attrs.insert(p.into(), v.to_string());
-                                }
-                            }
-                        }
-                    }
+                    settle_place(node, &["x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"], &here);
                 }
                 "mask" => {
-                    let usu = node.attrs.get("maskUnits").map(|s| s.trim()) == Some("userSpaceOnUse");
-                    for &p in &["x", "y", "width", "height"] {
-                        if let Some(raw) = node.attrs.get(p).cloned() {
-                            let t = trim_svg_ws(&raw);
-                            let tl = t.to_ascii_lowercase();
-                            if !t.ends_with('%') && (usu || tl.ends_with("rem") || tl.ends_with("em") || tl.ends_with("ex")) {
-                                if let Some(v) = length(t, 0.0, here.font, here.root_font) {
-                                    node.attrs.insert(p.into(), v.to_string());
-                                }
-                            }
-                        }
-                    }
+                    settle_place(node, &["x", "y", "width", "height"], &here);
                     if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") {
                         here.wide = 1.0;
                         here.tall = 1.0;
@@ -2137,6 +2106,39 @@ fn plain(said: &str, v: f64) -> String {
 }
 
 /// Make one attribute a number; a word in its place leaves the default.
+/// The lengths that place a gradient, a mask or a text on its path, as numbers: a unit is
+/// a unit on the box too (`.5px` is half of it). A percentage is left to who knows what it
+/// is a part of, and a word that is no length to who refuses it.
+fn settle_place(node: &mut XmlNode, props: &[&str], here: &Above) {
+    for &p in props {
+        let read = node.attrs.get(p).filter(|raw| !trim_svg_ws(raw).ends_with('%'))
+            .and_then(|raw| length(raw, 0.0, here.font, here.root_font));
+        if let Some(v) = read { node.attrs.insert(p.into(), v.to_string()); }
+    }
+}
+
+/// Give each gradient what its `href` hands down while an `em` is still an `em`: it goes by
+/// the letters of the gradient that paints, not of the one that said it.
+fn settle_gradient_hrefs(root: &mut XmlNode) {
+    let mut found = HashMap::new();
+    super::collect_std_gradients(root, None, &mut found);
+    if found.is_empty() { return; }
+    super::resolve_std_gradient_hrefs(&mut found);
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if matches!(strip_ns(&node.tag), "linearGradient" | "radialGradient")
+            && let Some(def) = node.attrs.get("id").and_then(|id| found.get(id))
+        {
+            for k in super::STD_GRADIENT_INHERITED {
+                if let Some(v) = def.attrs.get(*k) {
+                    node.attrs.entry((*k).to_string()).or_insert_with(|| v.clone());
+                }
+            }
+        }
+        stack.extend(node.children.iter_mut());
+    }
+}
+
 fn remake(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64>) {
     remake_checked(node, p, read, false);
 }
@@ -2389,14 +2391,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                 here.named.insert("line-height", px.map(|v| points(v, &here)).unwrap_or_default());
             }
         }
-        if let Some(raw_off) = node.children[i].attrs.get("startOffset").cloned() {
-            let off_t = trim_svg_ws(&raw_off);
-            if !off_t.ends_with('%') {
-                if let Some(off_v) = length(off_t, 0.0, here.font, here.root_font) {
-                    node.children[i].attrs.insert("startOffset".into(), off_v.to_string());
-                }
-            }
-        }
+        settle_place(&mut node.children[i], &["startOffset"], &here);
     }
     let holder = match path { Some(i) => &mut node.children[i], None => &mut *node };
     let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0));

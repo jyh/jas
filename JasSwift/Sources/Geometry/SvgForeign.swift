@@ -626,9 +626,7 @@ private final class Opening {
     }
 
     private func allPainted(_ root: XMLElement, _ initAbove: Set<String>, _ depth: Int) -> (Int, Int)? {
-        if let rawTf = root.said(cssTransformAttr), trimmed(rawTf).lowercased() == "inherit" {
-            return nil
-        }
+        if inheritsTransform(root) { return nil }
         var stack: [(XMLElement, Set<String>, Int)] = [(root, initAbove, 0)]
         var maxHops = 0
         var maxGroups = 0
@@ -728,16 +726,9 @@ private func moveToPlace(_ node: XMLElement, _ here: Above) {
     }
 }
 
-/// Whether any descendant of `root` declares `transform: inherit`.
-private func hasDescendantCssTransformInherit(_ root: XMLElement) -> Bool {
-    var stack = elements(root)
-    while let nd = stack.popLast() {
-        if let raw = nd.said(cssTransformAttr), trimmed(raw).lowercased() == "inherit" {
-            return true
-        }
-        stack.append(contentsOf: elements(nd))
-    }
-    return false
+/// Whether `node` declares `transform: inherit`.
+private func inheritsTransform(_ node: XMLElement) -> Bool {
+    node.said(cssTransformAttr).map { trimmed($0).lowercased() } == "inherit"
 }
 
 /// A group round one element is that element, wearing what the group wore: a
@@ -756,7 +747,9 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
           cssTransformPendingAttrs.allSatisfy({ node.said($0) == nil && only.said($0) == nil }),
-          !(node.said("transform") != nil && hasDescendantCssTransformInherit(only)),
+          // A child that inherits takes the group's own transform; one further down, its
+          // parent's, which a fold leaves alone.
+          !(node.said("transform") != nil && elements(only).contains(where: inheritsTransform)),
           node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
           ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
@@ -813,6 +806,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
         here.tall = root.said("height").flatMap { length($0, 150, rootFont, rootFont) } ?? 150
     }
     openUses(root)
+    settleGradientHrefs(root)
     settleNode(root, here, root: true)
 }
 
@@ -1888,34 +1882,9 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 }
                 if !settledLeaf {
                     if tag == "linearGradient" || tag == "radialGradient" {
-                        let usu = node.said("gradientUnits").map(trimmed) == "userSpaceOnUse"
-                        let props = tag == "linearGradient"
-                            ? ["x1", "y1", "x2", "y2"]
-                            : ["cx", "cy", "r", "fx", "fy", "fr"]
-                        for p in props {
-                            if let raw = node.said(p) {
-                                let t = trimSvgWs(raw)
-                                let tl = t.lowercased()
-                                if !t.hasSuffix("%") && (usu || tl.hasSuffix("rem") || tl.hasSuffix("em") || tl.hasSuffix("ex")) {
-                                    if let v = length(t, 0, here.font, here.rootFont) {
-                                        node.say(p, fmtFull(v))
-                                    }
-                                }
-                            }
-                        }
+                        settlePlace(node, ["x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"], here)
                     } else if tag == "mask" {
-                        let usu = node.said("maskUnits").map(trimmed) == "userSpaceOnUse"
-                        for p in ["x", "y", "width", "height"] {
-                            if let raw = node.said(p) {
-                                let t = trimSvgWs(raw)
-                                let tl = t.lowercased()
-                                if !t.hasSuffix("%") && (usu || tl.hasSuffix("rem") || tl.hasSuffix("em") || tl.hasSuffix("ex")) {
-                                    if let v = length(t, 0, here.font, here.rootFont) {
-                                        node.say(p, fmtFull(v))
-                                    }
-                                }
-                            }
-                        }
+                        settlePlace(node, ["x", "y", "width", "height"], here)
                     }
                     // Inside an `objectBoundingBox` `<clipPath>` or `<mask>`, percentage
                     // lengths resolve against the [0, 1] unit square rather than the outer
@@ -2066,6 +2035,38 @@ private func plainSize(_ node: XMLElement, _ parent: Double, _ rootFont: Double)
 }
 
 /// Make one attribute a number; a word in its place leaves the default.
+/// The lengths that place a gradient, a mask or a text on its path, as numbers: a unit is
+/// a unit on the box too (`.5px` is half of it). A percentage is left to who knows what it
+/// is a part of, and a word that is no length to who refuses it. Mirrors Rust `settle_place`.
+private func settlePlace(_ node: XMLElement, _ props: [String], _ here: Above) {
+    for p in props {
+        if let t = node.said(p).map(trimSvgWs), !t.hasSuffix("%"),
+           let v = length(t, 0, here.font, here.rootFont) {
+            node.say(p, fmtFull(v))
+        }
+    }
+}
+
+/// Give each gradient what its `href` hands down while an `em` is still an `em`: it goes by
+/// the letters of the gradient that paints, not of the one that said it. Mirrors Rust
+/// `settle_gradient_hrefs`.
+private func settleGradientHrefs(_ root: XMLElement) {
+    var found: [String: StdGradientDef] = [:]
+    collectStdGradients(root, into: &found)
+    if found.isEmpty { return }
+    resolveStdGradientHrefs(&found)
+    var stack = [root]
+    while let node = stack.popLast() {
+        if node.tag == "linearGradient" || node.tag == "radialGradient",
+           let def = node.said("id").flatMap({ found[$0] }) {
+            for k in stdGradientInherited where node.said(k) == nil {
+                if let v = def.attrs[k] { node.say(k, v) }
+            }
+        }
+        stack.append(contentsOf: elements(node))
+    }
+}
+
 private func remake(_ node: XMLElement, _ p: String, _ read: (String) -> Double?) {
     remakeChecked(node, p, nonNegative: false, read)
 }
@@ -2291,12 +2292,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             let px = parseSvgNumber(v).map { $0 * here.font } ?? length(v, here.font, here.font, here.rootFont)
             here.named["line-height"] = px.map { points($0, here) } ?? ""
         }
-        if let rawOff = path.said("startOffset") {
-            let offT = trimSvgWs(rawOff)
-            if !offT.hasSuffix("%"), let offV = length(offT, 0, here.font, here.rootFont) {
-                path.say("startOffset", fmtFull(offV))
-            }
-        }
+        settlePlace(path, ["startOffset"], here)
     }
     let (x, y) = (start.x ?? 0, start.y ?? 0)
     (start.x, start.y) = (nil, nil)

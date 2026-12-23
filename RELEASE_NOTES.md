@@ -22,13 +22,13 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
-## 2026-12-22 — `:root` CSS selector, `em`/`rem` on gradients, masks, and `<textPath>`, and `transform: inherit` on `<use>` targets (every app)
+## 2026-12-22 — `:root` in a style sheet, any unit on a gradient, a mask or a text on a path, and a reused shape that inherits a transform (every app)
 
-**Affects:** Imported SVG files that style the document root via `:root` (including `svg:root`, `:root.cls`, `:root > …`, `:root …`), use `em` or `rem` lengths in gradient coordinates (`x1`–`y2`, `cx`–`fy`, `r`, `fr`), `<mask>` regions, or `<textPath startOffset>`, set `letter-spacing` on `<textPath>` in non-`em` units (`rem`, `px`, etc.), or use `transform: inherit` on a `<use>` target or its descendants.
+**Affects:** Imported SVG files whose style sheet speaks of `:root` (also `svg:root`, `:root.big`, `:root > rect`); files with a unit (`em`, `rem`, `px`, `pt`, `cm`) in the places of a gradient, in the region of a `<mask>` or in the `startOffset` of a `<textPath>`; files with a `letter-spacing` on a `<textPath>`; files where what a `<use>` shows says `transform: inherit`.
 
-**What changed.** All three SVG readers (Python, Rust, Swift) previously rejected `:root` selectors (dropping `:root { font-size: … }` rules that set the base for `rem`), ignored `em`/`rem` lengths on user-space gradients, `<mask>` regions, and `<textPath startOffset>`, left `<textPath letter-spacing>` unconverted instead of settling it into `em` at the `<textPath>` font-size, kept self-painted `<use>` targets with `transform: inherit` as live references (dropping the `<use>`'s transform), and folded transformed `<use>` wrappers into child `<g>`/`<symbol>`/nested `<use>` containers (leaking the `<use>`'s transform into descendants with `transform: inherit`). All four behaviours now match Chrome 159 across Python, Rust, and Swift.
+**What changed.** A rule for `:root` was dropped, and with it the size of letters that every `rem` goes by. A gradient or a mask placed in `em` or `rem`, or that goes by the shape's box and is placed in `px`, `pt` or `cm`, stood where one with no places stands; now each unit is read as Chrome reads it, and an `em` that a gradient takes from another by `href` goes by the letters of the gradient that paints. The letter spacing of a text on a path was kept as written and drawn as if it were in `em`. A reused shape that inherits its transform takes the transform of its `<use>` once more, as the rule says; it was left out, or handed on to shapes inside that had not asked for it.
 
-**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (7 new cases, floor 26), `test_fixtures/svg_css/spellings.json` (11 new cases, floor 171), and `test_fixtures/svg_css/css_transform.json` (6 new cases, floor 95), read by Python `test_svg_css_cascade.py`, Rust `svg_css_cascade_corpus`/`svg_spellings_corpus`/`svg_css_transform_corpus`, and Swift `svgCssCascadeCorpus`/`svgSpellingsCorpus`/`svgCssTransformCorpus`.
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (9 new pairs), `spellings.json` (25) and `css_transform.json` (8), the same picture in Chrome 159 for both sides of each (read in all three languages).
 
 ## 2026-12-22 — a turned or scaled group goes by the box of what it draws (every app)
 

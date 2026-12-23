@@ -18,7 +18,7 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 26)
+    _each_twin(FIXTURE_PATH, 28)
 
 
 def test_svg_css_geometry_corpus():
@@ -26,7 +26,7 @@ def test_svg_css_geometry_corpus():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 198)
+    _each_twin(SPELLINGS_PATH, 212)
 
 
 def test_color_from_hex_rejects_short_and_multi_hash():
@@ -37,7 +37,7 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 
 def test_svg_css_transform_corpus():
-    _each_twin(TRANSFORM_PATH, 105)
+    _each_twin(TRANSFORM_PATH, 107)
 
 
 def _in_family(attribute):
