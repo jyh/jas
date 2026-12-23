@@ -9610,8 +9610,8 @@
                   "font_size": 11,
                   "gap": 4,
                   "alignment": "center",
-                  "background": "#4a4a4a",
-                  "border": "1px solid #666"
+                  "background": "{{theme.colors.tab_active}}",
+                  "border": "1px solid {{theme.colors.border}}"
                 },
                 "behavior": [
                   {
@@ -31759,7 +31759,7 @@
                 "content": "The options of this kind of brush cannot be changed here yet.",
                 "style": {
                   "font_size": 11,
-                  "color": "var(--app-text-dim, #888)",
+                  "color": "{{theme.colors.text_dim}}",
                   "text_align": "center"
                 }
               }

@@ -27,6 +27,74 @@ use super::dock_panel::{DragState, DockGroupsView, FloatingDocksView};
 use crate::panels::panel_menu_state::{PanelMenuState, MenuBarState};
 use crate::panels::panel_menu_view::PanelMenuOverlay;
 
+/// Inline chrome stylesheet for the web app shell. Extracted so unit tests can
+/// pin that hover and checked rules bind theme custom properties rather than
+/// hardcoded dark-only literals (Row 700).
+pub(crate) fn app_chrome_stylesheet() -> String {
+    format!(
+        r#"
+            /* Anchor the base font-size at 12px so panel widgets inherit
+               consistently. Bootstrap defaults body to 1rem (16px), which
+               makes form inputs render large while labels (which set
+               font_size explicitly via YAML) look right — see the
+               UNIT_INPUTS visual on stroke.yaml dash/gap row. */
+            html, body {{ margin: 0; padding: 0; overflow: hidden; width: 100%; height: 100%; font-family: sans-serif; font-size: 12px; }}
+            #main {{ height: 100%; }}
+            .jas-menu-title:hover {{ background: {THEME_BG_ACTIVE}; }}
+            .jas-menu-item:hover {{ background: {THEME_BG_ACTIVE}; }}
+            .jas-tool-popup-item:hover {{ background: {THEME_BG_ACTIVE} !important; }}
+            .jas-dock-group {{ transition: max-height 0.15s ease, opacity 0.15s ease; }}
+            .jas-dock {{ transition: width 0.15s ease; }}
+            .jas-floating-dock {{ transition: opacity 0.15s ease; }}
+            .jas-tab:hover {{ background: {THEME_BG_ACTIVE} !important; }}
+            .jas-border-handle {{ background: transparent; }}
+            .jas-border-handle:hover {{ background: rgba(74,144,217,0.3); }}
+            .jas-border-handle:active {{ background: rgba(74,144,217,0.5); }}
+            .jas-icon-toggle:hover {{ background: {THEME_BG_ACTIVE}; }}
+            /* icon_button checked highlight. Driving it from a stylesheet
+               rule keyed on the data-checked attribute (with the resolved
+               color carried in the --jas-check-bg custom property) keeps the
+               highlight reactive WITHOUT baking a background into the widget's
+               multi-segment inline style — so a toggle flips one attribute on
+               a stable node and Dioxus never has to remount to land it
+               (CHAINGLOW). Unchecked → the rule un-matches → no highlight.
+               The background lift alone (button_checked sits only ~20/channel
+               off pane_bg in every appearance) reads far too subtly, so the
+               checked state ALSO paints a 2px INSET ring in the theme ACCENT
+               — the app's own strongest signal color, well clear of pane_bg in
+               Dark/Medium/Light — making "checked" unmistakable (CHAINPOLISH).
+               Inset box-shadow (not outline) so it never collides with the
+               :focus outline and survives parents with overflow:hidden. */
+            .jas-icon-button[data-checked="true"] {{ background: var(--jas-check-bg, {THEME_BG_ACTIVE}); box-shadow: inset 0 0 0 2px var(--jas-accent, #4a90d9); }}
+            /* Swatches / brushes tile hover — subtle accent ring;
+               selection outline is set inline by render_color_swatch
+               and wins via the inline style precedence. */
+            .jas-swatch-tile:hover {{ outline: 1px solid var(--jas-accent, #4a90d9); outline-offset: -1px; }}
+            /* A text button (Make Mask, a dialog's OK and Cancel) wears the
+               theme. With no rule it was the browser's own, white in a dark
+               panel (row 666). A spec's own style wins, being inline. */
+            .jas-text-button {{ background-color: var(--jas-button-checked, #505050); color: var(--jas-text, #ccc); border: 1px solid var(--jas-border, #555); border-radius: 4px; padding: 2px 10px; }}
+            .jas-text-button:hover {{ border-color: var(--jas-accent, #4a90d9); }}
+            /* Keyboard focus ring for icon-buttons, plain buttons,
+               number-inputs, and any widget that opts in with
+               class="jas-focusable" — shown for KEYBOARD navigation ONLY.
+               Gated on the document root's data-input-modality attribute
+               (set by INPUT_MODALITY_JS: "keyboard" on a keydown, "mouse"
+               on a pointerdown). Plain `:focus` also fired this ring on
+               mouse clicks, so a click read as the CHECKED state — an entire
+               debugging round was lost to focus masquerading as state
+               (CHAINPOLISH). `:focus-visible` was tried and rejected: several
+               panels nest the button inside containers that strip focus
+               before the browser's heuristic registers keyboard modality —
+               hence the explicit modality attribute instead. outline-offset
+               is negative so the ring renders INSIDE the button's box,
+               surviving parents with overflow:hidden and not colliding with
+               adjacent buttons in tight rows. */
+            :root[data-input-modality="keyboard"] .jas-focusable:focus {{ outline: 2px solid var(--jas-accent, #4a90d9) !important; outline-offset: -2px !important; }}
+        "#
+    )
+}
+
 /// Build the JS appearance bootstrap from `workspace.json`'s theme and
 /// appearances via the single canonical `resolved_theme_colors` function —
 /// replacing the former hand-copied 3-table JS literal (Item 41).
@@ -1246,66 +1314,7 @@ pub fn App() -> Element {
         // keeps it ahead of this block in the cascade without handing a
         // 200 KB child to an insert-once head component on every render
         // (see that function for the warning this avoids).
-        style { r#"
-            /* Anchor the base font-size at 12px so panel widgets inherit
-               consistently. Bootstrap defaults body to 1rem (16px), which
-               makes form inputs render large while labels (which set
-               font_size explicitly via YAML) look right — see the
-               UNIT_INPUTS visual on stroke.yaml dash/gap row. */
-            html, body {{ margin: 0; padding: 0; overflow: hidden; width: 100%; height: 100%; font-family: sans-serif; font-size: 12px; }}
-            #main {{ height: 100%; }}
-            .jas-menu-title:hover {{ background: {THEME_BG_ACTIVE}; }}
-            .jas-menu-item:hover {{ background: {THEME_BG_ACTIVE}; }}
-            .jas-tool-popup-item:hover {{ background: #606060 !important; }}
-            .jas-dock-group {{ transition: max-height 0.15s ease, opacity 0.15s ease; }}
-            .jas-dock {{ transition: width 0.15s ease; }}
-            .jas-floating-dock {{ transition: opacity 0.15s ease; }}
-            .jas-tab:hover {{ background: #505050 !important; }}
-            .jas-border-handle {{ background: transparent; }}
-            .jas-border-handle:hover {{ background: rgba(74,144,217,0.3); }}
-            .jas-border-handle:active {{ background: rgba(74,144,217,0.5); }}
-            .jas-icon-toggle:hover {{ background: var(--jas-button-hover, #606060); }}
-            /* icon_button checked highlight. Driving it from a stylesheet
-               rule keyed on the data-checked attribute (with the resolved
-               color carried in the --jas-check-bg custom property) keeps the
-               highlight reactive WITHOUT baking a background into the widget's
-               multi-segment inline style — so a toggle flips one attribute on
-               a stable node and Dioxus never has to remount to land it
-               (CHAINGLOW). Unchecked → the rule un-matches → no highlight.
-               The background lift alone (button_checked sits only ~20/channel
-               off pane_bg in every appearance) reads far too subtly, so the
-               checked state ALSO paints a 2px INSET ring in the theme ACCENT
-               — the app's own strongest signal color, well clear of pane_bg in
-               Dark/Medium/Light — making "checked" unmistakable (CHAINPOLISH).
-               Inset box-shadow (not outline) so it never collides with the
-               :focus outline and survives parents with overflow:hidden. */
-            .jas-icon-button[data-checked="true"] {{ background: var(--jas-check-bg, #505050); box-shadow: inset 0 0 0 2px var(--jas-accent, #4a90d9); }}
-            /* Swatches / brushes tile hover — subtle accent ring;
-               selection outline is set inline by render_color_swatch
-               and wins via the inline style precedence. */
-            .jas-swatch-tile:hover {{ outline: 1px solid var(--jas-accent, #4a90d9); outline-offset: -1px; }}
-            /* A text button (Make Mask, a dialog's OK and Cancel) wears the
-               theme. With no rule it was the browser's own, white in a dark
-               panel (row 666). A spec's own style wins, being inline. */
-            .jas-text-button {{ background-color: var(--jas-button-checked, #505050); color: var(--jas-text, #ccc); border: 1px solid var(--jas-border, #555); border-radius: 4px; padding: 2px 10px; }}
-            .jas-text-button:hover {{ border-color: var(--jas-accent, #4a90d9); }}
-            /* Keyboard focus ring for icon-buttons, plain buttons,
-               number-inputs, and any widget that opts in with
-               class="jas-focusable" — shown for KEYBOARD navigation ONLY.
-               Gated on the document root's data-input-modality attribute
-               (set by INPUT_MODALITY_JS: "keyboard" on a keydown, "mouse"
-               on a pointerdown). Plain `:focus` also fired this ring on
-               mouse clicks, so a click read as the CHECKED state — an entire
-               debugging round was lost to focus masquerading as state
-               (CHAINPOLISH). `:focus-visible` was tried and rejected: several
-               panels nest the button inside containers that strip focus
-               before the browser's heuristic registers keyboard modality —
-               hence the explicit modality attribute instead. outline-offset
-               is negative so the ring renders INSIDE the button's box,
-               surviving parents with overflow:hidden and not colliding with
-               adjacent buttons in tight rows. */
-            :root[data-input-modality="keyboard"] .jas-focusable:focus {{ outline: 2px solid var(--jas-accent, #4a90d9) !important; outline-offset: -2px !important; }}
-        "#  }
+        style { "{app_chrome_stylesheet()}" }
         div {
             // The app's own keyboard surface: this wrapper owns the key
             // handlers, and focus lands here whenever the user clicks the
@@ -1959,6 +1968,36 @@ mod tests {
         let ctx = crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, "stroke_panel_content")
             .expect("the Stroke panel's scope");
         assert_eq!(ctx["theme"]["colors"]["text"], "#1d1d1f", "the panel's words are the light theme's");
+    }
+
+    #[test]
+    fn row700_chrome_stylesheet_and_eyedropper_use_theme_colors() {
+        let css = app_chrome_stylesheet();
+        assert!(
+            css.contains(&format!(".jas-tool-popup-item:hover {{ background: {THEME_BG_ACTIVE} !important; }}")),
+            "tool popup hover must use THEME_BG_ACTIVE"
+        );
+        assert!(
+            css.contains(&format!(".jas-tab:hover {{ background: {THEME_BG_ACTIVE} !important; }}")),
+            "tab hover must use THEME_BG_ACTIVE"
+        );
+        assert!(
+            css.contains(&format!(".jas-icon-toggle:hover {{ background: {THEME_BG_ACTIVE}; }}")),
+            "icon toggle hover must use THEME_BG_ACTIVE"
+        );
+        assert!(!css.contains("--jas-button-hover"), "unset --jas-button-hover must not appear");
+        assert!(
+            css.contains(&format!("var(--jas-check-bg, {THEME_BG_ACTIVE})")),
+            "checked icon button fallback must use THEME_BG_ACTIVE"
+        );
+        assert!(
+            crate::workspace::theme::EYEDROPPER_SVG.contains(r#"fill="currentColor""#),
+            "EYEDROPPER_SVG must use currentColor"
+        );
+        assert!(
+            !crate::workspace::theme::EYEDROPPER_SVG.contains(r##"fill="#ccc""##),
+            "EYEDROPPER_SVG must not hardcode #ccc"
+        );
     }
 
 
