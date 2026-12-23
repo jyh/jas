@@ -242,25 +242,37 @@ struct StrokePanelDashes {
     }
 
     /// These beside the selection of `doc`: its stroke's, and their own with no
-    /// stroke selected. A text of two strokes shows what its ranges share
-    /// (``strokePanelLiveOverrides(model:)``) and no lengths, so there they are
-    /// their own as well.
+    /// stroke selected. A text of two strokes gives what its ranges share.
     func shown(_ doc: Document) -> StrokePanelDashes {
-        if selectionEffectiveStrokes(doc).hasText, case .mixed = selectionStrokeSummary(doc) { return self }
+        if selectionEffectiveStrokes(doc).hasText, case .mixed = selectionStrokeSummary(doc) {
+            return sharing(selectionStrokePanelSummary(doc))
+        }
         return selectionStrokeForPanel(doc).map(showing) ?? self
     }
 
-    /// These beside the stroke `s`. Without dashes the lengths stay the
-    /// panel's own, which are what ticking the box gives. With them an odd
-    /// pattern goes round twice, as it is painted, and a length behind the
-    /// pattern is blank, but for what is typed and not painted yet: while the
-    /// panel's own painted lengths ARE this pattern, its others stay shown.
+    /// These beside a text whose ranges share `ps`. A box or an anchors button
+    /// that is blank for them starts an edit as an unpressed one does, and with
+    /// two patterns the panel's own lengths stand.
+    func sharing(_ ps: StrokePanelSummary) -> StrokePanelDashes {
+        with(dashed: ps.dashed == true, alignAnchors: ps.dashAlignAnchors == true, given: ps.dashPattern ?? [])
+    }
+
+    /// These beside the stroke `s`.
     func showing(_ s: Stroke) -> StrokePanelDashes {
+        with(dashed: !s.dashPattern.isEmpty, alignAnchors: s.dashAlignAnchors, given: s.dashPattern)
+    }
+
+    /// Without a pattern the lengths stay the panel's own, which are what
+    /// ticking the box gives. An odd pattern goes round twice, as it is
+    /// painted, and a length behind the pattern is blank, but for what is typed
+    /// and not painted yet: while the panel's own painted lengths ARE this
+    /// pattern, its others stay shown.
+    private func with(dashed: Bool, alignAnchors: Bool, given: [Double]) -> StrokePanelDashes {
         var out = self
-        out.dashed = !s.dashPattern.isEmpty
-        out.alignAnchors = s.dashAlignAnchors
-        guard out.dashed else { return out }
-        let round = s.dashPattern.count % 2 == 1 ? s.dashPattern + s.dashPattern : s.dashPattern
+        out.dashed = dashed
+        out.alignAnchors = alignAnchors
+        guard !given.isEmpty else { return out }
+        let round = given.count % 2 == 1 ? given + given : given
         let pattern = Array(round.prefix(lengths.count))
         let typed = painted == pattern ? lengths : lengths.map { _ in nil }
         out.lengths = pattern + typed[pattern.count...]
@@ -366,19 +378,21 @@ public func strokePanelLiveOverrides(model: Model) -> [String: Any] {
     let (_, hasText) = selectionEffectiveStrokes(doc)
     if hasText, case .mixed = selectionStrokeSummary(doc) {
         let ps = selectionStrokePanelSummary(doc)
-        let out: [String: Any] = [
+        var out: [String: Any] = [
             "weight": ps.width ?? NSNull(),
             "cap": ps.linecap.map(capName) ?? "",
             "join": ps.linejoin.map(joinName) ?? "",
             "miter_limit": ps.miterLimit ?? NSNull(),
             "align_stroke": ps.align.map(alignName) ?? "",
-            "dashed": ps.dashed ?? NSNull(),
             "start_arrowhead": ps.startArrow?.name ?? "",
             "end_arrowhead": ps.endArrow?.name ?? "",
             "start_arrowhead_scale": ps.startArrowScale ?? NSNull(),
             "end_arrowhead_scale": ps.endArrowScale ?? NSNull(),
             "arrow_align": ps.arrowAlign.map { $0 == .centerAtEnd ? "center_at_end" : "tip_at_end" } ?? "",
         ]
+        out.merge(StrokePanelDashes(model.stateStore).sharing(ps).fields) { $1 }
+        out["dashed"] = ps.dashed ?? NSNull()
+        out["dash_align_anchors"] = ps.dashAlignAnchors ?? NSNull()
         return out
     }
     let selected = selectionStrokeForPanel(doc)
