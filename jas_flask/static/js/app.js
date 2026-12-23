@@ -475,6 +475,10 @@
     return s;
   }
 
+  // Unicode's White_Space property at either end of a text, as the reference
+  // trims. `String.trim()` takes U+FEFF as well and leaves U+0085.
+  var OUTER_WHITE_SPACE = /^[\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+
   function evalExpr(expr, ctx) {
     // Simple expression evaluator for interpolation
     ctx = ctx || {};
@@ -510,7 +514,7 @@
       var strVal = resolve(fnMatch[2].trim(), ctx);
       if (typeof strVal !== "string") return "";
       return fnMatch[1] === "trim"
-        ? strVal.trim()
+        ? strVal.replace(OUTER_WHITE_SPACE, "")
         : strVal.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
     }
     if (fnMatch && fnMatch[1] === "mem") {

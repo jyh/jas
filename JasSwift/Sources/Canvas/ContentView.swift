@@ -255,7 +255,7 @@ public class WorkspaceState: ObservableObject {
     }
 
     public func saveLayoutAs(_ name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = name.whiteSpaceTrimmed()
         guard !trimmed.isEmpty,
               trimmed.caseInsensitiveCompare(workspaceLayoutName) != .orderedSame else {
             return

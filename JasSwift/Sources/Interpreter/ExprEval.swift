@@ -1138,24 +1138,21 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         guard let (r, g, b) = typedHex(text, webSafe: wsVal.toBool()) else { return .null }
         return Value.colorValue(rgbToHex(r, g, b))
 
-    // trim: string -> string (strip leading/trailing whitespace; non-string -> "")
-    case "trim":
+    // trim, lower: one text -> the text without its outer whitespace, or with
+    // A to Z made small. A text that reads as a colour ("#abc") is a color from
+    // the moment it enters, so it is taken too, and the answer is read again as
+    // any text is; anything else, and a wrong arity, is "".
+    case "trim", "lower":
         guard args.count == 1 else { return .string("") }
-        if case .string(let s) = evalNode(args[0], ctx) {
-            return .string(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        let text: String
+        switch evalNode(args[0], ctx) {
+        case .string(let s), .color(let s): text = s
+        default: return .string("")
         }
-        return .string("")
-
-    // lower: string -> string (ASCII lowercase; non-string -> "")
-    case "lower":
-        guard args.count == 1 else { return .string("") }
-        if case .string(let s) = evalNode(args[0], ctx) {
-            let folded = String(String.UnicodeScalarView(s.unicodeScalars.map { sc in
-                (0x41...0x5A).contains(sc.value) ? UnicodeScalar(sc.value + 32)! : sc
-            }))
-            return .string(folded)
-        }
-        return .string("")
+        if name == "trim" { return Value.fromJson(text.whiteSpaceTrimmed()) }
+        return Value.fromJson(String(String.UnicodeScalarView(text.unicodeScalars.map { sc in
+            (0x41...0x5A).contains(sc.value) ? UnicodeScalar(sc.value + 32)! : sc
+        })))
 
     // rgb: (r, g, b) -> color
     case "rgb":

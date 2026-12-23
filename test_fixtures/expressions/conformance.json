@@ -1821,5 +1821,131 @@
     "state": {},
     "expected": "",
     "type": "string"
+  },
+  {
+    "expr": "trim(state.s)",
+    "state": {
+      "s": "#abc"
+    },
+    "expected": "#aabbcc",
+    "type": "color"
+  },
+  {
+    "expr": "trim(state.s)",
+    "state": {
+      "s": " #ff0000 "
+    },
+    "expected": "#ff0000",
+    "type": "color"
+  },
+  {
+    "expr": "mem(trim(state.s), state.names)",
+    "state": {
+      "s": " #ff0000 ",
+      "names": [
+        "Pale",
+        "#ff0000"
+      ]
+    },
+    "expected": true,
+    "type": "bool"
+  },
+  {
+    "expr": "lower(state.s)",
+    "state": {
+      "s": "#FF00aa"
+    },
+    "expected": "#ff00aa",
+    "type": "color"
+  },
+  {
+    "expr": "trim(state.s) == \"\"",
+    "state": {
+      "s": "#abc"
+    },
+    "expected": false,
+    "type": "bool"
+  },
+  {
+    "expr": "trim(state.s)",
+    "state": {
+      "s": "\t\n\u000b\f\r                  　Pale　                  \r\f\u000b\n\t"
+    },
+    "expected": "Pale",
+    "type": "string"
+  },
+  {
+    "expr": "trim(state.s)",
+    "state": {
+      "s": "​Pale​"
+    },
+    "expected": "​Pale​",
+    "type": "string"
+  },
+  {
+    "expr": "trim(state.s)",
+    "state": {
+      "s": "﻿Pale﻿"
+    },
+    "expected": "﻿Pale﻿",
+    "type": "string"
+  },
+  {
+    "expr": "trim(state.s)",
+    "state": {
+      "s": "\u001cPale\u001f"
+    },
+    "expected": "\u001cPale\u001f",
+    "type": "string"
+  },
+  {
+    "expr": "trim(state.s)",
+    "state": {
+      "s": " ́a b　c "
+    },
+    "expected": "́a b　c",
+    "type": "string"
+  },
+  {
+    "expr": "trim(state.m)",
+    "state": {
+      "m": {
+        "b": 1,
+        "a": " x "
+      }
+    },
+    "expected": "{\"a\":\" x \",\"b\":1}",
+    "type": "string"
+  },
+  {
+    "expr": "lower(state.s)",
+    "state": {
+      "s": "ÀİKZ"
+    },
+    "expected": "ÀİKz",
+    "type": "string"
+  },
+  {
+    "expr": "trim(5)",
+    "expected": "",
+    "type": "string"
+  },
+  {
+    "expr": "trim(\"a\", \"b\")",
+    "expected": "",
+    "type": "string"
+  },
+  {
+    "expr": "lower(\"A\", \"B\")",
+    "expected": "",
+    "type": "string"
+  },
+  {
+    "expr": "state.s",
+    "state": {
+      "s": "#ＡＢＣ"
+    },
+    "expected": "#ＡＢＣ",
+    "type": "string"
   }
 ]

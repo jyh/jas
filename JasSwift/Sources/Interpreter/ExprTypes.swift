@@ -5,6 +5,18 @@
 
 import Foundation
 
+extension String {
+    /// The text without the whitespace at its two ends, by the character:
+    /// Unicode's White_Space property, as Rust's `trim` and the reference take
+    /// it. Foundation's `.whitespacesAndNewlines` takes U+200B as well.
+    func whiteSpaceTrimmed() -> String {
+        let scalars = unicodeScalars
+        guard let first = scalars.firstIndex(where: { !$0.properties.isWhitespace }),
+              let last = scalars.lastIndex(where: { !$0.properties.isWhitespace }) else { return "" }
+        return String(scalars[first...last])
+    }
+}
+
 /// The value types in the expression language.
 enum Value: Equatable {
     case null
@@ -63,7 +75,8 @@ enum Value: Equatable {
             // Detect hex color patterns
             if s.hasPrefix("#") && (s.count == 4 || s.count == 7) {
                 let hex = String(s.dropFirst())
-                if hex.allSatisfy({ $0.isHexDigit }) {
+                // `isHexDigit` alone takes the wide forms (U+FF21) as well.
+                if hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) {
                     return colorValue(s)
                 }
             }

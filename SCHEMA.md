@@ -1879,12 +1879,12 @@ the anchor is a string and the size a number.
 | `anchor_offset_x(anchor, width)` | `0` for a `*_left` anchor, `width / 2` for `top_center`, `center` or `bottom_center`, `width` for a `*_right` anchor; `0` for any other string |
 | `anchor_offset_y(anchor, height)` | `0` for a `top_*` anchor, `height / 2` for `middle_left`, `center` or `middle_right`, `height` for a `bottom_*` anchor; `0` for any other string |
 
-**String functions** — take a single `string` argument, return `string` (the empty string `""` for a non-string argument or wrong arity):
+**String functions** — take one text and return it changed. A text that reads as a colour (`"#abc"`) is a `color` value here, as everywhere in the language, so these take a `color` too, and the answer is read again as any text is: `trim(" #ff0000 ")` is a colour. Any other type, and a wrong arity, gives the empty string `""`.
 
 | Function | Description |
 |---|---|
-| `trim(s)` | Strip leading and trailing whitespace from `s`. |
-| `lower(s)` | Fold ASCII uppercase letters (`A`–`Z`) in `s` to lowercase (`a`–`z`). |
+| `trim(s)` | `s` without the whitespace at its two ends. Whitespace is Unicode's `White_Space` property (25 characters: tab to carriage return, space, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000), taken by the character. |
+| `lower(s)` | `s` with its ASCII letters `A` to `Z` made small; every other character stays. |
 
 Every function above is pinned across all five interpreters by the conformance
 corpus (`workspace/tests/expressions.yaml`; see "Expression Conformance Tests"

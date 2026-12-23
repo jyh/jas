@@ -614,26 +614,24 @@ fn eval_func(
             }
         }
 
-        // trim: string -> string (strip leading/trailing whitespace; non-string -> "")
-        "trim" => {
+        // trim, lower: one text -> the text without its outer whitespace
+        // (Unicode's White_Space, which is what `str::trim` takes), or with A
+        // to Z made small. A text that reads as a colour ("#abc") is a Color
+        // from the moment it enters, so it is taken too, and the answer is
+        // read again as any text is; anything else, and a wrong arity, is "".
+        "trim" | "lower" => {
             if args.len() != 1 {
                 return Value::Str(String::new());
             }
-            match eval_inner(&args[0], ctx, scope, store_cb) {
-                Value::Str(s) => Value::Str(s.trim().to_string()),
-                _ => Value::Str(String::new()),
-            }
-        }
-
-        // lower: string -> string (ASCII lowercase; non-string -> "")
-        "lower" => {
-            if args.len() != 1 {
-                return Value::Str(String::new());
-            }
-            match eval_inner(&args[0], ctx, scope, store_cb) {
-                Value::Str(s) => Value::Str(s.to_ascii_lowercase()),
-                _ => Value::Str(String::new()),
-            }
+            let text = match eval_inner(&args[0], ctx, scope, store_cb) {
+                Value::Str(s) | Value::Color(s) => s,
+                _ => return Value::Str(String::new()),
+            };
+            Value::from_json(&serde_json::Value::String(if name == "trim" {
+                text.trim().to_string()
+            } else {
+                text.to_ascii_lowercase()
+            }))
         }
 
         // rgb: (r, g, b) -> color

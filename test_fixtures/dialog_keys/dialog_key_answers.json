@@ -289,6 +289,22 @@
       "expected": null
     },
     {
+      "name": "a_name_that_reads_as_a_colour_leaves_the_default_enabled",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "#abc"
+        }
+      },
+      "expected": {
+        "act": "press",
+        "widget": "ws_save"
+      }
+    },
+    {
       "name": "a_whitespace_only_name_disables_the_default",
       "dialog": "workspace_save_as",
       "chord": {
