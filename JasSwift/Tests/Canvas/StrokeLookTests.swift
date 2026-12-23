@@ -47,7 +47,7 @@ import Testing
     ]]]
     let svg = """
     <svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 400 400">
-      <defs><linearGradient id="g"><stop offset="0" stop-color="rgb(220,20,60)"/><stop offset="1" stop-color="rgb(20,70,200)"/></linearGradient></defs>
+      <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="40" y1="0" x2="200" y2="0"><stop offset="0" stop-color="rgb(220,20,60)"/><stop offset="1" stop-color="rgb(20,70,200)"/></linearGradient></defs>
       <g><path d="M40,100 L200,100" fill="none" stroke="url(#g)" stroke-width="16" jas:stroke-brush="t/br"/></g>
     </svg>
     """
