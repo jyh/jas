@@ -52,7 +52,9 @@ pub fn live_values(doc: &crate::document::document::Document, own: &StrokePanelS
         m.insert("align_stroke".into(), Value::String(ps.align.map_or("", |a| match a {
             StrokeAlign::Center => "center", StrokeAlign::Inside => "inside", StrokeAlign::Outside => "outside",
         }).into()));
+        m.extend(own.sharing(&ps).dash_fields());
         m.insert("dashed".into(), ps.dashed.map_or(Value::Null, Value::Bool));
+        m.insert("dash_align_anchors".into(), ps.dash_align_anchors.map_or(Value::Null, Value::Bool));
         m.insert("start_arrowhead".into(), Value::String(ps.start_arrow.map_or("", |a| a.as_str()).into()));
         m.insert("end_arrowhead".into(), Value::String(ps.end_arrow.map_or("", |a| a.as_str()).into()));
         m.insert("start_arrowhead_scale".into(), ps.start_arrow_scale.map_or(Value::Null, |v| json!(v)));
@@ -196,27 +198,35 @@ impl StrokePanelState {
     /// starts from this, since it writes the whole pattern.
     pub fn shown(&self, doc: &crate::document::document::Document) -> Self {
         use crate::document::controller::{
-            selection_effective_strokes, selection_stroke_for_panel, selection_stroke_summary, StrokeSummary,
+            selection_effective_strokes, selection_stroke_for_panel, selection_stroke_panel_summary,
+            selection_stroke_summary, StrokeSummary,
         };
-        // A text of two strokes shows what its ranges share (`live_values`),
-        // and no lengths: the panel's own stand.
         if selection_effective_strokes(doc).1 && matches!(selection_stroke_summary(doc), StrokeSummary::Mixed) {
-            return self.clone();
+            return self.sharing(&selection_stroke_panel_summary(doc));
         }
         selection_stroke_for_panel(doc).map_or_else(|| self.clone(), |s| self.showing(&s))
     }
 
-    /// The panel with the dash fields of the stroke `s`. Without dashes the
-    /// lengths stay its own, which are what ticking the box gives. With them a
-    /// pattern of an odd number of lengths goes round twice, as it is painted,
-    /// and a length behind the pattern is blank, but for what is typed and not
-    /// painted yet: while the panel's own painted lengths ARE this pattern,
-    /// its other lengths stay shown.
+    /// The panel with the dash fields that the ranges of a text share. A box
+    /// or an anchors button that is blank for them starts an edit as an
+    /// unpressed one does, and with two patterns the panel's own lengths stand.
+    fn sharing(&self, ps: &crate::document::controller::StrokePanelSummary) -> Self {
+        self.with_dashes(ps.dashed == Some(true), ps.dash_align_anchors == Some(true),
+                         ps.dash_pattern.as_deref().unwrap_or_default())
+    }
+
+    /// The panel with the dash fields of the stroke `s`.
     fn showing(&self, s: &Stroke) -> Self {
-        let mut sp = Self {
-            dashed: s.dash_len > 0, dash_align_anchors: s.dash_align_anchors, ..self.clone()
-        };
-        let given = s.dash_array();
+        self.with_dashes(s.dash_len > 0, s.dash_align_anchors, s.dash_array())
+    }
+
+    /// Without a pattern the lengths stay the panel's own, which are what
+    /// ticking the box gives. A pattern of an odd number of lengths goes round
+    /// twice, as it is painted, and a length behind the pattern is blank, but
+    /// for what is typed and not painted yet: while the panel's own painted
+    /// lengths ARE this pattern, its other lengths stay shown.
+    fn with_dashes(&self, dashed: bool, dash_align_anchors: bool, given: &[f64]) -> Self {
+        let mut sp = Self { dashed, dash_align_anchors, ..self.clone() };
         if given.is_empty() {
             return sp;
         }
@@ -570,9 +580,10 @@ pub fn apply_stroke_panel_to_selection(
 pub(crate) mod display_corpus {
     use crate::document::document::{Document, ElementSelection};
     use crate::geometry::element::{
-        Color, CommonProps, Element, LayerElem, RectElem, Stroke, StrokeAlign,
+        empty_text_elem, Color, CommonProps, Element, LayerElem, RectElem, Stroke, StrokeAlign,
     };
-    use serde_json::{Map, Value};
+    use crate::geometry::tspan::{Tspan, TspanStroke};
+    use serde_json::{json, Map, Value};
 
     pub(crate) const LENGTHS: [&str; 6] = ["dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3"];
 
@@ -580,13 +591,13 @@ pub(crate) mod display_corpus {
     pub(crate) trait Panel {
         /// `own` is what the panel and its globals hold, and nothing is selected.
         fn open(own: &Map<String, Value>, doc: Document) -> Self;
-        /// Select the element at `at`, or nothing.
-        fn select(&mut self, at: Option<usize>);
+        /// Select the elements at `at`, in that order.
+        fn select(&mut self, at: &[usize]);
         /// What the panel shows of `field`.
         fn shown(&self, field: &str) -> Value;
         /// The person's edit of `field`, by the control that makes it.
         fn commit(&mut self, field: &str, value: &Value);
-        fn stroke(&self, at: usize) -> Stroke;
+        fn doc(&self) -> Document;
     }
 
     /// The global that the panel's `init:` binds `field` to.
@@ -594,8 +605,19 @@ pub(crate) mod display_corpus {
         if field == "align_stroke" { "stroke_align".into() } else { format!("stroke_{field}") }
     }
 
-    pub(crate) fn selection(at: Option<usize>) -> Vec<ElementSelection> {
-        at.map(|i| ElementSelection::all(vec![0, i])).into_iter().collect()
+    pub(crate) fn selection(at: &[usize]) -> Vec<ElementSelection> {
+        at.iter().map(|i| ElementSelection::all(vec![0, *i])).collect()
+    }
+
+    /// The strokes of the element at `at`: a text has one for each letter.
+    fn strokes(p: &impl Panel, at: usize) -> Vec<Stroke> {
+        match p.doc().get_element(&vec![0, at]).unwrap() {
+            Element::Text(t) => t.tspans.iter().flat_map(|ts| {
+                let s = ts.effective_stroke(&t.stroke).unwrap();
+                ts.content.chars().map(move |_| s)
+            }).collect(),
+            e => vec![*e.stroke().unwrap()],
+        }
     }
 
     fn stroke_of(spec: &Value) -> Stroke {
@@ -619,15 +641,33 @@ pub(crate) mod display_corpus {
         s
     }
 
-    fn doc_of(strokes: &[Value]) -> Document {
-        let children = strokes.iter().map(|s| std::rc::Rc::new(Element::Rect(RectElem {
+    fn rect_of(spec: &Value) -> Element {
+        Element::Rect(RectElem {
             x: 0.0, y: 0.0, width: 9.0, height: 9.0, rx: 0.0, ry: 0.0,
-            fill: None, stroke: Some(stroke_of(s)), common: CommonProps::default(),
+            fill: None, stroke: Some(stroke_of(spec)), common: CommonProps::default(),
             fill_gradient: None, stroke_gradient: None,
-        }))).collect();
+        })
+    }
+
+    /// A text of one letter for each stroke.
+    fn text_of(specs: &[Value]) -> Element {
+        let mut t = empty_text_elem(0.0, 0.0, 0.0, 0.0);
+        t.stroke = Some(stroke_of(&specs[0]));
+        t.tspans = specs.iter().enumerate().map(|(i, s)| Tspan {
+            id: i as u32, content: "A".into(),
+            stroke: Some(TspanStroke::Paint(stroke_of(s))), ..Tspan::default_tspan()
+        }).collect();
+        Element::Text(t)
+    }
+
+    fn doc_of(strokes: &[Value]) -> Document {
+        doc_with(strokes.iter().map(rect_of).collect())
+    }
+
+    fn doc_with(elements: Vec<Element>) -> Document {
         Document {
             layers: vec![Element::Layer(LayerElem {
-                children, isolated_blending: false, knockout_group: false,
+                children: elements.into_iter().map(std::rc::Rc::new).collect(), isolated_blending: false, knockout_group: false,
                 common: CommonProps { name: Some("L".into()), ..Default::default() },
                 color: None,
             })],
@@ -637,7 +677,7 @@ pub(crate) mod display_corpus {
 
     /// `3` and `3.0` are one length.
     fn norm(v: &Value) -> Value {
-        v.as_f64().map_or_else(|| v.clone(), |n| serde_json::json!(n))
+        v.as_f64().map_or_else(|| v.clone(), |n| json!(n))
     }
 
     fn over(own: &Value, more: &Value) -> Map<String, Value> {
@@ -667,24 +707,24 @@ pub(crate) mod display_corpus {
         let mut bad: Vec<String> = vec![];
         for c in part("cases", 11) {
             let name = c["name"].as_str().unwrap();
-            let mut p = P::open(own_map, doc_of(&[c["stroke"].clone(), serde_json::json!({})]));
+            let mut p = P::open(own_map, doc_of(&[c["stroke"].clone(), json!({})]));
             bad.extend(differs(&p, own_map, &format!("{name}, nothing selected")));
-            p.select(Some(0));
+            p.select(&[0]);
             bad.extend(differs(&p, &over(own, &c["shows"]), name));
-            p.select(Some(1));
+            p.select(&[1]);
             bad.extend(differs(&p, own_map, &format!("{name}, then a plain element")));
-            p.select(None);
+            p.select(&[]);
             bad.extend(differs(&p, own_map, &format!("{name}, then nothing")));
         }
         for c in part("edits", 6) {
             let name = c["name"].as_str().unwrap();
             let mut p = P::open(own_map, doc_of(&[c["stroke"].clone()]));
-            p.select(Some(0));
+            p.select(&[0]);
             p.commit(c["commit"][0].as_str().unwrap(), &c["commit"][1]);
-            let s = p.stroke(0);
-            let got = (serde_json::json!(s.dash_array()), s.dash_align_anchors);
+            let s = strokes(&p, 0)[0];
+            let got = (json!(s.dash_array()), s.dash_align_anchors);
             let want: Vec<f64> = c["dash"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-            if got != (serde_json::json!(want), c["dash_align_anchors"].as_bool().unwrap()) {
+            if got != (json!(want), c["dash_align_anchors"].as_bool().unwrap()) {
                 bad.push(format!("{name}: the element is dashed {got:?}, not {want:?}"));
             }
         }
@@ -692,22 +732,45 @@ pub(crate) mod display_corpus {
             let name = c["name"].as_str().unwrap();
             let mut at = 0;
             let mut p = P::open(&over(own, &c["own"]), doc_of(c["strokes"].as_array().unwrap()));
-            p.select(Some(0));
+            p.select(&[0]);
             for (i, step) in c["steps"].as_array().unwrap().iter().enumerate() {
                 if let Some(n) = step["select"].as_u64() {
                     at = n as usize;
-                    p.select(Some(at));
+                    p.select(&[at]);
                     continue;
                 }
                 p.commit(step["commit"][0].as_str().unwrap(), &step["commit"][1]);
                 let want: Vec<f64> = step["dash"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-                let got = p.stroke(at).dash_array().to_vec();
+                let got = strokes(&p, at)[0].dash_array().to_vec();
                 if got != want {
                     bad.push(format!("{name}, step {i}: the element is dashed {got:?}, not {want:?}"));
                 }
                 let lengths: Map<String, Value> = LENGTHS.iter().map(|f| f.to_string())
                     .zip(step["lengths"].as_array().unwrap().iter().cloned()).collect();
                 bad.extend(differs(&p, &lengths, &format!("{name}, step {i}")));
+            }
+        }
+        // Selected before each: nothing of it may stay.
+        let before = json!({"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
+                            "dash_align_anchors": true});
+        for c in part("mixed", 6) {
+            let name = c["name"].as_str().unwrap();
+            let specs = c["strokes"].as_array().unwrap();
+            let mut elements: Vec<Element> =
+                if c["text"] == true { vec![text_of(specs)] } else { specs.iter().map(rect_of).collect() };
+            let all: Vec<usize> = (0..elements.len()).collect();
+            elements.push(rect_of(&before));
+            let mut p = P::open(own_map, doc_with(elements));
+            p.select(&[all.len()]);
+            p.select(&all);
+            bad.extend(differs(&p, &over(own, &c["shows"]), name));
+            p.commit(c["commit"][0].as_str().unwrap(), &c["commit"][1]);
+            let after: Vec<Stroke> = all.iter().flat_map(|i| strokes(&p, *i)).collect();
+            let got = json!([after.iter().map(|s| s.dash_array().to_vec()).collect::<Vec<_>>(),
+                             after.iter().map(|s| s.dash_align_anchors).collect::<Vec<_>>()]);
+            let want = json!([c["dashes"], c["anchors"]]);
+            if got != want {
+                bad.push(format!("{name}: the strokes are dashed {got}, not {want}"));
             }
         }
         assert!(bad.is_empty(), "{} differences:\n{}", bad.len(), bad.join("\n"));

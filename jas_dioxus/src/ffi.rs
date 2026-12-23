@@ -11275,7 +11275,7 @@ mod tests {
                 drop(store);
                 Engine(e)
             }
-            fn select(&mut self, at: Option<usize>) {
+            fn select(&mut self, at: &[usize]) {
                 let mut m = engine_of(self.0).model.borrow_mut();
                 let mut doc = m.document().clone();
                 doc.selection = corpus::selection(at);
@@ -11304,9 +11304,8 @@ mod tests {
                 assert_eq!(store.get(&corpus::global_of(field)), store.get_panel(STROKE, field),
                            "{event}: the global is the panel's own");
             }
-            fn stroke(&self, at: usize) -> crate::geometry::element::Stroke {
-                *engine_of(self.0).model.borrow().document()
-                    .get_element(&vec![0, at]).unwrap().stroke().unwrap()
+            fn doc(&self) -> Document {
+                engine_of(self.0).model.borrow().document().clone()
             }
         }
         let _counters = crate::ffi_instr::test_lock::lock();

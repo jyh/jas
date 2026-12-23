@@ -14,7 +14,10 @@ sys.path.insert(0, os.path.join(_ROOT, "jas"))
 
 from document.document import Document, ElementSelection  # noqa: E402
 from document.model import Model  # noqa: E402
-from geometry.element import Color, Layer, Rect, Stroke, StrokeAlign  # noqa: E402
+from geometry.element import (  # noqa: E402
+    Color, Layer, Rect, Stroke, StrokeAlign, Text,
+)
+from geometry.tspan import Tspan  # noqa: E402
 
 from workspace_interpreter.effects import (  # noqa: E402
     apply_stroke_panel_to_selection,
@@ -67,7 +70,7 @@ def _shown(store):
 
 def test_the_corpus_is_whole():
     assert len(CORPUS["cases"]) >= 11 and len(CORPUS["edits"]) >= 6
-    assert len(CORPUS["typed"]) >= 8
+    assert len(CORPUS["typed"]) >= 9 and len(CORPUS["mixed"]) >= 6
 
 
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
@@ -148,3 +151,42 @@ def test_a_write_to_the_global_alone_stays_as_written():
         store.set(field, value)
         apply_stroke_panel_to_selection(store, Controller(model), field)
     assert (store.get("stroke_dash_1"), store.get("stroke_gap_1")) == (9.0, 8.0)
+
+
+#: Selected before each mixed selection: nothing of it may stay.
+BEFORE = {"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
+          "dash_align_anchors": True}
+
+
+@pytest.mark.parametrize("case", CORPUS["mixed"], ids=lambda c: c["name"])
+def test_a_selection_of_several_strokes(case):
+    from document.controller import Controller
+
+    store, strokes = _store(), [_stroke(s) for s in case["strokes"]]
+    model = _model(*([] if case["text"] else strokes), _stroke(BEFORE), selected=None)
+    doc = model.document
+    if case["text"]:
+        text = Text(x=0, y=0, content="AB", stroke=strokes[0], tspans=tuple(
+            Tspan(id=i, content="AB"[i], stroke=s) for i, s in enumerate(strokes)))
+        doc = dataclasses.replace(doc, layers=(Layer(children=(text, *doc.layers[0].children)),))
+    count = len(doc.layers[0].children) - 1
+    for picked in ([count], range(count)):
+        model._document = dataclasses.replace(doc, selection=frozenset(
+            ElementSelection.all((0, i)) for i in picked))
+        sync_stroke_panel_from_selection(store, model)
+    assert _shown(store) == {**CORPUS["own"], **case["shows"]}
+    field, value = case["commit"]
+    store.set_panel(PANEL, field, value)
+    apply_stroke_panel_to_selection(store, Controller(model), field)
+    got = []
+    for i in range(count):
+        got += _strokes_of(model.document.get_element((0, i)))
+    assert [list(s.dash_pattern) for s in got] == case["dashes"]
+    assert [s.dash_align_anchors for s in got] == case["anchors"]
+
+
+def _strokes_of(elem):
+    """An element's stroke, or its ranges' effective ones, one for a letter."""
+    if not isinstance(elem, Text):
+        return [elem.stroke]
+    return [t.effective_stroke(elem.stroke) for t in elem.tspans for _ in t.content]

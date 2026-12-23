@@ -72,12 +72,20 @@ private struct DisplayRig {
     /// `own` is what the panel holds, and nothing is selected. The app's store
     /// has no `stroke_*` global until something writes one; `globals` gives it
     /// the panel's values there too, as it is once every field was edited.
-    init(own: [String: Any], strokes: [[String: Any]], globals: Bool) throws {
+    /// `ranges` are the strokes of a text, a letter each, that stands before the rects.
+    init(own: [String: Any], ranges: [[String: Any]] = [], strokes: [[String: Any]], globals: Bool) throws {
         ws = try #require(WorkspaceData.load(), "the workspace bundle loads")
-        let rects = try strokes.map {
+        var elements: [Element] = []
+        if let first = ranges.first {
+            let spans = try ranges.enumerated().map { i, spec in
+                Tspan(id: UInt32(i), content: "A", stroke: .paint(try strokeOf(spec)))
+            }
+            elements.append(.text(Text(x: 0, y: 0, tspans: spans, stroke: try strokeOf(first))))
+        }
+        elements += try strokes.map {
             Element.rect(Rect(x: 0, y: 0, width: 9, height: 9, stroke: try strokeOf($0)))
         }
-        model.setDocumentForTest(Document(layers: [Layer(children: rects)], selectedLayer: 0, selection: []))
+        model.setDocumentForTest(Document(layers: [Layer(children: elements)], selectedLayer: 0, selection: []))
         let store = model.stateStore
         store.initPanel(strokePanel, defaults: ws.panelStateDefaults(strokePanel))
         for (field, value) in own {
@@ -88,10 +96,13 @@ private struct DisplayRig {
 
     func global(_ field: String) -> String { field == "align_stroke" ? "stroke_align" : "stroke_\(field)" }
 
-    func select(_ at: Int?) {
+    func select(_ at: Int...) { select(at) }
+
+    /// Selected in the order of `at`.
+    func select(_ at: [Int]) {
         let doc = model.document
         model.setDocumentForTest(Document(layers: doc.layers, selectedLayer: 0,
-                                          selection: at.map { [ElementSelection.all([0, $0])] } ?? []))
+                                          selection: at.map { ElementSelection.all([0, $0]) }))
     }
 
     private var scope: [String: Any] {
@@ -129,6 +140,14 @@ private struct DisplayRig {
     func stroke(_ at: Int) throws -> Stroke {
         try #require(model.document.layers[0].children[at].stroke, "element \(at) has a stroke")
     }
+
+    /// The strokes of the element at `at`: a text has one for each letter.
+    func strokes(_ at: Int) throws -> [Stroke] {
+        guard case .text(let t) = model.document.layers[0].children[at] else { return [try stroke(at)] }
+        return try t.tspans.flatMap { span in
+            Array(repeating: try #require(span.effectiveStroke(t.stroke)), count: span.content.count)
+        }
+    }
 }
 
 @Test(arguments: [false, true])
@@ -145,7 +164,7 @@ func theStrokePanelShowsAndEditsTheSelectionsDashes(globals: Bool) throws {
         bad += try rig.differs(own.merging(try map(c["shows"])) { $1 }, name)
         rig.select(1)
         bad += try rig.differs(own, "\(name), then a plain element")
-        rig.select(nil)
+        rig.select()
         bad += try rig.differs(own, "\(name), then nothing")
     }
 
@@ -179,6 +198,26 @@ func theStrokePanelShowsAndEditsTheSelectionsDashes(globals: Bool) throws {
             let lengths = try #require(step["lengths"] as? [Any])
             #expect(lengths.count == lengthFields.count, "\(name), step \(i)")
             bad += try rig.differs(Dictionary(uniqueKeysWithValues: zip(lengthFields, lengths)), "\(name), step \(i)")
+        }
+    }
+    // Selected before each: nothing of it may stay.
+    let before: [String: Any] = ["miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
+                                 "dash_align_anchors": true]
+    for c in try rows(corpus, "mixed", floor: 6) {
+        let name = try #require(c["name"] as? String), text = try #require(c["text"] as? Bool)
+        let strokes = try #require(c["strokes"] as? [[String: Any]])
+        let rig = try DisplayRig(own: own, ranges: text ? strokes : [],
+                                 strokes: (text ? [] : strokes) + [before], globals: globals)
+        let all = Array(0..<(text ? 1 : strokes.count))
+        rig.select(all.count)
+        rig.select(all)
+        bad += try rig.differs(own.merging(try map(c["shows"])) { $1 }, name)
+        bad += try rig.commit(c["commit"], name)
+        let after = try all.flatMap { try rig.strokes($0) }
+        let dashes = try #require(c["dashes"] as? [[Double]]), anchors = try #require(c["anchors"] as? [Bool])
+        if after.map(\.dashPattern) != dashes || after.map(\.dashAlignAnchors) != anchors {
+            bad.append("\(name): the strokes are dashed \(after.map(\.dashPattern)) "
+                + "\(after.map(\.dashAlignAnchors)), not \(dashes) \(anchors)")
         }
     }
     #expect(bad.isEmpty, "\(bad.count) differences:\n\(bad.joined(separator: "\n"))")

@@ -12566,6 +12566,40 @@ mod tests {
         assert!(!st.stroke_panel.dashed, "second click must turn dashing off");
     }
 
+    /// An action's `not panel.dashed` reads the box as the panel shows it
+    /// (row 766): beside a dashed element the first press takes the dashes
+    /// away. With no `panel` in the context, as an action from the menu has
+    /// it, the write makes its own (`apply_set_panel_state_with_ctx`).
+    #[test]
+    fn a_not_panel_dashed_reads_the_box_as_it_is_shown() {
+        use crate::geometry::element::{CommonProps, Element, RectElem, Stroke};
+        let mut stroke = Stroke::new(Color::BLACK, 2.0);
+        (stroke.dash_pattern[0], stroke.dash_pattern[1], stroke.dash_len) = (3.0, 1.0, 2);
+        let mut st = make_state_with_colors("ffffff", "000000");
+        st.tabs.push(crate::workspace::app_state::TabState::new());
+        st.active_tab = 0;
+        let model = &mut st.tabs[0].model;
+        let mut doc = model.document().clone();
+        let layer = doc.layers[0].children_mut().unwrap();
+        layer.clear();
+        layer.push(std::rc::Rc::new(Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 9.0, height: 9.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: Some(stroke), common: CommonProps::default(),
+            fill_gradient: None, stroke_gradient: None,
+        })));
+        doc.selection = vec![crate::document::document::ElementSelection::all(vec![0, 0])];
+        model.set_document_for_test(doc);
+        assert!(!st.stroke_panel.dashed, "the panel's own box is not ticked");
+        let press = [serde_json::json!({"set_panel_state":
+            {"panel": "stroke", "key": "dashed", "value": "not panel.dashed"}})];
+        run_yaml_effects(&press, &serde_json::json!({}), &mut st);
+        let after = *st.tabs[0].model.document().get_element(&vec![0, 0]).unwrap().stroke().unwrap();
+        assert_eq!(after.dash_array(), &[] as &[f64], "the first press undashes");
+        run_yaml_effects(&press, &serde_json::json!({}), &mut st);
+        let after = *st.tabs[0].model.document().get_element(&vec![0, 0]).unwrap().stroke().unwrap();
+        assert_eq!(after.dash_array(), &[3.0, 1.0], "the next gives the same dashes");
+    }
+
     /// The shared corpus of what the Stroke panel shows and what an edit of
     /// it leaves (`stroke_host::display_corpus`), in this app: a length by the
     /// inputs' one door, the box and the anchors button by their own effects.
@@ -12590,7 +12624,7 @@ mod tests {
                 }
                 Web(st)
             }
-            fn select(&mut self, at: Option<usize>) {
+            fn select(&mut self, at: &[usize]) {
                 let mut doc = self.0.tabs[0].model.document().clone();
                 doc.selection = corpus::selection(at);
                 self.0.tabs[0].model.set_document_for_test(doc);
@@ -12623,8 +12657,8 @@ mod tests {
                                "the panel's own box has the press's one answer");
                 }
             }
-            fn stroke(&self, at: usize) -> crate::geometry::element::Stroke {
-                *self.0.tabs[0].model.document().get_element(&vec![0, at]).unwrap().stroke().unwrap()
+            fn doc(&self) -> Document {
+                self.0.tabs[0].model.document().clone()
             }
         }
         corpus::run::<Web>();

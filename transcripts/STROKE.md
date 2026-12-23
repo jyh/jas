@@ -438,6 +438,13 @@ dashes away. So:
   lengths last edited are what ticking gives the next plain element.
 - When the stroke is not dashed, the box is unticked and the six fields
   keep the panel's own lengths. Those are what ticking the box gives.
+- **Several elements with different strokes** show the first one's, as the
+  weight does, and a dash edit gives each of them the whole pattern.
+- **A text whose ranges have different strokes** shows what its ranges share,
+  one property at a time (`TSPAN.md`). The box and the anchors are blank where
+  two ranges differ, and a click on a blank box ticks it. The six lengths show
+  the pattern when every range has the same one. When they do not, the lengths
+  stay the panel's own: those are what a dash edit gives every range.
 - A dash edit takes the fields that the user did not touch **as the panel
   shows them**, never from what the panel had stored before. This holds
   for the Dashed Line box as well: it writes the opposite of what it

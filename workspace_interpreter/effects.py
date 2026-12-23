@@ -2686,6 +2686,15 @@ def _dash_fields(pattern, own: dict) -> dict:
     return dict(zip(_STROKE_PANEL_DASHES, lengths + rest[len(lengths):]))
 
 
+def _shown_lengths(store: StateStore, pattern) -> dict:
+    """The dash fields beside a selection with this dash pattern. Without one
+    (no dashes, or ranges that differ) none changes: the panel's own stand."""
+    if not pattern:
+        return {}
+    return _dash_fields(pattern, {
+        f: store.get(_STROKE_PANEL_OWN_FIELDS[f]) for f in _STROKE_PANEL_DASHES})
+
+
 def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
     """The panel map of a dash edit made in the panel: its dash fields are the
     panel's own as SHOWN, a blank one blank (:func:`stroke_panel_state` would
@@ -2719,6 +2728,13 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     if model is None:
         return
     doc = model.document
+    # What was selected before left these as ITS stroke has them. This store
+    # lasts from one selection to the next (the ports build the panel anew
+    # each time), so the panel's own values are put back first.
+    for field, bound in _STROKE_PANEL_OWN_FIELDS.items():
+        own = store.get(bound)
+        if own is not None or field in _STROKE_PANEL_DASHES[2:]:
+            store.set_panel("stroke_panel_content", field, own)
     stroke = None
     if doc.selection:
         try:
@@ -2744,7 +2760,14 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
                                 float(ps.miter_limit) if ps.miter_limit is not None else None)
                 store.set_panel("stroke_panel_content", "align_stroke",
                                 getattr(ps.align, "value", "") if ps.align is not None else "")
+                # The dash family: what the ranges share, and the panel's own
+                # lengths where their patterns differ. A blank box starts an
+                # edit as an unticked one does.
                 store.set_panel("stroke_panel_content", "dashed", ps.dashed)
+                store.set_panel("stroke_panel_content", "dash_align_anchors",
+                                ps.dash_align_anchors)
+                for field, value in _shown_lengths(store, ps.dash_pattern).items():
+                    store.set_panel("stroke_panel_content", field, value)
                 store.set_panel("stroke_panel_content", "start_arrowhead",
                                 getattr(ps.start_arrow, "value", "") if ps.start_arrow is not None else "")
                 store.set_panel("stroke_panel_content", "end_arrowhead",
@@ -2766,13 +2789,6 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
                 elem = None
             if elem is not None:
                 stroke = getattr(elem, "stroke", None)
-    # What was selected before left these as ITS stroke has them. This store
-    # lasts from one selection to the next (the ports build the panel anew
-    # each time), so the panel's own values are put back first.
-    for field, bound in _STROKE_PANEL_OWN_FIELDS.items():
-        own = store.get(bound)
-        if own is not None or field in _STROKE_PANEL_DASHES[2:]:
-            store.set_panel("stroke_panel_content", field, own)
     # The miter limit, the alignment and the dash family are the selection's
     # too (row 766). A dash edit writes the WHOLE pattern from these fields, so
     # one that showed the panel's own beside the edited one would erase the
@@ -2789,9 +2805,7 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
             shown["dashed"] = bool(pattern)
             shown["dash_align_anchors"] = bool(
                 getattr(stroke, "dash_align_anchors", False))
-            if pattern:
-                shown.update(_dash_fields(pattern, {
-                    f: store.get(_STROKE_PANEL_OWN_FIELDS[f]) for f in _STROKE_PANEL_DASHES}))
+            shown.update(_shown_lengths(store, pattern))
         for field, value in shown.items():
             store.set_panel("stroke_panel_content", field, value)
     if stroke is None:
