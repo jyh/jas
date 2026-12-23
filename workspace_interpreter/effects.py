@@ -2502,7 +2502,7 @@ def apply_stroke_panel_to_selection(
         map_paintable, profile_to_width_points,
     )
     from workspace_interpreter.stroke_law import (
-        PROFILE_REDERIVING_GROUPS, WIDTH, stroke_edit_group,
+        DASH, PROFILE_REDERIVING_GROUPS, WIDTH, stroke_edit_group,
         stroke_with_group,
     )
 
@@ -2510,6 +2510,8 @@ def apply_stroke_panel_to_selection(
     if group is None:
         return
     panel = stroke_panel_state(store)
+    if group == DASH:
+        panel = _dash_edit_state(store, edited, panel)
     model = controller.model
     doc = model.document
 
@@ -2666,15 +2668,37 @@ _STROKE_PANEL_OWN_FIELDS = {
 _STROKE_PANEL_DASHES = ("dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3")
 
 
-def _dash_fields(pattern) -> dict:
+def _dash_fields(pattern, own: dict) -> dict:
     """The six dash fields that show a dash pattern. An odd list goes round
-    twice, as it is painted (``5 3 1`` is ``5 3 1 5 3 1``); a pair the pattern
-    does not have is empty."""
+    twice, as it is painted (``5 3 1`` is ``5 3 1 5 3 1``). A pair the pattern
+    does not have is empty, but for what is typed and not painted yet: while
+    the panel's ``own`` painted lengths ARE this pattern, its other lengths
+    (half a pair, or a pair behind a blank one) stay shown."""
+    from workspace_interpreter.stroke_law import _panel_dash
+
     lengths = [float(v) for v in pattern]
     if len(lengths) % 2:
         lengths *= 2
-    lengths = (lengths + [None] * 6)[:6]
-    return dict(zip(_STROKE_PANEL_DASHES, lengths))
+    lengths = lengths[:6]
+    typed = [own.get(f) for f in _STROKE_PANEL_DASHES]
+    rest = (typed if list(_panel_dash({**own, "dashed": True})) == lengths
+            else [None] * 6)
+    return dict(zip(_STROKE_PANEL_DASHES, lengths + rest[len(lengths):]))
+
+
+def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
+    """The panel map of a dash edit made in the panel: its dash fields are the
+    panel's own as SHOWN, a blank one blank (:func:`stroke_panel_state` would
+    fill it from the global, a length nobody sees), and they are the panel's
+    own from here on. A write to the global alone leaves both as they are."""
+    from workspace_interpreter.stroke_law import DASH, STROKE_EDIT_GROUPS, stroke_field_name
+
+    held, field = store.get_panel_state("stroke_panel_content"), stroke_field_name(edited)
+    if field not in held or (edited != field and store.get(edited) != held[field]):
+        return panel
+    family = {f: held[f] for f, g in STROKE_EDIT_GROUPS.items() if g == DASH and f in held}
+    store.adopt({_STROKE_PANEL_OWN_FIELDS[f]: v for f, v in family.items()})
+    return {**panel, **family}
 
 
 def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
@@ -2766,7 +2790,8 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
             shown["dash_align_anchors"] = bool(
                 getattr(stroke, "dash_align_anchors", False))
             if pattern:
-                shown.update(_dash_fields(pattern))
+                shown.update(_dash_fields(pattern, {
+                    f: store.get(_STROKE_PANEL_OWN_FIELDS[f]) for f in _STROKE_PANEL_DASHES}))
         for field, value in shown.items():
             store.set_panel("stroke_panel_content", field, value)
     if stroke is None:

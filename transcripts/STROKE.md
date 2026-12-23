@@ -424,9 +424,18 @@ dashes away. So:
 - With an element selected that has a stroke, `miter_limit`,
   `align_stroke`, `dashed` and `dash_align_anchors` show that stroke's.
 - When the stroke is dashed, the six dash and gap fields show its
-  pattern, and a pair it does not have is empty. A pattern with an odd
+  pattern, and a pair it does not have is empty, but for a length that
+  is typed and not painted yet (below). A pattern with an odd
   number of lengths is shown as it is painted, going round twice: `5` is
   `5 5`, and `5 3 1` is `5 3 1 5 3 1`.
+- **A length typed and not painted yet stays shown.** A second pair is
+  typed in two halves, and half a pair is not painted; nor is a third
+  pair behind a blank second. While the panel's own painted lengths are
+  the element's pattern, the panel shows its other lengths too. They are
+  not shown for an element with another pattern.
+- After a dash edit the fields as shown **are the panel's own**. So
+  unticking the box and ticking it again gives the same dashes, and the
+  lengths last edited are what ticking gives the next plain element.
 - When the stroke is not dashed, the box is unticked and the six fields
   keep the panel's own lengths. Those are what ticking the box gives.
 - A dash edit takes the fields that the user did not touch **as the panel

@@ -2,6 +2,7 @@
 dash family, and an edit of one dash field keeps the others as shown. The
 cases are shared: ``test_fixtures/stroke_apply/panel_display.json``."""
 
+import dataclasses
 import json
 import os
 import sys
@@ -23,6 +24,7 @@ from workspace_interpreter.state_store import StateStore  # noqa: E402
 
 PANEL = "stroke_panel_content"
 GLOBAL = {"align_stroke": "stroke_align"}
+LENGTHS = ("dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3")
 
 with open(os.path.join(_ROOT, "test_fixtures", "stroke_apply", "panel_display.json"),
           encoding="utf-8") as f:
@@ -50,10 +52,11 @@ def _model(*strokes, selected=0):
     return model
 
 
-def _store():
+def _store(own=None):
     store = StateStore()
-    store.init_panel(PANEL, dict(CORPUS["own"]))
-    for field, value in CORPUS["own"].items():
+    own = {**CORPUS["own"], **(own or {})}
+    store.init_panel(PANEL, dict(own))
+    for field, value in own.items():
         store.set(GLOBAL.get(field, "stroke_" + field), value)
     return store
 
@@ -64,6 +67,7 @@ def _shown(store):
 
 def test_the_corpus_is_whole():
     assert len(CORPUS["cases"]) >= 11 and len(CORPUS["edits"]) >= 6
+    assert len(CORPUS["typed"]) >= 8
 
 
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
@@ -97,3 +101,37 @@ def test_an_edit_of_one_dash_field_keeps_the_others(edit):
     got = model.document.get_element((0, 0)).stroke
     assert list(got.dash_pattern) == edit["dash"]
     assert got.dash_align_anchors is edit["dash_align_anchors"]
+
+
+@pytest.mark.parametrize("case", CORPUS["typed"], ids=lambda c: c["name"])
+@pytest.mark.parametrize("wired", [False, True], ids=["called", "subscribed"])
+def test_edits_one_after_another(case, wired):
+    """Each commit is the two-way write of a widget: the panel's field, then
+    its global. The apply is called once, or runs by its subscription."""
+    from document.controller import Controller
+    from workspace_interpreter.effects import subscribe_stroke_panel
+
+    at, store = 0, _store(case["own"])
+    model = _model(*(_stroke(s) for s in case["strokes"]))
+    if wired:
+        subscribe_stroke_panel(store, lambda: Controller(model))
+    sync_stroke_panel_from_selection(store, model)
+    for step in case["steps"]:
+        if "select" in step:
+            at = step["select"]
+            model._document = dataclasses.replace(
+                model.document, selection=frozenset({ElementSelection.all((0, at))}))
+        else:
+            field, value = step["commit"]
+            store.set_panel(PANEL, field, value)
+            held = store.get(GLOBAL.get(field, "stroke_" + field))
+            store.set(GLOBAL.get(field, "stroke_" + field), value)
+            # This store is silent on a write of the value it holds (the box
+            # beside a dashed element); both apps tell of every write.
+            if not wired or held == value:
+                apply_stroke_panel_to_selection(store, Controller(model), field)
+        sync_stroke_panel_from_selection(store, model)
+        if "commit" in step:
+            shown = _shown(store)
+            assert [list(model.document.get_element((0, at)).stroke.dash_pattern),
+                    [shown[f] for f in LENGTHS]] == [step["dash"], step["lengths"]], step
