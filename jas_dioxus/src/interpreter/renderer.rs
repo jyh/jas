@@ -5090,14 +5090,15 @@ fn render_icon_button(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> 
     }
 }
 
-/// Background style fragment for one option in an `icon_button_group` (Row 700).
-/// Uses the theme `--jas-button-checked` custom property so active options
-/// follow Dark Gray, Medium Gray, and Light Gray rather than hardcoding `#505050`.
+/// The background of one option of an `icon_button_group`: the theme's
+/// `button_checked` under the chosen one, in every appearance (row 700). A
+/// longhand, because dioxus drops a shorthand that holds a `var()` at the next
+/// style update, and the highlight with it (row 121).
 fn icon_button_group_item_bg(active: bool) -> &'static str {
     if active {
-        "background:var(--jas-button-checked,#505050);"
+        "background-color:var(--jas-button-checked,#505050);"
     } else {
-        "background:transparent;"
+        "background-color:transparent;"
     }
 }
 
@@ -12269,8 +12270,8 @@ mod tests {
             bare_bg.contains("var(--jas-button-checked"),
             "fallback without theme ctx must use CSS variable, got {bare_bg:?}"
         );
-        assert_eq!(icon_button_group_item_bg(true), "background:var(--jas-button-checked,#505050);");
-        assert_eq!(icon_button_group_item_bg(false), "background:transparent;");
+        assert_eq!(icon_button_group_item_bg(true), "background-color:var(--jas-button-checked,#505050);");
+        assert_eq!(icon_button_group_item_bg(false), "background-color:transparent;");
     }
 
     // ── radio widget: on_check partitioning ───────────────────
