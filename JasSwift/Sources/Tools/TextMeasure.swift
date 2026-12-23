@@ -47,8 +47,8 @@ public func stubMeasurer(_ size: Double) -> (String) -> Double {
     { s in Double(s.count) * size * 0.55 }
 }
 
-/// Bucket per-range widths (plus per-range `spacingAfter`) into one advance per
-/// WHOLE-TEXT `Character` (row 719), so a cluster split across a style boundary
+/// Bucket per-range widths into one advance per WHOLE-TEXT `Character` (row 719),
+/// with the spacing after it, so a cluster split across a style boundary
 /// (e.g. `"xe"` + bold `"\u{0301}a"`) combines into the owning letter's single
 /// slot instead of shifting every later glyph's width by one.
 private func bucketRangeWidths(

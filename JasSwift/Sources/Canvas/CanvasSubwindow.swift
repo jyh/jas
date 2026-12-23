@@ -2456,7 +2456,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // the curve and spaced once.
         var letterPieces = (0..<wholePath.count).map { _ in NSMutableAttributedString() }
         var letterW = Array(repeating: 0.0, count: wholePath.count)
-        var letterSp = Array(repeating: 0.0, count: wholePath.count)
+        let letterSp = addGraphemeSpacing(wholePath, widths: Array(repeating: 0.0, count: wholePath.count), spacing: spacing)
         var letterTspan = Array(repeating: 0, count: wholePath.count)
         for i in v.tspans.indices {
             for li in pathEdges[i]..<pathEdges[i + 1] where li < letterTspan.count {
@@ -2464,15 +2464,14 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             }
         }
         var pathScalar = 0
-        for ((t, shown), after) in zip(zip(v.tspans, ranges), spacingAfter(ranges, spacing)) {
+        for (t, shown) in zip(v.tspans, ranges) {
             let face = RangeFace(t, family: v.fontFamily, size: v.fontSize, weight: v.fontWeight, style: v.fontStyle)
             let tAttrs = face.drawn.attributes(color)
-            for ((ch, width), sp) in zip(zip(shown, letterWidths(shown, face.measurer())), after) {
+            for (ch, width) in zip(shown, letterWidths(shown, face.measurer())) {
                 if pathScalar < pathOwners.count {
                     let li = pathOwners[pathScalar]
                     letterPieces[li].append(NSAttributedString(string: String(ch), attributes: tAttrs))
                     letterW[li] += width
-                    letterSp[li] += sp
                 }
                 pathScalar += ch.unicodeScalars.count
             }

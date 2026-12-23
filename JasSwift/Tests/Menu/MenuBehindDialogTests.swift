@@ -3,7 +3,7 @@ import Testing
 @testable import JasLib
 
 // Row 735: the Mac draws the menu bar outside the window, so an open dialog does
-// not lie over it as it does on the web and on Windows, and Edit > Delete behind a
+// not lie over it as it does on the web and on Windows, and Object > Ungroup behind a
 // dialog changed the drawing. Every command is grey while a dialog is open; the
 // Edit commands are a text box's while it has the caret (row 694).
 
@@ -18,7 +18,7 @@ private func menuActions() -> Set<String> {
 @MainActor
 @Test func noCommandOfTheMenuActsBehindAnOpenDialog() {
     let actions = menuActions()
-    #expect(actions.isSuperset(of: ["delete_selection", "save", "quit", "open_print_dialog", "undo"]) && actions.count > 25)
+    #expect(actions.isSuperset(of: ["ungroup", "save", "quit", "open_print_dialog", "undo"]) && actions.count > 25)
     for action in actions.sorted() {
         for rule in [true, false] {
             #expect(!menuItemIsOn(action, byItsRule: rule, dialogOpen: true, boxHasTheCaret: false), "\(action): a dialog is open")

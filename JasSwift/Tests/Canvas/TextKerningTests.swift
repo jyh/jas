@@ -128,12 +128,6 @@ private func inkRight(_ elem: Element) -> Double {
 /// spaced once, as the web and the reference count them. The Mac gave each range's own
 /// letters a spacing, so an accent in a range of its own pushed on what follows.
 @Test func aMarkThatBeginsARangeIsSpacedWithItsLetter() {
-    #expect(spacingAfter(["e", "\u{301}s", "x"], 3) == [[0], [3, 3], [3]])
-    #expect(spacingAfter(["ab", "", "c"], 3) == [[3, 3], [], [3]])
-    // Alone, the joiner that begins the range is a letter of its own: two letters in all, spaced twice.
-    #expect(spacingAfter(["\u{1F469}", "\u{200D}\u{1F4BB}!"], 3) == [[0], [0, 3, 3]])
-    #expect(spacingAfter([], 3) == [])
-
     let one = [Tspan(id: 0, content: "e\u{301}s"), Tspan(id: 1, content: "x", fontWeight: "bold")]
     let two = [Tspan(id: 0, content: "e"), Tspan(id: 1, content: "\u{301}s", fontWeight: "bold"), Tspan(id: 2, content: "x")]
     func text(_ t: [Tspan], _ spacing: Double) -> Double {
@@ -151,4 +145,26 @@ private func inkRight(_ elem: Element) -> Double {
         let far = inkRight(.textPath(path(t, "0.3em"))) - inkRight(.textPath(path(t, "")))
         #expect(abs(far - 12) <= 1, "the x on the path moved \(far), \(t.count) ranges")
     }
+}
+
+/// Row 719, as it is drawn: two flags and a letter on a path, cut into ranges in all
+/// sixteen ways, are three letters, and the last stands two spacings on. A range that
+/// begins inside a flag pairs its letters another way, and the Mac lost a spacing there.
+@Test func aCutThroughAFlagOnAPathKeepsEverySpacing() {
+    let scalars = Array("\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}a".unicodeScalars)
+    var wrong: [String] = []
+    for mask in 0..<(1 << (scalars.count - 1)) {
+        var parts = [""]
+        for (i, scalar) in scalars.enumerated() {
+            parts[parts.count - 1].unicodeScalars.append(scalar)
+            if mask >> i & 1 == 1 { parts.append("") }
+        }
+        let ranges = parts.enumerated().map { Tspan(id: UInt32($0), content: $1) }
+        let right = ["", "0.3em"].map { spacing in
+            inkRight(.textPath(TextPath(d: [.moveTo(5, 40), .lineTo(295, 40)], tspans: ranges, startOffset: 0, fontFamily: "Helvetica",
+                                        fontSize: 20, letterSpacing: spacing, fill: Fill(color: .black))))
+        }
+        if right[0] < 20 || abs(right[1] - right[0] - 12) > 1 { wrong.append("\(parts): \(right)") }
+    }
+    #expect(wrong.isEmpty, "\(wrong.count) of 16 cuts: \(wrong)")
 }

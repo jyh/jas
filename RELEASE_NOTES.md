@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — A letter that a change of style cuts in two is one letter on the Mac (Mac)
+
+**Affects:** Texts and type on a path in which a new style begins inside a letter: an accent of another weight than its letter (`xe` and a bold `\u0301a`), a flag or a joined picture cut in the middle.
+
+**What changed.** The Mac counted the letters of each range by itself and laid the text out by the letters of the whole. The last letter of such a line was not drawn, the ones after the cut stood off their places, a click could not reach the end, and underlines and later paragraphs began one letter late. Places are counted in the whole text now, as the web, Windows and the reference have them. The letter spacing goes by the whole text too, where it is measured and where type on a path is drawn: a flag cut after its first half lost one spacing.
+
+**Pinned by:** Swift `row719EveryCutOfATextKeepsItsLetters` (104 cuts of six texts), `row719ParagraphAndDecorationsAfterCrossTspanCluster`, `row719MovedHitTestEightPressesNeverLandInsideCluster` and `aCutThroughAFlagOnAPathKeepsEverySpacing`.
+
 ## 2026-12-22 — `letter-spacing` leaves joined cursive scripts connected (every app)
 
 **Affects:** Saved SVG drawings and text elements (point text, area text, and type on a path) that apply non-zero `letter-spacing` or tracking to Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, or Hanifi Rohingya text (including those scripts' digits and script-specific punctuation, and mixed lines such as `"سلام abc"`).
