@@ -3076,6 +3076,20 @@ fn run_yaml_effect(
             };
             evaluated.insert(k.clone(), val);
         }
+        // A `dialog.<field>` is the open dialog's (a Reset button's defaults):
+        // it goes there, by the field's own setter, and never to the app.
+        if let Some(Some(ds)) = active_dialog.as_deref_mut() {
+            let outer = build_dialog_outer_scope(st);
+            let all = evaluated.len();
+            evaluated.retain(|k, v| {
+                let Some(field) = k.strip_prefix('$').unwrap_or(k).strip_prefix("dialog.") else { return true };
+                ds.set_value_with_outer(field, v.take(), Some(&outer));
+                false
+            });
+            if evaluated.len() < all {
+                sync_dialog_into_ctx(eval_ctx.to_mut(), Some(&*ds), st);
+            }
+        }
         apply_set_effects(&evaluated, st);
         return deferred;
     }
@@ -6748,6 +6762,15 @@ fn render_combo_box_options(options: &serde_json::Value) -> Element {
     }
 }
 
+/// What a toggle or a checkbox shows and writes: `bind.value`, `bind.checked`,
+/// or a bare-string bind (`bind: "dialog.x"`).
+fn toggle_bind(el: &serde_json::Value) -> &str {
+    let bind = el.get("bind");
+    ["value", "checked"].iter().find_map(|k| bind?.get(*k)?.as_str())
+        .or_else(|| bind?.as_str())
+        .unwrap_or("")
+}
+
 fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
@@ -6756,13 +6779,7 @@ fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     let summary = el.get("summary").and_then(|s| s.as_str()).unwrap_or("");
     let style = build_style(el, ctx);
 
-    // Accept either bind.value, bind.checked, or a bare-string bind;
-    // panels prefer object form with `value`, dialog YAML often uses
-    // a bare-string form (`bind: "dialog.x"`).
-    let bind_expr = el.get("bind").and_then(|b| b.get("value")).and_then(|v| v.as_str())
-        .or_else(|| el.get("bind").and_then(|b| b.get("checked")).and_then(|v| v.as_str()))
-        .or_else(|| el.get("bind").and_then(|b| b.as_str()))
-        .unwrap_or("");
+    let bind_expr = toggle_bind(el);
     let checked = if !bind_expr.is_empty() {
         expr::eval(bind_expr, ctx).to_bool()
     } else {
@@ -7106,6 +7123,52 @@ pub(crate) fn dialog_press(el: &serde_json::Value, event: &str) -> Option<serde_
         b["event"] = serde_json::json!("commit");
     }
     any.then(|| serde_json::json!({ "behavior": own }))
+}
+
+/// The document follows the open dialog, `before` a change of it and `now`: a
+/// dialog that declares `doc_preview` keeps the document it opened on, a change
+/// of its fields runs its `on_change` action (which puts that document back and
+/// applies the fields to it), and one that closes with no OK puts it back. The
+/// web's twin of the engine's three places (`effects.rs`: `open_dialog`, the
+/// hook after a batch, `close_dialog_in`); here every writer of the dialog's
+/// signal comes by this one door. The action reads the dialog and does not
+/// write it. True when the document may have moved.
+pub(crate) fn preview_follows_the_dialog(
+    before: Option<&super::dialog_state::DialogState>,
+    now: Option<&super::dialog_state::DialogState>,
+    st: &mut crate::workspace::app_state::AppState,
+) -> bool {
+    let Some(ws) = super::workspace::Workspace::load() else { return false };
+    let previews = |mut d: Option<&super::dialog_state::DialogState>| {
+        while let Some(ds) = d {
+            if ws.dialog(&ds.id).and_then(|s| s.get("doc_preview")) == Some(&serde_json::Value::Bool(true)) {
+                return true;
+            }
+            d = ds.parent.as_deref();
+        }
+        false
+    };
+    if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+        let kept = tab.model.has_preview_snapshot();
+        if previews(now) && !kept {
+            tab.model.capture_preview_snapshot();
+            return false;
+        }
+        if kept && previews(before) && !previews(now) {
+            tab.model.restore_preview_snapshot();
+            tab.model.clear_preview_snapshot();
+            return true;
+        }
+    }
+    let (Some(before), Some(now)) = (before, now) else { return false };
+    if before.id != now.id || before.state == now.state {
+        return false;
+    }
+    let Some(action) = ws.dialog(&now.id).and_then(|s| s.get("on_change")).and_then(|a| a.as_str()) else {
+        return false;
+    };
+    dispatch_action_in_dialog(action, &serde_json::Map::new(), None, Some(&mut Some(now.clone())), st);
+    true
 }
 
 /// [`commit_in_dialog`] on the live dialog, which is then drawn again.
@@ -11347,7 +11410,8 @@ mod tests {
             hits(&spec["content"], ev["address"].as_object().expect("an address"), &scope, &mut found);
             let [el] = found[..] else { return Err(format!("{} matches {} widgets", ev["address"], found.len())) };
             let kind = el["type"].as_str().unwrap_or_default();
-            let field = match classify_bind(read_bind_value(el)) { BindTarget::Dialog(f) => Some(f), _ => None };
+            let bind = if matches!(kind, "toggle" | "checkbox") { toggle_bind(el) } else { read_bind_value(el) };
+            let field = match classify_bind(bind) { BindTarget::Dialog(f) => Some(f), _ => None };
             let text = ev["value"].as_str().unwrap_or_default();
             match ev["event"].as_str().unwrap_or_default() {
                 "commit" | "change" => {
@@ -11397,6 +11461,7 @@ mod tests {
                 let mut opened: Option<String> = None;
                 for step in steps {
                     let before = doc(&st);
+                    let was = dialog.clone();
                     if let Some(od) = step.get("open_dialog") {
                         apply_deferred_dialog_effects_to(&[json!({"open_dialog": od})], &st, &mut dialog);
                     } else if let Some(action) = step.get("action").and_then(|a| a.as_str()) {
@@ -11410,6 +11475,8 @@ mod tests {
                         fail(format!("a step this runner does not know: {step}"));
                         break;
                     }
+                    // What the dialog's view does after each change of it.
+                    preview_follows_the_dialog(was.as_ref(), dialog.as_ref(), &mut st);
                     if dialog.is_some() { opened.get_or_insert(before); }
                 }
                 let have = dialog.as_ref().map(|d| d.id.clone());
@@ -11446,6 +11513,37 @@ mod tests {
         eprintln!("the web's dialog corpus: {driven} cases driven, {events} dialog events, {left} left to the panels' own tests");
         assert!(failures.is_empty(), "{} of the {driven} cases' readings differ on the web:\n{}", failures.len(), failures.join("\n"));
         assert!(driven >= 60 && events >= 100, "{driven} cases, {events} events: the corpus was not read");
+    }
+
+    /// Opening a dialog that previews shows nothing yet, even when the angle it
+    /// opens on is not zero (the engine drops the opening's own writes the same
+    /// way); the first change does, and a close by any door puts the document
+    /// back and keeps nothing.
+    #[test]
+    fn a_previewing_dialog_shows_nothing_until_it_is_changed() {
+        use crate::geometry::test_json::document_to_test_json;
+        use serde_json::json;
+        let svg = include_str!("../../../test_fixtures/svg/rect_with_stroke.svg");
+        let (mut st, _) = crate::recorder::replay::run_action_case_deferred(&json!({"name": "", "actions": []}), svg);
+        let nothing = serde_json::Map::new();
+        dispatch_action("select_all", &nothing, &mut st);
+        run_yaml_effects(&[json!({"set": {"rotate_angle": 30}})], &json!({}), &mut st);
+        let doc = |st: &crate::workspace::app_state::AppState| document_to_test_json(st.tabs[st.active_tab].model.document());
+        let first = doc(&st);
+        for _ in 0..2 {
+            let mut dialog = None;
+            apply_deferred_dialog_effects_to(&[json!({"open_dialog": {"id": "rotate_options"}})], &st, &mut dialog);
+            assert_eq!(dialog.as_ref().expect("open").state["angle"].as_f64(), Some(30.0));
+            assert!(!preview_follows_the_dialog(None, dialog.as_ref(), &mut st));
+            assert_eq!(doc(&st), first, "opened, not changed");
+            let was = dialog.clone();
+            dialog.as_mut().unwrap().set_value("angle", json!(45));
+            assert!(preview_follows_the_dialog(was.as_ref(), dialog.as_ref(), &mut st));
+            assert_ne!(doc(&st), first, "45 degrees are shown");
+            assert!(preview_follows_the_dialog(dialog.as_ref(), None, &mut st));
+            assert_eq!(doc(&st), first, "closed with no OK");
+            assert!(!st.tabs[st.active_tab].model.has_preview_snapshot());
+        }
     }
 
     /// Row 725: what a widget of an open dialog commits, on the SHIPPED widgets

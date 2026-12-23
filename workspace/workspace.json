@@ -6726,20 +6726,27 @@
       ]
     },
     "scale_options_preview": {
-      "description": "Live-preview action fired by the Scale Options dialog's on_change hook. Restores the captured doc snapshot and re-applies the scale with the dialog's current values (copy=false). Per-frame debounced by the runtime. See SCALE_TOOL.md \u00a7Preview.\n",
+      "description": "Live-preview action fired by the Scale Options dialog's on_change hook. Restores the captured doc snapshot and, while Preview is checked, re-applies the scale with the dialog's current values (copy=false). Unchecking Preview is a change too, so the drawing goes back to what it was. Per-frame debounced by the runtime. See SCALE_TOOL.md \u00a7Preview.\n",
       "category": "transform",
       "effects": [
         {
           "doc.preview.restore": {}
         },
         {
-          "doc.scale.apply": {
-            "sx": "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.horizontal_pct / 100.0",
-            "sy": "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.vertical_pct / 100.0",
-            "copy": "false",
-            "scale_strokes": "dialog.scale_strokes",
-            "scale_corners": "dialog.scale_corners",
-            "wrap": "true"
+          "if": {
+            "condition": "dialog.preview",
+            "then": [
+              {
+                "doc.scale.apply": {
+                  "sx": "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.horizontal_pct / 100.0",
+                  "sy": "if dialog.uniform then dialog.uniform_pct / 100.0 else dialog.vertical_pct / 100.0",
+                  "copy": "false",
+                  "scale_strokes": "dialog.scale_strokes",
+                  "scale_corners": "dialog.scale_corners",
+                  "wrap": "true"
+                }
+              }
+            ]
           }
         }
       ]
@@ -6801,16 +6808,23 @@
       ]
     },
     "rotate_options_preview": {
-      "description": "Live-preview action fired by the Rotate Options dialog's on_change hook. See ROTATE_TOOL.md \u00a7Preview.\n",
+      "description": "Live-preview action fired by the Rotate Options dialog's on_change hook: the drawing as it was when the dialog opened, with the dialog's values applied while Preview is checked. See ROTATE_TOOL.md \u00a7Preview.\n",
       "category": "transform",
       "effects": [
         {
           "doc.preview.restore": {}
         },
         {
-          "doc.rotate.apply": {
-            "angle": "dialog.angle",
-            "copy": "false"
+          "if": {
+            "condition": "dialog.preview",
+            "then": [
+              {
+                "doc.rotate.apply": {
+                  "angle": "dialog.angle",
+                  "copy": "false"
+                }
+              }
+            ]
           }
         }
       ]
@@ -6877,18 +6891,25 @@
       ]
     },
     "shear_options_preview": {
-      "description": "Live-preview action fired by the Shear Options dialog's on_change hook. See SHEAR_TOOL.md \u00a7Preview.\n",
+      "description": "Live-preview action fired by the Shear Options dialog's on_change hook: the drawing as it was when the dialog opened, with the dialog's values applied while Preview is checked. See SHEAR_TOOL.md \u00a7Preview.\n",
       "category": "transform",
       "effects": [
         {
           "doc.preview.restore": {}
         },
         {
-          "doc.shear.apply": {
-            "angle": "dialog.angle",
-            "axis": "dialog.axis",
-            "axis_angle": "dialog.axis_angle",
-            "copy": "false"
+          "if": {
+            "condition": "dialog.preview",
+            "then": [
+              {
+                "doc.shear.apply": {
+                  "angle": "dialog.angle",
+                  "axis": "dialog.axis",
+                  "axis_angle": "dialog.axis_angle",
+                  "copy": "false"
+                }
+              }
+            ]
           }
         }
       ]

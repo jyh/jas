@@ -189,6 +189,21 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
             focus_follows_the_dialog(id.as_deref());
         }
     });
+    // The document follows the dialog (its live preview), whoever changed it.
+    let app = use_context::<crate::workspace::app_state::AppHandle>();
+    let mut revision = use_context::<Signal<u64>>();
+    let seen = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<DialogState>)));
+    let app_for_preview = app.clone();
+    use_effect(move || {
+        let now = dialog_ctx();
+        let Ok(mut st) = app_for_preview.try_borrow_mut() else { return };
+        let before = seen.replace(now.clone());
+        let moved = super::renderer::preview_follows_the_dialog(before.as_ref(), now.as_ref(), &mut st);
+        drop(st);
+        if moved {
+            revision += 1;
+        }
+    });
     let Some(ds) = dialog_ctx() else {
         return rsx! {};
     };
@@ -209,7 +224,6 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
     // Get live state + panel/active_document namespaces so dialog
     // computed props (e.g. Artboard Options x_rp / y_rp) can reach
     // panel.reference_point and active_document.current_artboard.
-    let app = use_context::<crate::workspace::app_state::AppHandle>();
     let st = app.borrow();
     let live_state = crate::workspace::dock_panel::build_live_state_map(&st);
     let outer_scope = super::renderer::build_dialog_outer_scope(&st);
