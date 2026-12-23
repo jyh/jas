@@ -70,34 +70,10 @@ private func bucketRangeWidths(
         }
     }
     guard spacing != 0.0 else { return out }
-    // By the whole text's letters: a range that begins inside a flag pairs its
-    // letters another way, and none of its ends need be the end of one (row 719).
-    // When a run contains a virama, suppress spacing on non-final letters of
-    // face-joined virama conjuncts so each conjunct is spaced once (row 710).
-    if !whole.unicodeScalars.contains(where: isViramaScalar) {
-        return addGraphemeSpacing(whole, widths: out, spacing: spacing)
-    }
-    var suppressed = Set<Int>()
-    var runScalar = 0
-    for (text, measure) in zip(texts, measurers) {
-        for (_, piece) in shapedLetters(text, measure) {
-            let chars = Array(piece)
-            var pScalar = runScalar
-            for (k, ch) in chars.enumerated() {
-                if k + 1 < chars.count, pScalar < owners.count {
-                    suppressed.insert(owners[pScalar])
-                }
-                pScalar += ch.unicodeScalars.count
-            }
-            runScalar = pScalar
-        }
-    }
-    for (li, ch) in whole.enumerated() {
-        if !suppressed.contains(li) && characterGetsLetterSpacing(ch) {
-            out[li] += spacing
-        }
-    }
-    return out
+    // Whole-text letter spacing less interior ends of face-joined virama pieces
+    // (row 719 + row 710): one shared helper `shapedSpacingAfterRuns`.
+    let sp = shapedSpacingAfterRuns(texts, measurers, spacing: spacing)
+    return zip(out, sp).map(+)
 }
 
 /// Compute one width per visible character, walking the element's

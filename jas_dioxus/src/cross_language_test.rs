@@ -11487,7 +11487,7 @@ pub(crate) mod tests {
         let fx: serde_json::Value = serde_json::from_str(&raw).unwrap();
         let spacing_px = fx["spacing_px"].as_f64().unwrap();
         let cases = fx["cases"].as_array().unwrap();
-        assert!(cases.len() >= 14);
+        assert!(cases.len() >= 23);
 
         for c in cases {
             let name = c["name"].as_str().unwrap();
@@ -11609,6 +11609,55 @@ pub(crate) mod tests {
             assert_eq!(uax_ends.len(), uax.len(), "{name}: UAX cluster count");
             let lay = layout_as_drawn(&rotated, &req_m);
             assert_eq!(lay.cluster_ends, uax_ends, "{name}: caret cluster_ends moved");
+
+            // 6. Scale invariance (Row 710): the same letters at a hundredth of their size
+            // (and at 0.01 px, w / 3000) shape identically.
+            let small_table = table.clone();
+            let small_m = move |s: &str| {
+                if let Some(&w) = small_table.get(s) {
+                    return w / 3000.0;
+                }
+                s.chars()
+                    .map(|c| {
+                        let k = c.to_string();
+                        small_table.get(&k).copied().unwrap_or(10.0) / 3000.0
+                    })
+                    .sum()
+            };
+            let got_small: Vec<&str> = crate::algorithms::text_layout::shaped_letters(text, &small_m)
+                .into_iter()
+                .map(|(_, s)| s)
+                .collect();
+            assert_eq!(got_small, want_shaped, "{name} at 0.01 px");
+        }
+
+        // 7. Styled-range cuts from the shared corpus (`cuts`): `spaced_ends` are scalar indices.
+        let cuts = fx["cuts"].as_array().expect("cuts array");
+        assert!(cuts.len() >= 5, "expected at least 5 cut cases");
+        for cut in cuts {
+            let cname = cut["name"].as_str().unwrap();
+            let runs: Vec<&str> = cut["runs"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+            let widths_obj = cut["widths"].as_object().unwrap();
+            let mut tbl: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+            for (k, v) in widths_obj {
+                tbl.insert(k.clone(), v.as_f64().unwrap());
+            }
+            let face = move |s: &str| tbl.get(s).copied().unwrap_or_else(|| 10.0 * s.chars().count() as f64);
+            let m: &crate::algorithms::text_layout::Measurer<'_> = &face;
+            let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> =
+                runs.iter().map(|&r| (r, m)).collect();
+            let got = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, 6.0);
+            let spaced_ends: std::collections::HashSet<usize> = cut["spaced_ends"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap() as usize)
+                .collect();
+            let total_scalars: usize = runs.iter().map(|r| r.chars().count()).sum();
+            let want: Vec<f64> = (0..total_scalars)
+                .map(|i| if spaced_ends.contains(&i) { 6.0 } else { 0.0 })
+                .collect();
+            assert_eq!(got, want, "cut {cname}: got {got:?}, want {want:?}");
         }
     }
 

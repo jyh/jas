@@ -348,7 +348,7 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
     let fx = try readFixture("text_bounds/virama_joined_clusters.json")
     let spacingPx = try #require(fx["spacing_px"] as? Double)
     let cases = try #require(fx["cases"] as? [[String: Any]])
-    #expect(cases.count >= 14)
+    #expect(cases.count >= 23)
 
     for c in cases {
         let name = try #require(c["name"] as? String)
@@ -393,5 +393,40 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         // 5. Caret invariance (Row 708): layoutText still indexes every UAX #29 Character.
         let lay = layoutText(text, maxWidth: 0.0, fontSize: 30.0, measure: faceMeasure, perCharWidths: ws)
         #expect(lay.glyphs.count == text.count, "\(name): caret glyph count moved")
+
+        // 6. Scale invariance (Row 710): at a hundredth of its size (and 0.01 px, w / 3000)
+        // the same letters shape identically.
+        let smallMeasure: (String) -> Double = { s in
+            if let w = table[s] { return w / 3000.0 }
+            return s.unicodeScalars.reduce(0.0) { $0 + (table[String($1)] ?? 10.0) / 3000.0 }
+        }
+        let gotSmall = shapedLetters(text, smallMeasure).map(\.text)
+        #expect(gotSmall == wantShaped, "\(name) at 0.01 px: \(gotSmall), want \(wantShaped)")
+    }
+
+    // 7. Styled-range cuts from the shared corpus (`cuts`): `spaced_ends` are scalar indices;
+    // map each to the whole-text `Character` that holds it via `wholeLetterOwners`.
+    let cuts = try #require(fx["cuts"] as? [[String: Any]])
+    #expect(cuts.count >= 5)
+    for cut in cuts {
+        let cname = try #require(cut["name"] as? String)
+        let runs = try #require(cut["runs"] as? [String])
+        let rawW = try #require(cut["widths"] as? [String: Any])
+        var tbl: [String: Double] = [:]
+        for (k, v) in rawW {
+            if let d = v as? Double { tbl[k] = d }
+            else if let i = v as? Int { tbl[k] = Double(i) }
+        }
+        let face: (String) -> Double = { s in
+            tbl[s] ?? (10.0 * Double(s.unicodeScalars.count))
+        }
+        let measurers: [(String) -> Double] = runs.map { _ in face }
+        let got = shapedSpacingAfterRuns(runs, measurers, spacing: 6.0)
+        let whole = runs.joined()
+        let owners = wholeLetterOwners(whole)
+        let spacedEnds = try #require(cut["spaced_ends"] as? [Int])
+        let wantLetters = Set(spacedEnds.map { owners[$0] })
+        let want = (0..<whole.count).map { wantLetters.contains($0) ? 6.0 : 0.0 }
+        #expect(got == want, "cut \(cname): got \(got), want \(want)")
     }
 }

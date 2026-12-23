@@ -237,14 +237,65 @@ pub fn is_virama(c: char) -> bool {
     VIRAMA_SCALARS.binary_search(&(c as u32)).is_ok()
 }
 
-fn ends_with_virama(cluster: &str) -> bool {
-    cluster.trim_end_matches('\u{200D}').chars().last().is_some_and(is_virama)
+/// Whether the script lets two clusters be one sign: the first ends in a virama
+/// (a joiner after it aside) and the two are such a pair. A face's kerning after a
+/// virama is no join, and widths alone cannot tell the two apart.
+fn script_joins(first: &str, second: &str) -> bool {
+    let letter = first.trim_end_matches('\u{200D}');
+    let mut rev = letter.chars().rev();
+    let Some(sign) = rev.next() else {
+        return false;
+    };
+    let Some(second_first) = second.chars().next() else {
+        return false;
+    };
+    if !is_virama(sign) {
+        return false;
+    }
+    let before = rev.next();
+    match sign {
+        // Tamil: ksha, and shri with either letter
+        '\u{0BCD}' => {
+            (before == Some('\u{0B95}') && second_first == '\u{0BB7}')
+                || (matches!(before, Some('\u{0BB8}' | '\u{0BB6}')) && second.starts_with("\u{0BB0}\u{0BC0}"))
+        }
+        // Sinhala: only with a joiner
+        '\u{0DCA}' => first.len() != letter.len(),
+        // Gurmukhi: only the 13 consonants that have a form below the letter before them
+        '\u{0A4D}' => matches!(
+            second_first,
+            '\u{0A17}'
+                | '\u{0A1A}'
+                | '\u{0A1F}'
+                | '\u{0A20}'
+                | '\u{0A24}'
+                | '\u{0A25}'
+                | '\u{0A26}'
+                | '\u{0A28}'
+                | '\u{0A2E}'
+                | '\u{0A2F}'
+                | '\u{0A30}'
+                | '\u{0A35}'
+                | '\u{0A39}'
+        ),
+        // Signs of class 9 that never make one sign of two letters:
+        // the Thai and Lao dots, the Tibetan halanta, and the Myanmar asat.
+        '\u{0E3A}' | '\u{0EBA}' | '\u{0F84}' | '\u{103A}' => false,
+        _ => true,
+    }
 }
 
-fn shaped_letters_memo<'a>(
+/// Whether the face makes one sign of a pair that its script lets join: together
+/// they are not as wide as the two apart, by a share of them, so at any size.
+fn face_joins<'a>(first: &'a str, second: &'a str, joined: &'a str, of: &mut dyn FnMut(&'a str) -> f64) -> bool {
+    let apart = of(first) + of(second);
+    (of(joined) - apart).abs() > 0.001 * apart
+}
+
+fn shaped_letters_spans<'a>(
     text: &'a str,
-    of: &mut dyn FnMut(&'a str, Option<&'a str>) -> f64,
-) -> Vec<(usize, &'a str)> {
+    of: &mut dyn FnMut(&'a str) -> f64,
+) -> Vec<(usize, usize, &'a str)> {
     use unicode_segmentation::UnicodeSegmentation;
     let mut uax: Vec<(usize, usize, &'a str)> = Vec::new();
     let mut char_pos = 0usize;
@@ -255,39 +306,32 @@ fn shaped_letters_memo<'a>(
         byte_pos += g.len();
     }
     if !text.chars().any(is_virama) {
-        return uax.into_iter().map(|(c, _, s)| (c, s)).collect();
+        return uax;
     }
     let mut out: Vec<(usize, usize, &'a str)> = Vec::with_capacity(uax.len());
     for (c_start, b_start, cur) in uax {
-        if let Some(&mut (prev_c, prev_b, ref mut prev_s)) = out.last_mut()
-            && *prev_s != "\n"
-            && *prev_s != "\r\n"
-            && cur != "\n"
-            && cur != "\r\n"
-            && ends_with_virama(prev_s)
+        if let Some(&mut (_, prev_b, ref mut prev_s)) = out.last_mut()
+            && script_joins(prev_s, cur)
         {
             let joined = &text[prev_b..b_start + cur.len()];
-            let diff = (of(joined, None) - of(prev_s, None) - of(cur, None)).abs();
-            if diff > 0.01 {
+            if face_joins(prev_s, cur, joined, of) {
                 *prev_s = joined;
-                let _ = prev_c;
                 continue;
             }
         }
         out.push((c_start, b_start, cur));
     }
-    out.into_iter().map(|(c, _, s)| (c, s)).collect()
+    out
 }
 
 /// Shaped letters of `text` as `measure` draws them: UAX #29 extended grapheme
-/// clusters merged when the first ends in a Unicode virama (ccc == 9, ignoring
-/// trailing ZWJ) and the face joins them (`|m(a+b) - m(a) - m(b)| > 0.01`).
-/// Font-independent caret boundaries ([`cluster_end_indices`], Row 708) do not
-/// follow this rule.
+/// clusters merged when the script lets them join (`script_joins`) and the face
+/// does (`face_joins`). Font-independent caret boundaries ([`cluster_end_indices`],
+/// Row 708) do not follow this rule.
 pub fn shaped_letters<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<(usize, &'a str)> {
     let mut said = std::collections::HashMap::<&'a str, f64>::new();
-    let mut of = |a: &'a str, _b: Option<&'a str>| *said.entry(a).or_insert_with(|| measure(a));
-    shaped_letters_memo(text, &mut of)
+    let mut of = |s: &'a str| *said.entry(s).or_insert_with(|| measure(s));
+    shaped_letters_spans(text, &mut of).into_iter().map(|(c, _, s)| (c, s)).collect()
 }
 
 /// How much a line grows by each shaped letter (UAX #29 cluster, plus
@@ -299,26 +343,16 @@ pub fn shaped_letters<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<(usize, 
 /// the piece (conjuncts, ZWJ emoji, combining marks), so that no line is
 /// broken inside one.
 pub fn letter_widths<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<f64> {
-    let mut said = std::collections::HashMap::<(&'a str, Option<&'a str>), f64>::new();
-    let mut of = |a: &'a str, b: Option<&'a str>| {
-        *said.entry((a, b)).or_insert_with(|| match b {
-            Some(b) => {
-                let mut pair = String::with_capacity(a.len() + b.len());
-                pair.push_str(a);
-                pair.push_str(b);
-                measure(&pair)
-            }
-            None => measure(a),
-        })
-    };
-    let clusters = shaped_letters_memo(text, &mut of);
+    let mut said = std::collections::HashMap::<&'a str, f64>::new();
+    let mut of = |s: &'a str| *said.entry(s).or_insert_with(|| measure(s));
+    let clusters = shaped_letters_spans(text, &mut of);
     let mut out = Vec::with_capacity(text.chars().count());
-    for (i, &(_, a)) in clusters.iter().enumerate() {
+    for (i, &(_, b_a, a)) in clusters.iter().enumerate() {
         let w = match clusters.get(i + 1) {
-            Some(&(_, b)) if a != "\n" && a != "\r\n" && b != "\n" && b != "\r\n" => {
-                of(a, Some(b)) - of(b, None)
+            Some(&(_, b_b, b)) if a != "\n" && a != "\r\n" && b != "\n" && b != "\r\n" => {
+                of(&text[b_a..b_b + b.len()]) - of(b)
             }
-            _ => of(a, None),
+            _ => of(a),
         };
         let n = a.chars().count();
         if n > 0 {
