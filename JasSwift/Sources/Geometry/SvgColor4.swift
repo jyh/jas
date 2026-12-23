@@ -116,6 +116,8 @@ private func c4Clamp01(_ v: Double) -> Double {
     return v
 }
 
+private func c4CutPct(_ v: Double) -> Double { c4Clamp01(v / 100.0) * 100.0 }
+
 private func c4RemEuclid(_ x: Double, _ m: Double) -> Double {
     let r = x.truncatingRemainder(dividingBy: m)
     return r < 0.0 ? r + m : r
@@ -564,29 +566,78 @@ private func c4SplitTopSlash(_ body: String) -> (String, String?)? {
     return (body, nil)
 }
 
+private func c4IsLetter(_ b: [UInt8], _ k: Int) -> Bool {
+    k < b.count && ((b[k] >= 65 && b[k] <= 90) || (b[k] >= 97 && b[k] <= 122) || b[k] == 95 || b[k] >= 128)
+}
+
+/// The end of the CSS name that goes on at `i`: letters, digits, `-`, `_` and whatever is not ASCII.
+private func c4NameEnd(_ b: [UInt8], _ from: Int) -> Int {
+    var i = from
+    while i < b.count, c4IsLetter(b, i) || (b[i] >= 48 && b[i] <= 57) || b[i] == 45 { i += 1 }
+    return i
+}
+
+/// A letter, `_` or a character that is not ASCII; or a `-` before one of those or before another `-`.
+private func c4StartsName(_ b: [UInt8], _ i: Int) -> Bool {
+    if c4IsLetter(b, i) { return true }
+    guard i < b.count, b[i] == 45 else { return false }
+    return c4IsLetter(b, i + 1) || (i + 1 < b.count && b[i + 1] == 45)
+}
+
+private func c4DigitsEnd(_ b: [UInt8], _ from: Int) -> Int {
+    var i = from
+    while i < b.count, b[i] >= 48, b[i] <= 57 { i += 1 }
+    return i
+}
+
+/// The values of a colour function. A value ends where CSS ends it, at a space or
+/// not: `10%20%`, `calc(1)2` and `20-30` are two values, `10deg20%` is none.
 private func c4SplitTopTokens(_ body: String) -> [String]? {
     let b = Array(body.utf8)
+    let at = { (k: Int) -> UInt8 in k < b.count ? b[k] : 0 }
     var out: [String] = []
-    var depth = 0
-    var start: Int? = nil
-    for i in 0..<b.count {
-        if b[i] == 40 {
-            if start == nil { start = i }
-            depth += 1
-        } else if b[i] == 41 {
-            if depth == 0 { return nil }
-            depth -= 1
-        } else if c4IsWs(b[i]) && depth == 0 {
-            if let st = start {
-                out.append(String(decoding: b[st..<i], as: UTF8.self))
-                start = nil
-            }
-        } else if start == nil {
-            start = i
+    var i = 0
+    while i < b.count {
+        if c4IsWs(b[i]) {
+            i += 1
+            continue
         }
-    }
-    if let st = start {
-        out.append(String(decoding: b[st..<b.count], as: UTF8.self))
+        if b[i] == 41 { return nil }                    // )
+        let whole = b[i] == 43 || b[i] == 45 ? i + 1 : i  // + -
+        var num = c4DigitsEnd(b, whole)
+        if at(num) == 46, c4DigitsEnd(b, num + 1) > num + 1 {
+            num = c4DigitsEnd(b, num + 1)
+        }
+        var opens = b[i] == 40                          // (
+        var j: Int
+        if num > whole {
+            if at(num) == 101 || at(num) == 69 {        // e E
+                let exp = at(num + 1) == 43 || at(num + 1) == 45 ? num + 2 : num + 1
+                if c4DigitsEnd(b, exp) > exp { num = c4DigitsEnd(b, exp) }
+            }
+            if at(num) == 37 {                          // %
+                j = num + 1
+            } else {
+                j = c4StartsName(b, num) ? c4NameEnd(b, num) : num
+            }
+        } else if b[i] == 35 {                          // #
+            j = c4NameEnd(b, i + 1)
+        } else if c4StartsName(b, i) {
+            j = c4NameEnd(b, i)
+            opens = at(j) == 40
+        } else {
+            j = opens ? i : i + 1
+        }
+        if opens {
+            var depth = 0
+            while j < b.count {
+                if b[j] == 40 { depth += 1 } else if b[j] == 41 { depth -= 1 }
+                j += 1
+                if depth == 0 { break }
+            }
+        }
+        out.append(String(decoding: b[i..<j], as: UTF8.self))
+        i = j
     }
     return out
 }
@@ -1094,11 +1145,13 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
         {
             return nil
         }
+        // With commas a browser cuts both to 0 to 100 %; with spaces neither has a top (CSS
+        // Color 4). Chrome cuts `fill="hsl(120 150% 25%)"` too, and not `style="fill:…"`: left.
         return C4CssColor(
             space: "hsl",
             c0: h.map { c4RemEuclid($0, 360.0) },
-            c1: sCh.0.map { max($0, 0.0) },
-            c2: lCh.0,
+            c1: sCh.0.map(c4CutPct),
+            c2: lCh.0.map(c4CutPct),
             alpha: aOpt
         )
     }

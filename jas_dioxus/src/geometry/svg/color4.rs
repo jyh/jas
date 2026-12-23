@@ -107,6 +107,8 @@ fn clamp01(v: f64) -> f64 {
     if v.is_nan() || v <= 0.0 { 0.0 } else if v >= 1.0 { 1.0 } else { v }
 }
 
+fn cut_pct(v: f64) -> f64 { clamp01(v / 100.0) * 100.0 }
+
 fn mat3(m: &[f64; 9], x: f64, y: f64, z: f64) -> (f64, f64, f64) {
     (
         m[0] * x + m[1] * y + m[2] * z,
@@ -583,28 +585,80 @@ fn split_top_slash(body: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
-fn split_top_tokens(body: &str) -> Option<Vec<&str>> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut start: Option<usize> = None;
-    for (i, b) in body.bytes().enumerate() {
-        if b == b'(' {
-            if start.is_none() { start = Some(i); }
-            depth += 1;
-        } else if b == b')' {
-            if depth == 0 { return None; }
-            depth -= 1;
-        } else if is_svg_ws(b) && depth == 0 {
-            if let Some(st) = start {
-                out.push(&body[st..i]);
-                start = None;
-            }
-        } else if start.is_none() {
-            start = Some(i);
-        }
+/// The end of the CSS name that goes on at `i`: letters, digits, `-`, `_` and whatever is not ASCII.
+fn name_end(b: &[u8], mut i: usize) -> usize {
+    while b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_') || !c.is_ascii()) {
+        i += 1;
     }
-    if let Some(st) = start {
-        out.push(&body[st..]);
+    i
+}
+
+/// A letter, `_` or a character that is not ASCII; or a `-` before one of those or before another `-`.
+fn starts_name(b: &[u8], i: usize) -> bool {
+    let letter = |k: usize| b.get(k).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_' || !c.is_ascii());
+    letter(i) || (b.get(i) == Some(&b'-') && (letter(i + 1) || b.get(i + 1) == Some(&b'-')))
+}
+
+fn digits_end(b: &[u8], mut i: usize) -> usize {
+    while b.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    i
+}
+
+/// The values of a colour function. A value ends where CSS ends it, at a space or
+/// not: `10%20%`, `calc(1)2` and `20-30` are two values, `10deg20%` is none.
+fn split_top_tokens(body: &str) -> Option<Vec<&str>> {
+    let b = body.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        if is_svg_ws(b[i]) {
+            i += 1;
+            continue;
+        }
+        if b[i] == b')' { return None; }
+        let whole = if matches!(b[i], b'+' | b'-') { i + 1 } else { i };
+        let mut num = digits_end(b, whole);
+        if b.get(num) == Some(&b'.') && digits_end(b, num + 1) > num + 1 {
+            num = digits_end(b, num + 1);
+        }
+        let mut opens = b[i] == b'(';
+        let mut j;
+        if num > whole {
+            if matches!(b.get(num), Some(b'e' | b'E')) {
+                let exp = if matches!(b.get(num + 1), Some(b'+' | b'-')) { num + 2 } else { num + 1 };
+                if digits_end(b, exp) > exp { num = digits_end(b, exp); }
+            }
+            j = if b.get(num) == Some(&b'%') {
+                num + 1
+            } else if starts_name(b, num) {
+                name_end(b, num)
+            } else {
+                num
+            };
+        } else if b[i] == b'#' {
+            j = name_end(b, i + 1);
+        } else if starts_name(b, i) {
+            j = name_end(b, i);
+            opens = b.get(j) == Some(&b'(');
+        } else {
+            j = if opens { i } else { i + 1 };
+        }
+        if opens {
+            let mut depth = 0usize;
+            while j < b.len() {
+                match b[j] {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                j += 1;
+                if depth == 0 { break; }
+            }
+        }
+        out.push(&body[i..j]);
+        i = j;
     }
     Some(out)
 }
@@ -1150,9 +1204,11 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
         {
             return None;
         }
+        // With commas a browser cuts both to 0 to 100 %; with spaces neither has a top (CSS
+        // Color 4). Chrome cuts `fill="hsl(120 150% 25%)"` too, and not `style="fill:…"`: left.
         return Some(CssColor {
             space: "hsl",
-            c: [h.map(|v| v.rem_euclid(360.0)), s_ch.0.map(|v| v.max(0.0)), l_ch.0],
+            c: [h.map(|v| v.rem_euclid(360.0)), s_ch.0.map(cut_pct), l_ch.0.map(cut_pct)],
             alpha: a,
         });
     }

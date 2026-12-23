@@ -132,6 +132,10 @@ def _clamp01(v: float) -> float:
     return v
 
 
+def _cut_pct(v: float) -> float:
+    return _clamp01(v / 100.0) * 100.0
+
+
 def _mat3(m: tuple[float, ...], x: float, y: float, z: float) -> tuple[float, float, float]:
     return (
         m[0] * x + m[1] * y + m[2] * z,
@@ -600,28 +604,69 @@ def _split_top_slash(body: str) -> tuple[str, str | None] | None:
     return (body[:slash_idx], body[slash_idx + 1:])
 
 
+def _name_end(body: str, i: int) -> int:
+    """The end of the CSS name that goes on at ``i``: letters, digits, ``-``, ``_`` and whatever is not ASCII."""
+    while i < len(body) and (body[i] in "-_" or body[i].isalnum() or not body[i].isascii()):
+        i += 1
+    return i
+
+
+def _starts_name(body: str, i: int) -> bool:
+    """A letter, ``_`` or a character that is not ASCII; or a ``-`` before one of those or before another ``-``."""
+    def letter(k: int) -> bool:
+        return k < len(body) and (body[k] == "_" or body[k].isalpha() or not body[k].isascii())
+    return letter(i) or (i < len(body) and body[i] == "-" and (letter(i + 1) or body[i + 1:i + 2] == "-"))
+
+
+def _digits_end(body: str, i: int) -> int:
+    while i < len(body) and "0" <= body[i] <= "9":
+        i += 1
+    return i
+
+
 def _split_top_tokens(body: str) -> list[str] | None:
+    """The values of a colour function. A value ends where CSS ends it, at a space or
+    not: ``10%20%``, ``calc(1)2`` and ``20-30`` are two values, ``10deg20%`` is none."""
     out: list[str] = []
-    depth = 0
-    start = -1
-    for i, c in enumerate(body):
-        if c == "(":
-            if start < 0:
-                start = i
-            depth += 1
-        elif c == ")":
-            if depth == 0:
-                return None
-            depth -= 1
-        elif c in _SVG_WS and depth == 0:
-            if start >= 0:
-                out.append(body[start:i])
-                start = -1
+    n = len(body)
+    i = 0
+    while i < n:
+        c = body[i]
+        if c in _SVG_WS:
+            i += 1
+            continue
+        if c == ")":
+            return None
+        whole = i + 1 if c in "+-" else i
+        num = _digits_end(body, whole)
+        if body[num:num + 1] == "." and _digits_end(body, num + 1) > num + 1:
+            num = _digits_end(body, num + 1)
+        opens = c == "("
+        if num > whole:
+            if body[num:num + 1] in ("e", "E"):
+                exp = num + 2 if body[num + 1:num + 2] in ("+", "-") else num + 1
+                if _digits_end(body, exp) > exp:
+                    num = _digits_end(body, exp)
+            if body[num:num + 1] == "%":
+                j = num + 1
+            else:
+                j = _name_end(body, num) if _starts_name(body, num) else num
+        elif c == "#":
+            j = _name_end(body, i + 1)
+        elif _starts_name(body, i):
+            j = _name_end(body, i)
+            opens = body[j:j + 1] == "("
         else:
-            if start < 0:
-                start = i
-    if start >= 0:
-        out.append(body[start:])
+            j = i if opens else i + 1
+        if opens:
+            depth = 0
+            while j < n:
+                depth += (body[j] == "(") - (body[j] == ")")
+                j += 1
+                if depth == 0:
+                    break
+        out.append(body[i:j])
+        i = j
     return out
 
 
@@ -1228,7 +1273,9 @@ def _parse_css_color4_raw(
         ):
             return None
         assert h_res[0] is not None and s_ch[0] is not None and l_ch[0] is not None
-        return ("hsl", h_res[0] % 360.0, max(0.0, s_ch[0]), l_ch[0], a_val)
+        # With commas a browser cuts both to 0 to 100 %; with spaces neither has a top (CSS
+        # Color 4). Chrome cuts `fill="hsl(120 150% 25%)"` too, and not `style="fill:…"`: left.
+        return ("hsl", h_res[0] % 360.0, _cut_pct(s_ch[0]), _cut_pct(l_ch[0]), a_val)
 
     # Space-separated modern syntax (with optional `from <origin>` and optional `/ <alpha>`).
     sl = _split_top_slash(body)
