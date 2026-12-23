@@ -291,9 +291,10 @@ without a referent:
 
 Most of the code was written by Claude models of Anthropic under Jason Hickey's
 direction, and since December 2026 some of it by Gemini models of Google; the
-co-author lines of the commits name them. The algorithms are published ones
-where the source says so: Schneider's curve fitting, Knuth and Plass's line
-breaking, Liang's hyphenation, Martínez's polygon clipping.
+co-author lines of the commits name them (97 commits of 3 to 11 December 2026 by
+"agy-exec worker" are Gemini's too, and have no such line). The algorithms are
+published ones where the source says so: Schneider's curve fitting, Knuth and
+Plass's line breaking, Liang's hyphenation, Martínez's polygon clipping.
 
 ## License
 

@@ -24,16 +24,25 @@ longer in the Rust app. It stands in the frozen OCaml port, as
 `handle_collinear` in `jas_ocaml/lib/algorithms/boolean.ml`. MIT licence,
 Copyright (c) 2018 Alexander Milevski. The text of the licence is below.
 
+## FitCurves.c
+
+The curve fitter (`jas_dioxus/src/algorithms/fit_curve.rs`, and its twins in the
+other ports) was written from Philip J. Schneider's program for "An Algorithm for
+Automatically Fitting Digitized Curves" (Graphics Gems, 1990), which stands in
+[GraphicsGems](https://github.com/erich666/GraphicsGems) as `FitCurves.c`. Its
+licence allows any use and asks for no credit.
+
 ## TeX's hyphenation patterns
 
 The short list of English patterns in the hyphenators
 (`EN_US_PATTERNS_SAMPLE` in `jas_dioxus/src/algorithms/hyphenator.rs`, and its
-twins in the other ports) is a small part of the patterns that Frank Liang made
-for TeX (`hyphen.tex`).
+twins in the other ports) is written in the form of the patterns that Frank
+Liang made for TeX; 22 of its 103 different patterns are also in `hyphen.tex`.
 
 ## The MIT licence
 
-The text is the same for both works above, each under its own copyright line.
+The text is the same for Bootstrap and geo-booleanop, each under its own
+copyright line.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
