@@ -908,8 +908,9 @@ private final class Opening {
     }
 
     func target(_ node: XMLElement) -> (node: XMLElement, held: Bool)? {
-        guard let href = (node.said("href") ?? node.said("xlink:href")).map(trimmed), href.hasPrefix("#") else { return nil }
-        return named[String(href.dropFirst())]
+        guard let raw = node.said("href") ?? node.said("xlink:href"),
+              let id = linkFragmentId(raw) else { return nil }
+        return named[id]
     }
 
     func walk(_ root: XMLElement) {

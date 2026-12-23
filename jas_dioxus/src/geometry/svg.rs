@@ -767,7 +767,7 @@ const STD_GRADIENT_INHERITED: &[&str] = &[
 fn resolve_std_gradient_hrefs(found: &mut HashMap<String, StdGradientDef>) {
     let href_of = |d: &StdGradientDef| -> Option<String> {
         d.attrs.get("href").or_else(|| d.attrs.get("xlink:href"))
-            .map(|h| trim_svg_ws(h).trim_start_matches('#').to_string())
+            .and_then(|h| link_fragment_id(h))
     };
     let mut resolved: Vec<(String, StdGradientDef)> = Vec::new();
     for (id, own) in found.iter() {
@@ -977,10 +977,54 @@ pub(super) fn split_paint_url(v: &str) -> Option<(&str, String, &str)> {
     Some((&t[..end], trim_svg_ws(&buf).to_string(), trim_svg_ws(&t[end..])))
 }
 
+/// Decode a same-document SVG/CSS link URL (`#id`) to its target element id.
+///
+/// Mirrors WHATWG URL fragment parsing + Blink's `DecodeURLEscapeSequences`
+/// (Row 768): ASCII tabs and newlines (`\t`, `\n`, `\r`) are stripped from the
+/// URL, leading/trailing SVG whitespace is trimmed, one leading `#` is removed,
+/// valid `%XX` hex escapes are percent-decoded on UTF-8 bytes (broken `%`
+/// sequences stay literal), and the byte buffer is decoded as strict UTF-8 with
+/// ISO-8859-1 fallback. Returns `None` when there is no leading `#` or the
+/// fragment is empty.
+pub(super) fn link_fragment_id(raw: &str) -> Option<String> {
+    let cleaned: String = raw.chars().filter(|&c| c != '\t' && c != '\n' && c != '\r').collect();
+    let s = trim_svg_ws(&cleaned);
+    let frag = s.strip_prefix('#')?;
+    if frag.is_empty() {
+        return None;
+    }
+    let hex_val = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            _ => None,
+        }
+    };
+    let bs = frag.as_bytes();
+    let mut out = Vec::with_capacity(bs.len());
+    let mut i = 0;
+    while i < bs.len() {
+        if bs[i] == b'%' && i + 2 < bs.len() {
+            if let (Some(h1), Some(h2)) = (hex_val(bs[i + 1]), hex_val(bs[i + 2])) {
+                out.push((h1 << 4) | h2);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bs[i]);
+        i += 1;
+    }
+    match String::from_utf8(out) {
+        Ok(decoded) => Some(decoded),
+        Err(e) => Some(e.into_bytes().into_iter().map(|b| b as char).collect()),
+    }
+}
+
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
 fn paint_url_id(v: &str) -> Option<String> {
     let (_, raw_url, _) = split_paint_url(v)?;
-    raw_url.strip_prefix('#').map(|s| s.to_string())
+    link_fragment_id(&raw_url)
 }
 
 fn paint_fallback(v: &str) -> &str {
@@ -3410,16 +3454,13 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 || svg_needs_use_font);
 
         if local == "use" {
-            let href = node
+            if let Some(tid) = node
                 .attrs
                 .get("href")
                 .or_else(|| node.attrs.get("xlink:href"))
-                .map(|s| trim_svg_ws(s))
-                .unwrap_or("");
-            if let Some(tid) = href.strip_prefix('#') {
-                if !tid.is_empty() {
-                    use_targets.insert(tid.to_string());
-                }
+                .and_then(|s| link_fragment_id(s))
+            {
+                use_targets.insert(tid);
             }
         }
 
@@ -6552,7 +6593,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             // id/opacity/transform came from `common`; href is the target.
             let target = node.attrs.get("href")
                 .or_else(|| node.attrs.get("xlink:href"))
-                .map(|h| h.trim_start_matches('#').to_string())
+                .and_then(|h| link_fragment_id(h))
                 .unwrap_or_default();
             let mut re = crate::geometry::live::ReferenceElem::new(
                 crate::geometry::live::ElementRef(target),
@@ -9430,12 +9471,12 @@ fn unread_extract_url_id(val: &str) -> Option<String> {
     let lower = trimmed.to_ascii_lowercase();
     let idx = lower.find("url(")?;
     if let Some((_, raw_url, _)) = split_paint_url(&trimmed[idx..]) {
-        return raw_url.strip_prefix('#').map(|s| s.to_string());
+        return link_fragment_id(&raw_url);
     }
     let rest = &trimmed[idx + 4..];
     let end = rest.find(')')?;
     let inner = trim_svg_ws(trim_svg_ws(&rest[..end]).trim_matches(|c| c == '"' || c == '\''));
-    inner.strip_prefix('#').map(|s| s.to_string())
+    link_fragment_id(inner)
 }
 
 fn unread_has_url(val: Option<&str>) -> bool {
@@ -9522,15 +9563,14 @@ fn unread_scan_iterative<'a>(
             worklist.push((child, false));
         }
         if tag == "use" {
-            let href = node
+            if let Some(tid) = node
                 .attrs
                 .get("href")
                 .or_else(|| node.attrs.get("xlink:href"))
-                .map(|s| trim_svg_ws(s))
-                .unwrap_or("");
-            if let Some(tid) = href.strip_prefix('#') {
-                if let Some(&target) = by_id.get(tid) {
-                    if visited_refs.insert(tid) {
+                .and_then(|s| link_fragment_id(s))
+            {
+                if let Some((&key, &target)) = by_id.get_key_value(tid.as_str()) {
+                    if visited_refs.insert(key) {
                         worklist.push((target, true));
                     }
                 }
@@ -14985,8 +15025,42 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 354);
+        assert!(cases.len() >= 359);
         each_twin(cases);
+    }
+
+    /// Row 768: shared URL fragment decoding edge cases + unread-parts traversal.
+    #[test]
+    fn link_fragment_id_edge_cases() {
+        assert_eq!(link_fragment_id(""), None);
+        assert_eq!(link_fragment_id("#"), None);
+        assert_eq!(link_fragment_id("g"), None);
+        assert_eq!(link_fragment_id("#g").as_deref(), Some("g"));
+        assert_eq!(link_fragment_id("  #g  ").as_deref(), Some("g"));
+        assert_eq!(link_fragment_id("##h").as_deref(), Some("#h"));
+        assert_eq!(link_fragment_id("#a%20b").as_deref(), Some("a b"));
+        assert_eq!(link_fragment_id("#a%2520b").as_deref(), Some("a%20b"));
+        assert_eq!(link_fragment_id("#%67").as_deref(), Some("g"));
+        assert_eq!(link_fragment_id("#%C3%A9").as_deref(), Some("é"));
+        assert_eq!(link_fragment_id("#%c3%a9").as_deref(), Some("é"));
+        assert_eq!(link_fragment_id("#é%20a").as_deref(), Some("é a"));
+        assert_eq!(link_fragment_id("#a%b").as_deref(), Some("a%b"));
+        assert_eq!(link_fragment_id("#a%").as_deref(), Some("a%"));
+        assert_eq!(link_fragment_id("#a%2").as_deref(), Some("a%2"));
+        assert_eq!(link_fragment_id("#a%2z").as_deref(), Some("a%2z"));
+        assert_eq!(link_fragment_id("#a+b").as_deref(), Some("a+b"));
+        assert_eq!(link_fragment_id("#g\nh").as_deref(), Some("gh"));
+        assert_eq!(link_fragment_id("#g\th").as_deref(), Some("gh"));
+        assert_eq!(link_fragment_id("#g\rh").as_deref(), Some("gh"));
+        assert_eq!(link_fragment_id("#a%\t20b").as_deref(), Some("a b"));
+        assert_eq!(link_fragment_id("#g%09h").as_deref(), Some("g\th"));
+        assert_eq!(link_fragment_id("# g").as_deref(), Some(" g"));
+        assert_eq!(link_fragment_id("#g ").as_deref(), Some("g"));
+        assert_eq!(link_fragment_id("#g%20").as_deref(), Some("g "));
+        assert_eq!(link_fragment_id("#%FF").as_deref(), Some("\u{00ff}"));
+        assert_eq!(link_fragment_id("#%C3%20").as_deref(), Some("\u{00c3} "));
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##;
+        assert!(svg_unread_parts(svg).contains(&"pattern"));
     }
 
     /// Row 707: a name CSS cannot take bare is saved in quotes, and read without them,

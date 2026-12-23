@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — URL percent-decoding and tab/newline stripping in SVG link fragment IDs (every app)
+
+**Affects:** Saved SVG drawings whose same-document fragment references (`fill`/`stroke`/`clip-path`/`mask` `url(#...)`, gradient `href`/`xlink:href`, `<use href>`, or `<textPath href>`) use URL percent-escapes (`#a%20b`, `#%67`, `#%C3%A9`), leading double `#` (`##h`), or embedded tabs/line ends (`#g&#10;h`, `#g&#9;h`), or that have an element whose literal `id` contains `%20`.
+
+**What changed.** Previously, each link site stripped `#` and matched the raw fragment text directly, so `#a%20b` failed to find `id="a b"`, `#%C3%A9` failed to find `id="é"`, `#g&#10;h` failed in `href`, `##h` stripped both `#` characters on gradient `href`, and `#a%20b` erroneously matched a literal `id="a%20b"`. All three ports now resolve same-document links through one shared URL fragment decoder (`_link_fragment_id` / `link_fragment_id` / `linkFragmentId`) that strips ASCII tabs and line ends, trims surrounding SVG whitespace, removes one leading `#`, percent-decodes valid `%XX` hex escapes on UTF-8 bytes (preserving broken `%` sequences verbatim, with ISO-8859-1 fallback on non-UTF-8 byte sequences, matching Chrome 159), while unquoted `url()` continues to reject raw whitespace and line ends.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`link_fragment_url_decode_paint`, `link_fragment_url_decode_paint_literal_percent_miss`, `link_fragment_url_decode_gradient_href`, `link_fragment_url_decode_use`, `link_fragment_url_decode_textpath`), each verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift, plus `link_fragment_id_edge_cases` / `linkFragmentIdEdgeCases` across all three ports.
+
 ## 2026-12-23 — SVG case-insensitive `URL(...)`, quoted `)` in `url('#id')`, and `stop-opacity`/`stop-color="inherit"` (every app)
 
 **Affects:** Saved SVG drawings using uppercase or mixed-case `URL(#id)` references in `fill`, `stroke`, `clip-path`, or `mask`; quoted `url('#a)b')` / `url("#a)b")` fragment identifiers containing a closing parenthesis; or gradient `<stop>` elements with `stop-opacity="inherit"` / `stop-color="inherit"`.
