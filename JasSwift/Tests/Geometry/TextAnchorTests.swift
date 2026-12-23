@@ -395,3 +395,75 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         #expect(lay.glyphs.count == text.count, "\(name): caret glyph count moved")
     }
 }
+
+/// Row 716 (Mac half): Spaced text in faces with standard ligatures (`Hoefler Text`,
+/// `Didot`, `Baskerville`) must disable ligatures (`.ligature = 0` beside `.kern`) in
+/// both flat (`attributedWithSpacing`) and styled (`styledLineAttributedString`) paths,
+/// as well as measurement (`makeMeasurer(..., ligatures: false)`), while unspaced text
+/// keeps its ligatures intact. Widths are pinned beside Chrome 159.
+@Test func spacedLigaturesBreakInCoreTextAndMatchChrome() {
+    func glyphCount(_ attr: NSAttributedString) -> Int {
+        let line = CTLineCreateWithAttributedString(attr)
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        return runs.reduce(0) { $0 + CTRunGetGlyphCount($1) }
+    }
+    func lineWidth(_ attr: NSAttributedString) -> Double {
+        let line = CTLineCreateWithAttributedString(attr)
+        return Double(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    // (family, text, unspacedMaxGlyphs, spacedGlyphs, chromeSpaced5Width)
+    let cases: [(String, String, Int, Int, Double)] = [
+        ("Hoefler Text", "ffi", 1, 3, 53.00),
+        ("Hoefler Text", "fi",  1, 2, 34.61),
+        ("Didot",        "ffi", 2, 3, 53.89),
+        ("Didot",        "fi",  1, 2, 35.56),
+        ("Baskerville",  "ffi", 2, 3, 47.08),
+        ("Baskerville",  "fi",  1, 2, 30.84),
+    ]
+
+    for (family, text, unspacedMaxGlyphs, spacedGlyphs, chromeWidth) in cases {
+        let font = CTFontCreateWithName(family as CFString, 40, nil)
+        let base: [NSAttributedString.Key: Any] = [.font: font]
+
+        // 1. Flat path: `attributedWithSpacing`
+        let flatPlain = attributedWithSpacing(text, baseAttrs: base, kernPx: 0)
+        let flatSpaced = attributedWithSpacing(text, baseAttrs: base, kernPx: 5.0)
+        #expect(glyphCount(flatPlain) <= unspacedMaxGlyphs,
+                "\(family) \(text) unspaced flat must keep ligature (got \(glyphCount(flatPlain)) glyphs)")
+        #expect(glyphCount(flatSpaced) == spacedGlyphs,
+                "\(family) \(text) spaced flat must break ligature to \(spacedGlyphs) glyphs (got \(glyphCount(flatSpaced)))")
+        let flatW = lineWidth(flatSpaced)
+        #expect(abs(flatW - chromeWidth) < 0.25,
+                "\(family) \(text) spaced flat width \(flatW) differs from Chrome 159 (\(chromeWidth))")
+
+        // 2. Styled tspan path: `styledLineAttributedString`
+        let tv = Text(
+            x: 0, y: 40,
+            tspans: [Tspan(id: 0, content: text, fontFamily: family, fontSize: 40)],
+            fontFamily: family, fontSize: 40
+        )
+        let scalarRange = 0..<text.unicodeScalars.count
+        let styledPlain = styledLineAttributedString(
+            tv, shown: [text], lineScalarRange: scalarRange,
+            effectiveFs: 40, parentItalicFlag: false, kernPx: 0
+        )
+        let styledSpaced = styledLineAttributedString(
+            tv, shown: [text], lineScalarRange: scalarRange,
+            effectiveFs: 40, parentItalicFlag: false, kernPx: 5.0
+        )
+        #expect(glyphCount(styledPlain) <= unspacedMaxGlyphs,
+                "\(family) \(text) unspaced styled must keep ligature (got \(glyphCount(styledPlain)) glyphs)")
+        #expect(glyphCount(styledSpaced) == spacedGlyphs,
+                "\(family) \(text) spaced styled must break ligature to \(spacedGlyphs) glyphs (got \(glyphCount(styledSpaced)))")
+        let styledW = lineWidth(styledSpaced)
+        #expect(abs(styledW - chromeWidth) < 0.25,
+                "\(family) \(text) spaced styled width \(styledW) differs from Chrome 159 (\(chromeWidth))")
+
+        // 3. Measurer parity (`makeMeasurer(..., ligatures: false)` + N*kernPx == flatW)
+        let noLigW = makeMeasurer(family: family, weight: "normal", style: "normal", size: 40, ligatures: false)(text)
+        let expectedMeasured = noLigW + Double(text.count) * 5.0
+        #expect(abs(flatW - expectedMeasured) < 0.1,
+                "\(family) \(text) spaced width \(flatW) vs measurer \(expectedMeasured)")
+    }
+}
