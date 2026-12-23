@@ -28,10 +28,13 @@ struct TextLine: Equatable {
 /// `turn`. A line goes with its letters, raised and turned as they are, and over a
 /// justified line's stretched spaces; not over the space a line is broken at.
 func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double, turn: Double, shown: [String]? = nil) -> [TextLine] {
+    let texts = v.tspans.enumerated().map { (i, t) in
+        (shown != nil && i < shown!.count) ? shown![i] : t.content
+    }
+    let rangeEdges = wholeRangeEdges(texts)
     var owner: [Int] = []
-    for (i, t) in v.tspans.enumerated() {
-        let count = (shown != nil && i < shown!.count) ? shown![i].count : t.content.count
-        owner += Array(repeating: i, count: count)
+    for i in v.tspans.indices {
+        owner += Array(repeating: i, count: rangeEdges[i + 1] - rangeEdges[i])
     }
     let glyphs = layout.glyphs[line.glyphStart..<line.glyphEnd].filter { $0.idx < line.end && !$0.isTrailingSpace && $0.idx < owner.count }
     var out: [TextLine] = []

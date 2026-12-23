@@ -45,11 +45,17 @@ public func buildParagraphSegments(
     shown: [String]? = nil
 ) -> [ParagraphSegment] {
     let totalChars = content.count
+    // Row 719: compute each tspan's boundary in whole-text `Character`s from
+    // scalar counts (`wholeRangeEdges`), so a cluster split across tspans never
+    // shifts a subsequent paragraph's `charStart` by +1.
+    let bodyTexts = tspans.enumerated().map { (ti, t) in
+        t.jasRole == "paragraph" ? "" : ((shown != nil && ti < shown!.count) ? shown![ti] : t.content)
+    }
+    let edges = wholeRangeEdges(bodyTexts)
     var segs: [ParagraphSegment] = []
-    var cursor = 0
     var current: ParagraphSegment? = nil
     for (ti, t) in tspans.enumerated() {
-        let bodyChars = (shown != nil && ti < shown!.count) ? shown![ti].count : t.content.count
+        let cursor = edges[ti]
         if t.jasRole == "paragraph" {
             if var seg = current {
                 seg.charEnd = cursor
@@ -96,12 +102,10 @@ public func buildParagraphSegments(
                 // pattern dictionary, breaking proper nouns reads
                 // poorly to most readers.
                 hyphenateCapitalized: t.jasHyphenateCapitalized ?? false)
-        } else {
-            cursor += bodyChars
         }
     }
     if var seg = current {
-        seg.charEnd = min(cursor, totalChars)
+        seg.charEnd = min(edges[tspans.count], totalChars)
         if seg.charEnd > seg.charStart || (segs.isEmpty && totalChars == 0) { segs.append(seg) }
     }
     return segs

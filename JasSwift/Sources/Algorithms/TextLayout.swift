@@ -151,6 +151,58 @@ public func addGraphemeSpacing(_ text: String, widths: [Double], spacing: Double
     }
 }
 
+/// Scalar offset where each whole-text `Character` of `whole` begins, plus the
+/// total scalar count at the end (`result.count == whole.count + 1`).
+public func wholeLetterScalarStarts(_ whole: String) -> [Int] {
+    var starts: [Int] = []
+    starts.reserveCapacity(whole.count + 1)
+    var s = 0
+    for ch in whole {
+        starts.append(s)
+        s += ch.unicodeScalars.count
+    }
+    starts.append(s)
+    return starts
+}
+
+/// Maps each Unicode scalar index `0..<whole.unicodeScalars.count` to the index
+/// of the whole-text `Character` (`0..<whole.count`) that owns it.
+public func wholeLetterOwners(_ whole: String) -> [Int] {
+    var owners: [Int] = []
+    owners.reserveCapacity(whole.unicodeScalars.count)
+    for (li, ch) in whole.enumerated() {
+        for _ in ch.unicodeScalars {
+            owners.append(li)
+        }
+    }
+    return owners
+}
+
+/// Row 719: the boundary of each range of `ranges` in letters (`Character`s) of
+/// the WHOLE concatenated text `ranges.joined()`, plus the end (`count + 1`
+/// entries). Each edge is the first whole-text letter boundary at or after that
+/// range's scalar start, so a letter cut by a range boundary belongs to the
+/// range where it begins. Counts Unicode scalars — never subtracts two
+/// per-range `Character.count`s (which drifts by more than one on cut flags).
+public func wholeRangeEdges(_ ranges: [String]) -> [Int] {
+    let whole = ranges.joined()
+    let starts = wholeLetterScalarStarts(whole)
+    let totalLetters = starts.count - 1
+    var edges: [Int] = []
+    edges.reserveCapacity(ranges.count + 1)
+    var scalarPos = 0
+    var li = 0
+    for r in ranges {
+        while li < totalLetters && starts[li] < scalarPos {
+            li += 1
+        }
+        edges.append(li)
+        scalarPos += r.unicodeScalars.count
+    }
+    edges.append(totalLetters)
+    return edges
+}
+
 /// The letter spacing after each letter of `ranges`, the parts of one text: once after
 /// each visible letter of the whole (invisible format clusters receive 0, row 709).
 /// A mark that begins a range is a letter of that range alone, and still part of the
