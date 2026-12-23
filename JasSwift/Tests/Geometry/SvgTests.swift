@@ -2475,7 +2475,7 @@ private func everyFieldTspan() -> Tspan {
 
 /// Row 552: `svg_open_notice/unread_parts.json` — unread SVG feature detection
 /// and YAML-driven open-unread-notice dialog rendering (words + overwrite line).
-@Test func svgOpenUnreadNoticeCorpus() throws {
+@Test @MainActor func svgOpenUnreadNoticeCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -3231,7 +3231,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 266)
+    #expect(cases.count >= 274)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3305,7 +3305,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_transform.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 115)
+    #expect(cases.count >= 123)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3350,14 +3350,15 @@ private func visName(_ v: Visibility) -> String {
 
 /// Item 31: `svg_css/css_geometry.json` — CSS geometry properties (`x`, `y`,
 /// `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, `d`) across all three ports.
-@Test func svgCssGeometryCorpus() throws {
+/// Runs `@MainActor`: one drawing nests 72 deep (see `svgSpellingsCorpus`).
+@Test @MainActor func svgCssGeometryCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_geometry.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 107)
+    #expect(cases.count >= 123)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))

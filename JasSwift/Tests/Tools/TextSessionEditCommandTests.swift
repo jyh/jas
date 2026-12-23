@@ -401,7 +401,7 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
 
 /// `text_session/opening.json`, for both type tools. Rust's reader is in
 /// `type_tool.rs`.
-@Test func aClickOpensTheTextItCanTypeIn() throws {
+@Test @MainActor func aClickOpensTheTextItCanTypeIn() throws {
     let cases = try #require(try readFixture("text_session/opening.json")["cases"] as? [[String: Any]])
     #expect(cases.count >= 42, "the corpus shrank")
     func letters(_ e: Element) -> [String] {
