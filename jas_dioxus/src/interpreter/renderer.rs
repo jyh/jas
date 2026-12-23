@@ -5140,25 +5140,12 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCt
             _ => String::new(),
         }
     };
-    let dlg_field = dialog_field(bind_expr);
-    let el_for_parse = if !dlg_field.is_empty() { el.clone() } else { serde_json::Value::Null };
-    let mut dialog_signal = rctx.dialog_ctx.0;
+    let bind_target = classify_bind(bind_expr);
+    let dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
-    let mut revision = rctx.revision;
+    let revision = rctx.revision;
     let ws_for_icons = super::workspace::Workspace::load();
     let svg_px: i64 = 14;
-
-    // Pre-compute behaviors for `change` events so each button can
-    // dispatch them with its own `event.value` injected into ctx.
-    let change_behaviors: Vec<serde_json::Value> = el.get("behavior")
-        .and_then(|b| b.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter(|b| b.get("event").and_then(|e| e.as_str()) == Some("change"))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
 
     let buttons: Vec<Element> = options.iter().enumerate().map(|(i, opt)| {
         let icon_name = opt.get("icon").and_then(|v| v.as_str()).unwrap_or("");
@@ -5181,14 +5168,12 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCt
         // its highlight: dioxus's style update restores a dropped fragment (row 121).
         let bg = icon_button_group_item_bg(active);
         let key = format!("{id}-{i}");
-        let dlg_field = dlg_field.clone();
-        let el_for_parse = el_for_parse.clone();
         let value_for_dlg = opt.get("value")
             .and_then(super::widget_commit::option_text)
             .unwrap_or_else(|| value.clone());
-        let value_for_log = value.clone();
-        let app_for_click = app.clone();
-        let behaviors = change_behaviors.clone();
+        let bind_target = bind_target.clone();
+        let el_for_commit = el.clone();
+        let app = app.clone();
         let ctx_snapshot = ctx.clone();
         rsx! {
             div {
@@ -5198,44 +5183,15 @@ fn render_icon_button_group(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCt
                 "aria-label": option_name,
                 style: "display:flex;align-items:center;justify-content:center;width:24px;height:20px;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:2px;cursor:pointer;{bg}",
                 onclick: move |_| {
-                    // Dialog binding: write the chosen value into the dialog state.
-                    if !dlg_field.is_empty() {
-                        if let Some(mut ds) = dialog_signal() {
-                            if commit_dialog_input(&el_for_parse, &dlg_field, &value_for_dlg, &mut ds).is_some() {
-                                dialog_signal.set(Some(ds));
-                            }
+                    // A bind that names a dialog field takes the value first; the
+                    // declared `change` runs either way, on the open dialog (row 725).
+                    if let BindTarget::Dialog(field) = &bind_target {
+                        if let Some(v) = super::widget_commit::parse_commit(&el_for_commit, &value_for_dlg) {
+                            commit_dialog_widget(&el_for_commit, Some(field), &v, &ctx_snapshot, dialog_signal, &app, revision);
                         }
+                    } else {
+                        computed_bind_door(&el_for_commit, serde_json::json!(value), &ctx_snapshot, dialog_signal, &app, revision);
                     }
-                    // Behavior dispatch: inject event.value into ctx, then
-                    // fire any matching change actions through dispatch_action.
-                    let mut ctx_snap = ctx_snapshot.clone();
-                    if let serde_json::Value::Object(obj) = &mut *ctx_snap {
-                        obj.insert("event".to_string(), serde_json::json!({
-                            "value": value_for_log,
-                        }));
-                    }
-                    let app = app_for_click.clone();
-                    let behaviors = behaviors.clone();
-                    spawn(async move {
-                        let mut st = app.borrow_mut();
-                        for b in behaviors.iter().filter(|b| behavior_condition_holds(b, &ctx_snap)) {
-                            let action = b.get("action").and_then(|a| a.as_str()).map(|s| s.to_string());
-                            let raw_params = b.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default();
-                            let mut resolved_params = serde_json::Map::new();
-                            for (k, v) in &raw_params {
-                                let val = if let Some(s) = v.as_str() {
-                                    super::effects::value_to_json(&super::expr::eval(s, &ctx_snap))
-                                } else {
-                                    v.clone()
-                                };
-                                resolved_params.insert(k.clone(), val);
-                            }
-                            if let Some(name) = action {
-                                dispatch_action(&name, &resolved_params, &mut st);
-                            }
-                        }
-                        revision += 1;
-                    });
                 },
                 div { style: "display:inline-flex;", dangerous_inner_html: "{icon_svg}" }
             }
@@ -5272,16 +5228,8 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &Scope, rctx: &Ren
         }
     };
     let app = rctx.app.clone();
-    let mut revision = rctx.revision;
-    let change_behaviors: Vec<serde_json::Value> = el.get("behavior")
-        .and_then(|b| b.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter(|b| b.get("event").and_then(|e| e.as_str()) == Some("change"))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+    let revision = rctx.revision;
+    let dialog_signal = rctx.dialog_ctx.0;
 
     // The KIND's nine anchors, row by row (WIDGET_EVENTS.md, Parsing).
     let anchors = super::widget_commit::REFERENCE_POINT_ANCHORS;
@@ -5291,8 +5239,8 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &Scope, rctx: &Ren
         // Row 328: a cell is named, and titled, by its anchor's human label.
         let cell_name = crate::interpreter::foreach::option_ax_name(label, ax_name.as_deref());
         let value_str = name.to_string();
-        let app_for_click = app.clone();
-        let behaviors = change_behaviors.clone();
+        let app = app.clone();
+        let el_for_commit = el.clone();
         let ctx_snapshot = ctx.clone();
         let bg = if active { "background-color:var(--jas-accent,#4a90d9);" } else { "background:transparent;" };
         rsx! {
@@ -5303,35 +5251,10 @@ fn render_reference_point_widget(el: &serde_json::Value, ctx: &Scope, rctx: &Ren
                 "aria-checked": "{active}",
                 "aria-label": cell_name,
                 style: "width:8px;height:8px;border-width:1px; border-style:solid; border-top-color:var(--jas-border,#555); border-right-color:var(--jas-border,#555); border-bottom-color:var(--jas-border,#555); border-left-color:var(--jas-border,#555);border-radius:1px;cursor:pointer;{bg}",
+                // The bind names a panel's key and the declared `change` writes it. In
+                // a dialog that press goes by the dialog, which X and Y are drawn by.
                 onclick: move |_| {
-                    let mut ctx_snap = ctx_snapshot.clone();
-                    if let serde_json::Value::Object(obj) = &mut *ctx_snap {
-                        obj.insert("event".to_string(), serde_json::json!({
-                            "value": value_str,
-                        }));
-                    }
-                    let app = app_for_click.clone();
-                    let behaviors = behaviors.clone();
-                    spawn(async move {
-                        let mut st = app.borrow_mut();
-                        for b in behaviors.iter().filter(|b| behavior_condition_holds(b, &ctx_snap)) {
-                            let action = b.get("action").and_then(|a| a.as_str()).map(|s| s.to_string());
-                            let raw_params = b.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default();
-                            let mut resolved_params = serde_json::Map::new();
-                            for (k, v) in &raw_params {
-                                let val = if let Some(s) = v.as_str() {
-                                    super::effects::value_to_json(&super::expr::eval(s, &ctx_snap))
-                                } else {
-                                    v.clone()
-                                };
-                                resolved_params.insert(k.clone(), val);
-                            }
-                            if let Some(name) = action {
-                                dispatch_action(&name, &resolved_params, &mut st);
-                            }
-                        }
-                        revision += 1;
-                    });
+                    computed_bind_door(&el_for_commit, serde_json::json!(value_str), &ctx_snapshot, dialog_signal, &app, revision);
                 },
             }
         }
@@ -5608,9 +5531,13 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     };
 
     let bind_target = classify_bind(bind_expr);
-    let mut dialog_signal = rctx.dialog_ctx.0;
+    let dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
-    let mut revision = rctx.revision;
+    let revision = rctx.revision;
+    let el_for_commit = if declares_commit_behavior(el) { el.clone() } else { serde_json::Value::Null };
+    let bind_target_for_commit = bind_target.clone();
+    let (ctx_for_input, ctx_for_commit) = (ctx.clone(), ctx.clone());
+    let (app_for_input, app_for_commit) = (app.clone(), app.clone());
 
     // Panel bindings: commit on Enter/blur only, don't fight with re-renders.
     // Dialog bindings: controlled value with live updates.
@@ -5733,12 +5660,19 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                         return;
                     };
                     if let BindTarget::Dialog(ref field) = bind_target {
-                        if let Some(mut ds) = dialog_signal() {
-                            ds.set_value(field, serde_json::json!(new_val));
-                            dialog_signal.set(Some(ds));
-                        }
+                        // Typing writes the field; the declared behavior waits for the commit.
+                        commit_dialog_widget(&serde_json::Value::Null, Some(field), &serde_json::json!(new_val),
+                                             &ctx_for_input, dialog_signal, &app_for_input, revision);
                     }
-                    revision += 1;
+                },
+                // Enter, or leaving the box: the declared `commit` (row 725: the
+                // chain links of Artboard Options and Document Setup).
+                onchange: move |evt: Event<FormData>| {
+                    let Some(new_val) = number_input_commit(&evt.value(), min_clamp, max_clamp) else { return };
+                    if let BindTarget::Dialog(ref field) = bind_target_for_commit {
+                        commit_dialog_widget(&el_for_commit, Some(field), &serde_json::json!(new_val),
+                                             &ctx_for_commit, dialog_signal, &app_for_commit, revision);
+                    }
                 },
             }
         }
@@ -6379,13 +6313,12 @@ fn render_select(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
                 let new_val = evt.value();
                 match &bind_target {
                     BindTarget::Dialog(field) => {
-                        if let Some(mut ds) = dialog_signal() {
-                            if let Some(committed) = commit_dialog_input(&el_for_parse, field, &new_val, &mut ds) {
-                                // Row 270: then the declared `change` behavior.
-                                apply_dialog_behavior(&el_for_commit, &committed, &mut ds, &app);
-                                dialog_signal.set(Some(ds));
-                            }
+                        // Row 270: the write, then the declared `change` behavior.
+                        if let Some(committed) = super::widget_commit::parse_commit(&el_for_parse, &new_val) {
+                            commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
+                                                 dialog_signal, &app, revision);
                         }
+                        return;
                     }
                     BindTarget::Panel(field) => {
                         let f = field.clone();
@@ -6550,10 +6483,9 @@ fn render_icon_select(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> 
                     let new_val = evt.value();
                     match &bind_target {
                         BindTarget::Dialog(field) => {
-                            if let Some(mut ds) = dialog_signal() {
-                                if commit_dialog_input(&el_for_parse, field, &new_val, &mut ds).is_some() {
-                                    dialog_signal.set(Some(ds));
-                                }
+                            if let Some(committed) = super::widget_commit::parse_commit(&el_for_parse, &new_val) {
+                                commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
+                                                     dialog_signal, &app, revision);
                             }
                         }
                         BindTarget::Panel(field) => {
@@ -6662,10 +6594,9 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                     let new_val = evt.value();
                     match &bind_target {
                         BindTarget::Dialog(field) => {
-                            if let Some(mut ds) = dialog_signal() {
-                                if commit_dialog_input(&el_for_parse, field, &new_val, &mut ds).is_some() {
-                                    dialog_signal.set(Some(ds));
-                                }
+                            if let Some(committed) = super::widget_commit::parse_commit(&el_for_parse, &new_val) {
+                                commit_dialog_widget(&el_for_parse, Some(field), &committed, &ctx_snapshot,
+                                                     dialog_signal, &app, revision);
                             }
                             revision += 1;
                         }
@@ -6734,7 +6665,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
 /// called by every web renderer that classifies a bind, so none routes only one
 /// context (render_select ran the dialog's behavior and dropped the panel's).
 /// Inside a dialog the declared behavior runs on the dialog's state
-/// (`apply_dialog_behavior`); in a panel it runs on the app
+/// (`commit_in_dialog`); in a panel it runs on the app
 /// (`commit_computed_bind`), deferred as the panel writes are, and the
 /// revision then bumps. `el_for_commit` is Null for a widget that declares no
 /// commit/change behavior, and then neither path runs anything.
@@ -6742,14 +6673,12 @@ fn computed_bind_door(
     el_for_commit: &serde_json::Value,
     committed: serde_json::Value,
     ctx_snapshot: &serde_json::Value,
-    mut dialog_signal: Signal<Option<super::dialog_state::DialogState>>,
+    dialog_signal: Signal<Option<super::dialog_state::DialogState>>,
     app: &AppHandle,
     mut revision: Signal<u64>,
 ) {
-    if let Some(mut ds) = dialog_signal() {
-        apply_dialog_behavior(el_for_commit, &committed, &mut ds, app);
-        dialog_signal.set(Some(ds));
-        revision += 1;
+    if dialog_signal.peek().is_some() {
+        commit_dialog_widget(el_for_commit, None, &committed, ctx_snapshot, dialog_signal, app, revision);
         return;
     }
     let raw = match &committed {
@@ -7026,21 +6955,30 @@ pub(crate) fn dialog_behavior_effects(
     committed: &serde_json::Value,
     dialog: &serde_json::Map<String, serde_json::Value>,
     dialog_params: &serde_json::Map<String, serde_json::Value>,
+    scope: &serde_json::Value,
 ) -> (Vec<(String, serde_json::Value)>, Vec<(serde_json::Value, serde_json::Value)>) {
     use serde_json::{json, Value};
     let mut dialog = dialog.clone();
     let mut writes = Vec::new();
     let mut rest = Vec::new();
-    fn walk(effs: &[Value], param: &Value, dialog: &mut serde_json::Map<String, Value>,
+    // The widget's own scope (`panel`, `state`, …) under the dialog's names.
+    fn within(scope: &Value, dialog: &serde_json::Map<String, Value>, param: &Value, event: &Value) -> Value {
+        let mut ctx = scope.as_object().cloned().unwrap_or_default();
+        ctx.insert("dialog".into(), Value::Object(dialog.clone()));
+        ctx.insert("param".into(), param.clone());
+        ctx.insert("event".into(), event.clone());
+        Value::Object(ctx)
+    }
+    fn walk(effs: &[Value], param: &Value, dialog: &mut serde_json::Map<String, Value>, scope: &Value,
             writes: &mut Vec<(String, Value)>, rest: &mut Vec<(Value, Value)>, event: &Value) {
         for e in effs {
-            let ctx = json!({ "dialog": Value::Object(dialog.clone()), "param": param, "event": event });
+            let ctx = within(scope, dialog, param, event);
             if let Some(cond) = e.get("if") {
                 let holds = cond.get("condition").and_then(|c| c.as_str())
                     .map_or(false, |c| expr::eval(c, &ctx).to_bool());
                 let branch = if holds { cond.get("then") } else { cond.get("else") };
                 if let Some(b) = branch.and_then(|b| b.as_array()) {
-                    walk(b, param, dialog, writes, rest, event);
+                    walk(b, param, dialog, scope, writes, rest, event);
                 }
             } else if let Some(set) = e.get("set").and_then(|v| v.as_object()) {
                 let mut residual = serde_json::Map::new();
@@ -7069,12 +7007,12 @@ pub(crate) fn dialog_behavior_effects(
     let ws = crate::interpreter::workspace::Workspace::load();
     for b in behaviors.iter().filter(|b| b.get("event").and_then(|e| e.as_str())
         .is_some_and(|e| crate::interpreter::widget_commit::COMMIT_EVENTS.contains(&e))) {
-        let outer = json!({ "dialog": Value::Object(dialog.clone()), "param": dialog_params, "event": event });
+        let outer = within(scope, &dialog, &Value::Object(dialog_params.clone()), &event);
         if !behavior_condition_holds(b, &outer) {
             continue;
         }
         if let Some(effs) = b.get("effects").and_then(|e| e.as_array()) {
-            walk(effs, &Value::Object(dialog_params.clone()), &mut dialog, &mut writes, &mut rest, &event);
+            walk(effs, &Value::Object(dialog_params.clone()), &mut dialog, scope, &mut writes, &mut rest, &event);
         }
         if let Some(action) = b.get("action").and_then(|a| a.as_str()) {
             let mut resolved = serde_json::Map::new();
@@ -7087,37 +7025,75 @@ pub(crate) fn dialog_behavior_effects(
             }
             let effs = ws.as_ref().and_then(|w| w.actions().get(action).and_then(|a| a.get("effects"))
                 .and_then(|e| e.as_array()).cloned()).unwrap_or_default();
-            walk(&effs, &Value::Object(resolved), &mut dialog, &mut writes, &mut rest, &event);
+            walk(&effs, &Value::Object(resolved), &mut dialog, scope, &mut writes, &mut rest, &event);
         }
     }
     (writes, rest)
 }
 
-/// Apply [`dialog_behavior_effects`] to the open dialog: its `dialog.*`
-/// writes to `ds`, every other effect through the AppState runner in its own
-/// context. A null `el` (no declared commit behavior) is a no-op.
-fn apply_dialog_behavior(
+/// THE commit of a widget in the open dialog (row 725), for every web handler:
+/// the bound `field` takes `committed`, then the declared `commit`/`change`
+/// behavior runs. Its `dialog.*` writes go to the dialog; every other effect
+/// runs on the app, and a dialog that such an effect opens or closes (Custom…
+/// opens the colour picker) is opened or closed here. `scope` is the scope the
+/// widget was drawn in. Its `panel` and `active_document` are read again from
+/// the app, for an earlier press can have moved them, and the fields that go
+/// by them (X and Y go by the Artboards panel's anchor) see them at the read
+/// and at the write. Nothing happens with no dialog open.
+pub(crate) fn commit_in_dialog(
     el: &serde_json::Value,
+    field: Option<&str>,
     committed: &serde_json::Value,
-    ds: &mut super::dialog_state::DialogState,
-    app: &crate::workspace::app_state::AppHandle,
+    scope: &serde_json::Value,
+    dialog: &mut Option<super::dialog_state::DialogState>,
+    st: &mut crate::workspace::app_state::AppState,
 ) {
-    if el.is_null() {
+    let Some(ds) = dialog.as_mut() else { return };
+    let outer = build_dialog_outer_scope(st);
+    if let Some(f) = field {
+        ds.set_value_with_outer(f, committed.clone(), Some(&outer));
+    }
+    if !declares_commit_behavior(el) {
         return;
+    }
+    let mut scope = scope.clone();
+    if !scope.is_object() {
+        scope = serde_json::json!({});
+    }
+    for (k, v) in outer.as_object().into_iter().flatten() {
+        scope[k] = v.clone();
     }
     let params: serde_json::Map<String, serde_json::Value> =
         ds.params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    let (writes, rest) = dialog_behavior_effects(el, committed, &ds.eval_context(), &params);
+    let (writes, rest) =
+        dialog_behavior_effects(el, committed, &ds.eval_context_with_outer(Some(&outer)), &params, &scope);
     for (f, v) in writes {
-        ds.set_value(&f, v);
+        ds.set_value_with_outer(&f, v, Some(&outer));
     }
-    if !rest.is_empty() {
-        if let Ok(mut st) = app.try_borrow_mut() {
-            for (e, ctx) in rest {
-                run_yaml_effects(&[e], &ctx, &mut st);
-            }
-        }
+    let mut deferred = Vec::new();
+    for (e, ctx) in rest {
+        deferred.extend(run_yaml_effects(&[e], &ctx, st));
     }
+    apply_deferred_dialog_effects_to(&deferred, st, dialog);
+}
+
+/// [`commit_in_dialog`] on the live dialog, which is then drawn again.
+fn commit_dialog_widget(
+    el: &serde_json::Value,
+    field: Option<&str>,
+    committed: &serde_json::Value,
+    scope: &serde_json::Value,
+    mut dialog_signal: Signal<Option<super::dialog_state::DialogState>>,
+    app: &AppHandle,
+    mut revision: Signal<u64>,
+) {
+    let mut dialog = dialog_signal();
+    {
+        let Ok(mut st) = app.try_borrow_mut() else { return };
+        commit_in_dialog(el, field, committed, scope, &mut dialog, &mut st);
+    }
+    dialog_signal.set(dialog);
+    revision += 1;
 }
 
 /// Commit a web dialog input's raw text into `ds` under `field`, parsed and
@@ -11285,22 +11261,119 @@ mod tests {
         let dialog = serde_json::json!({ "fill": "transparent", "width": 100.0, "height": 100.0 });
         let dialog = dialog.as_object().unwrap();
         let params = serde_json::Map::new();
-        let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("white"), dialog, &params);
+        let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("white"), dialog, &params, &serde_json::Value::Null);
         assert_eq!(w, vec![("fill".to_string(), serde_json::json!("#ffffff"))], "White writes dialog.fill");
         assert!(rest.is_empty(), "{rest:?}");
-        let (w, _) = dialog_behavior_effects(fill, &serde_json::json!("transparent"), dialog, &params);
+        let (w, _) = dialog_behavior_effects(fill, &serde_json::json!("transparent"), dialog, &params, &serde_json::Value::Null);
         assert_eq!(w, vec![("fill".to_string(), serde_json::json!("transparent"))]);
-        let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("custom"), dialog, &params);
+        let (w, rest) = dialog_behavior_effects(fill, &serde_json::json!("custom"), dialog, &params, &serde_json::Value::Null);
         assert!(w.is_empty(), "Custom writes no field itself: {w:?}");
         assert!(rest.iter().any(|(e, _)| e.get("dispatch").is_some()), "Custom opens the picker: {rest:?}");
         // A `dialog.preset` bind: the select's Dialog arm writes the pick into
         // the dialog FIRST, and the behavior's `preset: "dialog.preset"` reads it.
         let mut picked = dialog.clone();
         picked.insert("preset".into(), serde_json::json!("letter"));
-        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), &picked, &params);
+        let (w, _) = dialog_behavior_effects(preset, &serde_json::json!("letter"), &picked, &params, &serde_json::Value::Null);
         let got: std::collections::HashMap<_, _> = w.into_iter().collect();
         assert_eq!((got.get("width").and_then(|v| v.as_f64()), got.get("height").and_then(|v| v.as_f64())),
                    (Some(612.0), Some(792.0)), "Letter is 612 x 792, the option's own label");
+    }
+
+    /// Row 725: what a widget of an open dialog commits, on the SHIPPED widgets
+    /// of Artboard Options and Document Setup, by the one door the web's
+    /// handlers use. Each value is what the action's own text says.
+    #[test]
+    fn a_dialogs_widgets_run_the_commits_they_declare() {
+        use serde_json::{json, Value};
+        fn find<'a>(n: &'a Value, id: &str) -> Option<&'a Value> {
+            if n.get("id").and_then(|v| v.as_str()) == Some(id) { return Some(n); }
+            match n {
+                Value::Object(m) => m.values().find_map(|v| find(v, id)),
+                Value::Array(a) => a.iter().find_map(|v| find(v, id)),
+                _ => None,
+            }
+        }
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
+        struct Rig { st: crate::workspace::app_state::AppState, dialog: Option<super::super::dialog_state::DialogState>, spec: Value }
+        impl Rig {
+            fn open(ws: &crate::interpreter::workspace::Workspace, id: &str, anchor: &str, state: &[(&str, Value)]) -> Rig {
+                let mut st = crate::workspace::app_state::AppState::new();
+                st.artboards_reference_point = anchor.to_string();
+                let outer = build_dialog_outer_scope(&st);
+                let mut ds = super::super::dialog_state::build_dialog_state(
+                    id, &Default::default(), &Default::default(), &outer).expect("the dialog opens");
+                for (k, v) in state { ds.state.insert(k.to_string(), v.clone()); }
+                Rig { st, dialog: Some(ds), spec: ws.dialog(id).expect("declared").clone() }
+            }
+            fn commit(&mut self, id: &str, v: Value) {
+                let el = find(&self.spec, id).unwrap_or_else(|| panic!("{id} is shipped")).clone();
+                let field = match classify_bind(read_bind_value(&el)) { BindTarget::Dialog(f) => Some(f), _ => None };
+                let scope = json!({ "state": {} });
+                commit_in_dialog(&el, field.as_deref(), &v, &scope, &mut self.dialog, &mut self.st);
+            }
+            fn read(&self, keys: &[&str]) -> Vec<f64> {
+                let outer = build_dialog_outer_scope(&self.st);
+                let m = self.dialog.as_ref().expect("still open").eval_context_with_outer(Some(&outer));
+                keys.iter().map(|k| m[*k].as_f64().unwrap_or(f64::NAN)).collect()
+            }
+        }
+        let board = [("width", json!(300.0)), ("height", json!(200.0)), ("x_stored", json!(10.0)), ("y_stored", json!(20.0))];
+        let all = ["width", "height", "x_stored", "y_stored", "x_rp", "y_rp"];
+
+        // The orientation turns the board about the anchor: X and Y stand.
+        for (anchor, turned) in [
+            ("top_left", [200.0, 300.0, 10.0, 20.0, 10.0, 20.0]),
+            ("center", [200.0, 300.0, 60.0, -30.0, 160.0, 120.0]),
+            ("bottom_right", [200.0, 300.0, 110.0, -80.0, 310.0, 220.0]),
+        ] {
+            let mut r = Rig::open(&ws, "artboard_options", anchor, &board);
+            let before = r.read(&all);
+            assert_eq!(before[4..], turned[4..], "{anchor}: X and Y are the anchor's place");
+            r.commit("ao_orientation", json!("landscape"));
+            assert_eq!(r.read(&all), before, "{anchor}: the shown orientation changes nothing");
+            r.commit("ao_orientation", json!("portrait"));
+            assert_eq!(r.read(&all), turned, "{anchor}: turned about its anchor");
+            r.commit("ao_orientation", json!("landscape"));
+            assert_eq!(r.read(&all), before, "{anchor}: turned back");
+        }
+
+        // The anchor moves, and X and Y with it; the board stands.
+        let mut r = Rig::open(&ws, "artboard_options", "center", &board);
+        r.commit("ao_reference_point", json!("top_left"));
+        assert_eq!(r.st.artboards_reference_point, "top_left");
+        assert_eq!(r.read(&all), [300.0, 200.0, 10.0, 20.0, 10.0, 20.0]);
+
+        // X and Y typed are the anchor's new place.
+        let mut r = Rig::open(&ws, "artboard_options", "center", &board);
+        r.commit("ao_x", json!(50.0));
+        r.commit("ao_y", json!(60.0));
+        assert_eq!(r.read(&all), [300.0, 200.0, -100.0, -40.0, 50.0, 60.0]);
+
+        // The chain link: engaged, one side rescales the other; open, it does not.
+        r.commit("ao_width", json!(150.0));
+        assert_eq!(r.read(&["width", "height"]), [150.0, 200.0], "off on every open");
+        let ds = r.dialog.as_mut().unwrap();
+        ds.state.insert("chain_link_engaged".into(), json!(true));
+        ds.state.insert("chain_link_ratio".into(), json!(1.5));
+        r.commit("ao_width", json!(600.0));
+        assert_eq!(r.read(&["width", "height"]), [600.0, 400.0]);
+        r.commit("ao_height", json!(100.0));
+        assert_eq!(r.read(&["width", "height"]), [150.0, 100.0]);
+
+        // Custom opens the picker OVER the dialog, from the fill it has.
+        r.commit("ao_fill_dropdown", json!("custom"));
+        let top = r.dialog.as_ref().expect("a dialog");
+        assert_eq!(top.id, "color_picker");
+        assert_eq!(top.params.get("target"), Some(&json!("dialog.fill")));
+
+        // Document Setup's bleeds: linked, one writes the other three.
+        let sides = ["bleed_top", "bleed_right", "bleed_bottom", "bleed_left"];
+        for (linked, want) in [(false, [1.0, 2.0, 9.0, 4.0]), (true, [9.0; 4])] {
+            let mut r = Rig::open(&ws, "document_setup", "center", &[("bleed_uniform", json!(linked)),
+                ("bleed_top", json!(1.0)), ("bleed_right", json!(2.0)), ("bleed_bottom", json!(3.0)), ("bleed_left", json!(4.0))]);
+            r.commit("ds_bleed_bottom", json!(9.0));
+            assert_eq!(r.read(&sides), want, "linked: {linked}");
+        }
     }
 
     /// Row 117: the web's Layers tree is `render_tree_view`, never the generic
@@ -20707,14 +20780,13 @@ mod brush_options_confirm_web_tests {
             "render_select",
             "render_icon_select",
             "render_icon_button_group",
-            "render_slider",
         ] {
-            assert_eq!(
-                body(name).matches("commit_dialog_input(").count(),
-                1,
-                "{name} must commit dialog values through commit_dialog_input"
-            );
+            assert_eq!(body(name).matches("commit_dialog_widget(").count(), 1,
+                       "{name} must commit dialog values through commit_dialog_widget");
+            assert_eq!(body(name).matches("parse_commit(").count(), 1, "{name} must parse them by the shared contract");
         }
+        assert_eq!(body("render_number_input").matches("commit_dialog_widget(").count(), 2, "typing, and the commit");
+        assert_eq!(body("render_slider").matches("commit_dialog_input(").count(), 1);
     }
 }
 
