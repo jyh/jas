@@ -1394,6 +1394,9 @@ struct YamlElementView: View {
     ///    platform-effect registry. Pre-existing path; kept for
     ///    buttons whose behavior is a short effect list rather than
     ///    a named action.
+    /// Press this widget from the keyboard (a dialog's default button).
+    func press() { handleWidgetClick() }
+
     private func handleWidgetClick() {
         // WIDGET_EVENTS.md, "A press-and-hold consumes its click": the
         // release of a press whose hold timer fired (the flyout opened) is

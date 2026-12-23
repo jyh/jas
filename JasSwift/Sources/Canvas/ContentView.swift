@@ -505,14 +505,7 @@ public struct ContentView: View {
                     dialogState: $yamlDialogState,
                     theme: workspace.theme,
                     outerScope: { buildDialogOuterScope() },
-                    model: workspace.activeModel,
-                    onDismiss: {
-                        // Keep the store's dialog tracker in sync with
-                        // the overlay binding — otherwise re-opening
-                        // the same dialog would be a no-op transition
-                        // and the bridge in DockPanelView wouldn't fire.
-                        workspace.activeModel?.stateStore.closeDialog()
-                    }
+                    model: workspace.activeModel
                 )
             }
             // One explicit window-root coordinate space shared by the
