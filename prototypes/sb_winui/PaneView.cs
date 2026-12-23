@@ -1368,13 +1368,28 @@ public sealed partial class MainWindow
             if (!string.IsNullOrEmpty(summary)) { ToolTipService.SetToolTip(swatch, summary); }
             var id = leaf.Id;
             var path = leaf.Path;
-            if (PanelWire.Addressable(id, path)) { swatch.Tapped += (_, _) => OnPaneClick(id, path); }
+            // Row 752: one with a click of its own is a button: a Tab stop that
+            // Space and Enter press, and a Button to UI Automation. One in a list
+            // (`bind.selected_in`) is pressed by the mouse alone, as before.
+            if (PanelWire.SwatchIsButton(leaf.Events, id, path, leaf.Value("bind.selected_in")))
+            {
+                swatch.Press = () => OnPaneClick(id, path);
+                swatch.UseSystemFocusVisuals = true;
+                swatch.Tapped += (_, _) => swatch.PressIfAlive();
+                swatch.KeyDown += (_, e) =>
+                {
+                    if (e.Key is not (Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)) { return; }
+                    e.Handled = true;
+                    swatch.PressIfAlive();
+                };
+            }
+            else if (PanelWire.Addressable(id, path)) { swatch.Tapped += (_, _) => OnPaneClick(id, path); }
             // The 10-30 sitting: a swatch tile's double-click (Swatch Options) and
             // the toolbar fill/stroke swatch's (the Color Picker) sent only a click.
             // Routed as hit-surfaces and labels already route it.
             if (PanelWire.RoutesEvent(leaf.Events, id, path, "double_click"))
             {
-                swatch.DoubleTapped += (_, _) => SendPane(id, "double_click", null, path);
+                swatch.DoubleTapped += (_, _) => { if (!swatch.Dead) { SendPane(id, "double_click", null, path); } };
             }
             return swatch;
         }
@@ -2108,6 +2123,7 @@ public sealed partial class MainWindow
             {
                 case SwatchTile swatch when leaf.Type == "color_swatch":
                     swatch.Background = SwatchBrush(leaf.Value("bind.color"));
+                    swatch.SetDead(PanelWire.SwatchIsDead(leaf.Value("bind.disabled")));
                     ApplyTileOutline(swatch, leaf.Selected);
                     break;
 
@@ -3240,8 +3256,45 @@ public sealed partial class MainWindow
 /// </summary>
 internal sealed partial class SwatchTile : Grid
 {
+    /// <summary>Row 752: what a press does, where the swatch is a button; null where it is a picture.</summary>
+    internal Action? Press { get; set; }
+
+    /// <summary>The plan's newest `bind.disabled`: no Tab stop, and a press does nothing.</summary>
+    internal bool Dead { get; private set; }
+
+    internal void SetDead(bool dead)
+    {
+        Dead = dead;
+        IsTabStop = Press is not null && !dead;
+    }
+
+    internal void PressIfAlive()
+    {
+        if (!Dead) { Press?.Invoke(); }
+    }
+
     protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
-        new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
+        Press is null ? new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this) : new SwatchButtonPeer(this);
+}
+
+/// <summary>Row 752: a swatch that is a button, for a screen reader and a driver.</summary>
+internal sealed partial class SwatchButtonPeer : Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer,
+    Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider
+{
+    private readonly SwatchTile _swatch;
+
+    internal SwatchButtonPeer(SwatchTile owner) : base(owner) { _swatch = owner; }
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() =>
+        Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.Button;
+
+    protected override bool IsEnabledCore() => !_swatch.Dead;
+
+    protected override object GetPatternCore(Microsoft.UI.Xaml.Automation.Peers.PatternInterface pattern) =>
+        pattern is Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke ? this : base.GetPatternCore(pattern);
+
+    // Off the caller's stack: the press redraws the pane, and this swatch with it.
+    public void Invoke() => _swatch.DispatcherQueue.TryEnqueue(_swatch.PressIfAlive);
 }
 
 /// <summary>

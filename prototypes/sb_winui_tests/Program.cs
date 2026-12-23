@@ -551,6 +551,16 @@ static class Program
         Check("§941: a template's placeholder (no id) is addressed by its path",
             PanelWire.PlaceholderSendsClick(new[] { "click" }, "", "[1,2]", null), "");
         Eq("§941: the face is [summary]", "[Mask preview]", PanelWire.PlaceholderText("Mask preview", "placeholder"));
+        // Row 752: a swatch with a click of its own is a button (test_fixtures/algorithms/swatch_press.json).
+        Check("row 752: a swatch that answers a click is a button",
+            PanelWire.SwatchIsButton(new[] { "click", "double_click" }, "cp_fill_swatch", "[1]", null), "");
+        Check("row 752: one with no click, or a double click alone, is a picture",
+            !PanelWire.SwatchIsButton(null, "cp_preview", "[1]", null)
+            && !PanelWire.SwatchIsButton(new[] { "double_click" }, "cp_preview", "[1]", null), "");
+        Check("row 752: an item of a list is none, with nothing chosen too",
+            !PanelWire.SwatchIsButton(new[] { "click" }, "", "[1]", "[]"), "");
+        Check("row 752: the plan's bind.disabled makes it dead, and only its true",
+            PanelWire.SwatchIsDead("true") && !PanelWire.SwatchIsDead("false") && !PanelWire.SwatchIsDead(null), "");
         Eq("§941: with no summary, the face is [type]", "[placeholder]", PanelWire.PlaceholderText(null, "placeholder"));
         Eq("§941: UIA ItemStatus, checked", "checked", PanelWire.PlaceholderStatus("true", null));
         Eq("§941: UIA ItemStatus, disabled", "disabled", PanelWire.PlaceholderStatus(null, "true"));
