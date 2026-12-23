@@ -200,7 +200,7 @@ private func ringsSvg(_ rings: BoolPolygonSet, _ fill: Fill?, _ stroke: Stroke?,
 // MARK: - Live elements, read
 
 /// Whether a group's shapes are there for other programs only.
-private func holdsWhatItDraws(_ node: XMLElement) -> Bool {
+func holdsWhatItDraws(_ node: XMLElement) -> Bool {
     guard node.tag == "g" else { return false }
     switch node.said("data-jas-live") {
     case "reference": return node.said("data-jas-target") != nil
