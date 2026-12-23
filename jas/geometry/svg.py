@@ -1940,25 +1940,25 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
     return here
 
 
+def _paint_current_color_url(val: str) -> str | None:
+    """The part of a paint before ``currentColor``: ``""`` for the word alone,
+    ``url(#id)`` where it is the fallback, ``None`` where it is not said."""
+    head, word = val.strip()[:-12], val.strip()[-12:]
+    if word.lower() != "currentcolor":
+        return None
+    head = head.strip()
+    return head if not head or (head.lower().startswith("url(") and head.find(")") == len(head) - 1) else None
+
+
 def _paint_uses_current_color(val: str) -> bool:
-    t = val.strip()
-    if t.lower() == "currentcolor":
-        return True
-    fb = _paint_fallback(t)
-    return fb is not None and fb.lower() == "currentcolor"
+    return _paint_current_color_url(val) is not None
 
 
 def _resolve_paint_current_color(val: str, current: str) -> str:
-    t = val.strip()
-    if t.lower() == "currentcolor":
-        return current
-    if t.lower().startswith("url("):
-        close = t.find(")")
-        if close >= 0:
-            rest = _trim_svg_ws(t[close + 1:])
-            if rest.lower() == "currentcolor":
-                return f"{t[:close + 1]} {current}"
-    return val
+    url = _paint_current_color_url(val)
+    if url is None:
+        return val
+    return f"{url} {current}" if url else current
 
 
 def _effective_paint(here: dict[str, str], prop: str, default: str | None) -> str | None:

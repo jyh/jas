@@ -28,7 +28,7 @@ here.*
 
 **What changed.** Previously, a `<tspan>` whose `url(#id)` resolved to nothing inherited the parent `<text>` fill instead of painting nothing; attribute `stop-opacity="50%"` was read as `1`; `url(#id) currentColor` dropped its fallback colour; `<text>` / `<textPath>` stroked by a multi-stop ramp painted black instead of taking the first stop's colour like text fill; and `hsl()` stops quantized to 8 bits on 1-stop/degenerate gradients in Python/Swift while multi-stop ramps kept unquantized floats in Rust. All three ports now match Chrome 159 and each other across all five cases.
 
-**Pinned by:** `test_fixtures/svg_css/spellings.json` (`tspan_empty_or_singular_gradient_paints_none_not_parent_fill`, `stop_opacity_percent_attribute_and_hsl_stop_precision`, `url_fallback_currentcolor_on_fill_stroke_and_text`, `text_stroke_multi_stop_ramp_takes_first_stop_color`) across Python, Rust, and Swift.
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`tspan_empty_or_singular_gradient_paints_none_not_parent_fill`, `stop_opacity_percent_attribute_and_hsl_stop_precision`, `url_fallback_currentcolor_on_fill_stroke_and_text`, `text_stroke_multi_stop_ramp_takes_first_stop_color`, `url_fallback_currentcolor_takes_the_colour_said_nearest`, `stop_opacity_reads_a_percent_and_a_calc_and_drops_a_bad_word`, `an_hsl_stop_keeps_its_colour_where_one_colour_is_painted`) across Python, Rust, and Swift.
 
 ## 2026-12-23 — Degenerate SVG gradients: 1-stop, zero-vector/zero-radius (`pad`/`repeat`/`reflect`), and empty `objectBoundingBox` (every app)
 
