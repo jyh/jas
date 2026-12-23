@@ -935,6 +935,61 @@
       "name": "deep_text_drawn_again_by_a_use_takes_the_size_there",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><text id=\"t\" x=\"5\" y=\"40\" font-size=\"2em\">Hi</text></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g><g font-size=\"20\"><use href=\"#t\" y=\"30\"/></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><g fill=\"#000\"><text id=\"t\" x=\"5\" y=\"40\" font-size=\"32\">Hi</text></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g><g font-size=\"20\"><text x=\"5\" y=\"40\" font-size=\"40\" transform=\"translate(0,30)\">Hi</text></g></svg>"
+    },
+    {
+      "name": "linear_gradient_usu_rem_and_em",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"1rem\" y1=\"1em\" x2=\"2rem\" y2=\"2em\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"24\" y1=\"10\" x2=\"48\" y2=\"20\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "linear_gradient_self_font_size_em",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><linearGradient id=\"g\" font-size=\"15\" gradientUnits=\"userSpaceOnUse\" x1=\"1rem\" y1=\"1em\" x2=\"2rem\" y2=\"2em\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"24\" y1=\"15\" x2=\"48\" y2=\"30\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "linear_gradient_href_base_rem_and_em",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><linearGradient id=\"b\" x1=\"1rem\" y1=\"1em\" x2=\"2rem\" y2=\"2em\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><linearGradient id=\"g\" href=\"#b\" gradientUnits=\"userSpaceOnUse\"/></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><linearGradient id=\"b\" x1=\"24\" y1=\"10\" x2=\"48\" y2=\"20\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><linearGradient id=\"g\" href=\"#b\" gradientUnits=\"userSpaceOnUse\"/></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "radial_gradient_usu_rem_and_em",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"2rem\" cy=\"2em\" r=\"2rem\" fx=\"1rem\" fy=\"1em\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" fill=\"url(#g)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"48\" cy=\"20\" r=\"48\" fx=\"24\" fy=\"10\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "mask_region_usu_rem_and_em",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"1rem\" y=\"1em\" width=\"2rem\" height=\"2em\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#fff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" mask=\"url(#m)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 200 200\"><defs font-size=\"10\"><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"24\" y=\"10\" width=\"48\" height=\"20\"><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#fff\"/></mask></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"60\" mask=\"url(#m)\"/></svg>"
+    },
+    {
+      "name": "textpath_startoffset_rem",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"10\"><textPath href=\"#p\" startOffset=\"2rem\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"10\"><textPath href=\"#p\" startOffset=\"48\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_startoffset_em_self_fs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"10\"><textPath font-size=\"15\" href=\"#p\" startOffset=\"2em\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"15\"><textPath href=\"#p\" startOffset=\"30\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_letter_spacing_rem",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"10\"><textPath href=\"#p\" letter-spacing=\"0.25rem\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"10\" letter-spacing=\"0.6em\"><textPath href=\"#p\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_letter_spacing_px",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"10\"><textPath href=\"#p\" letter-spacing=\"6px\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"10\" letter-spacing=\"0.6em\"><textPath href=\"#p\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_letter_spacing_inherited_diff_fs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"10\" letter-spacing=\"0.25em\"><textPath font-size=\"20\" href=\"#p\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><defs><path id=\"p\" d=\"M10 80H210\"/></defs><text font-size=\"20\" letter-spacing=\"0.125em\"><textPath href=\"#p\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "textpath_letter_spacing_rem_on_ours_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><text x=\"0\" y=\"0\" fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"Arial\" font-size=\"10\"><textPath path=\"M10 80H210\" letter-spacing=\"0.25rem\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"24\" viewBox=\"0 0 300 200\"><text x=\"0\" y=\"0\" fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"Arial\" font-size=\"10\" letter-spacing=\"0.6em\"><textPath path=\"M10 80H210\">hi</textPath></text></svg>"
     }
   ]
 }

@@ -5055,16 +5055,18 @@ private struct CssRule {
     let order: Int
 }
 
-/// What an element must be: `g.a#b`. `*` asks nothing.
+/// What an element must be: `g.a#b`, `:root`. `*` asks nothing.
 private struct CssStep {
     var tag: String?
     var id: String?
     var classes: [String] = []
+    /// `:root` pseudo-class: matches only the document root element (`above.isEmpty`).
+    var isRoot = false
     /// DIRECTLY inside the step before it (`>`), not anywhere inside.
     var child = false
 
-    func isMet(by e: CssElement) -> Bool {
-        (tag == nil || tag == e.tag) && (id == nil || id == e.id) && classes.allSatisfy(e.classes.contains)
+    func isMet(by e: CssElement, isRootElem: Bool) -> Bool {
+        (!isRoot || isRootElem) && (tag == nil || tag == e.tag) && (id == nil || id == e.id) && classes.allSatisfy(e.classes.contains)
     }
 }
 
@@ -5079,7 +5081,7 @@ private struct CssElement {
 /// first. Mirrors Rust `css_selects`.
 private func cssSelects(_ steps: ArraySlice<CssStep>, _ e: CssElement, _ above: ArraySlice<CssElement>) -> Bool {
     guard let last = steps.last else { return true }
-    if !last.isMet(by: e) { return false }
+    if !last.isMet(by: e, isRootElem: above.isEmpty) { return false }
     let rest = steps.dropLast()
     if rest.isEmpty { return true }
     let candidates = last.child ? above.suffix(1) : above
@@ -5269,17 +5271,21 @@ private func parseSelector(_ sel: Substring) -> (steps: [CssStep], weight: Int)?
             step.tag = tag
             weight += 1
         }
-        while let mark = rest.first, mark == "." || mark == "#" {
+        while let mark = rest.first, mark == "." || mark == "#" || mark == ":" {
             rest = rest.dropFirst()
             guard let n = name() else { return nil }
             if mark == "." {
                 step.classes.append(n)
                 weight += 1_000
-            } else {
+            } else if mark == "#" {
                 // No element has two ids.
                 if let other = step.id, other != n { return nil }
                 step.id = n
                 weight += 1_000_000
+            } else {
+                guard n.lowercased() == "root" else { return nil }
+                step.isRoot = true
+                weight += 1_000
             }
         }
         if rest.startIndex == start { return nil }

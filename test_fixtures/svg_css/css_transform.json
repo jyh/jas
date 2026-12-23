@@ -495,6 +495,36 @@
       "name": "soft_symbol_part_takes_no_transform_of_the_group_round_the_use",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><symbol id=\"s\" style=\"transform:inherit\"><rect x=\"80\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" style=\"transform:inherit\"/></symbol></defs><g style=\"transform:scale(.5)\"><use href=\"#s\"/></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><symbol id=\"s\" style=\"transform:none\"><rect x=\"80\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\" style=\"transform:none\"/></symbol></defs><g style=\"transform:scale(.5)\"><use href=\"#s\" width=\"100\" height=\"100\"/></g></svg>"
+    },
+    {
+      "name": "use_painted_rect_transform_inherit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><rect id=\"s\" fill=\"red\" stroke=\"none\" width=\"20\" height=\"20\" style=\"transform:inherit\"/></defs><use id=\"u\" href=\"#s\" transform=\"translate(10,0)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"u\" transform=\"translate(10,0)\"><rect fill=\"red\" stroke=\"none\" width=\"20\" height=\"20\" transform=\"translate(10,0)\"/></g></svg>"
+    },
+    {
+      "name": "use_painted_group_transform_inherit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><g id=\"sg\" fill=\"red\" stroke=\"none\" style=\"transform:inherit\"><rect width=\"20\" height=\"20\"/></g></defs><use id=\"u\" href=\"#sg\" transform=\"translate(10,0)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"u\" transform=\"translate(10,0)\"><g fill=\"red\" stroke=\"none\" transform=\"translate(10,0)\"><rect width=\"20\" height=\"20\"/></g></g></svg>"
+    },
+    {
+      "name": "use_group_child_transform_inherit_no_bleed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><g id=\"sg\"><rect width=\"20\" height=\"20\" style=\"transform:inherit\"/></g></defs><use id=\"u\" href=\"#sg\" transform=\"translate(10,0)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"u\" transform=\"translate(10,0)\"><g><rect width=\"20\" height=\"20\"/></g></g></svg>"
+    },
+    {
+      "name": "use_group_tf_child_transform_inherit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><g id=\"sg\" transform=\"translate(3,0)\"><rect width=\"20\" height=\"20\" style=\"transform:inherit\"/></g></defs><use id=\"u\" href=\"#sg\" transform=\"translate(10,0)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"u\" transform=\"translate(10,0)\"><g transform=\"translate(3,0)\"><rect width=\"20\" height=\"20\" transform=\"translate(3,0)\"/></g></g></svg>"
+    },
+    {
+      "name": "use_symbol_child_transform_inherit_no_bleed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><symbol id=\"sym\"><rect width=\"20\" height=\"20\" style=\"transform:inherit\"/></symbol></defs><use id=\"u\" href=\"#sym\" transform=\"translate(10,0)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"u\" transform=\"translate(10,0)\"><g><rect width=\"20\" height=\"20\"/></g></g></svg>"
+    },
+    {
+      "name": "use_nested_use_child_transform_inherit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><defs><rect id=\"s\" width=\"20\" height=\"20\" style=\"transform:inherit\"/><use id=\"u1\" href=\"#s\" transform=\"translate(3,0)\"/></defs><use id=\"u\" href=\"#u1\" transform=\"translate(10,0)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"u\" transform=\"translate(10,0)\"><g transform=\"translate(3,0)\"><rect width=\"20\" height=\"20\" transform=\"translate(3,0)\"/></g></g></svg>"
     }
   ]
 }
