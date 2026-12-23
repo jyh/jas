@@ -5054,7 +5054,11 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool, calcAllo
     if nonNegative && v < 0.0 { return false }
     let unit = String(decoding: bytes[i..<bytes.count], as: UTF8.self).lowercased()
     switch unit {
-    case "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "%":
+    case "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%",
+         "vw", "vh", "vi", "vb", "vmin", "vmax",
+         "svw", "svh", "svi", "svb", "svmin", "svmax",
+         "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+         "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax":
         return true
     default:
         return false
