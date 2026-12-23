@@ -3474,7 +3474,7 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
             if let disp = e.said("display"), isAsciiOnly(disp) && trimSvgWs(disp).lowercased() == "none" {
                 // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
                 // (SvgLines.swift) when an external editor stripped `jas:lines="placed"`.
-                let txt = e.stringValue ?? ""
+                let txt = svgOwnText(e)          // its own letters: a run of white space alone has the gap mark before it
                 let hasElemChild = (e.children ?? []).contains { $0 is XMLElement }
                 let isLineEndMark = e.tag == "tspan"
                     && (e.attributes?.count ?? 0) == 1
