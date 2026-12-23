@@ -515,7 +515,8 @@ impl PdfPainter<'_> {
                 let part: String = piece.iter().map(|l| l.0.0).collect();
                 if self.drawn(pictures, (font, *size, &part, *letter_spacing), (x, *y), how) {
                     // Several signs that are one picture are as wide as it is, and not as each.
-                    x += measure(&part) + letter_spacing * part.graphemes(true).count() as f64;
+                    x += measure(&part)
+                        + crate::algorithms::text_layout::grapheme_spacing_total(&part, *letter_spacing);
                     at += piece.len();
                     continue;
                 }
@@ -1335,6 +1336,68 @@ mod tests {
         assert!(
             unspaced.contains("[<000100040002>] TJ") && unspaced.contains("1 0 0 -1 14 9 Tm\n(x) Tj"),
             "0-spacing control must not move by a bit, got:\n{unspaced}"
+        );
+    }
+
+    /// Row 709: invisible format characters (e.g. U+200B ZWSP) get 0 letter-spacing on the
+    /// printed page, matching Chrome 159 and the canvas.
+    #[cfg(not(all(feature = "d2d", windows)))]
+    #[test]
+    fn pdf_letter_spacing_skips_invisible_format_characters() {
+        use crate::geometry::{font_file::boxes, pdf::PrintedFace};
+        // Map U+200B (ZWSP) to gid 4 with 0 advance in the synthetic Boxes font.
+        let mut tables = boxes::tables();
+        let cmap = tables.get_mut(b"cmap").unwrap();
+        for pair in [
+            (30usize, 0x200Bu16),
+            (40usize, 0x200Bu16),
+            (48usize, 4u16.wrapping_sub(0x200B)),
+        ] {
+            cmap[pair.0..pair.0 + 2].copy_from_slice(&pair.1.to_be_bytes());
+        }
+        tables.get_mut(b"hmtx").unwrap()[16..18].copy_from_slice(&0u16.to_be_bytes());
+        let face_file = std::rc::Rc::new(boxes::font(&tables).expect("synthetic font with U+200B"));
+
+        fn measurer(_font: &str, _size: f64) -> Box<dyn Fn(&str) -> f64> {
+            Box::new(|s: &str| {
+                s.chars().map(|c| match c {
+                    'A' => 6.0,
+                    'B' => 7.0,
+                    '\u{200b}' => 0.0,
+                    _ => 5.0,
+                }).sum()
+            })
+        }
+
+        let render = |ls: f64| -> String {
+            let mut file = PdfBuilder::new();
+            let ff = face_file.clone();
+            file.letters.faces = Some(std::rc::Rc::new(move |_| vec![PrintedFace {
+                file: ff.clone(), thicker: 0.0, slant: 0.0, only: None,
+            }]));
+            let mut p = PdfPainter::new(&mut file, Rect { x: 0.0, y: 0.0, w: 99.0, h: 99.0 });
+            // "A\u{200b}B" has 2 visible letters + 1 ZWSP; "x" falls back to standard.
+            let run = TextRun::FastRun {
+                font: "normal normal Boxes".into(), size: 10.0, text: "A\u{200b}Bx".into(),
+                letter_spacing: ls, x: 1.0, y: 9.0,
+            };
+            crate::text_measure::on_a_page(measurer, || {
+                p.draw_text_run(&run, &Brush::Solid(Color::BLACK), 1.0)
+            });
+            p.finish().0
+        };
+
+        // Spaced (ls = 2.0): A gets 2.0, U+200B gets 0.0, B gets 2.0 -> "x" starts at 1 + 13 + 4 = 18 (not 20).
+        let spaced = render(2.0);
+        assert!(
+            spaced.contains("1 0 0 -1 18 9 Tm\n(x) Tj"),
+            "invisible ZWSP must not add letter-spacing on the page (want x=18), got:\n{spaced}"
+        );
+        // 0-spacing control: unchanged at x=14.
+        let unspaced = render(0.0);
+        assert!(
+            unspaced.contains("1 0 0 -1 14 9 Tm\n(x) Tj"),
+            "0-spacing control must stay at x=14, got:\n{unspaced}"
         );
     }
 }

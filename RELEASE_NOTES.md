@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — letter-spacing skips invisible format characters (every app)
+
+**Affects:** Saved drawings with non-zero `letter-spacing` or numeric kerning on text containing invisible Unicode format characters — soft hyphen (`U+00AD`), zero-width space (`U+200B`), word joiner (`U+2060`), BOM (`U+FEFF`), directional marks/embeddings/isolates (`U+061C`, `U+200E`, `U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`), invisible math operators (`U+2061`–`U+2064`), or standalone `U+200C`/`U+200D`.
+
+**What changed.** `add_grapheme_spacing` (Python, Rust), Direct2D's `spacing_after`, PDF's `PdfPainter::letters`, and Mac's `spacingAfter` previously added a full `letter-spacing` advance to every cluster including invisible format characters (e.g., `"co\u00ADop"` with `letter-spacing: 6px` laid out 6 px wider than Chrome). All three ports now skip letter-spacing on clusters composed solely of invisible format characters, matching Chrome 159 (HTML, canvas, SVG) and CoreText; lines without them are unchanged.
+
+**Pinned by:** `test_add_grapheme_spacing_skips_invisible_format_characters` (Python), `add_grapheme_spacing_skips_invisible_format_characters` and `pdf_letter_spacing_skips_invisible_format_characters` (Rust), and `addGraphemeSpacingSkipsInvisibleFormatCharacters` (Swift).
+
 ## 2026-12-22 — CSS `rem` unit resolves against the document root `<svg>` font-size, not the local `em` (every app)
 
 **Affects:** Imported SVG files using `rem` lengths (in `stroke-width`, `stroke-dasharray`, `stroke-dashoffset`, `font-size`, `letter-spacing`, `line-height`, `baseline-shift`, shape coordinates, or CSS `transform` / `transform-origin`) on elements whose `font-size` differs from the root `<svg>` element's `font-size`.

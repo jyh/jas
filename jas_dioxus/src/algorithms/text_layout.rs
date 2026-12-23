@@ -286,9 +286,31 @@ pub fn character_widths(text: &str, mut widths: Vec<f64>, measure: &Measurer<'_>
     widths
 }
 
-/// Add `spacing` once per extended grapheme cluster (UAX #29), on the last
-/// Unicode scalar of each cluster, matching Chrome's CSS `letter-spacing`
-/// and CoreText's `.kern`. When `spacing == 0.0`, returns `widths` unchanged
+fn is_no_letter_spacing_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
+/// Whether an extended grapheme cluster receives CSS letter-spacing: `false`
+/// when every scalar in the cluster is an invisible format character (soft
+/// hyphen, ZWSP, WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ), matching
+/// Chrome 159 (HTML, canvas, SVG) and CoreText.
+pub fn cluster_gets_letter_spacing(cluster: &str) -> bool {
+    !cluster.is_empty() && !cluster.chars().all(is_no_letter_spacing_char)
+}
+
+/// Add `spacing` once per visible extended grapheme cluster (UAX #29), on the
+/// last Unicode scalar of each cluster, matching Chrome's CSS `letter-spacing`
+/// and CoreText's `.kern`. Clusters made solely of invisible format characters
+/// receive no spacing. When `spacing == 0.0`, returns `widths` unchanged
 /// (bit-for-bit identical).
 pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> Vec<f64> {
     if spacing == 0.0 {
@@ -298,7 +320,7 @@ pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> V
     let mut at = 0usize;
     for g in text.graphemes(true) {
         let n = g.chars().count();
-        if n > 0 && at + n <= widths.len() {
+        if n > 0 && at + n <= widths.len() && cluster_gets_letter_spacing(g) {
             widths[at + n - 1] += spacing;
         }
         at += n;
@@ -306,14 +328,18 @@ pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> V
     widths
 }
 
-/// Total letter-spacing advance for `text`: `spacing` once per extended
+/// Total letter-spacing advance for `text`: `spacing` once per visible extended
 /// grapheme cluster (UAX #29). Returns `0.0` when `spacing == 0.0`.
 pub fn grapheme_spacing_total(text: &str, spacing: f64) -> f64 {
     if spacing == 0.0 {
         return 0.0;
     }
     use unicode_segmentation::UnicodeSegmentation;
-    spacing * text.graphemes(true).count() as f64
+    spacing
+        * text
+            .graphemes(true)
+            .filter(|g| cluster_gets_letter_spacing(g))
+            .count() as f64
 }
 
 /// Compute a wrapped layout for `content`.
@@ -2754,5 +2780,52 @@ mod tests {
         // 7. Hard line break does not pair across '\n'.
         let w_nl: Vec<f64> = letter_widths("क्षि\nक्षि", &join).into_iter().map(|x| (x * 10.0).round() / 10.0).collect();
         assert_eq!(w_nl, vec![30.7, 0.0, 0.0, 0.0, 0.0, 30.7, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn add_grapheme_spacing_skips_invisible_format_characters() {
+        // Row 709: invisible format characters receive 0 letter-spacing, matching
+        // Chrome 159 (HTML, canvas, SVG) and CoreText; visible clusters, spaces,
+        // NBSP, combining marks, and ZWJ emoji remain unchanged.
+        let cases: &[(&str, usize)] = &[
+            ("ab", 2),
+            ("e\u{0301}a", 2),
+            ("co\u{00ad}op", 4),         // soft hyphen U+00AD
+            ("a\u{200b}b", 2),           // ZWSP U+200B
+            ("a\u{2060}b", 2),           // WJ U+2060
+            ("a\u{feff}b", 2),           // BOM U+FEFF
+            ("\u{200e}a\u{200f}", 1),    // LRM U+200E, RLM U+200F
+            ("a\u{202a}b\u{202c}", 2),   // LRE U+202A, PDF U+202C
+            ("a\u{202b}b\u{202d}c\u{202e}d", 4),
+            ("a\u{2066}b\u{2067}c\u{2068}d\u{2069}", 4),
+            ("a\u{061c}b", 2),
+            ("a\u{2061}b\u{2062}c\u{2063}d\u{2064}e", 5),
+            ("\u{200c}a", 1),
+            ("\u{200d}\u{1f467}", 1),
+            ("a\u{200c}b", 2),
+            ("a\u{200d} b", 3),
+            ("a\u{00a0}b", 3),
+            ("a b", 3),
+            ("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}a", 2),
+            ("क्षि", 1),
+        ];
+        let sp = 6.0;
+        for &(text, want_count) in cases {
+            let zeros = vec![0.0; text.chars().count()];
+            let got: f64 = add_grapheme_spacing(text, zeros, sp).into_iter().sum();
+            let want = want_count as f64 * sp;
+            assert!(
+                (got - want).abs() < 1e-9,
+                "add_grapheme_spacing({text:?}): got {got}, expected {want}"
+            );
+            let tot = grapheme_spacing_total(text, sp);
+            assert!(
+                (tot - want).abs() < 1e-9,
+                "grapheme_spacing_total({text:?}): got {tot}, expected {want}"
+            );
+        }
+        // 0-spacing control: unchanged.
+        assert_eq!(add_grapheme_spacing("a\u{00ad}b", vec![10.0, 0.0, 10.0], 0.0), vec![10.0, 0.0, 10.0]);
+        assert_eq!(grapheme_spacing_total("a\u{00ad}b", 0.0), 0.0);
     }
 }

@@ -378,18 +378,42 @@ def grapheme_end_indices(text: str) -> list[int]:
     return ends
 
 
+def _is_no_letter_spacing_char(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        cp == 0x00AD
+        or cp == 0x061C
+        or 0x200B <= cp <= 0x200F
+        or 0x202A <= cp <= 0x202E
+        or 0x2060 <= cp <= 0x2064
+        or 0x2066 <= cp <= 0x2069
+        or cp == 0xFEFF
+    )
+
+
+def cluster_gets_letter_spacing(cluster: str) -> bool:
+    """Whether an extended grapheme cluster receives CSS letter-spacing:
+    False when every scalar in the cluster is an invisible format character
+    (soft hyphen, ZWSP, WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ),
+    matching Chrome 159 (HTML, canvas, SVG) and CoreText."""
+    return bool(cluster) and not all(_is_no_letter_spacing_char(c) for c in cluster)
+
+
 def add_grapheme_spacing(text: str, widths: list[float], spacing: float) -> list[float]:
-    """Add ``spacing`` once per extended grapheme cluster (UAX #29), on the
-    last Unicode scalar of each cluster, matching Chrome's CSS ``letter-spacing``
-    and CoreText's ``.kern``. When ``spacing == 0.0``, returns ``widths``
-    unchanged (bit-for-bit identical)."""
+    """Add ``spacing`` once per visible extended grapheme cluster (UAX #29), on
+    the last Unicode scalar of each cluster, matching Chrome's CSS
+    ``letter-spacing`` and CoreText's ``.kern``. Clusters made solely of
+    invisible format characters receive no spacing. When ``spacing == 0.0``,
+    returns ``widths`` unchanged (bit-for-bit identical)."""
     if spacing == 0.0:
         return widths
     out = list(widths)
     n = len(out)
+    start = 0
     for idx in grapheme_end_indices(text):
-        if idx < n:
+        if idx < n and cluster_gets_letter_spacing(text[start:idx + 1]):
             out[idx] += spacing
+        start = idx + 1
     return out
 
 
