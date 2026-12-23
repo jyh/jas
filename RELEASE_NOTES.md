@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — Spaced text breaks optional ligatures on Windows (Windows)
+
+**Affects:** Saved SVG drawings rendered on Windows with non-zero `letter-spacing` or tracking in fonts with standard ligatures (such as `fi` and `ffi` in Calibri, Candara, Constantia, Corbel, Gabriola, and Palatino Linotype).
+
+**What changed.** DirectWrite shaping in `painter/direct2d/text.rs` previously passed no typographic feature list to `GetGlyphs` / `GetGlyphPlacements`, so spaced `ffi` / `fi` remained a single ligature glyph instead of separating into individual letters as in Chrome 159, macOS CoreText, and the PDF exporter. Script runs with non-zero letter-spacing now disable optional ligatures (`liga`, `clig`, `dlig`, `hlig`), while unspaced runs and joined cursive scripts keep their default ligatures and shaping intact.
+
+**Pinned by:** `jas_dioxus::painter::direct2d::text::tests::spaced_ligatures_break_apart_while_unspaced_stay_joined` (Windows Direct2D) and `JasSwift/Tests/Geometry/TextAnchorTests.swift::spacedLigaturesBreakInCoreTextAndMatchChrome` (Mac).
+
 ## 2026-12-22 — Indic and Sinhala virama-joined conjuncts shape, space, turn, and follow paths as one piece (every app)
 
 **Affects:** Saved SVG drawings with Indic or Sinhala conjuncts that a font joins across a virama (`Canonical_Combining_Class == 9`, optionally followed by U+200D ZWJ) while UAX #29 counts them as multiple grapheme clusters — such as Kannada `ಕ್ಷ` / `ಸ್ತ್ರೀ` / `ಕನ್ನಡ`, Tamil `க்ஷ` / `ஸ்ரீ`, Gurmukhi `ਸ੍ਰੀ`, and Sinhala `ශ්‍රී` / `ක්‍ෂ` — when drawn on a `<textPath>`, rotated, underlined while rotated, or given `letter-spacing`.
