@@ -987,7 +987,7 @@ private final class Opening {
             func says(_ p: String) -> Bool {
                 node.said(p).map {
                     !takes($0)
-                        && trimmed($0).lowercased() != "currentcolor"
+                        && !paintUsesCurrentColor($0)
                         && (!(p == "fill" || p == "stroke") || isValidSvgPaintValue($0))
                 } ?? false
             }
@@ -2689,11 +2689,32 @@ private func bothCorners(_ node: XMLElement) {
     }
 }
 
+private func paintUsesCurrentColor(_ val: String) -> Bool {
+    let t = trimSvgWs(val)
+    if t.lowercased() == "currentcolor" { return true }
+    if t.lowercased().hasPrefix("url("), let close = t.firstIndex(of: ")") {
+        return trimSvgWs(String(t[t.index(after: close)...])).lowercased() == "currentcolor"
+    }
+    return false
+}
+
+private func resolvePaintCurrentColor(_ val: String, _ current: String) -> String {
+    let t = trimSvgWs(val)
+    if t.lowercased() == "currentcolor" { return current }
+    if t.lowercased().hasPrefix("url("), let close = t.firstIndex(of: ")") {
+        if trimSvgWs(String(t[t.index(after: close)...])).lowercased() == "currentcolor" {
+            return "\(t[...close]) \(current)"
+        }
+    }
+    return val
+}
+
 /// Write on a node what it takes from above, for the properties it reads.
 private func writeNamed(_ node: XMLElement, _ named: [String: String], _ which: [String], _ diagonal: Double = .nan, _ font: Double = 16.0, _ rootFont: Double = 16.0, _ rootVw: Double = 300.0, _ rootVh: Double = 150.0) {
+    let current = named["color"] ?? black
     for p in which {
         guard let v = named[p] else { node.removeAttribute(forName: p); continue }
-        node.say(p, v.lowercased() == "currentcolor" ? named["color"] ?? black : resolveStrokePct(p, v, diagonal, font, rootFont, rootVw, rootVh))
+        node.say(p, paintUsesCurrentColor(v) ? resolvePaintCurrentColor(v, current) : resolveStrokePct(p, v, diagonal, font, rootFont, rootVw, rootVh))
     }
 }
 
@@ -3049,9 +3070,10 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
 /// The paint a run of letters is drawn with, `currentColor` settled.
 private func paintOf(_ named: [String: String], _ diagonal: Double = .nan, _ font: Double = 16.0, _ rootFont: Double = 16.0, _ rootVw: Double = 300.0, _ rootVh: Double = 150.0) -> [String: String] {
     var paint: [String: String] = [:]
+    let current = named["color"] ?? black
     for p in paintNames {
         if let v = named[p] {
-            paint[p] = v.lowercased() == "currentcolor" ? named["color"] ?? black : resolveStrokePct(p, v, diagonal, font, rootFont, rootVw, rootVh)
+            paint[p] = paintUsesCurrentColor(v) ? resolvePaintCurrentColor(v, current) : resolveStrokePct(p, v, diagonal, font, rootFont, rootVw, rootVh)
         }
     }
     if paint["fill"] == nil { paint["fill"] = black }

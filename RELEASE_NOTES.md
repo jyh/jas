@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — SVG gradient edge cases: `<tspan>` empty/singular gradient fill, percentage `stop-opacity`, `url(#id) currentColor` fallback, text stroke ramps, and `hsl()` stop precision (every app)
+
+**Affects:** Saved SVG drawings using a `<tspan>` filled with a 0-stop, singular, or missing `url(#id)` gradient without fallback; `<stop stop-opacity="50%">` presentation attributes; `url(#id) currentColor` fallbacks on shapes, strokes, or text; `<text>` / `<textPath>` stroked by a multi-stop gradient; or `hsl()` gradient stop colours.
+
+**What changed.** Previously, a `<tspan>` whose `url(#id)` resolved to nothing inherited the parent `<text>` fill instead of painting nothing; attribute `stop-opacity="50%"` was read as `1`; `url(#id) currentColor` dropped its fallback colour; `<text>` / `<textPath>` stroked by a multi-stop ramp painted black instead of taking the first stop's colour like text fill; and `hsl()` stops quantized to 8 bits on 1-stop/degenerate gradients in Python/Swift while multi-stop ramps kept unquantized floats in Rust. All three ports now match Chrome 159 and each other across all five cases.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`tspan_empty_or_singular_gradient_paints_none_not_parent_fill`, `stop_opacity_percent_attribute_and_hsl_stop_precision`, `url_fallback_currentcolor_on_fill_stroke_and_text`, `text_stroke_multi_stop_ramp_takes_first_stop_color`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — Degenerate SVG gradients: 1-stop, zero-vector/zero-radius (`pad`/`repeat`/`reflect`), and empty `objectBoundingBox` (every app)
 
 **Affects:** Saved SVG drawings filled or stroked with a standard `<linearGradient>` or `<radialGradient>` that has 0 stops, 1 stop, a zero-length vector (`x1 == x2 && y1 == y2`), a non-positive radius (`r <= 0`), a singular `gradientTransform`, or `objectBoundingBox` units on a flat shape (zero width or zero height).

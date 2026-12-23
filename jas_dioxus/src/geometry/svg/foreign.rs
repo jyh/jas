@@ -1028,7 +1028,7 @@ impl<'a> Opening<'a> {
         while let Some((node, above, rel_groups)) = stack.pop() {
             let says = |p: &str| node.attrs.get(p).is_some_and(|v| {
                 !takes(v)
-                    && !v.trim().eq_ignore_ascii_case("currentcolor")
+                    && !paint_uses_current_color(v)
                     && (!matches!(p, "fill" | "stroke") || is_valid_paint_value(v))
             });
             // One that says itself whether it is seen is opened: a live copy of a
@@ -2940,6 +2940,34 @@ fn both_corners(node: &mut XmlNode) {
     }
 }
 
+fn paint_uses_current_color(val: &str) -> bool {
+    let t = val.trim();
+    if t.eq_ignore_ascii_case("currentcolor") {
+        return true;
+    }
+    if t.as_bytes().get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"url(")) {
+        if let Some(close) = t.find(')') {
+            return trim_svg_ws(&t[close + 1..]).eq_ignore_ascii_case("currentcolor");
+        }
+    }
+    false
+}
+
+fn resolve_paint_current_color(val: &str, current: &str) -> String {
+    let t = val.trim();
+    if t.eq_ignore_ascii_case("currentcolor") {
+        return current.to_string();
+    }
+    if t.as_bytes().get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"url(")) {
+        if let Some(close) = t.find(')') {
+            if trim_svg_ws(&t[close + 1..]).eq_ignore_ascii_case("currentcolor") {
+                return format!("{} {}", &t[..=close], current);
+            }
+        }
+    }
+    val.to_string()
+}
+
 /// Write on a node what it takes from above, for the properties it reads.
 fn write_named(
     node: &mut XmlNode,
@@ -2954,7 +2982,7 @@ fn write_named(
     let current = named.get("color").map(String::as_str).unwrap_or(BLACK);
     for p in which {
         match named.get(p) {
-            Some(v) if v.eq_ignore_ascii_case("currentcolor") => { node.attrs.insert(p.to_string(), current.to_string()); }
+            Some(v) if paint_uses_current_color(v) => { node.attrs.insert(p.to_string(), resolve_paint_current_color(v, current)); }
             Some(v) => { node.attrs.insert(p.to_string(), resolve_stroke_pct(p, v, diagonal, font, root_font, root_vw, root_vh)); }
             None => { node.attrs.remove(*p); }
         }
@@ -3353,8 +3381,8 @@ fn paint_of(
 ) -> HashMap<&'static str, String> {
     let color = named.get("color").cloned().unwrap_or_else(|| BLACK.into());
     let mut paint: HashMap<_, _> = PAINT.iter().copied().filter_map(|p| named.get(p).map(|v| {
-        let resolved = if v.eq_ignore_ascii_case("currentcolor") {
-            color.clone()
+        let resolved = if paint_uses_current_color(v) {
+            resolve_paint_current_color(v, &color)
         } else {
             resolve_stroke_pct(p, v, diagonal, font, root_font, root_vw, root_vh)
         };
