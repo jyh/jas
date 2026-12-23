@@ -11310,6 +11310,144 @@ mod tests {
                    (Some(612.0), Some(792.0)), "Letter is 612 x 792, the option's own label");
     }
 
+    /// THE DIALOG CORPUS ON THE WEB'S ROUTE (`test_fixtures/dialog_actions/`,
+    /// row 725): the cases the engine (`ffi.rs`) and Swift run, by the functions
+    /// the web's own handlers call: an action's deferred effects open the dialog,
+    /// a field's word goes through `parse_commit` and [`commit_in_dialog`], a
+    /// press through [`dialog_press`] or [`click_dialog_action_button`]. Until
+    /// this ran, three widgets of Artboard Options did nothing on the web while
+    /// both other runners were green. A case that needs a panel (its menu, a
+    /// widget or a state of its own) or a saved file is not driven here; those
+    /// are counted, and every form this runner does not know is a failure.
+    #[test]
+    fn the_dialog_corpus_runs_on_the_webs_route() {
+        use crate::cross_language_test::tests::json_value_eq;
+        use crate::geometry::test_json::document_to_test_json;
+        use serde_json::{json, Value};
+        fn hits<'a>(n: &'a Value, want: &serde_json::Map<String, Value>, scope: &Value, out: &mut Vec<&'a Value>) {
+            if want.iter().all(|(k, v)| n.get(k) == Some(v)) { out.push(n); }
+            for c in n.get("children").and_then(|c| c.as_array()).into_iter().flatten() { hits(c, want, scope, out); }
+            // A `tabs` node draws its active page only (`render_tabs`).
+            if let Some(tabs) = n.get("tabs").and_then(|t| t.as_array()) {
+                let active = expr::eval(read_bind_value(n), scope);
+                let page = tabs.iter().find(|t| matches!(&active, Value2::Str(s) if t["id"] == json!(s))).or(tabs.first());
+                if let Some(c) = page.and_then(|t| t.get("content")) { hits(c, want, scope, out); }
+            }
+        }
+        use crate::interpreter::expr_types::Value as Value2;
+        type Dialog = Option<super::super::dialog_state::DialogState>;
+        fn event(ev: &Value, ws: &crate::interpreter::workspace::Workspace, dialog: &mut Dialog,
+                 st: &mut crate::workspace::app_state::AppState) -> Result<(), String> {
+            let ds = dialog.as_ref().ok_or("no dialog is open")?;
+            let spec = ws.dialog(&ds.id).ok_or("the dialog is not declared")?;
+            let mut scope = build_dialog_outer_scope(st);
+            scope["dialog"] = Value::Object(ds.eval_context_with_outer(Some(&scope)).into_iter().collect());
+            scope["param"] = json!(ds.params);
+            let mut found = Vec::new();
+            hits(&spec["content"], ev["address"].as_object().expect("an address"), &scope, &mut found);
+            let [el] = found[..] else { return Err(format!("{} matches {} widgets", ev["address"], found.len())) };
+            let kind = el["type"].as_str().unwrap_or_default();
+            let field = match classify_bind(read_bind_value(el)) { BindTarget::Dialog(f) => Some(f), _ => None };
+            let text = ev["value"].as_str().unwrap_or_default();
+            match ev["event"].as_str().unwrap_or_default() {
+                "commit" | "change" => {
+                    let v = if super::super::widget_commit::INPUT_KINDS.contains(&kind) {
+                        super::super::widget_commit::parse_commit(el, text).ok_or(format!("{kind} refused {text:?}"))?
+                    } else { json!(text) };
+                    commit_in_dialog(el, field.as_deref(), &v, &scope, dialog, st);
+                }
+                "click" => if let Some(own) = dialog_press(el, "click") {
+                    commit_in_dialog(&own, None, &Value::Null, &scope, dialog, st);
+                } else if let Some(action) = el.get("action").and_then(|a| a.as_str()) {
+                    let params = el.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default();
+                    click_dialog_action_button(action, &params, st, dialog);
+                } else if let (Some(f), "toggle" | "checkbox") = (&field, kind) {
+                    let on = scope["dialog"][f].as_bool().unwrap_or(false);
+                    dialog.as_mut().expect("open").set_value(f, json!(!on));
+                } else {
+                    return Err(format!("a click on a {kind} this runner does not route: {el}"));
+                },
+                other => return Err(format!("an event this runner does not know: {other}")),
+            }
+            Ok(())
+        }
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures");
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
+        let mut files: Vec<_> = std::fs::read_dir(format!("{dir}/dialog_actions")).unwrap()
+            .map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "json")
+                && !p.file_name().unwrap().to_string_lossy().ends_with("_expected.json")).collect();
+        files.sort();
+        let (mut driven, mut events, mut left, mut failures) = (0, 0, 0, Vec::new());
+        for file in files {
+            let cases: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            for tc in cases.as_array().unwrap() {
+                let name = tc["name"].as_str().unwrap();
+                let steps = tc["actions"].as_array().unwrap();
+                if ["panel_state", "state", "host_saved_svg"].iter().any(|k| tc.get(k).is_some())
+                    || steps.iter().any(|s| ["panel_menu", "panel_event", "panel"].iter().any(|k| s.get(k).is_some())) {
+                    left += 1;
+                    continue;
+                }
+                driven += 1;
+                let mut fail = |t: String| failures.push(format!("{name}: {t}"));
+                let svg = std::fs::read_to_string(format!("{dir}/svg/{}", tc["setup_svg"].as_str().unwrap())).unwrap();
+                let (mut st, _) = crate::recorder::replay::run_action_case_deferred(&json!({"name": name, "actions": []}), &svg);
+                let doc = |st: &crate::workspace::app_state::AppState| document_to_test_json(st.tabs[st.active_tab].model.document());
+                let mut dialog: Dialog = None;
+                let mut opened: Option<String> = None;
+                for step in steps {
+                    let before = doc(&st);
+                    if let Some(od) = step.get("open_dialog") {
+                        apply_deferred_dialog_effects_to(&[json!({"open_dialog": od})], &st, &mut dialog);
+                    } else if let Some(action) = step.get("action").and_then(|a| a.as_str()) {
+                        let params = step.get("params").and_then(|p| p.as_object()).cloned().unwrap_or_default();
+                        let deferred = dispatch_action(action, &params, &mut st);
+                        apply_deferred_dialog_effects_to(&deferred, &st, &mut dialog);
+                    } else if let Some(ev) = step.get("dialog_event") {
+                        events += 1;
+                        if let Err(why) = event(ev, &ws, &mut dialog, &mut st) { fail(why); break; }
+                    } else {
+                        fail(format!("a step this runner does not know: {step}"));
+                        break;
+                    }
+                    if dialog.is_some() { opened.get_or_insert(before); }
+                }
+                let have = dialog.as_ref().map(|d| d.id.clone());
+                match tc.get("expected_dialog") {
+                    Some(Value::Null) if have.is_some() => fail(format!("{have:?} is still open")),
+                    Some(Value::Null) | None => {}
+                    Some(want) if have.as_deref() != want["id"].as_str() => fail(format!("the open dialog is {have:?}, want {}", want["id"])),
+                    Some(want) => {
+                        let outer = build_dialog_outer_scope(&st);
+                        let got = dialog.as_ref().unwrap().eval_context_with_outer(Some(&outer));
+                        for (k, v) in want.get("state").and_then(|s| s.as_object()).into_iter().flatten() {
+                            if !got.get(k).is_some_and(|h| json_value_eq(h, v)) { fail(format!("dialog.{k} is {:?}, the corpus pins {v}", got.get(k))); }
+                        }
+                    }
+                }
+                let live = crate::workspace::dock_panel::build_live_state_map(&st);
+                for (k, v) in tc.get("expected_state").and_then(|s| s.as_object()).into_iter().flatten() {
+                    if !live.get(k).is_some_and(|h| json_value_eq(h, v)) { fail(format!("state.{k} is {:?}, the corpus pins {v}", live.get(k))); }
+                }
+                let after = doc(&st);
+                match tc.get("expected_document").and_then(|v| v.as_str()) {
+                    Some("unchanged") if opened.as_ref() != Some(&after) => fail("the document changed, want unchanged".into()),
+                    Some("changed") if opened.as_ref() == Some(&after) => fail("the document is unchanged, want changed".into()),
+                    _ => {}
+                }
+                if let Some(f) = tc.get("expected_json").and_then(|v| v.as_str()) {
+                    let want = std::fs::read_to_string(format!("{dir}/dialog_actions/{f}")).unwrap();
+                    if want.trim() != after { fail(format!("the document is not {f}")); }
+                }
+                let undo = st.tabs[st.active_tab].model.can_undo();
+                if tc.get("expected_can_undo").is_some_and(|v| *v != json!(undo)) { fail(format!("can_undo is {undo}")); }
+            }
+        }
+        eprintln!("the web's dialog corpus: {driven} cases driven, {events} dialog events, {left} left to the panels' own tests");
+        assert!(failures.is_empty(), "{} of the {driven} cases' readings differ on the web:\n{}", failures.len(), failures.join("\n"));
+        assert!(driven >= 60 && events >= 100, "{driven} cases, {events} events: the corpus was not read");
+    }
+
     /// Row 725: what a widget of an open dialog commits, on the SHIPPED widgets
     /// of Artboard Options and Document Setup, by the one door the web's
     /// handlers use. Each value is what the action's own text says.
