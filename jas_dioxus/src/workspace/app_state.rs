@@ -1468,6 +1468,24 @@ impl AppState {
         }
     }
 
+    /// The person's commit of ONE Stroke panel field: written to the panel,
+    /// then to the selection. A dash edit writes the whole pattern, so its
+    /// other fields are first made the panel's own AS SHOWN: beside an element
+    /// dashed 3 1 the panel's own 12 12 would erase them.
+    pub(crate) fn commit_stroke_field(&mut self, field: &str, value: &serde_json::Value) {
+        if StrokeEditGroup::from_field(field) == Some(StrokeEditGroup::Dash) {
+            self.stroke_panel = self.shown_stroke_panel();
+        }
+        self.stroke_panel.set_field(field, value);
+        self.apply_stroke_panel_to_selection(field);
+    }
+
+    /// The Stroke panel's state with its dash fields as the panel shows them.
+    pub(crate) fn shown_stroke_panel(&self) -> StrokePanelState {
+        self.tab().map_or_else(|| self.stroke_panel.clone(),
+                               |tab| self.stroke_panel.shown(tab.model.document()))
+    }
+
     /// Apply ONE Stroke-panel edit to the active tab's selected element(s)
     /// and to both defaults. `edited` is the panel field key the person just
     /// committed (the keys `renderer::set_stroke_field` writes). The work is

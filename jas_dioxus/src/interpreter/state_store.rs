@@ -482,6 +482,13 @@ impl StateStore {
         self.state.insert(key.to_string(), value);
     }
 
+    /// Write globals and report none of them: values that a write already
+    /// being reported brought with it, so a report would apply it again. The
+    /// reference's `adopt`.
+    pub fn adopt(&mut self, values: impl IntoIterator<Item = (String, serde_json::Value)>) {
+        self.state.extend(values);
+    }
+
     pub fn get_all(&self) -> &HashMap<String, serde_json::Value> {
         &self.state
     }

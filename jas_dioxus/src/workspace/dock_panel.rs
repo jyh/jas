@@ -171,6 +171,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     m.insert("miter_limit".into(), serde_json::json!(sp.miter_limit));
     m.insert("align_stroke".into(), J::String(sp.align.clone()));
     m.insert("dashed".into(), J::Bool(sp.dashed));
+    m.insert("dash_align_anchors".into(), J::Bool(sp.dash_align_anchors));
     m.insert("dash_1".into(), serde_json::json!(sp.dash_1));
     m.insert("gap_1".into(), serde_json::json!(sp.gap_1));
     m.insert("dash_2".into(), sp.dash_2.map_or(J::Null, |v| serde_json::json!(v)));
@@ -178,14 +179,13 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     m.insert("dash_3".into(), sp.dash_3.map_or(J::Null, |v| serde_json::json!(v)));
     m.insert("gap_3".into(), sp.gap_3.map_or(J::Null, |v| serde_json::json!(v)));
     if let Some(tab) = st.tab() {
-        m.extend(crate::interpreter::stroke_host::live_values(tab.model.document()));
+        m.extend(crate::interpreter::stroke_host::live_values(tab.model.document(), sp));
     }
     // link_arrowhead_scale is a UI-only flag (not an element attribute), so it
     // stays panel-state even under a selection.
     m.insert("link_arrowhead_scale".into(), J::Bool(sp.link_arrowhead_scale));
     m.insert("profile".into(), J::String(sp.profile.clone()));
     m.insert("profile_flipped".into(), J::Bool(sp.profile_flipped));
-    m.insert("dash_align_anchors".into(), J::Bool(sp.dash_align_anchors));
 
     // ── Swatches panel overrides ────────────────────────────
     // Mirror SwatchesPanelState so the swatches panel's bind
@@ -2079,7 +2079,7 @@ mod stroke_panel_override_tests {
     /// keys must be that set. A field dropped from either side reds here.
     #[test]
     fn the_engines_stroke_overlay_is_the_docks() {
-        use crate::geometry::element::{ArrowAlign, Arrowhead, Color, LineCap, LineJoin, Stroke};
+        use crate::geometry::element::{ArrowAlign, Arrowhead, Color, LineCap, LineJoin, Stroke, StrokeAlign};
         let unselected = build_live_panel_overrides(&AppState::new());
         let mut stroke = Stroke::new(Color::BLACK, 3.5);
         stroke.linecap = LineCap::Square;
@@ -2089,6 +2089,11 @@ mod stroke_panel_override_tests {
         stroke.start_arrow_scale = 150.0;
         stroke.end_arrow_scale = 175.0;
         stroke.arrow_align = ArrowAlign::CenterAtEnd;
+        stroke.miter_limit = 4.0;
+        stroke.align = StrokeAlign::Inside;
+        stroke.dash_pattern = [3.0, 1.0, 5.0, 2.0, 7.0, 4.0];
+        stroke.dash_len = 6;
+        stroke.dash_align_anchors = true;
         let mut st = AppState::new();
         select_element(&mut st, GeoEl::Rect(RectElem {
             x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
@@ -2096,7 +2101,7 @@ mod stroke_panel_override_tests {
             fill_gradient: None, stroke_gradient: None,
         }));
         let web = build_live_panel_overrides(&st);
-        let engine = crate::interpreter::stroke_host::live_values(st.tab().unwrap().model.document());
+        let engine = crate::interpreter::stroke_host::live_values(st.tab().unwrap().model.document(), &st.stroke_panel);
         // The candidates are the Stroke panel's declared fields (the spec's
         // `state:` keys), never a list taken from either implementation.
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
