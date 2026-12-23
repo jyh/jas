@@ -287,6 +287,15 @@ without a referent:
   item in the project's work list: the item that the code or the test
   came from. The list is not in this repository.
 
+## Who made it
+
+Most of the code was written by Claude models of Anthropic under Jason Hickey's
+direction, and since December 2026 some of it by Gemini models of Google; the
+co-author lines of the commits name them. The algorithms are published ones
+where the source says so: Schneider's curve fitting, Knuth and Plass's line
+breaking, Liang's hyphenation, Martínez's polygon clipping.
+
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE). What other people wrote is in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -4676,8 +4676,9 @@ fn render_button(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     };
     let style = build_style(el, ctx);
 
-    // Evaluate bind.disabled. When true, the button is rendered dimmed
-    // and pointer-events are disabled so the click handler is inert.
+    // Evaluate bind.disabled. When true, the button is rendered dimmed and is
+    // `disabled`, for the keys as for the mouse (row 729); pointer-events go
+    // too, so a press falls through it as through every dimmed control.
     // Mirrors the render_icon_button pattern; used by dialog OK buttons
     // gated on a non-empty input (e.g. swatch_library_save).
     let bind_disabled = el.get("bind")
@@ -4720,9 +4721,9 @@ fn render_button(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     });
 
     if let Some(handler) = on_click {
-        rsx! { button { id: "{id}", class: "jas-focusable jas-text-button", style: "{disabled_style}{style}", onclick: handler, "{label}" } }
+        rsx! { button { id: "{id}", class: "jas-focusable jas-text-button", disabled: bind_disabled, style: "{disabled_style}{style}", onclick: handler, "{label}" } }
     } else {
-        rsx! { button { id: "{id}", class: "jas-focusable jas-text-button", style: "{disabled_style}{style}", "{label}" } }
+        rsx! { button { id: "{id}", class: "jas-focusable jas-text-button", disabled: bind_disabled, style: "{disabled_style}{style}", "{label}" } }
     }
 }
 
@@ -20961,6 +20962,79 @@ mod unknown_effect_tests {
         }
         assert!(!dialog_text_input_commits_live(&BindTarget::Panel("hex".into()), None));
         assert!(!dialog_text_input_commits_live(&BindTarget::Dialog("name".into()), None));
+    }
+
+    /// Row 729: a dimmed text button is off for every hand, not for the mouse
+    /// alone. `pointer-events:none` stops a click; Tab and then Space still
+    /// pressed Save under the reserved name, and the dialog closed with nothing
+    /// saved. `disabled` is what the browser reads for the keys, the Tab order
+    /// and a screen reader.
+    #[test]
+    fn a_dimmed_text_button_is_disabled_for_the_keyboard_too() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use dioxus::dioxus_core::{AttributeValue, ElementId, Template, VirtualDom, WriteMutations};
+
+        /// Every `disabled` that is written, in order.
+        #[derive(Default)]
+        struct Off(Vec<bool>);
+        impl WriteMutations for Off {
+            fn append_children(&mut self, _: ElementId, _: usize) {}
+            fn assign_node_id(&mut self, _: &'static [u8], _: ElementId) {}
+            fn create_placeholder(&mut self, _: ElementId) {}
+            fn create_text_node(&mut self, _: &str, _: ElementId) {}
+            fn load_template(&mut self, _: Template, _: usize, _: ElementId) {}
+            fn replace_node_with(&mut self, _: ElementId, _: usize) {}
+            fn replace_placeholder_with_nodes(&mut self, _: &'static [u8], _: usize) {}
+            fn insert_nodes_after(&mut self, _: ElementId, _: usize) {}
+            fn insert_nodes_before(&mut self, _: ElementId, _: usize) {}
+            fn set_attribute(&mut self, name: &'static str, _: Option<&'static str>, value: &AttributeValue, _: ElementId) {
+                if name == "disabled" {
+                    self.0.push(matches!(value, AttributeValue::Bool(true)));
+                }
+            }
+            fn set_node_text(&mut self, _: &str, _: ElementId) {}
+            fn create_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_node(&mut self, _: ElementId) {}
+            fn push_root(&mut self, _: ElementId) {}
+        }
+
+        #[derive(Clone, PartialEq, Props)]
+        struct ButtonProps { name: String, action: Option<String> }
+
+        #[component]
+        fn OneButton(props: ButtonProps) -> Element {
+            let rctx = RenderCtx {
+                app: Rc::new(RefCell::new(AppState::new())),
+                revision: use_signal(|| 0u64),
+                dialog_ctx: super::super::dialog_view::DialogCtx(
+                    use_signal(|| None::<super::super::dialog_state::DialogState>)),
+                timer_ctx: super::super::timer::TimerCtx(
+                    Rc::new(RefCell::new(std::collections::HashMap::new()))),
+                panel_kind: None,
+                panel_menu: None,
+            };
+            let mut el = json!({
+                "id": "b", "type": "button", "label": "Save",
+                "bind": { "disabled": "trim(dialog.name) == \"\"" }
+            });
+            if let Some(action) = &props.action {
+                el["action"] = json!(action);
+            }
+            render_el(&el, &Scope::from(json!({ "dialog": { "name": props.name } })), &rctx)
+        }
+
+        // The two shapes of the button: one that has an action, one that has none.
+        for action in [Some("save_workspace_confirm".to_string()), None] {
+            for (name, off) in [("", true), ("  ", true), ("Mine", false)] {
+                let mut dom = VirtualDom::new_with_props(
+                    OneButton, ButtonProps { name: name.to_string(), action: action.clone() });
+                let mut written = Off::default();
+                dom.rebuild(&mut written);
+                assert_eq!(written.0, vec![off], "{name:?}, action {action:?}: `disabled` as written");
+            }
+        }
     }
 
     /// Row 722: a buffered `text_input` (e.g. Color panel's `cp_hex`) must keep
