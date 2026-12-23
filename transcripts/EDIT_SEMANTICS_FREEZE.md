@@ -229,8 +229,8 @@ not a field list, is what closed the Rust path-edit sites and Swift's
 `pathWithCommands` (all 18 properties forwarded, Mirror-battery-pinned).
 The gauntlet's central lesson for (b): the class is bigger than element
 copy helpers — it includes **bystander containers** (T4) and **cross-kind
-copy sites**, where Rust's compiler-forced enumeration is answered by a
-human with `None` (the fill-rule failure mode recurring: the Rect→Polygon
+copy sites**, where Rust's compiler-forced enumeration is answered by the
+author with `None` (the fill-rule failure mode recurring: the Rect→Polygon
 arm hard-codes `fill_gradient: None` at HEAD **[read]**). The open sites
 are decided in §3.5.
 
@@ -264,7 +264,7 @@ to documented defaults, source-only fields dispositioned by the spec.
 same-kind copy site (`PathElem { d: new, ..pe.clone() }`; `elem.clone()` +
 `common_mut()`). A field-enumerating struct literal at a *same-kind copy*
 site is a review flag. **Cross-kind sites get no compiler protection in
-either direction** — the compiler demands the field and a human answers
+either direction** — the compiler demands the field and the author answers
 `None` (gauntlet-driven at the Rect→Polygon arm, §3.5) — so cross-kind
 sites are exactly where the §4 batteries are mandatory, not optional.
 

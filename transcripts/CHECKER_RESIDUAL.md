@@ -42,7 +42,7 @@
 >
 > **THE COROLLARY, and it is uncomfortable in a document about instruments:
 > what catches this class is never more corpus.** More vectors compare the same
-> two answers more times. What caught all three was a human noticing a field and
+> two answers more times. What caught all three was a reader noticing a field and
 > wondering — the resolver-less `bounds()` census, a `panels` map taken as
 > input, a `stroke.align` that appeared in the renderer and nowhere in the
 > bounds. The instruments are what make that wondering CHEAP and what hold the

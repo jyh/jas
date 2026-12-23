@@ -6288,7 +6288,7 @@ mod rect_promotion_preservation_tests {
 
     /// §3.1 under T1's representation term. Rust hard-coded
     /// `fill_gradient: None, stroke_gradient: None` at this cross-kind copy
-    /// site — the compiler demanded the field and a human answered None —
+    /// site — the compiler demanded the field and its author answered None —
     /// so a gradient-filled rounded rect, corner-dragged, silently lost BOTH
     /// gradients. Polygon has a counterpart for each, so each is preserved.
     #[test]

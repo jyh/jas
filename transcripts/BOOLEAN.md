@@ -330,7 +330,7 @@ On identical input — a two-ring even-odd path — `delete_anchor_near` therefo
 
 **The question, as it was posed: should a path EDIT preserve the declared fill rule?** Preserving is the defensible reading — the artist did not ask to change the rule by dragging an anchor, and the rule is a property of the path, not of the last operation applied to it. JYH ruled that way and then widened it past the fill rule to every non-`d` field.
 
-**One thing worth recording about how this was missed.** An earlier round of this feature removed the default from Swift's `Path.init` so that the compiler, not a reviewer, would enumerate the rebuild sites. That trick was **one-sided in effect only, not in principle**: Rust's struct literals already require every field, so Rust's compiler enumerated these five sites too — and at each one a human answered the question by typing `NonZero`. A compiler can force the question to be asked. It cannot notice that the answer was wrong.
+**One thing worth recording about how this was missed.** An earlier round of this feature removed the default from Swift's `Path.init` so that the compiler, not a reviewer, would enumerate the rebuild sites. That trick was **one-sided in effect only, not in principle**: Rust's struct literals already require every field, so Rust's compiler enumerated these five sites too — and at each one the author answered the question by typing `NonZero`. A compiler can force the question to be asked. It cannot notice that the answer was wrong.
 
 ### The same helper dropped a whole family of fields — FIXED with the ruling above
 

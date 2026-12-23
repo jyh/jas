@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compile the expression conformance corpus (YAML) to JSON.
 
-``workspace/tests/expressions.yaml`` is the human-authored source of truth and
+``workspace/tests/expressions.yaml`` is the authored source of truth and
 is read directly by the Python conformance test
 (``workspace_interpreter/tests/test_expr.py``). The native apps (Rust, Swift,
 OCaml) consume the compiled JSON emitted here, so they need no YAML parser. A

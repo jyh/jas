@@ -304,8 +304,8 @@ author does not re-buy them:**
    a reason. Policed three ways — a declaration the sample contradicts is
    refused, an undeclared vector that went quiet is refused, and a name the law
    never reaches is refused. **Sampling witnesses a region's presence exactly
-   and can never prove its absence**, which is why emptiness is a sentence a
-   human wrote and the machine's whole job is to refuse a false one.
+   and can never prove its absence**, which is why emptiness is a sentence an
+   author wrote and the machine's whole job is to refuse a false one.
 
 ## 4c. A FLOOR BELONGS TO ONE LANE — and the lane travels with the probe
 

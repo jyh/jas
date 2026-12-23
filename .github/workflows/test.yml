@@ -332,7 +332,7 @@ jobs:
       # ⭐ THE DECLARATION JOIN. Same receipt as the scene join above: RED on
       # `main` when written, naming THREE clauses that were emitted on one
       # scene and nowhere else -- O5.1, O3.4 and O3.C1. Two of them were found
-      # by a person reading an assertion block against a list; the third could
+      # by reading an assertion block against a list; the third could
       # not be, because it was not on the list. It is a source-level property,
       # so it needs no Windows -- only to have been noticed there.
       - run: python scripts/check_assertion_declarations.py --self-test
