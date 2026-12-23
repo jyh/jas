@@ -1122,7 +1122,8 @@ struct Above {
 /// Settle a whole file, its style sheet already applied.
 pub(super) fn settle(root: &mut XmlNode, unit: f64) {
     open_font(root);
-    let root_font = plain_size(root, 16.0, 16.0, 300.0, 150.0).unwrap_or(16.0);
+    let (init_vw, init_vh) = root_viewport_size(&root.attrs, 16.0);
+    let root_font = plain_size(root, 16.0, 16.0, init_vw, init_vh).unwrap_or(16.0);
     let (root_vw, root_vh) = root_viewport_size(&root.attrs, root_font);
     let (wide, tall) = match view_box(root) {
         Some([_, _, w, h]) => (w, h),

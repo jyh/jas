@@ -7555,7 +7555,7 @@ def _a_child_inherits_transform(node: ET.Element) -> bool:
     return any((c.attrib.get(_CSS_TRANSFORM_ATTR) or "").strip().lower() == "inherit" for c in node)
 
 
-def _fold_into_only_child(node: ET.Element, font: float = 16.0, root_font: float = 16.0) -> bool:
+def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_vw: float, root_vh: float) -> bool:
     """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
     (mirroring Rust `foreign::fold_into_only_child`). Mutates `node` in place."""
     if _strip_ns(node.tag) != "g" or len(node) != 1:
@@ -7584,7 +7584,7 @@ def _fold_into_only_child(node: ET.Element, font: float = 16.0, root_font: float
     for p in list(only.attrib.keys()):
         if p in _SETTLE_INHERITED_PROPS and only.attrib[p].strip() in _SETTLE_TAKES:
             del only.attrib[p]
-    _settle_plain_size(only, font, root_font)
+    _settle_plain_size(only, font, root_font, root_vw, root_vh)
     outer_tf = node.attrib.pop("transform", None)
     inner_tf = only.attrib.pop("transform", None)
     if outer_tf is not None and inner_tf is not None:
@@ -8375,7 +8375,7 @@ def _settle_tspan_spacing(
     _settle_remake(node, "baseline-shift", _read_bs)
 
 
-def _settle_paint_of(named: dict[str, str], diagonal: float = math.nan) -> dict[str, str]:
+def _settle_paint_of(named: dict[str, str], diagonal: float = math.nan, here: _SettleAbove | None = None) -> dict[str, str]:
     """Mirror Rust `foreign::paint_of`."""
     color = named.get("color", "rgb(0,0,0)")
     paint: dict[str, str] = {}
@@ -8385,7 +8385,8 @@ def _settle_paint_of(named: dict[str, str], diagonal: float = math.nan) -> dict[
             if v.lower() == "currentcolor":
                 paint[p] = color
             else:
-                paint[p] = _resolve_stroke_pct(p, v, diagonal) if math.isfinite(diagonal) else v
+                known = here is not None and math.isfinite(diagonal)
+                paint[p] = _resolve_stroke_pct(p, v, diagonal, here.font, here.root_font, here.root_vw, here.root_vh) if known else v
     paint.setdefault("fill", "rgb(0,0,0)")
     return paint
 
@@ -8613,7 +8614,7 @@ def _settle_write_text(
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     named = dict(here.named)
     if not ours:
-        non_blank = [_settle_paint_of(r.named, diagonal) for r in runs if r.text.strip()]
+        non_blank = [_settle_paint_of(r.named, diagonal, here) for r in runs if r.text.strip()]
         if non_blank and all(p == non_blank[0] for p in non_blank[1:]):
             first = non_blank[0]
             for p in (*_SETTLE_PAINT_PROPS, "color"):
@@ -8623,9 +8624,9 @@ def _settle_write_text(
                     named.pop(p, None)
     named.setdefault("fill", "rgb(0,0,0)")
     if not ours:
-        text_paint = _settle_paint_of(named, diagonal)
+        text_paint = _settle_paint_of(named, diagonal, here)
         for r in runs:
-            rp = _settle_paint_of(r.named, diagonal)
+            rp = _settle_paint_of(r.named, diagonal, here)
             same_fill = (
                 rp.get("fill") == text_paint.get("fill")
                 and rp.get("fill-opacity") == text_paint.get("fill-opacity")
@@ -8810,7 +8811,7 @@ def _settle_node(
                 _move_to_place(node, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
             if opened is not None:
                 node.attrib[_USE_OPENED_ATTR] = "placed"
-                if _fold_into_only_child(node, here.font, here.root_font):
+                if _fold_into_only_child(node, here.font, here.root_font, here.root_vw, here.root_vh):
                     continue
                 node.attrib.pop(_USE_OPENED_ATTR, None)
             break
@@ -8908,7 +8909,7 @@ def _settle_containers(root: ET.Element) -> None:
     and visibility attributes (Rows 626/627/639/641; mirrors Rust `foreign::settle`
     and Swift `settleForeignSvg`)."""
     _settle_open_font(root)
-    rf = _settle_plain_size(root, 16.0, 16.0)
+    rf = _settle_plain_size(root, 16.0, 16.0, *_root_viewport_size(root.attrib, 16.0))
     root_font = rf if rf is not None else 16.0
     root_vw, root_vh = _root_viewport_size(root.attrib, root_font)
     vb = _flatten_view_box(root.attrib)
@@ -8997,7 +8998,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         return outcome
 
     _settle_open_font(root)
-    root_font = _settle_font_size(root.attrib.get("font-size", ""), 16.0)
+    root_font = _settle_font_size(root.attrib.get("font-size", ""), 16.0, 16.0, *_root_viewport_size(root.attrib, 16.0))
     if root_font is None:
         root_font = 16.0
     root_vw, root_vh = _root_viewport_size(root.attrib, root_font)
