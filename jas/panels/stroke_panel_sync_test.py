@@ -84,7 +84,8 @@ class StrokePanelSyncTest(absltest.TestCase):
     def test_fields_emptied_by_a_text_of_two_strokes_come_back(self):
         # A text whose ranges differ empties the fields they differ in
         # (TSPAN.md, Row 754). The next selection must not keep them empty:
-        # the ports build the panel anew each time, this store lasts.
+        # the ports build the panel anew each time, this store lasts. A rect
+        # shows its own stroke's (row 766), and nothing selected the panel's.
         store = StateStore({"stroke_miter_limit": 7.0, "stroke_align": "outside",
                             "stroke_dashed": True})
         bound = {"miter_limit": 7.0, "align_stroke": "outside", "dashed": True}
@@ -106,7 +107,8 @@ class StrokePanelSyncTest(absltest.TestCase):
 
         empty = {"miter_limit": None, "align_stroke": "", "dashed": None}
         self.assertEqual(show((0, 0)), empty)
-        self.assertEqual(show((0, 1)), bound)
+        self.assertEqual(show((0, 1)), {"miter_limit": 10.0, "align_stroke": "center",
+                                        "dashed": False})
         self.assertEqual(show((0, 0)), empty)
         self.assertEqual(show(), bound)
 

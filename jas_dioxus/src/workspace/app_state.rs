@@ -20,7 +20,6 @@ use crate::tools::yaml_tool::YamlTool;
 // The Stroke panel law moved to `interpreter::stroke_host` (FB wave 2b, W2b-4),
 // where the engine calls it too. Re-exported so the web paths are unchanged.
 pub(crate) use crate::interpreter::stroke_host::StrokePanelState;
-#[cfg(test)]
 use crate::interpreter::stroke_host::StrokeEditGroup;
 
 // W2b-6: the Character panel's field-scoped apply law now lives in an
@@ -1466,6 +1465,24 @@ impl AppState {
             crate::interpreter::colour_host::apply_active_colour_live(
                 &mut tab.model, self.fill_on_top, color);
         }
+    }
+
+    /// The person's commit of ONE Stroke panel field: written to the panel,
+    /// then to the selection. A dash edit writes the whole pattern, so its
+    /// other fields are first made the panel's own AS SHOWN: beside an element
+    /// dashed 3 1 the panel's own 12 12 would erase them.
+    pub(crate) fn commit_stroke_field(&mut self, field: &str, value: &serde_json::Value) {
+        if StrokeEditGroup::from_field(field) == Some(StrokeEditGroup::Dash) {
+            self.stroke_panel = self.shown_stroke_panel();
+        }
+        self.stroke_panel.set_field(field, value);
+        self.apply_stroke_panel_to_selection(field);
+    }
+
+    /// The Stroke panel's state with its dash fields as the panel shows them.
+    pub(crate) fn shown_stroke_panel(&self) -> StrokePanelState {
+        self.tab().map_or_else(|| self.stroke_panel.clone(),
+                               |tab| self.stroke_panel.shown(tab.model.document()))
     }
 
     /// Apply ONE Stroke-panel edit to the active tab's selected element(s)

@@ -484,8 +484,11 @@ content:
           behavior:
             - event: click
               effects:
-                - set_panel_state: { key: dashed, value: "not panel.dashed" }
-                - set: { stroke_dashed: "not state.stroke_dashed" }
+                # One answer for both writes: beside a dashed element the box
+                # shows the element's dashes and the global holds the panel's.
+                - let: { ticked: "not panel.dashed" }
+                - set_panel_state: { key: dashed, value: "ticked" }
+                - set: { stroke_dashed: "ticked" }
         - id: stk_dash_preserve
           type: icon_button
           icon: dash_preserve

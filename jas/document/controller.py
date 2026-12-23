@@ -2352,31 +2352,47 @@ def _selection_effective_strokes(doc: Document) -> tuple[list[Stroke | None], bo
     For Text and TextPath (TSPAN.md, Row 754), inspects every non-empty tspan's
     effective stroke (or the element's own stroke when empty).
     """
-    from geometry.element import Text, TextPath, TransformedElem
     out: list[Stroke | None] = []
     has_text = False
-
-    def _visit(elem):
-        nonlocal has_text
-        if isinstance(elem, TransformedElem):
-            for inner in paintable_leaves(elem.child):
-                _visit(inner)
-            return
-        if isinstance(elem, (Text, TextPath)):
-            has_text = True
-            non_empty = [t for t in elem.tspans if t.content]
-            if non_empty:
-                for t in non_empty:
-                    out.append(t.effective_stroke(elem.stroke))
-            else:
-                out.append(elem.stroke)
-            return
-        out.append(_element_stroke(elem))
-
     for es in doc.selection:
-        for leaf in paintable_leaves(doc.get_element(es.path)):
-            _visit(leaf)
+        for leaf in _painted_leaves(doc.get_element(es.path)):
+            strokes, is_text = _leaf_strokes(leaf)
+            out += strokes
+            has_text = has_text or is_text
     return out, has_text
+
+
+def _painted_leaves(elem):
+    """The paintable leaves of ``elem``, those of a transformed element too."""
+    from geometry.element import TransformedElem
+    for leaf in paintable_leaves(elem):
+        if isinstance(leaf, TransformedElem):
+            yield from _painted_leaves(leaf.child)
+        else:
+            yield leaf
+
+
+def _leaf_strokes(leaf) -> tuple[list[Stroke | None], bool]:
+    """The strokes one leaf is painted with, and whether it is a text: a text
+    has one for every range that is not empty."""
+    from geometry.element import Text, TextPath
+    if not isinstance(leaf, (Text, TextPath)):
+        return [_element_stroke(leaf)], False
+    ranges = [t for t in leaf.tspans if t.content]
+    return [t.effective_stroke(leaf.stroke) for t in ranges] or [leaf.stroke], True
+
+
+def selection_panel_strokes(doc: Document) -> tuple[list[Stroke | None], bool]:
+    """The strokes the Stroke panel shows, and whether they are ranges of a
+    text that differ (STROKE.md, "The display side has its own rule"): those of
+    the first selected element, in a group its first member with a stroke."""
+    for es in doc.selection:
+        leaves = [_leaf_strokes(x) for x in _painted_leaves(doc.get_element(es.path))]
+        if leaves:
+            strokes, is_text = next(
+                (x for x in leaves if any(s is not None for s in x[0])), leaves[0])
+            return strokes, is_text and any(s != strokes[0] for s in strokes)
+    return [], False
 
 
 def selection_stroke_summary(doc: Document) -> StrokeSummary:
@@ -2423,10 +2439,11 @@ class StrokePanelSummary:
 
 
 def selection_stroke_panel_summary(doc: Document) -> StrokePanelSummary:
-    """Compute property-by-property stroke summary across selected ranges."""
+    """What the ranges of the text that the panel shows share
+    (:func:`selection_panel_strokes`), one property at a time."""
     if not doc.selection:
         return StrokePanelSummary()
-    strokes, _ = _selection_effective_strokes(doc)
+    strokes, _ = selection_panel_strokes(doc)
     if not strokes:
         return StrokePanelSummary()
     has_any = any(s is not None for s in strokes)

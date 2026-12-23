@@ -1489,11 +1489,13 @@ pub(crate) fn apply_set_panel_state_with_ctx(
     // Evaluate expression values
     let resolved = if let Some(expr_str) = val.as_str() {
         // Build minimal eval context
-        let sp = &st.stroke_panel;
+        let sp = &st.shown_stroke_panel();
         let panel_json = serde_json::json!({
             "cap": sp.cap, "join": sp.join, "miter_limit": sp.miter_limit,
             "align_stroke": sp.align, "dashed": sp.dashed,
             "dash_1": sp.dash_1, "gap_1": sp.gap_1,
+            "dash_2": sp.dash_2, "gap_2": sp.gap_2,
+            "dash_3": sp.dash_3, "gap_3": sp.gap_3,
             "weight": sp.weight,
             "start_arrowhead": sp.start_arrowhead, "end_arrowhead": sp.end_arrowhead,
             "start_arrowhead_scale": sp.start_arrowhead_scale,
@@ -1523,14 +1525,13 @@ pub(crate) fn apply_set_panel_state_with_ctx(
     } else {
         val.clone()
     };
-    set_stroke_field(&mut st.stroke_panel, key, &resolved);
     // No default-stroke pre-sync: the weight now lands on the panel state
     // like every other field, and the apply propagates it to both defaults
     // through the width group.
     // Propagate the edited field to the selected elements. The apply is
     // field-scoped (it writes only this key's group), and keys that own
     // no element attribute are a no-op inside it.
-    st.apply_stroke_panel_to_selection(key);
+    st.commit_stroke_field(key, &resolved);
 }
 
 /// Route a panel-named `set_panel_state` write into the typed `AppState` slot
@@ -5518,8 +5519,7 @@ fn commit_panel_field(
             st.apply_paragraph_panel_to_selection();
         }
         Some(PanelKind::Stroke) | None => {
-            set_stroke_field(&mut st.stroke_panel, f, v);
-            st.apply_stroke_panel_to_selection(f);
+            st.commit_stroke_field(f, v);
         }
         Some(PanelKind::Opacity) => {
             set_opacity_field(&mut st.opacity_panel, f, v);
@@ -5840,8 +5840,7 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
                                 }
                             }
                             Some(PanelKind::Stroke) | None => {
-                                set_stroke_field(&mut st.stroke_panel, &f, &serde_json::Value::Null);
-                                st.apply_stroke_panel_to_selection(&f);
+                                st.commit_stroke_field(&f, &serde_json::Value::Null);
                             }
                             _ => {}
                         }
@@ -12529,8 +12528,8 @@ mod tests {
 
     // ── Stroke panel: Dashed-Line checkbox toggles both ways ──────────
     //
-    // Regression (DASHFIX). The checkbox fires the canonical paired
-    // toggle:
+    // Regression (DASHFIX). The checkbox fired a paired toggle (one `let`
+    // for both writes since row 766; other widgets still pair theirs):
     //   set_panel_state { dashed:        "not panel.dashed" }   (panel scope)
     //   set            { stroke_dashed:  "not state.stroke_dashed" } (global)
     // The `set` reads `state.stroke_dashed` from the panel eval-context.
@@ -12565,6 +12564,104 @@ mod tests {
         let ctx = build_ctx(&st);
         run_yaml_effects(&checkbox_effects, &ctx, &mut st);
         assert!(!st.stroke_panel.dashed, "second click must turn dashing off");
+    }
+
+    /// An action's `not panel.dashed` reads the box as the panel shows it
+    /// (row 766): beside a dashed element the first press takes the dashes
+    /// away. With no `panel` in the context, as an action from the menu has
+    /// it, the write makes its own (`apply_set_panel_state_with_ctx`).
+    #[test]
+    fn a_not_panel_dashed_reads_the_box_as_it_is_shown() {
+        use crate::geometry::element::{CommonProps, Element, RectElem, Stroke};
+        let mut stroke = Stroke::new(Color::BLACK, 2.0);
+        (stroke.dash_pattern[0], stroke.dash_pattern[1], stroke.dash_len) = (3.0, 1.0, 2);
+        let mut st = make_state_with_colors("ffffff", "000000");
+        st.tabs.push(crate::workspace::app_state::TabState::new());
+        st.active_tab = 0;
+        let model = &mut st.tabs[0].model;
+        let mut doc = model.document().clone();
+        let layer = doc.layers[0].children_mut().unwrap();
+        layer.clear();
+        layer.push(std::rc::Rc::new(Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 9.0, height: 9.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: Some(stroke), common: CommonProps::default(),
+            fill_gradient: None, stroke_gradient: None,
+        })));
+        doc.selection = vec![crate::document::document::ElementSelection::all(vec![0, 0])];
+        model.set_document_for_test(doc);
+        assert!(!st.stroke_panel.dashed, "the panel's own box is not ticked");
+        let press = [serde_json::json!({"set_panel_state":
+            {"panel": "stroke", "key": "dashed", "value": "not panel.dashed"}})];
+        run_yaml_effects(&press, &serde_json::json!({}), &mut st);
+        let after = *st.tabs[0].model.document().get_element(&vec![0, 0]).unwrap().stroke().unwrap();
+        assert_eq!(after.dash_array(), &[] as &[f64], "the first press undashes");
+        run_yaml_effects(&press, &serde_json::json!({}), &mut st);
+        let after = *st.tabs[0].model.document().get_element(&vec![0, 0]).unwrap().stroke().unwrap();
+        assert_eq!(after.dash_array(), &[3.0, 1.0], "the next gives the same dashes");
+    }
+
+    /// The shared corpus of what the Stroke panel shows and what an edit of
+    /// it leaves (`stroke_host::display_corpus`), in this app: a length by the
+    /// inputs' one door, the box and the anchors button by their own effects.
+    #[test]
+    fn the_stroke_panel_shows_and_edits_the_selections_dashes() {
+        use crate::document::document::Document;
+        use crate::interpreter::stroke_host::{display_corpus as corpus, STROKE_PANEL};
+        use crate::workspace::dock_panel as dock;
+        use serde_json::{json, Map, Value};
+
+        struct Web(AppState);
+        impl corpus::Panel for Web {
+            fn open(own: &Map<String, Value>, doc: Document) -> Self {
+                let mut st = AppState::new();
+                if st.tabs.is_empty() {
+                    st.tabs.push(crate::workspace::app_state::TabState::new());
+                    st.active_tab = 0;
+                }
+                st.tabs[0].model.set_document_for_test(doc);
+                for (f, v) in own {
+                    st.stroke_panel.set_field(f, v);
+                }
+                Web(st)
+            }
+            fn select(&mut self, at: &[usize]) {
+                let mut doc = self.0.tabs[0].model.document().clone();
+                doc.selection = corpus::selection(at);
+                self.0.tabs[0].model.set_document_for_test(doc);
+            }
+            fn shown(&self, field: &str) -> Value {
+                dock::build_live_panel_overrides(&self.0)[field].clone()
+            }
+            fn commit(&mut self, field: &str, value: &Value) {
+                if !value.is_boolean() {
+                    return commit_panel_field(&mut self.0, Some(PanelKind::Stroke), field, value);
+                }
+                let id = match (field, value.as_bool().unwrap()) {
+                    ("dashed", _) => "stk_dashed",
+                    ("dash_align_anchors", true) => "stk_dash_align_anchors",
+                    ("dash_align_anchors", false) => "stk_dash_preserve",
+                    other => panic!("no control writes {other:?}"),
+                };
+                fn find<'a>(node: &'a Value, id: &str) -> Option<&'a Value> {
+                    if node["id"] == id { return Some(node); }
+                    node["children"].as_array()?.iter().find_map(|c| find(c, id))
+                }
+                let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+                let spec = ws.panel(STROKE_PANEL).unwrap();
+                let effects = find(&spec["content"], id).expect(id)["behavior"][0]["effects"].clone();
+                let state = dock::build_panel_state_subset("stroke", &dock::build_live_state_map(&self.0));
+                let ctx = json!({"state": state, "panel": dock::build_live_panel_overrides(&self.0)});
+                run_yaml_effects(effects.as_array().unwrap(), &ctx, &mut self.0);
+                if field == "dashed" {
+                    assert_eq!(json!(self.0.stroke_panel.dashed), *value,
+                               "the panel's own box has the press's one answer");
+                }
+            }
+            fn doc(&self) -> Document {
+                self.0.tabs[0].model.document().clone()
+            }
+        }
+        corpus::run::<Web>();
     }
 
     // ── Stroke panel: linked arrowhead-scale mirror ──────────────────
@@ -19836,8 +19933,11 @@ mod layers_tree_key_tests {
         let ws = crate::interpreter::workspace::Workspace::load().expect("the bundle");
         let mut drivable: Vec<String> = Vec::new();
         for (name, a) in ws.actions().as_object().expect("actions") {
+            let mut lets = serde_json::Map::new();
             for e in a["effects"].as_array().into_iter().flatten() {
+                lets.extend(e["let"].as_object().cloned().unwrap_or_default());
                 let v = e["set_panel_state"]["value"].as_str().unwrap_or("");
+                let v = lets.get(v).and_then(|b| b.as_str()).unwrap_or(v);
                 if v.starts_with("param.") || v.starts_with("not panel.") {
                     drivable.push(name.clone());
                 }

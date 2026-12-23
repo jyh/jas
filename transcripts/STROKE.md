@@ -413,7 +413,50 @@ mirrors the selection's arrowhead group, and because the field shows the
 element's true scale, committing it is a no-op instead of a silent jump.
 Syncing the display is safe precisely because the apply stays
 field-scoped — a truthful display of one attribute cannot leak the
-others onto the element. The link-scale chain button stays panel-state
+others onto the element.
+
+The **miter limit**, the **alignment** and the **dash family** follow the
+same rule. The dash family needs it most, because a dash edit writes the
+whole pattern (the table below): with a rect dashed `3 1` selected and a
+panel that showed its own unticked box, committing a gap of 5 took the
+dashes away. So:
+
+- With an element selected that has a stroke, `miter_limit`,
+  `align_stroke`, `dashed` and `dash_align_anchors` show that stroke's.
+- When the stroke is dashed, the six dash and gap fields show its
+  pattern, and a pair it does not have is empty, but for a length that
+  is typed and not painted yet (below). A pattern with an odd
+  number of lengths is shown as it is painted, going round twice: `5` is
+  `5 5`, and `5 3 1` is `5 3 1 5 3 1`.
+- **A length typed and not painted yet stays shown.** A second pair is
+  typed in two halves, and half a pair is not painted; nor is a third
+  pair behind a blank second. While the panel's own painted lengths are
+  the element's pattern, the panel shows its other lengths too. They are
+  not shown for an element with another pattern.
+- After a dash edit the fields as shown **are the panel's own**. So
+  unticking the box and ticking it again gives the same dashes, and the
+  lengths last edited are what ticking gives the next plain element.
+- When the stroke is not dashed, the box is unticked and the six fields
+  keep the panel's own lengths. Those are what ticking the box gives.
+- **Several elements with different strokes** show the first one's, in every
+  field, and a dash edit gives each of them the whole pattern. A group shows
+  its first painted member that has a stroke. Where the first is a text, the
+  panel shows that text by the next rule; a text further on changes nothing
+  that is shown.
+- **A text whose ranges have different strokes** shows what its ranges share,
+  one property at a time (`TSPAN.md`). The box and the anchors are blank where
+  two ranges differ, and a click on a blank box ticks it. The six lengths show
+  the pattern when every range has the same one. When they do not, the lengths
+  stay the panel's own: those are what a dash edit gives every range.
+- A dash edit takes the fields that the user did not touch **as the panel
+  shows them**, never from what the panel had stored before. This holds
+  for the Dashed Line box as well: it writes the opposite of what it
+  shows, so the first click on a dashed selection takes the dashes away.
+
+`test_fixtures/stroke_apply/panel_display.json` holds the cases, for the
+display and for the edit after it. The reference and all three apps read it.
+
+The link-scale chain button stays panel-state
 (it is a UI-only flag, not an element attribute). The read seams are the
 per-port live overrides: Rust `build_live_panel_overrides`
 (`workspace/dock_panel.rs`), Swift `strokePanelLiveOverrides`
