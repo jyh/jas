@@ -454,14 +454,21 @@ fn the_tick_is_flat_across_two_document_sizes_and_the_engine_is_not() {
 /// ⚠️ **RE-MEASURED 2026-10-26, AND THE BREACH IS GONE FOR A REASON THAT IS NOT
 /// A FIX.** The colour panel lost a row (the fill/stroke widget's Gradient
 /// button's `bind.disabled`, removed when `set_fill_type_gradient` grew
-/// effects): the payload at the seed is now **6,945** and the sweep reads
-/// 6,945..6,951, all under 7,038. The "not a constant" half still holds and is
-/// asserted; the "exceeds" half was this test's name until that date and is
-/// retired by the panel shrinking, which is exactly the point: **a pass or a
-/// breach within a few bytes of 7,038 says nothing**, and a report must not
-/// treat the threshold as sharp. The ceiling stays 7,038; re-deriving it from
-/// the thing being gated is the error the sequencer refused, and not mine to
-/// make.
+/// effects): the payload at the seed was then 6,945 and the sweep read
+/// 6,945..6,951, all under 7,038. **A pass or a breach within a few bytes of
+/// 7,038 says nothing**, and a report must not treat the threshold as sharp.
+///
+/// ⚠️ **RE-MEASURED 2026-12-23, AND THE BREACH IS BACK, BY 761 BYTES.** The ten
+/// recent slots have a `bind.disabled` now (an empty slot is no Tab stop): the
+/// payload at the seed is **7,799**, so a shell that re-read the whole panel at
+/// every pointer-move would be over the ceiling. That is what the tick protocol
+/// is for, and no shell does it. The ceiling stays 7,038; re-deriving it from
+/// the thing being gated is the error the sequencer refused.
+///
+/// So this test no longer says on which side of 7,038 the naive way lies: the
+/// exact payload above it says that. It asserts the gate as REPORT-C2.md §5
+/// amended it, within one session: at every colour of the sweep the tick's
+/// reply is smaller than the whole panel, and it is under the ceiling.
 #[test]
 fn the_naive_re_read_is_not_a_constant() {
     serialised(|| {
@@ -469,19 +476,24 @@ fn the_naive_re_read_is_not_a_constant() {
         seed_report_colour(e);
         open(e, COLOUR);
 
-        // At the seed: 7,038 when gate ③ was derived from it, 7,799 since row 752, 6,945 from
-        // 2026-10-26 (see above).
-        assert_eq!(whole_panel_bytes(e), 7_799, "the payload at the C1 seed");
+        // At the seed: 7,038 when gate ③ was derived from it, 6,945 from
+        // 2026-10-26, 7,799 since 2026-12-23 (see above).
+        let seed = whole_panel_bytes(e);
+        assert_eq!(seed, 7_799, "the payload at the C1 seed");
 
         let mut sizes = vec![];
         for h in [45.0, 120.0, 210.0, 300.0, 359.0] {
-            let (moved, _) = tick(e, "cp_h", h);
+            let (moved, reply) = tick(e, "cp_h", h);
             assert!(moved > 0, "hue {h} moved nothing — the sweep is not sweeping");
-            sizes.push(whole_panel_bytes(e));
+            let whole = whole_panel_bytes(e);
+            println!("  hue {h:>3} : tick {reply} bytes, whole panel {whole}");
+            assert!(reply < whole, "hue {h}: the tick sent {reply} bytes, a whole re-read {whole}");
+            assert!(reply <= 7_038, "gate ③ at hue {h}: the tick sent {reply} bytes");
+            sizes.push(whole);
         }
         let (min, max) = (*sizes.iter().min().unwrap(), *sizes.iter().max().unwrap());
         println!("\nNAIVE WHOLE-PANEL RE-READ, colour panel, one hue sweep");
-        println!("  seed 664040 : 6945 bytes  (gate ③'s ceiling: 7038)");
+        println!("  seed 664040 : {seed} bytes  (gate ③'s ceiling: 7038)");
         println!("  sweep       : min {min}, max {max}  -> spread {} bytes\n", max - min);
 
         assert!(max > min, "the payload moves with the colour: it is not a constant");
@@ -489,9 +501,6 @@ fn the_naive_re_read_is_not_a_constant() {
         // change turning 6 bytes into 600 fails here rather than quietly
         // widening the claim.
         assert!(max - min < 100, "the spread is small: {} bytes", max - min);
-        // Today's panel sits under the ceiling at every swept colour. If this
-        // reds, the breach is back: report it, do not move the ceiling.
-        assert!(max <= 7_038, "the naive re-read breaches gate ③ again: max {max}");
 
         unsafe { jas_engine_free(e) };
     });
