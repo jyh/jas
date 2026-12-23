@@ -2194,14 +2194,6 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// W5-3b: the four NAMED keys go to the core as their control codes; the core
-    /// routes them to the active tool (Escape cancels a marquee). A key typed into
-    /// a text field is that field's, as on the web (`keyboard.rs`). The core's
-    /// answer arrives on the render thread, so the event is not marked handled
-    /// here and XAML's own handling proceeds, except for a Ctrl+letter chord,
-    /// which the engine resolves and the menu's accelerator must not repeat.
-    /// </summary>
-    /// <summary>
     /// Enter in the open dialog. The ENGINE says whether it presses the default
     /// button (`dialog_key`), and is asked after the word that the Enter entered:
     /// both stand in one queue, in that order. `held`: repeated because it is held.
@@ -2213,6 +2205,14 @@ public sealed partial class MainWindow : Window
                                             (mods & JasCore.ModCmd) != 0, held: held)!);
     }
 
+    /// <summary>
+    /// W5-3b: the four NAMED keys go to the core as their control codes; the core
+    /// routes them to the active tool (Escape cancels a marquee). A key typed into
+    /// a text field is that field's, as on the web (`keyboard.rs`). The core's
+    /// answer arrives on the render thread, so the event is not marked handled
+    /// here and XAML's own handling proceeds, except for a Ctrl+letter chord,
+    /// which the engine resolves and the menu's accelerator must not repeat.
+    /// </summary>
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // S2: while a dialog is shown, no key reaches the document. Escape
