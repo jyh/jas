@@ -7742,8 +7742,9 @@ pub(crate) mod tests {
             model.capture_preview_snapshot();
             let mut store = StateStore::new();
             // Open the dialog scope so the preview exprs (`dialog.*`) resolve to
-            // the non-identity values the user has typed in.
+            // the non-identity values the user has typed in, with Preview checked.
             let mut defaults: HashMap<String, serde_json::Value> = HashMap::new();
+            defaults.insert("preview".into(), serde_json::json!(true));
             for (key, value) in dialog_state.iter() {
                 defaults.insert(key.to_string(), value.clone());
             }

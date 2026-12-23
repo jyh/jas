@@ -1822,6 +1822,20 @@ fn sync_dialog_into_ctx(
     }
 }
 
+/// The Boolean panel's five options as `state.boolean_*`, from their typed home,
+/// for the two maps an expression reads them from (an action's scope, and
+/// `dock_panel::build_live_state_map`).
+pub(crate) fn boolean_state(st: &crate::workspace::app_state::AppState) -> [(String, serde_json::Value); 5] {
+    let bp = &st.boolean_panel;
+    [
+        ("boolean_precision".into(), serde_json::json!(bp.precision)),
+        ("boolean_remove_redundant_points".into(), serde_json::json!(bp.remove_redundant_points)),
+        ("boolean_divide_remove_unpainted".into(), serde_json::json!(bp.divide_remove_unpainted)),
+        ("boolean_apply_simplify_after_op".into(), serde_json::json!(bp.apply_simplify_after_op)),
+        ("boolean_simplify_precision".into(), serde_json::json!(bp.simplify_precision)),
+    ]
+}
+
 fn build_appstate_ctx(
     params: &serde_json::Map<String, serde_json::Value>,
     st: &crate::workspace::app_state::AppState,
@@ -1879,12 +1893,7 @@ fn build_appstate_ctx(
         // Until 2026-10-13 they were absent here, so `open_boolean_options`
         // passed all five to its dialog as null (the action corpus's
         // `expected_dialog`, census lever 2).
-        let bp = &st.boolean_panel;
-        m.insert("boolean_precision".into(), serde_json::json!(bp.precision));
-        m.insert("boolean_remove_redundant_points".into(), serde_json::json!(bp.remove_redundant_points));
-        m.insert("boolean_divide_remove_unpainted".into(), serde_json::json!(bp.divide_remove_unpainted));
-        m.insert("boolean_apply_simplify_after_op".into(), serde_json::json!(bp.apply_simplify_after_op));
-        m.insert("boolean_simplify_precision".into(), serde_json::json!(bp.simplify_precision));
+        m.extend(boolean_state(st));
         // The Align panel's four state mirrors, from their home
         // (`st.align_panel`, written by `set_app_state_field`). Until
         // 2026-10-14 they were absent here, so Use Preview Bounds' toggle,
