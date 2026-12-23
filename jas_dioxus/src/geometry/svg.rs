@@ -8609,7 +8609,12 @@ fn set_aside_undrawn(root: &mut XmlNode) {
         match step {
             Step::Enter(mut node, above, aside) => {
                 if node.tag == foreign::TEXT || strip_ns(&node.tag) == "namedview" {
-                    open.last_mut().unwrap_or(&mut *root).children.push(node);
+                    let beside = &mut open.last_mut().unwrap_or(&mut *root).children;
+                    match beside.last_mut() {
+                        // Letters on both sides of what was taken out are one piece.
+                        Some(before) if node.tag == foreign::TEXT && before.tag == foreign::TEXT => before.text.push_str(&node.text),
+                        _ => beside.push(node),
+                    }
                     continue;
                 }
                 let map = xml_ns_inside(&node, &above);
