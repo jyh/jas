@@ -1391,7 +1391,6 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             var settledLeaf = false
             var outerWide = above.wide
             var outerTall = above.tall
-            var outerParentTf = above.parentTf
             while true {
                 here = above
                 openFont(node)
@@ -1429,7 +1428,6 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
                 outerWide = here.wide
                 outerTall = here.tall
-                outerParentTf = here.parentTf
                 switch tag {
                 case "a": node.name = "g"
                 case "switch":
@@ -1468,7 +1466,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             }
             if !settledLeaf {
                 if !nodeIsRoot && nodeNeedsBBoxTransform(node) {
-                    stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, outerParentTf))
+                    stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, above.parentTf))
                 }
                 if let kids = node.children {
                     for child in kids.reversed() {
