@@ -91,6 +91,25 @@ public func letterWidths(_ text: String, _ measure: (String) -> Double) -> [Doub
     }
 }
 
+/// The letter spacing after each letter of `ranges`, the parts of one text: once after
+/// each letter of the whole. A mark that begins a range is a letter of that range alone,
+/// and still part of the letter before it, so what stands before it is 0. Mirrors Rust
+/// `add_grapheme_spacing`.
+public func spacingAfter(_ ranges: [String], _ spacing: Double) -> [[Double]] {
+    let whole: String = ranges.joined(separator: "")
+    var ends = Set<Int>(), to = 0, read = 0
+    for letter in whole {
+        to += letter.unicodeScalars.count
+        ends.insert(to)
+    }
+    return ranges.map { range in
+        range.map { letter in
+            read += letter.unicodeScalars.count
+            return ends.contains(read) ? spacing : 0
+        }
+    }
+}
+
 /// Run word-wrap layout on `content`. `maxWidth <= 0` disables wrapping.
 ///
 /// `perCharWidths`, when provided, is a width-per-character array

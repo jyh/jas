@@ -1,9 +1,13 @@
 # S-B — the C#/WinUI-3 materializer shell
 
+**This is the Windows app now, in progress:** CI builds a zip of it on every push
+to `main` ([`installer.yml`](../../.github/workflows/installer.yml)), and no release
+carries it yet. It began as a spike, and the text below is that spike's record.
+
 Spike for D1's port-six variant: a **materializer shell, not a third
 interpreter**, over the Rust core with `Direct2DPainter` behind the ratified
-`Painter` trait. This directory is the C# half. It is a SPIKE — it decides the
-variant, it is not a product.
+`Painter` trait. This directory is the C# half. It was a SPIKE: it decided the
+variant, and was not a product.
 
 Scope boundary inherited from S-A, stated in `../ffi_spike/README.md`:
 

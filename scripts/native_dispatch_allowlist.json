@@ -141,6 +141,20 @@
    "reason": "the YAML is a log stub; the file dialog is the host's"
   },
   {
+   "file": "JasSwift/Sources/Menu/TextBoxCommands.swift",
+   "action": "copy",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "the copy of a panel's text box, on its own text; the drawing's action is not run"
+  },
+  {
+   "file": "JasSwift/Sources/Menu/TextBoxCommands.swift",
+   "action": "cut",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "the cut of a panel's text box, on its own text; the drawing's action is not run"
+  },
+  {
    "file": "JasSwift/Sources/Menu/MenuBarModel.swift",
    "action": "select_tool",
    "sites": 1,

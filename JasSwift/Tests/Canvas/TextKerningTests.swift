@@ -123,3 +123,32 @@ private func inkRight(_ elem: Element) -> Double {
     }
     return Double((0..<w).last { x in (0..<h).contains { y in buf[(y * w + x) * 4 + 3] > 0 } } ?? 0) / 4
 }
+
+/// Row 712: a mark that begins a range is part of the letter before it, and the two are
+/// spaced once, as the web and the reference count them. The Mac gave each range's own
+/// letters a spacing, so an accent in a range of its own pushed on what follows.
+@Test func aMarkThatBeginsARangeIsSpacedWithItsLetter() {
+    #expect(spacingAfter(["e", "\u{301}s", "x"], 3) == [[0], [3, 3], [3]])
+    #expect(spacingAfter(["ab", "", "c"], 3) == [[3, 3], [], [3]])
+    // Alone, the joiner that begins the range is a letter of its own: two letters in all, spaced twice.
+    #expect(spacingAfter(["\u{1F469}", "\u{200D}\u{1F4BB}!"], 3) == [[0], [0, 3, 3]])
+    #expect(spacingAfter([], 3) == [])
+
+    let one = [Tspan(id: 0, content: "e\u{301}s"), Tspan(id: 1, content: "x", fontWeight: "bold")]
+    let two = [Tspan(id: 0, content: "e"), Tspan(id: 1, content: "\u{301}s", fontWeight: "bold"), Tspan(id: 2, content: "x")]
+    func text(_ t: [Tspan], _ spacing: Double) -> Double {
+        textPerCharWidths(t, element: Text(x: 0, y: 0, tspans: t, fontFamily: "Helvetica", fontSize: 20), spacing: spacing).reduce(0, +)
+    }
+    func path(_ t: [Tspan], _ spacing: String) -> TextPath {
+        TextPath(d: [.moveTo(5, 40), .lineTo(195, 40)], tspans: t, startOffset: 0, fontFamily: "Helvetica", fontSize: 20,
+                 letterSpacing: spacing, fill: Fill(color: .black))
+    }
+    for t in [one, two] {
+        #expect(abs(text(t, 6) - text(t, 0) - 18) < 1e-9, "three letters of a text, \(t.count) ranges")
+        let on = { textPerCharWidths(t, element: path(t, $0)).reduce(0, +) }
+        #expect(abs(on("0.3em") - on("") - 18) < 1e-9, "three letters on a path, \(t.count) ranges")
+        // As it is drawn: the last letter stands two spacings on.
+        let far = inkRight(.textPath(path(t, "0.3em"))) - inkRight(.textPath(path(t, "")))
+        #expect(abs(far - 12) <= 1, "the x on the path moved \(far), \(t.count) ranges")
+    }
+}

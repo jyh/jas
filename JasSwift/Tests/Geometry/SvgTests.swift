@@ -3229,12 +3229,52 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 153)
+    #expect(cases.count >= 160)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
+    }
+}
+
+/// Row 707, `svg_css/family_names.json`: a name CSS cannot take bare is saved in
+/// quotes, and read without them, in a text, a range of a text and a type on a path.
+@Test func svgFamilyNamesCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/family_names.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let saved = try #require(json["saved"] as? [[String: Any]]), read = try #require(json["read"] as? [[String: Any]])
+    #expect(saved.count >= 23 && read.count >= 10)
+    func inFamily(_ attribute: String) -> String {
+        let f = attribute.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+        return ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text x="1" y="20" font-size="12" font-family="FAM">Hi</text><text x="1" y="40" font-size="12" font-family="Courier">a<tspan font-family="FAM">b</tspan></text><text font-size="12" font-family="FAM"><textPath path="M0,60 L90,60">Hi</textPath></text></svg>"##
+            .replacingOccurrences(of: "FAM", with: f)
+    }
+    let plain = documentToTestJson(svgToDocument(inFamily("Zzz")))
+    #expect(plain.components(separatedBy: "\"Zzz\"").count == 4)
+    func wearing(_ family: String) throws -> String {
+        let said = try JSONSerialization.data(withJSONObject: family, options: .fragmentsAllowed)
+        return plain.replacingOccurrences(of: "\"Zzz\"", with: String(decoding: said, as: UTF8.self))
+    }
+    func parsed(_ s: String) throws -> NSDictionary {
+        try #require(try JSONSerialization.jsonObject(with: Data(s.utf8)) as? NSDictionary)
+    }
+    for c in read {
+        let attribute = try #require(c["attribute"] as? String), family = try #require(c["family"] as? String)
+        #expect(try parsed(documentToTestJson(svgToDocument(inFamily(attribute)))) == parsed(wearing(family)), "read \(attribute)")
+    }
+    for c in saved {
+        let attribute = try #require(c["attribute"] as? String), family = try #require(c["family"] as? String)
+        let svg = documentToSvg(testJsonToDocument(try wearing(family)))
+        let said = svg.components(separatedBy: " font-family=\"").dropFirst().map {
+            String($0.prefix { $0 != "\"" }).replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&apos;", with: "'").replacingOccurrences(of: "&amp;", with: "&")
+        }.filter { $0 != "Courier" }
+        #expect(said == [attribute, attribute, attribute], "saved \(family)")
+        #expect(try parsed(documentToTestJson(svgToDocument(svg))) == parsed(wearing(family)), "saved and opened \(family)")
     }
 }
 
@@ -3263,7 +3303,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_transform.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 67)
+    #expect(cases.count >= 89)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))

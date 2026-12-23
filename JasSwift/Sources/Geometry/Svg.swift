@@ -543,7 +543,7 @@ private func tspanSvg(_ t: Tspan, around body: String) -> String {
         }
     }
     if let v = t.fontFamily {
-        attrs += " font-family=\"\(escapeXml(v))\""
+        attrs += " font-family=\"\(escapeXml(familyToCss(v)))\""
     }
     if let v = t.fontSize {
         attrs += " font-size=\"\(fmt(px(v)))\""
@@ -1464,7 +1464,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let spaceAttr = (!isFlat || placed != nil || folds(v.content) ? " xml:space=\"preserve\"" : "")
             + (placed != nil ? " \(svgLinesMark)=\"placed\"" : "")
         return "\(indent)<text x=\"\(fmt(px(v.x)))\" y=\"\(fmt(px(svgY)))\"" +
-            " font-family=\"\(escapeXml(v.fontFamily))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
+            " font-family=\"\(escapeXml(familyToCss(v.fontFamily)))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
             "\(areaAttrs)" +
             "\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
@@ -1495,7 +1495,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             tpSpaceAttr = " xml:space=\"preserve\""
         }
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
-            " font-family=\"\(escapeXml(v.fontFamily))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
+            " font-family=\"\(escapeXml(familyToCss(v.fontFamily)))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
             "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))>" +
             "<textPath path=\"\(d)\"" +
@@ -2103,7 +2103,7 @@ private func toPt(_ v: Double) -> Double { v * SvgImportUnit.ptPerUnit }
 /// nil for relative units (`%`, `em`, `ex`) and anything unparseable: those
 /// say nothing about paper size. Mirrors Rust `absolute_length_px`.
 private func absoluteLengthPx(_ raw: String) -> Double? {
-    length(raw, .nan, .nan).flatMap { $0.isFinite ? $0 : nil }
+    length(raw, .nan, .nan, .nan).flatMap { $0.isFinite ? $0 : nil }
 }
 
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
@@ -2484,7 +2484,7 @@ private func parseTspan(_ node: XMLElement) -> [Tspan] {
 
 private func parseTspanLayout(_ node: XMLElement) -> [Tspan] {
     let content = svgOwnText(node)
-    let fontFamily = node.attribute(forName: "font-family")?.stringValue
+    let fontFamily = node.attribute(forName: "font-family")?.stringValue.map(familyFromCss)
     let fontSize = (node.attribute(forName: "font-size")?.stringValue)
         .flatMap(absoluteLengthPx).map(toPt)
     let fontWeight = node.attribute(forName: "font-weight")?.stringValue
@@ -4013,7 +4013,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
 
     case "text":
         let textFill = parseTextFill(elem)
-        let ff = elem.attribute(forName: "font-family")?.stringValue ?? "sans-serif"
+        let ff = familyFromCss(elem.attribute(forName: "font-family")?.stringValue ?? "sans-serif")
         // A CSS px is one user unit, so `16px` and `12pt` read as `16` does;
         // a relative size (`em`, `%`) keeps the default. Mirrors Rust.
         let fs = toPt((elem.attribute(forName: "font-size")?.stringValue).flatMap(absoluteLengthPx) ?? 16.0)
@@ -4523,8 +4523,8 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     // 1. Extract pre-order flat arena and detach children so re-parenting is O(N).
     let rootVp: (Double, Double) = {
         if let vb = viewBox(root) { return (vb[2], vb[3]) }
-        let w = root.said("width").flatMap { length($0, 300, 16) } ?? 300
-        let h = root.said("height").flatMap { length($0, 150, 16) } ?? 150
+        let w = root.said("width").flatMap { length($0, 300, 16, 16) } ?? 300
+        let h = root.said("height").flatMap { length($0, 150, 16, 16) } ?? 150
         return (w, h)
     }()
     var nodes: [FlatNode] = []
@@ -5001,7 +5001,7 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool) -> Bool 
     if nonNegative && v < 0.0 { return false }
     let unit = String(decoding: bytes[i..<bytes.count], as: UTF8.self).lowercased()
     switch unit {
-    case "", "px", "in", "cm", "mm", "pt", "pc", "em", "rem", "ex", "ch", "%":
+    case "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%":
         return true
     default:
         return false
@@ -5135,7 +5135,16 @@ private func stripCssComments(_ s: String) -> String {
     return String(out)
 }
 
-/// Split a CSS declaration list on `;` outside quoted strings and parentheses.
+/// The place after the CSS escape that starts at `i`; CR LF counts as one.
+private func skipCssEscapeScalars(_ scalars: [Unicode.Scalar], _ i: Int) -> Int {
+    let n = scalars.count
+    if i + 2 < n && scalars[i + 1] == "\r" && scalars[i + 2] == "\n" {
+        return i + 3
+    }
+    return min(i + 2, n)
+}
+
+/// Split a CSS declaration list on `;` outside quoted strings, escapes and parentheses.
 private func splitCssDeclarations(_ body: String) -> [String] {
     let clean = stripCssComments(body)
     let scalars = Array(clean.unicodeScalars)
@@ -5146,7 +5155,9 @@ private func splitCssDeclarations(_ body: String) -> [String] {
     var paren = 0
     while i < n {
         let c = scalars[i]
-        if c == "'" || c == "\"" {
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
             i = cssStringEnd(scalars, i)
         } else if c == "(" {
             paren += 1
@@ -5166,24 +5177,54 @@ private func splitCssDeclarations(_ body: String) -> [String] {
     return items
 }
 
+/// Take off a closing `!important` that stands outside quotes, escapes and parentheses.
+private func stripTopLevelImportant(_ value: String) -> (String, Bool) {
+    let scalars = Array(value.unicodeScalars)
+    let n = scalars.count
+    var i = 0
+    var paren = 0
+    var lastBang: Int? = nil
+    while i < n {
+        let c = scalars[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if c == "(" {
+            paren += 1
+            i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }
+            i += 1
+        } else if c == "!" && paren == 0 {
+            lastBang = i
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    if let bang = lastBang {
+        let tail = String(String.UnicodeScalarView(scalars[(bang + 1)..<n]))
+        if trimSvgWs(tail).lowercased() == "important" {
+            let head = String(String.UnicodeScalarView(scalars[0..<bang]))
+            return (trimSvgWs(head), true)
+        }
+    }
+    return (value, false)
+}
+
 private func cssTrim(_ s: Substring) -> String {
     s.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// `prop: value; ...` — a rule body or an inline `style`. Presentation
+/// `prop: value; ...`: a rule body or an inline `style`. Presentation
 /// properties only; names are case-insensitive.
 private func parseCssDeclarations(_ body: String) -> [CssDecl] {
     var out: [CssDecl] = []
     for item in splitCssDeclarations(body) {
         guard let colon = item.firstIndex(of: ":") else { continue }
         let prop = trimSvgWs(String(item[..<colon])).lowercased()
-        var value = trimSvgWs(String(item[item.index(after: colon)...]))
-        var important = false
-        if let bang = value.lastIndex(of: "!"),
-           trimSvgWs(String(value[value.index(after: bang)...])).lowercased() == "important" {
-            important = true
-            value = trimSvgWs(String(value[..<bang]))
-        }
+        let (value, important) = stripTopLevelImportant(trimSvgWs(String(item[item.index(after: colon)...])))
         if value.isEmpty || (!presentationProperties.contains(prop) && !geometryProperties.contains(prop)) { continue }
         out.append(CssDecl(prop: prop, value: value, important: important))
     }
@@ -5236,20 +5277,29 @@ private func parseSelector(_ sel: Substring) -> (steps: [CssStep], weight: Int)?
     }
 }
 
-/// Find matching `}` for `scalars[open] == '{'`, skipping quoted strings.
-/// Returns `(bodyEnd, nextStart)`. Unclosed blocks auto-close at EOF.
+/// Find matching `}` for `scalars[open] == '{'`, skipping quoted strings, escapes,
+/// and `(...)` blocks. Returns `(bodyEnd, nextStart)`. Unclosed blocks auto-close at EOF.
 private func findCssBlockEnd(_ scalars: [Unicode.Scalar], _ open: Int) -> (Int, Int) {
     let n = scalars.count
     var depth = 1
+    var paren = 0
     var i = open + 1
     while i < n {
         let c = scalars[i]
-        if c == "'" || c == "\"" {
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
             i = cssStringEnd(scalars, i)
-        } else if c == "{" {
+        } else if c == "(" {
+            paren += 1
+            i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }
+            i += 1
+        } else if c == "{" && paren == 0 {
             depth += 1
             i += 1
-        } else if c == "}" {
+        } else if c == "}" && paren == 0 {
             depth -= 1
             if depth == 0 { return (i, i + 1) }
             i += 1
@@ -5297,7 +5347,9 @@ private func parseStyleSheet(_ text: String) -> [CssRule] {
         var i = pos
         while i < n {
             let c = scalars[i]
-            if c == "'" || c == "\"" {
+            if c == "\\" {
+                i = skipCssEscapeScalars(scalars, i)
+            } else if c == "'" || c == "\"" {
                 i = cssStringEnd(scalars, i)
             } else if c == "{" {
                 open = i
@@ -5502,6 +5554,80 @@ private func isValidCssIdent(_ tok: String) -> Bool {
         }
     }
     return true
+}
+
+/// The names of a family's list, each with the spaces around it. A comma inside a
+/// name in quotes parts nothing, and a quote opens a string only where a name begins:
+/// the apostrophe of a name saved bare is a letter of it.
+private func familyItems(_ families: String) -> [String] {
+    let s = Array(families.unicodeScalars)
+    var items: [String] = [], start = 0, i = 0, fresh = true
+    func item(_ end: Int) -> String { String(String.UnicodeScalarView(s[start..<end])) }
+    while i < s.count {
+        if fresh, s[i] == "'" || s[i] == "\"" {
+            i = cssStringEnd(s, i)
+            fresh = false
+            continue
+        }
+        if s[i] == "," {
+            items.append(item(i))
+            start = i + 1
+            fresh = true
+        } else if !trimSvgWs(String(s[i])).isEmpty {
+            fresh = false
+        }
+        i += 1
+    }
+    return items + [item(s.count)]
+}
+
+/// `item` with the name it holds in place of `name`, its spaces as they were.
+private func renamed(_ item: String, _ name: String, _ new: String) -> String {
+    guard let at = item.range(of: name, options: .literal) else { return item }
+    return item.replacingCharacters(in: at, with: new)
+}
+
+/// A family as a file says it (row 707): a name that CSS cannot take bare
+/// (`Source Sans 3`, `.SF NS`, `inherit`) stands in quotes, for a browser refuses the
+/// whole list otherwise and draws its default face. The others stand as they are.
+func familyToCss(_ families: String) -> String {
+    familyItems(families).map { item in
+        let name = trimSvgWs(item)
+        if name.isEmpty || isValidCssFontFamily(name) { return item }
+        let marks = name.unicodeScalars
+        let quote: Unicode.Scalar = marks.contains("'") && !marks.contains("\"") ? "\"" : "'"
+        var said = String.UnicodeScalarView([quote])
+        for c in marks {
+            if c == "\\" || c == quote { said.append("\\") }
+            said.append(c)
+        }
+        said.append(quote)
+        return renamed(item, name, String(said))
+    }.joined(separator: ",")
+}
+
+/// The family that ``familyToCss(_:)`` said: quotes come off a name that could not
+/// stand without them. They stay on any other (`'Arial'` is the file's own choice,
+/// `'serif'` a face of that name), and round a comma, which would make it two.
+func familyFromCss(_ families: String) -> String {
+    func bare(_ said: String) -> String? {
+        let s = Array(said.unicodeScalars)
+        guard s.count > 1, let quote = s.first, quote == "'" || quote == "\"", s.last == quote else { return nil }
+        var name = String.UnicodeScalarView(), inside = s[1..<(s.count - 1)].makeIterator()
+        while let c = inside.next() {
+            if c == quote { return nil }
+            guard c == "\\" else { name.append(c); continue }
+            guard let kept = inside.next(), kept == "\\" || kept == "'" || kept == "\"" else { return nil }
+            name.append(kept)
+        }
+        guard let first = name.first, first != "'", first != "\"", !name.contains(",") else { return nil }
+        let word = String(name)
+        return word != trimSvgWs(word) || isValidCssFontFamily(word) ? nil : word
+    }
+    return familyItems(families).map { item in
+        let said = trimSvgWs(item)
+        return bare(said).map { renamed(item, said, $0) } ?? item
+    }.joined(separator: ",")
 }
 
 private func isValidCssFontFamily(_ raw: String) -> Bool {

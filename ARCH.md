@@ -471,8 +471,6 @@ Cut, Copy, Paste, Delete, Select All, Group, Ungroup, Lock, Unlock All.
 
 ## Directory Layout
 
-Each implementation mirrors this structure:
-
 The four native apps mirror this structure (names vary slightly per language):
 
 ```
@@ -487,12 +485,8 @@ document/
 geometry/
   element           # Element types (incl. Live/LiveVariant), PathCommand, bounds, control points
   live              # LiveElement framework: CompoundShape + Reference eval, resolver seam, recompute cache
-  hit_test          # Pure geometric query functions
   svg               # SVG import/export (id/<use>/<defs> round-trip)
   measure           # Unit types and text-on-path measurement
-  text_layout       # Pure word-wrap layout, glyph index, hit-test (UTF-8)
-  path_text_layout  # Arc-length glyph placement for text-on-path
-  fit_curve         # Bezier curve fitting (used by freehand brushes)
 tools/
   tool              # CanvasTool interface, ToolContext, constants (the native seam)
   <tool runtime>    # Generic YAML tool interpreter (drives most tools from workspace/*.yaml)
@@ -502,20 +496,23 @@ tools/
 canvas/
   canvas / render   # Canvas view, rendering, hit-test callbacks, tool dispatch;
                     #   render-scoped reference resolver installation
-  toolbar           # Tool selection UI
 panels/             # Dock-panel bodies and panel glue over the YAML panel
                     #   interpreter (per-panel native remnants shrinking)
 algorithms/         # Path/geometry algorithms: booleans, offset, simplify,
                     #   brush outlines, planar map — pinned by the
                     #   cross-language algorithm corpus
+  hit_test          # Pure geometric query functions
+  text_layout       # Pure word-wrap layout, glyph index, hit-test (UTF-8)
+  path_text_layout  # Arc-length glyph placement for text-on-path
+  fit_curve         # Bezier curve fitting (used by freehand brushes)
 workspace/          # Workspace layout: panes, dock/panel management,
                     #   persistence
 interpreter/        # Generic workspace YAML interpreter: expr language, effects,
                     #   state store, panel/widget rendering. (The Python app
                     #   has no in-app copy — it imports the shared
                     #   workspace_interpreter/ directly.)
-menu/
-  menubar           # Menu definitions and command dispatch
+menu/               # Menu definitions and command dispatch (in the Rust app these
+                    #   are workspace/menu.rs, menu_bar.rs and menu_native.rs)
 ```
 
 `jas_flask/` does not follow this layout — it is a Flask server that renders

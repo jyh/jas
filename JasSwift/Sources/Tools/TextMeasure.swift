@@ -74,17 +74,20 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Doubl
         let shown = cased ? applyTextTransform(t.textTransform ?? element.textTransform, t.fontVariant ?? element.fontVariant, t.content) : t.content
         if let last = runs.last, last.face == face { runs[runs.count - 1].text += shown } else { runs.append((face, shown)) }
     }
-    return runs.flatMap { letterWidths($0.text, $0.face.measurer(ligatures: spacing == 0)) }.map { $0 + spacing }
+    return zip(runs, spacingAfter(runs.map(\.text), spacing)).flatMap { run, after in
+        zip(letterWidths(run.text, run.face.measurer(ligatures: spacing == 0)), after).map(+)
+    }
 }
 
 /// How far on each letter of a type on a path stands from the one before it, as the
 /// canvas draws them. Mirrors Rust `path_letter_widths`.
 public func textPerCharWidths(_ tspans: [Tspan], element: TextPath) -> [Double] {
     let spacing = letterSpacingPx(element.letterSpacing, element.kerning, fontSize: element.fontSize)
-    return tspans.flatMap { t in
-        letterWidths(applyTextTransform(t.textTransform ?? element.textTransform, t.fontVariant ?? element.fontVariant, t.content),
-                     RangeFace(t, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle).measurer())
-    }.map { $0 + spacing }
+    let shown = tspans.map { applyTextTransform($0.textTransform ?? element.textTransform, $0.fontVariant ?? element.fontVariant, $0.content) }
+    return zip(zip(tspans, shown), spacingAfter(shown, spacing)).flatMap { range, after in
+        let face = RangeFace(range.0, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle)
+        return zip(letterWidths(range.1, face.measurer()), after).map(+)
+    }
 }
 
 /// The face a range is drawn in: its own, over its element's.

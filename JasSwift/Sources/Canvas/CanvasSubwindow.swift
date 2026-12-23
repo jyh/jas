@@ -2333,11 +2333,11 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         var at = v.startOffset * total
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
-        letters: for t in v.tspans {
+        let ranges = v.tspans.map { applyTextTransform($0.textTransform ?? v.textTransform, $0.fontVariant ?? v.fontVariant, $0.content) }
+        letters: for ((t, shown), after) in zip(zip(v.tspans, ranges), spacingAfter(ranges, spacing)) {
             let face = RangeFace(t, family: v.fontFamily, size: v.fontSize, weight: v.fontWeight, style: v.fontStyle)
             let letters = face.drawn.attributes(color), lines = linesWorn(v.textDecoration, t, face.size)
-            let shown = applyTextTransform(t.textTransform ?? v.textTransform, t.fontVariant ?? v.fontVariant, t.content)
-            for (ch, width) in zip(shown, letterWidths(shown, face.measurer())) {
+            for ((ch, width), spacing) in zip(zip(shown, letterWidths(shown, face.measurer())), after) {
                 let letterStr = NSAttributedString(string: String(ch), attributes: letters)
                 let middle = (at + width / 2) / total
                 if middle > 1 { break letters }

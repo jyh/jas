@@ -22,6 +22,46 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — CSS `rem` unit resolves against the document root `<svg>` font-size, not the local `em` (every app)
+
+**Affects:** Imported SVG files using `rem` lengths (in `stroke-width`, `stroke-dasharray`, `stroke-dashoffset`, `font-size`, `letter-spacing`, `line-height`, `baseline-shift`, shape coordinates, or CSS `transform` / `transform-origin`) on elements whose `font-size` differs from the root `<svg>` element's `font-size`.
+
+**What changed.** All three SVG readers (Python, Rust, Swift) previously resolved `rem` identically to `em` (using the local element's `font-size`, so `stroke-width: 1rem` beside `font-size: 10px` read as `10px` instead of `16px`). `rem` now resolves against the document root `<svg>` element's settled `font-size` (defaulting to `16px`, and honoring `font-size` attributes, `font` shorthands, inline `style`, and `<style>` rules on the root `<svg>`, while remaining unchanged inside nested `<svg>` elements), matching Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (7 new twin cases, floor 160, read by Python `test_svg_spellings_corpus`, Rust `svg_spellings_corpus`, and Swift `svgSpellingsCorpus`).
+
+## 2026-12-22 — flat 3D CSS transforms, `Q` unit, EOF-closed CSS transform functions, and `transform: inherit` (every app)
+
+**Affects:** Imported SVG files using 3D CSS `transform` functions (`translate3d`, `translateZ`, `rotateX`, `rotateY`, `rotateZ`, `scale3d`, `scaleZ`, `rotate3d`, `matrix3d`), quarter-millimetre `q`/`Q` lengths, an unclosed `)` at the end of a CSS `transform` value, or `transform: inherit`.
+
+**What changed.** Previously, any 3D function name (e.g. `translate3d(5px,6px,0)`, `rotateZ(20deg)`, `translateZ(0)`, `rotateX`/`rotateY`) caused the entire CSS `transform` list to be rejected, `q`/`Q` lengths were refused, an unclosed trailing `)` in CSS `transform` was rejected, and `transform: inherit` kept the element's SVG `transform` attribute instead of inheriting its parent's transform value. All three SVG readers (Python, Rust, Swift) now compose 3D CSS transform lists as a single 4×4 matrix product flattened once to 2D at the end (matching Chrome for 3D lists without `perspective()`), convert `q`/`Q` (`1q = 1/4 mm`), auto-close EOF-truncated CSS transform functions per CSS Syntax 3 §4.3.5/§5.4.8 (respecting escapes, newline-broken strings, and top-level `!important`), and resolve `transform: inherit` from the parent's un-origined transform value using the child's own `transform-origin` and `transform-box` (with `em` against the parent's `font-size`).
+
+**Pinned by:** `test_fixtures/svg_css/css_transform.json` (22 new twin cases, floor 89, read by Python `test_svg_css_transform_corpus`, Rust `svg_css_transform_corpus`, and Swift `svgCssTransformCorpus`).
+
+## 2026-12-22 — a font whose name CSS cannot take bare is saved in quotes (all apps)
+
+**Affects:** Saved drawings with a text whose font has a digit, a point, a bracket or a sign at the wrong place in its name (`Source Sans 3`, `Exo 2`, `.SF NS`, `AT&T Sans`), opened in a browser or another program.
+
+**What changed.** Such a name was written bare, a browser refused the whole attribute, and the text was drawn in the browser's default face. It is written in quotes now, in a text, a range of a text and a type on a path, and read back without them. Every other name is written as it was, and drawings saved before open as they did. A drawing opened from another program loses the quotes around such a name in the font menu, and keeps them around any other.
+
+**Pinned by:** `test_fixtures/svg_css/family_names.json`, read by `test_family_names_corpus` (Python), `family_names_corpus` (Rust) and `svgFamilyNamesCorpus` (Swift).
+
+## 2026-12-22 — a mark set apart from its letter is spaced with it (Windows and Mac)
+
+**Affects:** Letter-spaced text in which a mark is of another font or script than the letter it stands on (Windows), or begins a range of its own (Mac): `x⃗`, a keycap, a picture of two people joined, an accent in bold after a plain letter.
+
+**What changed.** The letter and its mark were given a spacing each, so what follows stood too far on, and the caret on the Mac with it. The two are one letter and are spaced once, as in the web app and in the reference.
+
+**Pinned by:** `a_loose_accent_is_spaced_with_its_letter` and `a_character_that_draws_nothing_can_be_spaced` (Rust, on Windows), `aMarkThatBeginsARangeIsSpacedWithItsLetter` (Swift).
+
+## 2026-12-22 — a cut, a copy or an undo typed in a text box acts on the text (Mac)
+
+**Affects:** The Mac app, with the caret in a panel's or a dialog's text box.
+
+**What changed.** Cmd+X in a text box deleted the selected shapes, Cmd+A selected the whole drawing, and with nothing selected Cmd+C did nothing at all. Cmd+A, C, X, V, Z and Shift+Cmd+Z act on the text of the box now, as they do on the web since the entry below, and so does an Edit command chosen from the menu bar. An undo with no typing to take back is still the drawing's: after Enter, or in a box that was only clicked into, Cmd+Z takes back the drawing's last step. A word taken back with Cmd+Z is not entered by Enter. One limit: with nothing selected in the drawing, Cut and Copy are still grey in the menu bar while the caret is in a box; their keys work.
+
+**Pinned by:** `anEditCommandIsTheTextBoxesAndEveryOtherOneTheApps`, `aChordTypedInATextBoxGoesNoFurtherWhenItEditsText`, `anUndoIsTheTextBoxesOnlyWhileThereIsTypingToTakeBack` and `theHexBoxTakesItsChordsAndGivesTheUndoBackAfterEnter` (Swift).
+
 ## 2026-12-22 — non-plain text layout measures by extended grapheme cluster, not Unicode scalar (Rust and Python reference)
 
 **Affects:** Saved drawings containing multi-codepoint grapheme clusters — Indic conjuncts (`क्षि`, `हिन्दी`), ZWJ emoji (`👨‍👩‍👧`), Thai combining stacks (`น้ำ`), or decomposed accents (`é`) — in non-plain text (letter-spaced lines, multi-tspan lines, area text wrapping, centred/right-aligned lines, type on a path, or PDF glyph placement).

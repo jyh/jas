@@ -294,6 +294,8 @@ public struct JasCommands: Commands {
     /// verbatim — only the DATA SOURCE + wiring changed. Mirrors the Rust
     /// reference `menu_bar.rs` dispatch.
     private func dispatchMenuAction(_ action: String, params: [String: Any]) {
+        // Row 694: with the caret in a panel's text box an Edit command is the box's.
+        if TextBoxCommands.run(action, in: NSApp.keyWindow?.firstResponder) { return }
         // Row 532: while text is being typed an Edit command is the session's,
         // as its key is (TYPE_TOOL.md).
         if let model, MenuActions.runInTextSession(action, model: model) { return }

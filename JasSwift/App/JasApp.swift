@@ -71,6 +71,9 @@ class JasAppDelegate: NSObject, NSApplicationDelegate {
         installSessionSaveSignalHandler(signal: SIGINT)
         installSessionSaveSignalHandler(signal: SIGTERM)
 
+        // Cmd+X typed in a text box cuts the word, not the drawing.
+        TextBoxCommands.install()
+
         // Test-only deterministic command channel for the GUI harness.
         // Entirely gated behind the flag: with no --test-fifo, nothing is
         // created and normal launch is byte-for-byte unaffected. See

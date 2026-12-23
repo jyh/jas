@@ -35,9 +35,9 @@ GUI framework (Qt / GTK / AppKit / Dioxus / browser) is treated as an untrusted
 | Document model | `document_to_test_json` | yes | exists |
 | Operations | `op_apply` + `checkpoint_equivalence` | yes | exists |
 | Expression evaluation | conformance corpus | yes | exists |
-| Tool gestures / input | gesture fixture corpus @ the `CanvasTool` seam | yes | shipped — §5 (10 gestures, 4 apps) |
-| Panel / menu / dialog actions | action corpus @ `dispatch_action` / `run_effects` | yes | partial — §5 (1 action; key→action shipped) |
-| Canvas drawing | canonical **display list** | yes | decided, unbuilt — §2. Since 2026-12 the two active apps draw the painting corpora (`test_fixtures/paint/`), each case beside a twin that says how it must look: an **oracle** in each app, not a comparison between them |
+| Tool gestures / input | gesture fixture corpus @ the `CanvasTool` seam | yes | shipped — §5 (`test_fixtures/gestures/`; the frozen apps at their tag) |
+| Panel / menu / dialog actions | action corpus @ `dispatch_action` / `run_effects` | yes | partial — §5 (`test_fixtures/actions/`; key→action shipped) |
+| Canvas drawing | canonical **display list** | yes | decided, unbuilt — §2. Since 2026-12 the two active apps draw the painting corpora (`test_fixtures/paint/`), each case with how it must look, by a twin drawing or by the colours or the opacity expected: an **oracle** in each app, not a comparison between them |
 | Panel widget layout | **Path B** shared layout pass | yes | shipped default-ON — §3 |
 | Chrome structure | workspace / menu / toolbar / widget-tree JSON | yes | mostly exists — §4 |
 | Per-app pixel residue | per-app raster goldens / geometry introspection | no (intra-app only) | new, gated behind a real bug |

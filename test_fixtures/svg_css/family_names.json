@@ -1,0 +1,40 @@
+{
+  "_doc": "How a font family's name is saved, and read back (row 707). A family is a list of names, and CSS takes a name bare only where each of its words is an identifier: a browser refuses the whole of `font-family=\"Source Sans 3\"` and draws the text in its default face. `saved`: a text, a range of a text and a type on a path whose family is `family` are written with `attribute`, and that file reads back as `family`. A name that needs no quotes gets none. `read`: `attribute` in a file, ours of before this rule or another program's, reads as `family`: quotes come off where the name inside could not stand without them, and stay where they are the file's own choice, or where a comma inside them would make one name two. Each `attribute` of `saved` was given to a browser, which finds the names of `names` in it.",
+  "saved": [
+    {"family": "Arial", "attribute": "Arial", "names": ["Arial"]},
+    {"family": "Times New Roman, serif", "attribute": "Times New Roman, serif", "names": ["Times New Roman", "serif"]},
+    {"family": "初号明朝", "attribute": "初号明朝", "names": ["初号明朝"]},
+    {"family": "-apple-system,_x", "attribute": "-apple-system,_x", "names": ["-apple-system", "_x"]},
+    {"family": "Source Sans 3", "attribute": "'Source Sans 3'", "names": ["Source Sans 3"]},
+    {"family": "Exo 2, sans-serif", "attribute": "'Exo 2', sans-serif", "names": ["Exo 2", "sans-serif"]},
+    {"family": "Arial,Press Start 2P , serif", "attribute": "Arial,'Press Start 2P' , serif", "names": ["Arial", "Press Start 2P", "serif"]},
+    {"family": "8514oem", "attribute": "'8514oem'", "names": ["8514oem"]},
+    {"family": ".SF NS", "attribute": "'.SF NS'", "names": [".SF NS"]},
+    {"family": "@MS Gothic", "attribute": "'@MS Gothic'", "names": ["@MS Gothic"]},
+    {"family": "AT&T Sans", "attribute": "'AT&T Sans'", "names": ["AT&T Sans"]},
+    {"family": "Font (Custom)", "attribute": "'Font (Custom)'", "names": ["Font (Custom)"]},
+    {"family": "-", "attribute": "'-'", "names": ["-"]},
+    {"family": "-5 Sans", "attribute": "'-5 Sans'", "names": ["-5 Sans"]},
+    {"family": "O'Reilly Sans, Arial", "attribute": "\"O'Reilly Sans\", Arial", "names": ["O'Reilly Sans", "Arial"]},
+    {"family": "The \"Big\" One", "attribute": "'The \"Big\" One'", "names": ["The \"Big\" One"]},
+    {"family": "Joe's \"Big\" One", "attribute": "'Joe\\'s \"Big\" One'", "names": ["Joe's \"Big\" One"]},
+    {"family": "back\\slash 5", "attribute": "'back\\\\slash 5'", "names": ["back\\slash 5"]},
+    {"family": "inherit", "attribute": "'inherit'", "names": ["inherit"]},
+    {"family": "Default", "attribute": "'Default'", "names": ["Default"]},
+    {"family": "Inherit Sans", "attribute": "Inherit Sans", "names": ["Inherit Sans"]},
+    {"family": "'Arial', serif", "attribute": "'Arial', serif", "names": ["Arial", "serif"]},
+    {"family": "'Smith, Jones 3', serif", "attribute": "'Smith, Jones 3', serif", "names": ["Smith, Jones 3", "serif"]}
+  ],
+  "read": [
+    {"attribute": "Source Sans 3", "family": "Source Sans 3"},
+    {"attribute": ".SF NS, Exo 2", "family": ".SF NS, Exo 2"},
+    {"attribute": "\"Source Sans 3\", 'Exo 2'", "family": "Source Sans 3, Exo 2"},
+    {"attribute": "\"Open Sans\", Arial", "family": "\"Open Sans\", Arial"},
+    {"attribute": "'serif'", "family": "'serif'"},
+    {"attribute": "' Exo 2'", "family": "' Exo 2'"},
+    {"attribute": "''", "family": "''"},
+    {"attribute": "'Exo 2", "family": "'Exo 2"},
+    {"attribute": "'\"Exo\" 2'", "family": "'\"Exo\" 2'"},
+    {"attribute": "'Exo\\32', serif", "family": "'Exo\\32', serif"}
+  ]
+}
