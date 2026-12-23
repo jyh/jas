@@ -2713,7 +2713,8 @@ def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
 def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     """Mirror the SELECTED element's stroke WEIGHT into the Stroke panel's
     ``weight`` field so it shows the selection's effective (baked) stroke width
-    — not the YAML default. Reads the FIRST selected element's stroke; falls
+    — not the YAML default. Reads the FIRST selected element's stroke, in a
+    group its first member's (``selection_panel_strokes``); falls
     back to ``model.default_stroke`` when nothing is selected or the element has
     no stroke.
 
@@ -2739,49 +2740,45 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     if doc.selection:
         try:
             from document.controller import (
-                StrokeSummaryMixed, StrokeSummaryUniform,
-                _selection_effective_strokes, selection_stroke_panel_summary,
-                selection_stroke_summary,
+                selection_panel_strokes, selection_stroke_panel_summary,
             )
-            effs, has_text = _selection_effective_strokes(doc)
+            strokes, ranges_differ = selection_panel_strokes(doc)
         except Exception:
-            effs, has_text = [], False
-        if has_text and effs:
-            summary = selection_stroke_summary(doc)
-            if isinstance(summary, StrokeSummaryMixed):
-                ps = selection_stroke_panel_summary(doc)
-                store.set_panel("stroke_panel_content", "weight",
-                                float(ps.width) if ps.width is not None else None)
-                store.set_panel("stroke_panel_content", "cap",
-                                getattr(ps.linecap, "value", "") if ps.linecap is not None else "")
-                store.set_panel("stroke_panel_content", "join",
-                                getattr(ps.linejoin, "value", "") if ps.linejoin is not None else "")
-                store.set_panel("stroke_panel_content", "miter_limit",
-                                float(ps.miter_limit) if ps.miter_limit is not None else None)
-                store.set_panel("stroke_panel_content", "align_stroke",
-                                getattr(ps.align, "value", "") if ps.align is not None else "")
-                # The dash family: what the ranges share, and the panel's own
-                # lengths where their patterns differ. A blank box starts an
-                # edit as an unticked one does.
-                store.set_panel("stroke_panel_content", "dashed", ps.dashed)
-                store.set_panel("stroke_panel_content", "dash_align_anchors",
-                                ps.dash_align_anchors)
-                for field, value in _shown_lengths(store, ps.dash_pattern).items():
-                    store.set_panel("stroke_panel_content", field, value)
-                store.set_panel("stroke_panel_content", "start_arrowhead",
-                                getattr(ps.start_arrow, "value", "") if ps.start_arrow is not None else "")
-                store.set_panel("stroke_panel_content", "end_arrowhead",
-                                getattr(ps.end_arrow, "value", "") if ps.end_arrow is not None else "")
-                store.set_panel("stroke_panel_content", "start_arrowhead_scale",
-                                float(ps.start_arrow_scale) if ps.start_arrow_scale is not None else None)
-                store.set_panel("stroke_panel_content", "end_arrowhead_scale",
-                                float(ps.end_arrow_scale) if ps.end_arrow_scale is not None else None)
-                store.set_panel("stroke_panel_content", "arrow_align",
-                                getattr(ps.arrow_align, "value", "") if ps.arrow_align is not None else "")
-                return
-            if isinstance(summary, StrokeSummaryUniform):
-                stroke = summary.stroke
-        if stroke is None:
+            strokes, ranges_differ = None, False
+        if ranges_differ:
+            ps = selection_stroke_panel_summary(doc)
+            store.set_panel("stroke_panel_content", "weight",
+                            float(ps.width) if ps.width is not None else None)
+            store.set_panel("stroke_panel_content", "cap",
+                            getattr(ps.linecap, "value", "") if ps.linecap is not None else "")
+            store.set_panel("stroke_panel_content", "join",
+                            getattr(ps.linejoin, "value", "") if ps.linejoin is not None else "")
+            store.set_panel("stroke_panel_content", "miter_limit",
+                            float(ps.miter_limit) if ps.miter_limit is not None else None)
+            store.set_panel("stroke_panel_content", "align_stroke",
+                            getattr(ps.align, "value", "") if ps.align is not None else "")
+            # The dash family: what the ranges share, and the panel's own
+            # lengths where their patterns differ. A blank box starts an
+            # edit as an unticked one does.
+            store.set_panel("stroke_panel_content", "dashed", ps.dashed)
+            store.set_panel("stroke_panel_content", "dash_align_anchors",
+                            ps.dash_align_anchors)
+            for field, value in _shown_lengths(store, ps.dash_pattern).items():
+                store.set_panel("stroke_panel_content", field, value)
+            store.set_panel("stroke_panel_content", "start_arrowhead",
+                            getattr(ps.start_arrow, "value", "") if ps.start_arrow is not None else "")
+            store.set_panel("stroke_panel_content", "end_arrowhead",
+                            getattr(ps.end_arrow, "value", "") if ps.end_arrow is not None else "")
+            store.set_panel("stroke_panel_content", "start_arrowhead_scale",
+                            float(ps.start_arrow_scale) if ps.start_arrow_scale is not None else None)
+            store.set_panel("stroke_panel_content", "end_arrowhead_scale",
+                            float(ps.end_arrow_scale) if ps.end_arrow_scale is not None else None)
+            store.set_panel("stroke_panel_content", "arrow_align",
+                            getattr(ps.arrow_align, "value", "") if ps.arrow_align is not None else "")
+            return
+        if strokes:
+            stroke = strokes[0]
+        elif strokes is None:  # a document this reader does not know
             first = next(iter(doc.selection))
             try:
                 elem = doc.get_element(first.path)

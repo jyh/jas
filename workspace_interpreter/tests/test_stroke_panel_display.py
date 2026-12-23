@@ -12,9 +12,10 @@ import pytest
 _ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, os.path.join(_ROOT, "jas"))
 
-from document.document import Document, ElementSelection  # noqa: E402
+from document.document import Document, ElementSelection, Selection  # noqa: E402
 from document.model import Model  # noqa: E402
 from geometry.element import (  # noqa: E402
+    Group,
     Color, Layer, Rect, Stroke, StrokeAlign, Text,
 )
 from geometry.tspan import Tspan  # noqa: E402
@@ -34,6 +35,12 @@ with open(os.path.join(_ROOT, "test_fixtures", "stroke_apply", "panel_display.js
     CORPUS = json.load(f)
 
 
+#: Selected before each mixed selection, and what a text wears that none of its
+#: letters does: nothing of it may be shown.
+BEFORE = {"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
+          "dash_align_anchors": True}
+
+
 def _stroke(spec):
     known = {"miter_limit", "align", "dash", "dash_align_anchors"}
     assert set(spec) <= known, spec
@@ -45,8 +52,20 @@ def _stroke(spec):
         dash_align_anchors=spec.get("dash_align_anchors", False))
 
 
-def _model(*strokes, selected=0):
-    rects = tuple(Rect(x=0, y=0, width=9, height=9, stroke=s) for s in strokes)
+def _element(spec):
+    """An entry of `strokes`: a rect, a text of a letter a stroke, or a group."""
+    if "group" in spec:
+        return Group(children=tuple(_element(s) for s in spec["group"]))
+    if "text" in spec:
+        spans = tuple(Tspan(id=i, content="A", stroke=_stroke(s))
+                      for i, s in enumerate(spec["text"]))
+        return Text(x=0, y=0, content="A" * len(spans), stroke=_stroke(BEFORE), tspans=spans)
+    return Rect(x=0, y=0, width=9, height=9, stroke=_stroke(spec))
+
+
+def _model(*elements, selected=0):
+    rects = tuple(Rect(x=0, y=0, width=9, height=9, stroke=e) if isinstance(e, Stroke) else e
+                  for e in elements)
     model = Model()
     model._document = Document(
         layers=(Layer(children=rects),),
@@ -70,7 +89,7 @@ def _shown(store):
 
 def test_the_corpus_is_whole():
     assert len(CORPUS["cases"]) >= 11 and len(CORPUS["edits"]) >= 6
-    assert len(CORPUS["typed"]) >= 9 and len(CORPUS["mixed"]) >= 6
+    assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 12
 
 
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
@@ -115,7 +134,7 @@ def test_edits_one_after_another(case, wired):
     from workspace_interpreter.effects import subscribe_stroke_panel
 
     at, store = 0, _store(case["own"])
-    model = _model(*(_stroke(s) for s in case["strokes"]))
+    model = _model(*(_element(s) for s in case["strokes"]))
     if wired:
         subscribe_stroke_panel(store, lambda: Controller(model))
     sync_stroke_panel_from_selection(store, model)
@@ -136,8 +155,9 @@ def test_edits_one_after_another(case, wired):
         sync_stroke_panel_from_selection(store, model)
         if "commit" in step:
             shown = _shown(store)
-            assert [list(model.document.get_element((0, at)).stroke.dash_pattern),
-                    [shown[f] for f in LENGTHS]] == [step["dash"], step["lengths"]], step
+            after = _strokes_of(model.document.get_element((0, at)))
+            assert [[list(s.dash_pattern) for s in after], [shown[f] for f in LENGTHS]] == [
+                [step["dash"]] * len(after), step["lengths"]], step
 
 
 def test_a_write_to_the_global_alone_stays_as_written():
@@ -153,28 +173,18 @@ def test_a_write_to_the_global_alone_stays_as_written():
     assert (store.get("stroke_dash_1"), store.get("stroke_gap_1")) == (9.0, 8.0)
 
 
-#: Selected before each mixed selection: nothing of it may stay.
-BEFORE = {"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
-          "dash_align_anchors": True}
-
-
 @pytest.mark.parametrize("case", CORPUS["mixed"], ids=lambda c: c["name"])
 def test_a_selection_of_several_strokes(case):
     from document.controller import Controller
 
-    store, strokes = _store(), [_stroke(s) for s in case["strokes"]]
-    model = _model(*([] if case["text"] else strokes), _stroke(BEFORE), selected=None)
+    store, count = _store(case["own"]), len(case["strokes"])
+    model = _model(*map(_element, case["strokes"]), _stroke(BEFORE), selected=None)
     doc = model.document
-    if case["text"]:
-        text = Text(x=0, y=0, content="AB", stroke=strokes[0], tspans=tuple(
-            Tspan(id=i, content="AB"[i], stroke=s) for i, s in enumerate(strokes)))
-        doc = dataclasses.replace(doc, layers=(Layer(children=(text, *doc.layers[0].children)),))
-    count = len(doc.layers[0].children) - 1
     for picked in ([count], range(count)):
-        model._document = dataclasses.replace(doc, selection=frozenset(
+        model._document = dataclasses.replace(doc, selection=Selection(
             ElementSelection.all((0, i)) for i in picked))
         sync_stroke_panel_from_selection(store, model)
-    assert _shown(store) == {**CORPUS["own"], **case["shows"]}
+    assert _shown(store) == {**CORPUS["own"], **case["own"], **case["shows"]}
     field, value = case["commit"]
     store.set_panel(PANEL, field, value)
     apply_stroke_panel_to_selection(store, Controller(model), field)
@@ -187,6 +197,8 @@ def test_a_selection_of_several_strokes(case):
 
 def _strokes_of(elem):
     """An element's stroke, or its ranges' effective ones, one for a letter."""
+    if isinstance(elem, Group):
+        return [s for child in elem.children for s in _strokes_of(child)]
     if not isinstance(elem, Text):
         return [elem.stroke]
     return [t.effective_stroke(elem.stroke) for t in elem.tspans for _ in t.content]

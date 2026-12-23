@@ -244,7 +244,7 @@ struct StrokePanelDashes {
     /// These beside the selection of `doc`: its stroke's, and their own with no
     /// stroke selected. A text of two strokes gives what its ranges share.
     func shown(_ doc: Document) -> StrokePanelDashes {
-        if selectionEffectiveStrokes(doc).hasText, case .mixed = selectionStrokeSummary(doc) {
+        if selectionPanelStrokes(doc).rangesDiffer {
             return sharing(selectionStrokePanelSummary(doc))
         }
         return selectionStrokeForPanel(doc).map(showing) ?? self
@@ -375,8 +375,7 @@ public func strokeWithGroup(
 
 public func strokePanelLiveOverrides(model: Model) -> [String: Any] {
     let doc = model.document
-    let (_, hasText) = selectionEffectiveStrokes(doc)
-    if hasText, case .mixed = selectionStrokeSummary(doc) {
+    if selectionPanelStrokes(doc).rangesDiffer {
         let ps = selectionStrokePanelSummary(doc)
         var out: [String: Any] = [
             "weight": ps.width ?? NSNull(),
