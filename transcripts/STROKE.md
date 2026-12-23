@@ -413,7 +413,31 @@ mirrors the selection's arrowhead group, and because the field shows the
 element's true scale, committing it is a no-op instead of a silent jump.
 Syncing the display is safe precisely because the apply stays
 field-scoped — a truthful display of one attribute cannot leak the
-others onto the element. The link-scale chain button stays panel-state
+others onto the element.
+
+The **miter limit**, the **alignment** and the **dash family** follow the
+same rule. The dash family needs it most, because a dash edit writes the
+whole pattern (the table below): with a rect dashed `3 1` selected and a
+panel that showed its own unticked box, committing a gap of 5 took the
+dashes away. So:
+
+- With an element selected that has a stroke, `miter_limit`,
+  `align_stroke`, `dashed` and `dash_align_anchors` show that stroke's.
+- When the stroke is dashed, the six dash and gap fields show its
+  pattern, and a pair it does not have is empty. A pattern with an odd
+  number of lengths is shown as it is painted, going round twice: `5` is
+  `5 5`, and `5 3 1` is `5 3 1 5 3 1`.
+- When the stroke is not dashed, the box is unticked and the six fields
+  keep the panel's own lengths. Those are what ticking the box gives.
+- A dash edit takes the fields that the user did not touch **as the panel
+  shows them**, never from what the panel had stored before. This holds
+  for the Dashed Line box as well: it writes the opposite of what it
+  shows, so the first click on a dashed selection takes the dashes away.
+
+`test_fixtures/stroke_apply/panel_display.json` holds the cases, for the
+display and for the edit after it.
+
+The link-scale chain button stays panel-state
 (it is a UI-only flag, not an element attribute). The read seams are the
 per-port live overrides: Rust `build_live_panel_overrides`
 (`workspace/dock_panel.rs`), Swift `strokePanelLiveOverrides`

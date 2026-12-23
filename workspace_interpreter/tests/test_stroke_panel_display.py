@@ -1,0 +1,99 @@
+"""The Stroke panel shows the selected element's miter limit, alignment and
+dash family, and an edit of one dash field keeps the others as shown. The
+cases are shared: ``test_fixtures/stroke_apply/panel_display.json``."""
+
+import json
+import os
+import sys
+
+import pytest
+
+_ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+sys.path.insert(0, os.path.join(_ROOT, "jas"))
+
+from document.document import Document, ElementSelection  # noqa: E402
+from document.model import Model  # noqa: E402
+from geometry.element import Color, Layer, Rect, Stroke, StrokeAlign  # noqa: E402
+
+from workspace_interpreter.effects import (  # noqa: E402
+    apply_stroke_panel_to_selection,
+    sync_stroke_panel_from_selection,
+)
+from workspace_interpreter.state_store import StateStore  # noqa: E402
+
+PANEL = "stroke_panel_content"
+GLOBAL = {"align_stroke": "stroke_align"}
+
+with open(os.path.join(_ROOT, "test_fixtures", "stroke_apply", "panel_display.json"),
+          encoding="utf-8") as f:
+    CORPUS = json.load(f)
+
+
+def _stroke(spec):
+    known = {"miter_limit", "align", "dash", "dash_align_anchors"}
+    assert set(spec) <= known, spec
+    return Stroke(
+        color=Color.from_hex("#ff0000"), width=2.0,
+        miter_limit=spec.get("miter_limit", 10.0),
+        align=StrokeAlign(spec.get("align", "center")),
+        dash_pattern=tuple(spec.get("dash", ())),
+        dash_align_anchors=spec.get("dash_align_anchors", False))
+
+
+def _model(*strokes, selected=0):
+    rects = tuple(Rect(x=0, y=0, width=9, height=9, stroke=s) for s in strokes)
+    model = Model()
+    model._document = Document(
+        layers=(Layer(children=rects),),
+        selection=frozenset() if selected is None
+        else frozenset({ElementSelection.all((0, selected))}))
+    return model
+
+
+def _store():
+    store = StateStore()
+    store.init_panel(PANEL, dict(CORPUS["own"]))
+    for field, value in CORPUS["own"].items():
+        store.set(GLOBAL.get(field, "stroke_" + field), value)
+    return store
+
+
+def _shown(store):
+    return {field: store.get_panel(PANEL, field) for field in CORPUS["own"]}
+
+
+def test_the_corpus_is_whole():
+    assert len(CORPUS["cases"]) >= 11 and len(CORPUS["edits"]) >= 6
+
+
+@pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
+def test_the_panel_shows_the_selections_stroke(case):
+    store = _store()
+    sync_stroke_panel_from_selection(store, _model(_stroke(case["stroke"])))
+    assert _shown(store) == {**CORPUS["own"], **case["shows"]}
+
+
+@pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
+def test_nothing_of_one_element_stays_for_the_next(case):
+    store = _store()
+    strokes = (_stroke(case["stroke"]), _stroke({}))
+    sync_stroke_panel_from_selection(store, _model(*strokes))
+    sync_stroke_panel_from_selection(store, _model(*strokes, selected=1))
+    assert _shown(store) == CORPUS["own"]
+    sync_stroke_panel_from_selection(store, _model(*strokes))
+    sync_stroke_panel_from_selection(store, _model(*strokes, selected=None))
+    assert _shown(store) == CORPUS["own"]
+
+
+@pytest.mark.parametrize("edit", CORPUS["edits"], ids=lambda c: c["name"])
+def test_an_edit_of_one_dash_field_keeps_the_others(edit):
+    from document.controller import Controller
+
+    store, model = _store(), _model(_stroke(edit["stroke"]))
+    sync_stroke_panel_from_selection(store, model)
+    field, value = edit["commit"]
+    store.set_panel(PANEL, field, value)
+    apply_stroke_panel_to_selection(store, Controller(model), field)
+    got = model.document.get_element((0, 0)).stroke
+    assert list(got.dash_pattern) == edit["dash"]
+    assert got.dash_align_anchors is edit["dash_align_anchors"]

@@ -1,0 +1,25 @@
+{
+  "_doc": "What the Stroke panel SHOWS of the selected element (transcripts/STROKE.md, 'The display side has its own rule'): the miter limit, the alignment and the dash family, each beside panel values of its own that differ. `own` is what the panel holds before the element is selected. A case's `stroke` is the element's, `shows` is the panel's fields once it is selected; a field left out of `shows` keeps `own`. `edits` begin from the same selection: `commit` is the one field the user commits, as [field, value], and `dash` and `dash_align_anchors` are the element's afterwards. An edit writes the whole dash pattern, so the fields beside the edited one must be the element's, which is what the panel shows, and never `own`.",
+  "own": {"miter_limit": 10.0, "align_stroke": "center", "dashed": false, "dash_1": 12.0, "gap_1": 12.0, "dash_2": null, "gap_2": null, "dash_3": null, "gap_3": null, "dash_align_anchors": false},
+  "cases": [
+    {"name": "miter_limit", "stroke": {"miter_limit": 4.0}, "shows": {"miter_limit": 4.0}},
+    {"name": "align_inside", "stroke": {"align": "inside"}, "shows": {"align_stroke": "inside"}},
+    {"name": "align_outside", "stroke": {"align": "outside"}, "shows": {"align_stroke": "outside"}},
+    {"name": "one_pair", "stroke": {"dash": [3.0, 1.0]}, "shows": {"dashed": true, "dash_1": 3.0, "gap_1": 1.0}},
+    {"name": "two_pairs", "stroke": {"dash": [3.0, 1.0, 5.0, 2.0]}, "shows": {"dashed": true, "dash_1": 3.0, "gap_1": 1.0, "dash_2": 5.0, "gap_2": 2.0}},
+    {"name": "three_pairs", "stroke": {"dash": [3.0, 1.0, 5.0, 2.0, 7.0, 4.0]}, "shows": {"dashed": true, "dash_1": 3.0, "gap_1": 1.0, "dash_2": 5.0, "gap_2": 2.0, "dash_3": 7.0, "gap_3": 4.0}},
+    {"name": "one_length_is_its_own_gap", "stroke": {"dash": [5.0]}, "shows": {"dashed": true, "dash_1": 5.0, "gap_1": 5.0}},
+    {"name": "three_lengths_go_round_twice", "stroke": {"dash": [5.0, 3.0, 1.0]}, "shows": {"dashed": true, "dash_1": 5.0, "gap_1": 3.0, "dash_2": 1.0, "gap_2": 5.0, "dash_3": 3.0, "gap_3": 1.0}},
+    {"name": "a_zero_dash_is_shown", "stroke": {"dash": [0.0, 6.0]}, "shows": {"dashed": true, "dash_1": 0.0, "gap_1": 6.0}},
+    {"name": "dashes_on_the_anchors", "stroke": {"dash": [3.0, 1.0], "dash_align_anchors": true}, "shows": {"dashed": true, "dash_1": 3.0, "gap_1": 1.0, "dash_align_anchors": true}},
+    {"name": "a_plain_stroke_keeps_the_panels_lengths", "stroke": {}, "shows": {}}
+  ],
+  "edits": [
+    {"name": "a_gap_keeps_its_dash", "stroke": {"dash": [3.0, 1.0]}, "commit": ["gap_1", 5.0], "dash": [3.0, 5.0], "dash_align_anchors": false},
+    {"name": "a_dash_keeps_the_second_pair", "stroke": {"dash": [3.0, 1.0, 5.0, 2.0]}, "commit": ["dash_1", 9.0], "dash": [9.0, 1.0, 5.0, 2.0], "dash_align_anchors": false},
+    {"name": "the_anchors_keep_the_dashes", "stroke": {"dash": [3.0, 1.0]}, "commit": ["dash_align_anchors", true], "dash": [3.0, 1.0], "dash_align_anchors": true},
+    {"name": "a_gap_keeps_the_anchors", "stroke": {"dash": [3.0, 1.0], "dash_align_anchors": true}, "commit": ["gap_1", 5.0], "dash": [3.0, 5.0], "dash_align_anchors": true},
+    {"name": "the_first_click_undashes", "stroke": {"dash": [3.0, 1.0]}, "commit": ["dashed", false], "dash": [], "dash_align_anchors": false},
+    {"name": "a_plain_stroke_takes_the_panels_lengths", "stroke": {}, "commit": ["dashed", true], "dash": [12.0, 12.0], "dash_align_anchors": false}
+  ]
+}

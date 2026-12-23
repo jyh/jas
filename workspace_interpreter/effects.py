@@ -2653,7 +2653,28 @@ _STROKE_PANEL_OWN_FIELDS = {
     "miter_limit": "stroke_miter_limit",
     "align_stroke": "stroke_align",
     "dashed": "stroke_dashed",
+    "dash_1": "stroke_dash_1",
+    "gap_1": "stroke_gap_1",
+    "dash_2": "stroke_dash_2",
+    "gap_2": "stroke_gap_2",
+    "dash_3": "stroke_dash_3",
+    "gap_3": "stroke_gap_3",
+    "dash_align_anchors": "stroke_dash_align_anchors",
 }
+
+#: The dash fields in the order of the pattern. The last four may be empty.
+_STROKE_PANEL_DASHES = ("dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3")
+
+
+def _dash_fields(pattern) -> dict:
+    """The six dash fields that show a dash pattern. An odd list goes round
+    twice, as it is painted (``5 3 1`` is ``5 3 1 5 3 1``); a pair the pattern
+    does not have is empty."""
+    lengths = [float(v) for v in pattern]
+    if len(lengths) % 2:
+        lengths *= 2
+    lengths = (lengths + [None] * 6)[:6]
+    return dict(zip(_STROKE_PANEL_DASHES, lengths))
 
 
 def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
@@ -2721,13 +2742,33 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
                 elem = None
             if elem is not None:
                 stroke = getattr(elem, "stroke", None)
-    # A text of two strokes, selected before, left these as ITS ranges have
-    # them. This store lasts from one selection to the next (the ports build
-    # the panel anew each time), so the panel's own values are put back.
+    # What was selected before left these as ITS stroke has them. This store
+    # lasts from one selection to the next (the ports build the panel anew
+    # each time), so the panel's own values are put back first.
     for field, bound in _STROKE_PANEL_OWN_FIELDS.items():
         own = store.get(bound)
-        if own is not None:
+        if own is not None or field in _STROKE_PANEL_DASHES[2:]:
             store.set_panel("stroke_panel_content", field, own)
+    # The miter limit, the alignment and the dash family are the selection's
+    # too (row 766). A dash edit writes the WHOLE pattern from these fields, so
+    # one that showed the panel's own beside the edited one would erase the
+    # element's. A stroke with no dashes keeps the panel's own lengths: they
+    # are what ticking the box gives it.
+    if stroke is not None:
+        shown = {}
+        if getattr(stroke, "miter_limit", None) is not None:
+            shown["miter_limit"] = float(stroke.miter_limit)
+        if getattr(stroke, "align", None) is not None:
+            shown["align_stroke"] = getattr(stroke.align, "value", "center")
+        pattern = getattr(stroke, "dash_pattern", None)
+        if pattern is not None:
+            shown["dashed"] = bool(pattern)
+            shown["dash_align_anchors"] = bool(
+                getattr(stroke, "dash_align_anchors", False))
+            if pattern:
+                shown.update(_dash_fields(pattern))
+        for field, value in shown.items():
+            store.set_panel("stroke_panel_content", field, value)
     if stroke is None:
         stroke = getattr(model, "default_stroke", None)
     width = stroke.width if stroke is not None else 1.0
