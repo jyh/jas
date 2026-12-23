@@ -1280,6 +1280,56 @@
       "name": "letter_spacing_em_css_style_tspan_other_size",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><style>text{letter-spacing:.2em}</style><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\">AA<tspan font-size=\"40\">BB</tspan></text></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">AA<tspan font-size=\"40\" letter-spacing=\"4\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_other_size_percent_spacing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"20%\">AA<a font-size=\"40\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">AA<tspan font-size=\"40\" letter-spacing=\"8\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_own_percent_spacing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"20%\">AA<a font-size=\"40\" letter-spacing=\"10%\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" letter-spacing=\"4\">AA<tspan font-size=\"40\" letter-spacing=\"4\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_fill_and_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<a href=\"#x\" fill=\"red\" fill-opacity=\"0.5\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<tspan fill=\"red\" fill-opacity=\"0.5\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_font_weight_and_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<a href=\"#x\" font-weight=\"bold\" font-style=\"italic\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<tspan font-weight=\"bold\" font-style=\"italic\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_font_family_and_decoration",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<a href=\"#x\" font-family=\"Times\" text-decoration=\"underline\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<tspan font-family=\"Times\" text-decoration=\"underline\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_baseline_shift",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<a href=\"#x\" baseline-shift=\"super\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<tspan baseline-shift=\"super\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_inline_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<a href=\"#x\" style=\"font-size:40px;font-weight:bold;fill:red\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<tspan font-size=\"40\" font-weight=\"bold\" fill=\"red\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_wrapping_tspan",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<a href=\"#x\" font-size=\"40\"><tspan font-weight=\"bold\">BB</tspan></a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<tspan font-size=\"40\" font-weight=\"bold\">BB</tspan></text></svg>"
+    },
+    {
+      "name": "link_in_text_plain_href_only",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<a href=\"#x\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AABB</text></svg>"
+    },
+    {
+      "name": "link_in_text_ignores_x_position",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AA<a href=\"#x\" x=\"100\">BB</a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 100\" width=\"400\" height=\"100\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"20\" >AABB</text></svg>"
     }
   ]
 }
