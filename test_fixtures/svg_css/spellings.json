@@ -1430,6 +1430,26 @@
       "name": "gradient_with_no_stops_a_flat_transform_and_no_such_id_fill_a_text",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"130\"><defs><linearGradient id=\"z\"/><linearGradient id=\"one\" gradientTransform=\"matrix(1 2 2 4 0 0)\"><stop offset=\"0.5\" stop-color=\"#00aa00\"/></linearGradient></defs><text x=\"5\" y=\"25\" font-size=\"24\" font-family=\"Helvetica\" fill=\"url(#z) lime\">HE</text><text x=\"5\" y=\"50\" font-size=\"24\" font-family=\"Helvetica\" fill=\"url(#one) lime\">HE</text><text x=\"5\" y=\"75\" font-size=\"24\" font-family=\"Helvetica\" fill=\"url(#one)\">HE</text><text x=\"5\" y=\"100\" font-size=\"24\" font-family=\"Helvetica\" fill=\"url(#nobody) lime\">HE</text><text x=\"5\" y=\"125\" font-size=\"24\" font-family=\"Helvetica\" fill=\"url(#z)\">HE</text></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"130\"><text x=\"5\" y=\"25\" font-size=\"24\" font-family=\"Helvetica\" fill=\"none\">HE</text><text x=\"5\" y=\"50\" font-size=\"24\" font-family=\"Helvetica\" fill=\"lime\">HE</text><text x=\"5\" y=\"75\" font-size=\"24\" font-family=\"Helvetica\" fill=\"none\">HE</text><text x=\"5\" y=\"100\" font-size=\"24\" font-family=\"Helvetica\" fill=\"lime\">HE</text><text x=\"5\" y=\"125\" font-size=\"24\" font-family=\"Helvetica\" fill=\"none\">HE</text></svg>"
+    },
+    {
+      "name": "tspan_empty_or_singular_gradient_paints_none_not_parent_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"50\"><defs><linearGradient id=\"g0\"/><linearGradient id=\"gs\" gradientTransform=\"scale(0)\"><stop offset=\"0.5\" stop-color=\"#00aa00\"/></linearGradient></defs><text x=\"4\" y=\"34\" font-size=\"24\" fill=\"#ff0000\">H<tspan fill=\"url(#g0)\">E</tspan><tspan fill=\"url(#gs)\">L</tspan><tspan fill=\"url(#nope)\">P</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"50\"><text x=\"4\" y=\"34\" font-size=\"24\" fill=\"#ff0000\">H<tspan fill=\"none\">E</tspan><tspan fill=\"none\">L</tspan><tspan fill=\"none\">P</tspan></text></svg>"
+    },
+    {
+      "name": "stop_opacity_percent_attribute_and_hsl_stop_precision",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"50\"><defs><linearGradient id=\"g1\"><stop offset=\"0\" stop-color=\"#00aa00\" stop-opacity=\"50%\"/></linearGradient><linearGradient id=\"g2\"><stop offset=\"0\" stop-color=\"hsl(40,90%,50%)\"/></linearGradient></defs><rect x=\"5\" y=\"5\" width=\"30\" height=\"30\" fill=\"url(#g1)\"/><rect x=\"45\" y=\"5\" width=\"30\" height=\"30\" fill=\"url(#g2)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"50\"><rect x=\"5\" y=\"5\" width=\"30\" height=\"30\" fill=\"#00aa00\" fill-opacity=\"0.5\"/><rect x=\"45\" y=\"5\" width=\"30\" height=\"30\" fill=\"hsl(40,90%,50%)\"/></svg>"
+    },
+    {
+      "name": "url_fallback_currentcolor_on_fill_stroke_and_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"60\" color=\"#aa00aa\"><defs><linearGradient id=\"gs\" gradientTransform=\"scale(0)\"><stop offset=\"0.5\" stop-color=\"#00aa00\"/></linearGradient></defs><rect x=\"5\" y=\"5\" width=\"25\" height=\"25\" fill=\"url(#gs) currentColor\"/><rect x=\"35\" y=\"5\" width=\"25\" height=\"25\" fill=\"none\" stroke=\"url(#gs) currentColor\" stroke-width=\"4\"/><rect x=\"65\" y=\"5\" width=\"25\" height=\"25\" fill=\"url(#nope) currentColor\"/><rect x=\"95\" y=\"5\" width=\"25\" height=\"25\" fill=\"none\" stroke=\"url(#nope) currentColor\" stroke-width=\"4\"/><text x=\"130\" y=\"30\" font-size=\"24\" fill=\"url(#nope) currentColor\">A</text><text x=\"160\" y=\"30\" font-size=\"24\" fill=\"url(#gs) currentColor\">B</text><text x=\"190\" y=\"30\" font-size=\"24\" fill=\"none\" stroke=\"url(#gs) currentColor\" stroke-width=\"2\">C</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"60\"><rect x=\"5\" y=\"5\" width=\"25\" height=\"25\" fill=\"#aa00aa\"/><rect x=\"35\" y=\"5\" width=\"25\" height=\"25\" fill=\"none\" stroke=\"#aa00aa\" stroke-width=\"4\"/><rect x=\"65\" y=\"5\" width=\"25\" height=\"25\" fill=\"#aa00aa\"/><rect x=\"95\" y=\"5\" width=\"25\" height=\"25\" fill=\"none\" stroke=\"#aa00aa\" stroke-width=\"4\"/><text x=\"130\" y=\"30\" font-size=\"24\" fill=\"#aa00aa\">A</text><text x=\"160\" y=\"30\" font-size=\"24\" fill=\"#aa00aa\">B</text><text x=\"190\" y=\"30\" font-size=\"24\" fill=\"none\" stroke=\"#aa00aa\" stroke-width=\"2\">C</text></svg>"
+    },
+    {
+      "name": "text_stroke_multi_stop_ramp_takes_first_stop_color",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"50\"><defs><linearGradient id=\"gr\"><stop offset=\"0\" stop-color=\"#00aa00\" stop-opacity=\"50%\"/><stop offset=\"1\" stop-color=\"#0000ff\"/></linearGradient></defs><text x=\"5\" y=\"30\" font-size=\"24\" fill=\"none\" stroke=\"url(#gr)\" stroke-width=\"2\">Hi</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"50\"><text x=\"5\" y=\"30\" font-size=\"24\" fill=\"none\" stroke=\"#00aa00\" stroke-opacity=\"0.5\" stroke-width=\"2\">Hi</text></svg>"
     }
   ]
 }
