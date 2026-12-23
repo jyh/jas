@@ -5950,6 +5950,11 @@ def _parse_css_translate_prop(
     return (True, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0])
 
 
+def _parse_css_turn(raw: str) -> float | None:
+    """The angle of the `rotate` property, which takes no bare 0, unlike `rotate()`."""
+    return None if _parse_svg_number_strict(raw) is not None else _parse_css_angle_deg(raw)
+
+
 def _parse_css_rotate_prop(val: str) -> tuple[bool, list[float] | None]:
     """Parse CSS Transforms 2 `rotate` property into a 4x4 column-major matrix."""
     s = _trim_svg_ws(val)
@@ -5960,7 +5965,7 @@ def _parse_css_rotate_prop(val: str) -> tuple[bool, list[float] | None]:
         return (True, None)
     toks = _split_top_level_ws(s)
     if len(toks) == 1:
-        deg = _parse_css_angle_deg(toks[0])
+        deg = _parse_css_turn(toks[0])
         if deg is None:
             return (False, None)
         return (True, _m4_rotate3d(0.0, 0.0, 1.0, deg))
@@ -5968,27 +5973,27 @@ def _parse_css_rotate_prop(val: str) -> tuple[bool, list[float] | None]:
         axes = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
         t0, t1 = toks[0].lower(), toks[1].lower()
         if t0 in axes:
-            deg = _parse_css_angle_deg(toks[1])
+            deg = _parse_css_turn(toks[1])
             if deg is None:
                 return (False, None)
             ax, ay, az = axes[t0]
             return (True, _m4_rotate3d(ax, ay, az, deg))
         if t1 in axes:
-            deg = _parse_css_angle_deg(toks[0])
+            deg = _parse_css_turn(toks[0])
             if deg is None:
                 return (False, None)
             ax, ay, az = axes[t1]
             return (True, _m4_rotate3d(ax, ay, az, deg))
         return (False, None)
     if len(toks) == 4:
-        deg = _parse_css_angle_deg(toks[3])
+        deg = _parse_css_turn(toks[3])
         if deg is not None:
             rx = _parse_css_number_arg(toks[0])
             ry = _parse_css_number_arg(toks[1])
             rz = _parse_css_number_arg(toks[2])
             if rx is not None and ry is not None and rz is not None:
                 return (True, _m4_rotate3d(rx, ry, rz, deg))
-        deg = _parse_css_angle_deg(toks[0])
+        deg = _parse_css_turn(toks[0])
         if deg is not None:
             rx = _parse_css_number_arg(toks[1])
             ry = _parse_css_number_arg(toks[2])

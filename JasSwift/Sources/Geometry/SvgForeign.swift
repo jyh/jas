@@ -1733,6 +1733,11 @@ private func parseCssTranslateProp(_ val: String, _ refW: Double, _ refH: Double
     return .matrix([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0])
 }
 
+/// The angle of the `rotate` property, which takes no bare 0, unlike `rotate()`.
+private func parseCssTurn(_ raw: String) -> Double? {
+    parseSvgNumberStrict(raw) != nil ? nil : parseCssAngleDeg(raw)
+}
+
 private func parseCssRotateProp(_ val: String) -> CssPropMatrix? {
     let s = trimSvgWs(val)
     if s.isEmpty { return nil }
@@ -1745,7 +1750,7 @@ private func parseCssRotateProp(_ val: String) -> CssPropMatrix? {
     guard let toks = splitTopLevelWs(s) else { return nil }
     switch toks.count {
     case 1:
-        guard let deg = parseCssAngleDeg(toks[0]) else { return nil }
+        guard let deg = parseCssTurn(toks[0]) else { return nil }
         return .matrix(m4Rotate3d(0.0, 0.0, 1.0, deg))
     case 2:
         func axis(_ t: String) -> (Double, Double, Double)? {
@@ -1757,21 +1762,21 @@ private func parseCssRotateProp(_ val: String) -> CssPropMatrix? {
             default: return nil
             }
         }
-        if let (ax, ay, az) = axis(toks[0]), let deg = parseCssAngleDeg(toks[1]) {
+        if let (ax, ay, az) = axis(toks[0]), let deg = parseCssTurn(toks[1]) {
             return .matrix(m4Rotate3d(ax, ay, az, deg))
         }
-        if let (ax, ay, az) = axis(toks[1]), let deg = parseCssAngleDeg(toks[0]) {
+        if let (ax, ay, az) = axis(toks[1]), let deg = parseCssTurn(toks[0]) {
             return .matrix(m4Rotate3d(ax, ay, az, deg))
         }
         return nil
     case 4:
-        if let deg = parseCssAngleDeg(toks[3]),
+        if let deg = parseCssTurn(toks[3]),
            let rx = parseCssNumberArg(toks[0]),
            let ry = parseCssNumberArg(toks[1]),
            let rz = parseCssNumberArg(toks[2]) {
             return .matrix(m4Rotate3d(rx, ry, rz, deg))
         }
-        if let deg = parseCssAngleDeg(toks[0]),
+        if let deg = parseCssTurn(toks[0]),
            let rx = parseCssNumberArg(toks[1]),
            let ry = parseCssNumberArg(toks[2]),
            let rz = parseCssNumberArg(toks[3]) {

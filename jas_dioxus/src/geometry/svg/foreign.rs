@@ -1848,6 +1848,11 @@ fn parse_css_translate_prop(
     Some(Some([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0]))
 }
 
+/// The angle of the `rotate` property, which takes no bare 0, unlike `rotate()`.
+fn parse_css_turn(raw: &str) -> Option<f64> {
+    if parse_svg_number_strict(raw).is_some() { None } else { parse_css_angle_deg(raw) }
+}
+
 fn parse_css_rotate_prop(val: &str) -> Option<Option<[f64; 16]>> {
     let s = trim_svg_ws(val);
     if s.is_empty() { return None; }
@@ -1857,7 +1862,7 @@ fn parse_css_rotate_prop(val: &str) -> Option<Option<[f64; 16]>> {
     let toks = split_top_level_ws(s)?;
     match toks.len() {
         1 => {
-            let deg = parse_css_angle_deg(toks[0])?;
+            let deg = parse_css_turn(toks[0])?;
             Some(Some(m4_rotate3d(0.0, 0.0, 1.0, deg)))
         }
         2 => {
@@ -1871,17 +1876,17 @@ fn parse_css_rotate_prop(val: &str) -> Option<Option<[f64; 16]>> {
                 }
             };
             if let Some((ax, ay, az)) = axis(toks[0]) {
-                let deg = parse_css_angle_deg(toks[1])?;
+                let deg = parse_css_turn(toks[1])?;
                 return Some(Some(m4_rotate3d(ax, ay, az, deg)));
             }
             if let Some((ax, ay, az)) = axis(toks[1]) {
-                let deg = parse_css_angle_deg(toks[0])?;
+                let deg = parse_css_turn(toks[0])?;
                 return Some(Some(m4_rotate3d(ax, ay, az, deg)));
             }
             None
         }
         4 => {
-            if let Some(deg) = parse_css_angle_deg(toks[3]) {
+            if let Some(deg) = parse_css_turn(toks[3]) {
                 if let (Some(rx), Some(ry), Some(rz)) = (
                     parse_css_number_arg(toks[0]),
                     parse_css_number_arg(toks[1]),
@@ -1890,7 +1895,7 @@ fn parse_css_rotate_prop(val: &str) -> Option<Option<[f64; 16]>> {
                     return Some(Some(m4_rotate3d(rx, ry, rz, deg)));
                 }
             }
-            if let Some(deg) = parse_css_angle_deg(toks[0]) {
+            if let Some(deg) = parse_css_turn(toks[0]) {
                 if let (Some(rx), Some(ry), Some(rz)) = (
                     parse_css_number_arg(toks[1]),
                     parse_css_number_arg(toks[2]),
