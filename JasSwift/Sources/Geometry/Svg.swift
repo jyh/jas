@@ -6356,7 +6356,8 @@ private func parseSelectorExt(
     allowLeadingCombinator: Bool = false,
     depth: Int = 0,
     inHas: Bool = false,
-    inIsOrHas: Bool = false
+    inIsOrHas: Bool = false,
+    forbidPseudoElem: Bool = false
 ) -> (steps: [CssStep], weight: Int, lead: CssComb)? {
     if depth > 16 { return nil }
     let s = trimSvgWs(sel)
@@ -6452,7 +6453,7 @@ private func parseSelectorExt(
                 step.attrs.append(am); weight += 1_000; i = nxt
             } else if c == ":" {
                 if i + 1 < n && scalars[i + 1] == ":" {
-                    if depth > 0 { return nil }
+                    if forbidPseudoElem { return nil }
                     guard let (pname, nxt) = cssParseIdentAt(scalars, i + 2) else { return nil }
                     let plowPe = cssAsciiLower(pname)
                     if nxt < n && scalars[nxt] == "(" {
@@ -6481,7 +6482,7 @@ private func parseSelectorExt(
                         var arms: [[CssStep]] = []
                         var maxW = 0
                         for arm in splitCssSelectorList(arg) {
-                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: inIsOrHas) else { return nil }
+                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: inIsOrHas, forbidPseudoElem: true) else { return nil }
                             arms.append(p.steps)
                             if p.weight > maxW { maxW = p.weight }
                         }
@@ -6492,7 +6493,7 @@ private func parseSelectorExt(
                         var arms: [[CssStep]] = []
                         var maxW = 0
                         for arm in splitCssSelectorList(arg) {
-                            if let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: true) {
+                            if let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: true, forbidPseudoElem: true) {
                                 arms.append(p.steps)
                                 if p.weight > maxW { maxW = p.weight }
                             }
@@ -6502,7 +6503,7 @@ private func parseSelectorExt(
                     case "-webkit-any":
                         var arms: [[CssStep]] = []
                         for arm in splitCssSelectorList(arg) {
-                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: true, inIsOrHas: inIsOrHas),
+                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: true, inIsOrHas: inIsOrHas, forbidPseudoElem: true),
                                   p.steps.count == 1 else { return nil }
                             arms.append(p.steps)
                         }
@@ -6514,7 +6515,7 @@ private func parseSelectorExt(
                         var rel: [(CssComb, [CssStep])] = []
                         var maxW = 0
                         for arm in splitCssSelectorList(arg) {
-                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, allowLeadingCombinator: true, depth: depth + 1, inHas: true, inIsOrHas: true) else { return nil }
+                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, allowLeadingCombinator: true, depth: depth + 1, inHas: true, inIsOrHas: true, forbidPseudoElem: true) else { return nil }
                             rel.append((p.lead, p.steps))
                             if p.weight > maxW { maxW = p.weight }
                         }
@@ -6530,7 +6531,7 @@ private func parseSelectorExt(
                         if let ofS = ofRaw {
                             var list: [[CssStep]] = []
                             for arm in splitCssSelectorList(ofS) {
-                                guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: inIsOrHas) else { return nil }
+                                guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: inIsOrHas, forbidPseudoElem: forbidPseudoElem) else { return nil }
                                 list.append(p.steps)
                                 if p.weight > ofW { ofW = p.weight }
                             }
@@ -6565,7 +6566,7 @@ private func parseSelectorExt(
                         }
                         weight += 1_000
                     case "host", "host-context":
-                        guard let p = parseSelectorExt(arg, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: true, inIsOrHas: inIsOrHas),
+                        guard let p = parseSelectorExt(arg, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: true, inIsOrHas: inIsOrHas, forbidPseudoElem: true),
                               p.steps.count == 1 else { return nil }
                         step.pseudos.append(.neverMatch)
                         weight += 1_000 + p.weight
@@ -6596,7 +6597,7 @@ private func parseSelectorExt(
                     default:
                         if isStaticFalseCssPseudoClass(plow) {
                             step.pseudos.append(.neverMatch); weight += 1_000
-                        } else if depth == 0 && isLegacySingleColonPseudoElement(plow) {
+                        } else if !forbidPseudoElem && isLegacySingleColonPseudoElement(plow) {
                             step.pseudos.append(.neverMatch)
                             weight += 1
                             sawPseudoElem = true

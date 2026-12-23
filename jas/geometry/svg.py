@@ -7124,6 +7124,7 @@ def _parse_css_selector(
     depth: int = 0,
     in_has: bool = False,
     in_is_or_has: bool = False,
+    forbid_pseudo_elem: bool = False,
 ) -> tuple[list[dict], int, str] | None:
     """Parse one CSS selector into `(steps, specificity_weight, leading_combinator)`.
     Mirrors Rust `parse_selector` and Swift `parseSelector`."""
@@ -7260,7 +7261,7 @@ def _parse_css_selector(
                 weight += 1_000
             elif c == ":":
                 if i + 1 < n and s[i + 1] == ":":
-                    if depth > 0:
+                    if forbid_pseudo_elem:
                         return None
                     pp = _css_parse_ident_at(s, i + 2)
                     if pp is None:
@@ -7298,7 +7299,7 @@ def _parse_css_selector(
                         parsed_arms = []
                         max_w = 0
                         for arm in arms:
-                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=in_is_or_has)
+                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=in_is_or_has, forbid_pseudo_elem=True)
                             if p_arm is None:
                                 return None
                             parsed_arms.append(p_arm[0])
@@ -7311,7 +7312,7 @@ def _parse_css_selector(
                         parsed_arms = []
                         max_w = 0
                         for arm in arms:
-                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=True)
+                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=True, forbid_pseudo_elem=True)
                             if p_arm is not None:
                                 parsed_arms.append(p_arm[0])
                                 if p_arm[1] > max_w:
@@ -7323,7 +7324,7 @@ def _parse_css_selector(
                         arms = _split_css_selector_list(arg)
                         parsed_arms = []
                         for arm in arms:
-                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=True, in_is_or_has=in_is_or_has)
+                            p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=True, in_is_or_has=in_is_or_has, forbid_pseudo_elem=True)
                             if p_arm is None or len(p_arm[0]) != 1:
                                 return None
                             parsed_arms.append(p_arm[0])
@@ -7336,7 +7337,7 @@ def _parse_css_selector(
                         parsed_rel = []
                         max_w = 0
                         for arm in arms:
-                            p_arm = _parse_css_selector(arm, ns_map, allow_leading_combinator=True, depth=depth + 1, in_has=True, in_is_or_has=True)
+                            p_arm = _parse_css_selector(arm, ns_map, allow_leading_combinator=True, depth=depth + 1, in_has=True, in_is_or_has=True, forbid_pseudo_elem=True)
                             if p_arm is None:
                                 return None
                             parsed_rel.append((p_arm[2], p_arm[0]))
@@ -7354,7 +7355,7 @@ def _parse_css_selector(
                         if of_raw is not None:
                             of_sels = []
                             for arm in _split_css_selector_list(of_raw):
-                                p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=in_is_or_has)
+                                p_arm = _parse_css_selector(arm, ns_map, depth=depth + 1, in_has=in_has, in_is_or_has=in_is_or_has, forbid_pseudo_elem=forbid_pseudo_elem)
                                 if p_arm is None:
                                     return None
                                 of_sels.append(p_arm[0])
@@ -7388,7 +7389,7 @@ def _parse_css_selector(
                             pseudos.append(("never",))
                         weight += 1_000
                     elif plow in ("host", "host-context"):
-                        p_arm = _parse_css_selector(arg, ns_map, depth=depth + 1, in_has=True, in_is_or_has=in_is_or_has)
+                        p_arm = _parse_css_selector(arg, ns_map, depth=depth + 1, in_has=True, in_is_or_has=in_is_or_has, forbid_pseudo_elem=True)
                         if p_arm is None or len(p_arm[0]) != 1:
                             return None
                         pseudos.append(("never",))
@@ -7420,7 +7421,7 @@ def _parse_css_selector(
                     elif plow in _CSS_STATIC_FALSE_PSEUDO_CLASSES:
                         pseudos.append(("never",))
                         weight += 1_000
-                    elif plow in _CSS_LEGACY_SINGLE_COLON_PSEUDO_ELEMENTS and depth == 0:
+                    elif plow in _CSS_LEGACY_SINGLE_COLON_PSEUDO_ELEMENTS and not forbid_pseudo_elem:
                         pseudos.append(("never",))
                         weight += 1
                         saw_pseudo_elem = True
