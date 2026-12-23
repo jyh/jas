@@ -911,31 +911,37 @@ fn walk_measurer(face: &crate::algorithms::text_runs::RunFace) -> Option<Box<dyn
 fn emit_text_on_path(p: &mut dyn Painter, e: &crate::geometry::element::TextPathElem, eff: f64) {
     let has_any_stroke = e.stroke.is_some()
         || e.tspans.iter().any(|t| matches!(t.stroke, Some(crate::geometry::tspan::TspanStroke::Paint(_))));
-    if e.fill.is_none() && !has_any_stroke { return }
+    let has_any_fill = e.fill.is_some()
+        || e.tspans.iter().any(|t| matches!(t.fill, Some(crate::geometry::tspan::TspanFill::Paint(_))));
+    if !has_any_fill && !has_any_stroke { return }
     let Some(letters) = crate::algorithms::text_runs::along_path(e, &walk_measurer) else { return };
     for l in letters {
         let ts = &e.tspans[l.tspan];
-        let rs = ts.effective_stroke(&e.stroke);
-        let deco_stroke = if ts.text_decoration.is_some() { rs.as_ref() } else { e.stroke.as_ref() };
+        let (rf, rs) = (ts.effective_fill(&e.fill), ts.effective_stroke(&e.stroke));
+        let (deco_fill, deco_stroke) = if ts.text_decoration.is_some() {
+            (rf.as_ref(), rs.as_ref())
+        } else {
+            (e.fill.as_ref(), e.stroke.as_ref())
+        };
         let (sin, cos) = l.angle.sin_cos();
         let (font, size) = walk_font(&l.face);
         let x = -l.width / 2.0;
         p.push_state(super::Transform { a: cos, b: sin, c: -sin, d: cos, e: l.x, f: l.y });
         for &(below, thick) in &l.lines {
             if below > 0.0 {
-                emit_text_decoration_bar(p, x, x + l.width + l.spacing, below, thick, e.fill.as_ref(), deco_stroke, eff);
+                emit_text_decoration_bar(p, x, x + l.width + l.spacing, below, thick, deco_fill, deco_stroke, eff);
             }
         }
         emit_text_piece(
             p,
             &TextRun::FastRun { font, size, text: l.text, letter_spacing: 0.0, x, y: 0.0 },
-            e.fill.as_ref(),
+            rf.as_ref(),
             rs.as_ref(),
             eff,
         );
         for &(below, thick) in &l.lines {
             if below < 0.0 {
-                emit_text_decoration_bar(p, x, x + l.width + l.spacing, below, thick, e.fill.as_ref(), deco_stroke, eff);
+                emit_text_decoration_bar(p, x, x + l.width + l.spacing, below, thick, deco_fill, deco_stroke, eff);
             }
         }
         p.pop_state();

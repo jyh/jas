@@ -1277,6 +1277,15 @@ fn draw_element_body(
                 // fill_text has the canvas's own space between them.
                 let line_glyphs = &layout.glyphs[line.glyph_start..line.glyph_end];
                 let glues_stretched = crate::algorithms::text_runs::stretched(line_glyphs, line, &chars, &widths);
+                // An underline stands under its letters, a strike-through over them
+                // (TSPAN.md, Painting).
+                let line_worn = |underline: bool, strike: bool| if underline || strike {
+                    draw_text_decorations(
+                        ctx, line_x, baseline, natural(s), effective_fs,
+                        underline, strike, e.fill.as_ref(), e.stroke.as_ref(), base_alpha,
+                    );
+                };
+                line_worn(has_underline, false);
                 if rotate_rad == 0.0 && !glues_stretched {
                     // Fast path: single fill/stroke per line. The CSS
                     // letterSpacing property set earlier handles the
@@ -1336,13 +1345,7 @@ fn draw_element_body(
                         paint_text(ctx, letter, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                     }
                 }
-                if has_underline || has_strike {
-                    let w = natural(s);
-                    draw_text_decorations(
-                        ctx, line_x, baseline, w, effective_fs,
-                        has_underline, has_strike, e.fill.as_ref(), e.stroke.as_ref(), base_alpha,
-                    );
-                }
+                line_worn(false, has_strike);
             }
             // Phase 6: list markers. Walk the segments and draw each
             // active list paragraph's marker glyph at x = element.x +
@@ -1376,12 +1379,14 @@ fn draw_element_body(
             // (TYPE_TOOL.md), the Type on a Path tool shows it.
             let css = |f: &crate::algorithms::text_runs::RunFace| crate::tools::text_measure::font_string(f.style, f.weight, f.size, f.family);
             let canvas = |f: &crate::algorithms::text_runs::RunFace| Some(crate::tools::text_measure::make_measurer(&css(f), f.size));
-            let fill_op = apply_fill(ctx, e.fill.as_ref());
-            ctx.set_global_alpha(base_alpha * fill_op);
             for l in crate::algorithms::text_runs::along_path(e, &canvas).unwrap_or_default() {
                 let ts = &e.tspans[l.tspan];
-                let eff_stroke = ts.effective_stroke(&e.stroke);
-                let deco_stroke = if ts.text_decoration.is_some() { eff_stroke.as_ref() } else { e.stroke.as_ref() };
+                let (eff_fill, eff_stroke) = (ts.effective_fill(&e.fill), ts.effective_stroke(&e.stroke));
+                let (deco_fill, deco_stroke) = if ts.text_decoration.is_some() {
+                    (eff_fill.as_ref(), eff_stroke.as_ref())
+                } else {
+                    (e.fill.as_ref(), e.stroke.as_ref())
+                };
                 let _ctx_guard = CtxSaveGuard::new(ctx);
                 ctx.translate(l.x, l.y).ok();
                 ctx.rotate(l.angle).ok();
@@ -1389,13 +1394,13 @@ fn draw_element_body(
                 let x = -l.width / 2.0;
                 for &(below, thick) in &l.lines {
                     if below > 0.0 {
-                        draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, e.fill.as_ref(), deco_stroke, base_alpha);
+                        draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, deco_fill, deco_stroke, base_alpha);
                     }
                 }
-                paint_text(ctx, &l.text, x, 0.0, e.fill.as_ref(), eff_stroke.as_ref(), base_alpha);
+                paint_text(ctx, &l.text, x, 0.0, eff_fill.as_ref(), eff_stroke.as_ref(), base_alpha);
                 for &(below, thick) in &l.lines {
                     if below < 0.0 {
-                        draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, e.fill.as_ref(), deco_stroke, base_alpha);
+                        draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, deco_fill, deco_stroke, base_alpha);
                     }
                 }
             }

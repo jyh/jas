@@ -95,6 +95,32 @@
    "_doc": "Two overlapping runs paint range by range (fill then stroke), so the second run covers the first's wide stroke (row 754).",
    "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" letter-spacing=\"-0.15em\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\">I<tspan fill=\"rgb(0,180,0)\" stroke=\"rgb(200,0,0)\" stroke-width=\"16\">I</tspan></text></g>",
    "at": [[52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [76, 100, [200, 0, 0]], [92, 100, [0, 180, 0]], [108, 100, [200, 0, 0]]]
+  },
+  {
+   "name": "underline_under_its_letters",
+   "_doc": "An underline is filled and stroked and painted before the letters, so the stem of a p stands over it (TSPAN.md, row 754).",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"140\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" text-decoration=\"underline\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\">p</text></g>",
+   "at": [[67, 168, [255, 210, 60]], [150, 172, [0, 70, 200]], [67, 100, [255, 210, 60]], [20, 172, [255, 255, 255]]]
+  },
+  {
+   "name": "strike_through_over_its_letters",
+   "_doc": "A strike-through is painted after the letters and stands over the stem (TSPAN.md, row 754).",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text x=\"40\" y=\"172\" font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" text-decoration=\"line-through\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\">I</text></g>",
+   "at": [[68, 100, [0, 70, 200]], [68, 60, [255, 210, 60]], [68, 150, [255, 210, 60]], [20, 112, [255, 255, 255]]]
+  },
+  {
+   "name": "text_path_range_fill",
+   "_doc": "A range of a type on a path is painted in its own fill, as in a line (TSPAN.md, row 754).",
+   "defs": "<path id=\"p\" d=\"M40,172 L220,172\"/>",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"rgb(255,210,60)\" stroke=\"rgb(0,70,200)\" stroke-width=\"16\"><textPath href=\"#p\">I<tspan fill=\"rgb(0,180,0)\">I</tspan></textPath></text></g>",
+   "at": [[52, 100, [0, 70, 200]], [68, 100, [255, 210, 60]], [124, 100, [0, 180, 0]]]
+  },
+  {
+   "name": "text_path_range_fill_in_a_hollow_text",
+   "_doc": "A range with a fill of its own in a type on a path that has none is painted, and so is the line the range declares (TSPAN.md, row 754).",
+   "defs": "<path id=\"p\" d=\"M40,172 L220,172\"/>",
+   "svg": "<g><rect width=\"240\" height=\"200\" fill=\"rgb(255,255,255)\" stroke=\"none\"/><text font-family=\"Arial\" font-size=\"200\" font-weight=\"bold\" fill=\"none\" stroke=\"rgb(0,70,200)\" stroke-width=\"4\"><textPath href=\"#p\">I<tspan fill=\"rgb(0,180,0)\" text-decoration=\"underline\">I</tspan></textPath></text></g>",
+   "at": [[68, 100, [255, 255, 255]], [124, 100, [0, 180, 0]], [124, 195, [0, 180, 0]], [68, 195, [255, 255, 255]]]
   }
  ]
 }

@@ -5167,3 +5167,33 @@ fn tspan_stroke_paints_per_range_and_strokes_decorations_in_order() {
     }).collect();
     assert_eq!(tp_strokes, vec![blue, red], "TextPath per-tspan strokes: {tp_strokes:?}");
 }
+
+/// Type on a path paints each range in its own fill, and a line in the paint of whoever
+/// declares it, also where the text itself has no fill (TSPAN.md; the pixels are
+/// `text_path_range_fill*` of `paint/stroked_text.json`).
+#[test]
+fn a_range_on_a_path_is_painted_in_its_own_fill() {
+    use crate::text_measure::{on_a_page, page_measurer, with_test_outliner};
+    use crate::{geometry::element::Color, painter::Brush};
+    let (yellow, green) = (Color::rgb(1.0, 1.0, 0.0), Color::rgb(0.0, 1.0, 0.0));
+    let fills = |text_fill: &str, lines: (&str, &str)| -> Vec<Color> {
+        let doc = crate::geometry::svg::svg_to_document(&format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><defs><path id="p" d="M10,60 L280,60"/></defs>
+            <text font-family="Arial" font-size="30" fill="{text_fill}" stroke="rgb(0,0,255)" {}><textPath href="#p">A<tspan fill="rgb(0,255,0)" {}>B</tspan></textPath></text></svg>"##,
+            lines.0, lines.1));
+        let mut rec = RecordingPainter::new();
+        with_test_outliner(fake_outline, || on_a_page(page_measurer, || {
+            for layer in &doc.layers { emit_element(&mut rec, layer, 1.0); }
+        }));
+        rec.commands().iter().filter_map(|c| match c {
+            Command::FillPath { brush: Brush::Solid(col), .. } => Some(*col),
+            _ => None,
+        }).collect()
+    };
+    let line = r#"text-decoration="underline""#;
+    assert_eq!(fills("rgb(255,255,0)", ("", "")), vec![yellow, green], "each range in its own");
+    assert_eq!(fills("none", ("", "")), vec![green], "a hollow text with a filled range");
+    // The line first, then its letter: the range's own line is the range's, the text's is the text's.
+    assert_eq!(fills("rgb(255,255,0)", ("", line)), vec![yellow, green, green]);
+    assert_eq!(fills("rgb(255,255,0)", (line, "")), vec![yellow, yellow, yellow, green]);
+}

@@ -151,7 +151,7 @@ pub struct PathLetter<'a> {
     /// as the letter and the spacing after it.
     pub lines: Vec<(f64, f64)>,
     pub spacing: f64,
-    /// Index into `TextPathElem::tspans` for per-range stroke/decoration paint.
+    /// Index into `TextPathElem::tspans` for the range's own fill, stroke and lines.
     pub tspan: usize,
 }
 

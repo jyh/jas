@@ -22,7 +22,7 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
-## 2026-12-23 — Per-tspan stroke on Text and TextPath (every app)
+## 2026-12-23 — Per-tspan stroke on Text and TextPath (every app) (#1513)
 
 **Affects:** Saved SVG drawings with `stroke` or `stroke-*` attributes on `<tspan>` elements inside `<text>` or `<textPath>` (including `stroke="none"` inside stroked text, a stroked `<tspan>` inside unstroked text, inherited stroke properties, and explicit resets such as `stroke-dasharray="none"`, `stroke-linecap="butt"`, `stroke-linejoin="miter"`, `stroke-opacity="1"`, `stroke-dashoffset="0"`, or `stroke-miterlimit`), as well as stroked underlines and strike-throughs on text.
 
@@ -30,7 +30,9 @@ here.*
 
 A `<text>` that says its paint and font in the form this app saves (`fill="none"`, `stroke="rgb(…)"`) was also taken for one of its own files, and a range in it that said `currentColor`, a unit, a `style` or a range inside a range lost what it said. The ranges are asked too now.
 
-**Pinned by:** `test_fixtures/paint/stroked_text.json` (`tspan_own_stroke_in_unstroked_text`, `tspan_stroke_none_in_stroked_text`, `tspan_two_runs_distinct_strokes`, `tspan_stroke_only_hollow`, `tspan_two_runs_overlap_second_over_first`), `test_fixtures/svg_css/spellings.json` (`tspan_stroke_property_inheritance_and_resets`, `tspan_stroke_uniform_lifts_across_differing_fills`, `tspan_stroke_width_without_paint_is_unset_and_nested_inherits`), and `test_fixtures/svg_save/default_attrs_idempotence.json` (`tspan_stroke_*`) across Python, Rust, and Swift. And `a_range_in_a_text_said_in_our_own_form_is_read_as_any_other` in `test_fixtures/svg_css/spellings.json`.
+A range of a type on a path is painted in its own fill; it was painted in the text's, though the file kept its colour. An underline stands under its letters, which shows where it is stroked or translucent.
+
+**Pinned by:** `test_fixtures/paint/stroked_text.json` (`tspan_own_stroke_in_unstroked_text`, `tspan_stroke_none_in_stroked_text`, `tspan_two_runs_distinct_strokes`, `tspan_stroke_only_hollow`, `tspan_two_runs_overlap_second_over_first`, `underline_under_its_letters`, `strike_through_over_its_letters`, `text_path_range_fill`, `text_path_range_fill_in_a_hollow_text`), `test_fixtures/svg_css/spellings.json` (`tspan_stroke_property_inheritance_and_resets`, `tspan_stroke_uniform_lifts_across_differing_fills`, `tspan_stroke_width_without_paint_is_unset_and_nested_inherits`), and `test_fixtures/svg_save/default_attrs_idempotence.json` (`tspan_stroke_*`) across Python, Rust, and Swift. And `a_range_in_a_text_said_in_our_own_form_is_read_as_any_other` in `test_fixtures/svg_css/spellings.json`.
 
 ## 2026-12-23 — CSS/SVG ASCII whitespace trimming across all SVG readers (every app)
 
