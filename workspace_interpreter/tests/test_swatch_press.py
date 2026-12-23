@@ -37,7 +37,7 @@ def _swatches(node):
 def test_a_click_with_a_condition_says_when_it_is_disabled():
     """A click that a condition can refuse is a Tab stop that does nothing,
     unless the swatch says so with `bind.disabled`."""
-    ws = load_workspace(str(ROOT / "workspace"))
+    ws = load_workspace((ROOT / "workspace").as_posix())
     asked = 0
     for s in _swatches([ws["panels"], ws["dialogs"]]):
         conditions = [b["condition"] for b in s.get("behavior") or [] if b.get("event", "click") == "click" and b.get("condition")]
