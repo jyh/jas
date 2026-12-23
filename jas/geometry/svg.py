@@ -7178,12 +7178,25 @@ def _apply_css_only(root: ET.Element) -> None:
         if node is root:
             root_font_ref[0] = my_font
 
-        # Seed computed geometry properties from XML presentation attributes where they apply.
+        def handed_down(prop: str, val: str) -> str:
+            # A length that goes by the letters goes by those of the element that says it.
+            if prop != "d" and val != "auto" and any(u in val.lower() for u in ("em", "ex", "ch")):
+                px = _flatten_svg_length_px(
+                    val, math.nan, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1],
+                    clamp_non_neg=prop in ("width", "height", "r", "rx", "ry"),
+                )
+                if px is not None:
+                    return repr(px)
+            return val
+
+        # What an attribute says is handed down as what CSS says is. A drawing inside
+        # the drawing hands down its place too, which CSS cannot move.
         my_geom: dict[str, str] = {}
         is_root_node = node is root
         for gprop in _CSS_GEOMETRY_PROPERTIES:
-            if _css_geometry_applies(tag, gprop, is_root_node) and gprop in node.attrib:
-                my_geom[gprop] = node.attrib[gprop]
+            applies = _css_geometry_applies(tag, gprop, is_root_node) or (tag == "svg" and gprop in ("x", "y"))
+            if applies and gprop in node.attrib:
+                my_geom[gprop] = handed_down(gprop, node.attrib[gprop])
 
         for prop, (_, val) in winners.items():
             if prop == "transform":
@@ -7193,15 +7206,7 @@ def _apply_css_only(root: ET.Element) -> None:
             elif prop == "transform-box":
                 node.attrib[_CSS_TRANSFORM_BOX_ATTR] = val
             elif prop in _CSS_GEOMETRY_PROPERTIES:
-                resolved_geom = val
-                if prop != "d" and val != "auto" and any(u in val.lower() for u in ("em", "ex", "ch")):
-                    non_neg = prop in ("width", "height", "r", "rx", "ry")
-                    px = _flatten_svg_length_px(
-                        val, math.nan, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1], clamp_non_neg=non_neg
-                    )
-                    if px is not None:
-                        resolved_geom = repr(px)
-                my_geom[prop] = resolved_geom
+                my_geom[prop] = handed_down(prop, val)
                 if _css_geometry_applies(tag, prop, is_root_node):
                     node.attrib[prop] = val
             else:

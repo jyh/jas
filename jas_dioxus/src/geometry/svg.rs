@@ -7098,28 +7098,33 @@ fn apply_css_node(
         *root_font = my_font;
     }
 
+    // A length that goes by the letters goes by those of the element that says it.
+    let (font, vw, vh) = (*root_font, *root_vw, *root_vh);
+    let handed_down = |prop: &str, value: &str| -> String {
+        let low = value.to_ascii_lowercase();
+        if prop != "d" && low != "auto" && (low.contains("em") || low.contains("ex") || low.contains("ch")) {
+            let non_neg = matches!(prop, "width" | "height" | "r" | "rx" | "ry");
+            if let Some(px) = foreign::length_vp(value, f64::NAN, my_font, font, vw, vh, non_neg) {
+                return px.to_string();
+            }
+        }
+        value.to_string()
+    };
+
+    // What an attribute says is handed down as what CSS says is. A drawing inside
+    // the drawing hands down its place too, which CSS cannot move.
     let mut my_geom: HashMap<String, String> = HashMap::new();
     for &gprop in GEOMETRY_PROPERTIES {
-        if css_geometry_applies(&tag, gprop, outermost) {
+        if css_geometry_applies(&tag, gprop, outermost) || (tag == "svg" && matches!(gprop, "x" | "y")) {
             if let Some(v) = node.attrs.get(gprop) {
-                my_geom.insert(gprop.to_string(), v.clone());
+                my_geom.insert(gprop.to_string(), handed_down(gprop, v));
             }
         }
     }
 
     for (prop, (_, value)) in winners {
         if GEOMETRY_PROPERTIES.contains(&prop.as_str()) {
-            let mut resolved_geom = value.clone();
-            if prop != "d" && value != "auto" {
-                let low = value.to_ascii_lowercase();
-                if low.contains("em") || low.contains("ex") || low.contains("ch") {
-                    let non_neg = matches!(prop.as_str(), "width" | "height" | "r" | "rx" | "ry");
-                    if let Some(px) = foreign::length_vp(&value, f64::NAN, my_font, *root_font, *root_vw, *root_vh, non_neg) {
-                        resolved_geom = px.to_string();
-                    }
-                }
-            }
-            my_geom.insert(prop.clone(), resolved_geom);
+            my_geom.insert(prop.clone(), handed_down(&prop, &value));
             if css_geometry_applies(&tag, &prop, outermost) {
                 node.attrs.insert(prop, value);
             }
@@ -12984,7 +12989,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_geometry.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_geometry.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 101);
+        assert!(cases.len() >= 103);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

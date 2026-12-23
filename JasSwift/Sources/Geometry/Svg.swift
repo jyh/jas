@@ -5948,25 +5948,25 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
             if outermost {
                 rootFont = myFont
             }
+            // A length that goes by the letters goes by those of the element that says it.
+            func handedDown(_ prop: String, _ value: String) -> String {
+                let low = value.lowercased()
+                guard prop != "d", low != "auto", low.contains("em") || low.contains("ex") || low.contains("ch") else { return value }
+                let nonNeg = ["width", "height", "r", "rx", "ry"].contains(prop)
+                return lengthVp(value, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: nonNeg).map(fmtFull) ?? value
+            }
+            // What an attribute says is handed down as what CSS says is. A drawing inside
+            // the drawing hands down its place too, which CSS cannot move.
             var myGeom: [String: String] = [:]
             for gprop in geometryProperties {
-                if cssGeometryApplies(tag, gprop, outermost: outermost), let v = node.said(gprop) {
-                    myGeom[gprop] = v
+                let applies = cssGeometryApplies(tag, gprop, outermost: outermost) || (tag == "svg" && (gprop == "x" || gprop == "y"))
+                if applies, let v = node.said(gprop) {
+                    myGeom[gprop] = handedDown(gprop, v)
                 }
             }
             for (prop, (_, value)) in winners {
                 if geometryProperties.contains(prop) {
-                    var resolvedGeom = value
-                    if prop != "d" && value != "auto" {
-                        let low = value.lowercased()
-                        if low.contains("em") || low.contains("ex") || low.contains("ch") {
-                            let nonNeg = (prop == "width" || prop == "height" || prop == "r" || prop == "rx" || prop == "ry")
-                            if let px = lengthVp(value, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: nonNeg) {
-                                resolvedGeom = fmtFull(px)
-                            }
-                        }
-                    }
-                    myGeom[prop] = resolvedGeom
+                    myGeom[prop] = handedDown(prop, value)
                     if cssGeometryApplies(tag, prop, outermost: outermost) {
                         node.removeAttribute(forName: prop)
                         node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
