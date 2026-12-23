@@ -61,8 +61,8 @@ private func findWidget(_ node: [String: Any], id: String) -> [String: Any]? {
     #expect(evaluate(lblExpr, context: ctxNew) == .string("Save"))
 }
 
-@Test @MainActor func workspaceDocumentSaveLayoutAsRefusesReservedAndTrims() {
-    let wsDoc = WorkspaceDocument()
+@Test @MainActor func workspaceStateSaveLayoutAsRefusesReservedAndTrims() {
+    let wsDoc = WorkspaceState()
     wsDoc.saveLayoutAs("Pale")
     #expect(wsDoc.appConfig.activeLayout == "Pale")
     for bad in ["Workspace", " Workspace ", "workspace", "  WORKSPACE\t", "   ", ""] {
