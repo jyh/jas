@@ -6929,7 +6929,36 @@ def _settle_remake(node: ET.Element, prop: str, read_fn, non_negative: bool = Fa
         node.attrib.pop(prop, None)
 
 
-def _settle_write_named(node: ET.Element, named: dict[str, str], props: tuple[str, ...]) -> None:
+def _resolve_stroke_pct(prop: str, val: str, diagonal: float) -> str:
+    """Resolve viewport-% tokens on stroke-width / stroke-dashoffset /
+    stroke-dasharray against the painted element's own viewport `diagonal`
+    (Row 724). Non-% values pass through unchanged."""
+    if "%" not in val or prop not in ("stroke-width", "stroke-dashoffset", "stroke-dasharray"):
+        return val
+    if prop == "stroke-dasharray":
+        toks = _split_comma_wsp(val)
+        if not toks:
+            return val
+        out: list[str] = []
+        for t in toks:
+            if t.endswith("%"):
+                v = _flatten_svg_length_px(t, diagonal, 0.0, 0.0)
+                if v is None:
+                    return val
+                out.append(repr(v))
+            else:
+                out.append(t)
+        return " ".join(out)
+    v = _flatten_svg_length_px(val, diagonal, 0.0, 0.0)
+    return repr(v) if v is not None else val
+
+
+def _settle_write_named(
+    node: ET.Element,
+    named: dict[str, str],
+    props: tuple[str, ...],
+    diagonal: float = math.nan,
+) -> None:
     current = named.get("color", "rgb(0,0,0)")
     for p in props:
         v = named.get(p)
@@ -6938,7 +6967,7 @@ def _settle_write_named(node: ET.Element, named: dict[str, str], props: tuple[st
         elif v.lower() == "currentcolor":
             node.attrib[p] = current
         else:
-            node.attrib[p] = v
+            node.attrib[p] = _resolve_stroke_pct(p, v, diagonal) if math.isfinite(diagonal) else v
 
 
 def _max_transform_scale(tf: Transform | None) -> float:
@@ -7561,6 +7590,36 @@ class _SettleLine:
         self.runs = runs
 
 
+def _settle_remake_keep_pct(
+    node: ET.Element,
+    prop: str,
+    font: float,
+    root_font: float,
+    *,
+    non_negative: bool,
+) -> None:
+    """Resolve non-% length units on `prop` at this node while leaving valid `%`
+    tokens intact so inherited percentages resolve against each painted element's
+    own viewport diagonal (Row 724)."""
+    raw = node.attrib.get(prop)
+    if raw is None:
+        return
+    s = _trim_svg_ws(raw)
+    if s.lower() in _CSS_WIDE_KEYWORDS:
+        return
+    if s.endswith("%"):
+        v = _parse_svg_number_strict(s[:-1])
+        if v is None or (non_negative and v < 0.0):
+            node.attrib.pop(prop, None)
+        return
+    _settle_remake(
+        node,
+        prop,
+        lambda t, f=font, rf=root_font: _flatten_svg_length_px(t, math.nan, f, rf),
+        non_negative=non_negative,
+    )
+
+
 def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     """Mirror Rust `foreign::take_named`: update font, space preservation,
     visibility, length-valued paint/stroke attrs, and inherited named props."""
@@ -7590,9 +7649,9 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                     clamped = max(0.0, min(1.0, v))
                     if clamped != v or _parse_svg_number_strict(op_s) is None:
                         node.attrib[p] = repr(clamped)
-    _settle_remake(node, "stroke-width", lambda s, d=diagonal, f=font, rf=root_font: _flatten_svg_length_px(s, d, f, rf), non_negative=True)
+    _settle_remake_keep_pct(node, "stroke-width", font, root_font, non_negative=True)
     _settle_remake(node, "stroke-miterlimit", _parse_svg_number_strict, non_negative=True)
-    _settle_remake(node, "stroke-dashoffset", lambda s, d=diagonal, f=font, rf=root_font: _flatten_svg_length_px(s, d, f, rf))
+    _settle_remake_keep_pct(node, "stroke-dashoffset", font, root_font, non_negative=False)
     raw_da = node.attrib.get("stroke-dasharray")
     if raw_da is not None:
         da_s = _trim_svg_ws(raw_da)
@@ -7602,10 +7661,27 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
             if not toks:
                 node.attrib.pop("stroke-dasharray", None)
             else:
-                parsed_da = [_flatten_svg_length_px(t, diagonal, font, root_font) for t in toks]
-                if all(v is not None and v >= 0.0 for v in parsed_da):
-                    if any(c == "%" or ("a" <= c.lower() <= "z") for c in da_s):
-                        node.attrib["stroke-dasharray"] = " ".join(repr(v) for v in parsed_da)
+                resolved_da: list[str] = []
+                valid_da = True
+                changed_da = False
+                for t in toks:
+                    if t.endswith("%"):
+                        v = _parse_svg_number_strict(t[:-1])
+                        if v is None or v < 0.0:
+                            valid_da = False
+                            break
+                        resolved_da.append(t)
+                    else:
+                        v = _flatten_svg_length_px(t, math.nan, font, root_font)
+                        if v is None or v < 0.0:
+                            valid_da = False
+                            break
+                        if any("a" <= c.lower() <= "z" for c in t):
+                            changed_da = True
+                        resolved_da.append(repr(v))
+                if valid_da:
+                    if changed_da:
+                        node.attrib["stroke-dasharray"] = " ".join(resolved_da)
                 else:
                     node.attrib.pop("stroke-dasharray", None)
     raw_bs = node.attrib.get("baseline-shift")
@@ -7709,14 +7785,17 @@ def _settle_tspan_spacing(node: ET.Element, here: _SettleAbove, around: float) -
     _settle_remake(node, "baseline-shift", _read_bs)
 
 
-def _settle_paint_of(named: dict[str, str]) -> dict[str, str]:
+def _settle_paint_of(named: dict[str, str], diagonal: float = math.nan) -> dict[str, str]:
     """Mirror Rust `foreign::paint_of`."""
     color = named.get("color", "rgb(0,0,0)")
     paint: dict[str, str] = {}
     for p in _SETTLE_PAINT_PROPS:
         v = named.get(p)
         if v is not None:
-            paint[p] = color if v.lower() == "currentcolor" else v
+            if v.lower() == "currentcolor":
+                paint[p] = color
+            else:
+                paint[p] = _resolve_stroke_pct(p, v, diagonal) if math.isfinite(diagonal) else v
     paint.setdefault("fill", "rgb(0,0,0)")
     return paint
 
@@ -7919,9 +7998,10 @@ def _settle_write_text(
     tspan_tag: str,
 ) -> None:
     """Mirror Rust `foreign::write_text`."""
+    diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     named = dict(here.named)
     if not ours:
-        non_blank = [_settle_paint_of(r.named) for r in runs if r.text.strip()]
+        non_blank = [_settle_paint_of(r.named, diagonal) for r in runs if r.text.strip()]
         if non_blank and all(p == non_blank[0] for p in non_blank[1:]):
             first = non_blank[0]
             for p in (*_SETTLE_PAINT_PROPS, "color"):
@@ -7931,9 +8011,9 @@ def _settle_write_text(
                     named.pop(p, None)
     named.setdefault("fill", "rgb(0,0,0)")
     if not ours:
-        text_paint = _settle_paint_of(named)
+        text_paint = _settle_paint_of(named, diagonal)
         for r in runs:
-            rp = _settle_paint_of(r.named)
+            rp = _settle_paint_of(r.named, diagonal)
             same_fill = (
                 rp.get("fill") == text_paint.get("fill")
                 and rp.get("fill-opacity") == text_paint.get("fill-opacity")
@@ -7964,7 +8044,7 @@ def _settle_write_text(
             holder.append(sp)
     else:
         holder.text = "".join(r.text for r in runs)
-    _settle_write_named(node, named, _SETTLE_PAINT_PROPS)
+    _settle_write_named(node, named, _SETTLE_PAINT_PROPS, diagonal)
     _settle_write_named(node, named, _SETTLE_FONT_PROPS)
 
 
@@ -8196,7 +8276,7 @@ def _settle_node(
                         node.attrib["rx"] = ry_v
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
-                _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS)
+                _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)
                 continue
 
@@ -8250,13 +8330,30 @@ def _flatten_carried(attr: str, raw: str, font: float, root_font: float) -> str:
     """What a container of deep groups hands down when it is opened: a length that
     goes by the size of its letters, `font`, is a number, for the child may have
     letters of another size. Where `font` is not known (NaN) the words stay.
+    Viewport-% tokens in stroke-dasharray stay as `%` while sibling length tokens
+    (e.g. `1em 20%`) still settle against `font`.
     Mirrors Rust `foreign::carried` and Swift `carriedLength`."""
+    if attr == "stroke-dasharray":
+        toks = _split_comma_wsp(raw) or []
+        if not toks or all(_parse_svg_number_strict(t) is not None or t.endswith("%") for t in toks):
+            return raw
+        out: list[str] = []
+        for t in toks:
+            if t.endswith("%"):
+                v = _parse_svg_number_strict(t[:-1])
+                if v is None or v < 0.0:
+                    return raw
+                out.append(t)
+            else:
+                v = _flatten_svg_length_px(t, math.nan, font, root_font)
+                if v is None:
+                    return raw
+                out.append(repr(v))
+        return " ".join(out)
     if attr == "font-size":
         got: list[float | None] = [font if math.isfinite(font) else None]
     elif attr in ("stroke-width", "stroke-dashoffset", "letter-spacing"):
         got = [_flatten_svg_length_px(raw, math.nan, font, root_font)]
-    elif attr == "stroke-dasharray":
-        got = [_flatten_svg_length_px(t, math.nan, font, root_font) for t in _split_comma_wsp(raw) or []]
     else:
         return raw
     if not got or None in got or all(_parse_svg_number_strict(t) is not None for t in _split_comma_wsp(raw) or []):
@@ -8292,6 +8389,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         root_h = rh if rh is not None else 150.0
 
     elems: list[ET.Element] = []
+    parents: list[int | None] = []
     locals_list: list[str] = []
     children_idx: list[list[int]] = []
     depths: list[int] = []
@@ -8331,12 +8429,14 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
             vp_tf, child_w, child_h, svg_clips = None, vp_w, vp_h, False
 
         is_tier1 = is_container and _flatten_is_tier1_attrs(local, node.attrib)
+        svg_needs_use_font = local == "svg" and depth > 0 and not math.isfinite(font)
         has_protected = is_container and (
             _flatten_non_none_prop(node.attrib, style_map, "clip-path") is not None
             or _flatten_non_none_prop(node.attrib, style_map, "mask") is not None
             or _flatten_non_none_prop(node.attrib, style_map, "filter") is not None
             or bool((node.attrib.get("class") or "").strip())
             or svg_clips
+            or svg_needs_use_font
         )
         if local == "use":
             href = (
@@ -8355,6 +8455,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
         child_in_text = in_text or local == "text"
 
         elems.append(node)
+        parents.append(parent_idx)
         locals_list.append(local)
         children_idx.append([])
         depths.append(depth)
@@ -8613,7 +8714,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                         return None
                     budget[0] -= 1
                     orig = elems[idx]
-                    force_g = is_root and start_idx > 0 and is_container_list[idx]
+                    force_g = is_root and start_idx > 0 and open_flag[idx]
                     if clone:
                         node = ET.Element(g_tag if force_g else orig.tag, dict(orig.attrib))
                         node.text = orig.text
@@ -8650,14 +8751,16 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                     return finished
         return None
 
-    # Stash opened containers whose id is referenced by any <use> before
-    # mutating live nodes.
+    # Stash opened containers — and kept nodes whose immediate parent is opened
+    # (so step 6 will apply ancestor carry onto the live copy) — whenever their
+    # id is referenced by any <use>, BEFORE mutating live nodes (Row 724).
     stashed_defs: list[ET.Element] = []
     clone_budget = [_FLATTEN_USE_CLONE_LIMIT]
     dummy_flags = {"flattened": False, "dropped_clip": False, "dropped_mask": False, "dropped_filter": False}
     if use_targets:
         for i in range(1, n):
-            if open_flag[i]:
+            p = parents[i]
+            if open_flag[i] or (p is not None and open_flag[p]):
                 nid = elems[i].attrib.get("id")
                 if nid and nid in use_targets:
                     cloned = build_subtree(i, clone=True, strip_descendant_ids=True, budget=clone_budget, out_flags=dummy_flags)
@@ -8669,9 +8772,10 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     build_subtree(0, clone=False, strip_descendant_ids=False, budget=[n + 1], out_flags=outcome)
 
     if stashed_defs:
-        defs_node = next((c for c in root if _strip_ns(c.tag) == "defs"), None)
-        if defs_node is not None:
-            defs_node.extend(stashed_defs)
+        # Place stashed <use> targets at index 0 so `open_uses` resolves them
+        # before any mutated live element carrying the same id.
+        if len(root) > 0 and _strip_ns(root[0].tag) == "defs":
+            root[0].extend(stashed_defs)
         else:
             defs_tag = f"{{{_SVG_NS}}}defs" if root.tag.startswith(f"{{{_SVG_NS}}}") else "defs"
             defs_node = ET.Element(defs_tag)

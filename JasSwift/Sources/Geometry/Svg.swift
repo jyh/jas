@@ -4334,6 +4334,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     struct FlatNode {
         let elem: XMLElement
         let local: String
+        let parent: Int?
         var elemChildren: [Int]
         var rawChildren: [RawChild]
         let depth: Int
@@ -4576,12 +4577,14 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
         let isTier1 = isContainer && isTier1ContainerAttrs(local, elem)
         let hasClass = !(elem.said("class")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let svgNeedsUseFont = local == "svg" && depth > 0 && !font.isFinite
         let hasProtected = isContainer && (
             flattenNonNoneProp(elem, styleMap, "clip-path") != nil
                 || flattenNonNoneProp(elem, styleMap, "mask") != nil
                 || flattenNonNoneProp(elem, styleMap, "filter") != nil
                 || hasClass
                 || svgClips
+                || svgNeedsUseFont
         )
 
         if local == "use" {
@@ -4619,6 +4622,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         nodes.append(FlatNode(
             elem: elem,
             local: local,
+            parent: parentIdx,
             elemChildren: [],
             rawChildren: rawSlots,
             depth: depth,
@@ -4743,7 +4747,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
                 } else {
                     if budget <= 0 { return nil }
                     budget -= 1
-                    let forceG = isRoot && startIdx > 0 && nodes[idx].isContainer
+                    let forceG = isRoot && startIdx > 0 && nodes[idx].open
                     let node = clone ? shallowCopyElement(nodes[idx].elem, forceGroupTag: forceG) : nodes[idx].elem
                     if forceG {
                         if !clone { node.name = "g" }
@@ -4791,13 +4795,16 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         return nil
     }
 
-    // 5. Stash opened containers whose id is referenced by any <use>.
+    // 5. Stash opened containers — and kept nodes whose immediate parent is
+    //    opened (so step 6 will apply ancestor carry onto the live copy) —
+    //    whenever their id is referenced by any <use> (Row 724).
     var stashedDefs: [XMLElement] = []
     var cloneBudget = flattenUseCloneLimit
     var dummyOutcome = FlattenOutcome()
     if !useTargets.isEmpty {
         for i in 1..<n {
-            if nodes[i].open, let id = nodes[i].elem.said("id"), useTargets.contains(id) {
+            let parentOpen = nodes[i].parent.map { nodes[$0].open } ?? false
+            if (nodes[i].open || parentOpen), let id = nodes[i].elem.said("id"), useTargets.contains(id) {
                 if let cloned = buildSubtree(startIdx: i, clone: true, stripDescendantIds: true, budget: &cloneBudget, outcome: &dummyOutcome) {
                     stashedDefs.append(cloned)
                 }
@@ -4810,10 +4817,11 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     var liveBudget = n + 1
     _ = buildSubtree(startIdx: 0, clone: false, stripDescendantIds: false, budget: &liveBudget, outcome: &outcome)
 
-    // 7. Attach stashed <use> targets to root <defs> at depth 2.
+    // 7. Attach stashed <use> targets to a <defs> at index 0 so `openUses`
+    //    resolves them before any mutated live element carrying the same id.
     if !stashedDefs.isEmpty {
-        if let defs = (root.children ?? []).compactMap({ $0 as? XMLElement }).first(where: { $0.tag == "defs" }) {
-            for s in stashedDefs { defs.addChild(s) }
+        if let first = (root.children ?? []).compactMap({ $0 as? XMLElement }).first, first.tag == "defs" {
+            for s in stashedDefs { first.addChild(s) }
         } else {
             let defs = XMLElement(name: "defs")
             for s in stashedDefs { defs.addChild(s) }

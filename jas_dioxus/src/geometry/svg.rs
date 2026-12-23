@@ -2808,6 +2808,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         local: String,
         attrs: HashMap<String, String>,
         text: String,
+        parent: Option<usize>,
         children: Vec<usize>,
         depth: usize,
         is_container: bool,
@@ -3100,12 +3101,14 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         };
 
         let is_tier1 = is_container && is_tier1_container_attrs(&local, &node.attrs);
+        let svg_needs_use_font = local == "svg" && depth > 0 && !font.is_finite();
         let has_protected = is_container
             && (has_non_none_prop(&node.attrs, &style_map, "clip-path").is_some()
                 || has_non_none_prop(&node.attrs, &style_map, "mask").is_some()
                 || has_non_none_prop(&node.attrs, &style_map, "filter").is_some()
                 || node.attrs.get("class").is_some_and(|s| !s.trim().is_empty())
-                || svg_clips);
+                || svg_clips
+                || svg_needs_use_font);
 
         if local == "use" {
             let href = node
@@ -3142,6 +3145,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             local,
             attrs,
             text,
+            parent: parent_idx,
             children: Vec::with_capacity(children_nodes.len()),
             depth,
             is_container,
@@ -3262,7 +3266,7 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                         *budget -= 1;
                         let mut attrs = nodes[idx].attrs.clone();
                         let mut tag = nodes[idx].tag.clone();
-                        if is_root && start_idx > 0 && nodes[idx].is_container {
+                        if is_root && start_idx > 0 && nodes[idx].open {
                             tag = "g".to_string();
                             if let Some(vp_tf) = &nodes[idx].svg_vp_tf {
                                 let outer = attrs.get("transform").map(|t| format!("{t} ")).unwrap_or_default();
@@ -3307,13 +3311,15 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         None
     }
 
-    // 5. Stash opened containers whose id is referenced by any <use>.
+    // 5. Stash opened containers — and kept nodes whose immediate parent is
+    //    opened (so step 6 will apply ancestor carry onto the live copy) —
+    //    whenever their id is referenced by any <use> (Row 724).
     let mut stashed_defs: Vec<XmlNode> = Vec::new();
     let mut clone_budget = FLATTEN_USE_CLONE_LIMIT;
     let mut dummy_outcome = FlattenOutcome::default();
     if !use_targets.is_empty() {
         for i in 1..n {
-            if nodes[i].open {
+            if nodes[i].open || nodes[i].parent.is_some_and(|p| nodes[p].open) {
                 if let Some(id) = nodes[i].attrs.get("id") {
                     if use_targets.contains(id) {
                         if let Some(cloned) =
@@ -3336,10 +3342,12 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     let mut rebuilt =
         build_flattened_subtree(&nodes, root_font, 0, false, &mut live_budget, &mut outcome).unwrap();
 
-    // 7. Attach stashed <use> target groups to root <defs> at depth 2.
+    // 7. Attach stashed <use> target groups to a <defs> at index 0 so
+    //    `open_uses` resolves them before any mutated live element carrying
+    //    the same id.
     if !stashed_defs.is_empty() {
-        if let Some(defs) = rebuilt.children.iter_mut().find(|c| strip_ns(&c.tag) == "defs") {
-            defs.children.extend(stashed_defs);
+        if rebuilt.children.first().is_some_and(|c| strip_ns(&c.tag) == "defs") {
+            rebuilt.children[0].children.extend(stashed_defs);
         } else {
             rebuilt.children.insert(
                 0,
@@ -12776,7 +12784,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 212);
+        assert!(cases.len() >= 222);
         each_twin(cases);
     }
 

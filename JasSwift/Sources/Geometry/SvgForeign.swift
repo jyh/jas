@@ -1875,7 +1875,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     plainLengths(node, here)
                     if tag == "rect" || tag == "ellipse" { bothCorners(node) }
                     if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
-                    writeNamed(node, here.named, paintNames)
+                    writeNamed(node, here.named, paintNames, here.diagonal)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf)
                     settledLeaf = true
                 default: break
@@ -1938,7 +1938,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         let v = style[at.upperBound...].drop(while: { $0 == " " || $0 == ":" })
         here.keepSpaces = v.hasPrefix("pre") && !v.hasPrefix("pre-line")
     }
-    let (diagonal, font, rootFont) = (here.diagonal, here.font, here.rootFont)
+    let (font, rootFont) = (here.font, here.rootFont)
     for p in ["opacity", "fill-opacity", "stroke-opacity"] {
         if let rawOp = node.said(p) {
             let opS = trimSvgWs(rawOp)
@@ -1954,21 +1954,31 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
             }
         }
     }
-    remakeNonNegative(node, "stroke-width") { length($0, diagonal, font, rootFont) }
+    remakeKeepPct(node, "stroke-width", font, rootFont, nonNegative: true)
     remakeNonNegative(node, "stroke-miterlimit") { parseSvgNumberStrict($0) }
-    remake(node, "stroke-dashoffset") { length($0, diagonal, font, rootFont) }
+    remakeKeepPct(node, "stroke-dashoffset", font, rootFont, nonNegative: false)
     if let rawDa = node.said("stroke-dasharray") {
         let daS = trimSvgWs(rawDa)
         let daLow = daS.lowercased()
         if !["inherit", "unset", "revert", "initial", "none"].contains(daLow) {
             if let words = splitCommaWsp(daS), !words.isEmpty {
-                let each = words.compactMap { word -> Double? in
-                    guard let v = length(word, diagonal, font, rootFont), v >= 0 else { return nil }
-                    return v
+                var changed = false
+                var each: [String] = []
+                var valid = true
+                for word in words {
+                    if word.hasSuffix("%") {
+                        let num = String(word.dropLast())
+                        guard let v = parseSvgNumberStrict(num), v >= 0 else { valid = false; break }
+                        each.append(word)
+                    } else {
+                        guard let v = length(word, .nan, font, rootFont), v >= 0 else { valid = false; break }
+                        if word.contains(where: { $0.isASCII && $0.isLetter }) { changed = true }
+                        each.append(fmtFull(v))
+                    }
                 }
-                if each.count == words.count {
-                    if daS.contains(where: { $0 == "%" || ($0.isASCII && $0.isLetter) }) {
-                        node.say("stroke-dasharray", each.map(fmtFull).joined(separator: " "))
+                if valid {
+                    if changed {
+                        node.say("stroke-dasharray", each.joined(separator: " "))
                     }
                 } else {
                     node.say("stroke-dasharray", nil)
@@ -2009,18 +2019,83 @@ func ownSize(_ node: XMLElement, _ parent: Double, _ rootFont: Double) -> Double
     node.said("font-size").flatMap { fontSize($0, parent, rootFont) } ?? parent
 }
 
+/// Resolve non-% length units on `prop` at this node while leaving valid `%`
+/// tokens intact so inherited percentages resolve against each painted
+/// element's own viewport diagonal (Row 724).
+private func remakeKeepPct(_ node: XMLElement, _ prop: String, _ font: Double, _ rootFont: Double, nonNegative: Bool) {
+    if let raw = node.said(prop) {
+        let s = trimSvgWs(raw)
+        if ["inherit", "unset", "revert", "initial"].contains(s.lowercased()) { return }
+        if s.hasSuffix("%") {
+            let num = String(s.dropLast())
+            if let v = parseSvgNumberStrict(num), !nonNegative || v >= 0 {
+                return
+            }
+            node.say(prop, nil)
+            return
+        }
+    }
+    if nonNegative {
+        remakeNonNegative(node, prop) { length($0, .nan, font, rootFont) }
+    } else {
+        remake(node, prop) { length($0, .nan, font, rootFont) }
+    }
+}
+
+/// Resolve viewport-% tokens on stroke-width / stroke-dashoffset /
+/// stroke-dasharray against the painted element's own viewport `diagonal`
+/// (Row 724). Non-% values pass through unchanged.
+private func resolveStrokePct(_ prop: String, _ val: String, _ diagonal: Double) -> String {
+    guard diagonal.isFinite, val.contains("%"),
+          prop == "stroke-width" || prop == "stroke-dashoffset" || prop == "stroke-dasharray"
+    else { return val }
+    if prop == "stroke-dasharray" {
+        guard let toks = splitCommaWsp(val), !toks.isEmpty else { return val }
+        var out: [String] = []
+        out.reserveCapacity(toks.count)
+        for t in toks {
+            if t.hasSuffix("%") {
+                guard let v = length(t, diagonal, 0, 0) else { return val }
+                out.append(fmtFull(v))
+            } else {
+                out.append(t)
+            }
+        }
+        return out.joined(separator: " ")
+    }
+    return length(val, diagonal, 0, 0).map(fmtFull) ?? val
+}
+
 /// What a container of deep groups hands down when it is opened: a length that goes
 /// by the size of its letters, `font`, is a number, for the child may have letters of
-/// another size. Where `font` is not known (NaN) the words stay. Mirrors Rust
-/// `foreign::carried`.
+/// another size. Where `font` is not known (NaN) the words stay. Viewport-% tokens
+/// in `stroke-dasharray` stay as `%` while sibling length tokens (`1em 20%`) still
+/// settle against `font` (Row 724). Mirrors Rust `foreign::carried`.
 func carriedLength(_ attr: String, _ raw: String, _ font: Double, _ rootFont: Double) -> String {
     let words = splitCommaWsp(raw) ?? []
+    if attr == "stroke-dasharray" {
+        if words.isEmpty || words.allSatisfy({ parseSvgNumberStrict($0) != nil || $0.hasSuffix("%") }) {
+            return raw
+        }
+        var out: [String] = []
+        out.reserveCapacity(words.count)
+        for w in words {
+            if w.hasSuffix("%") {
+                let num = String(w.dropLast())
+                guard let v = parseSvgNumberStrict(num), v >= 0 else { return raw }
+                out.append(w)
+            } else {
+                guard let v = length(w, .nan, font, rootFont) else { return raw }
+                out.append(fmtFull(v))
+            }
+        }
+        return out.joined(separator: " ")
+    }
     if words.allSatisfy({ parseSvgNumberStrict($0) != nil }) { return raw }
     let sizes: [Double?]
     switch attr {
     case "font-size": sizes = [font.isFinite ? font : nil]
     case "stroke-width", "stroke-dashoffset", "letter-spacing": sizes = [length(raw, .nan, font, rootFont)]
-    case "stroke-dasharray": sizes = words.map { length($0, .nan, font, rootFont) }
     default: return raw
     }
     return sizes.contains { $0 == nil } ? raw : sizes.compactMap { $0.map(fmtFull) }.joined(separator: " ")
@@ -2112,10 +2187,10 @@ private func bothCorners(_ node: XMLElement) {
 }
 
 /// Write on a node what it takes from above, for the properties it reads.
-private func writeNamed(_ node: XMLElement, _ named: [String: String], _ which: [String]) {
+private func writeNamed(_ node: XMLElement, _ named: [String: String], _ which: [String], _ diagonal: Double = .nan) {
     for p in which {
         guard let v = named[p] else { node.removeAttribute(forName: p); continue }
-        node.say(p, v.lowercased() == "currentcolor" ? named["color"] ?? black : v)
+        node.say(p, v.lowercased() == "currentcolor" ? named["color"] ?? black : resolveStrokePct(p, v, diagonal))
     }
 }
 
@@ -2425,19 +2500,20 @@ private func joinLines(_ lines: inout [PlacedRuns], _ font: Double) -> Double? {
 
 /// Write the runs and everything they take from above as this app writes a text.
 private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run], _ ours: Bool) {
+    let diagonal = here.diagonal
     var named = here.named
     var runs = runs
     if !ours {
-        let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named) }
+        let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named, diagonal) }
         if let first = paints.first, paints.allSatisfy({ $0 == first }) {
             for p in paintNames + ["color"] { named[p] = first[p] }
         }
     }
     if named["fill"] == nil { named["fill"] = black }
     if !ours {
-        let textPaint = paintOf(named)
+        let textPaint = paintOf(named, diagonal)
         for i in runs.indices {
-            let rp = paintOf(runs[i].named)
+            let rp = paintOf(runs[i].named, diagonal)
             let sameFill = rp["fill"] == textPaint["fill"] && rp["fill-opacity"] == textPaint["fill-opacity"]
             if sameFill {
                 runs[i].attrs.removeValue(forKey: "fill")
@@ -2465,14 +2541,16 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
     } else {
         holder.addChild(XMLNode.text(withStringValue: runs.map(\.text).joined()) as! XMLNode)
     }
-    writeNamed(node, named, paintNames + fontNames)
+    writeNamed(node, named, paintNames + fontNames, diagonal)
 }
 
 /// The paint a run of letters is drawn with, `currentColor` settled.
-private func paintOf(_ named: [String: String]) -> [String: String] {
+private func paintOf(_ named: [String: String], _ diagonal: Double = .nan) -> [String: String] {
     var paint: [String: String] = [:]
     for p in paintNames {
-        if let v = named[p] { paint[p] = v.lowercased() == "currentcolor" ? named["color"] ?? black : v }
+        if let v = named[p] {
+            paint[p] = v.lowercased() == "currentcolor" ? named["color"] ?? black : resolveStrokePct(p, v, diagonal)
+        }
     }
     if paint["fill"] == nil { paint["fill"] = black }
     return paint

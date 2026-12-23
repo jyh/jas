@@ -1909,7 +1909,8 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     plain_lengths(node, &here);
                     if matches!(t, "rect" | "ellipse") { both_corners(node); }
                     if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
-                    write_named(node, &here.named, PAINT);
+                    let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
+                    write_named(node, &here.named, PAINT, diagonal);
                     settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref());
                     return None;
                 }
@@ -1994,7 +1995,6 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             let v = style[at + 11..].trim_start_matches([' ', ':']);
             here.keep_spaces = v.starts_with("pre") && !v.starts_with("pre-line");
         }
-    let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let font = here.font;
     let root_font = here.root_font;
     for p in ["opacity", "fill-opacity", "stroke-opacity"] {
@@ -2013,23 +2013,37 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             }
         }
     }
-    remake_non_negative(node, "stroke-width", |s| length(s, diagonal, font, root_font));
+    remake_keep_pct(node, "stroke-width", font, root_font, true);
     remake_non_negative(node, "stroke-miterlimit", super::parse_svg_number_strict);
-    remake(node, "stroke-dashoffset", |s| length(s, diagonal, font, root_font));
+    remake_keep_pct(node, "stroke-dashoffset", font, root_font, false);
     if let Some(raw_da) = node.attrs.get("stroke-dasharray").cloned() {
         let da_s = super::trim_svg_ws(&raw_da);
         let da_low = da_s.to_ascii_lowercase();
         if !matches!(da_low.as_str(), "inherit" | "unset" | "revert" | "initial" | "none") {
+            let mut changed = false;
             let parsed = super::split_comma_wsp(da_s)
                 .filter(|toks| !toks.is_empty())
                 .and_then(|toks| {
                     toks.into_iter()
-                        .map(|t| length(t, diagonal, font, root_font).filter(|&v| v >= 0.0).map(|v| v.to_string()))
+                        .map(|t| {
+                            if let Some(num) = t.strip_suffix('%') {
+                                super::parse_svg_number_strict(num)
+                                    .filter(|&v| v >= 0.0)
+                                    .map(|_| t.to_string())
+                            } else {
+                                if t.contains(|c: char| c.is_ascii_alphabetic()) {
+                                    changed = true;
+                                }
+                                length(t, f64::NAN, font, root_font)
+                                    .filter(|&v| v >= 0.0)
+                                    .map(|v| v.to_string())
+                            }
+                        })
                         .collect::<Option<Vec<String>>>()
                 });
             match parsed {
                 Some(each) => {
-                    if da_s.contains(|c: char| c == '%' || c.is_ascii_alphabetic()) {
+                    if changed {
                         node.attrs.insert("stroke-dasharray".into(), each.join(" "));
                     }
                 }
@@ -2076,16 +2090,83 @@ pub(super) fn own_size(attrs: &HashMap<String, String>, parent: f64, root_font: 
     attrs.get("font-size").and_then(|s| font_size(s, parent, root_font)).unwrap_or(parent)
 }
 
+/// Resolve non-% length units on `prop` at this node while leaving valid `%`
+/// tokens intact so inherited percentages resolve against each painted
+/// element's own viewport diagonal (Row 724).
+fn remake_keep_pct(node: &mut XmlNode, prop: &str, font: f64, root_font: f64, non_negative: bool) {
+    if let Some(raw) = node.attrs.get(prop) {
+        let s = super::trim_svg_ws(raw);
+        if matches!(s.to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert" | "initial") {
+            return;
+        }
+        if let Some(num) = s.strip_suffix('%') {
+            if super::parse_svg_number_strict(num).is_none_or(|v| non_negative && v < 0.0) {
+                node.attrs.remove(prop);
+            }
+            return;
+        }
+    }
+    if non_negative {
+        remake_non_negative(node, prop, |s| length(s, f64::NAN, font, root_font));
+    } else {
+        remake(node, prop, |s| length(s, f64::NAN, font, root_font));
+    }
+}
+
+/// Resolve viewport-% tokens on stroke-width / stroke-dashoffset /
+/// stroke-dasharray against the painted element's own viewport `diagonal`
+/// (Row 724). Non-% values pass through unchanged.
+fn resolve_stroke_pct(prop: &str, val: &str, diagonal: f64) -> String {
+    if !diagonal.is_finite() || !val.contains('%') || !matches!(prop, "stroke-width" | "stroke-dashoffset" | "stroke-dasharray") {
+        return val.to_string();
+    }
+    if prop == "stroke-dasharray" {
+        let Some(toks) = super::split_comma_wsp(val).filter(|t| !t.is_empty()) else {
+            return val.to_string();
+        };
+        let mut out = Vec::with_capacity(toks.len());
+        for t in toks {
+            if t.ends_with('%') {
+                let Some(v) = length(t, diagonal, 0.0, 0.0) else { return val.to_string(); };
+                out.push(v.to_string());
+            } else {
+                out.push(t.to_string());
+            }
+        }
+        return out.join(" ");
+    }
+    length(val, diagonal, 0.0, 0.0).map_or_else(|| val.to_string(), |v| v.to_string())
+}
+
 /// What a container of deep groups hands down when it is opened: a length that goes
 /// by the size of its letters, `font`, is a number, for the child may have letters of
-/// another size. Where `font` is not known (NaN) the words stay.
+/// another size. Where `font` is not known (NaN) the words stay. Viewport-% tokens
+/// in `stroke-dasharray` stay as `%` while sibling length tokens (`1em 20%`) still
+/// settle against `font` (Row 724).
 pub(super) fn carried(attr: &str, raw: &str, font: f64, root_font: f64) -> String {
     let words = super::split_comma_wsp(raw).unwrap_or_default();
+    if attr == "stroke-dasharray" {
+        if words.is_empty() || words.iter().all(|w| super::parse_svg_number_strict(w).is_some() || w.ends_with('%')) {
+            return raw.to_string();
+        }
+        let mut out = Vec::with_capacity(words.len());
+        for w in words {
+            if let Some(num) = w.strip_suffix('%') {
+                if super::parse_svg_number_strict(num).is_none_or(|v| v < 0.0) {
+                    return raw.to_string();
+                }
+                out.push(w.to_string());
+            } else {
+                let Some(v) = length(w, f64::NAN, font, root_font) else { return raw.to_string(); };
+                out.push(v.to_string());
+            }
+        }
+        return out.join(" ");
+    }
     if words.iter().all(|w| super::parse_svg_number_strict(w).is_some()) { return raw.to_string(); }
     let sizes: Option<Vec<f64>> = match attr {
         "font-size" => font.is_finite().then(|| vec![font]),
         "stroke-width" | "stroke-dashoffset" | "letter-spacing" => length(raw, f64::NAN, font, root_font).map(|v| vec![v]),
-        "stroke-dasharray" => words.iter().map(|w| length(w, f64::NAN, font, root_font)).collect(),
         _ => None,
     };
     sizes.map_or_else(|| raw.to_string(), |v| v.iter().map(f64::to_string).collect::<Vec<_>>().join(" "))
@@ -2188,12 +2269,12 @@ fn both_corners(node: &mut XmlNode) {
 }
 
 /// Write on a node what it takes from above, for the properties it reads.
-fn write_named(node: &mut XmlNode, named: &HashMap<&'static str, String>, which: &[&str]) {
+fn write_named(node: &mut XmlNode, named: &HashMap<&'static str, String>, which: &[&str], diagonal: f64) {
     let current = named.get("color").map(String::as_str).unwrap_or(BLACK);
     for p in which {
         match named.get(p) {
             Some(v) if v.eq_ignore_ascii_case("currentcolor") => { node.attrs.insert(p.to_string(), current.to_string()); }
-            Some(v) => { node.attrs.insert(p.to_string(), v.clone()); }
+            Some(v) => { node.attrs.insert(p.to_string(), resolve_stroke_pct(p, v, diagonal)); }
             None => { node.attrs.remove(*p); }
         }
     }
@@ -2510,7 +2591,7 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
     let steps: Vec<f64> = lines.windows(2).map(|w| w[1].y - w[0].y).collect();
     let pitch = steps.iter().copied().fold(f64::INFINITY, f64::min);
     let even = |s: &f64| { let n = (s / pitch).round(); n <= FARTHEST && (s - n * pitch).abs() <= 0.02 * pitch + 0.01 };
-    let mut paints = lines.iter().flat_map(|l| &l.runs).filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
+    let mut paints = lines.iter().flat_map(|l| &l.runs).filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named, f64::NAN));
     let first = paints.next();
     if steps.is_empty() || pitch <= 0.0 || pitch < CLOSEST * font || !steps.iter().all(even) || lines.windows(2).any(|w| (w[1].x - w[0].x).abs() > 0.5)
         || paints.any(|p| Some(&p) != first.as_ref()) { return None; }
@@ -2529,6 +2610,7 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
 
 /// Write the runs and everything they take from above as this app writes a text.
 fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
+    let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let mut named = here.named.clone();
     // For foreign files: where every letter wears the same paint, lift it to
     // the text element; where runs differ in fill, keep each differing run's
@@ -2536,7 +2618,7 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     // keep the authored text and tspan paints verbatim so round-tripping never
     // drops or moves a tspan's explicit fill override.
     if !ours {
-        let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
+        let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named, diagonal));
         if let Some(first) = paints.next() && paints.all(|p| p == first) {
             for p in PAINT.iter().copied().chain(["color"]) {
                 match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
@@ -2545,9 +2627,9 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     }
     named.entry("fill").or_insert_with(|| BLACK.into());
     if !ours {
-        let text_paint = paint_of(&named);
+        let text_paint = paint_of(&named, diagonal);
         for r in &mut runs {
-            let rp = paint_of(&r.named);
+            let rp = paint_of(&r.named, diagonal);
             let same_fill = rp.get("fill") == text_paint.get("fill")
                 && rp.get("fill-opacity") == text_paint.get("fill-opacity");
             if same_fill {
@@ -2578,18 +2660,23 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     } else {
         holder.text = runs.into_iter().map(|r| r.text).collect();
     }
-    write_named(node, &named, PAINT);
-    write_named(node, &named, FONT);
+    write_named(node, &named, PAINT, diagonal);
+    write_named(node, &named, FONT, f64::NAN);
 }
 
 /// The tag of a piece of text between elements, in the order the file has it.
 pub(super) const TEXT: &str = "#text";
 
 /// The paint a run of letters is drawn with, `currentColor` settled.
-fn paint_of(named: &HashMap<&'static str, String>) -> HashMap<&'static str, String> {
+fn paint_of(named: &HashMap<&'static str, String>, diagonal: f64) -> HashMap<&'static str, String> {
     let color = named.get("color").cloned().unwrap_or_else(|| BLACK.into());
     let mut paint: HashMap<_, _> = PAINT.iter().copied().filter_map(|p| named.get(p).map(|v| {
-        (p, if v.eq_ignore_ascii_case("currentcolor") { color.clone() } else { v.clone() })
+        let resolved = if v.eq_ignore_ascii_case("currentcolor") {
+            color.clone()
+        } else {
+            resolve_stroke_pct(p, v, diagonal)
+        };
+        (p, resolved)
     })).collect();
     paint.entry("fill").or_insert_with(|| BLACK.into());
     paint
