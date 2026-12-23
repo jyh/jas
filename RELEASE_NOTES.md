@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — sizes in very deep groups, a symbol's part that inherits, and an underline's thickness in any unit (every app)
+
+**Affects:** Imported SVG files with more than 64 groups inside one another; files where a part of a `<symbol>` says `transform: inherit`; files with a thickness in `text-decoration`.
+
+**What changed.** In a drawing nested more than 64 deep, a `font-size`, `stroke-width`, `stroke-dasharray`, `stroke-dashoffset` or `letter-spacing` in `em` or `rem` on an outer group was worked out from the size of the letters it was handed down to; it now goes by the group that says it. An inner drawing's `width` and `height` in `em` or `rem` went by 16 there, and now go by the letters round it and by the drawing's own size. A part of a symbol that inherits its transform takes it from the `<use>`, so a symbol is cut at its edge where a browser cuts it. `text-decoration` with a thickness in any CSS length unit, or below zero, or in an attribute with no unit, keeps its line; before, the line was dropped.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` and `css_transform.json`, 35 new pairs, the same picture in Chrome 159 for both sides of each (read in all three languages).
+
 ## 2026-12-22 — a value typed on the Mac while it changed elsewhere is the one that stays (Mac)
 
 **Affects:** The Mac app: a word typed in a panel's or a dialog's text box while the value it shows is changed by something else.
