@@ -20,7 +20,6 @@ use crate::tools::yaml_tool::YamlTool;
 // The Stroke panel law moved to `interpreter::stroke_host` (FB wave 2b, W2b-4),
 // where the engine calls it too. Re-exported so the web paths are unchanged.
 pub(crate) use crate::interpreter::stroke_host::StrokePanelState;
-#[cfg(test)]
 use crate::interpreter::stroke_host::StrokeEditGroup;
 
 // W2b-6: the Character panel's field-scoped apply law now lives in an
