@@ -502,3 +502,75 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
                 "\(family) \(text) spaced width \(flatW) vs measurer \(expectedMeasured)")
     }
 }
+
+// MARK: - Row 770: text-anchor on <textPath>
+
+private func textPathOf(_ doc: Document) -> TextPath? {
+    for l in doc.layers {
+        for c in l.children { if case .textPath(let tp) = c { return tp } }
+    }
+    return nil
+}
+
+private func inkLeftTextPath(_ tp: TextPath, w: Int = 320, h: Int = 80) -> Int? {
+    let bytes = w * h * 4
+    let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes)
+    defer { buf.deallocate() }
+    buf.initialize(repeating: 0, count: bytes)
+    guard let ctx = CGContext(data: buf, width: w, height: h, bitsPerComponent: 8,
+                              bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    drawElement(ctx, .textPath(tp))
+    for x in 0..<w {
+        for y in 0..<h where buf[(y * w + x) * 4 + 3] > 64 { return x }
+    }
+    return nil
+}
+
+@Test @MainActor func textPathTextAnchorCodecAndRoundtrip() throws {
+    let fx = try readFixture("svg_css/spellings.json")
+    let cases = try #require(fx["cases"] as? [[String: Any]])
+    let pair = try #require(cases.first { ($0["name"] as? String) == "textpath_text_anchor_middle_and_end_percent_and_length" })
+    let got = documentToTestJson(svgToDocument(try #require(pair["svg"] as? String)))
+    let want = documentToTestJson(svgToDocument(try #require(pair["twin"] as? String)))
+    #expect(got == want)
+    #expect(got.components(separatedBy: #""text_anchor":"middle""#).count - 1 == 2)
+    #expect(got.components(separatedBy: #""text_anchor":"end""#).count - 1 == 3)
+    #expect(documentToTestJson(testJsonToDocument(got)) == got)
+
+    for anchor in ["middle", "end"] {
+        let src = #"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14" text-anchor="\#(anchor)"><textPath path="M10 50L190 50" startOffset="50%">HILHIL</textPath></text></svg>"#
+        let out = documentToSvg(svgToDocument(src))
+        #expect(out.contains("text-anchor=\"\(anchor)\""), "writer dropped `\(anchor)`:\n\(out)")
+        #expect(documentToSvg(svgToDocument(out)) == out, "`\(anchor)` is a fixpoint")
+    }
+    let plain = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14" text-anchor="start"><textPath path="M10 50L190 50" startOffset="50%">HILHIL</textPath></text></svg>"#)
+    #expect(!documentToSvg(plain).contains("text-anchor"))
+    #expect(!documentToTestJson(plain).contains("text_anchor"))
+}
+
+@Test func textPathTextAnchorCanvasShiftsInkLeft() {
+    func tp(_ anchor: String, _ off: String) -> TextPath? {
+        let ta = anchor.isEmpty ? "" : " text-anchor=\"\(anchor)\""
+        let src = #"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80"><text font-family="Helvetica" font-size="20"\#(ta)><textPath path="M0 50L320 50" startOffset="\#(off)">HELLO</textPath></text></svg>"#
+        return textPathOf(svgToDocument(src))
+    }
+    guard let s = tp("", "50%"), let l0 = inkLeftTextPath(s) else {
+        Issue.record("start TextPath drew no ink"); return
+    }
+    let measure = makeMeasurer(family: s.fontFamily, weight: s.fontWeight, style: s.fontStyle, size: s.fontSize)
+    let w = letterWidths(s.content, measure).reduce(0, +)
+    #expect(w > 20, "measured advance \(w)")
+    for (anchor, k) in [("middle", 0.5), ("end", 1.0)] {
+        for off in ["50%", "160"] {
+            guard let a = tp(anchor, off), let l = inkLeftTextPath(a) else {
+                Issue.record("\(anchor) \(off) drew no ink"); continue
+            }
+            #expect(abs(Double(l0 - l) - k * w) <= 2.0,
+                    "\(anchor) \(off): ink moved \(l0 - l) px, want \(k * w)")
+        }
+    }
+    if let endZero = tp("end", "0%") {
+        #expect(inkLeftTextPath(endZero) == nil, "end at 0% draws nothing")
+    }
+}

@@ -168,7 +168,6 @@ pub fn along_path<'a>(
     let total: f64 = points.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
     let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
     let spacing = path_spacing(e);
-    let (mut out, mut at) = (vec![], e.start_offset * total);
     let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
     let mut parts: Vec<(usize, &crate::geometry::tspan::Tspan, &str, RunFace<'a>, Box<dyn Fn(&str) -> f64>)> = Vec::new();
     for (ti, (t, text)) in e.tspans.iter().zip(&shown).enumerate() {
@@ -185,22 +184,29 @@ pub fn along_path<'a>(
         .map(|(_, _, text, _, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
         .collect();
     let mut after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing).into_iter();
+    let mut items: Vec<(usize, String, RunFace<'a>, f64, f64, Vec<(f64, f64)>)> = Vec::new();
+    let mut total_advance = 0.0;
     for (ti, t, shown, face, measure) in &parts {
         let lines = lines_worn(&e.text_decoration, t, face.size);
         let widths = letter_widths(shown, measure.as_ref());
         for (begins, letter) in crate::algorithms::text_layout::shaped_letters(shown, measure.as_ref()) {
             let (text, width) = (letter.to_string(), widths[begins]);
             let spacing: f64 = after.by_ref().take(letter.chars().count()).sum();
-            let middle = (at + width / 2.0) / total;
-            // None is past a path of no length, as no number is.
-            if !(middle <= 1.0) { return Some(out); }
-            if middle >= 0.0 {
-                let point = |t: f64| crate::geometry::measure::path_point_at_offset(&e.d, t);
-                let ((x, y), (x2, y2)) = (point(middle), point(((at + width) / total).min(1.0)));
-                out.push(PathLetter { text, face: face.clone(), x, y, angle: (y2 - y).atan2(x2 - x), width, lines: lines.clone(), spacing, tspan: *ti });
-            }
-            at += width + spacing;
+            total_advance += width + spacing;
+            items.push((*ti, text, face.clone(), width, spacing, lines.clone()));
         }
+    }
+    let (mut out, mut at) = (vec![], e.start_offset * total + e.anchor_shift(total_advance));
+    for (ti, text, face, width, spacing, lines) in items {
+        let middle = (at + width / 2.0) / total;
+        // None is past a path of no length, as no number is.
+        if !(middle <= 1.0) { return Some(out); }
+        if middle >= 0.0 {
+            let point = |t: f64| crate::geometry::measure::path_point_at_offset(&e.d, t);
+            let ((x, y), (x2, y2)) = (point(middle), point(((at + width) / total).min(1.0)));
+            out.push(PathLetter { text, face, x, y, angle: (y2 - y).atan2(x2 - x), width, lines, spacing, tspan: ti });
+        }
+        at += width + spacing;
     }
     Some(out)
 }
@@ -1183,6 +1189,52 @@ mod tests {
         let got: Vec<_> = drawn.iter().map(|l| (l.text.as_str(), l.x, l.width, l.spacing, l.lines.len())).collect();
         assert_eq!(got, [("e\u{301}", 7.5, 15.0, 7.5, 1), ("क्षि", 30.0, 15.0, 7.5, 1),
                          ("👨\u{200d}👩\u{200d}👧", 60.0, 30.0, 7.5, 1), ("x", 97.5, 30.0, 7.5, 1)]);
+    }
+
+    /// Row 770: `text-anchor="middle"` and `"end"` on `<textPath>` shift the
+    /// starting arc position left by half or all of the text's total advance
+    /// (both by percent and by length), and letters whose centre falls before
+    /// the path start are omitted.
+    #[test]
+    fn along_path_shifts_by_text_anchor_middle_and_end() {
+        let parse_tp = |anchor: &str, off: &str| {
+            let ta = if anchor.is_empty() { String::new() } else { format!(r#" text-anchor="{anchor}""#) };
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><text font-family="Arial" font-size="20"{ta}><textPath path="M0,50 L400,50" startOffset="{off}">ABCD</textPath></text></svg>"#
+            );
+            let doc = crate::geometry::svg::svg_to_document(&svg);
+            let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else {
+                panic!("a text on a path");
+            };
+            e
+        };
+        // fixed(15.0): each char has width 15.0, total_advance = 60.0.
+        let tp_start = parse_tp("", "50%");
+        let start_pct = along_path(&tp_start, &|f| Some(fixed(f.size))).unwrap();
+        let adv: f64 = start_pct.iter().map(|l| l.width + l.spacing).sum();
+        assert!((adv - 60.0).abs() < 1e-9, "adv={adv}");
+        for (anchor, k) in [("middle", 0.5), ("end", 1.0)] {
+            for off in ["50%", "200"] {
+                let tp = parse_tp(anchor, off);
+                let drawn = along_path(&tp, &|f| Some(fixed(f.size))).unwrap();
+                assert_eq!(drawn.len(), start_pct.len(), "{anchor} {off}");
+                for (a, s) in drawn.iter().zip(&start_pct) {
+                    assert!(
+                        ((s.x - a.x) - k * adv).abs() < 1e-9,
+                        "{anchor} {off}: shifted {}, want {}",
+                        s.x - a.x,
+                        k * adv
+                    );
+                }
+            }
+        }
+        // `end` at startOffset="0%" puts all letters before 0 -> empty; `middle` keeps the right half.
+        let tp_end0 = parse_tp("end", "0%");
+        let end_zero = along_path(&tp_end0, &|f| Some(fixed(f.size))).unwrap();
+        assert!(end_zero.is_empty(), "end at 0% must draw nothing: {end_zero:?}");
+        let tp_mid0 = parse_tp("middle", "0%");
+        let mid_zero = along_path(&tp_mid0, &|f| Some(fixed(f.size))).unwrap();
+        assert_eq!(mid_zero.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), vec!["C", "D"]);
     }
 
     /// The same where a letter is turned: it turns about its own origin as one, and so

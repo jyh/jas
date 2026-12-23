@@ -4376,6 +4376,7 @@ mod laid_out_runs_pixel_tests {
             baseline_shift: String::new(), line_height: String::new(), letter_spacing: String::new(),
             xml_lang: String::new(), aa_mode: String::new(), rotate: String::new(),
             horizontal_scale: String::new(), vertical_scale: String::new(), kerning: String::new(),
+            text_anchor: String::new(),
             fill: Some(Fill::new(Color::BLACK)), stroke: None, common: CommonProps::default(),
         });
         let compound = Element::Live(LiveVariant::CompoundShape(CompoundShape {

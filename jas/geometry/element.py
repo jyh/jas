@@ -1488,6 +1488,9 @@ class TextPath(Element):
     horizontal_scale: str = ""
     vertical_scale: str = ""
     kerning: str = ""
+    # SVG `text-anchor` for text along a path: empty = `start` (default),
+    # `"middle"` or `"end"` otherwise. Mirrors Rust `TextPathElem::text_anchor`.
+    text_anchor: str = ""
     fill: Fill | None = None
     stroke: Stroke | None = None
     opacity: float = 1.0
@@ -1502,6 +1505,17 @@ class TextPath(Element):
         if not self.tspans:
             from geometry.tspan import tspans_from_content
             object.__setattr__(self, "tspans", tspans_from_content(self.content))
+
+    def anchor_shift(self, advance: float) -> float:
+        """How far along the path the text shifts from `start_offset * total`
+        under this element's anchor: `0` for start, `-advance / 2` for middle,
+        `-advance` for end. Mirrors Rust `TextPathElem::anchor_shift`.
+        """
+        if self.text_anchor == "middle":
+            return -advance / 2.0
+        if self.text_anchor == "end":
+            return -advance
+        return 0.0
 
     def bounds(self) -> tuple[float, float, float, float]:
         # Approximate from path bounds

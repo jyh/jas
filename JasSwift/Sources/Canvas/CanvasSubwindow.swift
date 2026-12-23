@@ -2561,6 +2561,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
             }
         }
+        let totalAdvance = zip(letterW, letterSp).reduce(0.0) { $0 + $1.0 + $1.1 }
+        at += v.anchorShift(totalAdvance)
         let anyPathTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
         var li = 0
         letters: while li < wholePath.count {
