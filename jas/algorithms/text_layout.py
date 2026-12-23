@@ -414,12 +414,44 @@ def _is_no_letter_spacing_char(ch: str) -> bool:
     )
 
 
+def _is_joined_script_char(ch: str) -> bool:
+    """Row 701 (b): the 7 cursive/joined scripts whose letter-spacing Chrome 159
+    suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi
+    Rohingya), including their digits and script-specific punctuation, excluding
+    Inherited combining marks (U+064B..0655, U+0670) and Common format marks
+    (U+0605, U+06DD, U+08E2) which Chrome spaces when standalone."""
+    cp = ord(ch)
+    return (
+        0x0600 <= cp <= 0x0604
+        or 0x0606 <= cp <= 0x064A
+        or 0x0656 <= cp <= 0x066F
+        or 0x0671 <= cp <= 0x06DC
+        or 0x06DE <= cp <= 0x06FF
+        or 0x0700 <= cp <= 0x077F
+        or 0x07C0 <= cp <= 0x07FF
+        or 0x0840 <= cp <= 0x08E1
+        or 0x08E3 <= cp <= 0x08FF
+        or 0x1800 <= cp <= 0x18AF
+        or 0xA840 <= cp <= 0xA87F
+        or 0xFB50 <= cp <= 0xFDCF
+        or 0xFDF0 <= cp <= 0xFDFF
+        or 0xFE70 <= cp <= 0xFEFC
+        or 0x10D00 <= cp <= 0x10D3F
+        or 0x10EC0 <= cp <= 0x10EFF
+        or 0x11660 <= cp <= 0x1167F
+        or 0x1EE00 <= cp <= 0x1EEFF
+    )
+
+
 def cluster_gets_letter_spacing(cluster: str) -> bool:
     """Whether an extended grapheme cluster receives CSS letter-spacing:
     False when every scalar in the cluster is an invisible format character
-    (soft hyphen, ZWSP, WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ),
-    matching Chrome 159 (HTML, canvas, SVG) and CoreText."""
-    return bool(cluster) and not all(_is_no_letter_spacing_char(c) for c in cluster)
+    (row 709) or when the cluster's base belongs to one of Chrome 159's seven
+    cursive/joined scripts (row 701 (b): Arabic, Syriac, N'Ko, Mandaic,
+    Mongolian, Phags-pa, Hanifi Rohingya)."""
+    if not cluster or all(_is_no_letter_spacing_char(c) for c in cluster):
+        return False
+    return not _is_joined_script_char(cluster[0])
 
 
 def add_grapheme_spacing(text: str, widths: list[float], spacing: float) -> list[float]:

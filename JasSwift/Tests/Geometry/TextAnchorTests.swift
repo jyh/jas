@@ -1,4 +1,6 @@
+import AppKit
 import CoreGraphics
+import CoreText
 import Foundation
 import PDFKit
 import Testing
@@ -227,7 +229,7 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
     let spacingEm = try #require(fx["spacing_em"] as? Double)
     let fontSizeSvg = try #require(fx["font_size_svg"] as? String)
     let cases = try #require(fx["cases"] as? [[String: Any]])
-    #expect(cases.count >= 6)
+    #expect(cases.count >= 35)
 
     func loadText(_ text: String, ls: String = "", anchor: String = "") -> Text {
         var attrs = "x=\"16\" y=\"64\" font-family=\"Arial\" font-size=\"\(fontSizeSvg)\""
@@ -256,16 +258,19 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         #expect(Element.text(zero).bounds == Element.text(plain).bounds, "\(name): 0em must equal unspaced")
 
         let spacingPx = spacingEm * spaced.fontSize
-        let plainW = Element.text(plain).bounds.2
+        // Compare against pairwise letterWidths (the law that lays a spaced line
+        // out), matching Rust `cross_language_test::letter_spacing_follows_grapheme_clusters`
+        // so contextual Arabic shaping does not distort the spacing delta.
+        let laidW = textPerCharWidths(plain.tspans, element: plain, spacing: 0.0).reduce(0, +)
         let spacedW = Element.text(spaced).bounds.2
-        let gotSpacings = (spacedW - plainW) / spacingPx
+        let gotSpacings = (spacedW - laidW) / spacingPx
         #expect(abs(gotSpacings - wantSpacings) < 1e-4, "\(name): bounds spacings=\(gotSpacings), want \(wantSpacings)")
 
         // Centred line's left shifts by half the added grapheme spacing.
         let midPlain = loadText(text, anchor: "middle")
         let midSpaced = loadText(text, ls: lsAttr, anchor: "middle")
         let wantShift = -0.5 * wantSpacings * spacingPx
-        let gotShift = Element.text(midSpaced).bounds.0 - Element.text(midPlain).bounds.0
+        let gotShift = Element.text(midSpaced).bounds.0 - (midPlain.x - laidW / 2.0)
         #expect(abs(gotShift - wantShift) < 1e-4, "\(name): middle shift=\(gotShift), want \(wantShift)")
 
         // textPerCharWidths (CanvasSubwindow.swift:1429)
@@ -274,13 +279,63 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         let perCharSpacings = (wSpaced.reduce(0, +) - wNoLig.reduce(0, +)) / spacingPx
         #expect(abs(perCharSpacings - wantSpacings) < 1e-4, "\(name): textPerCharWidths spacings=\(perCharSpacings), want \(wantSpacings)")
 
+        // Type on a path: textPerCharWidths(_:element: TextPath) advance matches expected_spacings.
+        let lineD: [PathCommand] = [.moveTo(0, 0), .lineTo(2000, 0)]
+        let tpPlain = TextPath(
+            d: lineD, tspans: plain.tspans, startOffset: 0.0,
+            fontFamily: plain.fontFamily, fontSize: plain.fontSize,
+            fontWeight: plain.fontWeight, fontStyle: plain.fontStyle,
+            letterSpacing: ""
+        )
+        let tpSpaced = TextPath(
+            d: lineD, tspans: spaced.tspans, startOffset: 0.0,
+            fontFamily: spaced.fontFamily, fontSize: spaced.fontSize,
+            fontWeight: spaced.fontWeight, fontStyle: spaced.fontStyle,
+            letterSpacing: lsAttr
+        )
+        let tpPlainW = textPerCharWidths(tpPlain.tspans, element: tpPlain).reduce(0, +)
+        let tpSpacedW = textPerCharWidths(tpSpaced.tspans, element: tpSpaced).reduce(0, +)
+        let tpSpacings = (tpSpacedW - tpPlainW) / spacingPx
+        #expect(abs(tpSpacings - wantSpacings) < 1e-4, "\(name): TextPath spacings=\(tpSpacings), want \(wantSpacings)")
+
         // Area text paintedBox (Element.swift:2644): box wide enough for grapheme-spaced
         // line must NOT wrap onto a second line.
-        let wrapW = plainW + (wantSpacings + 0.5) * spacingPx
+        let wrapW = laidW + (wantSpacings + 0.5) * spacingPx
         var areaPlain = plain; areaPlain.width = wrapW; areaPlain.height = 1.0
         var areaSpaced = spaced; areaSpaced.width = wrapW; areaSpaced.height = 1.0
         let pbPlain = try #require(paintedBox(.text(areaPlain), NullResolver()))
         let pbSpaced = try #require(paintedBox(.text(areaSpaced), NullResolver()))
         #expect(abs(pbSpaced.height - pbPlain.height) < 1e-4, "\(name): area paintedBox wrapped unexpectedly (plainH=\(pbPlain.height), spacedH=\(pbSpaced.height))")
+    }
+}
+
+/// Row 701 (b): Mac CoreText selective `.kern` via `attributedWithSpacing`
+/// leaves the 7 cursive/joined scripts connected (0 added advance) while
+/// spacing Latin, Hebrew, Adlam, and spaces by `kernPx` per cluster.
+@Test func coreTextSelectiveKernSkipsJoinedScripts() {
+    let font = CTFontCreateWithName("Arial" as CFString, 30, nil)
+    let base: [NSAttributedString.Key: Any] = [.font: font]
+    func width(_ s: String, _ kern: Double) -> Double {
+        let attr = attributedWithSpacing(s, baseAttrs: base, kernPx: kern)
+        return Double(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attr), nil, nil, nil))
+    }
+    let cases: [(String, String, Double)] = [
+        ("latin", "abc", 30.0),
+        ("arabic", "سلام", 0.0),
+        ("arabic_digits", "١٢٣", 0.0),
+        ("syriac", "ܫܠܡ", 0.0),
+        ("nko", "ߒߞߏ", 0.0),
+        ("mongolian", "ᠮᠣᠩ", 0.0),
+        ("phagspa", "ꡀꡁꡂ", 0.0),
+        ("mandaic", "ࡌࡀࡍ", 0.0),
+        ("rohingya", "𐴌𐴟𐴇", 0.0),
+        ("hebrew", "שלום", 40.0),
+        ("adlam", "𞤀𞤣𞤤", 30.0),
+        ("mixed", "سلام abc", 40.0),
+        ("arabic_space_arabic", "سلام عالم", 10.0),
+    ]
+    for (name, text, wantDelta) in cases {
+        let delta = width(text, 10.0) - width(text, 0.0)
+        #expect(abs(delta - wantDelta) < 0.05, "\(name): CoreText delta=\(delta), want \(wantDelta)")
     }
 }

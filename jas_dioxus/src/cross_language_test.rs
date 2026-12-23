@@ -11329,7 +11329,7 @@ pub(crate) mod tests {
         let font_size_svg = fx["font_size_svg"].as_str().unwrap();
         let of = |k: &str| fx[k].as_array().unwrap().clone();
         let cases = [of("cases"), of("cases_unicode_17")].concat();
-        assert!(cases.len() >= 16);
+        assert!(cases.len() >= 39);
 
         let load_text = |text: &str, ls: &str, anchor: &str| -> TextElem {
             let mut attrs = format!("x=\"16\" y=\"64\" font-family=\"Arial\" font-size=\"{font_size_svg}\"");

@@ -1261,6 +1261,42 @@ func letterSpacingPx(_ letterSpacing: String, _ kerning: String, fontSize: Doubl
     return (ls + k) * fontSize
 }
 
+/// Build an attributed string with CoreText `.kern` and `.ligature = 0` applied
+/// only to grapheme clusters where `characterGetsLetterSpacing` is true
+/// (row 701 (b)): cursive/joined scripts (Arabic, Syriac, N'Ko, Mandaic,
+/// Mongolian, Phags-pa, Hanifi Rohingya) keep their joins and required
+/// ligatures intact while Latin/Hebrew/Adlam/spaces receive uniform spacing.
+func attributedWithSpacing(
+    _ text: String,
+    baseAttrs: [NSAttributedString.Key: Any],
+    kernPx: Double
+) -> NSAttributedString {
+    guard kernPx != 0, !text.isEmpty else {
+        return NSAttributedString(string: text, attributes: baseAttrs)
+    }
+    let m = NSMutableAttributedString(string: text, attributes: baseAttrs)
+    let spacingAttrs: [NSAttributedString.Key: Any] = [
+        .kern: kernPx as NSNumber,
+        .ligature: 0,
+    ]
+    var utf16 = 0
+    var runStart: Int? = nil
+    for ch in text {
+        let len = ch.utf16.count
+        if characterGetsLetterSpacing(ch) {
+            if runStart == nil { runStart = utf16 }
+        } else if let start = runStart {
+            m.addAttributes(spacingAttrs, range: NSRange(location: start, length: utf16 - start))
+            runStart = nil
+        }
+        utf16 += len
+    }
+    if let start = runStart {
+        m.addAttributes(spacingAttrs, range: NSRange(location: start, length: utf16 - start))
+    }
+    return m
+}
+
 /// A text laid out as the canvas draws it: the one layout for the drawing, the
 /// caret, a press, the box and the places the file gives the lines
 /// (TYPE_TOOL.md "Where the lines and the caret are"). A point text's anchor is
@@ -2007,14 +2043,11 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let color = letterColor(v.fill)
         var attrs = resolveFace(family: v.fontFamily, weight: v.fontWeight,
                                 italic: v.fontStyle == "italic" || v.fontStyle == "oblique", size: effectiveFs).attributes(color)
-        // letter_spacing (+ numeric kerning): CoreText takes absolute
-        // px via NSAttributedString.Key.kern. Both fields are ``Nem``;
-        // accumulate into a single advance (matches Rust / Python).
+        // letter_spacing (+ numeric kerning): CoreText takes absolute px via
+        // NSAttributedString.Key.kern applied selectively to non-joined
+        // clusters via `attributedWithSpacing` (row 701 (b)), so Arabic and
+        // other cursive scripts keep their joins intact.
         let kernPx = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: effectiveFs)
-        if kernPx != 0 {
-            attrs[.kern] = kernPx as NSNumber
-            attrs[.ligature] = 0
-        }
         ctx.saveGState()
         // H/V scale wraps the whole text draw around the element's
         // (x, y) origin. Character rotation is *per-glyph* (matches
@@ -2072,7 +2105,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 // body and the paragraph would collapse.
                 let isFlat = v.renderIsFlat
                 if isFlat {
-                    return NSAttributedString(string: segStr, attributes: attrs)
+                    return attributedWithSpacing(segStr, baseAttrs: attrs, kernPx: kernPx)
                 }
                 let mutable = NSMutableAttributedString()
                 var charPos = 0
@@ -2101,11 +2134,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         // positive one drew a raised range LOWERED.
                         pAttrs[.baselineOffset] = -bs as NSNumber
                     }
-                    if kernPx != 0 {
-                        pAttrs[.kern] = kernPx as NSNumber
-                        pAttrs[.ligature] = 0
-                    }
-                    mutable.append(NSAttributedString(string: portion, attributes: pAttrs))
+                    mutable.append(attributedWithSpacing(portion, baseAttrs: pAttrs, kernPx: kernPx))
                 }
                 return mutable
             }()
@@ -2237,19 +2266,19 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                         }
                         if let c = ch { wordBuf.append(c) }
                     } else if inWord {
-                        let str = NSAttributedString(string: wordBuf, attributes: attrs)
+                        let str = attributedWithSpacing(wordBuf, baseAttrs: attrs, kernPx: kernPx)
                         drawTextLine(ctx, str, at: CGPoint(x: wordX, y: baselineY), fill: v.fill, stroke: v.stroke)
                         inWord = false
                     }
                 }
                 if inWord {
-                    let str = NSAttributedString(string: wordBuf, attributes: attrs)
+                    let str = attributedWithSpacing(wordBuf, baseAttrs: attrs, kernPx: kernPx)
                     drawTextLine(ctx, str, at: CGPoint(x: wordX, y: baselineY), fill: v.fill, stroke: v.stroke)
                 }
             } else {
                 // Each letter turns about its own place on the line.
                 for (ch, g) in zip(segChars, lineGlyphs) {
-                    let chStr = NSAttributedString(string: String(ch), attributes: attrs)
+                    let chStr = attributedWithSpacing(String(ch), baseAttrs: attrs, kernPx: kernPx)
                     ctx.saveGState()
                     ctx.translateBy(x: v.x + anchorDx + g.x, y: baselineY)
                     ctx.rotate(by: rotRad)
@@ -2313,7 +2342,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 let line = lay.lines[sp.lineIdx]
                 let baselineY = v.y + line.baselineY
                 let markerX = v.x + sp.leftIndent
-                let str = NSAttributedString(string: marker, attributes: attrs)
+                let str = attributedWithSpacing(marker, baseAttrs: attrs, kernPx: kernPx)
                 drawTextLine(ctx, str, at: CGPoint(x: markerX, y: baselineY), fill: v.fill, stroke: v.stroke)
             }
         }
