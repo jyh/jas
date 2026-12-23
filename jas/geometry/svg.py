@@ -7518,8 +7518,17 @@ def _round_half_away(v: float) -> float:
     return math.copysign(math.floor(abs(v) + 0.5), v)
 
 
+def _ls_to_em(ls: tuple[str, float] | None, font: float) -> str:
+    if ls is None or font <= 0.0:
+        return ""
+    kind, val = ls
+    if kind == "px":
+        return f"{_fmt(val / font)}em"
+    return f"{_fmt(val / 100.0)}em"
+
+
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "root_font", "keep_spaces", "hidden", "unit", "parent_tf")
+    __slots__ = ("named", "wide", "tall", "font", "root_font", "keep_spaces", "hidden", "unit", "parent_tf", "ls")
 
     def __init__(
         self,
@@ -7532,6 +7541,7 @@ class _SettleAbove:
         unit: float,
         root_font: float = 16.0,
         parent_tf=None,
+        ls: tuple[str, float] | None = None,
     ) -> None:
         self.named = named
         self.wide = wide
@@ -7542,11 +7552,13 @@ class _SettleAbove:
         self.hidden = hidden
         self.unit = unit
         self.parent_tf = parent_tf
+        self.ls = ls
 
     def clone(self) -> "_SettleAbove":
         return _SettleAbove(
             dict(self.named), self.wide, self.tall, self.font,
             self.keep_spaces, self.hidden, self.unit, self.root_font, self.parent_tf,
+            self.ls,
         )
 
 
@@ -7717,6 +7729,22 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                 here.named[p] = norm.replace('"', "").replace("'", "")
             else:
                 here.named[p] = norm
+    raw_ls = node.attrib.get("letter-spacing")
+    if raw_ls is not None:
+        ls_s = _trim_svg_ws(raw_ls)
+        ls_low = ls_s.lower()
+        if ls_low in ("inherit", "unset", "revert"):
+            pass
+        elif ls_low in ("normal", "initial"):
+            here.ls = None
+        elif ls_s.endswith("%"):
+            pct = _parse_svg_number_strict(ls_s[:-1])
+            if pct is not None:
+                here.ls = ("pct", pct) if pct != 0.0 else None
+        else:
+            px = _flatten_svg_length_px(ls_s, here.font, here.font, here.root_font)
+            if px is not None:
+                here.ls = ("px", px) if px != 0.0 else None
 
 
 def _settle_points(v: float, here: _SettleAbove) -> str:
@@ -7764,25 +7792,25 @@ def _settle_tspan_spacing(
     here: _SettleAbove,
     around: float,
     text_font: float,
-    around_ls: str | None,
+    around_ls: tuple[str, float] | None,
 ) -> None:
     """Mirror Rust `foreign::tspan_spacing`."""
     ls_raw = node.attrib.pop("letter-spacing", None)
     if ls_raw is not None:
         ls_low = _trim_svg_ws(ls_raw).lower()
         if ls_low in ("normal", "initial"):
-            if around_ls is not None and around_ls != "" and around_ls.lower() != "normal":
+            if around_ls is not None:
                 node.attrib["letter-spacing"] = "0em"
         elif here.font > 0.0:
             ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
             if ls_v is not None:
                 node.attrib["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
-    if "letter-spacing" not in node.attrib and here.font != text_font and here.font > 0.0:
-        inh_ls = here.named.get("letter-spacing")
-        if inh_ls is not None and _trim_svg_ws(inh_ls).endswith("%"):
-            ls_v = _flatten_svg_length_px(inh_ls, here.font, here.font, here.root_font)
-            if ls_v is not None and ls_v != 0.0:
-                node.attrib["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+    if "letter-spacing" not in node.attrib and here.font > 0.0 and here.ls is not None:
+        ls_kind, ls_val = here.ls
+        if ls_kind == "px" and (here.font != text_font or here.font != around):
+            node.attrib["letter-spacing"] = f"{_fmt(ls_val / here.font)}em"
+        elif ls_kind == "pct" and here.font != text_font:
+            node.attrib["letter-spacing"] = f"{_fmt(ls_val / 100.0)}em"
 
     def _read_lh(s: str) -> float | None:
         if here.font <= 0.0:
@@ -7881,7 +7909,7 @@ def _settle_gather_runs(
                             inner,
                             top_here.font,
                             text_font,
-                            top_here.named.get("letter-spacing"),
+                            top_here.ls,
                         )
                         taken = _settle_take_place(child, inner, nxt)
                         nxt.x, nxt.y, nxt.dx, nxt.dy = taken.x, taken.y, taken.dx, taken.dy
@@ -8024,13 +8052,6 @@ def _settle_write_text(
     """Mirror Rust `foreign::write_text`."""
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     named = dict(here.named)
-    ls_named = named.get("letter-spacing")
-    if ls_named is not None and _trim_svg_ws(ls_named).endswith("%"):
-        ls_v = _flatten_svg_length_px(ls_named, here.font, here.font, here.root_font)
-        if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
-            named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
-        else:
-            named["letter-spacing"] = ""
     if not ours:
         non_blank = [_settle_paint_of(r.named, diagonal) for r in runs if r.text.strip()]
         if non_blank and all(p == non_blank[0] for p in non_blank[1:]):
@@ -8091,18 +8112,8 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     start = _SettlePlace()
     if not ours:
         start = _settle_take_place(node, here, start)
-        if "letter-spacing" in here.named:
-            ls_raw = here.named["letter-spacing"]
-            if _trim_svg_ws(ls_raw).endswith("%"):
-                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
-                if not (ls_v is not None and ls_v != 0.0 and here.font > 0.0):
-                    here.named["letter-spacing"] = ""
-            else:
-                ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
-                if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
-                    here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
-                else:
-                    here.named["letter-spacing"] = ""
+        if here.ls is not None or "letter-spacing" in here.named:
+            here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
         if "line-height" in here.named:
             lh_raw = here.named["line-height"]
             lh_num = _parse_svg_number(lh_raw)
@@ -8121,29 +8132,14 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             break
     if text_path is not None:
         tp_prev_font = here.font
-        tp_prev_ls = here.named.get("letter-spacing")
         tp_own_ls_raw = text_path.attrib.get("letter-spacing")
         tp_own_ls = tp_own_ls_raw is not None and tp_own_ls_raw.strip() not in _SETTLE_TAKES
         tp_own_lh_raw = text_path.attrib.get("line-height")
         tp_own_lh = tp_own_lh_raw is not None and tp_own_lh_raw.strip() not in _SETTLE_TAKES
         _settle_open_font(text_path)
         _settle_take_named(text_path, here)
-        if tp_own_ls and "letter-spacing" in here.named:
-            ls_raw = here.named["letter-spacing"]
-            if _trim_svg_ws(ls_raw).endswith("%"):
-                ls_v = _flatten_svg_length_px(ls_raw, here.font, here.font, here.root_font)
-                if not (ls_v is not None and ls_v != 0.0 and here.font > 0.0):
-                    here.named["letter-spacing"] = ""
-            else:
-                ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
-                if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
-                    here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
-                else:
-                    here.named["letter-spacing"] = ""
-        elif tp_prev_ls and tp_prev_ls.endswith("em") and here.font != tp_prev_font and here.font > 0.0:
-            prev_em = _parse_svg_number_strict(tp_prev_ls[:-2])
-            if prev_em is not None and prev_em != 0.0:
-                here.named["letter-spacing"] = f"{_fmt(prev_em * tp_prev_font / here.font)}em"
+        if (not ours or tp_own_ls or here.font != tp_prev_font) and (here.ls is not None or "letter-spacing" in here.named):
+            here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
         if tp_own_lh and "line-height" in here.named:
             lh_raw = here.named["line-height"]
             lh_num = _parse_svg_number(lh_raw)
