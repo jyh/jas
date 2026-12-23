@@ -69,7 +69,7 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 305)
+    _each_twin(SPELLINGS_PATH, 308)
 
 
 def test_color_from_hex_rejects_short_and_multi_hash():
