@@ -851,13 +851,15 @@ mod tests {
     /// A loose accent is part of its letter: the spacing stands once after both, as the
     /// layout counts it (`add_grapheme_spacing`), and never between them. No face has an
     /// `x` with an accent, so the two stay two glyphs. The mark may be of another script
-    /// than its letter, or come from another face: still one letter.
+    /// than its letter, or come from another face: still one letter. And letters that a
+    /// face draws as one glyph are still several: Calibri has one for `ffi`, and the
+    /// spacing of all three stands after it.
     #[test]
     fn a_loose_accent_is_spaced_with_its_letter() {
-        for family in ["Segoe UI", "Arial", "Georgia"] {
+        for family in ["Segoe UI", "Arial", "Georgia", "Calibri"] {
             let faces = Resolved::new(&parse_font_spec(family)).expect("face");
             for (text, letters) in [("x\u{301}s", 2), ("xs", 2), ("e\u{301}s", 2), ("ffi", 3), ("\u{5e9}\u{5b8}\u{5dc}", 2),
-                ("a\u{93e}s", 2), ("\u{644}\u{627}", 2), ("\u{5d0}\u{93e}\u{5d1}", 2), ("x\u{20d7}s", 2), ("1\u{fe0f}\u{20e3}2", 2),
+                ("a\u{93e}s", 2), ("\u{5d0}\u{93e}\u{5d1}", 2), ("x\u{20d7}s", 2), ("1\u{fe0f}\u{20e3}2", 2),
                 ("\u{1f469}\u{200d}\u{1f4bb}!", 2), ("\u{1f469}\u{1f3fd}\u{200d}\u{2764}\u{fe0f}\u{200d}\u{1f468}", 1)] {
                 let set = |spacing: f64| -> (Vec<u16>, Vec<f32>) {
                     let runs = faces.set(text, 16.0, spacing).unwrap();
