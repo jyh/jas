@@ -5135,7 +5135,7 @@ private func stripCssComments(_ s: String) -> String {
     return String(out)
 }
 
-/// Split a CSS declaration list on `;` outside quoted strings and parentheses.
+/// The place after the CSS escape that starts at `i`; CR LF counts as one.
 private func skipCssEscapeScalars(_ scalars: [Unicode.Scalar], _ i: Int) -> Int {
     let n = scalars.count
     if i + 2 < n && scalars[i + 1] == "\r" && scalars[i + 2] == "\n" {
@@ -5144,6 +5144,7 @@ private func skipCssEscapeScalars(_ scalars: [Unicode.Scalar], _ i: Int) -> Int 
     return min(i + 2, n)
 }
 
+/// Split a CSS declaration list on `;` outside quoted strings, escapes and parentheses.
 private func splitCssDeclarations(_ body: String) -> [String] {
     let clean = stripCssComments(body)
     let scalars = Array(clean.unicodeScalars)
@@ -5176,6 +5177,7 @@ private func splitCssDeclarations(_ body: String) -> [String] {
     return items
 }
 
+/// Take off a closing `!important` that stands outside quotes, escapes and parentheses.
 private func stripTopLevelImportant(_ value: String) -> (String, Bool) {
     let scalars = Array(value.unicodeScalars)
     let n = scalars.count
@@ -5215,6 +5217,8 @@ private func cssTrim(_ s: Substring) -> String {
     s.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// `prop: value; ...`: a rule body or an inline `style`. Presentation
+/// properties only; names are case-insensitive.
 private func parseCssDeclarations(_ body: String) -> [CssDecl] {
     var out: [CssDecl] = []
     for item in splitCssDeclarations(body) {

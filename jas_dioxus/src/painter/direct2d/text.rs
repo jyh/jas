@@ -857,7 +857,7 @@ mod tests {
         for family in ["Segoe UI", "Arial", "Georgia"] {
             let faces = Resolved::new(&parse_font_spec(family)).expect("face");
             for (text, letters) in [("x\u{301}s", 2), ("xs", 2), ("e\u{301}s", 2), ("ffi", 3), ("\u{5e9}\u{5b8}\u{5dc}", 2),
-                ("a\u{93e}s", 2), ("\u{5d0}\u{93e}\u{5d1}", 2), ("x\u{20d7}s", 2), ("1\u{fe0f}\u{20e3}2", 2),
+                ("a\u{93e}s", 2), ("\u{644}\u{627}", 2), ("\u{5d0}\u{93e}\u{5d1}", 2), ("x\u{20d7}s", 2), ("1\u{fe0f}\u{20e3}2", 2),
                 ("\u{1f469}\u{200d}\u{1f4bb}!", 2), ("\u{1f469}\u{1f3fd}\u{200d}\u{2764}\u{fe0f}\u{200d}\u{1f468}", 1)] {
                 let set = |spacing: f64| -> (Vec<u16>, Vec<f32>) {
                     let runs = faces.set(text, 16.0, spacing).unwrap();
