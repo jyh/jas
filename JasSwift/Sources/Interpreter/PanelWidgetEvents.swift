@@ -385,7 +385,14 @@ func commitPanelWidgetValue(
         let mode = model.stateStore.getPanel(panelId, "mode") as? String
         guard let word = value as? String,
               let (r, g, b) = typedHex(word, webSafe: mode == "web_safe_rgb") else { return }
-        commitPanelField(model: model, panelId: panelId, key: key, value: value, mirror: mirror)
+        // Do NOT call commitPanelField here: its notifyPanelStateChanged calls
+        // ColorPanel.setActiveColorLive with the pre-edit rounded/mode channels,
+        // overwriting the document before setActiveColor snapshots it for Undo
+        // (Row 692). Write panel state directly and commit via setActiveColor.
+        let normalized = String(format: "%02x%02x%02x", r, g, b)
+        model.stateStore.setPanel(panelId, key, normalized)
+        if let mirror { model.stateStore.set(mirror, normalized) }
+        model.panelStateVersion &+= 1
         ColorPanel.setActiveColor(Color.rgb(r: Double(r) / 255.0, g: Double(g) / 255.0,
                                             b: Double(b) / 255.0, a: 1.0), model: model)
         return

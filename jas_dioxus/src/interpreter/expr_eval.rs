@@ -597,6 +597,23 @@ fn eval_func(
             Value::Str(format!("{:02x}{:02x}{:02x}", r, g, b))
         }
 
+        // typed_hex: (text, web_safe) -> color | null (shared typed_hex law, row 692)
+        "typed_hex" => {
+            if args.len() != 2 {
+                return Value::Null;
+            }
+            let text_val = eval_inner(&args[0], ctx, scope, store_cb);
+            let ws_val = eval_inner(&args[1], ctx, scope, store_cb);
+            let text = match &text_val {
+                Value::Str(s) | Value::Color(s) => s.as_str(),
+                _ => return Value::Null,
+            };
+            match color_util::typed_hex(text, ws_val.to_bool()) {
+                Some((r, g, b)) => Value::color(&color_util::rgb_to_hex(r, g, b)),
+                None => Value::Null,
+            }
+        }
+
         // rgb: (r, g, b) -> color
         "rgb" => {
             if args.len() != 3 {

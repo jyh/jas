@@ -31896,7 +31896,7 @@
         "hex": {
           "type": "string",
           "get": "hex(color)",
-          "set": "fun v -> color <- \"#\" + v"
+          "set": "fun v -> let c = typed_hex(v, web_only) in color <- (if c != null then c else color)"
         }
       },
       "init": {
@@ -32850,11 +32850,13 @@
         },
         "grid_color": {
           "type": "string",
-          "default": "#cccccc"
+          "default": "#cccccc",
+          "set": "fun v -> let c = typed_hex(v, false) in grid_color <- (if c != null then c else grid_color)"
         },
         "paper_color": {
           "type": "string",
-          "default": "#ffffff"
+          "default": "#ffffff",
+          "set": "fun v -> let c = typed_hex(v, false) in paper_color <- (if c != null then c else paper_color)"
         },
         "simulate_colored_paper": {
           "type": "bool",
@@ -40039,7 +40041,7 @@
         "hex": {
           "type": "string",
           "get": "hex(color)",
-          "set": "fun v -> color <- '#' + v"
+          "set": "fun v -> let c = typed_hex(v, false) in color <- (if c != null then c else color)"
         },
         "preview": {
           "type": "bool",

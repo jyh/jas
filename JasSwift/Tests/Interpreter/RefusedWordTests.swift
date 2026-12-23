@@ -88,3 +88,107 @@ private func fillHex(_ model: Model) -> String? { model.document.getElement([0, 
     #expect(box.fill == "12ab34" && box.field.stringValue == "12ab34", "left: \(box.fill ?? "none") \(box.field.stringValue)")
     #expect(box.model.recentColors.first?.lowercased().hasSuffix("12ab34") == true, "\(box.model.recentColors)")
 }
+
+/// Row 692: Color Picker, Swatch Options, and Document Setup hex boxes use the shared `typed_hex` rule.
+@MainActor
+@Test func dialogHexBoxesUseTypedHex() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("algorithms/typed_hex.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let vectors = try #require(json["vectors"] as? [[String: Any]])
+    #expect(vectors.count >= 22)
+
+    let ws = try #require(WorkspaceData.load())
+    let dialogs = ws.dialogs
+
+    // Expression builtin `typed_hex(text, web_safe)` matches every vector.
+    for v in vectors {
+        let text = try #require(v["text"] as? String)
+        let plain = evaluate("typed_hex(t, false)", context: ["t": text]).toAny() as? String
+        let wsVal = evaluate("typed_hex(t, true)", context: ["t": text]).toAny() as? String
+        #expect(plain == (v["typed"] as? String), "expr typed_hex(\(text), false)")
+        #expect(wsVal == (v["web_safe"] as? String), "expr typed_hex(\(text), true)")
+    }
+
+    func openDlg(_ id: String, params: [String: Any] = [:], ctx: [String: Any] = [:]) -> StateStore {
+        let store = StateStore()
+        runEffects([["open_dialog": ["id": id, "params": params]]], ctx: ctx, store: store, dialogs: dialogs)
+        return store
+    }
+
+    // 1. Color Picker: web_only false and true
+    for (webOnly, key) in [(false, "typed"), (true, "web_safe")] {
+        let store = openDlg("color_picker", params: ["target": "'fill'", "color": "'#0000ff'"])
+        DialogWidgetActions.write("web_only", webOnly, store: store)
+        var cur = "#0000ff"
+        for v in vectors {
+            let text = try #require(v["text"] as? String)
+            DialogWidgetActions.write("hex", text, store: store)
+            if let want = v[key] as? String { cur = want }
+            #expect(store.getDialog("color") as? String == cur, "color_picker web_only=\(webOnly) text=\(text)")
+            #expect(store.getDialog("hex") as? String == String(cur.dropFirst()), "color_picker hex web_only=\(webOnly) text=\(text)")
+        }
+    }
+
+    // 2. Swatch Options: rgb and web_safe_rgb (so_hex uses typed_hex(v, false),
+    // matching dialog_actions/panel_menu_actions.json::swatch_options_ok_edits_the_selected_swatch)
+    for mode in ["rgb", "web_safe_rgb"] {
+        let store = openDlg("swatch_options", params: [
+            "mode": "'edit'", "color": "'#0000ff'", "color_mode": "'\(mode)'", "swatch_name": "'Blue'",
+        ])
+        var cur = "#0000ff"
+        for v in vectors {
+            let text = try #require(v["text"] as? String)
+            DialogWidgetActions.write("hex", text, store: store)
+            if let want = v["typed"] as? String { cur = want }
+            #expect(store.getDialog("color") as? String == cur, "swatch_options mode=\(mode) text=\(text)")
+            #expect(store.getDialog("hex") as? String == String(cur.dropFirst()), "swatch_options hex mode=\(mode) text=\(text)")
+        }
+    }
+
+    // 3. Document Setup: grid_color and paper_color
+    let dsCtx: [String: Any] = [
+        "active_document": [
+            "document_setup": [
+                "bleed_top": 0.0, "bleed_right": 0.0, "bleed_bottom": 0.0, "bleed_left": 0.0,
+                "bleed_uniform": true, "show_images_outline": false, "highlight_substituted_glyphs": false,
+                "grid_size": 72.0, "grid_color": "#cccccc", "paper_color": "#ffffff",
+                "simulate_colored_paper": false, "transparency_flattener_preset": "medium_resolution",
+                "discard_white_overprint": false,
+            ]
+        ]
+    ]
+    let dsStore = openDlg("document_setup", ctx: dsCtx)
+    for (field, start) in [("grid_color", "#cccccc"), ("paper_color", "#ffffff")] {
+        #expect(dsStore.getDialog(field) as? String == start)
+        var cur = start
+        for v in vectors {
+            let text = try #require(v["text"] as? String)
+            DialogWidgetActions.write(field, text, store: dsStore)
+            if let want = v["typed"] as? String { cur = want }
+            #expect(dsStore.getDialog(field) as? String == cur, "document_setup \(field) text=\(text)")
+        }
+    }
+}
+
+/// Row 692: Undo after committing a typed hex color in the Mac Color panel restores
+/// the exact prior color (even in HSB / Grayscale modes where channel round-tripping
+/// would otherwise alter `#123456` before the undo snapshot).
+@MainActor
+@Test func undoAfterTypedHexRestoresExactOldColor() throws {
+    let orig = try #require(Color.fromHex("#123456"))
+    for mode in ["hsb", "grayscale", "rgb", "cmyk", "web_safe_rgb"] {
+        let model = Model(document: Document(layers: [Layer(name: "L", children: [
+            .rect(Rect(x: 0, y: 0, width: 10, height: 10, fill: Fill(color: orig)))])],
+            selectedLayer: 0, selection: [ElementSelection.all([0, 0])]))
+        model.fillOnTop = true
+        model.stateStore.initPanel(hexPanel, defaults: WorkspaceData.load()!.panelStateDefaults(hexPanel))
+        model.stateStore.setPanel(hexPanel, "mode", mode)
+        commitPanelWidgetValue(model: model, panelId: hexPanel, key: "hex", value: "ff0000")
+        #expect(fillHex(model) == "ff0000", "mode=\(mode): typed hex applied")
+        model.undo()
+        #expect(fillHex(model) == "123456", "mode=\(mode): undo restores exact old color #123456")
+    }
+}

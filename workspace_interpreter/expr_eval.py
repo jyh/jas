@@ -342,6 +342,19 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
         r, g, b = color_util.parse_hex(c)
         return Value.string(f"{r:02x}{g:02x}{b:02x}")
 
+    # typed_hex: (text, web_safe) → color | null (shared typed_hex law, row 692)
+    if name == "typed_hex":
+        if len(node.args) != 2:
+            return Value.null()
+        text_val = eval_node(node.args[0], ctx)
+        ws_val = eval_node(node.args[1], ctx)
+        if text_val.type not in (ValueType.STRING, ValueType.COLOR):
+            return Value.null()
+        rgb = color_util.typed_hex(str(text_val.value), ws_val.to_bool())
+        if rgb is None:
+            return Value.null()
+        return Value.color(color_util.rgb_to_hex(*rgb))
+
     # rgb: (r, g, b) → color
     if name == "rgb":
         if len(node.args) != 3:
