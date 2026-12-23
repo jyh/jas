@@ -2590,7 +2590,7 @@ public sealed partial class MainWindow
                 IsSpellCheckEnabled = false,
                 IsReadOnly = !PanelWire.Addressable(leaf.Id, leaf.Path),
             };
-            var unit = leaf.Literal("unit") ?? leaf.Literal("suffix");
+            var unit = leaf.Literal("unit");
             if (!string.IsNullOrEmpty(unit)) { ToolTipService.SetToolTip(box, unit); }
             // The spec's literal hint for an empty box (`cp_hex`'s "000000",
             // Layers' "Search All"); the plan sends it in `static`.

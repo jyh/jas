@@ -364,14 +364,16 @@
         "path": [
           0
         ],
-        "type": "row",
+        "type": "container",
         "id": "op_controls_row",
-        "kind": "row",
+        "kind": "container",
         "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
-        "style": []
+        "style": [
+          "gap"
+        ]
       },
       {
         "path": [
@@ -381,14 +383,15 @@
         "type": "select",
         "id": "op_mode",
         "kind": "select",
-        "col": 5,
+        "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [
           "value"
         ],
         "style": [
-          "min_width"
+          "min_width",
+          "width"
         ]
       },
       {
@@ -396,46 +399,87 @@
           0,
           1
         ],
+        "type": "container",
+        "id": "op_opacity_row",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1,
+          0
+        ],
         "type": "text",
         "id": "",
         "kind": "text",
-        "col": 3,
+        "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
         "style": [
           "color",
           "font_size",
-          "min_width"
+          "min_width",
+          "width"
         ]
       },
       {
         "path": [
           0,
-          2
+          1,
+          1
         ],
         "type": "number_input",
         "id": "op_opacity",
         "kind": "number_input",
-        "col": 3,
+        "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [
           "value"
         ],
         "style": [
+          "flex",
           "min_width"
         ]
       },
       {
         "path": [
           0,
+          1,
+          2
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size",
+          "width"
+        ]
+      },
+      {
+        "path": [
+          0,
+          1,
           3
         ],
         "type": "icon_button",
         "id": "op_disclosure",
         "kind": "icon_button",
-        "col": 1,
+        "col": 0,
         "visible": true,
         "dyn_visible": false,
         "bind": [],
@@ -6177,6 +6221,24 @@
       },
       {
         "path": [
+          2,
+          2
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size",
+          "width"
+        ]
+      },
+      {
+        "path": [
           3
         ],
         "type": "container",
@@ -6230,6 +6292,24 @@
       },
       {
         "path": [
+          3,
+          2
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size",
+          "width"
+        ]
+      },
+      {
+        "path": [
           4
         ],
         "type": "container",
@@ -6279,6 +6359,24 @@
         ],
         "style": [
           "flex"
+        ]
+      },
+      {
+        "path": [
+          4,
+          2
+        ],
+        "type": "text",
+        "id": "",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "color",
+          "font_size",
+          "width"
         ]
       },
       {
