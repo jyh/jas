@@ -7161,7 +7161,6 @@ pub(crate) fn preview_follows_the_dialog(
         let kept = tab.model.has_preview_snapshot();
         if previews(now) && !kept {
             tab.model.capture_preview_snapshot();
-            return false;
         }
         if kept && previews(before) && !previews(now) {
             tab.model.restore_preview_snapshot();
