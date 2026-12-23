@@ -2841,10 +2841,8 @@ struct YamlElementView: View {
     //     `set_panel_state` effect, already handled here. Nothing native was ever
     //     missing; the claim that it was "absent from Swift" came from grepping a
     //     name that is not supposed to appear in either port's source.
-    //   * `toggle_artboard_orientation` is unimplemented in BOTH ports — its YAML
-    //     effect is a bare `log` marked "(native)" for work never done. Rendering
-    //     the control therefore MATCHES jas_dioxus exactly: both show the buttons,
-    //     neither swaps the dimensions. That is a shared gap, not a Swift defect.
+    //   * `toggle_artboard_orientation` is YAML effects too (2026-10-15): the
+    //     group's `change` runs it, and the two sides swap about the anchor.
     //
     // Written using only constructs this file already demonstrates. `Group` is
     // NOT among them: bare `Group` here resolves to jas's DOCUMENT Group
@@ -2876,7 +2874,7 @@ struct YamlElementView: View {
                 Button(action: {
                     // Write the bound target when it is writable (the radio-row
                     // pattern above), THEN fire `change` — the YAML action is what
-                    // applies, and for orientation that action is the shared stub.
+                    // applies (for orientation it swaps the two sides).
                     if let t = writeTarget {
                         commitWidgetWrite(target: t, value: value)
                     }

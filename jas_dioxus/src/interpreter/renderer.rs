@@ -3771,8 +3771,13 @@ fn build_mouse_event_handler(
     let ctx_snapshot = ctx.clone();
     let mut dialog_signal = rctx.dialog_ctx.0;
     let panel_menu = rctx.panel_menu;
+    let in_dialog = dialog_signal.peek().is_some().then(|| dialog_press(el, event_name)).flatten();
 
     Some(EventHandler::new(move |evt: Event<MouseData>| {
+        if let Some(own) = &in_dialog {
+            commit_dialog_widget(own, None, &serde_json::Value::Null, &ctx_snapshot, dialog_signal, &app, revision);
+            return;
+        }
         let app = app.clone();
         let actions = resolved_actions.clone();
         let mut ctx_snap = ctx_snapshot.clone();
@@ -5314,7 +5319,7 @@ fn render_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     };
 
     let app = rctx.app.clone();
-    let mut revision = rctx.revision;
+    let revision = rctx.revision;
     let mut dialog_signal = rctx.dialog_ctx.0;
     let panel = ctx.get("panel").cloned().unwrap_or(serde_json::Value::Null);
 
@@ -5551,7 +5556,7 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     let panel_handler = if let BindTarget::Panel(ref field) = bind_target {
         let f = field.clone();
         let app = app.clone();
-        let mut revision = revision;
+        let revision = revision;
         let panel_ctx = panel_for_color.clone();
         Some(EventHandler::new(move |evt: Event<FormData>| {
             // Text the reference would refuse for a number-typed field writes
@@ -6290,9 +6295,9 @@ fn render_select(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     };
 
     let bind_target = classify_bind(bind_expr);
-    let mut dialog_signal = rctx.dialog_ctx.0;
+    let dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
-    let mut revision = rctx.revision;
+    let revision = rctx.revision;
     let cv = current_value.clone();
     let panel_kind = rctx.panel_kind;
     // The widget's declared commit behaviors (`commit` or `change`), run after
@@ -6449,7 +6454,7 @@ fn render_icon_select(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> 
     };
 
     let bind_target = classify_bind(bind_expr);
-    let mut dialog_signal = rctx.dialog_ctx.0;
+    let dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
     let mut revision = rctx.revision;
     // Row 276: the one computed-bind door's captures (computed_bind_door).
@@ -6558,7 +6563,7 @@ fn render_combo_box(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
     };
 
     let bind_target = classify_bind(bind_expr);
-    let mut dialog_signal = rctx.dialog_ctx.0;
+    let dialog_signal = rctx.dialog_ctx.0;
     let app = rctx.app.clone();
     let mut revision = rctx.revision;
     let panel_kind = rctx.panel_kind;
@@ -7075,6 +7080,32 @@ pub(crate) fn commit_in_dialog(
         deferred.extend(run_yaml_effects(&[e], &ctx, st));
     }
     apply_deferred_dialog_effects_to(&deferred, st, dialog);
+}
+
+/// A widget's press that writes the open dialog (the chain links, Brush
+/// Options' type buttons), as an element whose `commit` is that press, for
+/// [`commit_in_dialog`]. `None` when nothing under `event` writes a
+/// `dialog.*` field, by its own effects or by its action's: the ordinary
+/// press runs those, with the undo step and the name an action has.
+pub(crate) fn dialog_press(el: &serde_json::Value, event: &str) -> Option<serde_json::Value> {
+    fn writes(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Object(m) => m.iter().any(|(k, v)| (k == "set" && v.as_object().is_some_and(|s|
+                s.keys().any(|k| k.strip_prefix('$').unwrap_or(k).starts_with("dialog.")))) || writes(v)),
+            serde_json::Value::Array(a) => a.iter().any(writes),
+            _ => false,
+        }
+    }
+    let mut own: Vec<serde_json::Value> = el.get("behavior")?.as_array()?.iter()
+        .filter(|b| b.get("event").and_then(|e| e.as_str()) == Some(event)).cloned().collect();
+    let ws = super::workspace::Workspace::load()?;
+    let any = own.iter().any(|b| b.get("effects").is_some_and(writes)
+        || b.get("action").and_then(|a| a.as_str()).and_then(|a| ws.actions().get(a))
+            .and_then(|a| a.get("effects")).is_some_and(writes));
+    for b in &mut own {
+        b["event"] = serde_json::json!("commit");
+    }
+    any.then(|| serde_json::json!({ "behavior": own }))
 }
 
 /// [`commit_in_dialog`] on the live dialog, which is then drawn again.
@@ -11311,6 +11342,11 @@ mod tests {
                 let scope = json!({ "state": {} });
                 commit_in_dialog(&el, field.as_deref(), &v, &scope, &mut self.dialog, &mut self.st);
             }
+            fn press(&mut self, id: &str) {
+                let own = dialog_press(find(&self.spec, id).expect("shipped"), "click")
+                    .unwrap_or_else(|| panic!("{id}'s press writes the dialog"));
+                commit_in_dialog(&own, None, &Value::Null, &json!({}), &mut self.dialog, &mut self.st);
+            }
             fn read(&self, keys: &[&str]) -> Vec<f64> {
                 let outer = build_dialog_outer_scope(&self.st);
                 let m = self.dialog.as_ref().expect("still open").eval_context_with_outer(Some(&outer));
@@ -11352,13 +11388,14 @@ mod tests {
         // The chain link: engaged, one side rescales the other; open, it does not.
         r.commit("ao_width", json!(150.0));
         assert_eq!(r.read(&["width", "height"]), [150.0, 200.0], "off on every open");
-        let ds = r.dialog.as_mut().unwrap();
-        ds.state.insert("chain_link_engaged".into(), json!(true));
-        ds.state.insert("chain_link_ratio".into(), json!(1.5));
+        r.press("ao_chain_link");
         r.commit("ao_width", json!(600.0));
-        assert_eq!(r.read(&["width", "height"]), [600.0, 400.0]);
+        assert_eq!(r.read(&["width", "height"]), [600.0, 800.0], "the ratio is the one at the press");
         r.commit("ao_height", json!(100.0));
-        assert_eq!(r.read(&["width", "height"]), [150.0, 100.0]);
+        assert_eq!(r.read(&["width", "height"]), [75.0, 100.0]);
+        r.press("ao_chain_link");
+        r.commit("ao_height", json!(200.0));
+        assert_eq!(r.read(&["width", "height"]), [75.0, 200.0], "a second press opens it");
 
         // Custom opens the picker OVER the dialog, from the fill it has.
         r.commit("ao_fill_dropdown", json!("custom"));
@@ -11369,11 +11406,22 @@ mod tests {
         // Document Setup's bleeds: linked, one writes the other three.
         let sides = ["bleed_top", "bleed_right", "bleed_bottom", "bleed_left"];
         for (linked, want) in [(false, [1.0, 2.0, 9.0, 4.0]), (true, [9.0; 4])] {
-            let mut r = Rig::open(&ws, "document_setup", "center", &[("bleed_uniform", json!(linked)),
+            let mut r = Rig::open(&ws, "document_setup", "center", &[("bleed_uniform", json!(!linked)),
                 ("bleed_top", json!(1.0)), ("bleed_right", json!(2.0)), ("bleed_bottom", json!(3.0)), ("bleed_left", json!(4.0))]);
+            r.press("ds_bleed_chain");
             r.commit("ds_bleed_bottom", json!(9.0));
             assert_eq!(r.read(&sides), want, "linked: {linked}");
         }
+
+        // Brush Options' type buttons, each from another type.
+        for ty in ["calligraphic", "scatter", "art", "pattern", "bristle"] {
+            let mut r = Rig::open(&ws, "brush_options", "center", &[("brush_type", json!("none"))]);
+            r.press(&format!("bo_type_{ty}"));
+            assert_eq!(r.dialog.as_ref().unwrap().get_value("brush_type"), json!(ty));
+        }
+        // A press that writes no dialog field stays the ordinary press.
+        let swatch = find(ws.dialog("artboard_options").unwrap(), "ao_fill_swatch").expect("shipped");
+        assert!(dialog_press(swatch, "click").is_none());
     }
 
     /// Row 117: the web's Layers tree is `render_tree_view`, never the generic
