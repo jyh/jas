@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — Opaque `<tspan>` ranges in translucent text save `fill-opacity="1"` (every app)
+
+**Affects:** Saved SVG drawings containing a `<text>` or `<textPath>` with a non-opaque `fill-opacity` (less than 1) and an inner `<tspan>` range whose own fill is opaque (`fill-opacity="1"`).
+
+**What changed.** The SVG writer previously omitted `fill-opacity="1"` on every `<tspan>`, so when saved and opened in browsers or other SVG editors, an opaque range inside a translucent `<text>` or `<textPath>` inherited the parent's `fill-opacity` and painted half-transparent. All three ports now emit `fill-opacity="1"` on opaque `<tspan>` fills whenever the enclosing `<text>` or `<textPath>` emits a non-1 `fill-opacity`, while continuing to omit `fill-opacity` on opaque texts and keeping the reader backwards-compatible with older saved files.
+
+**Pinned by:** `test_fixtures/svg_save/default_attrs_idempotence.json` (`tspan_opaque_fill_in_translucent_text`, `tspan_opacity_one_only_in_translucent_text`, `tspan_opaque_fill_in_rgba_translucent_text`, `tspan_near_one_fill_opacity_in_translucent_text`, `tspan_opaque_fill_in_zero_opacity_text`, `tspan_opaque_fill_in_near_one_text_omits_fill_opacity`, `tspan_translucent_fill_in_translucent_text`, `tspan_opaque_fill_in_translucent_text_path`, `tspan_opaque_fill_in_opaque_text_omits_fill_opacity`, `tspan_none_fill_in_translucent_text_omits_fill_opacity`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — Infinite `calc()` angles, finite `calc()` length clamping, and bracket-aware inline style splitting (every app)
 
 **Affects:** Saved SVG drawings using infinite `calc()` angles (such as `rotate(calc(infinity * 1deg))`, `rotate(calc(-infinity * 1deg))`, or `rotate(calc(1deg / 0))`), large finite `calc()` lengths above Blink's layout maximum (`33554428px`), or inline `style` attributes containing an unclosed function before a semicolon (such as `style="width:calc(10px; height:5px"`).

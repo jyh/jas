@@ -85,6 +85,10 @@ def _color_str(c: Color) -> str:
     return f"rgb({r},{g},{b})"
 
 
+def _has_fill_opacity(fill: Fill | None) -> bool:
+    return fill is not None and fill.opacity < 1.0 and _fmt(fill.opacity) != "1"
+
+
 def _fill_attrs(fill: Fill | None) -> str:
     if fill is None:
         return ' fill="none"'
@@ -244,12 +248,11 @@ def _stroke_profile_attrs(width_points, stroke_brush: str | None,
     return out
 
 
-def _tspan_svg(t) -> str:
+def _tspan_svg(t, parent_translucent: bool = False) -> str:
     """Emit a single Tspan as an SVG ``<tspan ...>content</tspan>``.
-    Only overridden attributes are emitted (inherited values are absent).
-    Matches the Rust / Swift / OCaml ``tspan_svg`` — the 5 attributes
-    that round-trip natively via SVG: font-family, font-size,
-    font-weight, font-style, text-decoration.
+    Only overridden attributes are emitted (inherited values are absent),
+    except ``fill-opacity="1"`` when an opaque range sits inside a
+    translucent ``<text>`` / ``<textPath>`` (TSPAN.md SVG serialization).
     """
     attrs = ""
     if t.fill is not None:
@@ -257,6 +260,8 @@ def _tspan_svg(t) -> str:
             attrs += ' fill="none"'
         else:
             attrs += _fill_attrs(t.fill)
+            if parent_translucent and not _has_fill_opacity(t.fill):
+                attrs += ' fill-opacity="1"'
     if t.font_family is not None:
         attrs += f' font-family="{_escape_xml(_family_to_css(t.font_family))}"'
     if t.font_size is not None:
@@ -931,7 +936,8 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 tp_body = _escape_xml(elem_tp.content)
                 tp_space = ""
             else:
-                tp_body = "".join(_tspan_svg(t) for t in elem_tp.tspans)
+                parent_translucent = _has_fill_opacity(elem_tp.fill)
+                tp_body = "".join(_tspan_svg(t, parent_translucent) for t in elem_tp.tspans)
                 tp_space = ' xml:space="preserve"'
             return (f'{indent}<text'
                     f'{_fill_attrs(elem_tp.fill)}{_stroke_attrs(elem_tp.stroke)}'
@@ -969,7 +975,8 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 body = _escape_xml(elem_t.content)
                 space_attr = ""
             else:
-                body = "".join(_tspan_svg(t) for t in elem_t.tspans)
+                parent_translucent = _has_fill_opacity(elem_t.fill)
+                body = "".join(_tspan_svg(t, parent_translucent) for t in elem_t.tspans)
                 space_attr = ' xml:space="preserve"'
             return (f'{indent}<text x="{_fmt(_px(elem_t.x))}" y="{_fmt(_px(svg_y))}"'
                     f' font-family="{_escape_xml(_family_to_css(elem_t.font_family))}"'

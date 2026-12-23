@@ -156,6 +156,66 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><defs><rect id=\"s\" x=\"0\" y=\"0\" width=\"10.00004\" height=\"10\" fill=\"#ff0000\" stroke=\"none\"/></defs><g><g transform=\"scale(3)\"><use href=\"#s\"/></g></g></svg>",
       "forbid": ["30.0001"],
       "require": []
+    },
+    {
+      "name": "tspan_opaque_fill_in_translucent_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.5\">H<tspan fill=\"#0c0\" fill-opacity=\"1\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["fill=\"rgb(255,0,0)\" fill-opacity=\"0.5\"", "<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">N</tspan>"]
+    },
+    {
+      "name": "tspan_opacity_one_only_in_translucent_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.5\">H<tspan fill-opacity=\"1\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["fill=\"rgb(255,0,0)\" fill-opacity=\"0.5\"", "<tspan fill=\"rgb(255,0,0)\" fill-opacity=\"1\">N</tspan>"]
+    },
+    {
+      "name": "tspan_opaque_fill_in_rgba_translucent_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"rgba(255,0,0,0.5)\">H<tspan fill=\"#0c0\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["fill=\"rgb(255,0,0)\" fill-opacity=\"0.5\"", "<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">N</tspan>"]
+    },
+    {
+      "name": "tspan_near_one_fill_opacity_in_translucent_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.5\">H<tspan fill=\"#0c0\" fill-opacity=\"0.99999\">N</tspan></text></svg>",
+      "forbid": ["0.99999"],
+      "require": ["<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">N</tspan>"]
+    },
+    {
+      "name": "tspan_opaque_fill_in_zero_opacity_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0\">H<tspan fill=\"#0c0\" fill-opacity=\"1\">N</tspan></text></svg>",
+      "forbid": [],
+      "require": ["fill=\"rgb(255,0,0)\" fill-opacity=\"0\"", "<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">N</tspan>"]
+    },
+    {
+      "name": "tspan_opaque_fill_in_near_one_text_omits_fill_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.99999\">H<tspan fill=\"#0c0\" fill-opacity=\"1\">N</tspan></text></svg>",
+      "forbid": ["fill-opacity="],
+      "require": ["<tspan fill=\"rgb(0,204,0)\">N</tspan>"]
+    },
+    {
+      "name": "tspan_translucent_fill_in_translucent_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.5\">H<tspan fill=\"#0c0\">N</tspan></text></svg>",
+      "forbid": ["fill-opacity=\"1\""],
+      "require": ["<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"0.5\">N</tspan>"]
+    },
+    {
+      "name": "tspan_opaque_fill_in_translucent_text_path",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><defs><path id=\"p\" d=\"M10,60 L290,60\"/></defs><text font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.5\"><textPath href=\"#p\">H<tspan fill=\"#0c0\" fill-opacity=\"1\">N</tspan></textPath></text></svg>",
+      "forbid": [],
+      "require": ["fill=\"rgb(255,0,0)\" fill-opacity=\"0.5\"", "<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">N</tspan>"]
+    },
+    {
+      "name": "tspan_opaque_fill_in_opaque_text_omits_fill_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\">H<tspan fill=\"#0c0\" fill-opacity=\"1\">N</tspan></text></svg>",
+      "forbid": ["fill-opacity="],
+      "require": ["<tspan fill=\"rgb(0,204,0)\">N</tspan>"]
+    },
+    {
+      "name": "tspan_none_fill_in_translucent_text_omits_fill_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 90\"><text x=\"10\" y=\"60\" font-family=\"Helvetica\" font-size=\"50\" fill=\"#f00\" fill-opacity=\"0.5\">H<tspan fill=\"none\">N</tspan></text></svg>",
+      "forbid": ["fill-opacity=\"1\""],
+      "require": ["<tspan fill=\"none\">N</tspan>"]
     }
   ]
 }

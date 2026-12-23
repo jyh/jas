@@ -393,6 +393,10 @@ fn color_str(c: &Color) -> String {
     format!("rgb({},{},{})", r, g, b)
 }
 
+fn has_fill_opacity(fill: &Option<Fill>) -> bool {
+    matches!(fill, Some(f) if f.opacity < 1.0 && fmt(f.opacity) != "1")
+}
+
 fn fill_attrs(fill: &Option<Fill>) -> String {
     match fill {
         None => " fill=\"none\"".to_string(),
@@ -1963,11 +1967,12 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let is_flat = e.tspans.len() == 1 && e.tspans[0].has_no_overrides();
             let mut placed = lines::place(e, svg_y);
             let mut words = |t: &crate::geometry::tspan::Tspan| placed.as_mut().map_or_else(|| escape_xml(&t.content), |p| p.write(&t.content));
+            let parent_translucent = has_fill_opacity(&e.fill);
             // A flat text has no tspan of its own (TSPAN.md SVG serialization).
             let body = if is_flat {
                 words(&e.tspans[0])
             } else {
-                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w) }).collect()
+                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w, parent_translucent) }).collect()
             };
             // Spaces a reader would fold are kept by saying so.
             let mut space_attr = String::new();
@@ -2033,13 +2038,14 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let kern_attr = if !e.kerning.is_empty() {
                 format!(" jas:kerning-mode=\"{}\"", escape_xml(&e.kerning))
             } else { String::new() };
+            let parent_translucent = has_fill_opacity(&e.fill);
             let is_flat = e.tspans.len() == 1 && e.tspans[0].has_no_overrides();
             let (space_attr, body) = if is_flat {
                 (String::new(), escape_xml(&e.content()))
             } else {
                 (
                     " xml:space=\"preserve\"".to_string(),
-                    e.tspans.iter().map(tspan_svg).collect::<String>(),
+                    e.tspans.iter().map(|t| tspan_svg_in(t, parent_translucent)).collect::<String>(),
                 )
             };
             format!(
@@ -3644,11 +3650,21 @@ fn folds(s: &str) -> bool {
 /// Emit a single Tspan as an SVG `<tspan ...>content</tspan>` element.
 /// Only overridden attributes are emitted (inherited values are absent).
 fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
-    tspan_svg_around(t, &escape_xml(&t.content))
+    tspan_svg_in(t, false)
+}
+
+/// [`tspan_svg`] with explicit knowledge of whether the parent `<text>` emits
+/// a non-1 `fill-opacity` (TSPAN.md SVG serialization).
+fn tspan_svg_in(t: &crate::geometry::tspan::Tspan, parent_translucent: bool) -> String {
+    tspan_svg_around(t, &escape_xml(&t.content), parent_translucent)
 }
 
 /// [`tspan_svg`] around its content already written as XML.
-fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
+fn tspan_svg_around(
+    t: &crate::geometry::tspan::Tspan,
+    body: &str,
+    parent_translucent: bool,
+) -> String {
     let mut attrs = String::new();
     match &t.fill {
         None => {}
@@ -3657,11 +3673,11 @@ fn tspan_svg_around(t: &crate::geometry::tspan::Tspan, body: &str) -> String {
         }
         Some(crate::geometry::tspan::TspanFill::Paint(f)) => {
             attrs.push_str(&format!(" fill=\"{}\"", color_str(&f.color)));
-            if f.opacity < 1.0 {
-                let fo = fmt(f.opacity);
-                if fo != "1" {
-                    attrs.push_str(&format!(" fill-opacity=\"{}\"", fo));
-                }
+            let fo = if f.opacity < 1.0 { Some(fmt(f.opacity)) } else { None };
+            if let Some(fo) = fo.filter(|s| s != "1") {
+                attrs.push_str(&format!(" fill-opacity=\"{}\"", fo));
+            } else if parent_translucent {
+                attrs.push_str(" fill-opacity=\"1\"");
             }
         }
     }
@@ -12974,6 +12990,50 @@ mod tests {
             }
             assert_eq!(saved1, saved2, "{name}: save2 != save1");
         }
+    }
+
+    #[test]
+    fn multiline_placed_translucent_text_emits_opaque_tspan_fill_opacity() {
+        let mut te = TextElem::from_string(
+            10.0,
+            20.0,
+            "one\ntwo",
+            "sans-serif",
+            16.0,
+            "normal",
+            "normal",
+            "none",
+            0.0,
+            0.0,
+            Some(Fill { color: Color::rgb(1.0, 0.0, 0.0), opacity: 0.5 }),
+            None,
+            CommonProps::default(),
+        );
+        te.tspans = vec![
+            crate::geometry::tspan::Tspan { id: 0, content: "one\n".into(), ..Default::default() },
+            crate::geometry::tspan::Tspan {
+                id: 1,
+                content: "two".into(),
+                fill: Some(crate::geometry::tspan::TspanFill::Paint(Fill {
+                    color: Color::rgb(0.0, 0.8, 0.0),
+                    opacity: 1.0,
+                })),
+                ..Default::default()
+            },
+        ];
+        let doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![std::rc::Rc::new(Element::Text(te))],
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        let saved1 = document_to_svg(&doc);
+        let saved2 = document_to_svg(&svg_to_document(&saved1));
+        assert!(saved1.contains("jas:lines=\"placed\""), "expected placed lines:\n{saved1}");
+        assert!(saved1.contains("fill=\"rgb(255,0,0)\" fill-opacity=\"0.5\""), "saved1:\n{saved1}");
+        assert!(saved1.contains("<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">"), "saved1:\n{saved1}");
+        assert_eq!(saved1, saved2, "multiline placed translucent text must be save-idempotent");
     }
 }
 
