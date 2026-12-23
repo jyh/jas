@@ -1125,6 +1125,19 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         let (r, g, b) = parseHex(c)
         return .string(String(format: "%02x%02x%02x", r, g, b))
 
+    // typed_hex: (text, web_safe) -> color | null (shared typed_hex law, row 692)
+    case "typed_hex":
+        guard args.count == 2 else { return .null }
+        let textVal = evalNode(args[0], ctx)
+        let wsVal = evalNode(args[1], ctx)
+        let text: String
+        switch textVal {
+        case .string(let s), .color(let s): text = s
+        default: return .null
+        }
+        guard let (r, g, b) = typedHex(text, webSafe: wsVal.toBool()) else { return .null }
+        return Value.colorValue(rgbToHex(r, g, b))
+
     // rgb: (r, g, b) -> color
     case "rgb":
         guard args.count == 3 else { return .null }
