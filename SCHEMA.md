@@ -1459,6 +1459,32 @@ button and `bind.visible` on warning text elements:
     disabled: 'dialog.name == "" or dialog.name == "Workspace"'
 ```
 
+### Keys While a Dialog Is Open
+
+While a dialog is open the keyboard is the dialog's. No shortcut of the app
+acts, no tool is told of a key, and nothing on the canvas or in a panel
+behind the dialog changes: Delete does not delete the selection, and Ctrl+Z
+does not undo. Three things are left:
+
+- **Escape** closes the topmost dialog, as its Cancel button does
+  (`dismiss_dialog`): a nested dialog returns to its parent.
+- **Enter** presses the dialog's DEFAULT button: the one button of its
+  `content` with `variant: primary`. It first enters the word being typed, as
+  leaving the box would, and then asks `bind.disabled`; a disabled default
+  button is not pressed, and the dialog stays as it is. A focused control
+  that has a use of its own for Enter (another button, a menu, a text box of
+  several lines) keeps it. A non-modal flyout has no default button.
+- **Every other key** goes to the focused control of the dialog: a word being
+  typed, Tab, the Edit chords inside a text box.
+
+A key with a modifier is neither Escape nor Enter, a key repeated because it
+is held presses nothing (the Enter that opened the dialog must not also
+accept it), and a key that an input method is using to compose a letter is
+that method's. When a dialog opens, the focus moves into it; when the last
+one closes, it returns to the main workspace. Every modal dialog declares
+exactly one `variant: primary` button, with an `id`. The answers are pinned by
+`test_fixtures/dialog_keys/dialog_key_answers.json`.
+
 ### Non-Modal Dialogs (Tool Alternates)
 
 Dialogs with `modal: false` are flyout menus (e.g., toolbar tool

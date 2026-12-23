@@ -151,9 +151,44 @@ pub(crate) fn return_to_parent(closing: DialogState, result: Option<serde_json::
 }
 
 
+/// Give the open dialog's box the focus, unless something in it has it (a box
+/// with `autofocus`). With none open, the app's own surface takes the focus that
+/// went with the dialog's last control, or no key would reach the app.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+fn focus_follows_the_dialog(id: Option<&str>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+        let dom_id = match id {
+            Some(id) => crate::workspace::test_hook::dialog_dom_id(id),
+            None => crate::workspace::keyboard::APP_ROOT_ID.to_string(),
+        };
+        let Some(el) = doc.get_element_by_id(&dom_id) else { return };
+        let inside = match doc.active_element() {
+            Some(active) if active.tag_name() != "BODY" => id.is_none() || el.contains(Some(&active)),
+            _ => false,
+        };
+        if let (false, Ok(el)) = (inside, el.dyn_into::<web_sys::HtmlElement>()) {
+            let _ = el.focus();
+        }
+    }
+}
+
 /// Dioxus component that renders the active YAML dialog as a modal overlay.
 #[component]
 pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
+    // The focus follows the dialog (SCHEMA.md, "Keys While a Dialog Is Open"):
+    // into one that opens, and back to the app's surface after the last one.
+    // Left where it was, a panel behind the dialog kept its own keys.
+    let open_id = use_memo(move || dialog_ctx.read().as_ref().map(|ds| ds.id.clone()));
+    let was_open = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
+    use_effect(move || {
+        let id = open_id();
+        if was_open.replace(id.is_some()) || id.is_some() {
+            focus_follows_the_dialog(id.as_deref());
+        }
+    });
     let Some(ds) = dialog_ctx() else {
         return rsx! {};
     };
@@ -239,7 +274,8 @@ pub fn YamlDialogView(dialog_ctx: Signal<Option<DialogState>>) -> Element {
             div {
                 id: "{dialog_dom_id}",
                 role: "dialog",
-                style: "background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; border-radius:8px; box-shadow:0 8px 32px rgba(0,0,0,0.25); {width_style} {container_pos_style}",
+                tabindex: "-1",
+                style: "outline:none; background-color:{THEME_BG}; border-width:1px; border-style:solid; border-top-color:{THEME_BORDER}; border-right-color:{THEME_BORDER}; border-bottom-color:{THEME_BORDER}; border-left-color:{THEME_BORDER}; border-radius:8px; box-shadow:0 8px 32px rgba(0,0,0,0.25); {width_style} {container_pos_style}",
                 onmousedown: move |evt: Event<MouseData>| {
                     evt.stop_propagation();
                 },

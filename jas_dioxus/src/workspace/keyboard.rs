@@ -137,6 +137,120 @@ fn arrows_reach_the_canvas() -> bool {
     cfg!(not(target_arch = "wasm32")) || focus_on_app_surface()
 }
 
+/// Whether an element has a use of its own for Enter: a button or a link is
+/// pressed by it, a menu opens, a text box of several lines takes a new line.
+fn takes_enter(tag: &str, role: &str) -> bool {
+    matches!(tag, "BUTTON" | "A" | "SELECT" | "TEXTAREA") || role == "button"
+}
+
+/// The focused element, when it is an HTML one.
+#[cfg(target_arch = "wasm32")]
+fn focused_element() -> Option<web_sys::HtmlElement> {
+    use wasm_bindgen::JsCast;
+    web_sys::window()?.document()?.active_element()?.dyn_into().ok()
+}
+
+/// Whether the focused element [`takes_enter`].
+fn focus_takes_enter() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(el) = focused_element() {
+        return takes_enter(&el.tag_name().to_uppercase(), &el.get_attribute("role").unwrap_or_default());
+    }
+    false
+}
+
+/// What the open dialog answers a key ([`resolve_key::dialog_key`]), in the
+/// scope its body is drawn with.
+///
+/// [`resolve_key::dialog_key`]: crate::workspace::resolve_key::dialog_key
+fn dialog_answer(
+    st: &AppState,
+    ds: &crate::interpreter::dialog_view::DialogState,
+    chord: &crate::workspace::resolve_key::KeyChord,
+    repeat: bool,
+    the_controls: bool,
+) -> crate::workspace::resolve_key::DialogKey {
+    use crate::interpreter::{dialog_state::body_scope_for, renderer::build_dialog_outer_scope, workspace::Workspace};
+    let Some(ws) = Workspace::load() else { return crate::workspace::resolve_key::DialogKey::Nothing };
+    let Some(spec) = ws.dialog(&ds.id) else { return crate::workspace::resolve_key::DialogKey::Nothing };
+    let live = crate::workspace::dock_panel::build_live_state_map(st);
+    let scope = body_scope_for(ds, &live, &build_dialog_outer_scope(st), Some(&st.workspace_layout.appearance));
+    crate::workspace::resolve_key::dialog_key(spec, chord, repeat, the_controls, &scope)
+}
+
+/// A key with a dialog open (SCHEMA.md, "Keys While a Dialog Is Open"): nothing
+/// behind the dialog is told of it.
+fn dialog_takes_key(
+    evt: &Event<KeyboardData>,
+    app: &Rc<RefCell<AppState>>,
+    dialog_sig: Signal<Option<crate::interpreter::dialog_view::DialogState>>,
+) {
+    use crate::workspace::resolve_key::{asks_for_the_default, resolve_key, DialogKey, KeyChord};
+    let data = evt.data();
+    // An input method's key composes a letter; it is no key press yet.
+    if data.is_composing() {
+        return;
+    }
+    let (key, mods, repeat) = (data.key(), data.modifiers(), data.is_auto_repeating());
+    let cmd = mods.meta() || mods.ctrl();
+    let chord = KeyChord::new(&key.to_string(), cmd, mods.shift(), mods.alt(), false);
+    // A chord the app binds must not become the browser's (its Save, its Zoom).
+    // One that edits the word being typed is the text box's (row 694).
+    let is_the_boxes = chord_edits_text(&key, mods.shift(), mods.alt()) && focus_holds_text();
+    if cmd && !is_the_boxes && resolve_key(&chord).is_some() {
+        evt.prevent_default();
+    }
+    if asks_for_the_default(&chord, repeat, focus_takes_enter()) {
+        evt.prevent_default();
+        press_the_default(app.clone(), dialog_sig, chord);
+        return;
+    }
+    let Some(ds) = dialog_sig.peek().clone() else { return };
+    if dialog_answer(&app.borrow(), &ds, &chord, repeat, false) == DialogKey::Dismiss {
+        evt.prevent_default();
+        let mut sig = dialog_sig;
+        crate::interpreter::dialog_view::close_dialog(&mut sig);
+    }
+}
+
+/// Enter in a dialog: the word being typed is entered, as leaving its box
+/// enters it; the dialog is drawn again; and then its default button is pressed
+/// if it is enabled NOW, through its own click, the door a pointer's press
+/// takes. A button that is not pressed gives the box its focus back.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+fn press_the_default(
+    app: Rc<RefCell<AppState>>,
+    dialog_sig: Signal<Option<crate::interpreter::dialog_view::DialogState>>,
+    chord: crate::workspace::resolve_key::KeyChord,
+) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::{prelude::*, JsCast};
+        let typing = focused_element().filter(|_| focus_holds_text());
+        let asked = dialog_sig.peek().as_ref().map(|ds| ds.id.clone());
+        if let Some(el) = &typing {
+            let _ = el.blur();
+        }
+        let typed_in = typing.map(|el| el.id());
+        let then = Closure::once(Box::new(move || {
+            // The dialog the key was pressed in, or none: never the next one.
+            let Some(ds) = dialog_sig.peek().clone().filter(|ds| Some(&ds.id) == asked.as_ref()) else { return };
+            let answer = dialog_answer(&app.borrow(), &ds, &chord, false, false);
+            let element = |id: &str| web_sys::window()?.document()?.get_element_by_id(id)?
+                .dyn_into::<web_sys::HtmlElement>().ok();
+            if let crate::workspace::resolve_key::DialogKey::Press(id) = answer {
+                if let Some(button) = element(&id) { button.click(); }
+            } else if let Some(el) = typed_in.as_deref().and_then(element) {
+                let _ = el.focus();
+            }
+        }) as Box<dyn FnOnce()>);
+        if let Some(win) = web_sys::window() {
+            let _ = win.request_animation_frame(then.as_ref().unchecked_ref());
+        }
+        then.forget();
+    }
+}
+
 /// Build the `onkeydown` closure for the main application.
 pub(crate) fn make_keydown_handler(
     act: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>>,
@@ -150,6 +264,12 @@ pub(crate) fn make_keydown_handler(
         let key = evt.data().key();
         let mods = evt.data().modifiers();
         let cmd = mods.meta() || mods.ctrl();
+
+        // With a dialog open the keyboard is the dialog's (row 733).
+        if dialog_sig.peek().is_some() {
+            dialog_takes_key(&evt, &app_for_keys, dialog_sig);
+            return;
+        }
 
         // If a text input / textarea / select has DOM focus, let it
         // handle non-modifier keys before any in-canvas tool session
@@ -844,6 +964,31 @@ mod tests {
     /// Row 187: only ESCAPE runs the mask law. OPACITY.md §Preview
     /// interactions names Escape alone, and the Mac and the engine's key door
     /// (row 186) run it on Escape only; the web ran it on Enter too.
+    #[test]
+    fn a_button_a_link_a_menu_and_a_long_text_take_an_enter_of_their_own() {
+        for (tag, role) in [("BUTTON", ""), ("A", ""), ("SELECT", ""), ("TEXTAREA", ""), ("DIV", "button")] {
+            assert!(takes_enter(tag, role), "{tag} {role}");
+        }
+        for (tag, role) in [("INPUT", ""), ("DIV", ""), ("DIV", "dialog"), ("BODY", "")] {
+            assert!(!takes_enter(tag, role), "{tag} {role}");
+        }
+    }
+
+    /// Row 733: the scope a key is answered in is the dialog's own, as drawn.
+    #[test]
+    fn the_open_dialog_answers_by_what_is_typed_in_it() {
+        use crate::workspace::resolve_key::{DialogKey, KeyChord};
+        let st = AppState::new();
+        let live = crate::workspace::dock_panel::build_live_state_map(&st);
+        let mut ds = crate::interpreter::dialog_state::build_dialog_state(
+            "swatch_library_save", &serde_json::Map::new(), &live, &serde_json::Value::Null).expect("the dialog");
+        let enter = KeyChord::new("Enter", false, false, false, false);
+        ds.state.insert("name".into(), serde_json::json!(""));
+        assert_eq!(dialog_answer(&st, &ds, &enter, false, false), DialogKey::Nothing);
+        ds.state.insert("name".into(), serde_json::json!("Mine"));
+        assert_eq!(dialog_answer(&st, &ds, &enter, false, false), DialogKey::Press("swatch_library_save_save".into()));
+    }
+
     #[test]
     fn enter_leaves_mask_isolation_and_mask_editing_alone_and_escape_exits_them() {
         use crate::document::model::EditingTarget;

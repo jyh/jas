@@ -195,6 +195,59 @@ pub fn resolve_panel_key(panel: &Value, chord: &KeyChord, ctx: &Value) -> Option
     None
 }
 
+/// What a key does while a dialog is open (SCHEMA.md, "Keys While a Dialog Is
+/// Open"; `test_fixtures/dialog_keys/`). In all three the key reaches nothing
+/// behind the dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogKey {
+    /// Close the topmost dialog, as its Cancel does.
+    Dismiss,
+    /// Press the button with this id: the dialog's default.
+    Press(String),
+    /// The app does nothing with it: the key is the focused control's.
+    Nothing,
+}
+
+/// Whether `chord` asks for a dialog's default button: Enter alone, not
+/// repeated because it is held, and not one that the focused control has a use
+/// of its own for. A host enters the word being typed when this is so, and THEN
+/// asks [`dialog_key`], whose answer goes by what the word changed.
+pub fn asks_for_the_default(chord: &KeyChord, repeat: bool, the_controls: bool) -> bool {
+    *chord == KeyChord::new("Enter", false, false, false, false) && !repeat && !the_controls
+}
+
+/// The first `variant: primary` button under `node`, at any depth. A modal
+/// dialog declares exactly one (`test_dialog_keys.py`).
+fn primary_button(node: &Value) -> Option<&Value> {
+    let is = |k: &str, v: &str| node.get(k).and_then(|x| x.as_str()) == Some(v);
+    match node {
+        Value::Object(_) if is("type", "button") && is("variant", "primary") => Some(node),
+        Value::Object(m) => m.values().find_map(primary_button),
+        Value::Array(a) => a.iter().find_map(primary_button),
+        _ => None,
+    }
+}
+
+/// The answer to a key with `dialog` (its compiled spec) open; `ctx` is the
+/// scope its body is drawn with. Pure, and not web-gated: the web, the engine's
+/// key door and the corpus ask it.
+pub fn dialog_key(dialog: &Value, chord: &KeyChord, repeat: bool, the_controls: bool, ctx: &Value) -> DialogKey {
+    if *chord == KeyChord::new("Escape", false, false, false, false) && !repeat {
+        return DialogKey::Dismiss;
+    }
+    let modal = dialog.get("modal").and_then(|m| m.as_bool()).unwrap_or(true);
+    if !modal || !asks_for_the_default(chord, repeat, the_controls) {
+        return DialogKey::Nothing;
+    }
+    let button = dialog.get("content").and_then(primary_button);
+    let disabled = button.and_then(|b| b.get("bind")?.get("disabled")?.as_str())
+        .is_some_and(|e| crate::interpreter::expr::eval(e, ctx).to_bool());
+    match button.and_then(|b| b.get("id")?.as_str()) {
+        Some(id) if !disabled => DialogKey::Press(id.to_string()),
+        _ => DialogKey::Nothing,
+    }
+}
+
 /// What one key press does, decided in ONE place (the engine's key order, and
 /// the level-1 input-script runner's: docs/TESTING.md section 6). The callers
 /// carry out the decision on their own model; the ORDER lives here only, so a
@@ -478,5 +531,38 @@ mod panel_key_tests {
             assert_eq!(got, case["expected"], "case {name}");
         }
         assert!(resolved >= 10, "positive control: only {resolved} cases resolved to an action");
+    }
+}
+
+/// The dialog-key corpus (`test_fixtures/dialog_keys/dialog_key_answers.json`),
+/// which the reference and Swift run too.
+#[cfg(test)]
+mod dialog_key_tests {
+    use super::{dialog_key, DialogKey, KeyChord};
+
+    #[test]
+    fn dialog_key_corpus() {
+        let path = format!("../test_fixtures/{}", "dialog_keys/dialog_key_answers.json");
+        let corpus: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}")),
+        ).expect("json");
+        let ws = crate::interpreter::workspace::Workspace::load().expect("bundle");
+        let mut acts = [0; 3];
+        for case in corpus["cases"].as_array().expect("cases") {
+            let dialog = case.get("dialog_spec").cloned().unwrap_or_else(|| {
+                ws.dialog(case["dialog"].as_str().expect("dialog")).expect("a dialog of the bundle").clone()
+            });
+            let c = &case["chord"];
+            let flag = |k: &str| c.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+            let chord = KeyChord::new(c["key"].as_str().expect("key"),
+                                      flag("ctrl"), flag("shift"), flag("alt"), flag("meta"));
+            let got = match dialog_key(&dialog, &chord, flag("repeat"), flag("the_controls"), &case["ctx"]) {
+                DialogKey::Dismiss => { acts[0] += 1; serde_json::json!({"act": "dismiss"}) }
+                DialogKey::Press(id) => { acts[1] += 1; serde_json::json!({"act": "press", "widget": id}) }
+                DialogKey::Nothing => { acts[2] += 1; serde_json::Value::Null }
+            };
+            assert_eq!(got, case["expected"], "case {}", case["name"]);
+        }
+        assert!(acts.iter().all(|n| *n >= 5), "positive control: {acts:?}");
     }
 }
