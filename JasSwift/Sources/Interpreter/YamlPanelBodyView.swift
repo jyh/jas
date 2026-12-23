@@ -3716,12 +3716,13 @@ private struct BufferedTextField: View {
     @State private var written = Written()
     @FocusState private var focused: Bool
 
-    /// The words the app has put into the box since a person last typed in it.
-    /// A class, for the view does not show it.
-    private final class Written { var words: Set<String> = [] }
+    /// The words the app has given to the box and that have not reached it yet,
+    /// the oldest first. A class, for the view does not show it.
+    private final class Written { var words: [String] = [] }
 
+    /// With the caret elsewhere the box takes the last of them and tells nobody.
     private func show(_ value: String) {
-        written.words.insert(value)
+        if focused { written.words.append(value) } else { written.words = [value] }
         text = value
     }
 
@@ -3730,10 +3731,12 @@ private struct BufferedTextField: View {
             .focused($focused)
             // SwiftUI puts a new value into the box that has the caret as an edit
             // that can be undone, as if it were typed, and Cmd+Z would take back
-            // that and not the drawing's last step (``TextBoxCommands``).
+            // that and not the drawing's last step (``TextBoxCommands``). A word is
+            // the app's once: the same word typed later is typing.
             .onReceive(NotificationCenter.default.publisher(for: NSControl.textDidChangeNotification)) { note in
                 guard focused, let editor = note.userInfo?["NSFieldEditor"] as? NSTextView else { return }
-                if written.words.contains(editor.string) {
+                if let i = written.words.lastIndex(of: editor.string) {
+                    written.words.removeSubrange(0...i)
                     editor.undoManager?.removeAllActions()
                 } else {
                     written.words = []

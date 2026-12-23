@@ -168,6 +168,14 @@ private final class Box: NSTextView {
     #expect(editor.string == "00ff00", "fixture: the box shows the new colour: \(editor.string)")
     #expect(!(try takesUndo()) && editor.string == "00ff00", "only clicked into: the undo is the drawing's")
 
+    // The first typing after the app wrote into every box: what another box shows
+    // is this box's typing all the same, and so is a word that it showed before.
+    let other = try #require(boxes(host).first { !$0.stringValue.isEmpty && $0 !== field && $0.stringValue != "00ff00" })
+    for word in [other.stringValue, "0000ff"] {
+        type(word)
+        #expect(try takesUndo() && editor.string == "00ff00", "typed \(word): \(editor.string)")
+    }
+
     type("12ab34")
     #expect(editor.string == "12ab34" && fill() == "00ff00", "fixture: typed, not entered")
     #expect(try takesUndo(), "the box has typing to take back")
@@ -186,10 +194,4 @@ private final class Box: NSTextView {
     enter()
     #expect(fill() == "12ab34" && editor.string == "12ab34", "fixture: a word that names no colour: \(editor.string)")
     #expect(!(try takesUndo()), "after a refused word too")
-
-    // A word that is what another box shows is this box's typing all the same.
-    let other = try #require(boxes(host).first { !$0.stringValue.isEmpty && $0 !== field && $0.stringValue != "12ab34" })
-    type(other.stringValue)
-    #expect(try takesUndo(), "typed what another box shows, \(other.stringValue)")
-    #expect(editor.string == "12ab34", "\(editor.string)")
 }
