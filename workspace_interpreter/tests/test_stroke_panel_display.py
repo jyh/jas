@@ -135,3 +135,16 @@ def test_edits_one_after_another(case, wired):
             shown = _shown(store)
             assert [list(model.document.get_element((0, at)).stroke.dash_pattern),
                     [shown[f] for f in LENGTHS]] == [step["dash"], step["lengths"]], step
+
+
+def test_a_write_to_the_global_alone_stays_as_written():
+    """`reset_fill_stroke` writes the globals and no panel field: the apply
+    after one of them must not put the panel's lengths back over it."""
+    from document.controller import Controller
+
+    store, model = _store(), _model(_stroke({"dash": [3.0, 1.0]}))
+    sync_stroke_panel_from_selection(store, model)
+    for field, value in (("stroke_dash_1", 9.0), ("stroke_gap_1", 8.0)):
+        store.set(field, value)
+        apply_stroke_panel_to_selection(store, Controller(model), field)
+    assert (store.get("stroke_dash_1"), store.get("stroke_gap_1")) == (9.0, 8.0)
