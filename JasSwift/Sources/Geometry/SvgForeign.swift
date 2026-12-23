@@ -781,26 +781,54 @@ private func cloneXmlElement(_ root: XMLElement, stripIds: Bool = false) -> XMLE
 /// says all its own paint. Any other one is opened here, before any paint is
 /// handed down, as the shapes it draws. Mirrors Rust `open_uses`, which says
 /// why.
-private func openUses(_ root: XMLElement) {
-    var hasUseOrTp = false
+private func shallowCloneXmlElement(_ src: XMLElement, stripIds: Bool = false) -> XMLElement {
+    let dst = XMLElement(name: src.name ?? "")
+    if let nss = src.namespaces {
+        for ns in nss {
+            if let copyNs = ns.copy() as? XMLNode {
+                dst.addNamespace(copyNs)
+            }
+        }
+    }
+    if let attrs = src.attributes {
+        for a in attrs {
+            let n = a.name ?? ""
+            if stripIds && n.utf8.elementsEqual("id".utf8) { continue }
+            if let attrNode = XMLNode.attribute(withName: n, stringValue: a.stringValue ?? "") as? XMLNode {
+                dst.addAttribute(attrNode)
+            }
+        }
+    }
+    return dst
+}
+
+private func openUses(_ root: XMLElement, _ rootAbove: Above) {
+    var hasUse = false
+    var hasTp = false
     var scanStack = elements(root).filter { $0.tag != undrawnTag }
     while let n = scanStack.popLast() {
-        if n.tag == "use" || n.tag == "textPath" {
-            hasUseOrTp = true
-            break
+        if n.tag == "use" {
+            hasUse = true
+        } else if n.tag == "textPath" {
+            hasTp = true
         }
+        if hasUse && hasTp { break }
         scanStack.append(contentsOf: elements(n))
     }
-    guard hasUseOrTp else { return }
+    guard hasUse || hasTp else { return }
     let source = cloneXmlElement(root)
-    let opening = Opening()
+    let opening = Opening(sourceRoot: source, rootAbove: rootAbove)
     var masters: [XMLElement] = []
     for child in elements(source) {
+        if hasTp { opening.parentOf[ObjectIdentifier(child)] = source }
         if child.tag == "defs" {
-            for m in elements(child) { opening.nameAll(m, true) }
+            for m in elements(child) {
+                if hasTp { opening.parentOf[ObjectIdentifier(m)] = child }
+                opening.nameAll(m, true, recordParents: hasTp)
+            }
             masters += elements(child).filter(isRead)
         } else {
-            opening.nameAll(child, true)
+            opening.nameAll(child, true, recordParents: hasTp)
             // A group here becomes a layer, which no live copy can draw. One
             // this app wrote as a layer was never drawn by its copy either, and
             // a paste makes it a group again, so that copy stays live.
@@ -842,7 +870,16 @@ private final class Opening {
     var inside: [String] = []
     var room = useRoom
 
-    func nameAll(_ root: XMLElement, _ rootAbove: Bool) {
+    let sourceRoot: XMLElement
+    let rootAbove: Above
+    var parentOf: [ObjectIdentifier: XMLElement] = [:]
+
+    init(sourceRoot: XMLElement, rootAbove: Above) {
+        self.sourceRoot = sourceRoot
+        self.rootAbove = rootAbove
+    }
+
+    func nameAll(_ root: XMLElement, _ rootAbove: Bool, recordParents: Bool = false) {
         var stack: [(XMLElement, Bool)] = [(root, rootAbove)]
         while let (node, above) = stack.popLast() {
             let held = above && isRead(node)
@@ -851,6 +888,7 @@ private final class Opening {
             let insideKids = elements(node)
             let drawn = node.tag == "switch" ? firstDrawn(insideKids) : nil
             for c in insideKids.reversed() {
+                if recordParents { parentOf[ObjectIdentifier(c)] = node }
                 stack.append((c, held && (node.tag != "switch" || c === drawn)))
             }
         }
@@ -967,10 +1005,68 @@ private final class Opening {
         }
     }
 
+    private func settlePathTransform(_ target: XMLElement) -> String? {
+        if let disp = target.said("display") {
+            let t = trimSvgWs(disp)
+            if isAsciiOnly(t) && t.lowercased() == "none" { return nil }
+        }
+        if target.said("transform") == nil && !cssTransformPendingAttrs.contains(where: { target.said($0) != nil }) {
+            return nil
+        }
+        var ancestors: [XMLElement] = []
+        var cur = parentOf[ObjectIdentifier(target)]
+        while let a = cur {
+            ancestors.append(a)
+            cur = parentOf[ObjectIdentifier(a)]
+        }
+        ancestors.reverse()
+        var here = rootAbove
+        for anc in ancestors {
+            let isAncRoot = (anc === sourceRoot)
+            let aClone = shallowCloneXmlElement(anc)
+            openFont(aClone)
+            takeNamed(aClone, &here)
+            let nextParentTf = isAncRoot ? nil : nodeInheritedTransformValue(aClone, here.font, here.parentTf)
+            if !isAncRoot {
+                switch aClone.tag {
+                case "svg":
+                    let (_, cw, ch, _) = innerSvgViewport(aClone, parentW: here.wide, parentH: here.tall, font: here.font, rootFont: here.rootFont, rootVw: here.rootVw, rootVh: here.rootVh)
+                    here.wide = cw
+                    here.tall = ch
+                case "clipPath":
+                    if let u = aClone.said("clipPathUnits"), trimSvgWs(u).utf8.elementsEqual("objectBoundingBox".utf8) {
+                        here.wide = 1.0
+                        here.tall = 1.0
+                    }
+                case "mask":
+                    if let u = aClone.said("maskContentUnits"), trimSvgWs(u).utf8.elementsEqual("objectBoundingBox".utf8) {
+                        here.wide = 1.0
+                        here.tall = 1.0
+                    }
+                default:
+                    break
+                }
+            }
+            here.parentTf = nextParentTf
+        }
+        let pClone = shallowCloneXmlElement(target)
+        openFont(pClone)
+        takeNamed(pClone, &here)
+        writeNamed(pClone, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+        settleTransform(pClone, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
+        return pClone.said("transform")
+    }
+
     /// Text on a path may name the path instead of holding it.
     func bringPath(_ node: XMLElement) {
+        node.say(textPathTransformAttr, nil)
         if node.said("path") != nil || node.said("d") != nil { return }
-        if let d = target(node)?.node.said("d") { node.say("path", d) }
+        if let path = target(node)?.node, let d = path.said("d") {
+            node.say("path", d)
+            if let tf = settlePathTransform(path) {
+                node.say(textPathTransformAttr, tf)
+            }
+        }
     }
 
     /// Whether every shape under `node` says its own paint (and a text its
@@ -1192,7 +1288,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
         here.wide = root.said("width").flatMap { lengthVp($0, 300, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 300
         here.tall = root.said("height").flatMap { lengthVp($0, 150, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 150
     }
-    openUses(root)
+    openUses(root, here)
     for child in elements(root) where child.tag == undrawnTag { child.detach() }
     settleGradientHrefs(root)
     settleNode(root, here, root: true)
@@ -1217,6 +1313,7 @@ private let cssTransformPendingAttrs = [
     cssScaleAttr,
     "transform-origin",
 ]
+let textPathTransformAttr = "_jas_path_tf"
 
 private func isAsciiOnly(_ s: String) -> Bool {
     s.utf8.allSatisfy { $0 < 128 }

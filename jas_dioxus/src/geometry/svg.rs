@@ -6079,7 +6079,14 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         .or_else(|| child.attrs.get("d"))
                         .map(|s| s.as_str())
                         .unwrap_or("");
-                    let d = parse_path_d(d_str);
+                    let mut d = parse_path_d(d_str);
+                    if let Some(tf_str) = child.attrs.get(foreign::TEXTPATH_TRANSFORM_ATTR)
+                        && !d.is_empty()
+                        && let Some(tf) = parse_transform_str(tf_str, true)
+                        && [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f].iter().all(|v| v.is_finite())
+                    {
+                        d = crate::geometry::transformed::map_path_commands(&d, &tf);
+                    }
                     // A share of the path's length. This app writes a percentage;
                     // a file may say how far along, in user units.
                     let offset_str = trim_svg_ws(get_s(child, "startOffset", "0"));
@@ -14585,7 +14592,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 309);
+        assert!(cases.len() >= 318);
         each_twin(cases);
     }
 

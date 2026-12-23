@@ -4216,7 +4216,13 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                 guard let tpElem = child as? XMLElement, tpElem.localName == "textPath" else { continue }
                 let dStr = tpElem.attribute(forName: "path")?.stringValue
                         ?? tpElem.attribute(forName: "d")?.stringValue ?? ""
-                let d = parsePathD(dStr)
+                var d = parsePathD(dStr)
+                if let tfStr = tpElem.attribute(forName: textPathTransformAttr)?.stringValue,
+                   !d.isEmpty,
+                   let tf = parseTransformString(tfStr, scaleLengths: true),
+                   tf.a.isFinite && tf.b.isFinite && tf.c.isFinite && tf.d.isFinite && tf.e.isFinite && tf.f.isFinite {
+                    d = mapPathCommands(d, tf)
+                }
                 // A share of the path's length. This app writes a percentage; a
                 // file may say how far along, in user units.
                 var startOffset = 0.0

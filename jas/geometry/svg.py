@@ -26,6 +26,7 @@ from geometry.element import (
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.path_ops import plain_segments
+from geometry.transformed import map_path_commands
 
 _PT_TO_PX = 96.0 / 72.0
 
@@ -4098,6 +4099,14 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             if ctag == "textPath":
                 d_str = child.get("path") or child.get("d") or ""
                 d = _parse_path_d(d_str)
+                path_tf_str = child.get(_TEXTPATH_TRANSFORM_ATTR)
+                if path_tf_str and d:
+                    path_tf = _parse_transform_str(path_tf_str, scale_lengths=True)
+                    if path_tf is not None and all(
+                        math.isfinite(v)
+                        for v in (path_tf.a, path_tf.b, path_tf.c, path_tf.d, path_tf.e, path_tf.f)
+                    ):
+                        d = map_path_commands(d, path_tf)
                 # Prefer <tspan> children inside the <textPath>; fall
                 # back to flat string content when none are present.
                 tp_tspans = _collect_tspan_children(child, parent_px=fs_px)
@@ -5364,6 +5373,7 @@ _CSS_TRANSFORM_PENDING_ATTRS = (
     _CSS_SCALE_ATTR,
     "transform-origin",
 )
+_TEXTPATH_TRANSFORM_ATTR = "_jas_path_tf"
 
 
 def _split_css_number_and_unit(raw: str) -> tuple[float, str] | None:
@@ -9320,15 +9330,20 @@ def _open_uses(root: ET.Element) -> bool:
     was expanded."""
     import copy as _copy
 
-    has_use_or_tp = False
+    has_use = False
+    has_tp = False
     scan = [c for c in root if c.tag != _UNDRAWN_TAG]
     while scan:
         n = scan.pop()
-        if _strip_ns(n.tag) in ("use", "textPath"):
-            has_use_or_tp = True
+        ntag = _strip_ns(n.tag)
+        if ntag == "use":
+            has_use = True
+        elif ntag == "textPath":
+            has_tp = True
+        if has_use and has_tp:
             break
         scan.extend(n)
-    if not has_use_or_tp:
+    if not (has_use or has_tp):
         return False
 
     ns_prefix = f"{{{_SVG_NS}}}" if root.tag.startswith(f"{{{_SVG_NS}}}") else ""
@@ -9338,6 +9353,25 @@ def _open_uses(root: ET.Element) -> bool:
     source = _copy.deepcopy(root)
     named: dict[str, list] = {}  # id -> [source_node, held_bool]
     masters: list[ET.Element] = []
+    parent_of: dict[int, ET.Element] = {}
+    root_w = 300.0
+    root_h = 150.0
+    root_font = 16.0
+    root_vw = 300.0
+    root_vh = 150.0
+    if has_tp:
+        _settle_open_font(source)
+        _rf = _settle_plain_size(source, 16.0, 16.0, *_root_viewport_size(source.attrib, 16.0))
+        root_font = _rf if _rf is not None else 16.0
+        root_vw, root_vh = _root_viewport_size(source.attrib, root_font)
+        _vb = _flatten_view_box(source.attrib)
+        if _vb is not None:
+            root_w, root_h = _vb[2], _vb[3]
+        else:
+            _rw = _flatten_svg_length_px(source.attrib.get("width"), 300.0, root_font, root_font, root_vw, root_vh)
+            _rh = _flatten_svg_length_px(source.attrib.get("height"), 150.0, root_font, root_font, root_vw, root_vh)
+            root_w = _rw if _rw is not None else 300.0
+            root_h = _rh if _rh is not None else 150.0
 
     def name_all(start_node: ET.Element, root_held: bool) -> None:
         st: list[tuple[ET.Element, bool]] = [(start_node, root_held)]
@@ -9351,14 +9385,22 @@ def _open_uses(root: ET.Element) -> bool:
             if _strip_ns(nd.tag) == "switch":
                 chosen = _flatten_first_drawn(kids)
                 for c in reversed(kids):
+                    if has_tp:
+                        parent_of[id(c)] = nd
                     st.append((c, held and (c is chosen)))
             else:
                 for c in reversed(kids):
+                    if has_tp:
+                        parent_of[id(c)] = nd
                     st.append((c, held))
 
     for child in source:
+        if has_tp:
+            parent_of[id(child)] = source
         if _strip_ns(child.tag) == "defs":
             for m in child:
+                if has_tp:
+                    parent_of[id(m)] = child
                 name_all(m, True)
                 if _strip_ns(m.tag) in _SETTLE_READABLE:
                     masters.append(m)
@@ -9552,12 +9594,70 @@ def _open_uses(root: ET.Element) -> bool:
         use_node.attrib[_USE_OPENED_ATTR] = ""
         return use_node
 
+    def settle_path_transform(target_node: ET.Element) -> str | None:
+        if _trim_svg_ws(target_node.attrib.get("display") or "").lower() == "none":
+            return None
+        if "transform" not in target_node.attrib and not any(
+            k in target_node.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS
+        ):
+            return None
+        ancestors: list[ET.Element] = []
+        cur = parent_of.get(id(target_node))
+        while cur is not None:
+            ancestors.append(cur)
+            cur = parent_of.get(id(cur))
+        ancestors.reverse()
+        here = _SettleAbove(
+            {}, root_w, root_h, root_font, False, False, _USER_UNIT_SCALE,
+            root_font, None, root_vw, root_vh,
+        )
+        for anc in ancestors:
+            is_anc_root = anc is source
+            a_clone = ET.Element(anc.tag, dict(anc.attrib))
+            _settle_open_font(a_clone)
+            _settle_take_named(a_clone, here)
+            next_parent_tf = (
+                None
+                if is_anc_root
+                else _node_inherited_transform_value(a_clone, here.font, here.parent_tf)
+            )
+            if not is_anc_root:
+                alocal = _strip_ns(a_clone.tag)
+                if alocal == "svg":
+                    _, cw, ch, _ = _flatten_inner_svg_viewport(
+                        a_clone.attrib, here.wide, here.tall, here.font,
+                        here.root_font, here.root_vw, here.root_vh,
+                    )
+                    here.wide, here.tall = cw, ch
+                elif alocal == "clipPath" and _trim_svg_ws(a_clone.attrib.get("clipPathUnits") or "") == "objectBoundingBox":
+                    here.wide, here.tall = 1.0, 1.0
+                elif alocal == "mask" and _trim_svg_ws(a_clone.attrib.get("maskContentUnits") or "") == "objectBoundingBox":
+                    here.wide, here.tall = 1.0, 1.0
+            here.parent_tf = next_parent_tf
+        p_clone = ET.Element(target_node.tag, dict(target_node.attrib))
+        _settle_open_font(p_clone)
+        _settle_take_named(p_clone, here)
+        diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
+        _settle_write_named(
+            p_clone, here.named, _SETTLE_PAINT_PROPS, diagonal,
+            here.font, here.root_font, here.root_vw, here.root_vh,
+        )
+        _settle_transform(
+            p_clone, here.wide, here.tall, here.font, here.unit,
+            here.root_font, here.parent_tf, here.root_vw, here.root_vh,
+        )
+        return p_clone.attrib.get("transform")
+
     def bring_path(tp_node: ET.Element) -> None:
+        tp_node.attrib.pop(_TEXTPATH_TRANSFORM_ATTR, None)
         if "path" in tp_node.attrib or "d" in tp_node.attrib:
             return
         tgt = lookup_target(tp_node)
         if tgt is not None and "d" in tgt[0].attrib:
             tp_node.attrib["path"] = tgt[0].attrib["d"]
+            tf_str = settle_path_transform(tgt[0])
+            if tf_str is not None:
+                tp_node.attrib[_TEXTPATH_TRANSFORM_ATTR] = tf_str
 
     # Iterative tree walk matching Rust Opening::walk.
     # Frame forms: ("children", elem_or_None, iter_kids, done_list, groups)

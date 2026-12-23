@@ -44,6 +44,7 @@ const CSS_TRANSFORM_PENDING_ATTRS: &[&str] = &[
     CSS_SCALE_ATTR,
     "transform-origin",
 ];
+pub(super) const TEXTPATH_TRANSFORM_ATTR: &str = "_jas_path_tf";
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
 const PAINT: &[&str] = &[
@@ -757,29 +758,55 @@ struct Named<'a> {
 /// from where it stands, or names a `<symbol>`, or something in a `<defs>` the
 /// document does not keep; a reference would draw that wrong, or nothing. So it
 /// is opened here, before any paint is handed down, as the shapes it draws.
+#[cfg(test)]
 fn open_uses(root: &mut XmlNode) {
-    let has_use_or_tp = {
+    let default_above = Above {
+        named: HashMap::new(),
+        wide: 300.0,
+        tall: 150.0,
+        font: 16.0,
+        root_font: 16.0,
+        root_vw: 300.0,
+        root_vh: 150.0,
+        keep_spaces: false,
+        hidden: false,
+        unit: 0.75,
+        parent_tf: None,
+        ls: LetterSpacing::Normal,
+    };
+    open_uses_in(root, &default_above);
+}
+
+fn open_uses_in(root: &mut XmlNode, root_above: &Above) {
+    let (has_use, has_tp) = {
         let mut stack: Vec<&XmlNode> = root.children.iter().filter(|c| c.tag != super::UNDRAWN_TAG).collect();
-        let mut found = false;
+        let (mut u, mut tp) = (false, false);
         while let Some(n) = stack.pop() {
-            if matches!(strip_ns(&n.tag), "use" | "textPath") {
-                found = true;
-                break;
+            match strip_ns(&n.tag) {
+                "use" => u = true,
+                "textPath" => tp = true,
+                _ => {}
             }
+            if u && tp { break; }
             stack.extend(n.children.iter());
         }
-        found
+        (u, tp)
     };
-    if !has_use_or_tp { return; }
+    if !(has_use || has_tp) { return; }
     let source = root.clone();
     let mut named = HashMap::new();
     let mut masters: Vec<&XmlNode> = Vec::new();
+    let mut parent_of: HashMap<*const XmlNode, &XmlNode> = HashMap::new();
     for child in &source.children {
+        if has_tp { parent_of.insert(std::ptr::from_ref(child), &source); }
         if strip_ns(&child.tag) == "defs" {
-            for m in &child.children { name_all(m, true, &mut named); }
+            for m in &child.children {
+                if has_tp { parent_of.insert(std::ptr::from_ref(m), child); }
+                name_all(m, true, &mut named, has_tp.then_some(&mut parent_of));
+            }
             masters.extend(child.children.iter().filter(|m| is_read(m)));
         } else {
-            name_all(child, true, &mut named);
+            name_all(child, true, &mut named, has_tp.then_some(&mut parent_of));
             // A group here becomes a layer, which no live copy can draw. One
             // this app wrote as a layer was never drawn by its copy either, and
             // a paste makes it a group again, so that copy stays live.
@@ -788,7 +815,15 @@ fn open_uses(root: &mut XmlNode) {
             if let Some(it) = child.attrs.get("id").and_then(|id| named.get_mut(id.as_str())) && becomes_layer && std::ptr::eq(it.node, child) { it.held = false; }
         }
     }
-    let mut opening = Opening { named, painted: HashMap::new(), inside: Vec::new(), room: USE_ROOM };
+    let mut opening = Opening {
+        named,
+        painted: HashMap::new(),
+        inside: Vec::new(),
+        room: USE_ROOM,
+        source_root: &source,
+        root_above,
+        parent_of,
+    };
     // A master every use of which is opened is no master. The document then
     // holds nothing that was in it, and a master that draws that is none
     // either. (Opening them all is right too, and where it ends.)
@@ -813,7 +848,12 @@ fn is_read(n: &XmlNode) -> bool {
     SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t)
 }
 
-fn name_all<'a>(root: &'a XmlNode, root_held: bool, out: &mut HashMap<&'a str, Named<'a>>) {
+fn name_all<'a>(
+    root: &'a XmlNode,
+    root_held: bool,
+    out: &mut HashMap<&'a str, Named<'a>>,
+    mut parent_of: Option<&mut HashMap<*const XmlNode, &'a XmlNode>>,
+) {
     let mut stack: Vec<(&'a XmlNode, bool)> = vec![(root, root_held)];
     while let Some((node, held)) = stack.pop() {
         let held = held && is_read(node);
@@ -821,6 +861,9 @@ fn name_all<'a>(root: &'a XmlNode, root_held: bool, out: &mut HashMap<&'a str, N
         // Of a switch, one child is drawn.
         let drawn = (strip_ns(&node.tag) == "switch").then(|| first_drawn(&node.children));
         for (i, c) in node.children.iter().enumerate().rev() {
+            if let Some(pm) = parent_of.as_deref_mut() {
+                pm.insert(std::ptr::from_ref(c), node);
+            }
             stack.push((c, held && drawn.is_none_or(|d| d == Some(i))));
         }
     }
@@ -838,6 +881,9 @@ struct Opening<'a> {
     /// The ids being opened, so one that draws itself stops.
     inside: Vec<String>,
     room: usize,
+    source_root: &'a XmlNode,
+    root_above: &'a Above,
+    parent_of: HashMap<*const XmlNode, &'a XmlNode>,
 }
 
 impl<'a> Opening<'a> {
@@ -1012,11 +1058,87 @@ impl<'a> Opening<'a> {
         }
     }
 
+    fn settle_path_transform(&self, target: &'a XmlNode) -> Option<String> {
+        if target.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
+            return None;
+        }
+        if !target.attrs.contains_key("transform")
+            && !CSS_TRANSFORM_PENDING_ATTRS.iter().any(|k| target.attrs.contains_key(*k))
+        {
+            return None;
+        }
+        let mut ancestors: Vec<&'a XmlNode> = Vec::new();
+        let mut cur = self.parent_of.get(&std::ptr::from_ref(target)).copied();
+        while let Some(a) = cur {
+            ancestors.push(a);
+            cur = self.parent_of.get(&std::ptr::from_ref(a)).copied();
+        }
+        ancestors.reverse();
+        let mut here = self.root_above.clone();
+        for anc in ancestors {
+            let is_anc_root = std::ptr::eq(anc, self.source_root);
+            let mut a_clone = XmlNode {
+                tag: anc.tag.clone(),
+                attrs: anc.attrs.clone(),
+                children: Vec::new(),
+                text: String::new(),
+            };
+            open_font(&mut a_clone);
+            take_named(&mut a_clone, &mut here);
+            let next_parent_tf = if is_anc_root {
+                None
+            } else {
+                node_inherited_transform_value(&a_clone, here.font, &here.parent_tf)
+            };
+            if !is_anc_root {
+                match strip_ns(&a_clone.tag) {
+                    "svg" => {
+                        let (_, cw, ch, _) = inner_svg_viewport(
+                            &a_clone.attrs, here.wide, here.tall, here.font,
+                            here.root_font, here.root_vw, here.root_vh,
+                        );
+                        here.wide = cw;
+                        here.tall = ch;
+                    }
+                    "clipPath" if a_clone.attrs.get("clipPathUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") => {
+                        here.wide = 1.0;
+                        here.tall = 1.0;
+                    }
+                    "mask" if a_clone.attrs.get("maskContentUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") => {
+                        here.wide = 1.0;
+                        here.tall = 1.0;
+                    }
+                    _ => {}
+                }
+            }
+            here.parent_tf = next_parent_tf;
+        }
+        let mut p_clone = XmlNode {
+            tag: target.tag.clone(),
+            attrs: target.attrs.clone(),
+            children: Vec::new(),
+            text: String::new(),
+        };
+        open_font(&mut p_clone);
+        take_named(&mut p_clone, &mut here);
+        let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
+        write_named(&mut p_clone, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+        settle_transform(
+            &mut p_clone, here.wide, here.tall, here.font, here.root_font,
+            here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh,
+        );
+        p_clone.attrs.remove("transform")
+    }
+
     /// Text on a path may name the path instead of holding it.
     fn bring_path(&self, node: &mut XmlNode) {
+        node.attrs.remove(TEXTPATH_TRANSFORM_ATTR);
         if node.attrs.contains_key("path") || node.attrs.contains_key("d") { return; }
-        if let Some(d) = self.target(node).and_then(|(path, _)| path.attrs.get("d")) {
+        if let Some((path, _)) = self.target(node) && let Some(d) = path.attrs.get("d") {
             node.attrs.insert("path".into(), d.clone());
+            if let Some(tf) = self.settle_path_transform(path) {
+                node.attrs.insert(TEXTPATH_TRANSFORM_ATTR.into(), tf);
+            }
         }
     }
 
@@ -1285,28 +1407,24 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
             (side("width", 300.0), side("height", 150.0))
         }
     };
-    open_uses(root);
+    let root_above = Above {
+        named: HashMap::new(),
+        wide,
+        tall,
+        font: root_font,
+        root_font,
+        root_vw,
+        root_vh,
+        keep_spaces: false,
+        hidden: false,
+        unit,
+        parent_tf: None,
+        ls: LetterSpacing::Normal,
+    };
+    open_uses_in(root, &root_above);
     root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
     settle_gradient_hrefs(root);
-    settle_node(
-        root,
-        &Above {
-            named: HashMap::new(),
-            wide,
-            tall,
-            font: root_font,
-            root_font,
-            root_vw,
-            root_vh,
-            keep_spaces: false,
-            hidden: false,
-            unit,
-            parent_tf: None,
-            ls: LetterSpacing::Normal,
-        },
-        true,
-        0,
-    );
+    settle_node(root, &root_above, true, 0);
 }
 
 pub(super) fn view_box(node: &XmlNode) -> Option<[f64; 4]> {

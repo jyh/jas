@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — SVG `<textPath>` applies referenced `<path>` transforms (every app)
+
+**Affects:** Saved SVG drawings containing `<text><textPath href="#id">` where the referenced `<path>` carries its own `transform` attribute or CSS transform properties (`transform`, `translate`, `rotate`, `scale`, `transform-origin`, `transform-box`, including paths inside `<defs>` or styled via `<style>`).
+
+**What changed.** Previously, `<textPath href="#p">` copied only the referenced path's raw `d` attribute and ignored the path's own transform, leaving the letters positioned along the untransformed path. All three ports now settle the referenced `<path>`'s own transform in its tree context (honoring ancestor `font-size`, inner `<svg>` viewBox percentages, `transform: inherit`, `transform-box: fill-box|stroke-box`, and ignoring ancestor `<g>` transforms and transforms on a `display="none"` path, matching Chrome 159), map the path commands through that transform, and compute `startOffset` (both length and percentage) along the transformed path.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`textpath_path_transform_attr_translate`, `textpath_path_transform_attr_rotate_and_scale`, `textpath_path_css_transform_and_translate`, `textpath_path_css_rotate_fill_box_and_scale`, `textpath_path_in_defs_and_stylesheet_rule`, `textpath_path_group_transform_ignored_and_text_transform_on_top`, `textpath_path_start_offset_px_and_percent_on_scaled_path`, `textpath_path_transform_inherit_em_and_arc_reflection`, `textpath_path_display_none_transform_none_stroke_box_and_inner_svg`; 318 cases), each verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift.
+
 ## 2026-12-23 — SVG import: CSS `translate`/`rotate`/`scale`, `<tspan display="none">`, `systemLanguage`, foreign XML namespaces, `text-decoration-line`, and `pathLength` (every app)
 
 **Affects:** Saved SVG drawings using CSS individual transform properties (`translate`, `rotate`, `scale`), `<tspan>` elements with `display: none`, `systemLanguage` conditional processing attributes (standalone or inside `<switch>`), foreign-namespace XML elements, CSS `text-decoration-line`, or `pathLength` on dashed shapes.
