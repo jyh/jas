@@ -4,11 +4,15 @@ import Testing
 
 // The keys of an open dialog (SCHEMA.md, "Keys While a Dialog Is Open"; row 733).
 
+private func readFixture(_ rel: String) throws -> [String: Any] {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../test_fixtures").appendingPathComponent(rel)
+    return try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+}
+
 /// The shared corpus, which the reference and Rust run too.
 @Test func dialogKeyCorpus() throws {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("../../../test_fixtures/dialog_keys/dialog_key_answers.json")
-    let corpus = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let corpus = try readFixture("dialog_keys/dialog_key_answers.json")
     let ws = try #require(WorkspaceData.load())
     var acts = ["dismiss": 0, "press": 0, "": 0]
     for c in try #require(corpus["cases"] as? [[String: Any]]) {
