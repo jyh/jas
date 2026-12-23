@@ -28,7 +28,7 @@ here.*
 
 **What changed.** The shapes inside `<defs>`, `<clipPath>`, `<marker>` and `<symbol>` were counted as if the group drew them, and so was a rectangle or a circle of no size; they no longer are. A turned group inside the group is boxed first and its box is turned, as a browser does it. For `stroke-box`, a child with no area gives way to the others, and when none has any the last one counts.
 
-**Pinned by:** `test_fixtures/svg_css/stroke_box.json`, 20 of its pairs, each placed as Chrome 159 places it (read in all three languages).
+**Pinned by:** `test_fixtures/svg_css/stroke_box.json`, 26 of its pairs, each placed as Chrome 159 places it (read in all three languages).
 
 ## 2026-12-22 — sizes in very deep groups, a symbol's part that inherits, and an underline's thickness in any unit (every app)
 
@@ -52,7 +52,7 @@ here.*
 
 **What changed.** Previously, `transform-box: stroke-box` expanded every shape's fill bounding box uniformly by half the stroke width (`± stroke-width / 2` on all four sides), ignoring stroke direction, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, zero-length subpaths, and zero-dimension shapes. All three SVG readers (Python `jas/geometry/svg.py`, Rust `jas_dioxus/src/geometry/svg/foreign.rs`, Swift `JasSwift/Sources/Geometry/SvgForeign.swift`) now compute the bounding box of the stroke's own outline — including `butt`/`round`/`square` caps, `miter`/`round`/`bevel` joins, `stroke-miterlimit` fallback, 180° fold-backs, duplicate vertices, one-point closed `<polygon>` caps, cubic/quadratic/arc offset bounds, coalesced consecutive `MoveTo`s and union with path fill points (`M x y z` / trailing `M` after curves or zero-segment paths), zero-dimension shapes, and skipping zero-width/zero-height group children when non-empty siblings exist — matching Chrome 159 (0 of 6,000 random drawings fail from `stroke-box`/`border-box` alone across seeds `0..3000` and `100000..103000`, down from 41 and 43; and 0 non-curve failures out of 4,000 random strokes in the stroke-edge suite). **Declared limits:** (1) CSS `ex` lengths remain `0.5 em` (the CSS fallback permitted when font metrics are not consulted, accounting for 51 drawings in the 3,000-drawing `100000..103000` seed set), because the reference interpreter has no font file and keeping `0.5 em` guarantees identical placement across machines; (2) stroked curved paths (`C`/`Q`/`A`) can differ by up to ~0.3 px (or more on collinear 180° quadratic fold-backs) because Chrome/Skia reports bounds of its approximate quadratic stroke outline while our readers compute the exact offset curve bounds.
 
-**Pinned by:** `test_fixtures/svg_css/stroke_box.json` (77 twin cases read by Python `test_svg_css_stroke_box_corpus`, Rust `svg_css_stroke_box_corpus`, and Swift `svgCssStrokeBoxCorpus`).
+**Pinned by:** `test_fixtures/svg_css/stroke_box.json` (83 twin cases read by Python `test_svg_css_stroke_box_corpus`, Rust `svg_css_stroke_box_corpus`, and Swift `svgCssStrokeBoxCorpus`).
 
 ## 2026-12-22 — CSS `rem` unit resolves against the document root `<svg>` font-size, not the local `em` (every app)
 

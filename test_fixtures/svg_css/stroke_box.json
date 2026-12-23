@@ -385,6 +385,36 @@
       "name": "path_fill_box_of_a_curve_sideways",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><path id=\"t\" fill=\"none\" d=\"M50 20C20 20 20 30 50 30\" stroke=\"#000\" stroke-width=\"10\" style=\"transform:translate(100%,100%);transform-box:fill-box\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><path id=\"t\" fill=\"none\" d=\"M50 20C20 20 20 30 50 30\" stroke=\"#000\" stroke-width=\"10\" transform=\"translate(22.5 10)\"/></svg>"
+    },
+    {
+      "name": "group_a_rect_then_a_flat_child",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" style=\"transform:translate(100%,100%);transform-box:stroke-box\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/><line x1=\"100\" y1=\"120\" x2=\"180\" y2=\"120\" stroke=\"none\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" transform=\"translate(20 20)\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/><line x1=\"100\" y1=\"120\" x2=\"180\" y2=\"120\" stroke=\"none\"/></g></svg>"
+    },
+    {
+      "name": "group_fill_box_a_flat_child_then_a_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" style=\"transform:translate(100%,100%);transform-box:fill-box\"><line x1=\"100\" y1=\"120\" x2=\"180\" y2=\"120\" stroke=\"none\"/><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" transform=\"translate(170 110)\"><line x1=\"100\" y1=\"120\" x2=\"180\" y2=\"120\" stroke=\"none\"/><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></g></svg>"
+    },
+    {
+      "name": "group_what_is_not_displayed_does_not_count",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" style=\"transform:translate(100%,100%);transform-box:fill-box\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/><g display=\"none\"><rect x=\"100\" y=\"100\" width=\"20\" height=\"20\"/></g></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" transform=\"translate(20 20)\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/><g display=\"none\"><rect x=\"100\" y=\"100\" width=\"20\" height=\"20\"/></g></g></svg>"
+    },
+    {
+      "name": "group_the_last_is_a_stroked_point_of_a_polyline",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" style=\"transform:translate(100%,100%);transform-box:stroke-box\"><line x1=\"30\" y1=\"60\" x2=\"70\" y2=\"60\" stroke=\"none\"/><polyline points=\"100,100\" stroke=\"#000\" stroke-width=\"10\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" transform=\"translate(0 0)\"><line x1=\"30\" y1=\"60\" x2=\"70\" y2=\"60\" stroke=\"none\"/><polyline points=\"100,100\" stroke=\"#000\" stroke-width=\"10\"/></g></svg>"
+    },
+    {
+      "name": "group_the_last_is_a_stroked_point_of_a_polygon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" style=\"transform:translate(100%,100%);transform-box:stroke-box\"><line x1=\"30\" y1=\"60\" x2=\"70\" y2=\"60\" stroke=\"none\"/><polygon points=\"100,100\" stroke=\"#000\" stroke-width=\"10\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" transform=\"translate(0 0)\"><line x1=\"30\" y1=\"60\" x2=\"70\" y2=\"60\" stroke=\"none\"/><polygon points=\"100,100\" stroke=\"#000\" stroke-width=\"10\"/></g></svg>"
+    },
+    {
+      "name": "group_the_last_is_a_stroked_line_of_no_length",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" style=\"transform:translate(100%,100%);transform-box:stroke-box\"><line x1=\"30\" y1=\"60\" x2=\"70\" y2=\"60\" stroke=\"none\"/><line x1=\"100\" y1=\"100\" x2=\"100\" y2=\"100\" stroke=\"#000\" stroke-width=\"10\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><g id=\"t\" transform=\"translate(0 0)\"><line x1=\"30\" y1=\"60\" x2=\"70\" y2=\"60\" stroke=\"none\"/><line x1=\"100\" y1=\"100\" x2=\"100\" y2=\"100\" stroke=\"#000\" stroke-width=\"10\"/></g></svg>"
     }
   ]
 }
