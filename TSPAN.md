@@ -40,6 +40,7 @@ Tspan
   id:              TspanId                in-memory stable id, unique within the parent Text
   content:         string                 substring of the parent Text's content
   fill:            TspanFill?             three-state: unset (inherit Text.fill), "none" (no fill), or Fill { color, opacity }
+  stroke:          TspanStroke?           three-state: unset (inherit Text.stroke), "none" (no stroke), or a whole Stroke
   font_family:     string?                overrides Text.font_family
   font_size:       float?                 overrides Text.font_size (pt)
   font_weight:     string?                "normal" or "bold"
@@ -272,6 +273,34 @@ so round-trips are byte-stable:
   the same line, a browser draws the text's line under the word's whereas here
   the word's replaces it, which differs only when the word's fill is non-opaque
   or its size differs). Text on a path still takes the element's own colour.
+- **Per-range `stroke` is three-state**, as `fill` is (unset / inherit ·
+  explicit `none` · a whole `Stroke`): `"stroke": null`, `"stroke": "none"`,
+  or the object an element's stroke is in canonical JSON. A range's stroke is
+  whole. It has its own colour, opacity, width, cap, join, miter limit, dashes
+  and alignment, and takes none of them from the element's stroke later. Arrow
+  heads and width profiles are for paths and a range has none.
+  - **Reading.** In SVG each stroke property is inherited by itself, so a
+    `<tspan>` that says `stroke-width` alone keeps the text's colour, and one
+    that says `stroke` alone keeps the text's width, dashes and joins. A reader
+    settles every property of the range first and compares the whole with the
+    element's: equal is unset, no paint is `"none"`, anything else is the
+    range's own `Stroke`. A range with a width and no paint, in a text with no
+    stroke, is unset. When every letter wears the same stroke the element takes
+    it and the tspans inherit. A gradient is its first stop's colour, as it is
+    for a text's own stroke and for a range's fill.
+  - **Writing.** A `<tspan>` with a stroke of its own says `stroke`, and every
+    other property in which it differs from what it would inherit, even where
+    its value is the one SVG starts with: `stroke-dasharray="none"` in a dashed
+    text, `stroke-linecap="butt"` in a round one, `stroke-opacity="1"` in a
+    translucent one. **The same holds for `fill-opacity`:** an opaque range in
+    a translucent text says `fill-opacity="1"`. A reader of ours must not be
+    the only one that knows it.
+  - **Painting.** The ranges are painted one after the other, in the order of
+    the text; each paints all its letters' fills and then all its letters'
+    strokes, so a wide stroke covers the range before it and is covered by the
+    range after it. An underline or strike-through is filled and stroked with
+    the paint of whoever declares it, by the rule for `fill` above, and is
+    painted before the letters of its range (a strike-through after them).
 - Custom attributes use the `jas:` namespace declared on the root
   `<svg>` as `xmlns:jas="urn:jas:1"`. The URN is non-resolving and
   versioned; bumping the trailing digit would signal a breaking
@@ -450,6 +479,20 @@ interact with tspans:
     each tspan's explicit paint override independently, leave
     explicit `"none"` overrides as `"none"`, apply identity omission
     against the transformed element `fill`, and run `merge`.
+
+  For **stroke** on an object-selected `Text` (or `TextPath`):
+  - **Stroke summary.** The same rule, over the ranges' effective strokes,
+    property by property: the Stroke panel shows the width every letter has,
+    and an empty field where two differ.
+  - **Choosing a stroke colour** applies to every letter: it sets the colour of
+    the element's stroke and of each range's own stroke, and a range that said
+    `"none"` goes back to inherit. **Choosing none** clears the element's
+    stroke and every range's own.
+  - **An edit of one property** (width, cap, join, miter limit, dashes,
+    alignment, opacity) sets that property on the element's stroke and on each
+    range's own, and leaves an explicit `"none"` as it is.
+  - After any of them a range's stroke that is equal to the element's is
+    dropped to inherit, and `merge` is run.
 - **Character-range selection** (inside a text-edit session). The
   selection is a `(char_start, char_end)` pair over the Text's
   concatenated content. Reads/writes use `split_range` + `merge` to

@@ -3339,13 +3339,38 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 28)
+    #expect(cases.count >= 61)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
     }
+}
+
+/// Row 741: long combinator chains and repeated `~` / descendant selectors
+/// must stay O(N) per step without blowing the call stack.
+/// Runs `@MainActor`: one drawing nests 100 groups (see `svgSpellingsCorpus`).
+@Test @MainActor func cssSelectorCombinatorCostAndDepthBounded() {
+    let t0 = Date()
+    let chainSel = Array(repeating: "rect", count: 2000).joined(separator: "+")
+    let rects2000 = String(repeating: "<rect width=\"1\" height=\"1\"/>", count: 2000)
+    let deepChain = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(chainSel){fill:#ff0000}</style>\(rects2000)</svg>"
+    _ = svgToDocument(deepChain)
+
+    let rects300 = String(repeating: "<rect width=\"1\" height=\"1\"/>", count: 300)
+    let sibStress = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>.no~rect~rect~rect~rect{fill:#ff0000}</style>\(rects300)</svg>"
+    _ = svgToDocument(sibStress)
+
+    let descStress = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>.no g g g g rect{fill:#ff0000}</style>"
+        + String(repeating: "<g>", count: 100)
+        + "<rect width=\"1\" height=\"1\"/>"
+        + String(repeating: "</g>", count: 100)
+        + "</svg>"
+    _ = svgToDocument(descStress)
+
+    let elapsed = Date().timeIntervalSince(t0)
+    #expect(elapsed < 60.0, "CSS combinator stress took \(elapsed)s (limit 60.0s)")
 }
 
 /// Item 31: `svg_css/css_geometry.json` — CSS geometry properties (`x`, `y`,
@@ -3358,13 +3383,22 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_geometry.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 134)
+    #expect(cases.count >= 137)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed CSS geometry differs from attribute-only twin")
     }
+}
+
+@Test func styleOpenFuncNotSplitInFlattenMap() {
+    let m = flattenParseStyleMap("width:calc(10px; height:5px")
+    #expect(m["width"] == "calc(10px; height:5px")
+    #expect(m["height"] == nil)
+    let m2 = flattenParseStyleMap("width:calc(10px; height:5px); fill:#0a0")
+    #expect(m2["width"] == "calc(10px; height:5px)")
+    #expect(m2["fill"] == "#0a0")
 }
 
 /// Row 591(b): `svg_radii/one_radius.json` — one-radius `<rect>`/`<ellipse>` and `currentColor`.

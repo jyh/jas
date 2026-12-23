@@ -22,6 +22,22 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — Infinite `calc()` angles, finite `calc()` length clamping, and bracket-aware inline style splitting (every app)
+
+**Affects:** Saved SVG drawings using infinite `calc()` angles (such as `rotate(calc(infinity * 1deg))`, `rotate(calc(-infinity * 1deg))`, or `rotate(calc(1deg / 0))`), large finite `calc()` lengths above Blink's layout maximum (`33554428px`), or inline `style` attributes containing an unclosed function before a semicolon (such as `style="width:calc(10px; height:5px"`).
+
+**What changed.** Infinite `calc()` angles previously saturated to `±33554428` degrees (rotating shapes by 268°/92°), finite `calc()` lengths above `33554428` were left unclamped, and several inline-style helpers split on bare `;` without respecting open parentheses. All three ports now evaluate infinite `calc()` angles as `0` degrees, clamp finite `calc()` lengths to `[-33554428, 33554428]` matching Chrome 159, and split inline style declarations with the bracket-aware CSS splitter.
+
+**Pinned by:** `test_fixtures/svg_css/css_geometry.json` (`calc_infinite_angle_is_identity`, `style_open_func_before_semicolon_drops_decl`, `calc_huge_finite_length_clamps_to_layout_max`) across Python, Rust, and Swift.
+
+## 2026-12-23 — CSS attribute, functional, structural, sibling, namespace, and escaped selectors (every app)
+
+**Affects:** Saved SVG drawings styled with `<style>` or inline `style` using attribute selectors (`[attr]`, `=`, `~=`, `|=`, `^=`, `$=`, `*=`, `i`), functional pseudo-classes (`:not()`, `:is()`, `:where()`, `:has()`, `:lang()`, `:dir()`, `:-webkit-any()`), structural pseudo-classes (`:first-child`, `:last-child`, `:only-child`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-child()` including `of S`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:empty`, `:root`, `:scope`, `:defined`), sibling combinators (`+`, `~`), `@namespace` and namespace-qualified type selectors (`svg|rect`, `*|rect`, `|rect`), or CSS backslash escapes in selector identifiers and property names.
+
+**What changed.** Those selectors and escaped property names were previously dropped, leaving elements unstyled. All three ports now decode CSS identifier/string escapes, parse `@namespace` declarations (respecting CDO/CDC `<!--`/`-->`, late-`@namespace` ordering after valid rules and block at-rules, and escapes in `url()`), snapshot the element tree iteratively with `(namespace, local_name)` attributes (unprefixed `id`/`class` only, `xmlns` excluded, ASCII-only class whitespace and `i` case folding), and evaluate CSS Selectors Level 4 matching iteratively per combinator step in O(N) with zero recursion (including `:where()` zero specificity, `:is()`/`:-webkit-any()` forgiving lists, unforgiving `:not()`/`:has()` and top-level lists, chained `:has(+ ...)` sibling combinators, default-namespace omission inside `:is()`/`:where()`/`:has()`, Chrome 159's extended pseudo-class/pseudo-element set, `An+B` escapes and 32-bit clamping, and `:nth-child(... of ...)` without a trailing space).
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` across Python (`test_svg_css_cascade_corpus`), Rust (`svg_css_cascade_corpus`), and Swift (`svgCssCascadeCorpus`).
+
 ## 2026-12-23 — A colour swatch is worked by the keyboard (every app)
 
 **Affects:** The Color panel, the recent colours of the Swatches panel, the fill and stroke squares of the toolbar, and the swatch in Artboard Options and in Layer Options, for a person who works by the keyboard or with a screen reader. No saved drawing changes.

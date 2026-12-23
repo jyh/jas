@@ -567,6 +567,13 @@ func evalCssCalc(
     }
     guard dimOk else { return nil }
     if val.isNaN { return 0.0 }
+    if mode == .angle {
+        return val.isInfinite ? 0.0 : val
+    }
+    if mode == .length {
+        if val.isInfinite { return val > 0 ? calcMaxFinite : -calcMaxFinite }
+        return min(calcMaxFinite, max(-calcMaxFinite, val))
+    }
     if val.isInfinite { return val > 0 ? calcMaxFinite : -calcMaxFinite }
     return val
 }
