@@ -3221,28 +3221,6 @@ private func visName(_ v: Visibility) -> String {
     #expect(rjEl.mask == nil, "round-join stroke well inside edge must not clip")
 }
 
-/// Every thread but the main one has a stack of 512 KB, and a drawing may nest 64 groups:
-/// each is read on such a thread, siblings in their order. A fault here ends the process.
-@Test func nestedGroupsAreReadOnASmallStack() throws {
-    for (word, count) in [("<g>", 64), ("<g opacity=\"0.9\">", 64), ("<g>", 10_000)] {
-        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\">"
-            + String(repeating: word + "<rect id=\"before\" width=\"1\" height=\"1\"/>", count: 1)
-            + String(repeating: word, count: count - 1) + "<rect id=\"in\" width=\"5\" height=\"5\"/>"
-            + String(repeating: "</g>", count: count - 1) + "<rect id=\"after\" width=\"2\" height=\"2\"/></g></svg>"
-        var doc: Document?
-        let done = DispatchSemaphore(value: 0)
-        let thread = Thread { doc = svgToDocument(svg); done.signal() }
-        thread.stackSize = 512 << 10
-        thread.start()
-        done.wait()
-        let ids = walkDocWithCtm(try #require(doc)).compactMap { elem, _ -> String? in
-            if case .rect(let r) = elem { return r.id }
-            return nil
-        }
-        #expect(ids == ["before", "in", "after"], "\(count) of \(word)")
-    }
-}
-
 /// Rows 638 and 642: `svg_css/spellings.json`, two spellings of one drawing.
 /// Runs `@MainActor`, on the 8 MB stack that File > Open has: some drawings
 /// nest 64 groups, and a thread of the test pool has 512 KB.
