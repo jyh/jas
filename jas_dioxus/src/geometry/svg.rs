@@ -6483,6 +6483,7 @@ enum CssAttrOp {
 
 #[derive(Clone)]
 struct CssAttrMatcher {
+    ns: CssNsFilter,
     name: String,
     op: CssAttrOp,
     value: String,
@@ -6528,24 +6529,35 @@ struct CssNode {
     ns: String,
     id: Option<String>,
     classes: Vec<String>,
-    attrs: HashMap<String, String>,
+    attrs: HashMap<(String, String), String>,
     parent: Option<usize>,
     children: Vec<usize>,
     child_index: usize,
+    type_index: usize,
+    type_count: usize,
     has_non_empty_text: bool,
     lang: Option<String>,
 }
 
+#[derive(Default)]
+struct CssMatchCache {
+    of_map: HashMap<(Option<usize>, usize), HashMap<usize, (usize, usize)>>,
+    has_tilde: HashMap<(usize, usize, usize), isize>,
+}
+
 fn css_an_plus_b_matches(a: i32, b: i32, pos_1based: i32) -> bool {
+    if a <= -1_073_741_824 || a >= 1_073_741_824 || b <= -1_073_741_824 || b >= 1_073_741_824 {
+        return false;
+    }
     if a == 0 {
         return pos_1based == b;
     }
-    let diff = pos_1based - b;
-    diff % a == 0 && if a > 0 { diff >= 0 } else { diff <= 0 }
+    let diff = i64::from(pos_1based) - i64::from(b);
+    let a64 = i64::from(a);
+    diff % a64 == 0 && if a > 0 { diff >= 0 } else { diff <= 0 }
 }
 
-fn css_attr_matches(attrs: &HashMap<String, String>, m: &CssAttrMatcher) -> bool {
-    let Some(got_raw) = attrs.get(&m.name) else { return false };
+fn css_attr_val_matches(got_raw: &str, m: &CssAttrMatcher) -> bool {
     if m.op == CssAttrOp::Exists {
         return true;
     }
@@ -6555,7 +6567,7 @@ fn css_attr_matches(attrs: &HashMap<String, String>, m: &CssAttrMatcher) -> bool
         want_buf = m.value.to_ascii_lowercase();
         (&got_buf, &want_buf)
     } else {
-        (got_raw.as_str(), m.value.as_str())
+        (got_raw, m.value.as_str())
     };
     match m.op {
         CssAttrOp::Exists => true,
@@ -6574,13 +6586,27 @@ fn css_attr_matches(attrs: &HashMap<String, String>, m: &CssAttrMatcher) -> bool
     }
 }
 
+fn css_attr_matches(attrs: &HashMap<(String, String), String>, m: &CssAttrMatcher) -> bool {
+    match &m.ns {
+        CssNsFilter::None => attrs
+            .get(&(String::new(), m.name.clone()))
+            .is_some_and(|got| css_attr_val_matches(got, m)),
+        CssNsFilter::Uri(u) => attrs
+            .get(&(u.clone(), m.name.clone()))
+            .is_some_and(|got| css_attr_val_matches(got, m)),
+        CssNsFilter::Any => attrs
+            .iter()
+            .any(|((_, loc), got)| loc == &m.name && css_attr_val_matches(got, m)),
+    }
+}
+
 fn css_prev_sibling(dom: &[CssNode], nid: usize) -> Option<usize> {
     let p = dom[nid].parent?;
     let idx = dom[nid].child_index;
     (idx > 0).then(|| dom[p].children[idx - 1])
 }
 
-fn css_step_matches_dom(step: &CssStep, dom: &[CssNode], nid: usize) -> bool {
+fn css_step_matches_dom(step: &CssStep, dom: &[CssNode], nid: usize, cache: &mut CssMatchCache) -> bool {
     let node = &dom[nid];
     match &step.ns {
         CssNsFilter::Any => {}
@@ -6606,33 +6632,39 @@ fn css_step_matches_dom(step: &CssStep, dom: &[CssNode], nid: usize) -> bool {
                 if idx + 1 != sibs.len() { return false; }
             }
             CssPseudo::OnlyChild => if siblings(node).0.len() != 1 { return false; },
-            CssPseudo::FirstOfType | CssPseudo::LastOfType | CssPseudo::OnlyOfType
-            | CssPseudo::NthOfType(_, _) | CssPseudo::NthLastOfType(_, _) => {
-                let (sibs, _) = siblings(node);
-                let same: Vec<usize> = sibs.iter().copied()
-                    .filter(|&s| dom[s].tag == node.tag && dom[s].ns == node.ns)
-                    .collect();
-                let Some(pos) = same.iter().position(|&s| s == nid) else { return false };
-                let ok = match *ps {
-                    CssPseudo::FirstOfType => pos == 0,
-                    CssPseudo::LastOfType => pos + 1 == same.len(),
-                    CssPseudo::OnlyOfType => same.len() == 1,
-                    CssPseudo::NthOfType(a, b) => css_an_plus_b_matches(a, b, (pos + 1) as i32),
-                    CssPseudo::NthLastOfType(a, b) => css_an_plus_b_matches(a, b, (same.len() - pos) as i32),
-                    _ => unreachable!(),
-                };
-                if !ok { return false; }
+            CssPseudo::FirstOfType => if node.type_index != 0 { return false; },
+            CssPseudo::LastOfType => if node.type_index + 1 != node.type_count { return false; },
+            CssPseudo::OnlyOfType => if node.type_count != 1 { return false; },
+            CssPseudo::NthOfType(a, b) => {
+                if !css_an_plus_b_matches(*a, *b, (node.type_index + 1) as i32) { return false; }
+            }
+            CssPseudo::NthLastOfType(a, b) => {
+                if !css_an_plus_b_matches(*a, *b, (node.type_count - node.type_index) as i32) { return false; }
             }
             CssPseudo::NthChild(a, b, of_sels) | CssPseudo::NthLastChild(a, b, of_sels) => {
                 let is_last = matches!(ps, CssPseudo::NthLastChild(_, _, _));
                 let (sibs, idx) = siblings(node);
                 if let Some(sels) = of_sels {
-                    if !sels.iter().any(|s| css_selects_dom(s, dom, nid, None)) { return false; }
-                    let matched: Vec<usize> = sibs.iter().copied()
-                        .filter(|&sib| sels.iter().any(|s| css_selects_dom(s, dom, sib, None)))
-                        .collect();
-                    let Some(pos) = matched.iter().position(|&s| s == nid) else { return false };
-                    let pos_1 = if is_last { matched.len() - pos } else { pos + 1 };
+                    let ck = (node.parent, sels.as_ptr() as usize);
+                    if !cache.of_map.contains_key(&ck) {
+                        let mut matched: Vec<usize> = Vec::new();
+                        for &sib in sibs {
+                            if sels.iter().any(|s| css_selects_dom(s, dom, sib, None, cache)) {
+                                matched.push(sib);
+                            }
+                        }
+                        let total = matched.len();
+                        let map: HashMap<usize, (usize, usize)> = matched
+                            .into_iter()
+                            .enumerate()
+                            .map(|(pos, s)| (s, (pos, total)))
+                            .collect();
+                        cache.of_map.insert(ck, map);
+                    }
+                    let Some(&(pos, total)) = cache.of_map.get(&ck).and_then(|m| m.get(&nid)) else {
+                        return false;
+                    };
+                    let pos_1 = if is_last { total - pos } else { pos + 1 };
                     if !css_an_plus_b_matches(*a, *b, pos_1 as i32) { return false; }
                 } else {
                     let pos_1 = if is_last { sibs.len() - idx } else { idx + 1 };
@@ -6640,13 +6672,13 @@ fn css_step_matches_dom(step: &CssStep, dom: &[CssNode], nid: usize) -> bool {
                 }
             }
             CssPseudo::Not(arms) => {
-                if arms.iter().any(|arm| css_selects_dom(arm, dom, nid, None)) { return false; }
+                if arms.iter().any(|arm| css_selects_dom(arm, dom, nid, None, cache)) { return false; }
             }
             CssPseudo::Is(arms) => {
-                if !arms.iter().any(|arm| css_selects_dom(arm, dom, nid, None)) { return false; }
+                if !arms.iter().any(|arm| css_selects_dom(arm, dom, nid, None, cache)) { return false; }
             }
             CssPseudo::Has(rel_list) => {
-                if !css_has_matches_dom(rel_list, dom, nid) { return false; }
+                if !css_has_matches_dom(rel_list, dom, nid, cache) { return false; }
             }
             CssPseudo::Lang(langs) => {
                 let Some(lang) = node.lang.as_deref() else { return false };
@@ -6662,73 +6694,127 @@ fn css_step_matches_dom(step: &CssStep, dom: &[CssNode], nid: usize) -> bool {
     true
 }
 
-fn css_selects_dom(steps: &[CssStep], dom: &[CssNode], nid: usize, anchor: Option<(CssComb, usize)>) -> bool {
-    fn match_at(steps: &[CssStep], step_idx: usize, dom: &[CssNode], cur: usize, anchor: Option<(CssComb, usize)>) -> bool {
-        let step = &steps[step_idx];
-        if !css_step_matches_dom(step, dom, cur) {
-            return false;
-        }
-        if step_idx == 0 {
-            let Some((lead, a_nid)) = anchor else { return true };
-            return match lead {
-                CssComb::Child => dom[cur].parent == Some(a_nid),
-                CssComb::Descendant => {
+/// Iterative right-to-left frontier matcher over `steps` against `dom[nid]`.
+/// Each combinator step visits every candidate ancestor/sibling at most once,
+/// keeping matching O(N) per step with zero recursion (row 741).
+fn css_selects_dom(
+    steps: &[CssStep],
+    dom: &[CssNode],
+    nid: usize,
+    anchor: Option<(CssComb, usize)>,
+    cache: &mut CssMatchCache,
+) -> bool {
+    if steps.is_empty() { return true; }
+    let last_idx = steps.len() - 1;
+    if !css_step_matches_dom(&steps[last_idx], dom, nid, cache) {
+        return false;
+    }
+    let mut cur_set: Vec<usize> = vec![nid];
+    for step_idx in (1..=last_idx).rev() {
+        let comb = steps[step_idx].comb;
+        let prev_step = &steps[step_idx - 1];
+        let mut next_set: Vec<usize> = Vec::new();
+        let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        match comb {
+            CssComb::Child => {
+                for &cur in &cur_set {
+                    if let Some(p) = dom[cur].parent && visited.insert(p)
+                        && css_step_matches_dom(prev_step, dom, p, cache)
+                    {
+                        next_set.push(p);
+                    }
+                }
+            }
+            CssComb::Descendant => {
+                for &cur in &cur_set {
                     let mut p = dom[cur].parent;
                     while let Some(pid) = p {
-                        if pid == a_nid { return true; }
+                        if !visited.insert(pid) { break; }
+                        if css_step_matches_dom(prev_step, dom, pid, cache) {
+                            next_set.push(pid);
+                        }
                         p = dom[pid].parent;
                     }
-                    false
                 }
-                CssComb::Adjacent => css_prev_sibling(dom, cur) == Some(a_nid),
-                CssComb::GeneralSibling => {
+            }
+            CssComb::Adjacent => {
+                for &cur in &cur_set {
+                    if let Some(prev) = css_prev_sibling(dom, cur) && visited.insert(prev)
+                        && css_step_matches_dom(prev_step, dom, prev, cache)
+                    {
+                        next_set.push(prev);
+                    }
+                }
+            }
+            CssComb::GeneralSibling => {
+                for &cur in &cur_set {
                     let mut prev = css_prev_sibling(dom, cur);
                     while let Some(sid) = prev {
-                        if sid == a_nid { return true; }
+                        if !visited.insert(sid) { break; }
+                        if css_step_matches_dom(prev_step, dom, sid, cache) {
+                            next_set.push(sid);
+                        }
                         prev = css_prev_sibling(dom, sid);
                     }
-                    false
                 }
-            };
+            }
         }
-        match step.comb {
-            CssComb::Child => dom[cur].parent.is_some_and(|p| match_at(steps, step_idx - 1, dom, p, anchor)),
-            CssComb::Descendant => {
+        if next_set.is_empty() {
+            return false;
+        }
+        cur_set = next_set;
+    }
+    let Some((lead, a_nid)) = anchor else { return true };
+    match lead {
+        CssComb::Child => cur_set.iter().any(|&cur| dom[cur].parent == Some(a_nid)),
+        CssComb::Descendant => {
+            let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            for &cur in &cur_set {
                 let mut p = dom[cur].parent;
                 while let Some(pid) = p {
-                    if match_at(steps, step_idx - 1, dom, pid, anchor) { return true; }
+                    if pid == a_nid { return true; }
+                    if !visited.insert(pid) { break; }
                     p = dom[pid].parent;
                 }
-                false
             }
-            CssComb::Adjacent => css_prev_sibling(dom, cur).is_some_and(|prev| match_at(steps, step_idx - 1, dom, prev, anchor)),
-            CssComb::GeneralSibling => {
+            false
+        }
+        CssComb::Adjacent => cur_set.iter().any(|&cur| css_prev_sibling(dom, cur) == Some(a_nid)),
+        CssComb::GeneralSibling => {
+            let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            for &cur in &cur_set {
                 let mut prev = css_prev_sibling(dom, cur);
                 while let Some(sid) = prev {
-                    if match_at(steps, step_idx - 1, dom, sid, anchor) { return true; }
+                    if sid == a_nid { return true; }
+                    if !visited.insert(sid) { break; }
                     prev = css_prev_sibling(dom, sid);
                 }
-                false
             }
+            false
         }
     }
-    if steps.is_empty() { return true; }
-    match_at(steps, steps.len() - 1, dom, nid, anchor)
 }
 
-fn css_has_matches_dom(rel_list: &[(CssComb, Vec<CssStep>)], dom: &[CssNode], anchor_nid: usize) -> bool {
-    for (lead, steps) in rel_list {
+fn css_has_matches_dom(
+    rel_list: &[(CssComb, Vec<CssStep>)],
+    dom: &[CssNode],
+    anchor_nid: usize,
+    cache: &mut CssMatchCache,
+) -> bool {
+    for (arm_idx, (lead, steps)) in rel_list.iter().enumerate() {
         if steps.is_empty() { continue; }
         match *lead {
             CssComb::Child if steps.len() == 1 => {
-                if dom[anchor_nid].children.iter().any(|&c| css_selects_dom(steps, dom, c, Some((*lead, anchor_nid)))) {
-                    return true;
+                for &c in &dom[anchor_nid].children {
+                    if css_selects_dom(steps, dom, c, Some((*lead, anchor_nid)), cache) {
+                        return true;
+                    }
                 }
             }
             CssComb::Descendant | CssComb::Child => {
                 let mut stk: Vec<usize> = dom[anchor_nid].children.iter().rev().copied().collect();
                 while let Some(cand) = stk.pop() {
-                    if css_selects_dom(steps, dom, cand, Some((*lead, anchor_nid))) {
+                    if css_selects_dom(steps, dom, cand, Some((*lead, anchor_nid)), cache) {
                         return true;
                     }
                     stk.extend(dom[cand].children.iter().rev().copied());
@@ -6739,15 +6825,34 @@ fn css_has_matches_dom(rel_list: &[(CssComb, Vec<CssStep>)], dom: &[CssNode], an
                 let sibs = &dom[p].children;
                 let idx = dom[anchor_nid].child_index;
                 if idx + 1 >= sibs.len() { continue; }
-                let slice = if *lead == CssComb::Adjacent { &sibs[idx + 1..idx + 2] } else { &sibs[idx + 1..] };
                 if steps.len() == 1 {
-                    if slice.iter().any(|&s| css_selects_dom(steps, dom, s, Some((*lead, anchor_nid)))) {
-                        return true;
+                    if *lead == CssComb::Adjacent {
+                        if css_selects_dom(steps, dom, sibs[idx + 1], Some((*lead, anchor_nid)), cache) {
+                            return true;
+                        }
+                    } else {
+                        let ck = (p, rel_list.as_ptr() as usize, arm_idx);
+                        let max_idx = if let Some(&cached) = cache.has_tilde.get(&ck) {
+                            cached
+                        } else {
+                            let mut found = -1isize;
+                            for si in (0..sibs.len()).rev() {
+                                if css_step_matches_dom(&steps[0], dom, sibs[si], cache) {
+                                    found = si as isize;
+                                    break;
+                                }
+                            }
+                            cache.has_tilde.insert(ck, found);
+                            found
+                        };
+                        if (idx as isize) < max_idx {
+                            return true;
+                        }
                     }
                 } else {
-                    let mut stk: Vec<usize> = slice.iter().rev().copied().collect();
+                    let mut stk: Vec<usize> = sibs[idx + 1..].iter().rev().copied().collect();
                     while let Some(cand) = stk.pop() {
-                        if css_selects_dom(steps, dom, cand, Some((*lead, anchor_nid))) {
+                        if css_selects_dom(steps, dom, cand, Some((*lead, anchor_nid)), cache) {
                             return true;
                         }
                         stk.extend(dom[cand].children.iter().rev().copied());
@@ -6763,14 +6868,19 @@ fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
     let mut dom: Vec<CssNode> = Vec::new();
     let mut ns_root: HashMap<String, String> = HashMap::new();
     ns_root.insert(String::new(), String::new());
-    let mut stack: Vec<(&XmlNode, Option<usize>, HashMap<String, String>, Option<String>)> =
+    let ns_root = std::rc::Rc::new(ns_root);
+    let mut stack: Vec<(&XmlNode, Option<usize>, std::rc::Rc<HashMap<String, String>>, Option<String>)> =
         vec![(root, None, ns_root, None)];
     while let Some((node, parent_id, mut ns_map, inh_lang)) = stack.pop() {
-        for (k, v) in &node.attrs {
-            if k == "xmlns" {
-                ns_map.insert(String::new(), v.clone());
-            } else if let Some(pfx) = k.strip_prefix("xmlns:") {
-                ns_map.insert(pfx.to_string(), v.clone());
+        let has_xmlns = node.attrs.keys().any(|k| k == "xmlns" || k.starts_with("xmlns:"));
+        if has_xmlns {
+            let map_mut = std::rc::Rc::make_mut(&mut ns_map);
+            for (k, v) in &node.attrs {
+                if k == "xmlns" {
+                    map_mut.insert(String::new(), v.clone());
+                } else if let Some(pfx) = k.strip_prefix("xmlns:") {
+                    map_mut.insert(pfx.to_string(), v.clone());
+                }
             }
         }
         let (ns, local) = if let Some(rest) = node.tag.strip_prefix('{')
@@ -6785,25 +6895,45 @@ fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
             let uri = ns_map.get("").cloned().unwrap_or_default();
             (uri, node.tag.clone())
         };
-        let mut attrs: HashMap<String, String> = HashMap::new();
+        let mut attrs: HashMap<(String, String), String> = HashMap::new();
+        let mut own_lang: Option<String> = None;
         for (k, v) in &node.attrs {
-            if k == "xml:lang" {
-                attrs.insert("xml:lang".to_string(), v.clone());
-                attrs.insert("lang".to_string(), v.clone());
-            } else if let Some(rest) = k.strip_prefix('{')
+            if k == "xmlns" || k.starts_with("xmlns:") {
+                continue;
+            }
+            if let Some(rest) = k.strip_prefix('{')
                 && let Some(end_k) = rest.find('}')
             {
-                attrs.entry(rest[end_k + 1..].to_string()).or_insert_with(|| v.clone());
-            } else if let Some(colon) = k.find(':')
-                && !k.starts_with("xmlns:")
-            {
-                attrs.insert(k.clone(), v.clone());
-                attrs.entry(k[colon + 1..].to_string()).or_insert_with(|| v.clone());
+                let a_ns = rest[..end_k].to_string();
+                let a_loc = rest[end_k + 1..].to_string();
+                if a_ns == "http://www.w3.org/XML/1998/namespace" && a_loc == "lang" {
+                    own_lang = Some(v.clone());
+                }
+                attrs.insert((a_ns, a_loc), v.clone());
+            } else if let Some(colon) = k.find(':') {
+                let pfx = &k[..colon];
+                let a_loc = k[colon + 1..].to_string();
+                let a_ns = if pfx == "xml" {
+                    "http://www.w3.org/XML/1998/namespace".to_string()
+                } else {
+                    ns_map.get(pfx).cloned().unwrap_or_default()
+                };
+                if a_ns == "http://www.w3.org/XML/1998/namespace" && a_loc == "lang" {
+                    own_lang = Some(v.clone());
+                }
+                attrs.insert((a_ns, a_loc), v.clone());
             } else {
-                attrs.insert(k.clone(), v.clone());
+                if k == "lang" && own_lang.is_none() {
+                    own_lang = Some(v.clone());
+                }
+                attrs.insert((String::new(), k.clone()), v.clone());
             }
         }
-        let own_lang = node.attrs.get("xml:lang").or_else(|| node.attrs.get("lang")).cloned();
+        let id = attrs.get(&(String::new(), "id".to_string())).cloned();
+        let classes = attrs
+            .get(&(String::new(), "class".to_string()))
+            .map(|c| c.split(is_svg_ws_char).filter(|s| !s.is_empty()).map(String::from).collect())
+            .unwrap_or_default();
         let lang = own_lang.or(inh_lang);
         let nid = dom.len();
         let child_index = if let Some(pid) = parent_id {
@@ -6816,19 +6946,36 @@ fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
         dom.push(CssNode {
             tag: local,
             ns,
-            id: node.attrs.get("id").cloned(),
-            classes: node.attrs.get("class")
-                .map(|c| c.split_whitespace().map(String::from).collect())
-                .unwrap_or_default(),
+            id,
+            classes,
             attrs,
             parent: parent_id,
             children: Vec::new(),
             child_index,
+            type_index: 0,
+            type_count: 1,
             has_non_empty_text: !node.text.is_empty(),
             lang: lang.clone(),
         });
         for ch in node.children.iter().rev() {
-            stack.push((ch, Some(nid), ns_map.clone(), lang.clone()));
+            stack.push((ch, Some(nid), std::rc::Rc::clone(&ns_map), lang.clone()));
+        }
+    }
+    let dom_len = dom.len();
+    for i in 0..dom_len {
+        let kids = dom[i].children.clone();
+        if !kids.is_empty() {
+            let mut counts: HashMap<(String, String), usize> = HashMap::new();
+            for &cid in &kids {
+                let key = (dom[cid].ns.clone(), dom[cid].tag.clone());
+                let idx_t = *counts.get(&key).unwrap_or(&0);
+                dom[cid].type_index = idx_t;
+                counts.insert(key, idx_t + 1);
+            }
+            for &cid in &kids {
+                let key = (dom[cid].ns.clone(), dom[cid].tag.clone());
+                dom[cid].type_count = counts[&key];
+            }
         }
     }
     dom
@@ -6870,6 +7017,7 @@ fn strip_css_comments(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let b = s.as_bytes();
     let n = b.len();
+    let is_alnum_us = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut i = 0;
     let mut copy_from = 0;
     while i < n {
@@ -6877,9 +7025,13 @@ fn strip_css_comments(s: &str) -> String {
             i = css_string_end(s, i);
         } else if b[i] == b'/' && i + 1 < n && b[i + 1] == b'*' {
             out.push_str(&s[copy_from..i]);
+            let prev_ok = i > 0 && is_alnum_us(b[i - 1]);
             match s[i + 2..].find("*/") {
                 Some(end) => {
                     i = i + 2 + end + 2;
+                    if prev_ok && i < n && (is_alnum_us(b[i]) || b[i] == b'\\') {
+                        out.push('\x01');
+                    }
                     copy_from = i;
                 }
                 None => return out,
@@ -7163,26 +7315,70 @@ fn find_css_matching_paren(s: &str, open: usize) -> Option<usize> {
     None
 }
 
+fn css_decode_escapes_in_text(s: &str) -> Option<String> {
+    if !s.contains('\\') {
+        return Some(s.to_string());
+    }
+    let mut out = String::with_capacity(s.len());
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 0;
+    while i < n {
+        if b[i] == b'\\' {
+            let (ch, nxt) = css_decode_escape(s, i)?;
+            out.push(ch);
+            i = nxt;
+        } else {
+            let ch = s[i..].chars().next()?;
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    Some(out)
+}
+
+fn parse_clamped_i32(t: &str) -> Option<i32> {
+    if t.is_empty() { return None; }
+    let (neg, rest) = if let Some(r) = t.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = t.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, t)
+    };
+    if rest.is_empty() || !rest.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    for &ch in rest.as_bytes() {
+        acc = acc.saturating_mul(10).saturating_add(i64::from(ch - b'0'));
+        if acc > 2_147_483_648 {
+            acc = 2_147_483_648;
+        }
+    }
+    if neg {
+        Some((-acc).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    } else {
+        Some(acc.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    }
+}
+
 fn parse_an_plus_b(raw: &str) -> Option<(i32, i32)> {
-    let s = trim_svg_ws(raw).to_ascii_lowercase();
+    let dec = css_decode_escapes_in_text(trim_svg_ws(raw))?;
+    let s = trim_svg_ws(&dec).to_ascii_lowercase();
     if s.is_empty() { return None; }
     if s == "odd" { return Some((2, 1)); }
     if s == "even" { return Some((2, 0)); }
-    let parse_signed = |t: &str| -> Option<i32> {
-        if t.is_empty() { return None; }
-        let rest = t.strip_prefix('+').or_else(|| t.strip_prefix('-')).unwrap_or(t);
-        if rest.is_empty() || !rest.bytes().all(|c| c.is_ascii_digit()) { return None; }
-        t.parse::<i32>().ok()
-    };
     let Some(ni) = s.find('n') else {
-        return Some((0, parse_signed(&s)?));
+        return Some((0, parse_clamped_i32(&s)?));
     };
     let a = match &s[..ni] {
         "" | "+" => 1,
         "-" => -1,
-        other => parse_signed(other)?,
+        other => parse_clamped_i32(other)?,
     };
-    let b_str = trim_svg_ws(&s[ni + 1..]);
+    let after_n = &s[ni + 1..];
+    let b_str = trim_svg_ws(after_n);
     if b_str.is_empty() {
         return Some((a, 0));
     }
@@ -7196,8 +7392,14 @@ fn parse_an_plus_b(raw: &str) -> Option<(i32, i32)> {
     if rest.is_empty() || !rest.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let mag: i32 = rest.parse().ok()?;
-    Some((a, if neg { -mag } else { mag }))
+    if neg && after_n.starts_with('-') && !after_n.chars().any(is_svg_ws_char) {
+        if rest.parse::<i32>().is_err() {
+            return None;
+        }
+    }
+    let signed_str = if neg { format!("-{rest}") } else { rest.to_string() };
+    let b_val = parse_clamped_i32(&signed_str)?;
+    Some((a, b_val))
 }
 
 fn split_nth_of_clause(arg: &str) -> (&str, Option<&str>) {
@@ -7216,8 +7418,8 @@ fn split_nth_of_clause(arg: &str) -> (&str, Option<&str>) {
             b'[' => { bracket += 1; i += 1; }
             b']' => { bracket = bracket.saturating_sub(1); i += 1; }
             _ if paren == 0 && bracket == 0 && i > 0 && is_ws(b[i - 1])
-                && i + 2 < n && arg.as_bytes()[i..i + 2].eq_ignore_ascii_case(b"of")
-                && is_ws(b[i + 2]) =>
+                && i + 2 < n && &arg.as_bytes()[i..i + 2] == b"of"
+                && arg[i + 2..].chars().next().is_some_and(|ch| !is_css_ident_char(ch)) =>
             {
                 return (&arg[..i], Some(&arg[i + 2..]));
             }
@@ -7227,21 +7429,35 @@ fn split_nth_of_clause(arg: &str) -> (&str, Option<&str>) {
     (arg, None)
 }
 
-fn parse_css_attr_matcher(s: &str, pos: usize) -> Option<(CssAttrMatcher, usize)> {
+fn parse_css_attr_matcher(
+    s: &str,
+    pos: usize,
+    namespaces: &HashMap<String, String>,
+) -> Option<(CssAttrMatcher, usize)> {
     let b = s.as_bytes();
     let n = b.len();
     let mut i = pos + 1;
     let is_ws = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\x0C' | b'\r');
     while i < n && is_ws(b[i]) { i += 1; }
-    if i + 1 < n && b[i] == b'*' && b[i + 1] == b'|' {
-        i += 2;
+    let (ns, name, mut i) = if i + 1 < n && b[i] == b'*' && b[i + 1] == b'|' {
+        let (nm, nxt) = css_parse_ident_at(s, i + 2)?;
+        (CssNsFilter::Any, nm, nxt)
     } else if i < n && b[i] == b'|' {
-        i += 1;
-    }
-    let (name, mut i) = css_parse_ident_at(s, i)?;
+        let (nm, nxt) = css_parse_ident_at(s, i + 1)?;
+        (CssNsFilter::None, nm, nxt)
+    } else {
+        let (first, nxt) = css_parse_ident_at(s, i)?;
+        if nxt < n && b[nxt] == b'|' && (nxt + 1 >= n || b[nxt + 1] != b'=') {
+            let uri = namespaces.get(&first)?;
+            let (nm, nxt2) = css_parse_ident_at(s, nxt + 1)?;
+            (CssNsFilter::Uri(uri.clone()), nm, nxt2)
+        } else {
+            (CssNsFilter::None, first, nxt)
+        }
+    };
     while i < n && is_ws(b[i]) { i += 1; }
     if i < n && b[i] == b']' {
-        return Some((CssAttrMatcher { name, op: CssAttrOp::Exists, value: String::new(), ci: false }, i + 1));
+        return Some((CssAttrMatcher { ns, name, op: CssAttrOp::Exists, value: String::new(), ci: false }, i + 1));
     }
     if i >= n { return None; }
     let op = if b[i] == b'=' {
@@ -7276,23 +7492,54 @@ fn parse_css_attr_matcher(s: &str, pos: usize) -> Option<(CssAttrMatcher, usize)
         while i < n && is_ws(b[i]) { i += 1; }
     }
     if i < n && b[i] == b']' {
-        return Some((CssAttrMatcher { name, op, value, ci }, i + 1));
+        return Some((CssAttrMatcher { ns, name, op, value, ci }, i + 1));
     }
     None
 }
 
 /// A selector's steps, its specificity weight, and its leading combinator (for `:has()`).
 fn is_std_css_pseudo_element(s: &str) -> bool {
+    s.starts_with("-webkit-")
+        || matches!(
+            s,
+            "before" | "after" | "first-line" | "first-letter" | "selection"
+                | "marker" | "placeholder" | "backdrop" | "file-selector-button"
+                | "target-text" | "spelling-error" | "grammar-error"
+                | "view-transition" | "cue" | "search-text" | "scroll-marker"
+                | "details-content" | "picker-icon" | "checkmark" | "column"
+                | "scroll-marker-group"
+        )
+}
+
+fn is_func_css_pseudo_element(s: &str) -> bool {
     matches!(
         s,
-        "before" | "after" | "first-line" | "first-letter" | "selection"
-            | "marker" | "placeholder" | "backdrop" | "file-selector-button"
-            | "target-text" | "spelling-error" | "grammar-error"
+        "part" | "slotted" | "highlight" | "view-transition-group"
+            | "view-transition-old" | "view-transition-new" | "view-transition-image-pair"
+            | "picker" | "scroll-button" | "cue"
     )
 }
 
 fn is_legacy_single_colon_pseudo_element(s: &str) -> bool {
     matches!(s, "before" | "after" | "first-line" | "first-letter")
+}
+
+fn is_static_false_css_pseudo_class(s: &str) -> bool {
+    matches!(
+        s,
+        "hover" | "active" | "focus" | "focus-visible" | "focus-within"
+            | "visited" | "target" | "checked" | "disabled" | "enabled" | "link"
+            | "any-link" | "indeterminate" | "placeholder-shown" | "default"
+            | "valid" | "invalid" | "in-range" | "out-of-range" | "required"
+            | "optional" | "autofill" | "fullscreen" | "modal"
+            | "read-only" | "read-write" | "target-current" | "user-valid" | "user-invalid"
+            | "popover-open" | "open" | "playing" | "paused" | "muted" | "seeking"
+            | "buffering" | "stalled" | "volume-locked" | "picture-in-picture"
+            | "host" | "past" | "current" | "future"
+            | "-webkit-any-link" | "-webkit-autofill" | "-webkit-full-screen" | "-webkit-drag"
+            | "window-inactive" | "horizontal" | "vertical"
+            | "active-view-transition" | "corner-present"
+    )
 }
 
 fn parse_selector_ext(
@@ -7301,6 +7548,7 @@ fn parse_selector_ext(
     allow_leading_combinator: bool,
     depth: usize,
     in_has: bool,
+    in_is_or_has: bool,
 ) -> Option<(Vec<CssStep>, usize, CssComb)> {
     if depth > 16 { return None; }
     let s = trim_svg_ws(sel);
@@ -7324,7 +7572,7 @@ fn parse_selector_ext(
     let mut weight = 0usize;
     loop {
         let mut step = CssStep::default();
-        if let Some(u) = namespaces.get("") {
+        if !in_is_or_has && let Some(u) = namespaces.get("") {
             step.ns = CssNsFilter::Uri(u.clone());
         }
         if !steps.is_empty() && matches!(b[i], b'>' | b'+' | b'~') {
@@ -7390,6 +7638,25 @@ fn parse_selector_ext(
         let mut saw_pseudo_elem = false;
         while i < n {
             if saw_pseudo_elem {
+                if b[i] == b':' && i + 1 < n && b[i + 1] == b':' {
+                    if let Some((pn, nxt)) = css_parse_ident_at(s, i + 2)
+                        && pn.eq_ignore_ascii_case("marker")
+                        && !(nxt < n && b[nxt] == b'(')
+                    {
+                        i = nxt;
+                        weight += 1;
+                        continue;
+                    }
+                } else if b[i] == b':' {
+                    if let Some((pn, nxt)) = css_parse_ident_at(s, i + 1)
+                        && (pn.eq_ignore_ascii_case("is") || pn.eq_ignore_ascii_case("where"))
+                        && nxt < n && b[nxt] == b'('
+                    {
+                        let close_p = find_css_matching_paren(s, nxt)?;
+                        i = close_p + 1;
+                        continue;
+                    }
+                }
                 return None;
             }
             match b[i] {
@@ -7406,7 +7673,7 @@ fn parse_selector_ext(
                     i = nxt;
                 }
                 b'[' => {
-                    let (am, nxt) = parse_css_attr_matcher(s, i)?;
+                    let (am, nxt) = parse_css_attr_matcher(s, i, namespaces)?;
                     step.attrs.push(am);
                     weight += 1_000;
                     i = nxt;
@@ -7415,9 +7682,16 @@ fn parse_selector_ext(
                     if i + 1 < n && b[i + 1] == b':' {
                         if depth > 0 { return None; }
                         let (pname, nxt) = css_parse_ident_at(s, i + 2)?;
-                        if !is_std_css_pseudo_element(&pname.to_ascii_lowercase()) { return None; }
-                        if nxt < n && b[nxt] == b'(' { return None; }
-                        i = nxt;
+                        let plow_pe = pname.to_ascii_lowercase();
+                        if nxt < n && b[nxt] == b'(' {
+                            if !is_func_css_pseudo_element(&plow_pe) { return None; }
+                            let close_p = find_css_matching_paren(s, nxt)?;
+                            if trim_svg_ws(&s[nxt + 1..close_p]).is_empty() { return None; }
+                            i = close_p + 1;
+                        } else {
+                            if !is_std_css_pseudo_element(&plow_pe) { return None; }
+                            i = nxt;
+                        }
                         step.pseudos.push(CssPseudo::NeverMatch);
                         weight += 1;
                         saw_pseudo_elem = true;
@@ -7434,7 +7708,7 @@ fn parse_selector_ext(
                                 let mut arms = Vec::new();
                                 let mut max_w = 0;
                                 for arm in split_css_selector_list(arg) {
-                                    let (st, w, _) = parse_selector_ext(arm, namespaces, false, depth + 1, in_has)?;
+                                    let (st, w, _) = parse_selector_ext(arm, namespaces, false, depth + 1, in_has, in_is_or_has)?;
                                     arms.push(st);
                                     max_w = max_w.max(w);
                                 }
@@ -7446,7 +7720,7 @@ fn parse_selector_ext(
                                 let mut arms = Vec::new();
                                 let mut max_w = 0;
                                 for arm in split_css_selector_list(arg) {
-                                    if let Some((st, w, _)) = parse_selector_ext(arm, namespaces, false, depth + 1, in_has) {
+                                    if let Some((st, w, _)) = parse_selector_ext(arm, namespaces, false, depth + 1, in_has, true) {
                                         arms.push(st);
                                         max_w = max_w.max(w);
                                     }
@@ -7457,7 +7731,7 @@ fn parse_selector_ext(
                             "-webkit-any" => {
                                 let mut arms = Vec::new();
                                 for arm in split_css_selector_list(arg) {
-                                    let (st, _, _) = parse_selector_ext(arm, namespaces, false, depth + 1, true)?;
+                                    let (st, _, _) = parse_selector_ext(arm, namespaces, false, depth + 1, true, in_is_or_has)?;
                                     if st.len() != 1 { return None; }
                                     arms.push(st);
                                 }
@@ -7470,7 +7744,7 @@ fn parse_selector_ext(
                                 let mut rel = Vec::new();
                                 let mut max_w = 0;
                                 for arm in split_css_selector_list(arg) {
-                                    let (st, w, lc) = parse_selector_ext(arm, namespaces, true, depth + 1, true)?;
+                                    let (st, w, lc) = parse_selector_ext(arm, namespaces, true, depth + 1, true, true)?;
                                     rel.push((lc, st));
                                     max_w = max_w.max(w);
                                 }
@@ -7485,7 +7759,7 @@ fn parse_selector_ext(
                                 let of_sels = if let Some(of_s) = of_raw {
                                     let mut list = Vec::new();
                                     for arm in split_css_selector_list(of_s) {
-                                        let (st, w, _) = parse_selector_ext(arm, namespaces, false, depth + 1, in_has)?;
+                                        let (st, w, _) = parse_selector_ext(arm, namespaces, false, depth + 1, in_has, in_is_or_has)?;
                                         list.push(st);
                                         of_w = of_w.max(w);
                                     }
@@ -7529,6 +7803,20 @@ fn parse_selector_ext(
                                 }
                                 weight += 1_000;
                             }
+                            "host" | "host-context" => {
+                                let (st, w, _) = parse_selector_ext(arg, namespaces, false, depth + 1, true, in_is_or_has)?;
+                                if st.len() != 1 { return None; }
+                                step.pseudos.push(CssPseudo::NeverMatch);
+                                weight += 1_000 + w;
+                            }
+                            "state" | "active-view-transition-type" => {
+                                let t = trim_svg_ws(arg);
+                                if t.is_empty() { return None; }
+                                let (_, end) = css_parse_ident_at(t, 0)?;
+                                if end != t.len() { return None; }
+                                step.pseudos.push(CssPseudo::NeverMatch);
+                                weight += 1_000;
+                            }
                             _ => return None,
                         }
                     } else {
@@ -7548,11 +7836,7 @@ fn parse_selector_ext(
                             "first-of-type" => { step.pseudos.push(CssPseudo::FirstOfType); weight += 1_000; }
                             "last-of-type" => { step.pseudos.push(CssPseudo::LastOfType); weight += 1_000; }
                             "only-of-type" => { step.pseudos.push(CssPseudo::OnlyOfType); weight += 1_000; }
-                            "hover" | "active" | "focus" | "focus-visible" | "focus-within"
-                            | "visited" | "target" | "checked" | "disabled" | "enabled" | "link"
-                            | "any-link" | "indeterminate" | "placeholder-shown" | "default"
-                            | "valid" | "invalid" | "in-range" | "out-of-range" | "required"
-                            | "optional" | "autofill" | "fullscreen" | "modal" => {
+                            p if is_static_false_css_pseudo_class(p) => {
                                 step.pseudos.push(CssPseudo::NeverMatch);
                                 weight += 1_000;
                             }
@@ -7588,7 +7872,7 @@ fn parse_namespace_at_rule(rest: &str) -> (Option<(String, String)>, &str) {
     let is_url = |p: usize| p + 4 <= n && b[p..p + 4].eq_ignore_ascii_case(b"url(");
     if i < n && !matches!(b[i], b'\'' | b'"') && !is_url(i) {
         let Some((pfx, nxt)) = css_parse_ident_at(rest, i) else {
-            return (None, skip_at_rule(rest));
+            return (None, skip_at_rule(rest).0);
         };
         prefix = pfx;
         i = nxt;
@@ -7610,7 +7894,7 @@ fn parse_namespace_at_rule(rest: &str) -> (Option<(String, String)>, &str) {
                     uri = Some(u);
                 }
             } else {
-                uri = Some(inner.to_string());
+                uri = css_decode_escapes_in_text(inner);
             }
             i = close_p + 1;
         }
@@ -7619,7 +7903,7 @@ fn parse_namespace_at_rule(rest: &str) -> (Option<(String, String)>, &str) {
     if let Some(u) = uri && i < n && b[i] == b';' {
         return (Some((prefix, u)), &rest[i + 1..]);
     }
-    (None, skip_at_rule(rest))
+    (None, skip_at_rule(rest).0)
 }
 
 /// If `s[i..]` starts an unquoted CSS `url(...)` token (not preceded by an
@@ -7686,7 +7970,8 @@ fn find_css_block_end(s: &str, open: usize) -> (usize, usize) {
 }
 
 /// Skip one at-rule starting at `s[0] == '@'`: through top-level `;` or balanced `{...}`.
-fn skip_at_rule(s: &str) -> &str {
+/// Returns `(tail, had_block)`.
+fn skip_at_rule(s: &str) -> (&str, bool) {
     let b = s.as_bytes();
     let n = b.len();
     let mut i = 1;
@@ -7704,40 +7989,64 @@ fn skip_at_rule(s: &str) -> &str {
             b')' => { paren = paren.saturating_sub(1); i += 1; }
             b'[' => { bracket += 1; i += 1; }
             b']' => { bracket = bracket.saturating_sub(1); i += 1; }
-            b';' if paren == 0 && bracket == 0 => return &s[i + 1..],
+            b';' if paren == 0 && bracket == 0 => return (&s[i + 1..], false),
             b'{' if paren == 0 && bracket == 0 => {
                 let (_, next) = find_css_block_end(s, i);
-                return &s[next..];
+                return (&s[next..], true);
             }
             _ => i += 1,
         }
     }
-    ""
+    ("", false)
+}
+
+fn is_block_at_rule_forbidding_late_ns(name: &str) -> bool {
+    matches!(
+        name,
+        "media" | "supports" | "font-face" | "keyframes" | "-webkit-keyframes"
+            | "page" | "container" | "scope" | "starting-style" | "property"
+            | "counter-style" | "font-feature-values" | "font-palette-values" | "layer"
+    )
 }
 
 fn parse_stylesheet_into(text: &str, rules: &mut Vec<CssRule>, order: &mut usize) {
     let text = strip_css_comments(text);
     let mut namespaces: HashMap<String, String> = HashMap::new();
-    let mut saw_style_rule = false;
+    let mut saw_valid_rule = false;
     let mut rest = text.as_str();
     loop {
-        rest = rest.trim_start();
+        loop {
+            rest = rest.trim_start();
+            if let Some(after) = rest.strip_prefix("<!--") {
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix("-->") {
+                rest = after;
+            } else {
+                break;
+            }
+        }
         if rest.is_empty() {
             break;
         }
-        if rest.starts_with('@') && css_parse_ident_at(rest, 1).is_some() {
+        if rest.starts_with('@') && let Some((at_id, _)) = css_parse_ident_at(rest, 1) {
+            let at_name = at_id.to_ascii_lowercase();
             let rb = rest.as_bytes();
-            if rb.len() >= 10
+            if at_name == "namespace"
+                && rb.len() >= 10
                 && rb[..10].eq_ignore_ascii_case(b"@namespace")
                 && (rb.len() == 10 || matches!(rb[10], b' ' | b'\t' | b'\n' | b'\x0C' | b'\r' | b'\'' | b'"'))
             {
                 let (entry, tail) = parse_namespace_at_rule(rest);
-                if let Some((pfx, uri)) = entry && !saw_style_rule {
+                if let Some((pfx, uri)) = entry && !saw_valid_rule {
                     namespaces.insert(pfx, uri);
                 }
                 rest = tail;
             } else {
-                rest = skip_at_rule(rest);
+                let (tail, had_block) = skip_at_rule(rest);
+                if had_block && is_block_at_rule_forbidding_late_ns(&at_name) {
+                    saw_valid_rule = true;
+                }
+                rest = tail;
             }
             continue;
         }
@@ -7769,7 +8078,7 @@ fn parse_stylesheet_into(text: &str, rules: &mut Vec<CssRule>, order: &mut usize
         let mut parsed_arms: Vec<(Vec<CssStep>, usize)> = Vec::new();
         let mut valid_list = true;
         for sel in split_css_selector_list(selectors) {
-            if let Some((steps, weight, _)) = parse_selector_ext(sel, &namespaces, false, 0, false) {
+            if let Some((steps, weight, _)) = parse_selector_ext(sel, &namespaces, false, 0, false, false) {
                 parsed_arms.push((steps, weight));
             } else {
                 valid_list = false;
@@ -7780,8 +8089,8 @@ fn parse_stylesheet_into(text: &str, rules: &mut Vec<CssRule>, order: &mut usize
             for (steps, weight) in parsed_arms {
                 rules.push(CssRule { steps, weight, decls: decls.clone(), order: *order });
             }
+            saw_valid_rule = true;
         }
-        saw_style_rule = true;
         *order += 1;
         rest = &rest[next..];
     }
@@ -8199,6 +8508,7 @@ fn apply_css_node(
     rules: &[CssRule],
     dom: &[CssNode],
     nid: usize,
+    css_cache: &mut CssMatchCache,
     outermost: bool,
     parent_geom: &HashMap<String, String>,
     parent_font: f64,
@@ -8239,10 +8549,12 @@ fn apply_css_node(
         }
     };
     if !rules.is_empty() {
-        for rule in rules.iter().filter(|r| css_selects_dom(&r.steps, dom, nid, None)) {
-            for (i, d) in rule.decls.iter().enumerate() {
-                let tier = if d.important { 3 } else { 1 };
-                offer(&d.prop, (tier, rule.weight, rule.order, i), &d.value);
+        for rule in rules {
+            if css_selects_dom(&rule.steps, dom, nid, None, css_cache) {
+                for (i, d) in rule.decls.iter().enumerate() {
+                    let tier = if d.important { 3 } else { 1 };
+                    offer(&d.prop, (tier, rule.weight, rule.order, i), &d.value);
+                }
             }
         }
     }
@@ -8332,6 +8644,7 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule]) {
     }
 
     let dom = if rules.is_empty() { Vec::new() } else { build_css_dom(root) };
+    let mut css_cache = CssMatchCache::default();
     let mut dom_cursor = 0usize;
     let (mut root_vw, mut root_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
     let mut root_font = 16.0;
@@ -8361,6 +8674,7 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule]) {
                     rules,
                     &dom,
                     nid,
+                    &mut css_cache,
                     outermost,
                     parent_geom,
                     parent_font,
@@ -14156,13 +14470,40 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 53);
+        assert!(cases.len() >= 58);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
             assert_eq!(got, want, "{name}: parsed stylesheet differs from attribute-only twin");
         }
+    }
+
+    #[test]
+    fn css_selector_combinator_cost_and_depth_bounded() {
+        let t0 = std::time::Instant::now();
+        let chain_sel: String = (0..2000).map(|_| "rect").collect::<Vec<_>>().join("+");
+        let rects2000: String = "<rect width=\"1\" height=\"1\"/>".repeat(2000);
+        let deep_chain = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>{chain_sel}{{fill:#ff0000}}</style>{rects2000}</svg>"
+        );
+        let _ = svg_to_document(&deep_chain);
+
+        let rects300: String = "<rect width=\"1\" height=\"1\"/>".repeat(300);
+        let sib_stress = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>.no~rect~rect~rect~rect{{fill:#ff0000}}</style>{rects300}</svg>"
+        );
+        let _ = svg_to_document(&sib_stress);
+
+        let desc_stress = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>.no g g g g rect{{fill:#ff0000}}</style>{}<rect width=\"1\" height=\"1\"/>{}</svg>",
+            "<g>".repeat(100),
+            "</g>".repeat(100),
+        );
+        let _ = svg_to_document(&desc_stress);
+
+        let elapsed = t0.elapsed();
+        assert!(elapsed.as_secs_f64() < 2.0, "CSS combinator stress took {:.2}s (limit 2.0s)", elapsed.as_secs_f64());
     }
 
     #[test]
