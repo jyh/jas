@@ -5643,9 +5643,9 @@ def _css_parse_ident(s: str) -> tuple[str, str] | None:
     return (s[:i], s[i:])
 
 
-def _parse_css_selector(sel: str) -> tuple[list[tuple[str | None, str | None, tuple[str, ...], bool]], int] | None:
+def _parse_css_selector(sel: str) -> tuple[list[tuple[str | None, str | None, tuple[str, ...], bool, bool]], int] | None:
     """Parse one CSS selector into (steps, specificity_weight) mirroring Rust `parse_selector`."""
-    steps: list[tuple[str | None, str | None, tuple[str, ...], bool]] = []
+    steps: list[tuple[str | None, str | None, tuple[str, ...], bool, bool]] = []
     weight = 0
     rest = sel.strip()
     if not rest:
@@ -5659,6 +5659,7 @@ def _parse_css_selector(sel: str) -> tuple[list[tuple[str | None, str | None, tu
         tag: str | None = None
         elem_id: str | None = None
         classes: list[str] = []
+        is_root = False
         if rest.startswith("*"):
             rest = rest[1:]
         else:
@@ -5683,11 +5684,20 @@ def _parse_css_selector(sel: str) -> tuple[list[tuple[str | None, str | None, tu
                     return None
                 elem_id = nid
                 weight += 1_000_000
+            elif rest.startswith(":"):
+                parsed = _css_parse_ident(rest[1:])
+                if parsed is None:
+                    return None
+                pseudo, rest = parsed
+                if pseudo.lower() != "root":
+                    return None
+                is_root = True
+                weight += 1_000
             else:
                 break
         if len(rest) == start_len:
             return None
-        steps.append((tag, elem_id, tuple(classes), child))
+        steps.append((tag, elem_id, tuple(classes), is_root, child))
         gap = rest.lstrip()
         if not gap:
             return (steps, weight)
@@ -5697,11 +5707,14 @@ def _parse_css_selector(sel: str) -> tuple[list[tuple[str | None, str | None, tu
 
 
 def _css_step_matches(
-    step: tuple[str | None, str | None, tuple[str, ...], bool],
+    step: tuple[str | None, str | None, tuple[str, ...], bool, bool],
     elem: tuple[str, str | None, frozenset[str]],
+    is_root_elem: bool,
 ) -> bool:
-    s_tag, s_id, s_classes, _ = step
+    s_tag, s_id, s_classes, s_is_root, _ = step
     e_tag, e_id, e_classes = elem
+    if s_is_root and not is_root_elem:
+        return False
     if s_tag is not None and s_tag != e_tag:
         return False
     if s_id is not None and s_id != e_id:
@@ -5710,19 +5723,19 @@ def _css_step_matches(
 
 
 def _css_selects(
-    steps: list[tuple[str | None, str | None, tuple[str, ...], bool]],
+    steps: list[tuple[str | None, str | None, tuple[str, ...], bool, bool]],
     elem: tuple[str, str | None, frozenset[str]],
     above: list[tuple[str, str | None, frozenset[str]]],
 ) -> bool:
     if not steps:
         return True
     last = steps[-1]
-    if not _css_step_matches(last, elem):
+    if not _css_step_matches(last, elem, len(above) == 0):
         return False
     if len(steps) == 1:
         return True
     rest = steps[:-1]
-    nearest = max(0, len(above) - 1) if last[3] else 0
+    nearest = max(0, len(above) - 1) if last[4] else 0
     for i in range(len(above) - 1, nearest - 1, -1):
         if _css_selects(rest, above[i], above[:i]):
             return True
@@ -6570,6 +6583,18 @@ def _soft_symbol_crosses_viewport(node: ET.Element, wide: float, tall: float) ->
     return not _element_fits_in_rect(elem, 0.0, 0.0, _pt(wide), _pt(tall))
 
 
+def _has_descendant_css_transform_inherit(root: ET.Element) -> bool:
+    """Return True if any descendant of `root` declares `transform: inherit`."""
+    stack = list(root)
+    while stack:
+        nd = stack.pop()
+        raw = nd.attrib.get(_CSS_TRANSFORM_ATTR)
+        if raw is not None and raw.strip().lower() == "inherit":
+            return True
+        stack.extend(nd)
+    return False
+
+
 def _fold_into_only_child(node: ET.Element, font: float = 16.0, root_font: float = 16.0) -> bool:
     """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
     (mirroring Rust `foreign::fold_into_only_child`). Mutates `node` in place."""
@@ -6589,6 +6614,7 @@ def _fold_into_only_child(node: ET.Element, font: float = 16.0, root_font: float
         only_tag not in _SETTLE_READABLE
         or "data-jas-live" in only.attrib
         or any(k in node.attrib or k in only.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS)
+        or ("transform" in node.attrib and _has_descendant_css_transform_inherit(only))
         or ("opacity" in node.attrib and "mix-blend-mode" in only.attrib)
         or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "display", "clip-path", "mask"))
         or (has_a_place and ("clip-path" in node.attrib or "mask" in node.attrib))
@@ -6709,6 +6735,9 @@ def _open_uses(root: ET.Element) -> bool:
         return res
 
     def all_painted(start_node: ET.Element, init_above: int, depth: int) -> tuple[int, int] | None:
+        raw_tf = start_node.attrib.get(_CSS_TRANSFORM_ATTR)
+        if raw_tf is not None and raw_tf.strip().lower() == "inherit":
+            return None
         st: list[tuple[ET.Element, int, int]] = [(start_node, init_above, 0)]
         max_hops = 0
         max_groups = 0
@@ -7570,7 +7599,40 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             text_path = ch
             break
     if text_path is not None:
+        tp_prev_font = here.font
+        tp_prev_ls = here.named.get("letter-spacing")
+        tp_own_ls_raw = text_path.attrib.get("letter-spacing")
+        tp_own_ls = tp_own_ls_raw is not None and tp_own_ls_raw.strip() not in _SETTLE_TAKES
+        tp_own_lh_raw = text_path.attrib.get("line-height")
+        tp_own_lh = tp_own_lh_raw is not None and tp_own_lh_raw.strip() not in _SETTLE_TAKES
+        _settle_open_font(text_path)
         _settle_take_named(text_path, here)
+        if tp_own_ls and "letter-spacing" in here.named:
+            ls_raw = here.named["letter-spacing"]
+            ls_v = _flatten_svg_length_px(ls_raw, 0.0, here.font, here.root_font)
+            if ls_v is not None and ls_v != 0.0 and here.font > 0.0:
+                here.named["letter-spacing"] = f"{_fmt(ls_v / here.font)}em"
+            else:
+                here.named["letter-spacing"] = ""
+        elif tp_prev_ls and tp_prev_ls.endswith("em") and here.font != tp_prev_font and here.font > 0.0:
+            prev_em = _parse_svg_number_strict(tp_prev_ls[:-2])
+            if prev_em is not None and prev_em != 0.0:
+                here.named["letter-spacing"] = f"{_fmt(prev_em * tp_prev_font / here.font)}em"
+        if tp_own_lh and "line-height" in here.named:
+            lh_raw = here.named["line-height"]
+            lh_num = _parse_svg_number(lh_raw)
+            if lh_num is not None:
+                lh_px = lh_num * here.font
+            else:
+                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font)
+            here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
+        raw_off = text_path.attrib.get("startOffset")
+        if raw_off is not None:
+            off_t = _trim_svg_ws(raw_off)
+            if not off_t.endswith("%"):
+                off_v = _flatten_svg_length_px(off_t, 0.0, here.font, here.root_font)
+                if off_v is not None:
+                    text_path.attrib["startOffset"] = repr(off_v)
     holder = text_path if text_path is not None else node
     x = start.x if start.x is not None else 0.0
     y = start.y if start.y is not None else 0.0
@@ -7702,8 +7764,31 @@ def _settle_node(
                     node.attrib.pop(_VP_CLIP_ATTR, None)
             elif local == "clipPath" and (node.attrib.get("clipPathUnits") or "").strip() == "objectBoundingBox":
                 here.wide, here.tall = 1.0, 1.0
-            elif local == "mask" and (node.attrib.get("maskContentUnits") or "").strip() == "objectBoundingBox":
-                here.wide, here.tall = 1.0, 1.0
+            elif local in ("linearGradient", "radialGradient"):
+                usu = (node.attrib.get("gradientUnits") or "").strip() == "userSpaceOnUse"
+                props = ("x1", "y1", "x2", "y2") if local == "linearGradient" else ("cx", "cy", "r", "fx", "fy", "fr")
+                for p in props:
+                    raw = node.attrib.get(p)
+                    if raw is not None:
+                        t = _trim_svg_ws(raw)
+                        tl = t.lower()
+                        if not t.endswith("%") and (usu or tl.endswith("rem") or tl.endswith("em") or tl.endswith("ex")):
+                            v = _flatten_svg_length_px(t, 0.0, here.font, here.root_font)
+                            if v is not None:
+                                node.attrib[p] = repr(v)
+            elif local == "mask":
+                usu = (node.attrib.get("maskUnits") or "").strip() == "userSpaceOnUse"
+                for p in ("x", "y", "width", "height"):
+                    raw = node.attrib.get(p)
+                    if raw is not None:
+                        t = _trim_svg_ws(raw)
+                        tl = t.lower()
+                        if not t.endswith("%") and (usu or tl.endswith("rem") or tl.endswith("em") or tl.endswith("ex")):
+                            v = _flatten_svg_length_px(t, 0.0, here.font, here.root_font)
+                            if v is not None:
+                                node.attrib[p] = repr(v)
+                if (node.attrib.get("maskContentUnits") or "").strip() == "objectBoundingBox":
+                    here.wide, here.tall = 1.0, 1.0
             elif local == "text":
                 _settle_text(node, here, g_tag, text_tag, tspan_tag)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf)

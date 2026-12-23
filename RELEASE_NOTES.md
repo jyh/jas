@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — `:root` CSS selector, `em`/`rem` on gradients, masks, and `<textPath>`, and `transform: inherit` on `<use>` targets (every app)
+
+**Affects:** Imported SVG files that style the document root via `:root` (including `svg:root`, `:root.cls`, `:root > …`, `:root …`), use `em` or `rem` lengths in gradient coordinates (`x1`–`y2`, `cx`–`fy`, `r`, `fr`), `<mask>` regions, or `<textPath startOffset>`, set `letter-spacing` on `<textPath>` in non-`em` units (`rem`, `px`, etc.), or use `transform: inherit` on a `<use>` target or its descendants.
+
+**What changed.** All three SVG readers (Python, Rust, Swift) previously rejected `:root` selectors (dropping `:root { font-size: … }` rules that set the base for `rem`), ignored `em`/`rem` lengths on user-space gradients, `<mask>` regions, and `<textPath startOffset>`, left `<textPath letter-spacing>` unconverted instead of settling it into `em` at the `<textPath>` font-size, kept self-painted `<use>` targets with `transform: inherit` as live references (dropping the `<use>`'s transform), and folded transformed `<use>` wrappers into child `<g>`/`<symbol>`/nested `<use>` containers (leaking the `<use>`'s transform into descendants with `transform: inherit`). All four behaviours now match Chrome 159 across Python, Rust, and Swift.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (7 new cases, floor 26), `test_fixtures/svg_css/spellings.json` (11 new cases, floor 171), and `test_fixtures/svg_css/css_transform.json` (6 new cases, floor 95), read by Python `test_svg_css_cascade.py`, Rust `svg_css_cascade_corpus`/`svg_spellings_corpus`/`svg_css_transform_corpus`, and Swift `svgCssCascadeCorpus`/`svgSpellingsCorpus`/`svgCssTransformCorpus`.
+
 ## 2026-12-22 — CSS `rem` unit resolves against the document root `<svg>` font-size, not the local `em` (every app)
 
 **Affects:** Imported SVG files using `rem` lengths (in `stroke-width`, `stroke-dasharray`, `stroke-dashoffset`, `font-size`, `letter-spacing`, `line-height`, `baseline-shift`, shape coordinates, or CSS `transform` / `transform-origin`) on elements whose `font-size` differs from the root `<svg>` element's `font-size`.

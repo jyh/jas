@@ -551,6 +551,9 @@ impl<'a> Opening<'a> {
     }
 
     fn all_painted(&mut self, root: &XmlNode, init_above: u8, depth: u8) -> Option<(u8, usize)> {
+        if root.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| v.trim().eq_ignore_ascii_case("inherit")) {
+            return None;
+        }
         let mut stack: Vec<(&XmlNode, u8, usize)> = vec![(root, init_above, 0)];
         let mut max_hops: u8 = 0;
         let mut max_groups: usize = 0;
@@ -672,6 +675,18 @@ fn nothing() -> XmlNode {
 /// A value that is no more than the one above it.
 fn takes(v: &str) -> bool { matches!(v.trim(), "inherit" | "unset" | "revert") }
 
+/// Whether any descendant of `root` declares `transform: inherit`.
+fn has_descendant_css_transform_inherit(root: &XmlNode) -> bool {
+    let mut stack: Vec<&XmlNode> = root.children.iter().collect();
+    while let Some(nd) = stack.pop() {
+        if nd.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| v.trim().eq_ignore_ascii_case("inherit")) {
+            return true;
+        }
+        stack.extend(nd.children.iter());
+    }
+    false
+}
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -689,6 +704,7 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         || CSS_TRANSFORM_PENDING_ATTRS
             .iter()
             .any(|k| node.attrs.contains_key(*k) || only.attrs.contains_key(*k))
+        || (node.attrs.contains_key("transform") && has_descendant_css_transform_inherit(only))
         || node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode")
         || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
             .iter()
@@ -1425,9 +1441,42 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     here.wide = 1.0;
                     here.tall = 1.0;
                 }
-                "mask" if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
-                    here.wide = 1.0;
-                    here.tall = 1.0;
+                "linearGradient" | "radialGradient" => {
+                    let usu = node.attrs.get("gradientUnits").map(|s| s.trim()) == Some("userSpaceOnUse");
+                    let props: &[&str] = if tag == "linearGradient" {
+                        &["x1", "y1", "x2", "y2"]
+                    } else {
+                        &["cx", "cy", "r", "fx", "fy", "fr"]
+                    };
+                    for &p in props {
+                        if let Some(raw) = node.attrs.get(p).cloned() {
+                            let t = trim_svg_ws(&raw);
+                            let tl = t.to_ascii_lowercase();
+                            if !t.ends_with('%') && (usu || tl.ends_with("rem") || tl.ends_with("em") || tl.ends_with("ex")) {
+                                if let Some(v) = length(t, 0.0, here.font, here.root_font) {
+                                    node.attrs.insert(p.into(), v.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                "mask" => {
+                    let usu = node.attrs.get("maskUnits").map(|s| s.trim()) == Some("userSpaceOnUse");
+                    for &p in &["x", "y", "width", "height"] {
+                        if let Some(raw) = node.attrs.get(p).cloned() {
+                            let t = trim_svg_ws(&raw);
+                            let tl = t.to_ascii_lowercase();
+                            if !t.ends_with('%') && (usu || tl.ends_with("rem") || tl.ends_with("em") || tl.ends_with("ex")) {
+                                if let Some(v) = length(t, 0.0, here.font, here.root_font) {
+                                    node.attrs.insert(p.into(), v.to_string());
+                                }
+                            }
+                        }
+                    }
+                    if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") {
+                        here.wide = 1.0;
+                        here.tall = 1.0;
+                    }
                 }
                 "text" => {
                     let (rw, rh, rf, rrf, ru, rpt) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone());
@@ -1837,7 +1886,46 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     }
     // Text on a path holds its letters one level down, and may be painted there.
     let path = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath");
-    if let Some(i) = path { take_named(&mut node.children[i], &mut here); }
+    if let Some(i) = path {
+        let tp_prev_font = here.font;
+        let tp_prev_ls = here.named.get("letter-spacing").cloned();
+        let tp_own_ls = node.children[i].attrs.get("letter-spacing").is_some_and(|v| !takes(v));
+        let tp_own_lh = node.children[i].attrs.get("line-height").is_some_and(|v| !takes(v));
+        open_font(&mut node.children[i]);
+        take_named(&mut node.children[i], &mut here);
+        if tp_own_ls {
+            if let Some(v) = here.named.get("letter-spacing") {
+                let em = length(v, 0.0, here.font, here.root_font)
+                    .filter(|v| *v != 0.0 && here.font > 0.0)
+                    .map(|v| format!("{}em", fmt(v / here.font)));
+                here.named.insert("letter-spacing", em.unwrap_or_default());
+            }
+        } else if let Some(prev_ls) = tp_prev_ls.as_deref()
+            && let Some(num_s) = prev_ls.strip_suffix("em")
+            && here.font != tp_prev_font
+            && here.font > 0.0
+            && let Some(prev_em) = super::parse_svg_number_strict(num_s)
+            && prev_em != 0.0
+        {
+            here.named.insert("letter-spacing", format!("{}em", fmt(prev_em * tp_prev_font / here.font)));
+        }
+        if tp_own_lh {
+            if let Some(v) = here.named.get("line-height") {
+                let px = super::parse_svg_number(v)
+                    .map(|n| n * here.font)
+                    .or_else(|| length(v, here.font, here.font, here.root_font));
+                here.named.insert("line-height", px.map(|v| points(v, &here)).unwrap_or_default());
+            }
+        }
+        if let Some(raw_off) = node.children[i].attrs.get("startOffset").cloned() {
+            let off_t = trim_svg_ws(&raw_off);
+            if !off_t.ends_with('%') {
+                if let Some(off_v) = length(off_t, 0.0, here.font, here.root_font) {
+                    node.children[i].attrs.insert("startOffset".into(), off_v.to_string());
+                }
+            }
+        }
+    }
     let holder = match path { Some(i) => &mut node.children[i], None => &mut *node };
     let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0));
     let mut runs = Vec::new();

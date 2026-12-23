@@ -6214,12 +6214,14 @@ struct CssRule {
     order: usize,
 }
 
-/// What an element must be: `g.a#b`. `*` asks nothing.
+/// What an element must be: `g.a#b`, `:root`. `*` asks nothing.
 #[derive(Default)]
 struct CssStep {
     tag: Option<String>,
     id: Option<String>,
     classes: Vec<String>,
+    /// `:root` pseudo-class: matches only the document root element (`above.is_empty()`).
+    is_root: bool,
     /// DIRECTLY inside the step before it (`>`), not anywhere inside.
     child: bool,
 }
@@ -6232,8 +6234,10 @@ struct CssElement {
 }
 
 impl CssStep {
-    fn is(&self, e: &CssElement) -> bool {
-        self.tag.as_ref().is_none_or(|t| *t == e.tag) && self.id.as_ref().is_none_or(|i| Some(i) == e.id.as_ref())
+    fn is(&self, e: &CssElement, is_root_elem: bool) -> bool {
+        (!self.is_root || is_root_elem)
+            && self.tag.as_ref().is_none_or(|t| *t == e.tag)
+            && self.id.as_ref().is_none_or(|i| Some(i) == e.id.as_ref())
             && self.classes.iter().all(|c| e.classes.contains(c))
     }
 }
@@ -6242,7 +6246,7 @@ impl CssStep {
 /// first.
 fn css_selects(steps: &[CssStep], e: &CssElement, above: &[CssElement]) -> bool {
     let Some((last, rest)) = steps.split_last() else { return true };
-    if !last.is(e) { return false; }
+    if !last.is(e, above.is_empty()) { return false; }
     if rest.is_empty() { return true; }
     let nearest = if last.child { above.len().saturating_sub(1) } else { 0 };
     (nearest..above.len()).rev().any(|i| css_selects(rest, &above[i], &above[..i]))
@@ -6425,6 +6429,12 @@ fn parse_selector(sel: &str) -> Option<(Vec<CssStep>, usize)> {
                 // No element has two ids.
                 if step.id.replace(id).is_some_and(|other| Some(other) != step.id) { return None; }
                 weight += 1_000_000;
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix(':') {
+                let (pseudo, after) = name(after)?;
+                if !pseudo.eq_ignore_ascii_case("root") { return None; }
+                step.is_root = true;
+                weight += 1_000;
                 rest = after;
             } else {
                 break;
@@ -12745,7 +12755,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 160);
+        assert!(cases.len() >= 171);
         each_twin(cases);
     }
 
@@ -12788,7 +12798,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 89);
+        assert!(cases.len() >= 95);
         each_twin(cases);
     }
 
@@ -12797,7 +12807,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 19);
+        assert!(cases.len() >= 26);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

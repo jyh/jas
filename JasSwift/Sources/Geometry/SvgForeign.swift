@@ -626,6 +626,9 @@ private final class Opening {
     }
 
     private func allPainted(_ root: XMLElement, _ initAbove: Set<String>, _ depth: Int) -> (Int, Int)? {
+        if let rawTf = root.said(cssTransformAttr), trimmed(rawTf).lowercased() == "inherit" {
+            return nil
+        }
         var stack: [(XMLElement, Set<String>, Int)] = [(root, initAbove, 0)]
         var maxHops = 0
         var maxGroups = 0
@@ -725,6 +728,18 @@ private func moveToPlace(_ node: XMLElement, _ here: Above) {
     }
 }
 
+/// Whether any descendant of `root` declares `transform: inherit`.
+private func hasDescendantCssTransformInherit(_ root: XMLElement) -> Bool {
+    var stack = elements(root)
+    while let nd = stack.popLast() {
+        if let raw = nd.said(cssTransformAttr), trimmed(raw).lowercased() == "inherit" {
+            return true
+        }
+        stack.append(contentsOf: elements(nd))
+    }
+    return false
+}
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -741,6 +756,7 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
           cssTransformPendingAttrs.allSatisfy({ node.said($0) == nil && only.said($0) == nil }),
+          !(node.said("transform") != nil && hasDescendantCssTransformInherit(only)),
           node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
           ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
@@ -1451,6 +1467,36 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 default: break
                 }
                 if !settledLeaf {
+                    if tag == "linearGradient" || tag == "radialGradient" {
+                        let usu = node.said("gradientUnits").map(trimmed) == "userSpaceOnUse"
+                        let props = tag == "linearGradient"
+                            ? ["x1", "y1", "x2", "y2"]
+                            : ["cx", "cy", "r", "fx", "fy", "fr"]
+                        for p in props {
+                            if let raw = node.said(p) {
+                                let t = trimSvgWs(raw)
+                                let tl = t.lowercased()
+                                if !t.hasSuffix("%") && (usu || tl.hasSuffix("rem") || tl.hasSuffix("em") || tl.hasSuffix("ex")) {
+                                    if let v = length(t, 0, here.font, here.rootFont) {
+                                        node.say(p, fmtFull(v))
+                                    }
+                                }
+                            }
+                        }
+                    } else if tag == "mask" {
+                        let usu = node.said("maskUnits").map(trimmed) == "userSpaceOnUse"
+                        for p in ["x", "y", "width", "height"] {
+                            if let raw = node.said(p) {
+                                let t = trimSvgWs(raw)
+                                let tl = t.lowercased()
+                                if !t.hasSuffix("%") && (usu || tl.hasSuffix("rem") || tl.hasSuffix("em") || tl.hasSuffix("ex")) {
+                                    if let v = length(t, 0, here.font, here.rootFont) {
+                                        node.say(p, fmtFull(v))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // Inside an `objectBoundingBox` `<clipPath>` or `<mask>`, percentage
                     // lengths resolve against the [0, 1] unit square rather than the outer
                     // SVG viewport (SVG 1.1 §14.3.5 / §14.4). Mirrors Rust `foreign::settle_node`.
@@ -1784,7 +1830,32 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     }
     // Text on a path holds its letters one level down, and may be painted there.
     let path = elements(node).first { $0.tag == "textPath" }
-    if let path { takeNamed(path, &here) }
+    if let path {
+        let tpPrevFont = here.font
+        let tpPrevLs = here.named["letter-spacing"]
+        let tpOwnLs = path.said("letter-spacing").map { !takes($0) } ?? false
+        let tpOwnLh = path.said("line-height").map { !takes($0) } ?? false
+        openFont(path)
+        takeNamed(path, &here)
+        if tpOwnLs, let v = here.named["letter-spacing"] {
+            let em = length(v, 0, here.font, here.rootFont).flatMap { $0 != 0 && here.font > 0 ? svgFmt($0 / here.font) + "em" : nil }
+            here.named["letter-spacing"] = em ?? ""
+        } else if let prevLs = tpPrevLs, prevLs.hasSuffix("em"),
+                  here.font != tpPrevFont, here.font > 0,
+                  let prevEm = parseSvgNumberStrict(String(prevLs.dropLast(2))), prevEm != 0 {
+            here.named["letter-spacing"] = svgFmt(prevEm * tpPrevFont / here.font) + "em"
+        }
+        if tpOwnLh, let v = here.named["line-height"] {
+            let px = parseSvgNumber(v).map { $0 * here.font } ?? length(v, here.font, here.font, here.rootFont)
+            here.named["line-height"] = px.map { points($0, here) } ?? ""
+        }
+        if let rawOff = path.said("startOffset") {
+            let offT = trimSvgWs(rawOff)
+            if !offT.hasSuffix("%"), let offV = length(offT, 0, here.font, here.rootFont) {
+                path.say("startOffset", fmtFull(offV))
+            }
+        }
+    }
     let (x, y) = (start.x ?? 0, start.y ?? 0)
     (start.x, start.y) = (nil, nil)
     var runs: [Run] = []
