@@ -1362,9 +1362,9 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
             inner = String(rest[afterOpen..<close])
             nextRest = trimSvgWs(String(rest[rest.index(after: close)...]))
         } else {
-            // CSS Syntax 3 §5.4.8: EOF closes an open outer function at end of value.
-            if depth > 1 { return nil }
-            inner = String(rest[afterOpen...])
+            // CSS Syntax 3 §5.4.8: the end of the value closes every function still open,
+            // a `calc(` in this one too.
+            inner = String(rest[afterOpen...]) + String(repeating: ")", count: depth - 1)
             nextRest = ""
         }
         guard let parts = splitTopLevelCommas(inner), !parts.isEmpty, !parts.contains(where: { $0.isEmpty }) else { return nil }

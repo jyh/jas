@@ -5949,6 +5949,8 @@ fn should_sync_text_input(focused: bool, dom_value: &str, prev_bound: &str, next
 /// Build a globally-unique, CSS-selector-safe tag identifying one rendered
 /// `text_input` DOM node across panels, dialogs, and `foreach` rows (e.g.
 /// distinguishing Color panel's `cp_hex` from Color Picker's `cp_hex`).
+/// A row is told by the `ab` or `node` it is of, the two loops that hold a box;
+/// `test_text_inputs_in_a_loop.py` is red when a third one does.
 fn text_input_scope_tag(
     id: &str,
     bind_expr: &str,
@@ -6000,8 +6002,14 @@ fn sync_buffered_text_input(scope_tag: &str, next_bound: &str, force_unfocused: 
                 .map(|active| active.is_same_node(Some(input.as_ref())))
                 .unwrap_or(false)
         };
-        if should_sync_text_input(focused, &dom_value, &prev_bound, next_bound) {
+        let write = should_sync_text_input(focused, &dom_value, &prev_bound, next_bound);
+        if write {
             input.set_value(next_bound);
+        }
+        // A box that already shows the new value shows a bound value, however it came
+        // there. Left marked with the old one, it would pass for a half-typed word at
+        // the next change.
+        if write || dom_value == next_bound {
             let _ = input.set_attribute("data-jas-synced", next_bound);
         }
     }
@@ -6196,7 +6204,8 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
     } else {
         value
     };
-    if !has_input_behavior && !live_dialog_text && !is_search {
+    // A box bound to nothing has no value to be given: what is typed in it is all it has.
+    if !bind_expr.is_empty() && !has_input_behavior && !live_dialog_text && !is_search {
         sync_buffered_text_input(&scope_tag, &value, false);
     }
 
@@ -21140,6 +21149,13 @@ mod wasm_text_input_tests {
         input.focus().unwrap();
         sync_buffered_text_input(scope, "009933", false);
         assert_eq!(input.value(), "009933", "clean focused input must take snapped/committed value");
+
+        // The value from outside is the very word in the box: the box shows a bound value
+        // from then on, so the next one is taken, with the focus still in it.
+        input.set_value("3366cc");
+        sync_buffered_text_input(scope, "3366cc", false);
+        sync_buffered_text_input(scope, "ffffff", false);
+        assert_eq!(input.value(), "ffffff", "a box that shows its bound value must take the next one");
 
         input.remove();
     }
