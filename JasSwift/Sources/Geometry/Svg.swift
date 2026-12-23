@@ -5024,9 +5024,9 @@ public func svgToDocument(_ svg: String) -> Document {
     }
 
     applyCssOnly(root)
-    pruneUnrenderedElements(root)
-    flattenDeepGroups(root)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
+    setAsideUndrawn(root)
+    flattenDeepGroups(root)
     let unit = rootUserUnitPt(root)
     SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
@@ -7360,40 +7360,61 @@ private func collectStyleSheets(_ root: XMLElement, into out: inout [String]) {
     }
 }
 
-/// Iteratively remove foreign-namespace elements (outside SVG/jas/sodipodi/inkscape)
-/// and drawn elements whose conditions are not met.
-private func pruneUnrenderedElements(_ root: XMLElement) {
-    let rootNs = root.uri ?? ""
+/// Take out of the tree what a browser does not draw: elements of another language
+/// (outside SVG/jas/sodipodi/inkscape) and drawn elements whose conditions are not met.
+/// A `<use>` or a text path still finds by its name what is inside one, so each is kept
+/// in a holder until `settleForeignSvg` has opened the uses; a name belongs to the first
+/// in the page that has it, drawn or not.
+private func setAsideUndrawn(_ root: XMLElement) {
     let allowedUris = [
-        rootNs,
+        root.uri ?? "",
         svgNs,
         "urn:jas:1",
         "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd",
         "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd",
         "http://www.inkscape.org/namespaces/inkscape",
     ]
-    func isAllowedNs(_ ns: String) -> Bool {
-        allowedUris.contains { cssSame(ns, $0) }
+    // Nothing moves before all is asked: what an element's language is may be said above it.
+    // The prefixes are carried, for Foundation's `uri` walks up to the root each time.
+    func languages(_ el: XMLElement, _ above: [String: String]) -> [String: String] {
+        guard let said = el.namespaces, !said.isEmpty else { return above }
+        return said.reduce(into: above) { $0[$1.name ?? ""] = $1.stringValue ?? "" }
     }
-    var stack: [XMLElement] = [root]
-    while let parent = stack.popLast() {
-        guard let kids = parent.children else { continue }
-        var kept: [XMLElement] = []
-        for child in kids {
-            guard let el = child as? XMLElement else { continue }
-            let local = el.localName ?? el.name ?? ""
-            if cssSame(local, "namedview") { continue }
-            let ns = el.uri ?? ""
-            if !isAllowedNs(ns) || !conditionsMet(el) {
-                el.detach()
-            } else {
-                kept.append(el)
-            }
+    var names: Set<[UInt8]> = []
+    var secondNames: [XMLElement] = []
+    var undrawn: [(element: XMLElement, other: Bool)] = []
+    var stack: [(XMLElement, [String: String], Bool)] = [(root, languages(root, [:]), false)]
+    while let (node, above, aside) = stack.popLast() {
+        if let id = node.said("id"), !names.insert(Array(id.utf8)).inserted, aside { secondNames.append(node) }
+        var inside: [(XMLElement, [String: String], Bool)] = []
+        for case let el as XMLElement in node.children ?? [] {
+            if cssSame(el.tag, "namedview") { continue }
+            let known = languages(el, above)
+            let prefix = el.name.flatMap { n in n.firstIndex(of: ":").map { String(n[..<$0]) } } ?? ""
+            let uri = known[prefix] ?? ""
+            let other = !allowedUris.contains { cssSame(uri, $0) }
+            let hides = other || !conditionsMet(el)
+            if hides { undrawn.append((el, other)) }
+            inside.append((el, known, aside || hides))
         }
-        for el in kept.reversed() {
-            stack.append(el)
-        }
+        stack.append(contentsOf: inside.reversed())
     }
+    if undrawn.isEmpty { return }
+    for node in secondNames { node.removeAttribute(forName: "id") }
+    let holder = XMLElement(name: undrawnTag)
+    for (el, other) in undrawn {
+        el.detach()
+        if other {
+            // Nothing it says is SVG but its name.
+            let id = el.said("id")
+            for a in el.attributes ?? [] { if let n = a.name { el.removeAttribute(forName: n) } }
+            el.name = undrawnTag
+            el.say("id", id)
+        }
+        el.say(undrawnAttr, "")
+        holder.addChild(el)
+    }
+    root.insertChild(holder, at: 0)
 }
 
 /// (tier, specificity, rule order, declaration index): the largest wins.

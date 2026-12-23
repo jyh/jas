@@ -9326,7 +9326,7 @@ def _open_uses(root: ET.Element) -> bool:
     import copy as _copy
 
     has_use_or_tp = False
-    scan = list(root)
+    scan = [c for c in root if c.tag != _UNDRAWN_TAG]
     while scan:
         n = scan.pop()
         if _strip_ns(n.tag) in ("use", "textPath"):
@@ -9453,7 +9453,7 @@ def _open_uses(root: ET.Element) -> bool:
                     max_groups = g
             elif tag == "use":
                 tgt = lookup_target(nd)
-                if tgt is None:
+                if tgt is None or _UNDRAWN_ATTR in tgt[0].attrib:
                     if g > max_groups:
                         max_groups = g
                 else:
@@ -9608,6 +9608,9 @@ def _open_uses(root: ET.Element) -> bool:
                     finish_node(child)
                     break
                 t_node, t_held = tgt
+                if _UNDRAWN_ATTR in t_node.attrib:
+                    finish_node(None)
+                    break
                 if t_node.attrib.get("display", "").strip() == "none":
                     child.attrib["display"] = "none"
                 tp_res = target_painted(t_node, 0) if t_held else None
@@ -10757,43 +10760,72 @@ def _settle_path_length(node: ET.Element, local: str, unit: float) -> None:
             node.attrib["stroke-dashoffset"] = repr(v * scale)
 
 
-def _prune_unrendered_elements(root: ET.Element) -> None:
-    """Iteratively remove foreign-namespace elements (outside SVG/jas/sodipodi/inkscape)
-    and drawn elements whose conditions are not met, preserving tail text."""
-    root_ns = _element_ns_uri(root.tag)
+# What a browser does not draw waits here, the root's first child, until the uses are opened.
+_UNDRAWN_TAG = "jas-undrawn"
+_UNDRAWN_ATTR = "data-jas-undrawn"
+
+
+def _set_aside_undrawn(root: ET.Element) -> None:
+    """Take out of the tree what a browser does not draw: elements of another language
+    (outside SVG/jas/sodipodi/inkscape) and drawn elements whose conditions are not met.
+    The text after one stays. A `<use>` or a text path still finds by its name what is
+    inside one, so each is kept in a holder until `_drop_undrawn`; a name belongs to the
+    first in the page that has it, drawn or not."""
     allowed_ns = {
-        root_ns,
+        _element_ns_uri(root.tag),
         _SVG_NS,
         _JAS_NS,
         _SODIPODI_NS,
         "http://sodipodi.sourceforge.net/DTD/sodipodi-0.0.dtd",
         _INKSCAPE_NS,
     }
-    stack: list[ET.Element] = [root]
+    holder = ET.Element(_UNDRAWN_TAG)
+    names: set[str] = set()
+    stack: list[tuple[ET.Element, bool]] = [(root, False)]
     while stack:
-        parent = stack.pop()
-        children = list(parent)
-        i = 0
-        while i < len(children):
-            ch = children[i]
+        node, aside = stack.pop()
+        name = node.attrib.get("id")
+        if name is not None:
+            if aside and name in names:
+                del node.attrib["id"]
+            names.add(name)
+        kept: list[ET.Element] = []
+        inside: list[tuple[ET.Element, bool]] = []
+        for ch in node:
             if _strip_ns(ch.tag) == "namedview":
-                i += 1
+                kept.append(ch)
                 continue
-            ns = _element_ns_uri(ch.tag)
-            if ns not in allowed_ns or not _conditions_met(ch):
-                tail = ch.tail
-                parent.remove(ch)
-                children.pop(i)
-                if tail:
-                    if i > 0:
-                        children[i - 1].tail = (children[i - 1].tail or "") + tail
-                    else:
-                        parent.text = (parent.text or "") + tail
-            else:
-                i += 1
-        for ch in reversed(children):
-            if _strip_ns(ch.tag) != "namedview":
-                stack.append(ch)
+            foreign = _element_ns_uri(ch.tag) not in allowed_ns
+            if not foreign and _conditions_met(ch):
+                kept.append(ch)
+                inside.append((ch, aside))
+                continue
+            if ch.tail:
+                if kept:
+                    kept[-1].tail = (kept[-1].tail or "") + ch.tail
+                else:
+                    node.text = (node.text or "") + ch.tail
+                ch.tail = None
+            if foreign:
+                # Nothing it says is SVG but its name.
+                named = ch.attrib.get("id")
+                ch.tag = _UNDRAWN_TAG
+                ch.attrib.clear()
+                if named is not None:
+                    ch.attrib["id"] = named
+            ch.attrib[_UNDRAWN_ATTR] = ""
+            holder.append(ch)
+            inside.append((ch, True))
+        if len(kept) != len(node):
+            node[:] = kept
+        stack.extend(reversed(inside))
+    if len(holder) > 0:
+        root.insert(0, holder)
+
+
+def _drop_undrawn(root: ET.Element) -> None:
+    if any(c.tag == _UNDRAWN_TAG for c in root):
+        root[:] = [c for c in root if c.tag != _UNDRAWN_TAG]
 
 
 def _settle_containers(root: ET.Element) -> None:
@@ -11313,7 +11345,7 @@ def svg_to_document(svg: str) -> Document:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(name="Layer", children=()),))
     _apply_css_only(root)
-    _prune_unrendered_elements(root)
+    _set_aside_undrawn(root)
     _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
     global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
@@ -11330,6 +11362,7 @@ def svg_to_document(svg: str) -> Document:
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
     try:
         _opened_uses = _open_uses(root)
+        _drop_undrawn(root)
         _settle_containers(root)
         if _opened_uses:
             _flatten_deep_groups(root)

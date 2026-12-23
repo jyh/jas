@@ -8576,9 +8576,16 @@ fn collect_style_sheets<'a>(root: &'a XmlNode, out: &mut Vec<&'a str>) {
     }
 }
 
-/// Iteratively remove foreign-namespace elements (outside SVG/jas/sodipodi/inkscape)
-/// and drawn elements whose conditions are not met.
-fn prune_unrendered_elements(root: &mut XmlNode) {
+/// What a browser does not draw waits here, the root's first child, until the uses are opened.
+const UNDRAWN_TAG: &str = "jas-undrawn";
+const UNDRAWN_ATTR: &str = "data-jas-undrawn";
+
+/// Take out of the tree what a browser does not draw: elements of another language
+/// (outside SVG/jas/sodipodi/inkscape) and drawn elements whose conditions are not met.
+/// A `<use>` or a text path still finds by its name what is inside one, so each is kept
+/// in a holder until `foreign::settle` has opened the uses; a name belongs to the first
+/// in the page that has it, drawn or not.
+fn set_aside_undrawn(root: &mut XmlNode) {
     let root_map = xml_ns_inside(root, &XmlNsMap::default());
     let root_ns = xml_ns_of(&root.tag, &root_map).map(String::from);
     let allowed = |ns: Option<&str>| {
@@ -8586,39 +8593,65 @@ fn prune_unrendered_elements(root: &mut XmlNode) {
             || matches!(ns, Some(SVG_NS | JAS_NS | SODIPODI_NS | SODIPODI_LEGACY_NS | INKSCAPE_NS))
     };
     enum Step {
-        Enter(XmlNode, XmlNsMap),
-        Leave,
+        /// The last: whether something round it is not drawn.
+        Enter(XmlNode, XmlNsMap, bool),
+        /// Whether what ends here is not drawn.
+        Leave(bool),
     }
+    let mut holder: Vec<XmlNode> = Vec::new();
+    let mut names: std::collections::HashSet<String> = root.attrs.get("id").cloned().into_iter().collect();
     let mut open: Vec<XmlNode> = Vec::new();
     let mut work: Vec<Step> = Vec::new();
     for child in std::mem::take(&mut root.children).into_iter().rev() {
-        work.push(Step::Enter(child, std::rc::Rc::clone(&root_map)));
+        work.push(Step::Enter(child, std::rc::Rc::clone(&root_map), false));
     }
     while let Some(step) = work.pop() {
         match step {
-            Step::Enter(mut node, above) => {
-                let local = strip_ns(&node.tag);
-                let kept_whole = node.tag == foreign::TEXT || local == "namedview";
-                if !kept_whole {
-                    let map = xml_ns_inside(&node, &above);
-                    if !allowed(xml_ns_of(&node.tag, &map)) || !foreign::conditions_met(&node) {
-                        continue;
-                    }
-                    work.push(Step::Leave);
-                    for child in std::mem::take(&mut node.children).into_iter().rev() {
-                        work.push(Step::Enter(child, std::rc::Rc::clone(&map)));
-                    }
-                    open.push(node);
-                } else {
+            Step::Enter(mut node, above, aside) => {
+                if node.tag == foreign::TEXT || strip_ns(&node.tag) == "namedview" {
                     open.last_mut().unwrap_or(&mut *root).children.push(node);
+                    continue;
                 }
+                let map = xml_ns_inside(&node, &above);
+                let other = !allowed(xml_ns_of(&node.tag, &map));
+                let undrawn = other || !foreign::conditions_met(&node);
+                let aside = aside || undrawn;
+                let mut id = node.attrs.get("id").cloned();
+                if id.as_ref().is_some_and(|id| !names.insert(id.clone())) && aside {
+                    node.attrs.remove("id");
+                    id = None;
+                }
+                if other {
+                    // Nothing it says is SVG but its name.
+                    node.tag = UNDRAWN_TAG.into();
+                    node.attrs.clear();
+                    node.attrs.extend(id.map(|id| ("id".to_string(), id)));
+                }
+                if undrawn {
+                    node.attrs.insert(UNDRAWN_ATTR.into(), String::new());
+                }
+                work.push(Step::Leave(undrawn));
+                for child in std::mem::take(&mut node.children).into_iter().rev() {
+                    work.push(Step::Enter(child, std::rc::Rc::clone(&map), aside));
+                }
+                open.push(node);
             }
-            Step::Leave => {
+            Step::Leave(undrawn) => {
                 if let Some(done) = open.pop() {
-                    open.last_mut().unwrap_or(&mut *root).children.push(done);
+                    if undrawn {
+                        holder.push(done);
+                    } else {
+                        open.last_mut().unwrap_or(&mut *root).children.push(done);
+                    }
                 }
             }
         }
+    }
+    if !holder.is_empty() {
+        root.children.insert(
+            0,
+            XmlNode { tag: UNDRAWN_TAG.into(), attrs: HashMap::new(), children: holder, text: String::new() },
+        );
     }
 }
 
@@ -8877,9 +8910,10 @@ pub fn svg_to_document(svg: &str) -> Document {
 pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let mut root = parse_xml(svg)?;
     apply_css_only(&mut root);
-    prune_unrendered_elements(&mut root);
+    let old_jas = is_old_jas_svg(&root);
+    set_aside_undrawn(&mut root);
     flatten_deep_groups(&mut root);
-    let _miter = DefaultMiterScope::enter(if is_old_jas_svg(&root) { 10.0 } else { 4.0 });
+    let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
     foreign::settle(&mut root, root_unit);
@@ -14546,7 +14580,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 302);
+        assert!(cases.len() >= 305);
         each_twin(cases);
     }
 

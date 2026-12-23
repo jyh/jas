@@ -759,7 +759,7 @@ struct Named<'a> {
 /// is opened here, before any paint is handed down, as the shapes it draws.
 fn open_uses(root: &mut XmlNode) {
     let has_use_or_tp = {
-        let mut stack: Vec<&XmlNode> = root.children.iter().collect();
+        let mut stack: Vec<&XmlNode> = root.children.iter().filter(|c| c.tag != super::UNDRAWN_TAG).collect();
         let mut found = false;
         while let Some(n) = stack.pop() {
             if matches!(strip_ns(&n.tag), "use" | "textPath") {
@@ -940,6 +940,10 @@ impl<'a> Opening<'a> {
                                 finish_node(child, &mut stack, &mut self.inside);
                                 break;
                             };
+                            if target.attrs.contains_key(super::UNDRAWN_ATTR) {
+                                finish_node(nothing(), &mut stack, &mut self.inside);
+                                break;
+                            }
                             // A use of a hidden element draws nothing; a live copy of one is drawn.
                             if target.attrs.get("display").is_some_and(|d| d.trim() == "none") {
                                 child.attrs.insert("display".into(), "none".into());
@@ -1071,6 +1075,7 @@ impl<'a> Opening<'a> {
                 // A live copy takes nothing from where it stands.
                 "use" => match self.target(node) {
                     None => { max_groups = max_groups.max(g); }
+                    Some((t, _)) if t.attrs.contains_key(super::UNDRAWN_ATTR) => { max_groups = max_groups.max(g); }
                     Some((t, held)) if held && depth < LIVE => {
                         let (sub_hops, sub_g) = self.target_painted(t, depth + 1)?;
                         let total_hops = sub_hops + 1;
@@ -1281,6 +1286,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
         }
     };
     open_uses(root);
+    root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
     settle_gradient_hrefs(root);
     settle_node(
         root,

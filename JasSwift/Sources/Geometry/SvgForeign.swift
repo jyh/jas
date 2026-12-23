@@ -783,7 +783,7 @@ private func cloneXmlElement(_ root: XMLElement, stripIds: Bool = false) -> XMLE
 /// why.
 private func openUses(_ root: XMLElement) {
     var hasUseOrTp = false
-    var scanStack = elements(root)
+    var scanStack = elements(root).filter { $0.tag != undrawnTag }
     while let n = scanStack.popLast() {
         if n.tag == "use" || n.tag == "textPath" {
             hasUseOrTp = true
@@ -929,6 +929,10 @@ private final class Opening {
                     switch cur.tag {
                     case "use":
                         guard let (target, held) = target(cur) else { break }
+                        if target.said(undrawnAttr) != nil {
+                            become(cur, nil)
+                            break
+                        }
                         // A use of a hidden element draws nothing; a live copy of one is drawn.
                         if target.said("display").map(trimmed) == "none" { cur.say("display", "none") }
                         // Its place waits for the walk, which knows what a percentage is of.
@@ -1018,7 +1022,7 @@ private final class Opening {
                 if g > maxGroups { maxGroups = g }
             case "use":
                 // A live copy takes nothing from where it stands.
-                guard let t = target(node) else {
+                guard let t = target(node), t.node.said(undrawnAttr) == nil else {
                     if g > maxGroups { maxGroups = g }
                     continue
                 }
@@ -1189,6 +1193,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
         here.tall = root.said("height").flatMap { lengthVp($0, 150, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 150
     }
     openUses(root)
+    for child in elements(root) where child.tag == undrawnTag { child.detach() }
     settleGradientHrefs(root)
     settleNode(root, here, root: true)
 }
@@ -3053,6 +3058,10 @@ func firstDrawn(_ children: [XMLElement]) -> XMLElement? {
             && systemLanguageOk($0)
     }
 }
+
+/// What a browser does not draw waits here, the root's first child, until the uses are opened.
+let undrawnTag = "jas-undrawn"
+let undrawnAttr = "data-jas-undrawn"
 
 let svgVpClipAttr = "data-jas-vp-clip"
 private let svgSoftVpClipAttr = "data-jas-soft-vp-clip"
